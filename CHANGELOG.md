@@ -6,6 +6,16 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.2] - 2026-12-13
+
+### Changed
+
+- **The factory timeline comes first.** The project overview now shows the factory above the Now and Next activity cards.
+
+### Fixed
+
+- **Faster factory merges.** Projects without applicable CI checks can merge as soon as the other checks pass. Busy factories check pull requests in batches, keep independent work moving past conflicts and alert running builders when a merge touches their work.
+
 ## [0.13.1] - 2026-12-13
 
 ### Added
