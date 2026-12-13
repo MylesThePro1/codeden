@@ -6,6 +6,21 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.0] - 2026-12-13
+
+### Added
+
+- **Test the merged app locally.** Open Test app from the project, pipeline or 3D factory. CodeDen runs a separate checkout of the GitHub default branch, follows merges and restarts the app. It only fast-forwards your original checkout when the tracking branch is clean.
+
+### Changed
+
+- **The scout plans beyond open pull requests.** It can file dependent issues, refill a low backlog after a merge and start independent work in parallel. The factory shows what is holding up progress and flags repeated empty rounds in the inbox.
+- **Choose speed wherever you choose a model.** Use the lightning bolt for faster tiers on supported models, including project and provider defaults, factory agents, automations and reviews. A different model or fallback provider never inherits an unrelated paid tier.
+
+### Fixed
+
+- **Factories can merge on repositories without CI.** CodeDen checks branch rules and workflows when no checks appear, retries delayed checks and puts missing requirements or unavailable status in the inbox. Other merge requirements still apply.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
