@@ -196,10 +196,10 @@ export function summarizeChecks(
 }
 
 function rollupState(state: string | undefined, count: number): ChecksState {
+  if (state === "FAILURE" || state === "ERROR") return "failure";
   if (!state || count === 0)
     return state === "PENDING" || state === "EXPECTED" ? "pending" : "none";
   if (state === "SUCCESS") return "success";
-  if (state === "FAILURE" || state === "ERROR") return "failure";
   return "pending";
 }
 

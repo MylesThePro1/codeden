@@ -181,6 +181,20 @@ export async function act(
     return { did: "unsettled", loop };
   }
   if (pr.mergeable !== "mergeable" || !approvalCovers(item, sha)) return nothing;
+  // The head can stay the same while checks start, disappear or turn red.
+  const ci = item.checks.find((c) => c.name === "ci");
+  if (
+    pr.checks === "pending" ||
+    pr.checks === "failure" ||
+    (pr.checks === "none" && ci?.state !== "skipped")
+  )
+    return nothing;
+  if (
+    pr.checks === "none" &&
+    loop.tuning.requireCi &&
+    (await ctx.github.ciExpectation(project.id, pr).catch(() => null)) !== "absent"
+  )
+    return nothing;
   return mergeOrUpdate(ctx, project, loop, item, pr, sha, pass);
 }
 

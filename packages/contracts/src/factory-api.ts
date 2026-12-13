@@ -378,7 +378,7 @@ const FactoryTuningFields = z.object({
   maxChangedLines: z.int().positive().nullable().default(5_000),
   /** Most files changed (same files not counted). `null` (the default): no limit. */
   maxChangedFiles: z.int().positive().nullable().default(null),
-  /** CI must report and pass; a repository without CI cannot auto-merge. */
+  /** Wait for CI to report when configured. Reported checks always gate the merge. */
   requireCi: z.boolean().default(true),
   /** Security/dependency scan run in the builder's worktree (e.g. `pnpm audit --prod`). */
   auditCommand: z.string().min(1).nullable().default(null),

@@ -59,6 +59,9 @@ export interface CheckInputs {
    * first saw the head); before that "no checks" counts as not reported yet.
    */
   ciTimedOut: boolean;
+  /** Only set after checking the target branch rules and active workflows. */
+  ciAbsent?: boolean;
+  ciWait?: string;
   /**
    * The PR's red CI fails only checks that fail on the default branch too (`inherited-ci.ts`):
    * the `ci` check waits with this detail instead of failing. Absent or null: judged as usual.
@@ -213,7 +216,9 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
         set("ci", "pending", "CI is running");
         break;
       case "none":
-        if (!i.tuning.requireCi) set("ci", "skipped", "No CI configured (not required)");
+        if (i.ciAbsent && !i.revert) set("ci", "skipped", "No CI configured for this pull request");
+        else if (i.ciWait) set("ci", "pending", i.ciWait);
+        else if (!i.tuning.requireCi && !i.revert) set("ci", "skipped", "No checks reported");
         else if (!i.ciTimedOut)
           set(
             "ci",

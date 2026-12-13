@@ -365,6 +365,13 @@ export class FakeFactoryGithub implements FactoryGithub {
     pr.ref = { ...pr.ref, state: "closed" };
   }
 
+  requiredCi = false;
+  async ciExpectation() {
+    if (this.requiredCi) return "required" as const;
+    if (this.actions === null) return "unknown" as const;
+    return this.actions ? ("configured" as const) : ("absent" as const);
+  }
+
   async actionsAvailable(): Promise<boolean | null> {
     return this.actions;
   }

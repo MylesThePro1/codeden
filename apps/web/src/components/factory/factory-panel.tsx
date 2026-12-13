@@ -311,7 +311,7 @@ export function FactoryPanel({ project }: { project: Project }) {
           · auto-merge {f.limits.autoMerge ? "on" : "off"} · protected:{" "}
           {f.limits.protectedPaths.join(", ") || "from the vision"} · deploys{" "}
           {f.limits.allowDeploys ? "allowed" : "off"} · CI{" "}
-          {f.tuning.requireCi ? "required" : "optional"} ·{" "}
+          {f.tuning.requireCi ? "auto-detected" : "optional"} ·{" "}
           {f.tuning.maxChangedLines !== null
             ? `up to ${f.tuning.maxChangedLines.toLocaleString()} changed lines`
             : "no size limit"}
