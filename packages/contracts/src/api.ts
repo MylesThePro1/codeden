@@ -599,14 +599,14 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `gemini`: Gemini CLI), then `gh`, `git`, the browser and Node.js.
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser and Node.js.
  */
 export const SetupToolId = z.enum([
   "claude",
   "codex",
   "opencode",
   "cursor",
-  "gemini",
+  "antigravity",
   "gh",
   "git",
   "browser",
@@ -616,9 +616,9 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `gemini` runs `gemini`, which asks how to sign in when it has no login).
+ * `agent login`; `antigravity` runs `agy login`).
  */
-export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "gemini", "gh"]);
+export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "antigravity", "gh"]);
 export type LoginToolId = z.infer<typeof LoginToolId>;
 
 /** A command the UI runs in its embedded terminal to fix a check (§14 step 3). */

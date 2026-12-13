@@ -239,7 +239,7 @@ function ProviderNote({
 }): ReactNode {
   const availability = provider ? providerAvailability(provider.id, checks) : null;
   if (!provider || !availability || availability.ready) return null;
-  // A CLI too old says which version it needs: "Gemini CLI 0.36.0 is too old (needs 0.68.0+)".
+  // A CLI too old says which version it needs: "Antigravity CLI 1.5.20 is too old (needs 1.5.30+)".
   const why =
     availability.reason === TOO_OLD && availability.detail
       ? availability.detail

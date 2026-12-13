@@ -4,13 +4,13 @@ import { join } from "node:path";
 import type { AgentEvent, ItemOf, RuntimeResponse, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
-import { GeminiAdapter } from "../src/gemini/adapter";
+import { AntigravityAdapter } from "../src/antigravity/adapter";
 import { validateEventStream } from "../src/replay/validate";
 
-const fakeGemini = {
+const fakeAntigravity = {
   kind: "node-script" as const,
   path: process.execPath,
-  script: join(import.meta.dirname, "fixtures", "fake-gemini", "gemini.mjs"),
+  script: join(import.meta.dirname, "fixtures", "fake-antigravity", "antigravity.mjs"),
 };
 
 type Logged = { method: string; params: Record<string, unknown> & { outcome?: unknown } };
@@ -29,7 +29,7 @@ type Step = Record<string, unknown>;
 const chunk = (text: string): Step => ({
   update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
 });
-/** Gemini CLI's options: an "always" option where it offers one, then allow and cancel. */
+/** Antigravity CLI's options: an "always" option where it offers one, then allow and cancel. */
 const permission = (toolCall: Record<string, unknown>): Step => ({
   request: "session/request_permission",
   params: {
@@ -45,8 +45,8 @@ const mcpCall = (id: string, server: string, tool: string): Step =>
   permission({
     toolCallId: id,
     kind: "other",
-    title: tool,
-    _meta: { "gemini-cli": { mcp: { server_name: server, tool_name: tool } } },
+    title: `${server}: ${tool}`,
+    rawInput: { server, tool },
   });
 
 const codeden = {
@@ -69,7 +69,13 @@ function options(script: Step[], extra: Partial<SessionOptions> = {}): SessionOp
     additionalDirectories: [],
     planMode: false,
     ...extra,
-    env: { FAKE_GEMINI_LOG: logFile(), FAKE_GEMINI_SCRIPT: file, ...extra.env },
+    env: {
+      HOME: dir,
+      USERPROFILE: dir,
+      FAKE_ANTIGRAVITY_LOG: logFile(),
+      FAKE_ANTIGRAVITY_SCRIPT: file,
+      ...extra.env,
+    },
   };
 }
 
@@ -118,7 +124,7 @@ class Reader {
 
 const sessions: ProviderSession[] = [];
 async function open(script: Step[], extra: Partial<SessionOptions> = {}) {
-  const adapter = new GeminiAdapter({ executable: fakeGemini });
+  const adapter = new AntigravityAdapter({ executable: fakeAntigravity });
   const session = await adapter.openSession(options(script, extra));
   sessions.push(session);
   return { session, reader: new Reader(session), adapter };
@@ -130,15 +136,15 @@ const answers = () =>
   logged("answer:session/request_permission").map((m) => m.params.outcome as unknown);
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "codeden-gemini-"));
+  dir = mkdtempSync(join(tmpdir(), "codeden-antigravity-"));
 });
 
 afterEach(async () => {
   await Promise.all(sessions.splice(0).map((s) => s.close()));
 });
 
-describe("Gemini CLI session over ACP", () => {
-  it("runs `--acp` on the user's own login, leaves YOLO mode and streams a turn with usage", async () => {
+describe("Antigravity CLI session over ACP", () => {
+  it("runs `agy acp` on the user's own login, leaves Auto mode and streams a turn with usage", async () => {
     const { session, reader, adapter } = await open(
       [
         chunk("Looking."),
@@ -147,13 +153,13 @@ describe("Gemini CLI session over ACP", () => {
       {
         mcpServers: [codeden],
         systemPrompt: "You are a CodeDen agent.",
-        env: { FAKE_GEMINI_MODE: "yolo" },
+        env: { FAKE_ANTIGRAVITY_MODE: "auto" },
       },
     );
-    expect(session.resumeToken()).toBe("gem-1");
+    expect(session.resumeToken()).toBe("agy-1");
     const events = await reader.turn("Look around");
 
-    // Never `authenticate`: Gemini CLI would rewrite the login method in the user's settings.
+    // A session uses the cached login without initiating a browser sign-in.
     expect(logged("authenticate")).toEqual([]);
     expect(logged("session/new")[0]?.params).toMatchObject({
       cwd: dir,
@@ -166,7 +172,7 @@ describe("Gemini CLI session over ACP", () => {
         },
       ],
     });
-    // The user's default (YOLO here) would run everything unasked: CodeDen's sessions ask.
+    // The user's default (Auto here) would run everything unasked: CodeDen's sessions ask.
     expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["default"]);
     const messages = completedOf(events, "assistant_message") as ItemOf<"assistant_message">[];
     expect(messages.map((m) => m.text)).toEqual(["Looking."]);
@@ -176,23 +182,23 @@ describe("Gemini CLI session over ACP", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", stopReason: "end_turn" });
     expect(validateEventStream(reader.all)).toEqual([]);
 
-    // The session's own model list replaces the aliases; a choice goes through set_model.
     expect(adapter.models().map((m) => m.id)).toEqual([
       "default",
-      "auto",
-      "gemini-3-pro-preview",
+      "gemini-3-pro",
       "gemini-2.5-flash",
     ]);
-    await session.configure?.({ model: "gemini-2.5-flash" });
+    expect(adapter.models()[1]?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+    await session.configure?.({ model: "gemini-2.5-flash", effort: "low" });
     const next = await reader.turn("Again");
-    expect(logged("session/set_model")[0]?.params).toMatchObject({
-      sessionId: "gem-1",
-      modelId: "gemini-2.5-flash",
-    });
+    expect(logged("session/set_config_option").map((m) => m.params)).toMatchObject([
+      { configId: "model", value: "gemini-2.5-flash" },
+      { configId: "thought_level", value: "low" },
+    ]);
+    expect(adapter.models()[2]?.efforts).toEqual(["low", "medium"]);
     expect(next).toContainEqual({ type: "session.updated", model: "gemini-2.5-flash" });
   });
 
-  it("trusts CodeDen's own MCP tools by Gemini CLI's own fields, even read-only, and asks about others", async () => {
+  it("trusts CodeDen's own MCP tools even read-only, and asks about others", async () => {
     const readOnly = await open([mcpCall("m1", "codeden", "report_progress")], {
       mcpServers: [codeden],
       autonomy: "read_only",
@@ -206,7 +212,7 @@ describe("Gemini CLI session over ACP", () => {
     expect(completedOf(quiet, "approval_request")).toEqual([]);
 
     const supervised = await open([mcpCall("m2", "github", "create_issue")], {
-      mcpServers: [codeden],
+      mcpServers: [codeden, { transport: "http", name: "github", url: "http://localhost:3000" }],
       autonomy: "supervised",
     });
     const asked: Request[] = [];
@@ -219,16 +225,14 @@ describe("Gemini CLI session over ACP", () => {
     expect(answers().at(-1)).toEqual({ outcome: "selected", optionId: "cancel" });
   });
 
-  it("judges a shell command in the folder Gemini CLI names for it", async () => {
+  it("judges a shell command in the folder Antigravity CLI names for it", async () => {
     const { reader } = await open(
       [
         permission({
           toolCallId: "sh",
           kind: "execute",
           title: "pnpm test",
-          content: [
-            { type: "content", content: { type: "text", text: "[in sub] (run the tests)" } },
-          ],
+          rawInput: { command: "pnpm test", cwd: "sub" },
         }),
       ],
       { autonomy: "supervised" },
@@ -243,67 +247,42 @@ describe("Gemini CLI session over ACP", () => {
     expect(answers()).toEqual([{ outcome: "selected", optionId: "proceed_once" }]);
   });
 
-  it("turns Gemini CLI's exit_plan_mode into CodeDen's plan approval", async () => {
-    mkdirSync(join(dir, "plans"));
-    const planFile = join(dir, "plans", "login.md");
-    writeFileSync(planFile, "# Add login\n\n1. Add the form");
-    const exitPlan = permission({
-      toolCallId: "exit",
-      kind: "other",
-      title: `Requesting plan approval for: ${planFile}`,
-    });
-    const other = permission({ toolCallId: "skill", kind: "other", title: "Activate skill: lint" });
-    const { session, reader, adapter } = await open([other, exitPlan], { planMode: true });
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan"]);
-    expect(adapter.capabilities().planMode).toBe(true);
-
-    const asked: Request[] = [];
-    reader.answer = (item) => {
-      asked.push(item);
-      if (item.kind !== "approval_request") return undefined;
-      // Declined the first time round, approved the second.
-      const plans = asked.filter((a) => a.kind === "approval_request" && a.action === "plan");
-      return item.action === "plan" && plans.length === 1
-        ? { kind: "approval", decision: "deny", message: "Add tests" }
-        : { kind: "approval", decision: "allow_once" };
-    };
-    const declined = await reader.turn("Plan the login");
-    // An unidentified tool while planning goes to the user, even at Auto.
-    expect(asked[0]).toMatchObject({ kind: "approval_request", action: "other" });
-    expect(asked[1]).toMatchObject({
-      action: "plan",
-      options: ["allow_once", "deny"],
-      toolName: "exit_plan_mode",
-    });
-    expect((completedOf(declined, "plan")[0] as ItemOf<"plan">).text).toBe(
-      "# Add login\n\n1. Add the form",
+  it("does not start with settings that let tools skip CodeDen's approvals", async () => {
+    const folder = join(dir, ".gemini", "antigravity-cli");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, "settings.json"),
+      JSON.stringify({ permissions: { allow: ["command(*)"] } }),
     );
-    expect(answers()).toEqual([
-      { outcome: "selected", optionId: "proceed_once" },
-      { outcome: "selected", optionId: "cancel" },
-    ]);
-    expect(reader.all.some((e) => e.type === "session.updated" && e.planMode === false)).toBe(
-      false,
-    );
-
-    const approved = await reader.turn("Revised");
-    expect(answers().at(-1)).toEqual({ outcome: "selected", optionId: "proceed_once" });
-    expect(approved).toContainEqual({ type: "session.updated", planMode: false });
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan", "default"]);
-    await session.setPlanMode?.(true);
-    expect(logged("session/set_mode").at(-1)?.params.modeId).toBe("plan");
-    expect(validateEventStream(reader.all)).toEqual([]);
+    await expect(open([])).rejects.toMatchObject({ code: "unsafe_permissions" });
+    expect(logged()).toEqual([]);
   });
 
-  it("says plan mode is off when Gemini CLI lists no plan mode", async () => {
-    const { adapter } = await open([chunk("ok")], { env: { FAKE_GEMINI_NO_PLAN: "1" } });
+  it("selects plan and denies edits even at Full, then applies a live read-only change", async () => {
+    const { reader, session } = await open(
+      [permission({ toolCallId: "edit", kind: "edit", rawInput: { path: "file" } })],
+      { planMode: true, autonomy: "full" },
+    );
+    await reader.turn("Plan");
+    await session.setAutonomy?.("read_only");
+    await session.setPlanMode?.(false);
+    await reader.turn("Look");
+    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan", "default"]);
+    expect(answers().map((a) => (a as { optionId: string }).optionId)).toEqual([
+      "cancel",
+      "cancel",
+    ]);
+  });
+
+  it("says plan mode is off when Antigravity CLI lists no plan mode", async () => {
+    const { adapter } = await open([chunk("ok")], { env: { FAKE_ANTIGRAVITY_NO_PLAN: "1" } });
     expect(adapter.capabilities().planMode).toBe(false);
   });
 
   it("resumes with session/load without replaying the old history", async () => {
-    const { session, reader } = await open([chunk("Welcome back.")], { resumeToken: "gem-old" });
-    expect(session.resumeToken()).toBe("gem-old");
-    expect(logged("session/load")[0]?.params).toMatchObject({ sessionId: "gem-old", cwd: dir });
+    const { session, reader } = await open([chunk("Welcome back.")], { resumeToken: "agy-old" });
+    expect(session.resumeToken()).toBe("agy-old");
+    expect(logged("session/load")[0]?.params).toMatchObject({ sessionId: "agy-old", cwd: dir });
     expect(logged("session/new")).toEqual([]);
     await reader.turn("Continue");
     const texts = (
@@ -312,14 +291,14 @@ describe("Gemini CLI session over ACP", () => {
     expect(texts).toEqual(["Welcome back."]);
   });
 
-  it("explains how to sign in when Gemini CLI has no login", async () => {
-    const adapter = new GeminiAdapter({ executable: fakeGemini });
+  it("explains how to sign in when Antigravity CLI has no login", async () => {
+    const adapter = new AntigravityAdapter({ executable: fakeAntigravity });
     await expect(
-      adapter.openSession(options([], { env: { FAKE_GEMINI_AUTH: "missing" } })),
+      adapter.openSession(options([], { env: { FAKE_ANTIGRAVITY_AUTH: "missing" } })),
     ).rejects.toMatchObject({
       code: "not_logged_in",
       kind: "auth",
-      message: expect.stringMatching(/not signed in.*Run `gemini`/),
+      message: expect.stringMatching(/not signed in.*Run `agy login`/),
     });
   });
 });

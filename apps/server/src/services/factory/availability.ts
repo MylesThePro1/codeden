@@ -29,17 +29,16 @@ export interface Unavailable {
 /** Whether a provider can run new work now and, when it can't, why and what fixes it. */
 export interface ProviderRunnable {
   runnable: boolean;
-  /** Why not, as a phrase after its name: "too old (0.36.0, needs 0.68.0+)", "not signed in". */
+  /** Why not, as a phrase after its name: "too old (1.5.20, needs 1.5.30+)", "not signed in". */
   reason: string | null;
   /** When it can run again, when known (a usage limit's reset, a failure's back-off). */
   until: string | null;
-  /** What detection says, e.g. "Gemini CLI 0.36.0 is too old (needs 0.68.0+). Update it." */
+  /** What detection says, e.g. "Antigravity CLI 1.5.20 is too old (needs 1.5.30+). Update it." */
   detail: string | null;
   /** The fix detection names: install, sign in or upgrade, with the command to run. */
   fix: ProviderIssue["fix"] | null;
   /**
-   * One line to show: "Gemini CLI is too old (0.36.0, needs 0.68.0+): run `npm install -g
-   * @google/gemini-cli@latest`". Null when it can run.
+   * One line to show: "Antigravity CLI is too old (1.5.20, needs 1.5.30+): run `agy update`". Null when it can run.
    */
   message: string | null;
 }
@@ -285,7 +284,7 @@ export class ProviderAvailability {
   /**
    * Whether `provider` can run new work now and, when it can't, why, until when, and the fix
    * detection names (the issue's message and command). `name` is the provider's name for the
-   * message ("Gemini CLI"). `ignoreFailures` leaves out the back-off after a factory session
+   * message ("Antigravity CLI"). `ignoreFailures` leaves out the back-off after a factory session
    * failed on it (a person's own Retry decides for itself).
    */
   runnable(

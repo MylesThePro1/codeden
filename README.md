@@ -27,7 +27,7 @@ npx codeden
 2. **Add a project.** Click **+** beside **Projects** and choose **Local folder** or **Clone from GitHub**.
 3. **Pick an agent** in **New session** and send a request. Try *“Give me a tour of this project and show me how to run the tests. Leave the files as they are.”*
 
-CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI and Gemini CLI**. It uses your [local setup](docs/getting-started.md#1-check-the-requirements), including existing subscriptions where supported. You don't need a CodeDen account.
+CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI and Antigravity CLI**. It uses your [local setup](docs/getting-started.md#1-check-the-requirements), including existing subscriptions where supported. You don't need a CodeDen account.
 
 ## How the software factory loop works
 
