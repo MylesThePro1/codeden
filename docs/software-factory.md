@@ -236,6 +236,16 @@ Once a work item is finished (merged, reverted, rejected or failed), the factory
 
 Work that isn't finished keeps its sessions: a pull request escalated to you, a merge whose CI on the default branch is still being watched, and an item that failed only on the size limit while its pull request is open (the PM may still allow it). A session still finishing a turn is never cut off; it is archived once the turn ends. After a **Retry** that starts over (**Rebuild**, or a retry without an open pull request), the earlier attempt's sessions are archived the same way, unless they were archived already. Its pull request (and any the factory still had to close) is closed with a link once the new attempt's pull request is open; until then the panel lists it as superseded. A retry that re-reviews the open pull request keeps the builder (a revise round needs it) and lets the earlier reviewer go. The factory archives an item's sessions only once, so a session you unarchive stays, even through a retry. The scout and its area reviewers are long-lived and never archived this way.
 
+## Try the latest merged app
+
+Choose **Test app** on the project or pipeline, or the monitor with a play symbol on the 3D floor. Check the branch, commit and commands. **Start app** sets up a separate checkout on the computer running CodeDen. **Open app** opens the local address in your browser. Closing the dialog leaves the server running. Use **Stop** there to end it.
+
+CodeDen reads `devServer` and `setup` from `.codeden/project.json` on the GitHub default branch. For example, `{"devServer":{"command":"pnpm dev","cwd":"web","port":5173},"setup":["pnpm install --frozen-lockfile"]}`. Without a configured command it looks for a root package.json with a dev or start script and picks a package manager from the lockfile. Set the port when the server does not print its URL. Keep credentials outside source control. This checkout does not copy your untracked files or .env.
+
+Start only projects you trust. The commands and subsequent merged code run on your computer. CodeDen checks GitHub every 30 seconds while running and after factory merges. A new revision restarts the app, which can reset unsaved in-app state. Reopen or reload the browser tab if the app doesn't reconnect. Changed launch commands require another confirmation.
+
+After a merge CodeDen also fetches the default branch in the project folder. It only fast-forwards a clean checkout of that branch tracking the matching origin, without switching branches, stashing work or discarding local commits. The preview can follow GitHub even when local changes prevent that fast-forward.
+
 ## Who the factory works for
 
 On a public repository anyone can open an issue, and an issue is a prompt for a coding agent. So the factory only takes on issues by **trusted authors**:

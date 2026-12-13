@@ -91,6 +91,7 @@ export function prDecidedOutside(
     mergedAt: merged ? (i.mergedAt ?? at) : i.mergedAt,
     finishedAt: i.finishedAt ?? at,
   }));
+  if (merged) ctx.onMerged?.(item.projectId);
   closeInboxFor(ctx, item.id, merged ? "merged" : "closed");
 }
 
@@ -246,6 +247,7 @@ export async function autoMerge(
       nudges: { ...kept.nudges, ...Object.fromEntries(unverified) },
     };
   });
+  ctx.onMerged?.(project.id);
   withdrawRequests(ctx, current);
   const ready = ctx.inbox.find(readyInboxId(current.id));
   if (ready?.status === "open") ctx.inbox.close(ready, "resolved", { note: "merged" });

@@ -419,6 +419,25 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
 
   return {
     status: (id) => delay(status(id), 140),
+    preview: async (_id, action) => ({
+      phase: action ? "ready" : "idle",
+      branch: "main",
+      sha: action ? "2b0af3d" : null,
+      syncedAt: now(),
+      localNote: null,
+      plan: action
+        ? {
+            id: "mock",
+            command: "pnpm run dev",
+            cwd: ".",
+            port: 5173,
+            setup: ["pnpm install --frozen-lockfile"],
+          }
+        : null,
+      url: null,
+      error: action?.action === "start" ? "The demo does not run local commands." : null,
+      output: "",
+    }),
     item: (id, itemId) => delay({ item: item(id, itemId), cost: find(id, itemId).cost }),
     screenshots: (id) =>
       delay(

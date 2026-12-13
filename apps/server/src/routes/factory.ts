@@ -5,6 +5,7 @@ import {
   type FactoryItemResponse,
   type FactoryItemStepTimes,
   type FactoryLessonResponse,
+  FactoryPreview,
   FactoryRetryOptions,
   type FactoryScorecard,
   FactoryScorecardQuery,
@@ -16,6 +17,7 @@ import {
   type FactoryStepTimes,
   FactoryStepTimesQuery,
   KillSwitchRequest,
+  PreviewAction,
   PutVisionRequest,
   SetAutonomyModeRequest,
 } from "@codeden/contracts";
@@ -46,6 +48,12 @@ import { jsonBody, queryOf } from "./validate";
 export function projectFactoryRoutes(s: AppServices) {
   const f = s.factory;
   return new Hono()
+    .get("/:id/factory/preview", (c) =>
+      c.json(FactoryPreview.parse(s.previews.status(c.req.param("id")))),
+    )
+    .post("/:id/factory/preview", jsonBody(PreviewAction), async (c) =>
+      c.json(FactoryPreview.parse(await s.previews.act(c.req.param("id"), c.req.valid("json")))),
+    )
     .get("/:id/factory", async (c) => c.json(await f.status(c.req.param("id"))))
     .put("/:id/autonomy", jsonBody(SetAutonomyModeRequest), async (c) =>
       c.json(await f.setMode(c.req.param("id"), c.req.valid("json"))),

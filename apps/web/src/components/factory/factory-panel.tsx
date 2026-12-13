@@ -5,6 +5,7 @@ import { AlertTriangle, Factory, FileText, Newspaper, Play, SlidersHorizontal } 
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { IconAction } from "@/components/common/icon-action";
+import { AppPreviewButton } from "@/components/factory/app-preview";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
@@ -150,6 +151,7 @@ export function FactoryPanel({ project }: { project: Project }) {
           </div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1">
+          <AppPreviewButton projectId={projectId} />
           <OpenFactoryViewButton projectId={projectId} variant="outline" />
           {f.loopState === "paused" && !f.drain && (
             <Button size="sm" onClick={() => resume.mutate()} disabled={resume.isPending}>

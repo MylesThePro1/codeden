@@ -9,6 +9,7 @@ import {
   type FactoryLesson,
   FactoryLessonResponse,
   FactoryLoop,
+  FactoryPreview,
   type FactoryRetryOptions,
   FactoryScorecard,
   FactoryScreenshots,
@@ -21,6 +22,7 @@ import {
   type KillSwitchMode,
   type KillSwitchRequestInit,
   KillSwitchResponse,
+  type PreviewAction,
   type ScorecardDays,
   type SetAutonomyModeRequestInit,
   SetAutonomyModeResponse,
@@ -36,6 +38,7 @@ import type { Fetcher } from "./http";
  */
 export interface FactoryApi {
   status(projectId: string): Promise<FactoryStatus>;
+  preview(projectId: string, action?: PreviewAction): Promise<FactoryPreview>;
   /** One work item with what it cost so far. */
   item(projectId: string, itemId: string): Promise<FactoryItemResponse>;
   /** Recent browser captures for the factory floor. */
@@ -150,6 +153,10 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
   const p = (id: string) => `/projects/${enc(id)}`;
   const item = (v: unknown) => FactoryItemResponse.parse(v).item;
   return {
+    preview: (id, action) =>
+      action
+        ? post(`${p(id)}/factory/preview`, action, (v) => FactoryPreview.parse(v))
+        : get(`${p(id)}/factory/preview`, (v) => FactoryPreview.parse(v)),
     status: (id) => get(`${p(id)}/factory`, (v) => FactoryStatus.parse(v)),
     item: (id, itemId) =>
       get(`${p(id)}/factory/items/${enc(itemId)}`, (v) => FactoryItemResponse.parse(v)),
