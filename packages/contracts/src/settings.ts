@@ -261,15 +261,23 @@ export const Settings = z.object({
       killSwitch: z.boolean().default(false),
     })
     .prefault({}),
-  /**
-   * Worktree cleanup (§9). Archiving a session removes its worktree (unless it has uncommitted changes and isn't forced); with `cleanup` on,
-   * worktrees of sessions inactive for `afterDays` are removed too, unless the session's pull
-   * request is still open or the worktree has uncommitted changes.
-   */
+  /** Policy v2 applies to existing installations as well as new work. */
   worktrees: z
     .object({
+      policy: z.literal(2).default(2),
       cleanup: z.boolean().default(true),
-      afterDays: z.int().min(1).max(365).default(7),
+      afterDays: z.int().min(1).max(365).default(1),
+      mergedMinutes: z.int().min(0).max(1440).default(30),
+      idleMinutes: z.int().min(1).max(1440).default(15),
+      budgetGiB: z.number().min(1).max(100000).default(20),
+      reserveGiB: z.number().min(0).max(100000).default(10),
+      maxRetained: z.int().min(1).max(1000).default(12),
+      maxRunners: z.int().min(1).max(100).default(4),
+      monthlyUsd: z.number().nonnegative().default(0),
+      hourlyUsd: z.number().nonnegative().default(0),
+      remoteOnly: z.enum(["off", "docker", "upstash-box"]).default("off"),
+      retireBranches: z.boolean().default(false),
+      branchDays: z.int().min(1).max(3650).default(30),
     })
     .prefault({}),
   /**

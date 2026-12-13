@@ -15,6 +15,7 @@ import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
 import { SandboxService } from "./execution/sandboxes";
+import { UpstashBackend } from "./execution/upstash";
 import { writeJsonFile } from "./json-file";
 import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
@@ -230,10 +231,12 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const sandboxes = new SandboxService({
     db: database.db,
     hub: runners,
+    settings: () => settings.get().worktrees,
+    home: paths.home,
+    box: new UpstashBackend(paths.home),
     docker:
       opts.executionBackends?.docker ??
       new DockerBackend({ home: paths.home, exec, gitIdentity: () => gitIdentity(exec), log }),
-    // Sandboxes run only providers that need no credentials yet: Fake, when the server has it.
     fake: opts.enableFakeProvider === true,
     connectTimeoutMs: opts.sandboxConnectTimeoutMs,
     log,

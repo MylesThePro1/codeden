@@ -20,6 +20,7 @@ import type {
   UserInput,
   WorkProgress,
   WorkScope,
+  WorkspaceState,
 } from "@codeden/contracts";
 import {
   index,
@@ -75,7 +76,7 @@ export const projects = sqliteTable(
     /** Agent sessions run with `CI=true` (§4.2); the migration keeps it on for every project. */
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
-    executionBackend: text("execution_backend", { enum: ["local", "docker"] })
+    executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
       .notNull()
       .default("local"),
     pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
@@ -127,6 +128,7 @@ export const sessions = sqliteTable(
     endedAt: text("ended_at"),
     archivedAt: text("archived_at"),
     worktreeRemovedAt: text("worktree_removed_at"),
+    workspace: json<WorkspaceState>("workspace"),
     /** The session this one was forked from, and the checkpoint its worktree started at. */
     forkedFrom: json<ForkOrigin>("forked_from"),
     /** Accumulated usage (server-side projection; not part of the `Session` entity). */

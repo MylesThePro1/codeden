@@ -78,6 +78,7 @@ export interface FactorySessionsDeps {
   sessions: SessionService;
   repo: SessionRepo;
   runner: RunnerPort;
+  remoteReady?: (id: string) => boolean;
   availability: ProviderAvailability;
   /** Providers turned off in Settings (`settings.providers.disabled`): never chosen for new work. */
   disabled: () => readonly string[];
@@ -131,7 +132,9 @@ export class FactorySessions {
   private blocked(provider: string): Unavailable | null {
     return this.deps.disabled().includes(provider)
       ? TURNED_OFF
-      : this.deps.availability.unavailable(provider);
+      : this.deps.remoteReady?.(provider)
+        ? null
+        : this.deps.availability.unavailable(provider);
   }
 
   /**
@@ -158,6 +161,8 @@ export class FactorySessions {
         message: `${name} is ${reason}`,
       };
     }
+    if (this.deps.remoteReady?.(provider))
+      return { runnable: true, reason: null, detail: null, message: null, until: null, fix: null };
     return this.deps.availability.runnable(provider, name, opts);
   }
 
@@ -327,7 +332,7 @@ export class FactorySessions {
     reviewer: StartOn,
     note: string | null,
     /** The PR's head to review in a fresh worktree; null to use the builder's worktree. */
-    pr: { headBranch: string; baseBranch: string } | null,
+    pr: { headBranch: string; headSha?: string | null; baseBranch: string } | null,
     autoMerge: boolean,
     /** A brief of its own instead of the whole review (a conflict resolution's re-check). */
     text?: string,
@@ -348,7 +353,10 @@ export class FactorySessions {
       workspace = {
         mode: "worktree",
         branch: `codeden/review-${label}-${item.id.slice(0, 4)}-${randomUUID().slice(0, 6)}`,
-        baseRef: `origin/${pr.headBranch}`,
+        baseRef:
+          pr.headSha && /^[0-9a-f]{40,64}$/.test(pr.headSha)
+            ? pr.headSha
+            : `origin/${pr.headBranch}`,
         fetch: true,
       };
       localBase = `origin/${pr.baseBranch}`;
