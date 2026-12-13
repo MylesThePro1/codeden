@@ -44,6 +44,7 @@ export function projectToRow(p: Project): ProjectRow {
     defaultProvider: p.defaultProvider,
     defaultModel: p.defaultModel,
     defaultEffort: p.defaultEffort,
+    defaultSpeed: p.defaultSpeed ?? null,
     autonomy: p.autonomy,
     autonomyMode: p.autonomyMode,
     visionPath: p.visionPath,

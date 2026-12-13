@@ -108,6 +108,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     system: z.string().optional(),
     /** Provider model id; the provider's small default when omitted. */
     model: z.string().optional(),
+    /** Explicit tier for this utility call. */
+    speed: ModelSpeed.optional(),
     timeoutMs: z.int().positive().max(300_000).optional(),
   }),
   /**

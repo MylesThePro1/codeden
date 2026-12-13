@@ -49,6 +49,7 @@ export const emptyChoice: DraftChoice = {
 
 /** A default provider with the model and effort that go with it (model ids are per provider). */
 export interface DefaultAgent {
+  speed?: ModelSpeed | null;
   /** A provider id; `auto` (Settings) or null names none. */
   provider: string | null;
   model: string | null;
@@ -63,6 +64,7 @@ export interface DraftDefaults {
         defaultProvider: string | null;
         defaultModel: string | null;
         defaultEffort: ReasoningEffort | null;
+        defaultSpeed?: ModelSpeed | null;
         autonomy: AutonomyLevel | null;
         /** False when the project folder isn't a git repository (`Project.isGitRepo`). */
         isGitRepo?: boolean;
@@ -127,25 +129,33 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
         provider: project.defaultProvider,
         model: project.defaultModel,
         effort: project.defaultEffort,
+        speed: project.defaultSpeed,
       }
     : null;
   const preset = [projectAgent, defaults.agent].find(
-    (d) => d && d.provider === provider?.id && (d.model !== null || d.effort !== null),
+    (d) =>
+      d &&
+      d.provider === provider?.id &&
+      (d.model !== null || d.effort !== null || d.speed != null),
   );
   const fallback = provider?.models.find((m) => m.isDefault) ?? provider?.models[0];
   const model = (mine ? choice.model : null) ?? preset?.model ?? fallback?.id ?? null;
   const selected =
     provider?.models.find((m) => m.id === model || m.resolvedId === model) ??
     (model === "default" ? fallback : undefined);
+  const speed =
+    mine && choice.speed !== undefined
+      ? choice.speed
+      : !preset?.model || preset.model === model
+        ? preset?.speed
+        : null;
   const autonomy = choice.autonomy ?? project?.autonomy ?? defaults.defaultAutonomy;
   return {
     provider,
     model,
     speed:
-      mine &&
-      provider?.capabilities.modelSpeed &&
-      selected?.speeds?.some((s) => s.id === choice.speed)
-        ? choice.speed
+      provider?.capabilities.modelSpeed && selected?.speeds?.some((s) => s.id === speed)
+        ? speed
         : null,
     effort: provider?.capabilities.reasoningEffort
       ? ((mine ? choice.effort : null) ?? preset?.effort ?? null)
@@ -194,7 +204,7 @@ export function buildStartRequest(
       : {}),
     ...(resolved.provider ? { provider: resolved.provider.id } : {}),
     ...(resolved.model ? { model: resolved.model } : {}),
-    ...(resolved.speed ? { speed: resolved.speed } : {}),
+    speed: resolved.speed ?? null,
     ...(resolved.effort ? { effort: resolved.effort } : {}),
     ...(key ? { workKey: key } : {}),
     // A git project leaves it to the server (a new worktree); a folder that isn't one says so.

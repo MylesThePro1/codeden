@@ -476,6 +476,7 @@ async function startOwnedServer(
       services.usage.stop();
       services.automations.stop();
       services.factory.stop();
+      await services.previews.close();
       services.worktreeCleanup.stop();
       services.unwatchedApprovals.stop();
       services.generatedImages.stop();

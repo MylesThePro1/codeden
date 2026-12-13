@@ -164,7 +164,12 @@ export function ProviderSettings() {
                   value={
                     auto
                       ? null
-                      : { provider: current.provider, model: current.model, effort: current.effort }
+                      : {
+                          provider: current.provider,
+                          model: current.model,
+                          effort: current.effort,
+                          speed: current.speed ?? null,
+                        }
                   }
                   onChange={(next) => update({ providers: { [role]: next } })}
                   footer={(close) => (
@@ -172,7 +177,9 @@ export function ProviderSettings() {
                       active={auto}
                       onClick={() => {
                         update({
-                          providers: { [role]: { provider: "auto", model: null, effort: null } },
+                          providers: {
+                            [role]: { provider: "auto", model: null, effort: null, speed: null },
+                          },
                         });
                         close();
                       }}
@@ -281,17 +288,24 @@ export function UtilitySettings() {
                 : {
                     provider: settings.utilityModel.provider,
                     model: settings.utilityModel.model,
+                    speed: settings.utilityModel.speed ?? null,
                     effort: null,
                   }
             }
             onChange={(next) =>
-              update({ utilityModel: { provider: next.provider, model: next.model } })
+              update({
+                utilityModel: {
+                  provider: next.provider,
+                  model: next.model,
+                  speed: next.speed ?? null,
+                },
+              })
             }
             footer={(close) => (
               <PickerFooterChoice
                 active={utilityAuto}
                 onClick={() => {
-                  update({ utilityModel: { provider: "auto", model: null } });
+                  update({ utilityModel: { provider: "auto", model: null, speed: null } });
                   close();
                 }}
               >

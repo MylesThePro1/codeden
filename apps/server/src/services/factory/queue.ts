@@ -181,6 +181,20 @@ export async function act(
     return { did: "unsettled", loop };
   }
   if (pr.mergeable !== "mergeable" || !approvalCovers(item, sha)) return nothing;
+  // The head can stay the same while checks start, disappear or turn red.
+  const ci = item.checks.find((c) => c.name === "ci");
+  if (
+    pr.checks === "pending" ||
+    pr.checks === "failure" ||
+    (pr.checks === "none" && ci?.state !== "skipped")
+  )
+    return nothing;
+  if (
+    pr.checks === "none" &&
+    loop.tuning.requireCi &&
+    (await ctx.github.ciExpectation(project.id, pr).catch(() => null)) !== "absent"
+  )
+    return nothing;
   return mergeOrUpdate(ctx, project, loop, item, pr, sha, pass);
 }
 
@@ -218,6 +232,20 @@ async function mergeOrUpdate(
     return { did: "nothing", loop };
   }
   if (main.behind === 0) {
+    if (pr.mergeState === "blocked") {
+      return {
+        did: "nothing",
+        loop: failed(
+          ctx,
+          loop,
+          item,
+          sha,
+          "GitHub blocked the merge",
+          "Check required status checks and reviews on the target branch",
+          true,
+        ),
+      };
+    }
     const path = item.nudges[QUEUE_UPDATED] ? "retested" : "current";
     const merged = await autoMerge(ctx, project, loop, item, pr, item.checks, { path });
     return afterMerge(ctx, loop, item, sha, merged);

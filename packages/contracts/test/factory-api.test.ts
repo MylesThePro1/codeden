@@ -7,6 +7,7 @@ import {
   FactoryDecisionRequest,
   FactoryDigest,
   FactoryFileFollowUpRequest,
+  FactoryFileIssueRequest,
   FactoryItem,
   FactoryLimits,
   FactoryLoop,
@@ -27,11 +28,14 @@ import {
   REVIEW_SUMMARY_TRUNCATED,
   ReviewVerdict,
   ReviewVerdictSubmission,
+  RoleDefaults,
   SCOUT_UNAVAILABLE,
+  ScoutState,
   ScoutStatus,
   SetAutonomyModeRequest,
   sameFollowUpTitle,
   truncateReviewSummary,
+  UpdateProjectRequest,
 } from "../src";
 import { ts } from "./fixtures";
 
@@ -158,6 +162,19 @@ describe("factory API contracts (§10.1)", () => {
 
   it("round-trips items, loops and the item event", () => {
     expect(FactoryItem.parse(item)).toEqual(item);
+    const request = FactoryFileIssueRequest.parse({
+      title: "Queue work",
+      summary: "After the API",
+      type: "feature",
+      acceptanceCriteria: ["Can queue"],
+      dependsOn: [42],
+    });
+    expect(FactoryFileIssueRequest.parse(JSON.parse(JSON.stringify(request)))).toEqual(request);
+    expect(
+      FactoryItem.parse(JSON.parse(JSON.stringify({ ...item, dependsOn: request.dependsOn })))
+        .dependsOn,
+    ).toEqual([42]);
+    expect(ScoutState.parse({ emptyRounds: 2 }).emptyRounds).toBe(2);
     const finished = {
       ...item,
       stage: "backlog" as const,
@@ -304,6 +321,17 @@ describe("factory API contracts (§10.1)", () => {
       scoutProvider: "codex",
       scoutModel: "gpt-5.5-mini",
     } as const;
+    expect(
+      RoleDefaults.parse(JSON.parse(JSON.stringify({ provider: "codex", speed: "fast" }))).speed,
+    ).toBe("fast");
+    expect(UpdateProjectRequest.parse({ defaultSpeed: "standard" }).defaultSpeed).toBe("standard");
+    const speeds = {
+      builderSpeed: "fast",
+      docsBuilderSpeed: "standard",
+      scoutSpeed: null,
+      reviewerSpeed: "ultrafast",
+    };
+    expect(FactoryTuningPatch.parse(JSON.parse(JSON.stringify(speeds)))).toEqual(speeds);
     const routedTuning = FactoryTuning.parse(routed);
     expect(FactoryTuning.parse(JSON.parse(JSON.stringify(routedTuning)))).toEqual(routedTuning);
     expect(routedTuning).toMatchObject(routed);

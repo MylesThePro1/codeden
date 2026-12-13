@@ -236,6 +236,16 @@ Once a work item is finished (merged, reverted, rejected or failed), the factory
 
 Work that isn't finished keeps its sessions: a pull request escalated to you, a merge whose CI on the default branch is still being watched, and an item that failed only on the size limit while its pull request is open (the PM may still allow it). A session still finishing a turn is never cut off; it is archived once the turn ends. After a **Retry** that starts over (**Rebuild**, or a retry without an open pull request), the earlier attempt's sessions are archived the same way, unless they were archived already. Its pull request (and any the factory still had to close) is closed with a link once the new attempt's pull request is open; until then the panel lists it as superseded. A retry that re-reviews the open pull request keeps the builder (a revise round needs it) and lets the earlier reviewer go. The factory archives an item's sessions only once, so a session you unarchive stays, even through a retry. The scout and its area reviewers are long-lived and never archived this way.
 
+## Try the latest merged app
+
+Choose **Test app** on the project or pipeline, or the monitor with a play symbol on the 3D floor. Check the branch, commit and commands. **Start app** sets up a separate checkout on the computer running CodeDen. **Open app** opens the local address in your browser. Closing the dialog leaves the server running. Use **Stop** there to end it.
+
+CodeDen reads `devServer` and `setup` from `.codeden/project.json` on the GitHub default branch. For example, `{"devServer":{"command":"pnpm dev","cwd":"web","port":5173},"setup":["pnpm install --frozen-lockfile"]}`. Without a configured command it looks for a root package.json with a dev or start script and picks a package manager from the lockfile. Set the port when the server does not print its URL. Keep credentials outside source control. This checkout does not copy your untracked files or .env.
+
+Start only projects you trust. The commands and subsequent merged code run on your computer. CodeDen checks GitHub every 30 seconds while running and after factory merges. A new revision restarts the app, which can reset unsaved in-app state. Reopen or reload the browser tab if the app doesn't reconnect. Changed launch commands require another confirmation.
+
+After a merge CodeDen also fetches the default branch in the project folder. It only fast-forwards a clean checkout of that branch tracking the matching origin, without switching branches, stashing work or discarding local commits. The preview can follow GitHub even when local changes prevent that fast-forward.
+
 ## Who the factory works for
 
 On a public repository anyone can open an issue, and an issue is a prompt for a coding agent. So the factory only takes on issues by **trusted authors**:
@@ -257,7 +267,11 @@ Other guards:
 
 A dark factory adds a **scout**: a long-lived agent that finds the work itself, so you can step back.
 
-When fewer than **Review when fewer than** (`minBacklog`, default 2) items wait to be classified or for an agent, and **Every (hours)** (`discoveryIntervalMin`, default 6 hours) has passed since its last round, the scout runs a **review round**. A threshold of 0 turns scheduled rounds off. **Run scout now** on the factory panel starts a round at any time, skipping the interval and the threshold:
+The scout keeps a backlog of work that can start. **Review when fewer than** (`minBacklog`, default 2) counts queued work without unresolved prerequisites. A productive round can refill a low queue after two minutes, or sooner after a merge. Empty rounds back off to the **Review interval** (`discoveryIntervalMin`, default 6 hours). Existing budget, slot and open PR limits still apply.
+
+The scout can file several steps of the roadmap together. It lists prerequisite issue numbers in `dependsOn` and in the issue body. Independent work can start immediately. Dependent work waits for the prerequisite PRs to merge, even if someone closes an issue without merging. The pipeline shows why work is waiting. Repeated empty rounds with no active work raise an inbox message.
+
+A threshold of 0 turns scheduled rounds off. **Run scout now** on the factory panel starts a round at any time, skipping the interval and the threshold:
 
 1. **Plan.** The scout looks at the app against the vision (what changed since its last round, what is open) and asks for at most **Review areas per round** (`discoveryPerRound`, default 2) review areas with `factory_plan_round`, each with a focus specific to this app.
 2. **Review.** Each review area gets an **area reviewer**: a long-lived reviewer agent focused on one area of the app (UI and UX, performance, security, features, bugs, code quality, test gaps or docs). Each reports findings with `factory_report_findings`.
@@ -304,7 +318,7 @@ CodeDen refuses to switch until all three are in place:
 
 Strongly recommended as well:
 
-- **CI on pull requests.** By default a repository without CI fails the CI check (`requireCi`).
+- **CI on pull requests.** CodeDen detects repositories without CI automatically. Add checks when you have a test suite to run on each pull request.
 - **Branch protection** on your default branch that requires those checks.
 - **An audit command** (for example `pnpm audit --prod`) for the security check.
 - **Protected areas** for anything you never want changed without you.
@@ -380,7 +394,7 @@ Every check must pass before a pull request is ready to merge. Results are recor
 |---|---|
 | **Protected areas** | No changed path is under `.codeden/`, is a license file, or matches a protected glob, the vision file or a deploy file, and no protected topic is mentioned. Paths match whatever their case (`.CODEDEN/` counts as `.codeden/`), and a renamed or copied file counts under its old path as well as its new one. A failure escalates the PR to you |
 | **Size** | The change is within **Largest change** (`maxChangedLines`, default 5,000 added + deleted lines) and **Most files changed** (`maxChangedFiles`, no limit by default). Lockfiles and generated or vendored files (such as drizzle-kit's migration snapshots) don't count. The PM can allow a bigger change that can't be split |
-| **CI** | The PR's checks are green. While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). No checks on the head commit wait 10 minutes from when that head appeared, then count as "CI never started" (see [below](#failures-outside-the-work)), unless `requireCi` is off |
+| **CI** | The PR's checks are green. While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). After a minute without checks on a new head, CodeDen checks branch rules and active workflows. It skips CI only when no check is expected. Required checks and unreadable status go to the inbox after ten minutes. Running checks get the watch timeout (at least an hour). Changing the head restarts the clock |
 | **Review** | The independent reviewer approves against the issue, the spec and the vision. Skipped for docs-only changes in the docs pipeline, and for work that reached review while [reviews were off](#turning-reviews-off) ("Review disabled in settings") |
 | **Tests** | Test files changed (or the change is only docs or config), and the reviewer agrees the tests the change needs exist. Without a review, a code change must come with test changes |
 | **Test results** | The PR description has a `## Test results` section, or test output was attached with `attach_evidence`. Skipped when no code changed |
@@ -477,7 +491,7 @@ This also covers a builder that finished without a pull request because there wa
 Three things go to your inbox and to the project manager, because the factory can't settle them by itself:
 - an item whose PR still conflicts after its one rebuild;
 - a protected area;
-- CI that can never run: GitHub Actions turned off, or no active workflow. Turn them on and retry the item, or turn off **Require CI**.
+- Missing required checks or a CI status CodeDen cannot verify. Check GitHub access, branch rules and workflow triggers, then retry the item.
 
 In a dark factory each one arrives as a [recorded decision](#nobody-waits-on-you-in-a-dark-factory) flagged for you, so the daily digest lists it. Nothing waits silently on a PR.
 
@@ -510,11 +524,11 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `maxReviewRounds` | Merge checks: Review rounds (how many times the reviewer may review a pull request before a request for changes fails the item; `0` turns reviews off). Settings saved before review rounds existed read as their old revise rounds plus one, which reviews exactly as before | `3` |
 | `maxFixAttempts` | Merge checks: Fix rounds (revise rounds before a failed CI run or merge check fails the item; revisions a review asked for count too) | `2` |
 | `watchTimeoutMin` | Merge checks: Watch main CI (minutes) (after an automatic merge; a failure while watched reverts it) | `120` |
-| `requireCi` | Merge checks: Require CI | `true` |
+| `requireCi` | Merge checks: Wait for configured CI | `true` |
 | `learnFromReviews` | Merge checks: Learn from reviews (reviewers record [lessons](#lessons-the-factory-learns-from-its-reviews), and new builders and reviewers get them) | `true` |
 | `auditCommand` | Merge checks: Audit command | none |
 | `minBacklog` | The scout: Review when fewer than (issues waiting; `0` turns scheduled rounds off) | `2` |
-| `discoveryIntervalMin` | The scout: Every (hours) | `360` (minutes) |
+| `discoveryIntervalMin` | The scout: Review interval (hours) | `360` (minutes) |
 | `discoveryPerRound` | The scout: Review areas per round | `2` |
 | `maxIssuesPerRound` | The scout: Issues per round | `3` |
 | `builderProvider` / `builderModel` / `builderEffort` | Agents: Builder provider / Builder model / Builder effort (feature and bug builds, and docs builds unless a docs builder is chosen) | `auto` (**Automatic**: the project's provider, else the agent role's) / `null` (the provider's default) / `null` (the model's default) |

@@ -12,6 +12,7 @@ import { errorMessage } from "../errors";
 import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
 import { authorAssociation } from "../github/graphql";
+import { type CiExpectation, ciExpectation } from "./ci-policy";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
 import * as revertOps from "./github-port-revert";
@@ -23,6 +24,8 @@ export interface FactoryPr {
   body: string;
   headSha: string | null;
   headBranch: string;
+  baseBranch?: string;
+  reportedChecks?: number;
   /** Combined state of CI on the head commit. */
   checks: ChecksState;
   failedChecks: string[];
@@ -134,6 +137,7 @@ export interface FactoryGithub {
   mergedPrClosing(projectId: string, issueNumber: number): GitHubPrRef | null;
   /** The PR a session opened (or whose head is its branch), if known. */
   prForSession(projectId: string, sessionId: string, branch: string | null): GitHubPrRef | null;
+  ciExpectation(projectId: string, pr: FactoryPr): Promise<CiExpectation>;
   prDetails(projectId: string, number: number): Promise<FactoryPr>;
   /** Screenshots and test output attached to the PR (or its issue) with `attach_evidence`. */
   evidence(projectId: string, prNumber: number, issueNumber: number | null): Promise<PrEvidence>;
@@ -166,11 +170,6 @@ export interface FactoryGithub {
   updateBranch(projectId: string, number: number, expectedHeadSha: string): Promise<void>;
   /** Comment on a pull request, then close it (a rebuild replaced it). */
   closePr(projectId: string, number: number, comment: string): Promise<void>;
-  /**
-   * Whether CI can run on the repository: Actions enabled with an active workflow. Null when
-   * GitHub doesn't say.
-   */
-  actionsAvailable(projectId: string): Promise<boolean | null>;
   /**
    * Open a PR reverting a squash merge when it is still the head of the default branch;
    * null when main moved on (the loop then asks an agent to write the revert).
@@ -288,6 +287,10 @@ export class GithubFactoryPort implements FactoryGithub {
     return pr ? { number: pr.number, url: pr.url, state: pr.state, title: pr.title } : null;
   }
 
+  ciExpectation(projectId: string, pr: FactoryPr) {
+    return ciExpectation(this.github, projectId, pr);
+  }
+
   async prDetails(projectId: string, number: number): Promise<FactoryPr> {
     const pr = await this.github.getPrDetails(githubPrId(projectId, number));
     // Read pinned to this read's head commit, so it is that head's (`diffKeyAt`).
@@ -301,6 +304,8 @@ export class GithubFactoryPort implements FactoryGithub {
       body: pr.body,
       headSha: pr.headSha,
       headBranch: pr.headBranch,
+      baseBranch: pr.baseBranch,
+      reportedChecks: pr.checks.total,
       checks: pr.checks.state,
       failedChecks: pr.checks.checks
         .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
@@ -403,10 +408,6 @@ export class GithubFactoryPort implements FactoryGithub {
 
   closePr(projectId: string, number: number, comment: string): Promise<void> {
     return prOps.closePr(this.github, projectId, number, comment);
-  }
-
-  actionsAvailable(projectId: string): Promise<boolean | null> {
-    return prOps.actionsAvailable(this.github, projectId);
   }
 
   async shareVision(projectId: string, path: string, contents: string) {

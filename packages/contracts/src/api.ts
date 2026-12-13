@@ -99,6 +99,8 @@ export const UpdateProjectRequest = z.object({
   defaultModel: z.string().trim().min(1).max(200).nullable().optional(),
   /** The effort that goes with the default model (`Project.defaultEffort`). */
   defaultEffort: ReasoningEffort.nullable().optional(),
+  /** Speed for the project default model. */
+  defaultSpeed: ModelSpeed.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
   timezone: z.string().nullable().optional(),
   defaultBranch: z.string().nullable().optional(),
@@ -175,7 +177,7 @@ export const StartSessionRequest = z.object({
   model: z.string().min(1).optional(),
   effort: ReasoningEffort.optional(),
   /** Explicit speed on a model that offers speed selection. */
-  speed: ModelSpeed.optional(),
+  speed: ModelSpeed.nullable().optional(),
   autonomy: AutonomyLevel.optional(),
   /**
    * Start in plan mode: the agent explores and proposes a plan, and implements only once the
@@ -285,6 +287,8 @@ export const HandoffSessionRequest = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   /** The reasoning effort, chosen the same way as `model`. */
   effort: ReasoningEffort.nullable().optional(),
+  /** Keep the speed only for the same provider and model. */
+  speed: ModelSpeed.nullable().optional(),
   /** Defaults to the source's title followed by "(to <provider>)". */
   title: z.string().trim().min(1).max(200).optional(),
   /** What the new session should do next, added to the brief; "continue" when omitted. */
@@ -316,6 +320,8 @@ export const ReviewSessionRequest = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   /** The reasoning effort, chosen the same way as `model`. */
   effort: ReasoningEffort.nullable().optional(),
+  /** Keep the speed only for the same provider and model. */
+  speed: ModelSpeed.nullable().optional(),
   /** Defaults to "Review: " followed by the source's title. */
   title: z.string().trim().min(1).max(200).optional(),
   /** What the reviewer should look at most closely, added to the brief. */

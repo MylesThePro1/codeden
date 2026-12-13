@@ -12,6 +12,7 @@ import {
   pipelineStep,
   type ScoutStatus,
 } from "@codeden/contracts";
+import { diagnoseStall, nextDiscovery } from "./backlog";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { drainStatus } from "./drain";
 import { heldFollowUps } from "./follow-ups-held";
@@ -44,6 +45,7 @@ export function workItem(
     id: i.id,
     title: i.title,
     workKey: i.workKey,
+    dependsOn: i.dependsOn,
     issue: i.issue,
     pr: i.pr,
     score: i.score,
@@ -137,6 +139,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   return {
     projectId,
     mode: project.autonomyMode,
+    stallReason: diagnoseStall(ctx, project, loop)?.reason,
     experimental: isFactoryMode(project.autonomyMode),
     loopState: project.killSwitch || globalKill ? "stopped" : loop.state,
     pausedReason: loop.pausedReason,
@@ -178,7 +181,8 @@ function scoutStatus(
   loop: FactoryLoop,
   spend: { usd: number; tokens: number },
 ): ScoutStatus {
-  const { scout, tuning } = loop;
+  const { scout } = loop;
+  const due = nextDiscovery(ctx, loop);
   const round = scout.round;
   const active = (id: string) => {
     const s = ctx.repo.find(id)?.session;
@@ -198,12 +202,7 @@ function scoutStatus(
     filed: round?.filed ?? 0,
     lastRoundAt: scout.lastRoundAt,
     lastRoundNote: scout.lastRoundNote,
-    nextRoundAt:
-      round || !scout.lastRoundAt || tuning.minBacklog === 0
-        ? null
-        : new Date(
-            Date.parse(scout.lastRoundAt) + tuning.discoveryIntervalMin * 60_000,
-          ).toISOString(),
+    nextRoundAt: due === null ? null : new Date(Math.max(ctx.now().getTime(), due)).toISOString(),
     rounds: scout.rounds,
     runNowBlockedBy: scoutNowBlocker(project, loop, scoutNowFacts(ctx, project, loop, spend)),
     heldFollowUps: heldFollowUps(ctx, project.id),

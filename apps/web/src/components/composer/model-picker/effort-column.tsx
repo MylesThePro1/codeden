@@ -35,6 +35,7 @@ function onColumnKeyDown(e: KeyboardEvent<HTMLDivElement>, onBack: () => void) {
  * when the model has no levels, so switching models never resizes the popover.
  */
 export function EffortColumn({
+  offerEffort,
   modelLabel,
   missing,
   levels,
@@ -47,6 +48,7 @@ export function EffortColumn({
   onBack,
 }: {
   modelLabel: string;
+  offerEffort: boolean;
   /** The chosen model is no longer in the provider's list. */
   missing?: boolean;
   levels: ReasoningEffort[];
@@ -65,10 +67,12 @@ export function EffortColumn({
       className="flex min-h-0 w-44 shrink-0 flex-col border-l border-border bg-muted/30 overflow-y-auto max-sm:max-h-[min(18rem,40dvh)] max-sm:w-full max-sm:border-t max-sm:border-l-0"
     >
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-3 py-2 text-xs">
-        <span className="font-medium text-muted-foreground">Effort</span>
+        <span className="font-medium text-muted-foreground">
+          {offerEffort ? "Effort" : "Model"}
+        </span>
         <span className="min-w-0 wrap-anywhere text-xs text-foreground">{modelLabel}</span>
       </div>
-      {levels.length === 0 ? (
+      {!offerEffort ? null : levels.length === 0 ? (
         <p className="px-3 py-2.5 text-xs text-muted-foreground">
           {missing
             ? "This model isn't in the provider's list any more. Pick another to set its effort."
@@ -111,26 +115,70 @@ export function EffortColumn({
         </div>
       )}
       {speeds.length > 0 && (
-        <div className="mt-auto space-y-1.5 border-t border-border px-3 py-2.5">
-          <label className="block text-xs max-sm:flex max-sm:items-center max-sm:gap-3">
-            <span className="mb-1.5 flex items-center gap-1 font-medium max-sm:mb-0">
-              <Zap aria-hidden className="size-3.5" /> Speed
-            </span>
-            <select
-              className="h-8 w-full rounded-md border border-border bg-background px-1.5 text-xs"
-              value={speed ?? ""}
-              onChange={(e) => onSpeed(speeds.find((s) => s.id === e.target.value)?.id ?? null)}
+        <div className="mt-auto space-y-1.5 border-t border-border p-2">
+          <div className="flex items-center justify-between px-1 text-2xs text-muted-foreground">
+            <span>Speed</span>
+            <button
+              type="button"
+              title="Use the provider’s own speed"
+              className="cursor-pointer rounded hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => onSpeed(null)}
             >
-              <option value="">Provider default</option>
-              {speeds.map((s) => (
-                <option key={s.id} value={s.id} title={s.description}>
-                  {SPEED_NAME[s.id]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="text-2xs leading-snug text-muted-foreground">
-            {speeds.find((s) => s.id === speed)?.description ?? "Faster speeds may cost more."}
+              {speed === null || speed === undefined
+                ? "Default"
+                : speed === "standard"
+                  ? "Standard · Reset"
+                  : "Reset"}
+            </button>
+          </div>
+          {speeds
+            .filter((s) => s.id !== "standard")
+            .map((tier) => {
+              const active = tier.id === speed;
+              return (
+                <button
+                  key={tier.id}
+                  data-speed
+                  type="button"
+                  aria-pressed={active}
+                  title={tier.description ?? "Higher speeds may cost more"}
+                  className={cn(
+                    "flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    active
+                      ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                      : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                  onClick={() =>
+                    onSpeed(
+                      active
+                        ? speeds.some((s) => s.id === "standard")
+                          ? "standard"
+                          : null
+                        : tier.id,
+                    )
+                  }
+                >
+                  <Zap aria-hidden className={cn("size-4", active && "fill-current")} />
+                  {SPEED_NAME[tier.id]}
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "ml-auto flex h-3.5 w-6 items-center rounded-full px-0.5",
+                      active ? "bg-amber-500" : "bg-muted-foreground/40",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-2.5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none",
+                        active && "translate-x-2.5",
+                      )}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          <p className="px-1 text-2xs leading-snug text-muted-foreground">
+            Faster speeds may cost more.
           </p>
         </div>
       )}
@@ -143,7 +191,7 @@ export function focusEffort(root: HTMLElement | null): boolean {
   const column = root?.querySelector("[data-picker-effort]");
   const row =
     column?.querySelector<HTMLElement>('[data-effort][aria-checked="true"]') ??
-    column?.querySelector<HTMLElement>("[data-effort],select");
+    column?.querySelector<HTMLElement>("[data-effort],[data-speed]");
   row?.focus();
   return Boolean(row);
 }

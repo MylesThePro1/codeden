@@ -133,6 +133,7 @@ export interface FactoryServiceDeps {
   /** The session archive path (`WorktreeCleanup.archive`): hides it and removes its worktree. */
   archiveSession: (sessionId: string) => Promise<unknown>;
   options?: FactoryOptions;
+  onMerged?: (projectId: string) => void;
   log?: (message: string) => void;
 }
 
@@ -219,6 +220,7 @@ export class FactoryService {
       settle: () => wait(deps.options?.settleMs ?? 2_000),
       setKillSwitch: (projectId, on) => this.writeKillSwitch(projectId, on),
       now: deps.options?.now ?? (() => new Date()),
+      onMerged: deps.onMerged,
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
       log: deps.log,
     };

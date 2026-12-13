@@ -7,6 +7,7 @@ import {
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import { builderWanted, chooseAgent } from "./agent-choice";
+import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
 import { closedIssueOf, settleClosedIssues } from "./closed-issues";
@@ -196,7 +197,9 @@ export async function runTick(
   if (project.autonomyMode === "dark_factory" && !drained) {
     loop = await advanceScout(ctx, project, loop);
   }
-  return save(ctx, { ...loop, state: deriveState(ctx, projectId, loop) }, now);
+  const next = { ...loop, state: deriveState(ctx, projectId, loop) };
+  watchBacklog(ctx, project, next);
+  return save(ctx, next, now);
 }
 
 /** One item's step: an error is noted on the item and never stops the tick. */
@@ -231,7 +234,7 @@ function deriveState(ctx: FactoryContext, projectId: string, loop: FactoryLoop):
 }
 
 /** Notes the scheduler writes on queued items (replaced or cleared as things change). */
-const HOLD_NOTE = /^(Waiting: finishing open work|Deferred: likely overlaps)/;
+const HOLD_NOTE = /^(Waiting for issue|Waiting: finishing open work|Deferred: likely overlaps)/;
 
 /** Say why a queued item waits (`note`), or clear such a note once it no longer holds (null). */
 function scheduleNote(ctx: FactoryContext, itemId: string, note: string | null): void {
@@ -283,6 +286,7 @@ async function assignAgents(
     .filter((i) => i.source !== "revert" && (!only || only.has(i.id)) && !itemHeld(ctx, i));
   const queue = scheduleOrder(queued.sort(queueOrder), openPrFiles(ctx, project));
   const vision = visionOf(project).text;
+  const index = issueIndex(ctx, project.id);
   let full = false;
   for (const { item, overlap } of queue) {
     if (closedIssueOf(ctx, project.id, item)) {
@@ -292,6 +296,15 @@ async function assignAgents(
         reason: "The issue was closed on GitHub",
         finishedAt: ctx.now().toISOString(),
       }));
+      continue;
+    }
+    const needs = blockedBy(item, index);
+    if (needs.length) {
+      scheduleNote(
+        ctx,
+        item.id,
+        `Waiting for issue${needs.length === 1 ? "" : "s"} ${needs.map((n) => `#${n}`).join(", ")} to merge`,
+      );
       continue;
     }
     const takesRoom = !finishesOpenWork(ctx, item);

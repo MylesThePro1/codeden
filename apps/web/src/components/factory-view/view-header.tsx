@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { AppPreviewButton } from "@/components/factory/app-preview";
 import { ExperimentalBadge } from "@/components/factory/autonomy-dialog";
 import { ResetBudgetButton } from "@/components/factory/budget-reset";
 import { DrainChip } from "@/components/factory/drain-chip";
@@ -238,6 +239,7 @@ export function ViewHeader({
           </button>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <AppPreviewButton projectId={project.id} compact />
           {view.available && <ViewModeToggle view={view} />}
           {killSwitch}
           <Popover>
@@ -314,6 +316,7 @@ export function ViewHeader({
         <FactoryRunButtons f={f} stopped={stopped} />
         {killSwitch}
         <FactoryGuideButton />
+        <AppPreviewButton projectId={project.id} />
         {boardAction}
         {view.available && <ViewModeToggle view={view} />}
         {fullScreen}

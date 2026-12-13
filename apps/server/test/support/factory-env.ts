@@ -234,6 +234,7 @@ export function createFactoryEnv(
         scope: { projectId: req.projectId, ...req.scope },
         provider,
         model: req.model ?? null,
+        speed: req.speed ?? null,
         status: "running",
         issue: req.issue ?? null,
         cwd: existing ?? worktreePath ?? dir,
@@ -299,7 +300,13 @@ export function createFactoryEnv(
   const runner = {
     providers: () =>
       env.providers.map(
-        (id) => ({ id, displayName: id, models: env.models[id] ?? [] }) as ProviderInfo,
+        (id) =>
+          ({
+            id,
+            displayName: id,
+            models: env.models[id] ?? [],
+            capabilities: { modelSpeed: env.models[id]?.some((m) => m.speeds?.length) },
+          }) as ProviderInfo,
       ),
     isConnected: () => true,
     // Provider detection: installed and signed in unless a test says otherwise.
