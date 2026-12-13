@@ -278,7 +278,13 @@ export const Settings = z.object({
       remoteOnly: z.enum(["off", "docker", "upstash-box"]).default("off"),
       /** Explicit approval to back up and release clean, finished factory Boxes. */
       factoryBoxBackups: z.boolean().default(false),
-      /** Hold user-started Box tasks for a provider login in the Box terminal. */
+      /** Only trusted projects explicitly selected here may reuse a Box. */
+      personalBoxProjects: z.array(z.string().min(1).max(200)).max(500).default([]),
+      /** Delegated factory Boxes are separate from personal subscriptions. */
+      factoryBoxProjects: z.array(z.string().min(1).max(200)).max(500).default([]),
+      /** Per project, provider and purpose. Global runner limits still apply. */
+      poolSize: z.int().min(1).max(20).default(2),
+      /** Allow interactive subscription approval on a private Box. */
       boxDeviceLogin: z.boolean().default(false),
       retireBranches: z.boolean().default(false),
       branchDays: z.int().min(1).max(3650).default(30),

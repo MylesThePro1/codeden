@@ -83,6 +83,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     result: s.result ?? null,
     archivedAt: s.archivedAt ?? null,
     worktreeRemovedAt: s.worktreeRemovedAt ?? null,
+    boxIdentity: s.boxIdentity ?? null,
     workspace: s.workspace ?? null,
     forkedFrom: s.forkedFrom ?? null,
     startError: s.startError ?? null,
@@ -91,7 +92,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
 }
 
 export function rowToSession(r: SessionRow): Session {
-  return Session.parse(r);
+  return Session.parse({ ...r, boxIdentity: r.boxIdentity ?? undefined });
 }
 
 export function inboxToRow(i: InboxItem): InboxRow {

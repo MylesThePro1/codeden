@@ -1,5 +1,6 @@
 import { Sparkles } from "lucide-react";
 import { useMemo } from "react";
+import { BoxLoginControls } from "@/components/box-login-controls";
 import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
@@ -100,6 +101,14 @@ export function ThreadView({
   return (
     <div key={session.id} className="workspace-enter flex min-h-0 flex-1 flex-col">
       <ThreadHeader session={session} running={running} />
+      {session.workspace?.waiting?.login && !session.workspace.paused && (
+        <div className="border-b bg-muted/40 p-3">
+          <BoxLoginControls
+            recordId={session.workspace.waiting.login.name.replace(/^codeden-/, "")}
+            sessionId={session.id}
+          />
+        </div>
+      )}
       {overview}
       <McpNotice session={session} />
       {error ? (

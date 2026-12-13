@@ -168,7 +168,7 @@ export class RunnerLimits {
       };
     });
   }
-  async admit<T>(kind: string, records: RunnerRecord[], create: boolean, fn: () => Promise<T>) {
+  check(kind: string, records: RunnerRecord[], create: boolean) {
     const pending = this.pending.get(kind) ?? 0;
     const policy = this.policy?.();
     if (policy) {
@@ -190,6 +190,10 @@ export class RunnerLimits {
       )
         fail("Estimated monthly cost limit reached or hourly rate missing");
     }
+  }
+  async admit<T>(kind: string, records: RunnerRecord[], create: boolean, fn: () => Promise<T>) {
+    this.check(kind, records, create);
+    const pending = this.pending.get(kind) ?? 0;
     this.pending.set(kind, pending + 1);
     try {
       return await fn();

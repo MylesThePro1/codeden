@@ -21,6 +21,7 @@ const titles = {
   pin: "Pin",
   unpin: "Unpin",
   save: "Save and release",
+  "return-box": "Return to pool",
   "backup-box": "Back up and delete Box",
   release: "Release",
   finish: "Finish and release",
@@ -30,6 +31,8 @@ const titles = {
   restore: "Restore",
 };
 const reasons = {
+  "return-box":
+    "Stop this task, verify a Git backup on the server and clear its clean checkout. The paused Box keeps its sign-in, tools and other files for the next trusted task. Storage charges may apply.",
   release:
     "Clean folders will be checked again before removal. Conversations and recovery references stay available.",
   "backup-box":
@@ -47,6 +50,7 @@ const reasons = {
 type Action = WorkspaceAction["action"];
 type Plan = { action: Action; rows: StorageRow[] };
 
+import { PrivateBoxes } from "./private-boxes";
 import { Policy } from "./storage-policy";
 export function StorageSettings() {
   const client = useClient();
@@ -256,6 +260,14 @@ export function StorageSettings() {
           <Workspace
             key={row.sessionId}
             row={row}
+            pooled={
+              !!data?.accounts?.some(
+                (a) =>
+                  a.sessionId === row.sessionId &&
+                  a.purpose !== "dedicated" &&
+                  a.state === "leased",
+              )
+            }
             group={group(row)}
             disabled={busy}
             choose={(action) => setPlan({ action, rows: [row] })}
@@ -267,6 +279,29 @@ export function StorageSettings() {
           </Button>
         )}
       </SettingsSection>
+      <PrivateBoxes accounts={data?.accounts ?? []} refresh={refresh} />
+      {!!data?.recentReleases?.length && (
+        <SettingsSection
+          title="Recent releases"
+          description="The last ten released workspaces that have not been restored."
+        >
+          {data.recentReleases.map((row) => (
+            <div key={row.sessionId} className="flex flex-wrap items-center gap-2 p-3 text-xs">
+              <Link
+                className="mr-auto truncate hover:underline"
+                to="/sessions/$sessionId"
+                params={{ sessionId: row.sessionId }}
+              >
+                {row.title}
+              </Link>
+              <span className="text-muted-foreground">
+                {row.backedUp ? "Git backup · " : ""}
+                {new Date(row.at).toLocaleString()}
+              </span>
+            </div>
+          ))}
+        </SettingsSection>
+      )}
       <Policy />
       {plan && (
         <Preview
@@ -281,11 +316,13 @@ export function StorageSettings() {
 }
 function Workspace({
   row: r,
+  pooled,
   group,
   choose,
   disabled,
 }: {
   row: StorageRow;
+  pooled: boolean;
   group: string;
   disabled: boolean;
   choose: (action: Action) => void;
@@ -300,6 +337,7 @@ function Workspace({
     }
     if (r.backend === "upstash-box" && r.state === "retained" && r.branch)
       actions.unshift("backup-box");
+    if (pooled && r.state === "retained" && r.branch) actions.unshift("return-box");
     if (r.backend !== "local" && (r.state === "paused" || r.state === "retained"))
       actions.unshift(r.state === "paused" ? "wake" : "pause");
   }

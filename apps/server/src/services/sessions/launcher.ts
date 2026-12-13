@@ -127,26 +127,15 @@ export class SessionLauncher {
         const repo = this.deps.repo;
         const current = repo.get(sessionId);
         if (current.status !== "starting") return;
+        let expired = false;
         if (error instanceof RunnerLoginRequired && current.runnerId) {
-          const record = this.deps.sandboxes?.recordFor?.(current);
-          if (record && Date.now() - Date.parse(record.createdAt) > 15 * 60000) {
+          const since = current.workspace?.loginSince;
+          if (since && Date.now() - Date.parse(since) > 15 * 60000) {
             const paused = await this.deps.sandboxes?.power?.(current, false).then(
               () => true,
               () => false,
             );
-            if (paused)
-              repo.workspaceUpdate([sessionId], (s) => ({
-                ...s,
-                workspace: { ...s.workspace, paused: true },
-              }));
-            this.fail(
-              sessionId,
-              "start",
-              new Error(
-                `Box sign-in timed out. ${error.login.name} was retained. Resume it in Storage & runners and sign in from its terminal with ${error.login.command}`,
-              ),
-            );
-            return;
+            expired = !!paused;
           }
         }
         repo.setStartMeta(sessionId, (m) => ({
@@ -159,8 +148,15 @@ export class SessionLauncher {
           status: "queued",
           workspace: {
             ...s.workspace,
+            ...(expired ? { paused: true } : {}),
+            loginSince:
+              !expired && error instanceof RunnerLoginRequired
+                ? (s.workspace?.loginSince ?? new Date().toISOString())
+                : undefined,
             waiting: {
-              reason: error.message,
+              reason: expired
+                ? "Sign-in paused. Resume this Box to continue with the original request."
+                : error.message,
               retryAt: new Date(
                 Date.now() + (error instanceof RunnerLoginRequired ? 15000 : 60000),
               ).toISOString(),
@@ -211,7 +207,11 @@ export class SessionLauncher {
     } catch (error) {
       if (error instanceof ServiceError && error.code === "runner_login") throw error;
       // A lost acknowledgement after preparation may hide a running turn. Never tear down that disk.
-      if (!this.deps.repo.find(sessionId)?.startMeta?.workspaceStart) throw error;
+      if (
+        !this.deps.repo.find(sessionId)?.startMeta?.workspaceStart ||
+        sandboxes.recordFor?.(this.deps.repo.get(sessionId))?.pool
+      )
+        throw error;
       const released = await sandboxes
         .release(this.deps.repo.get(sessionId), { force: true })
         .catch(() => null);
@@ -232,6 +232,11 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
     const runnerEnv = await this.credentials(runner, session);
+    if (session.workspace?.loginSince)
+      repo.workspaceUpdate([session.id], (s) => ({
+        ...s,
+        workspace: { ...s.workspace, loginSince: undefined },
+      }));
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
     if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
     const owner =
@@ -449,9 +454,13 @@ export class SessionLauncher {
     const capabilities = this.deps.runner
       .providers()
       .find((p) => p.id === session.provider)?.capabilities;
+    const identity =
+      this.deps.sandboxes?.recordFor?.(session)?.pool?.identity ?? session.boxIdentity;
     const env =
-      remoteEnv(session.provider, capabilities) ??
-      (capabilities && (await this.deps.sandboxes?.deviceCredentials?.(session, capabilities)));
+      (identity === "subscription" ? undefined : remoteEnv(session.provider, capabilities)) ??
+      (identity !== "delegated" && capabilities
+        ? await this.deps.sandboxes?.deviceCredentials?.(session, capabilities)
+        : undefined);
     if (!env)
       throw new ServiceError(
         400,

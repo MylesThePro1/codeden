@@ -1,15 +1,54 @@
 import { describe, expect, it } from "vitest";
 import {
+  BoxAccountRequest,
+  BoxAccountResult,
   defaultSettings,
   ProviderCapabilities,
   RunnerCommand,
   RunnerCommandResults,
+  RunnerPool,
+  StartSessionRequest,
   StorageReport,
   WorkspaceAction,
   WorkspaceState,
 } from "../src";
 
 describe("workspace lifecycle", () => {
+  it("keeps account challenges out of persistent leases and restricts approval to OpenAI", () => {
+    expect(
+      StartSessionRequest.parse(
+        JSON.parse(JSON.stringify({ projectId: "p", useSubscription: true })),
+      ),
+    ).toMatchObject({ useSubscription: true });
+    const slot = {
+      provider: "codex",
+      repository: "acme/site",
+      purpose: "personal",
+      identity: "subscription",
+      phase: "ready",
+      since: "2026-12-12T00:00:00Z",
+    };
+    expect(RunnerPool.parse(JSON.parse(JSON.stringify(slot)))).toEqual(slot);
+    const req = { action: "login", recordId: "box", sessionId: "task" };
+    expect(BoxAccountRequest.parse(JSON.parse(JSON.stringify(req)))).toEqual(req);
+    const response = {
+      state: "pending",
+      userCode: "DEMO-ONLY",
+      verificationUrl: "https://auth.openai.com/codex/device",
+      expiresAt: slot.since,
+    };
+    expect(BoxAccountResult.parse(JSON.parse(JSON.stringify(response)))).toEqual(response);
+    expect(
+      BoxAccountResult.safeParse({ ...response, verificationUrl: "https://example.com" }).success,
+    ).toBe(false);
+    expect(WorkspaceState.parse({ ...response, loginSince: slot.since })).toEqual({
+      loginSince: slot.since,
+    });
+    expect(defaultSettings().worktrees).toMatchObject({
+      personalBoxProjects: [],
+      factoryBoxProjects: [],
+    });
+  });
   it("only advertises credential variable names", () => {
     const schema = ProviderCapabilities.pick({ runnerCredentials: true, boxLogin: true });
     const input = {

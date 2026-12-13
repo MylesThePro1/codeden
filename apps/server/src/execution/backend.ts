@@ -8,6 +8,7 @@ import type {
   Session,
 } from "@codeden/contracts";
 import type { ExecLinkConfig } from "../runner/transport-exec";
+import type { DeviceFlow } from "./box-login";
 
 export interface SavedBox {
   backup: BoxBackup;
@@ -18,6 +19,8 @@ export interface BoxRecovery {
   check(ref: SandboxRef, session: Session, saved: SavedBox): Promise<void>;
   verify(session: Session, saved: SavedBox): Promise<void>;
   restore(ref: SandboxRef, session: Session, saved: SavedBox, origin: string): Promise<void>;
+  park?(ref: SandboxRef, session: Session, saved: SavedBox): Promise<void>;
+  vacant?(ref: SandboxRef): Promise<boolean>;
   discardPrevious(session: Session, current: SavedBox): Promise<void>;
 }
 
@@ -28,6 +31,8 @@ export interface BoxRecovery {
  */
 export interface ExecutionBackend {
   readonly recovery?: BoxRecovery;
+  beginLogin?(ref: SandboxRef, version: string): Promise<DeviceFlow>;
+  logout?(ref: SandboxRef, version: string): Promise<void>;
   deviceLogin?(
     ref: SandboxRef,
     version: string,
@@ -43,7 +48,7 @@ export interface ExecutionBackend {
   /** Make a sandbox for `spec` and start the runner in it. Nothing is left behind on failure. */
   provision(spec: SandboxSpec): Promise<SandboxRef>;
   /** A link to the sandbox's runner; each (re)connect starts a new link process. */
-  openLink(ref: SandboxRef): ExecLinkConfig;
+  openLink(ref: SandboxRef, version?: string | null): ExecLinkConfig;
   /** The sandbox's state: `null` when it no longer exists. */
   state(ref: SandboxRef): Promise<SandboxSummary["state"] | null>;
   /** Start a stopped sandbox (its runner starts with it). */

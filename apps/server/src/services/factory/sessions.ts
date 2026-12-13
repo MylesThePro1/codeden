@@ -78,6 +78,11 @@ export interface FactorySessionsDeps {
   sessions: SessionService;
   repo: SessionRepo;
   runner: RunnerPort;
+  placement?: (
+    p: import("@codeden/contracts").Project,
+    provider: string,
+    trusted: boolean,
+  ) => { warm: boolean; reason?: string };
   remoteReady?: (id: string, projectId?: string) => boolean | undefined;
   availability: ProviderAvailability;
   /** Providers turned off in Settings (`settings.providers.disabled`): never chosen for new work. */
@@ -105,6 +110,9 @@ export class FactorySessions {
     return this.list(projectId).filter((s) => s.id !== except && isActiveSession(s)).length;
   }
 
+  placement(project: import("@codeden/contracts").Project, provider: string, trusted: boolean) {
+    return this.deps.placement?.(project, provider, trusted) ?? { warm: false };
+  }
   /** Providers the runner offers (the Fake provider only when nothing else is there). */
   registered(): string[] {
     const ids = this.deps.runner.providers().map((p) => p.id);
@@ -265,10 +273,26 @@ export class FactorySessions {
    * A long-lived session the scout uses round after round, if it can take another message:
    * it exists, isn't archived and didn't fail.
    */
-  reusable(sessionId: string | null | undefined): Session | undefined {
+  reusable(
+    sessionId: string | null | undefined,
+    projectId: string,
+    workKey: string,
+  ): Session | undefined {
     if (!sessionId) return undefined;
     const s = this.deps.repo.find(sessionId)?.session;
-    if (!s || s.status === "failed" || s.archivedAt) return undefined;
+    if (
+      !s ||
+      s.status === "failed" ||
+      s.archivedAt ||
+      !isFactorySession(s) ||
+      s.projectId !== projectId ||
+      s.workKey !== workKey ||
+      s.workspace?.releasing ||
+      s.worktreeRemovedAt ||
+      s.boxIdentity === "subscription" ||
+      this.deps.remoteReady?.(s.provider, projectId) === false
+    )
+      return undefined;
     return s;
   }
 

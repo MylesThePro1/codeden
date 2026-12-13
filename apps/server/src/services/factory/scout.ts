@@ -125,7 +125,8 @@ export async function advanceScout(
   if (wipOf(ctx, project, loop).holding) return loop;
   // The scout comes last for a free agent: after reviews, fixes, rebases and builds.
   const agent = scoutAgent(ctx, project, loop.tuning);
-  const { reuse, replaces } = scoutSessionPlan(ctx, loop.scout.sessionId, agent);
+  const { reuse, replaces } = scoutSessionPlan(ctx, loop.scout.sessionId, agent, project.id);
+  if (!reuse && "waiting" in agent.choice) return loop;
   if (!claimSlot(ctx, project, "scout", SCOUT_SLOT, { wake: reuse?.id })) return loop;
   retireScoutSession(ctx, replaces);
   try {
@@ -217,7 +218,7 @@ export async function runScoutNow(
   const blocked = scoutNowBlocker(project, loop, scoutNowFacts(ctx, project, loop));
   if (blocked) throw conflict(blocked, SCOUT_UNAVAILABLE);
   const agent = scoutAgent(ctx, project, loop.tuning);
-  const { reuse, replaces } = scoutSessionPlan(ctx, loop.scout.sessionId, agent);
+  const { reuse, replaces } = scoutSessionPlan(ctx, loop.scout.sessionId, agent, project.id);
   if (!reuse && "waiting" in agent.choice) {
     const why = agent.choice.waiting.replace(/^Waiting: /, "");
     throw conflict(`The scout's session couldn't start: ${why}.`, SCOUT_UNAVAILABLE);

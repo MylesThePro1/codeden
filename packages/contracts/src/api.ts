@@ -164,6 +164,8 @@ export type StartWorkspaceRequest = z.infer<typeof StartWorkspaceRequest>;
 
 /** `POST /api/sessions`: start agent work, with the §8.4 conflict check built in. */
 export const StartSessionRequest = z.object({
+  /** Explicit subscription choice pins this task to device sign-in through restores. */
+  useSubscription: z.boolean().optional(),
   /** Null only for the orchestrator. */
   projectId: Id.nullable(),
   role: Role.default("agent"),

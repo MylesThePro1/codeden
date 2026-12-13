@@ -2,6 +2,8 @@ import type {
   ArchivedSessionsPage,
   ArchivedSessionsQueryInit,
   ArchiveSessionResponse,
+  BoxAccountRequest,
+  BoxAccountResult,
   ClaudeSdkStatus,
   CliUpdateRequest,
   CliUpdateStatus,
@@ -243,6 +245,7 @@ export interface CodeDenClient {
    * can't be used; with `projectId`, also whether that project may use it.
    */
   storage(): Promise<StorageReport>;
+  boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   executionBackends(query?: {
     projectId?: string;

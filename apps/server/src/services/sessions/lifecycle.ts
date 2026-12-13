@@ -68,6 +68,7 @@ export class SessionLifecycle {
   drainQueue(): void {
     const queued = this.deps.repo.queued();
     queued.forEach((session, index) => {
+      if (session.workspace?.paused || this.deps.repo.moving(session.id)) return;
       if (session.workspace?.waiting && Date.parse(session.workspace.waiting.retryAt) > Date.now())
         return;
       const later = new Set(queued.slice(index + 1).map((s) => s.id));

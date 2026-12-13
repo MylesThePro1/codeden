@@ -326,7 +326,13 @@ async function startBuilder(
   vision: string,
   loop: FactoryLoop,
 ): Promise<boolean> {
-  const choice = chooseAgent(ctx, project, builderWanted(item, loop.tuning), "build");
+  const choice = chooseAgent(
+    ctx,
+    project,
+    builderWanted(item, loop.tuning),
+    "build",
+    item.trust === "trusted" && !!item.issue,
+  );
   if ("waiting" in choice) {
     ctx.store.updateItem(item.id, (i) => ({ ...i, note: choice.waiting }));
     return false;

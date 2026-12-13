@@ -2,6 +2,7 @@ import { type Session, sandboxRefFor } from "@codeden/contracts";
 import { findRunnerByRunnerId } from "../events/runner-projection";
 import type { SessionRepo } from "../services/sessions/repo";
 import { BackendError, type SavedBox } from "./backend";
+import type { BoxAccounts } from "./box-accounts";
 import type { RunnerLimits } from "./limits";
 import type { SandboxServiceDeps } from "./sandboxes";
 
@@ -11,6 +12,7 @@ export class BoxTransfer {
   constructor(
     private deps: SandboxServiceDeps,
     private limits: RunnerLimits,
+    private accounts?: BoxAccounts,
   ) {}
   private source(s: Session) {
     const box = this.deps.box;
@@ -42,8 +44,58 @@ export class BoxTransfer {
       runnerId: null,
       resumeToken: null,
       worktreeRemovedAt: new Date().toISOString(),
-      workspace: { ...current.workspace, ...saved, paused: false, releasing: false },
+      workspace: {
+        ...current.workspace,
+        ...saved,
+        paused: false,
+        releasing: false,
+        returning: false,
+      },
     }));
+  }
+  private async park(repo: SessionRepo, s: Session, saved: SavedBox, held = false) {
+    const { box, record, ref } = this.source(s);
+    const store = this.deps.store;
+    if (!record.pool || !store) throw new BackendError("Missing runner pool");
+    await this.deps.hub.remove(record.id);
+    if (!held) await box.stop(ref);
+    this.limits.record(record.id, box.id, false);
+    const now = new Date().toISOString();
+    const current = repo.get(s.id);
+    // Free the slot in the same transaction that detaches the old task.
+    store.append([
+      {
+        type: "runner.registered",
+        sessionId: null,
+        payload: {
+          runner: {
+            ...record,
+            sessionId: null,
+            state: "paused",
+            pool: { ...record.pool, since: now, phase: held ? "held" : "ready" },
+          },
+        },
+      },
+      {
+        type: "session.updated",
+        sessionId: s.id,
+        payload: {
+          session: {
+            ...current,
+            runnerId: null,
+            resumeToken: null,
+            worktreeRemovedAt: now,
+            workspace: {
+              ...current.workspace,
+              ...saved,
+              paused: false,
+              releasing: false,
+              returning: false,
+            },
+          },
+        },
+      },
+    ]);
   }
   async reconcile(repo: SessionRepo, s: Session) {
     const { backup, recovery: point, releasing } = s.workspace ?? {};
@@ -51,13 +103,22 @@ export class BoxTransfer {
     await repo.exclusive([s.id], async () => {
       const { box, record, recovery, ref } = this.source(s);
       const saved = { backup, recovery: point };
-      if (record.state === "deleted" || (await box.state(ref)) === null) {
+      const state = record.state === "deleted" ? null : await box.state(ref);
+      if (state === null) {
         await recovery.verify(s, saved);
         await this.finish(repo, s, saved);
       } else {
+        if (s.workspace?.returning) {
+          await recovery.verify(s, saved);
+          // A lost stop acknowledgement can leave a paused disk. Quarantine it
+          // until the owner inspects it. Never wake a Box to retry a removal.
+          if (state === "exited") return this.park(repo, s, saved, true);
+          if (await recovery.vacant?.(ref)) return this.park(repo, s, saved);
+          await recovery.check(ref, s, saved);
+        }
         repo.workspaceUpdate([s.id], (current) => ({
           ...current,
-          workspace: { ...current.workspace, releasing: false },
+          workspace: { ...current.workspace, releasing: false, returning: false },
         }));
       }
     });
@@ -68,8 +129,15 @@ export class BoxTransfer {
     blocked: () => boolean,
     stop: () => Promise<unknown>,
     cleanOnly = false,
+    returning = false,
   ) {
     const { box, record, recovery, ref } = this.source(s);
+    if (
+      returning &&
+      (!this.deps.store || record.pool?.phase !== "leased" || !recovery.park || !recovery.vacant)
+    )
+      throw new BackendError("Select an assigned private Box.");
+    this.accounts?.cancel(record.id);
     const port = this.deps.hub.forRunnerId(s.runnerId as string);
     const idle = async () => {
       const current = repo.get(s.id);
@@ -95,16 +163,20 @@ export class BoxTransfer {
     await idle();
     if (s.status === "idle") await stop();
     await idle();
-    const saved = await recovery.save(ref, s, cleanOnly);
+    const saved = await recovery.save(ref, s, cleanOnly || returning);
     // Write the recovery pointer before any action that can destroy the source.
     repo.workspaceUpdate([s.id], (current) => ({
       ...current,
-      workspace: { ...current.workspace, ...saved, releasing: true },
+      workspace: { ...current.workspace, ...saved, releasing: true, returning },
     }));
     await recovery.discardPrevious(s, saved).catch(() => undefined);
     this.limits.observe([record], await box.list().catch(() => []));
     await recovery.check(ref, s, saved);
     await idle();
+    if (returning && recovery.park) {
+      await recovery.park(ref, s, saved);
+      return this.park(repo, s, saved);
+    }
     await this.deps.hub.remove(record.id);
     await box.remove(ref);
     await this.finish(repo, s, saved);

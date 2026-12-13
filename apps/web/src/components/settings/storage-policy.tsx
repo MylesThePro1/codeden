@@ -14,6 +14,7 @@ const fields = [
   ["reserveGiB", "Free disk reserve (GiB)", 0, 100000],
   ["idleMinutes", "Pause idle runners after (minutes)", 1, 1440],
   ["maxRunners", "Concurrent runners per backend", 1, 100],
+  ["poolSize", "Boxes per project, provider and pool", 1, 20],
   ["maxRetained", "Retained runners per backend", 1, 1000],
   ["hourlyUsd", "Estimated Box cost per hour (USD)", 0, 10000],
   ["monthlyUsd", "Monthly Box limit for new starts (USD, zero disables)", 0, 1000000],
@@ -85,7 +86,7 @@ export function Policy() {
       </SettingRow>
       <SettingRow
         label="Allow device sign-in on a private Box"
-        help="For manually started Codex tasks without a delegated key. Open the Box terminal and follow the command in Storage. The login remains on that Box until logout or deletion. Anyone with Box access can use it. Each new Box needs its own sign-in."
+        help="For manually started Codex tasks without a delegated key. Use Sign in in the task or under Private Boxes. The login remains on that Box until logout or deletion. Anyone with Box access can use it. Each new Box needs its own sign-in."
       >
         <Switch
           checked={p.boxDeviceLogin}

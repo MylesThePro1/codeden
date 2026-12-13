@@ -251,6 +251,8 @@ async function startOwnedServer(
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const sandboxes = new SandboxService({
+    store,
+    providers: () => runners.home().providers(),
     db: database.db,
     hub: runners,
     settings: () => settings.get().worktrees,
@@ -488,6 +490,7 @@ async function startOwnedServer(
       stopUpdateEvents();
       stopBrowserEvents();
       stopTerminalEvents();
+      sandboxes.accounts.close();
       await runners.close({ stopHome: closeOpts.stopRunner });
       hub.close();
       wss.close();

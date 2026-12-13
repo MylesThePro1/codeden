@@ -32,7 +32,7 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   stopSession: (id: string) => Promise<unknown>;
   /** Removes the container of a session that ran in one (`docs/remote-runners.md` §16). */
   sandboxes?: Pick<SandboxService, "release"> &
-    Partial<Pick<SandboxService, "inventory" | "power" | "transfer">>;
+    Partial<Pick<SandboxService, "inventory" | "power" | "transfer" | "accounts" | "recordFor">>;
   meter?: StorageMeter;
   /** Where a removal that keeps failing is reported (`cleanup_failed`). */
   inbox?: Pick<InboxService, "find" | "put" | "close">;
@@ -159,8 +159,12 @@ export class WorktreeCleanup {
       this.protectedBy(s)
     )
       return result;
-    if (settings().worktrees.factoryBoxBackups && settings().worktrees.cleanup) {
-      const saved = await this.storage.act({ action: "backup-box", sessionId: id }, true);
+    const returning = this.deps.sandboxes?.recordFor?.(s)?.pool?.purpose === "factory";
+    if ((returning || settings().worktrees.factoryBoxBackups) && settings().worktrees.cleanup) {
+      const saved = await this.storage.act(
+        { action: returning ? "return-box" : "backup-box", sessionId: id },
+        true,
+      );
       if (saved.ok) return saved;
       this.deps.log?.(`Factory Box retained. ${saved.message}`);
     }
@@ -192,6 +196,20 @@ export class WorktreeCleanup {
     // unless the clone holds work that exists nowhere else.
     if (this.deps.repo.get(id).workspace?.pinned)
       return { session: this.deps.repo.get(id), worktree: outcome("failed", "Workspace pinned") };
+    const archived = this.deps.repo.get(id);
+    if (
+      !force &&
+      this.deps.settings().worktrees.cleanup &&
+      archived.branch &&
+      !archived.workspace?.paused &&
+      this.deps.sandboxes?.recordFor?.(archived)?.pool?.purpose === "personal"
+    ) {
+      const saved = await this.storage.act({ action: "return-box", sessionId: id }, true);
+      return {
+        session: this.deps.repo.get(id),
+        worktree: outcome(saved.ok ? "removed" : "failed", saved.message),
+      };
+    }
     const sandbox = await this.deps.sandboxes?.release(this.deps.repo.get(id), { force });
     if (sandbox?.status === "removed") {
       this.clearFailure(id);

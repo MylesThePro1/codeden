@@ -1,5 +1,6 @@
 import {
   ArchivedSessionsPage,
+  BoxAccountResult,
   ClaudeSdkStatus,
   CliUpdateStatus,
   CompactSessionResponse,
@@ -187,6 +188,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     updateProject: (id, patch) =>
       call("PATCH", `/projects/${enc(id)}`, patch, (v) => Project.parse(v)),
     storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
+    boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
       const params = new URLSearchParams();
