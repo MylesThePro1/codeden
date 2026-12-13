@@ -2,6 +2,7 @@ import { PCFShadowMap, Scene as ThreeScene, WebGLRenderer } from "three";
 import type { StoreyFocus } from "../scene/storeys";
 import { CameraRig } from "./camera";
 import { HEAD_Y } from "./crew-geometry";
+import { PREVIEW_KEY } from "./display";
 import type { FigureStatus } from "./figure-look";
 import { bindInput } from "./input";
 import { BAY_CRATE } from "./props";
@@ -109,7 +110,11 @@ export class FloorStage {
     this.unbind = bindInput(canvas, this.rig, {
       moved: this.invalidate,
       fit: () => this.fit(true),
-      hover: (at) => this.events.onHover(at ? this.pick(at.x, at.y) : null, at),
+      hover: (at) => {
+        const hit = at ? this.pick(at.x, at.y) : null;
+        canvas.style.cursor = hit ? "pointer" : "grab";
+        this.events.onHover(hit === PREVIEW_KEY ? null : hit, at);
+      },
       tap: (at) => this.events.onTap(this.pick(at.x, at.y)),
     });
     this.resize = new ResizeObserver(() => this.measure());
@@ -169,6 +174,7 @@ export class FloorStage {
   /** Frames what the focus shows; the first framing jumps, later ones ease. */
   private frame3d(changed: boolean): void {
     const boxes = this.world.boxes(this.focus);
+    if (this.focus !== "lookout") boxes.push(this.world.display.bounds());
     const key = JSON.stringify(boxes);
     if (key === this.framing && !changed) return;
     const first = this.framing === "";
@@ -224,6 +230,11 @@ export class FloorStage {
     return { calls: r.calls, triangles: r.triangles, drawn: this.drawn, ms };
   }
 
+  setPreview(image: HTMLImageElement | null, mode?: string, title?: string) {
+    this.world.display.paint(image, mode, title);
+    this.invalidate();
+  }
+
   /** The figure under a canvas point, else the repair bay crate, if any. */
   private pick(x: number, y: number): string | null {
     const ray = rayAt(this.rig.camera, this.viewport, x, y);
@@ -235,6 +246,7 @@ export class FloorStage {
       });
     const figure = pickFigure(ray, targets, pickBox(this.coarse));
     if (figure) return figure;
+    if (this.world.display.hit(ray)) return PREVIEW_KEY;
     const half = Math.max(BAY_CRATE.w / 2, pickBox(this.coarse).half);
     return pickFigure(ray, this.world.crateTargets(), { half, height: BAY_CRATE.h + 0.05 });
   }
