@@ -10,6 +10,7 @@ import {
   FactoryItem,
   FactoryLimits,
   FactoryLoop,
+  FactoryScreenshots,
   FactoryStatus,
   FactoryTuning,
   FactoryTuningPatch,
@@ -143,6 +144,18 @@ describe("review summaries (§10.1)", () => {
 });
 
 describe("factory API contracts (§10.1)", () => {
+  it("round-trips screenshot references without exposing filesystem paths", () => {
+    const shot = {
+      artifactId: "a1",
+      sessionId: "s1",
+      createdAt: ts,
+      title: "Checkout",
+      issueNumber: 42,
+    };
+    const data = FactoryScreenshots.parse([{ ...shot, path: "private.png" }]);
+    expect(FactoryScreenshots.parse(JSON.parse(JSON.stringify(data)))).toEqual([shot]);
+  });
+
   it("round-trips items, loops and the item event", () => {
     expect(FactoryItem.parse(item)).toEqual(item);
     const finished = {

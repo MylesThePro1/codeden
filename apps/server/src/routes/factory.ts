@@ -8,6 +8,7 @@ import {
   FactoryRetryOptions,
   type FactoryScorecard,
   FactoryScorecardQuery,
+  FactoryScreenshots,
   FactorySetTypeRequest,
   FactorySpecDecisionRequest,
   FactorySpotCheckRequest,
@@ -71,6 +72,9 @@ export function projectFactoryRoutes(s: AppServices) {
       return c.json(await f.status(c.req.param("id")));
     })
     .post("/:id/factory/digest", async (c) => c.json(await f.digestNow(c.req.param("id"))))
+    .get("/:id/factory/screenshots", (c) =>
+      c.json(FactoryScreenshots.parse(s.artifacts.factoryScreenshots(c.req.param("id")))),
+    )
     .get("/:id/factory/scorecard", queryOf(FactoryScorecardQuery), async (c) =>
       c.json<FactoryScorecard>(await f.scorecard(c.req.param("id"), c.req.valid("query").days)),
     )

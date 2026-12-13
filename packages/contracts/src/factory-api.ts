@@ -39,6 +39,22 @@ import {
  * `factory-pipeline.ts`.
  */
 
+/** Recent browser screenshots from the project's factory sessions, newest first.
+ * Image bytes stay behind the authenticated artifact route, including for archived sessions.
+ */
+export const FactoryScreenshots = z
+  .array(
+    z.object({
+      artifactId: Id,
+      sessionId: Id,
+      createdAt: Timestamp,
+      title: z.string(),
+      issueNumber: z.int().positive().nullable(),
+    }),
+  )
+  .max(24);
+export type FactoryScreenshots = z.infer<typeof FactoryScreenshots>;
+
 /** Modes in which the factory loop runs. */
 export const FACTORY_MODES = ["software_factory", "dark_factory"] as const satisfies AutonomyMode[];
 

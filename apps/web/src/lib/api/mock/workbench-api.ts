@@ -13,7 +13,12 @@ import type { CodeDenClient } from "../client";
 import { mockAuthApi, mockNetworkApi } from "../network-api";
 import { mockUpdatesApi } from "../updates-api";
 import { mockTerminal } from "./channels";
-import { ciFailureShot, contrastComparison, generatedIllustration } from "./fixtures/images";
+import {
+  ciFailureShot,
+  contrastComparison,
+  generatedIllustration,
+  storefrontFrame,
+} from "./fixtures/images";
 import { listDir, setupChecks } from "./fixtures/ops";
 import {
   allPaths,
@@ -39,6 +44,7 @@ const mockUpdate =
 const [major = 0, minor = 0, patch = 0] = CODEDEN_VERSION.split(".").map((n) => Number(n) || 0);
 
 const artifacts: Record<string, () => string> = {
+  "art-storefront": () => storefrontFrame(1, "http://localhost:5173/products"),
   "art-ci-shot": ciFailureShot,
   "art-contrast": contrastComparison,
   "art-hero": () => generatedIllustration(1),

@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useClient } from "@/lib/api";
+import { ACTION_LABEL } from "@/lib/browser-action";
 import { VIEWPORTS } from "@/lib/browser-input";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -216,24 +217,6 @@ function ViewportItems({
     </>
   );
 }
-
-const ACTION_LABEL: Record<BrowserAgentAction, string> = {
-  navigate: "Navigating",
-  snapshot: "Reading page",
-  screenshot: "Taking screenshot",
-  click: "Clicking",
-  hover: "Hovering",
-  drag: "Dragging",
-  scroll: "Scrolling",
-  type: "Typing",
-  press: "Pressing a key",
-  select: "Selecting",
-  upload: "Uploading",
-  dialog: "Handling dialog",
-  wait: "Waiting",
-  evaluate: "Running script",
-  logs: "Reading logs",
-};
 
 /** Shown while an agent drives the browser; your own input still goes straight to the page. */
 function AgentActingChip({ action }: { action?: BrowserAgentAction }) {

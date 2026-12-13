@@ -11,6 +11,7 @@ import {
   FactoryLoop,
   type FactoryRetryOptions,
   FactoryScorecard,
+  FactoryScreenshots,
   type FactorySetTypeRequest,
   type FactorySpecDecisionRequest,
   type FactorySpotCheckRequestInit,
@@ -37,6 +38,8 @@ export interface FactoryApi {
   status(projectId: string): Promise<FactoryStatus>;
   /** One work item with what it cost so far. */
   item(projectId: string, itemId: string): Promise<FactoryItemResponse>;
+  /** Recent browser captures for the factory floor. */
+  screenshots(projectId: string): Promise<FactoryScreenshots>;
   /**
    * The scorecard: first-pass merges, revise rounds, reverts, cost and time to merge by builder
    * and reviewer (provider and model) over the work that finished in the last `days`.
@@ -150,6 +153,7 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     status: (id) => get(`${p(id)}/factory`, (v) => FactoryStatus.parse(v)),
     item: (id, itemId) =>
       get(`${p(id)}/factory/items/${enc(itemId)}`, (v) => FactoryItemResponse.parse(v)),
+    screenshots: (id) => get(`${p(id)}/factory/screenshots`, (v) => FactoryScreenshots.parse(v)),
     scorecard: (id, days) =>
       get(`${p(id)}/factory/scorecard?days=${days}`, (v) => FactoryScorecard.parse(v)),
     stepTimes: (id, range) =>
