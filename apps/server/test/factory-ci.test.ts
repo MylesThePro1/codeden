@@ -72,6 +72,17 @@ it("rechecks a legacy no-workflow failure on the first tick and retires its deci
   expect(env.inbox.find(stuckDecisionId(id))?.status).toBe("resolved");
 });
 
+it("settles a legacy alert left open by an earlier automatic merge on restart", async () => {
+  const { id } = await legacyWait();
+  const alert = env.inbox.get(stuckDecisionId(id));
+  await tick();
+  expect(item(id).pr?.state).toBe("merged");
+  env.inbox.put(alert);
+  env.factory.start();
+  expect(env.inbox.get(alert.id).status).toBe("resolved");
+  expect(env.gh.merges).toHaveLength(1);
+});
+
 it("respects checks that appeared while a legacy PR was stuck", async () => {
   const { id, pr } = await legacyWait();
   pr.checks = "pending";

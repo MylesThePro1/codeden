@@ -69,7 +69,7 @@ import type { FactoryGithub } from "./github-port";
 import { holdIssue, releaseIssue } from "./hold";
 import { itemCosts } from "./item-cost";
 import { allowLargeChange } from "./large-change";
-import { pendingCiRecheck } from "./legacy-ci";
+import { pendingCiRecheck, settleLegacyCiNotices } from "./legacy-ci";
 import { forgetLesson, keepLessons } from "./lessons";
 import { runTick } from "./loop";
 import { MainCiReads } from "./main-ci";
@@ -228,6 +228,7 @@ export class FactoryService {
   }
 
   start(): void {
+    settleLegacyCiNotices(this.ctx);
     this.unsubscribe ??= this.deps.store.subscribe((events) => this.onEvents(events));
     if (this.deps.options?.autoTick === false) return;
     const every = this.deps.options?.tickMs ?? 30_000;
