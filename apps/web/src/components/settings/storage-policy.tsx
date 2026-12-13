@@ -15,7 +15,7 @@ const fields = [
   ["idleMinutes", "Pause idle runners after (minutes)", 1, 1440],
   ["maxRunners", "Concurrent runners per backend", 1, 100],
   ["poolSize", "Boxes per project, provider and pool", 1, 20],
-  ["maxRetained", "Retained runners per backend", 1, 1000],
+  ["maxRetained", "Retained workspaces and runners per backend", 1, 1000],
   ["hourlyUsd", "Estimated Box cost per hour (USD)", 0, 10000],
   ["monthlyUsd", "Monthly Box limit for new starts (USD, zero disables)", 0, 1000000],
 ] as const;

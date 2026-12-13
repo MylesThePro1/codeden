@@ -55,6 +55,12 @@ export const ProjectConfigFile = z.object({
     .array(z.union([z.string().trim().min(1).max(2000), ProjectCheck]))
     .max(MAX_PROJECT_CHECKS)
     .default([]),
+  /**
+   * How many of the project's checks may run at once, across all its sessions (default 1).
+   * Heavy builds (Gradle, Kotlin, a whole test suite) hold gigabytes each, so the rest wait
+   * in line, oldest first, and say where they are in it.
+   */
+  maxConcurrentBuilds: z.int().min(1).max(20).default(1),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
@@ -84,6 +90,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
+- \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
 

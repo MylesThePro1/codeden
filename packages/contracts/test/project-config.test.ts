@@ -34,7 +34,7 @@ describe("parseProjectConfig", () => {
   });
 
   it("describes every key of the format", () => {
-    for (const key of ["setup", "devServer", "defaultProvider", "checks"]) {
+    for (const key of ["setup", "devServer", "defaultProvider", "checks", "maxConcurrentBuilds"]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }
   });

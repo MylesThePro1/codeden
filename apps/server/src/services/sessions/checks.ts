@@ -157,6 +157,10 @@ export function cardMessage(data: CheckRunData, outcome?: CheckRunOutcome): stri
   const noun = total === 1 ? "check" : "checks";
   switch (outcome) {
     case undefined: {
+      if (data.waiting !== undefined)
+        return data.waiting === 1
+          ? `Waiting for a build slot (next in line)`
+          : `Waiting for a build slot (${data.waiting} in line)`;
       const done = data.checks.filter((c) => c.status !== "pending" && c.status !== "running");
       return `Running ${total} ${noun} (${done.length} of ${total} done)`;
     }

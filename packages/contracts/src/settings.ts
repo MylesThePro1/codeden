@@ -275,6 +275,11 @@ export const Settings = z.object({
       idleMinutes: z.int().min(1).max(1440).default(15),
       budgetGiB: z.number().min(1).max(100000).default(20),
       reserveGiB: z.number().min(0).max(100000).default(10),
+      /**
+       * Local worktrees kept, and sandbox runners retained per backend: the sweep releases
+       * the oldest finished, clean worktrees beyond it (never unsaved work, pinned or in-use
+       * ones), and a sandbox backend creates no more retained runners than this.
+       */
       maxRetained: z.int().min(1).max(1000).default(12),
       maxRunners: z.int().min(1).max(100).default(4),
       monthlyUsd: z.number().nonnegative().default(0),
