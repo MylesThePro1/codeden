@@ -468,6 +468,22 @@ export class FactorySessions {
     });
   }
 
+  /** Live, best-effort guidance. SessionService.steer checks that the provider
+   * supports steering and the turn is still active. It never queues a follow-up. */
+  async steerMerge(sessionId: string, number: number): Promise<boolean> {
+    try {
+      await this.deps.sessions.steer(
+        sessionId,
+        brief(
+          `PR #${number} merged while you worked and may overlap your edits. At the next safe point before opening your PR, fetch the latest default branch and compare the overlapping changes. Preserve your work and theirs. Integrate only if necessary, then rerun affected tests. Never discard edits or force-push.`,
+        ),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Send a follow-up to a session (queued behind a running turn). */
   async message(sessionId: string, text: string): Promise<void> {
     await this.deps.sessions.send(sessionId, { input: brief(text), whenBusy: "queue" }, "factory");

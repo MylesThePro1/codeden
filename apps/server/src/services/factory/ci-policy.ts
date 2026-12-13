@@ -38,9 +38,35 @@ export async function ciExpectation(
   github: GithubService,
   projectId: string,
   pr: FactoryPr,
+  reads?: PolicyReads,
 ): Promise<CiExpectation> {
   const { owner, repo, defaultBranch } = github.githubRepo(projectId);
   const branch = pr.baseBranch ?? defaultBranch;
+  const key = JSON.stringify([projectId, branch]);
+  const read = reads?.get(key) ?? branchPolicy(github, owner, repo, branch);
+  reads?.set(key, read);
+  const policy = await read;
+  if (policy === "required") return policy;
+  if (pr.mergeState === "blocked" || pr.mergeState === "unstable" || pr.checks === "pending")
+    return "unknown";
+  if (pr.files.some((f) => f.startsWith(".github/workflows/"))) return "configured";
+  if (!Array.isArray(policy)) return policy;
+  return policy.some((source) => triggersCi(source, branch, pr.headBranch))
+    ? "configured"
+    : "absent";
+}
+
+/** Only the repository reads are shared within a verification batch. Each
+ * PR still has its own branch filters, changed workflows and merge state. */
+type Policy = "required" | "unknown" | "absent" | string[];
+export type PolicyReads = Map<string, Promise<Policy>>;
+
+async function branchPolicy(
+  github: GithubService,
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<Policy> {
   return github.client.run(async (o) => {
     const { data: base } = await o.rest.repos.getBranch({ owner, repo, branch });
     if (base.protection?.required_status_checks?.contexts?.length) return "required" as const;
@@ -55,9 +81,6 @@ export async function ciExpectation(
         return "required" as const;
       if (headers.link?.includes('rel="next"')) return "unknown" as const;
     }
-    if (pr.mergeState === "blocked" || pr.mergeState === "unstable" || pr.checks === "pending")
-      return "unknown" as const;
-    if (pr.files.some((f) => f.startsWith(".github/workflows/"))) return "configured" as const;
     const listing = await o.rest.actions
       .listRepoWorkflows({ owner, repo, per_page: 100 })
       .catch(() => null);
@@ -78,6 +101,7 @@ export async function ciExpectation(
     if (data.total_count > data.workflows.length) return "unknown" as const;
     const active = data.workflows.filter((w) => w.state === "active");
     if (active.length > 12) return "unknown" as const;
+    const sources: string[] = [];
     for (const w of active) {
       const { data: file } = await o.rest.repos.getContent({
         owner,
@@ -86,9 +110,8 @@ export async function ciExpectation(
         ref: base.commit.sha,
       });
       if (!("content" in file) || file.encoding !== "base64") return "unknown" as const;
-      if (triggersCi(Buffer.from(file.content, "base64").toString(), branch, pr.headBranch))
-        return "configured" as const;
+      sources.push(Buffer.from(file.content, "base64").toString());
     }
-    return "absent" as const;
+    return sources;
   });
 }

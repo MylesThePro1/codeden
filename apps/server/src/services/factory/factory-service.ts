@@ -221,7 +221,11 @@ export class FactoryService {
       settle: () => wait(deps.options?.settleMs ?? 2_000),
       setKillSwitch: (projectId, on) => this.writeKillSwitch(projectId, on),
       now: deps.options?.now ?? (() => new Date()),
-      onMerged: deps.onMerged,
+      recheckSoon: (id) => this.soon(id),
+      onMerged: (id) => {
+        this.soon(id);
+        deps.onMerged?.(id);
+      },
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
       log: deps.log,
     };

@@ -94,7 +94,7 @@ export async function mainSince(
 }
 
 /** Fingerprints kept per port (a commit's own change never changes, so they never go stale). */
-const DIFF_KEYS_KEPT = 64;
+const DIFF_KEYS_KEPT = 256;
 
 /**
  * The fingerprint of what the PR at `headSha` itself changes (`prDiffKey`, §10.1 Review). It is

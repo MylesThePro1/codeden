@@ -561,6 +561,36 @@ export class SessionRepo {
     return newest === undefined ? rows : rows.reverse();
   }
 
+  /** Paths touched by a group of running builders. Project just the names
+   * once in SQLite, avoiding a transcript and patch download per session. */
+  editedPaths(sessionIds: string[]): Map<string, Set<string>> {
+    const result = new Map<string, Set<string>>();
+    if (!sessionIds.length) return result;
+    const paths = this.db
+      .selectDistinct({
+        id: items.sessionId,
+        path: sql<string>`json_extract(edit.value, '$.path')`,
+        previous: sql<string | null>`json_extract(edit.value, '$.previousPath')`,
+      })
+      .from(items)
+      .innerJoin(sql`json_each(${items.data}, '$.changes') AS edit`, sql`1`)
+      .where(
+        and(
+          inArray(items.sessionId, sessionIds),
+          eq(items.kind, "tool_call"),
+          sql`json_extract(${items.data}, '$.toolKind') = 'file_edit'`,
+        ),
+      )
+      .all();
+    for (const { id, path, previous } of paths) {
+      const files = result.get(id) ?? new Set<string>();
+      if (path) files.add(path);
+      if (previous) files.add(previous);
+      result.set(id, files);
+    }
+    return result;
+  }
+
   /** Every `file_edit` tool call of the session, subagents' included, oldest first. */
   fileEdits(sessionId: string): FileEditCall[] {
     return this.db

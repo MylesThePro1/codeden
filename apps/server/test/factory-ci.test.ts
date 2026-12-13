@@ -14,18 +14,22 @@ async function ready() {
   env.gh.actions = false;
   const { id, pr } = await verifying("none");
   review(id);
-  await tick();
-  expect(env.gh.merges).toHaveLength(0);
-  later(61_000);
   return { id, pr };
 }
 
-it("rechecks an existing wait and merges without CI after the head grace period", async () => {
+it("merges on the first ready pass when no CI applies", async () => {
   const { id } = await ready();
   await tick();
   expect(item(id).checks.find((c) => c.name === "ci")?.state).toBe("skipped");
   expect(env.gh.merges).toHaveLength(1);
 });
+it("rechecks branch rules immediately before merging on a repository without checks", async () => {
+  await ready();
+  vi.spyOn(env.gh, "ciExpectation").mockResolvedValueOnce("absent").mockResolvedValue("required");
+  await tick();
+  expect(env.gh.merges).toHaveLength(0);
+});
+
 async function legacyWait() {
   const { id, pr } = await ready();
   later(3 * 60 * 60_000);
@@ -144,4 +148,16 @@ it("distinguishes delivery-only workflows from checks on a PR or its branch", ()
   expect(matches("{push: {branches: [main]}}")).toBe(false);
   expect(matches("{pull_request: {branches: [main]}}")).toBe(true);
   expect(matches("push")).toBe(true);
+});
+
+it("gives previously observed external checks a startup window after a rebase", async () => {
+  const { pr } = await ready();
+  pr.checks = "pending";
+  await tick();
+  env.gh.rebase(pr, "new-head", "none");
+  await tick();
+  expect(env.gh.merges).toHaveLength(0);
+  pr.checks = "success";
+  await tick();
+  expect(env.gh.merges).toHaveLength(1);
 });
