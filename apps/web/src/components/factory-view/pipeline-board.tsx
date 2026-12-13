@@ -1,8 +1,20 @@
 import { type FactoryStatus, REVIEWS_OFF_HINT, reviewsEnabled } from "@codeden/contracts";
-import { ChevronDown, ChevronRight, UserRound } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  GitMerge,
+  GitPullRequestArrow,
+  Hammer,
+  Inbox,
+  ScanSearch,
+  Tags,
+  UserRound,
+} from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { InfoHint } from "@/components/common/info-hint";
 import { FactoryGuideLink } from "@/components/factory/factory-guide";
+import { FlowSignal } from "@/components/factory/flow-signal";
+import { usePipelineMotion } from "@/components/factory/use-pipeline-motion";
 import { GUIDE_ANCHOR } from "@/lib/factory-guide";
 import { cn } from "@/lib/utils";
 import { HeldIssues } from "./held-issues";
@@ -76,8 +88,20 @@ function Cards({
   );
 }
 
+const stageIcons = {
+  intake: Inbox,
+  type: Tags,
+  building: Hammer,
+  reviewing: ScanSearch,
+  merge: GitPullRequestArrow,
+  merged: GitMerge,
+};
+
 /** One stage: a labelled region, a column on wide screens and a collapsible section below. */
 function Stage({
+  stage,
+  running,
+  failed,
   label,
   hint,
   count,
@@ -86,6 +110,9 @@ function Stage({
   off,
   children,
 }: {
+  stage: ViewStageId;
+  running: number;
+  failed: number;
   label: string;
   hint: string;
   count: number;
@@ -97,17 +124,47 @@ function Stage({
 }) {
   const headingId = useId();
   const [open, setOpen] = useState(count > 0);
+  const Icon = stageIcons[stage];
+  const flow = { "data-column": stage, "data-busy": running || undefined };
   const heading = (
-    <span className="flex min-w-0 items-center gap-1.5" title={off}>
-      <span
-        id={headingId}
-        className={cn("text-[13px] leading-tight font-semibold", off && "text-muted-foreground/70")}
-        data-off={off ? "" : undefined}
-      >
-        {label}
+    <span className="flex min-w-0 flex-1 items-center gap-2" title={off}>
+      <span className="flow-icon grid size-7 shrink-0 place-items-center rounded-lg">
+        <Icon className="size-4" aria-hidden />
       </span>
-      <span className="rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums">
-        {count}
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex items-center gap-1.5">
+          <span
+            id={headingId}
+            className={cn(
+              "text-[13px] leading-tight font-semibold",
+              off && "text-muted-foreground/70",
+            )}
+            data-off={off ? "" : undefined}
+          >
+            {label}
+          </span>
+          <span className="rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums">
+            {count}
+          </span>
+        </span>
+        <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+          {running ? (
+            <>
+              <FlowSignal />
+              <span className="text-status-running">{running} active</span>
+            </>
+          ) : failed ? (
+            <span className="text-status-failed">{failed} failed</span>
+          ) : stage === "merged" ? (
+            "Today"
+          ) : !count ? (
+            "Empty"
+          ) : stage === "type" || stage === "merge" ? (
+            "Queued"
+          ) : (
+            "Waiting"
+          )}
+        </span>
       </span>
     </span>
   );
@@ -115,23 +172,28 @@ function Stage({
     return (
       <section
         aria-labelledby={headingId}
-        className="relative flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface/60"
+        {...flow}
+        className="flow-column relative flex min-h-0 min-w-0 flex-col rounded-xl border border-border"
         data-testid="factory-view-stage"
         data-stage={label}
       >
         {/* The flow, left to right: an arrow in the gap to the next stage. */}
         {!last && (
           <ChevronRight
-            className="absolute top-2.5 -right-[11px] z-10 size-3.5 rounded-full bg-background text-muted-foreground/70"
+            className="flow-label absolute top-5 -right-[15px] z-10 size-4 rounded-full border bg-background"
             aria-hidden
           />
         )}
-        <header className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border px-3 py-2">
+        <header
+          data-transfer={stage}
+          className="flex min-h-14 shrink-0 items-center gap-1 rounded-t-xl px-2.5 py-2"
+        >
           {heading}
           <InfoHint label={label} className="ml-auto shrink-0">
             {hint}
           </InfoHint>
         </header>
+        <div className="flow-rail shrink-0" aria-hidden />
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2 scroll-thin">
           {children}
         </div>
@@ -140,13 +202,15 @@ function Stage({
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-xl border border-border bg-surface/60"
+      {...flow}
+      className="flow-column rounded-xl border border-border"
       data-testid="factory-view-stage"
       data-stage={label}
     >
       <button
         type="button"
-        className="flex w-full items-center gap-1.5 px-3 py-2.5 text-left"
+        data-transfer={stage}
+        className="flex w-full items-center gap-1.5 rounded-xl px-3 py-2.5 text-left"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
@@ -159,6 +223,7 @@ function Stage({
         />
         {heading}
       </button>
+      {open && <div className="flow-rail mb-2" aria-hidden />}
       {open && <div className="px-2 pb-2">{children}</div>}
     </section>
   );
@@ -204,6 +269,7 @@ function NeedsYou({
       data-testid="factory-view-needs-you"
     >
       <h2
+        data-transfer="needs_you"
         id={headingId}
         className="flex shrink-0 items-center gap-2 px-1 text-[13px] font-medium text-status-waiting"
       >
@@ -266,13 +332,20 @@ export function PipelineBoard({
 }) {
   const wide = useWide();
   const announcement = useMoveAnnouncement(pipeline);
+  const flowRef = usePipelineMotion(f.projectId, [
+    ...Object.values(pipeline.stages).flat(),
+    ...pipeline.needsYou,
+  ]);
   const scout = f.mode === "dark_factory" ? f.scout : null;
   const ignored = f.ignored.length;
   const reviewsOff = !reviewsEnabled(f.tuning);
   // Held issues sit under Intake, beside the scout: the loop skips them until released.
   const extra = (id: ViewStageId) => (id === "intake" ? (scout ? 1 : 0) + f.held.length : 0);
   return (
-    <div className={cn("flex min-h-0 flex-col gap-3", wide && "flex-1")}>
+    <div
+      ref={flowRef}
+      className={cn("pipeline-flow flex min-h-0 flex-col gap-3", wide && "flex-1")}
+    >
       <div
         aria-live="polite"
         aria-atomic="true"
@@ -293,7 +366,7 @@ export function PipelineBoard({
         // scrolls sideways instead.
         className={cn(
           wide
-            ? "grid min-h-[20rem] flex-1 grid-cols-[repeat(6,minmax(11.5rem,1fr))] gap-3 overflow-x-auto scroll-thin"
+            ? "grid min-h-[20rem] flex-1 grid-cols-[repeat(6,minmax(11.5rem,1fr))] gap-3.5 overflow-x-auto scroll-thin"
             : "flex flex-col gap-2",
         )}
         data-testid="factory-view-pipeline"
@@ -304,6 +377,12 @@ export function PipelineBoard({
           return (
             <Stage
               key={stage.id}
+              stage={stage.id}
+              failed={cards.filter((c) => c.state === "failed").length}
+              running={
+                cards.filter((c) => c.state === "running").length +
+                Number(stage.id === "intake" && !!scout && scout.phase !== "idle")
+              }
               label={stage.label}
               hint={off ? REVIEWING_OFF_HINT : stage.hint}
               count={cards.length + extra(stage.id)}
