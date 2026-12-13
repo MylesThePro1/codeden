@@ -17,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Arch, build, Platform } from "electron-builder";
 import config, { keyringBinary } from "../electron-builder.config.mjs";
+import { buildVersion } from "./version.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const { values } = parseArgs({
@@ -28,6 +29,10 @@ const { values } = parseArgs({
 });
 const archs = values.arch?.length ? values.arch : [process.arch];
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+// Fork builds are marked apart from the official ones (0.13.2-mine.1): the updater compares
+// versions as semver, so a newer mine build wins and an official release still counts as newer
+// than a mine build of the same base, which keeps a way back. CODEDEN_BUILD_SUFFIX overrides it.
+const version = buildVersion(pkg.version, process.env.CODEDEN_BUILD_SUFFIX);
 const require = createRequire(join(root, "package.json"));
 const electronVersion = JSON.parse(
   readFileSync(require.resolve("electron/package.json"), "utf8"),
@@ -57,7 +62,7 @@ writeFileSync(
     {
       name: "codeden",
       productName: "CodeDen",
-      version: pkg.version,
+      version,
       description: "A local-first harness for coding agents.",
       author: "Leon van Zyl",
       license: "MIT",
