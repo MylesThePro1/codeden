@@ -48,11 +48,11 @@ const EMPTY =
   "The scout finished several rounds without filing work. Check whether the vision is complete or clarify the next milestone and run the scout again.";
 
 /** Surface a concrete cause. Regular idle periods and planned pauses are quiet. */
-export function stallReason(
+export function diagnoseStall(
   ctx: FactoryContext,
   project: Project,
   loop: FactoryLoop,
-): string | undefined {
+): { reason: string; notify?: boolean } | undefined {
   if (
     loop.state === "stopped" ||
     loop.state === "paused" ||
@@ -74,11 +74,13 @@ export function stallReason(
     ? `All queued work depends on issue #${shared}${root?.pr ? ` (PR #${root.pr.number})` : ""}.`
     : "";
   if (stuck?.reason)
-    return [stuck.reason, root?.id === stuck.id ? reason : ""].filter(Boolean).join(" ");
+    return {
+      reason: [stuck.reason, root?.id === stuck.id ? reason : ""].filter(Boolean).join(" "),
+    };
   const idle = busySlots(ctx, project.id) === 0 && !loop.scout.round;
   if (!idle) return;
   if (shared && (!root || ["rejected", "failed", "escalated", "ignored"].includes(root.stage)))
-    return reason + " Review the prerequisite before work can resume.";
+    return { reason: `${reason} Review the prerequisite before work can resume.`, notify: true };
   const overdue = (at: string) =>
     ctx.now().getTime() - Date.parse(at) > Math.max(600_000, ctx.ciGraceMs);
   const pr = items.find(
@@ -89,9 +91,19 @@ export function stallReason(
   );
   if (pr?.pr) {
     const detail = pr.checks.find((c) => c.state === "pending")?.detail ?? pr.note;
-    if (detail) return [`PR #${pr.pr.number}: ${detail}`, reason].filter(Boolean).join(" ");
+    if (
+      pr.checks.some(
+        (c) => c.name === "ci" && c.state === "pending" && c.detail === "CI is running",
+      )
+    )
+      return;
+    if (detail)
+      return { reason: [`PR #${pr.pr.number}: ${detail}`, reason].filter(Boolean).join(" ") };
     if (project.factoryLimits.autoMerge)
-      return `PR #${pr.pr.number} has not merged. Check the merge queue and branch rules.`;
+      return {
+        reason: `PR #${pr.pr.number} has not merged. Check the merge queue and branch rules.`,
+        notify: true,
+      };
   }
   if (
     items.some((i) => i.stage === "building" || i.stage === "verifying" || i.stage === "watching")
@@ -99,34 +111,38 @@ export function stallReason(
     return;
   const ready = waiting.find((i) => !blockedBy(i, index).length && overdue(i.createdAt));
   if (ready)
-    return (
-      ready.note ??
-      `No agent has started “${ready.title}”. Check available providers and the daily merge limit.`
-    );
+    return {
+      reason:
+        ready.note ??
+        `No agent has started “${ready.title}”. Check available providers and the daily merge limit.`,
+      notify: true,
+    };
   if (
     project.autonomyMode === "dark_factory" &&
     loop.tuning.minBacklog &&
     !waiting.length &&
     (loop.scout.emptyRounds ?? 0) >= 2
   )
-    return EMPTY;
+    return { reason: EMPTY, notify: true };
 }
 
 /** Escalated PRs have their own actionable inbox entries. Only raise a new
  * planning question once per idle spell, even if the user dismisses it. */
 export function watchBacklog(ctx: FactoryContext, project: Project, loop: FactoryLoop) {
-  const reason = stallReason(ctx, project, loop);
-  if (
-    !reason ||
-    !(
-      reason === EMPTY ||
-      reason.startsWith("All queued work") ||
-      reason.startsWith("No agent has started")
-    )
-  )
-    return;
+  const stall = diagnoseStall(ctx, project, loop);
   const id = `inbox:factory-backlog:${project.id}`;
   const old = ctx.inbox.find(id);
+  if (!stall?.notify) {
+    if (
+      old?.status === "open" &&
+      ctx.store
+        .items(project.id, ["building", "watching", "merged"])
+        .some((i) => (i.mergedAt ?? i.updatedAt) > old.updatedAt)
+    )
+      ctx.inbox.close(old, "resolved", { note: "Work resumed" });
+    return;
+  }
+  const { reason } = stall;
   if (
     old?.body === reason &&
     !ctx.store

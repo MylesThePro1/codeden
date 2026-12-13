@@ -100,6 +100,29 @@ export async function advanceOwned(
   if (pr.mergeable !== "conflicting") {
     const resolved = rebaseAsks(item) > 0 && pr.mergeable === "mergeable";
     if (current.stage === "failed") {
+      // Old releases marked an otherwise healthy PR stuck solely for having
+      // no workflows. Re-enter full verification, never merge from ownership.
+      if (
+        current.failureKind === "stuck" &&
+        current.reason?.startsWith("CI can never run on this repository:") &&
+        current.source !== "revert" &&
+        project.factoryLimits.autoMerge &&
+        !holdsAgentTurns(loop) &&
+        pr.checks === "none" &&
+        (await ctx.github.ciExpectation(project.id, pr).catch(() => null)) === "absent"
+      ) {
+        ctx.store.updateItem(current.id, (i) => ({
+          ...i,
+          stage: "verifying",
+          checks: [],
+          reason: null,
+          note: null,
+          failureKind: null,
+          finishedAt: null,
+          sessionsArchivedAt: null,
+        }));
+        return loop;
+      }
       // Failed only on CI that was red on the default branch too: back once it is green.
       if (await restoreInherited(ctx, project, current, pr, holdsAgentTurns(loop))) return loop;
       return settleStopped(ctx, project, loop, current, pr, resolved);

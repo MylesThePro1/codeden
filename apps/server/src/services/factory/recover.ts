@@ -10,7 +10,6 @@ import { isTransientRunnerError, isTurnRunningError } from "../sessions/outbox-h
 import { CI_KICK_NUDGE } from "./ci-kick";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
-import { markStuck } from "./outcomes";
 import { continuePrompt } from "./prompts-integration";
 import { awaitedProvider, noteProviderWaits, type ProviderWait } from "./provider-wait";
 import { backOffRefused, letGoPrAgent, prAgent } from "./rebase";
@@ -162,15 +161,6 @@ async function recoverOne(
   // The cause is gone (its provider can take work, see above), and nothing of it is busy.
   if (builder && isBusy(builder)) return loop;
   const noCi = NO_CI.test(item.reason ?? "");
-  if (noCi && (await ctx.github.actionsAvailable(project.id)) === false) {
-    return markStuck(
-      ctx,
-      loop,
-      item,
-      "CI can never run on this repository: GitHub Actions are turned off, or no workflow is active",
-      'Turn GitHub Actions (or the workflow) on and retry the item, or turn off "Require CI" in the factory settings.',
-    );
-  }
   const pr = openPr(ctx, project, item, builder);
   const at = ctx.now().toISOString();
   const reviewer = item.reviewerSessionId
@@ -188,6 +178,18 @@ async function recoverOne(
   // rebase or CI request would be its first and only instruction, so it counts as gone.
   const lost = builder !== undefined && neverRanTurn(ctx.repo, builder);
   if (pr) {
+    // Never send an agent to push an empty commit for an old no-CI wait
+    // unless an applicable workflow is still positively identified.
+    const kick =
+      noCi &&
+      (await ctx.github
+        .prDetails(project.id, pr.number)
+        .then(
+          async (detail) =>
+            detail.checks === "none" &&
+            (await ctx.github.ciExpectation(project.id, detail)) === "configured",
+        )
+        .catch(() => false));
     // One its provider refused to open (signed out, a CLI too old) also keeps new work off that
     // provider, as a builder's refused start does (`progress.ts`), so its successor starts on
     // another provider; not when the factory learned something about the provider since that
@@ -225,7 +227,7 @@ async function recoverOne(
         nudges: {
           ...freshNudges(agent.nudges, at),
           verifying: at,
-          ...(noCi ? { [CI_KICK_NUDGE]: at } : {}),
+          ...(kick ? { [CI_KICK_NUDGE]: at } : {}),
         },
       };
     });

@@ -68,7 +68,7 @@ export function ScoutTuning<T extends ScoutDraft>({
       <FactoryRow
         label="Review interval (hours)"
         htmlFor={`${id}-every`}
-        help="How often the scout may run a round."
+        help="How long to wait after an empty round."
         hint={`After an empty round the scout waits this long. It can refill a low backlog sooner after filing work or a merge. ${tuning.minBacklog === 0 ? "Scheduled rounds are off while the threshold is 0." : `It also waits until ${queueLow(tuning.minBacklog)}.`}`}
       >
         <NumberField

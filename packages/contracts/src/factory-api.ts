@@ -428,7 +428,7 @@ const FactoryTuningFields = z.object({
    * classified or for an agent. 0 turns scheduled rounds off: only "Run scout now" starts one.
    */
   minBacklog: z.int().nonnegative().default(2),
-  /** Dark factory: minutes between the scout's review rounds. */
+  /** Dark factory: minutes between rounds after empty or inconclusive reviews. */
   discoveryIntervalMin: z.int().positive().default(360),
   /**
    * Dark factory: most review areas the scout may use per round, each with its own long-lived

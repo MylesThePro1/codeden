@@ -39,7 +39,7 @@ import { wipOf, wipText } from "./wip";
 
 /**
  * The dark factory's scout (§10.1). When the queue runs low (fewer than `minBacklog` items
- * waiting) and `discoveryIntervalMin` has passed, one round runs:
+ * ready), the refill schedule in `backlog.ts` starts a round:
  *
  * 1. planning: the scout (one long-lived session per project) looks at the app and asks for at
  *    most `discoveryPerRound` review areas with `factory_plan_round`, which records the plan and

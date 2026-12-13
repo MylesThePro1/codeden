@@ -171,11 +171,6 @@ export interface FactoryGithub {
   /** Comment on a pull request, then close it (a rebuild replaced it). */
   closePr(projectId: string, number: number, comment: string): Promise<void>;
   /**
-   * Whether CI can run on the repository: Actions enabled with an active workflow. Null when
-   * GitHub doesn't say.
-   */
-  actionsAvailable(projectId: string): Promise<boolean | null>;
-  /**
    * Open a PR reverting a squash merge when it is still the head of the default branch;
    * null when main moved on (the loop then asks an agent to write the revert).
    */
@@ -413,10 +408,6 @@ export class GithubFactoryPort implements FactoryGithub {
 
   closePr(projectId: string, number: number, comment: string): Promise<void> {
     return prOps.closePr(this.github, projectId, number, comment);
-  }
-
-  actionsAvailable(projectId: string): Promise<boolean | null> {
-    return prOps.actionsAvailable(this.github, projectId);
   }
 
   async shareVision(projectId: string, path: string, contents: string) {

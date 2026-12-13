@@ -232,6 +232,20 @@ async function mergeOrUpdate(
     return { did: "nothing", loop };
   }
   if (main.behind === 0) {
+    if (pr.mergeState === "blocked") {
+      return {
+        did: "nothing",
+        loop: failed(
+          ctx,
+          loop,
+          item,
+          sha,
+          "GitHub blocked the merge",
+          "Check required status checks and reviews on the target branch",
+          true,
+        ),
+      };
+    }
     const path = item.nudges[QUEUE_UPDATED] ? "retested" : "current";
     const merged = await autoMerge(ctx, project, loop, item, pr, item.checks, { path });
     return afterMerge(ctx, loop, item, sha, merged);

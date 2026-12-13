@@ -57,11 +57,27 @@ export async function ciExpectation(
     }
     if (pr.mergeState === "blocked" || pr.mergeState === "unstable" || pr.checks === "pending")
       return "unknown" as const;
-    const { data } = await o.rest.actions.listRepoWorkflows({ owner, repo, per_page: 100 });
+    if (pr.files.some((f) => f.startsWith(".github/workflows/"))) return "configured" as const;
+    const listing = await o.rest.actions
+      .listRepoWorkflows({ owner, repo, per_page: 100 })
+      .catch(() => null);
+    if (!listing) {
+      // A fine-grained token may read contents but not Actions. A complete
+      // tree with no workflow directory is still conclusive on a new repo.
+      const tree = await o.rest.git.getTree({ owner, repo, tree_sha: base.commit.commit.tree.sha });
+      if (tree.data.truncated) return "unknown" as const;
+      const github = tree.data.tree.find((t) => t.path === ".github");
+      if (!github) return "absent" as const;
+      if (!github.sha || github.type !== "tree") return "unknown" as const;
+      const folder = await o.rest.git.getTree({ owner, repo, tree_sha: github.sha });
+      return folder.data.truncated || folder.data.tree.some((t) => t.path === "workflows")
+        ? ("unknown" as const)
+        : ("absent" as const);
+    }
+    const { data } = listing;
     if (data.total_count > data.workflows.length) return "unknown" as const;
     const active = data.workflows.filter((w) => w.state === "active");
-    if (active.length > 12 || pr.files.some((f) => f.startsWith(".github/workflows/")))
-      return "configured" as const;
+    if (active.length > 12) return "unknown" as const;
     for (const w of active) {
       const { data: file } = await o.rest.repos.getContent({
         owner,

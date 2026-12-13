@@ -12,7 +12,7 @@ import {
   pipelineStep,
   type ScoutStatus,
 } from "@codeden/contracts";
-import { nextDiscovery, stallReason } from "./backlog";
+import { diagnoseStall, nextDiscovery } from "./backlog";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { drainStatus } from "./drain";
 import { heldFollowUps } from "./follow-ups-held";
@@ -139,7 +139,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   return {
     projectId,
     mode: project.autonomyMode,
-    stallReason: stallReason(ctx, project, loop),
+    stallReason: diagnoseStall(ctx, project, loop)?.reason,
     experimental: isFactoryMode(project.autonomyMode),
     loopState: project.killSwitch || globalKill ? "stopped" : loop.state,
     pausedReason: loop.pausedReason,
