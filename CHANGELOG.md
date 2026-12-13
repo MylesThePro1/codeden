@@ -6,6 +6,16 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.1] - 2026-12-13
+
+### Added
+
+- **The factory crew has a voice.** Turn on sound in the 3D room to hear quiet typing, footsteps and little reactions from the characters on screen. Select a character to hear its greeting.
+
+### Fixed
+
+- **Factories resume pull requests that stopped because the repository had no CI.** CodeDen rechecks them on the next active cycle, clears the outdated inbox alert and skips CI when no checks apply. All other merge requirements still apply.
+
 ## [0.13.0] - 2026-12-13
 
 ### Added
