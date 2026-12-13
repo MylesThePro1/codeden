@@ -20,7 +20,7 @@ export type ScoutDraft = Pick<
 export function backlogHelp(minBacklog: number): string {
   return minBacklog === 0
     ? "0: scheduled rounds are off. The scout only runs when you click Run scout now on the factory panel."
-    : `The scout starts a scheduled round only when ${queueLow(minBacklog)} to be classified or for a free agent, and the interval has passed. 0 turns scheduled rounds off: then only Run scout now starts one.`;
+    : `The scout starts a scheduled round only when ${queueLow(minBacklog)} for classification or a free agent. Issues waiting on dependencies do not count. 0 turns scheduled rounds off: then only Run scout now starts one.`;
 }
 
 /** "fewer than 3 issues wait", or "no issue waits" for a threshold of 1. */
@@ -65,10 +65,10 @@ export function ScoutTuning<T extends ScoutDraft>({
         />
       </FactoryRow>
       <FactoryRow
-        label="At most every (hours)"
+        label="Review interval (hours)"
         htmlFor={`${id}-every`}
         help="How often the scout may run a round."
-        hint={`How often the scout runs a review round: it plans what to look at, its area reviewers review, and it files issues. ${tuning.minBacklog === 0 ? "Scheduled rounds are off while the threshold is 0." : `It also waits until ${queueLow(tuning.minBacklog)}.`}`}
+        hint={`After an empty round the scout waits this long. It can refill a low backlog sooner after filing work or a merge. ${tuning.minBacklog === 0 ? "Scheduled rounds are off while the threshold is 0." : `It also waits until ${queueLow(tuning.minBacklog)}.`}`}
       >
         <NumberField
           id={`${id}-every`}

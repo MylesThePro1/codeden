@@ -216,6 +216,8 @@ export type ReviewVerdictSubmission = z.infer<typeof ReviewVerdictSubmission>;
 
 /** A work item of the factory loop. */
 export const FactoryItem = z.object({
+  /** Earlier GitHub issues this work needs to land first. */
+  dependsOn: z.array(z.int().positive()).max(12).optional(),
   id: Id,
   projectId: Id,
   /** `issue:<n>` once its issue exists (`factory:<slug>` before). */
@@ -871,6 +873,8 @@ export function drainText(inFlight: number): string {
 
 /** A work item as the factory panel and its pipeline diagram show it. */
 export const FactoryWorkItem = z.object({
+  /** Earlier GitHub issues this work needs to land first. */
+  dependsOn: z.array(z.int().positive()).max(12).optional(),
   id: Id,
   title: z.string(),
   workKey: z.string(),
@@ -1012,6 +1016,8 @@ export type FactoryWip = z.infer<typeof FactoryWip>;
 
 /** `GET /api/projects/:id/factory`: everything the factory panel shows. */
 export const FactoryStatus = z.object({
+  /** Active obstacle with an actionable next step, omitted while the factory is advancing. */
+  stallReason: z.string().optional(),
   projectId: Id,
   mode: AutonomyMode,
   experimental: z.boolean(),

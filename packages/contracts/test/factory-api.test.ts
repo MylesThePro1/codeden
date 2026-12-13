@@ -7,6 +7,7 @@ import {
   FactoryDecisionRequest,
   FactoryDigest,
   FactoryFileFollowUpRequest,
+  FactoryFileIssueRequest,
   FactoryItem,
   FactoryLimits,
   FactoryLoop,
@@ -28,6 +29,7 @@ import {
   ReviewVerdict,
   ReviewVerdictSubmission,
   SCOUT_UNAVAILABLE,
+  ScoutState,
   ScoutStatus,
   SetAutonomyModeRequest,
   sameFollowUpTitle,
@@ -158,6 +160,19 @@ describe("factory API contracts (§10.1)", () => {
 
   it("round-trips items, loops and the item event", () => {
     expect(FactoryItem.parse(item)).toEqual(item);
+    const request = FactoryFileIssueRequest.parse({
+      title: "Queue work",
+      summary: "After the API",
+      type: "feature",
+      acceptanceCriteria: ["Can queue"],
+      dependsOn: [42],
+    });
+    expect(FactoryFileIssueRequest.parse(JSON.parse(JSON.stringify(request)))).toEqual(request);
+    expect(
+      FactoryItem.parse(JSON.parse(JSON.stringify({ ...item, dependsOn: request.dependsOn })))
+        .dependsOn,
+    ).toEqual([42]);
+    expect(ScoutState.parse({ emptyRounds: 2 }).emptyRounds).toBe(2);
     const finished = {
       ...item,
       stage: "backlog" as const,

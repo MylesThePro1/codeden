@@ -184,6 +184,14 @@ export function FactoryPanel({ project }: { project: Project }) {
       </div>
 
       <div className="space-y-4 px-4 py-4">
+        {f.stallReason && (
+          <p
+            role="status"
+            className="rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-xs"
+          >
+            <strong>Factory needs attention</strong> · {f.stallReason}
+          </p>
+        )}
         {(f.globalKillSwitch || f.pausedReason || !f.visionExists) && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-2xs">
             <AlertTriangle className="size-3.5 text-status-waiting" />

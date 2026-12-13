@@ -257,7 +257,11 @@ Other guards:
 
 A dark factory adds a **scout**: a long-lived agent that finds the work itself, so you can step back.
 
-When fewer than **Review when fewer than** (`minBacklog`, default 2) items wait to be classified or for an agent, and **Every (hours)** (`discoveryIntervalMin`, default 6 hours) has passed since its last round, the scout runs a **review round**. A threshold of 0 turns scheduled rounds off. **Run scout now** on the factory panel starts a round at any time, skipping the interval and the threshold:
+The scout keeps a backlog of work that can start. **Review when fewer than** (`minBacklog`, default 2) counts queued work without unresolved prerequisites. A productive round can refill a low queue after two minutes, or sooner after a merge. Empty rounds back off to the **Review interval** (`discoveryIntervalMin`, default 6 hours). Existing budget, slot and open PR limits still apply.
+
+The scout can file several steps of the roadmap together. It lists prerequisite issue numbers in `dependsOn` and in the issue body. Independent work can start immediately. Dependent work waits for the prerequisite PRs to merge, even if someone closes an issue without merging. The pipeline shows why work is waiting. Repeated empty rounds with no active work raise an inbox message.
+
+A threshold of 0 turns scheduled rounds off. **Run scout now** on the factory panel starts a round at any time, skipping the interval and the threshold:
 
 1. **Plan.** The scout looks at the app against the vision (what changed since its last round, what is open) and asks for at most **Review areas per round** (`discoveryPerRound`, default 2) review areas with `factory_plan_round`, each with a focus specific to this app.
 2. **Review.** Each review area gets an **area reviewer**: a long-lived reviewer agent focused on one area of the app (UI and UX, performance, security, features, bugs, code quality, test gaps or docs). Each reports findings with `factory_report_findings`.
@@ -514,7 +518,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `learnFromReviews` | Merge checks: Learn from reviews (reviewers record [lessons](#lessons-the-factory-learns-from-its-reviews), and new builders and reviewers get them) | `true` |
 | `auditCommand` | Merge checks: Audit command | none |
 | `minBacklog` | The scout: Review when fewer than (issues waiting; `0` turns scheduled rounds off) | `2` |
-| `discoveryIntervalMin` | The scout: Every (hours) | `360` (minutes) |
+| `discoveryIntervalMin` | The scout: Review interval (hours) | `360` (minutes) |
 | `discoveryPerRound` | The scout: Review areas per round | `2` |
 | `maxIssuesPerRound` | The scout: Issues per round | `3` |
 | `builderProvider` / `builderModel` / `builderEffort` | Agents: Builder provider / Builder model / Builder effort (feature and bug builds, and docs builds unless a docs builder is chosen) | `auto` (**Automatic**: the project's provider, else the agent role's) / `null` (the provider's default) / `null` (the model's default) |

@@ -215,6 +215,14 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
             ) : undefined
           }
         />
+        {f.stallReason && (
+          <p
+            role="status"
+            className="border-b border-status-waiting/30 bg-status-waiting/[0.06] px-4 py-2 text-xs"
+          >
+            <strong>Factory needs attention</strong> · {f.stallReason}
+          </p>
+        )}
         <div className="flex min-h-0 flex-1">
           {scene ? (
             // Floor fills the space; its dial and status board stand in for the figures, and
