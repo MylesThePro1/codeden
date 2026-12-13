@@ -266,7 +266,11 @@ export const ProviderSwitchData = z.object({
    */
   reason: z.enum(["usage_limit", "limit_reset", "no_fallback"]),
   from: ProviderId,
+  /** The model that hit the limit; absent or null: the provider's default. */
+  fromModel: z.string().nullable().optional(),
   to: ProviderId.nullable(),
+  /** The model the role moved to; absent or null: the provider's default. */
+  toModel: z.string().nullable().optional(),
   /** When the usage limit resets, if the provider said. */
   retryAt: Timestamp.nullable(),
 });

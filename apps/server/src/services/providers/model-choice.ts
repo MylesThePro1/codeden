@@ -1,0 +1,172 @@
+import type { ModelInfo, ProviderInfo, ReasoningEffort } from "@codeden/contracts";
+
+/**
+ * Model names as people type them, matched against what the runner reports. A bare name
+ * (`subq-savant-1.4-free`) is matched to the one full id it can only mean, or refused with
+ * suggestions; a name with a provider prefix (`opencode/...`) is looked for on that provider.
+ * The same matching repairs a stored session model after a provider renames or removes entries.
+ */
+
+/** The effort levels, lowest to highest (the order `ReasoningEffort` declares). */
+const EFFORT_ORDER: readonly ReasoningEffort[] = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+/** A model that could be meant, for a refusal's suggestions. */
+export interface ModelSuggestion {
+  provider: string;
+  model: string;
+  label: string;
+}
+
+export type ModelResolution =
+  | { ok: true; provider: string; model: string }
+  | { ok: false; message: string; suggestions: ModelSuggestion[] };
+
+/** Lowercase words of an id or a name: `claude-opus-5-5` and `Opus 5.5` → `claude opus 5 5`. */
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/** The model entry a provider lists for `model` (by id, else the id an alias resolves to). */
+export function findModel(
+  provider: Pick<ProviderInfo, "models"> | undefined,
+  model: string | null,
+): ModelInfo | undefined {
+  if (!provider) return undefined;
+  if (!model) return provider.models.find((m) => m.isDefault) ?? provider.models[0];
+  return (
+    provider.models.find((m) => m.id === model) ??
+    provider.models.find((m) => m.resolvedId === model)
+  );
+}
+
+/** The highest reasoning effort a model supports, or null when it supports none. */
+export function highestEffort(model: ModelInfo | undefined): ReasoningEffort | null {
+  if (!model?.efforts.length) return null;
+  return (
+    [...model.efforts].sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b)).at(-1) ??
+    null
+  );
+}
+
+/**
+ * The effort to run `model` at: the one asked for when the model supports it, else the highest
+ * level it supports (null when none). An unknown model (the runner hasn't listed it yet) keeps
+ * what was asked.
+ */
+export function effortFor(
+  provider: Pick<ProviderInfo, "models"> | undefined,
+  model: string | null,
+  wanted: ReasoningEffort | null | undefined,
+): ReasoningEffort | null {
+  const info = findModel(provider, model);
+  if (!info) return wanted ?? null;
+  if (wanted && info.efforts.includes(wanted)) return wanted;
+  return highestEffort(info);
+}
+
+interface Candidate extends ModelSuggestion {
+  entry: ModelInfo;
+}
+
+/**
+ * Resolve a model name against the providers the runner loaded. `provider` (when given and
+ * loaded) narrows the search; a name that starts with a loaded provider's id and a slash is
+ * split there. Exact ids win, then the ids aliases resolve to, then the same words
+ * case-insensitively, then a name that ends a model's id or label ("savant 1.4" for
+ * "subq-savant-1.4-free"). One match: resolved. Several: refused as ambiguous. None: refused
+ * with the closest suggestions.
+ */
+export function resolveModel(
+  providers: readonly ProviderInfo[],
+  input: { provider?: string | null; model: string },
+): ModelResolution {
+  const raw = input.model.trim();
+  let provider =
+    input.provider && providers.some((p) => p.id === input.provider) ? input.provider : null;
+  let name = raw;
+  const slash = raw.indexOf("/");
+  if (!provider && slash > 0) {
+    const prefix = raw.slice(0, slash);
+    if (providers.some((p) => p.id === prefix)) {
+      provider = prefix;
+      name = raw.slice(slash + 1);
+    }
+  }
+  const pool = providers.filter((p) => !provider || p.id === provider);
+  const all: Candidate[] = pool.flatMap((p) =>
+    p.models.map((entry) => ({
+      provider: p.id,
+      model: entry.id,
+      label: entry.label,
+      entry,
+    })),
+  );
+  const tiers: ((c: Candidate) => boolean)[] = [
+    (c) => c.model === name,
+    (c) => c.entry.resolvedId === name,
+    (c) => c.model.toLowerCase() === name.toLowerCase(),
+    (c) => words(c.model) === words(name) || words(c.label) === words(name),
+    (c) => {
+      const w = words(name);
+      return w.length > 0 && (words(c.model).endsWith(` ${w}`) || words(c.label).endsWith(` ${w}`));
+    },
+  ];
+  for (const tier of tiers) {
+    const found = dedupe(all.filter(tier));
+    if (found.length === 1)
+      return { ok: true, provider: found[0]?.provider as string, model: found[0]?.model as string };
+    if (found.length > 1) {
+      return {
+        ok: false,
+        message: `"${raw}" matches ${found.length} models. Name it with its provider: ${found
+          .map((c) => `${c.provider}/${c.model}`)
+          .join(", ")}.`,
+        suggestions: found.map(suggestion),
+      };
+    }
+  }
+  const wanted = words(name);
+  const scored = all
+    .map((c) => {
+      const id = words(c.model);
+      const label = words(c.label);
+      const score = sharedWords(wanted, id) * 2 + sharedWords(wanted, label);
+      return { c, score };
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ c }) => suggestion(c));
+  const hint = scored.length
+    ? ` Did you mean ${scored.map((s) => `"${s.model}" (${s.provider})`).join(", ")}?`
+    : "";
+  return { ok: false, message: `Unknown model "${raw}".${hint}`, suggestions: scored };
+}
+
+function suggestion(c: Candidate): ModelSuggestion {
+  return { provider: c.provider, model: c.model, label: c.label };
+}
+
+function dedupe(list: Candidate[]): Candidate[] {
+  const seen = new Set<string>();
+  return list.filter((c) => {
+    const key = `${c.provider}::${c.model}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function sharedWords(a: string, b: string): number {
+  const other = new Set(b.split(" "));
+  return a.split(" ").filter((w) => w && other.has(w)).length;
+}

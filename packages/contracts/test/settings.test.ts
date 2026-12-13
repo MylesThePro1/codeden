@@ -73,6 +73,30 @@ describe("Settings.models", () => {
   });
 });
 
+describe("Settings.providers.<role>.models", () => {
+  it("defaults to no list and round-trips ordered models with their effort", () => {
+    expect(defaultSettings().providers.pm.models).toEqual([]);
+    const models = [
+      { provider: "opencode", model: "opencode/some-free", effort: null },
+      { provider: "opencode", model: "opencode-go/other-free", effort: "high" },
+    ];
+    const parsed = Settings.parse({ providers: { pm: { models } } });
+    expect(parsed.providers.pm.models).toEqual(models);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    // A settings file from before the list existed still loads.
+    expect(
+      Settings.parse({ providers: { pm: { provider: "codex" } } }).providers.pm.models,
+    ).toEqual([]);
+  });
+
+  it("rejects malformed entries", () => {
+    expect(() => Settings.parse({ providers: { pm: { models: [{ model: "x" }] } } })).toThrow();
+    expect(() =>
+      Settings.parse({ providers: { pm: { models: [{ provider: "codex", model: "" }] } } }),
+    ).toThrow();
+  });
+});
+
 describe("Settings.voice.readAloud.content", () => {
   it("defaults to a TL;DR, so settings files from before it existed still load", () => {
     const old = Settings.parse({

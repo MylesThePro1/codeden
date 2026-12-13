@@ -57,6 +57,17 @@ export const ImageGenerationOverride = z.object({
 });
 export type ImageGenerationOverride = z.infer<typeof ImageGenerationOverride>;
 
+/**
+ * One model in a role's ordered list (`RoleDefaults.models`): the provider's model id and the
+ * reasoning effort to run it at. Null effort: the highest level the model supports.
+ */
+export const RoleModel = z.object({
+  provider: ProviderId,
+  model: z.string().min(1),
+  effort: ReasoningEffort.nullable().default(null),
+});
+export type RoleModel = z.infer<typeof RoleModel>;
+
 /** Default provider/model/effort for one role. */
 export const RoleDefaults = z.object({
   provider: ProviderChoice.default("auto"),
@@ -64,6 +75,13 @@ export const RoleDefaults = z.object({
   effort: ReasoningEffort.nullable().default(null),
   /** Optional speed on the selected provider and model. */
   speed: ModelSpeed.nullable().optional(),
+  /**
+   * The ordered models this role may run on, after the default above (Settings → Providers):
+   * when the current one is at its usage limit or unavailable, the role moves to the next and
+   * keeps its branch, history and task. Empty: only the default, then the provider's other
+   * models. A model the provider no longer lists is skipped.
+   */
+  models: z.array(RoleModel).default([]),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
 
