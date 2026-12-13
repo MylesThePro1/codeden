@@ -140,7 +140,7 @@ export function PipelineDiagram({ f }: { f: FactoryStatus }) {
         </div>
         <Fan side="out" className="hidden @[52rem]:grid" />
         <Arrow across="wide" className="@[52rem]:hidden" />
-        <div className="grid min-w-0 flex-1 gap-2.5 @[52rem]:grid-rows-3 @[52rem]:gap-2">
+        <div className="grid min-w-0 flex-1 gap-3 @[52rem]:grid-rows-3 @[52rem]:gap-4">
           <Lane type="bug">
             {node("bug", "reproduce", "workspace")}
             <Arrow across="stack" />

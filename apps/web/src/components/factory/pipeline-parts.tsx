@@ -118,15 +118,16 @@ export function Node({
   const shown = [...items, ...queued];
   const extra = shown.length - MAX_CHIPS;
   const active = items.length > 0;
+  const running = items.some((w) => toneOf(w) === "running");
   return (
     <div
       className={cn(
         "relative flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-lg border px-3 pt-3 pb-2 text-left",
-        "@[36rem]:min-h-[56px] @[36rem]:flex-col @[36rem]:justify-start @[36rem]:gap-1 @[36rem]:px-1.5 @[36rem]:pt-3.5 @[36rem]:text-center",
+        "@[36rem]:min-h-[68px] @[36rem]:flex-col @[36rem]:justify-start @[36rem]:gap-2 @[36rem]:px-2 @[36rem]:pt-4 @[36rem]:text-center",
         off
           ? "border-dashed border-border bg-muted/40 text-muted-foreground"
           : active
-            ? "border-primary/50 bg-card shadow-[0_0_0_3px] shadow-primary/10"
+            ? "border-input bg-card shadow-sm"
             : "border-border bg-card",
         className,
       )}
@@ -136,6 +137,12 @@ export function Node({
       // Hovering anywhere on a greyed-out step says why.
       title={off?.title}
     >
+      {running && !off && (
+        <span
+          aria-hidden
+          className="stage-live absolute inset-x-2 bottom-0 h-0.5 overflow-hidden rounded-full bg-status-running/15"
+        />
+      )}
       <Badge kind={kind} />
       <div className="flex min-w-0 shrink-0 flex-col @[36rem]:items-center">
         {/* An empty title keeps the node's from doubling the name's own tooltip. */}
@@ -235,11 +242,11 @@ export function Lane({ type, children }: { type: WorkType; children: ReactNode }
   const label = TYPE_LABEL[type];
   return (
     <div
-      className="relative flex flex-col items-stretch gap-1 rounded-lg border border-border bg-[repeating-linear-gradient(135deg,transparent,transparent_6px,var(--color-muted)_6px,var(--color-muted)_7px)] px-2 pt-7 pb-2 @[36rem]:flex-row @[36rem]:items-center @[36rem]:pt-5"
+      className="relative flex flex-col items-stretch gap-2 rounded-xl border border-border bg-muted/35 px-2.5 pt-8 pb-3 @[36rem]:flex-row @[36rem]:items-center @[36rem]:pt-6"
       data-testid="pipeline-lane"
       data-lane={type}
     >
-      <span className="absolute top-1 left-2 flex items-center gap-1 font-mono text-[9.5px] tracking-widest text-muted-foreground uppercase">
+      <span className="absolute top-1 left-2 flex items-center gap-1 font-mono text-2xs tracking-wider text-muted-foreground uppercase">
         {label}
         <InfoHint label={`the ${label} lane`} side="right">
           {LANE_HELP[type]}

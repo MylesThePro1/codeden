@@ -1,13 +1,11 @@
 import type { Role } from "@codeden/contracts";
-import { ProviderMark } from "@/components/common/bits";
 import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
-import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
-import { useSetupStatus, useSnapshotData } from "@/lib/queries";
+import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
@@ -24,6 +22,8 @@ export function GeneralSettings() {
   const { settings, update } = useSettings();
   const preference = useThemeStore((s) => s.preference);
   const setPreference = useThemeStore((s) => s.setPreference);
+  const density = useLayoutStore((s) => s.density);
+  const setDensity = useLayoutStore((s) => s.setDensity);
   const systemUsage = useLayoutStore((s) => s.systemUsageVisible);
   const setSystemUsage = useLayoutStore((s) => s.setSystemUsageVisible);
   return (
@@ -40,6 +40,16 @@ export function GeneralSettings() {
               { value: "dark", label: "Dark" },
               { value: "light", label: "Light" },
               { value: "system", label: "System" },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow label="Display density" help="Spacing and text size on this device.">
+          <Segmented<typeof density>
+            value={density}
+            onChange={setDensity}
+            options={[
+              { value: "comfortable", label: "Comfortable" },
+              { value: "compact", label: "Compact" },
             ]}
           />
         </SettingRow>
@@ -163,60 +173,8 @@ const roles: { role: Role; label: string; help: string }[] = [
 export function ProviderSettings() {
   const { settings, update } = useSettings();
   const providers = useSnapshotData((s) => s.runner.providers, []);
-  const { disabled } = settings.providers;
-  // The same checks as the setup checklist, so the two screens never disagree.
-  const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
   return (
     <>
-      <SettingsSection
-        title="Installed providers"
-        description="Detected on this machine and reused with their own logins. Turn one off and CodeDen never picks it for new work; sessions already on it keep working."
-      >
-        {providers.map((p) => {
-          const availability = providerAvailability(p.id, checks);
-          const off = disabled.includes(p.id);
-          return (
-            <SettingRow
-              key={p.id}
-              label={p.displayName}
-              help={
-                off
-                  ? "Turned off: not offered for new sessions, Auto or the factory."
-                  : availability.ready
-                    ? `${p.models.length} models · ${Object.entries(p.capabilities).filter(([, v]) => v).length} capabilities`
-                    : (availability.detail ?? undefined)
-              }
-            >
-              <div className="flex items-center gap-2">
-                <ProviderMark provider={p.id} className="size-5" />
-                <span
-                  className={cn(
-                    "rounded-full px-2 py-0.5 text-2xs",
-                    off
-                      ? "bg-muted text-muted-foreground"
-                      : availability.ready
-                        ? "bg-status-done/12 text-status-done"
-                        : "bg-status-waiting/12 text-status-waiting",
-                  )}
-                >
-                  {off ? "Off" : availability.ready ? "Ready" : availability.reason}
-                </span>
-                <Switch
-                  checked={!off}
-                  aria-label={`Use ${p.displayName}`}
-                  onCheckedChange={(on) =>
-                    update({
-                      providers: {
-                        disabled: on ? disabled.filter((id) => id !== p.id) : [...disabled, p.id],
-                      },
-                    })
-                  }
-                />
-              </div>
-            </SettingRow>
-          );
-        })}
-      </SettingsSection>
       <div id="cli-updates" className="scroll-mt-4">
         <CliUpdates />
       </div>

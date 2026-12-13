@@ -105,6 +105,7 @@ export function ViewHeader({
   failed,
   view,
   storeys,
+  boardAction,
 }: {
   project: Project;
   f: FactoryStatus;
@@ -113,6 +114,7 @@ export function ViewHeader({
   view: ViewMode;
   /** Floor mode's storey tabs, beside the mode toggle (a dark factory only). */
   storeys?: ReactNode;
+  boardAction?: ReactNode;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -136,7 +138,9 @@ export function ViewHeader({
           <Factory className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">
-          <h1 className="truncate text-[15px] leading-tight font-semibold">{project.name}</h1>
+          <h1 className="truncate text-base tracking-tight leading-tight font-semibold">
+            {project.name}
+          </h1>
           <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
             <span className="shrink-0">{MODE_LABEL[f.mode]}</span>
             {f.experimental && <ExperimentalBadge />}
@@ -176,6 +180,7 @@ export function ViewHeader({
           paused={f.loopState === "paused"}
         />
         <FactoryGuideButton />
+        {boardAction}
         {storeys}
         {view.available && <ViewModeToggle view={view} />}
         {full.supported && (

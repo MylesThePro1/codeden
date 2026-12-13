@@ -3,7 +3,7 @@ import { persist } from "zustand/middleware";
 
 export type RightTab = "diff" | "files" | "browser" | "terminal" | "github" | "details" | "thread";
 
-export const SIDEBAR = { min: 220, max: 420, default: 268, rail: 56 } as const;
+export const SIDEBAR = { min: 220, max: 420, default: 284, rail: 56 } as const;
 export const RIGHT = { min: 340, max: 900, default: 460 } as const;
 export const DRAWER = { min: 140, max: 600, default: 260 } as const;
 
@@ -13,6 +13,11 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 const BROWSER_SHOWN_MAX = 200;
 
 interface LayoutState {
+  /** Density stays local to this browser. Focus is temporary and keeps panel sizes intact. */
+  density: "comfortable" | "compact";
+  setDensity: (density: LayoutState["density"]) => void;
+  focusMode: boolean;
+  toggleFocus: () => void;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
   rightOpen: boolean;
@@ -61,6 +66,10 @@ interface LayoutState {
 export const useLayoutStore = create<LayoutState>()(
   persist(
     (set, get) => ({
+      density: "comfortable",
+      setDensity: (density) => set({ density }),
+      focusMode: false,
+      toggleFocus: () => set((s) => ({ focusMode: !s.focusMode })),
       sidebarWidth: SIDEBAR.default,
       sidebarCollapsed: false,
       rightOpen: true,
@@ -76,15 +85,22 @@ export const useLayoutStore = create<LayoutState>()(
       browserShownFor: [],
       setSystemUsageVisible: (visible) => set({ systemUsageVisible: visible }),
       setSidebarWidth: (w) => set({ sidebarWidth: clamp(w, SIDEBAR.min, SIDEBAR.max) }),
-      toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+      toggleSidebar: () =>
+        set((s) => ({ focusMode: false, sidebarCollapsed: !s.sidebarCollapsed })),
       setRightWidth: (w) => set({ rightWidth: clamp(w, RIGHT.min, RIGHT.max) }),
       toggleRight: (open) =>
         set((s) => {
-          const next = open ?? !s.rightOpen;
-          return { rightOpen: next, rightSheetOpen: next, rightSlideIn: next && !s.rightOpen };
+          const next = open ?? (s.focusMode || !s.rightOpen);
+          return {
+            focusMode: false,
+            rightOpen: next,
+            rightSheetOpen: next,
+            rightSlideIn: next && !s.rightOpen,
+          };
         }),
       openRightTab: (tab) =>
         set((s) => ({
+          focusMode: false,
           rightTab: tab,
           rightOpen: true,
           rightSheetOpen: true,
@@ -93,6 +109,7 @@ export const useLayoutStore = create<LayoutState>()(
       openChildThread: (sessionId, threadId, focusItemId) =>
         set((s) => ({
           childThread: { sessionId, threadId, ...(focusItemId ? { focusItemId } : {}) },
+          focusMode: false,
           rightTab: "thread",
           rightOpen: true,
           rightSheetOpen: true,
@@ -107,7 +124,8 @@ export const useLayoutStore = create<LayoutState>()(
         return true;
       },
       setDrawerHeight: (h) => set({ drawerHeight: clamp(h, DRAWER.min, DRAWER.max) }),
-      toggleDrawer: (open) => set((s) => ({ drawerOpen: open ?? !s.drawerOpen })),
+      toggleDrawer: (open) =>
+        set((s) => ({ focusMode: false, drawerOpen: open ?? (s.focusMode || !s.drawerOpen) })),
       toggleProject: (id, open) =>
         set((s) => ({
           expandedProjects: { ...s.expandedProjects, [id]: open ?? !s.expandedProjects[id] },
@@ -115,7 +133,13 @@ export const useLayoutStore = create<LayoutState>()(
     }),
     {
       name: "codeden.layout",
-      partialize: ({ childThread: _c, rightSheetOpen: _s, rightSlideIn: _r, ...rest }) => rest,
+      partialize: ({
+        focusMode: _f,
+        childThread: _c,
+        rightSheetOpen: _s,
+        rightSlideIn: _r,
+        ...rest
+      }) => rest,
     },
   ),
 );

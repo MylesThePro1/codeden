@@ -1,5 +1,5 @@
 import type { AutonomyLevel } from "@codeden/contracts";
-import { FolderX, MessageSquareDashed } from "lucide-react";
+import { Bug, FolderX, GitPullRequest, ListChecks } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { Composer } from "@/components/composer/composer";
@@ -10,9 +10,12 @@ import { ProjectConfigProblems } from "@/components/composer/project-config-prob
 import { ConflictCard } from "@/components/project/conflict-card";
 import { NewSessionHeader } from "@/components/project/new-session-header";
 import { useStartDraft } from "@/components/project/use-start-draft";
+import { Logo } from "@/components/shell/logo";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { resolveDraftChoice } from "@/lib/new-session";
 import { useProject, useProjectChecks, useSnapshot, useSnapshotData } from "@/lib/queries";
-import { newSessionDraftKey, useComposerStore } from "@/stores/composer";
+import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { getNewSessionDraft, useNewSessionStore } from "@/stores/new-session";
 
 /**
@@ -52,7 +55,7 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
   useEffect(() => useComposerStore.getState().focus(), []);
 
   // Nothing until the snapshot has loaded, so a cold start never flashes "not found".
-  if (!loaded) return null;
+  if (!loaded) return <Skeleton className="mx-auto my-auto h-40 w-4/5 max-w-xl rounded-2xl" />;
   if (!project) {
     return (
       <EmptyState icon={<FolderX />} title="Project not found" className="flex-1">
@@ -68,49 +71,93 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
         workKey={draft.workKey}
         onWorkKey={(key) => setWorkKey(projectId, key)}
       />
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <EmptyState icon={<MessageSquareDashed />} title="New session" className="flex-1">
-          {resolved.workspace === "repo_root"
-            ? "Describe the task. The agent works in the project folder itself: it isn't a git repository, so there is no worktree."
-            : "Describe the task. The agent works in its own worktree and branch."}{" "}
-          Nothing is created until you send.
-        </EmptyState>
+      <div className="workspace-enter flex min-h-0 flex-1 flex-col overflow-y-auto scroll-thin bg-[radial-gradient(ellipse_50%_55%_at_50%_0%,var(--glow),transparent)]">
+        <div className="my-auto flex shrink-0 flex-col pb-5">
+          <div className="mx-auto flex max-w-xl flex-col items-center gap-2 px-4 py-6 text-center sm:py-8">
+            <Logo className="mb-2 size-12" />
+            <h2 className="text-2xl font-semibold tracking-tight sm:text-[28px]">
+              What should we work on?
+            </h2>
+            <p className="text-sm text-muted-foreground wrap-anywhere">
+              {project.name} ·{" "}
+              {resolved.workspace === "repo_root"
+                ? "This isn't a git repository. The agent works directly in the project folder."
+                : "The agent gets its own worktree and branch when you send."}
+            </p>
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {[
+                {
+                  icon: ListChecks,
+                  label: "Plan a change",
+                  text: "Plan the following change before editing any files. ",
+                },
+                {
+                  icon: Bug,
+                  label: "Fix a test",
+                  text: "Find the cause of this failing test, fix it and verify the result. ",
+                },
+                {
+                  icon: GitPullRequest,
+                  label: "Review changes",
+                  text: "Review the latest changes for regressions and missing tests. ",
+                },
+              ].map(({ icon: Icon, label, text }) => (
+                <Button
+                  type="button"
+                  key={label}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const key = newSessionDraftKey(projectId);
+                    const store = useComposerStore.getState();
+                    const current = getDraft(store, key).text;
+                    store.setText(key, current ? `${current}\n${text}` : text);
+                    store.focus();
+                  }}
+                >
+                  <Icon />
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          {start.conflict && (
+            <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
+              <ConflictCard
+                conflict={start.conflict}
+                decideWith={start.decide}
+                onResolved={start.onConflictResolved}
+                startBlocked={start.startBlocked}
+                replace
+              />
+            </div>
+          )}
+          {problems.length > 0 && (
+            <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
+              <ProjectConfigProblems problems={problems} />
+            </div>
+          )}
+          <Composer
+            draftKey={newSessionDraftKey(projectId)}
+            source={{ kind: "project", projectId, provider: resolved.provider?.id ?? null }}
+            placeholder="Describe the task — @ to mention files, / for commands and skills"
+            options={
+              <DraftOptions
+                // The runner's lists: the picker swaps in the project's own itself.
+                providers={runnerProviders}
+                choice={draft.choice}
+                resolved={resolved}
+                checks={checks}
+                projectId={projectId}
+                projectPath={project.path}
+                onChange={(choice) => setChoice(projectId, choice)}
+              />
+            }
+            sending={start.sending}
+            onSend={(input) => start.send(input)}
+          />
+        </div>
       </div>
-      {start.conflict && (
-        <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
-          <ConflictCard
-            conflict={start.conflict}
-            decideWith={start.decide}
-            onResolved={start.onConflictResolved}
-            startBlocked={start.startBlocked}
-            replace
-          />
-        </div>
-      )}
-      {problems.length > 0 && (
-        <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
-          <ProjectConfigProblems problems={problems} />
-        </div>
-      )}
-      <Composer
-        draftKey={newSessionDraftKey(projectId)}
-        source={{ kind: "project", projectId, provider: resolved.provider?.id ?? null }}
-        placeholder="Describe the task — @ to mention files, / for commands and skills"
-        options={
-          <DraftOptions
-            // The runner's lists: the picker swaps in the project's own itself.
-            providers={runnerProviders}
-            choice={draft.choice}
-            resolved={resolved}
-            checks={checks}
-            projectId={projectId}
-            projectPath={project.path}
-            onChange={(choice) => setChoice(projectId, choice)}
-          />
-        }
-        sending={start.sending}
-        onSend={(input) => start.send(input)}
-      />
     </div>
   );
 }

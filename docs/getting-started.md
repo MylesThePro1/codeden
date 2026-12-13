@@ -98,7 +98,11 @@ Every key is optional. A key CodeDen doesn't know is ignored, and a value of the
 
 ## 5. Start your first session
 
-A project you just added opens here already. Later, open the project and click **New session** (or **Start a session** while it has none, or the **+** next to the project in the sidebar). A new session opens with the message box you use in every session: describe the task ("Add a README section describing this project and a tiny test for src/math.js"), attach or paste screenshots and files if they help, pick the provider, model, effort, permissions or **Plan** under the message box if you want something other than the defaults, and send. Nothing is created until you send: the first message starts the session, and the view becomes that session. A draft you leave is kept in the browser for when you come back.
+When you add a project, CodeDen opens a draft. Later, click **New session** in the sidebar and choose a project, or use the **+** beside its name.
+
+Try a suggestion such as **Fix a test** to add a starting point to your draft. Edit the request, attach screenshots or files, then choose the provider, model, effort, permissions or **Plan** below the message box. CodeDen keeps the draft in this browser until you send it. Sending the first message starts the session.
+
+On desktop, press **Alt+Shift+F** to focus on the conversation. Press it again to bring your panels back.
 
 What happens next:
 
@@ -115,6 +119,8 @@ What happens next:
 - **Orchestrator** (top of the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", or "Ask the storefront PM to fix issue 12".
 - **Project manager** (under each project): it can triage issues, start sessions for you, follow them and report back.
 
+Expand **Needs you**, **In progress**, **Completed** or **Coming up** above the Orchestrator chat to see pending decisions, live sessions, recent completions or scheduled runs. Select an item to open it.
+
 See [Orchestration](orchestration.md).
 
 ## 7. Tune the defaults
@@ -123,8 +129,8 @@ Open **Settings** (**Ctrl/Cmd+,**):
 
 | Section | What's there |
 |---|---|
-| General | Theme, follow-up chips, the automations master switch, the global factory kill switch, updates, worktree cleanup |
-| Providers | [CLI updates](troubleshooting.md#a-new-model-is-missing), default provider, model and effort for the orchestrator, PMs and agents, and [hiding older sessions from the Codex app](troubleshooting.md#codedens-sessions-show-up-in-the-codex-app) |
+| General | Theme, display density, follow-up chips, the automations master switch, the global factory kill switch, updates, worktree cleanup |
+| Providers | Provider status and [CLI updates](troubleshooting.md#a-new-model-is-missing), default provider, model and effort for the orchestrator, PMs and agents, and [hiding older sessions from the Codex app](troubleshooting.md#codedens-sessions-show-up-in-the-codex-app) |
 | Autonomy | The default autonomy level for new sessions |
 | GitHub | Connection status |
 | Voice | Dictation engine, push-to-talk, read-aloud |
