@@ -11,7 +11,7 @@ Each project has an **autonomy mode**, a ladder you climb one step at a time. (T
 | **Software factory** *(experimental)* | You and the people you trust, as GitHub issues | You, or CodeDen when you turn on **auto-merge** | File issues, review the pull requests |
 | **Dark factory** *(experimental)* | The software factory's sources, plus a scheduled **scout** that reviews the app against the vision | As above | Set the vision and the limits, then step away |
 
-Change the mode from the mode picker in the project header.
+On the project overview or settings page, **Project mode** shows the current mode and all four choices. Select a mode to review its requirements before confirming the switch. Select the current factory mode to adjust its settings.
 
 For a shorter walk-through of what the loop does between events (its states, the merge queue, agent slots, recovery and both modes side by side), read [How the factory loop works](factory-loop.md). It's also in the app: **How it works** in the header of the factory panel and the Factory view.
 
