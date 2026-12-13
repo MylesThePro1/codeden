@@ -33,6 +33,7 @@ import {
   resolveModel,
   rowKey,
   searchRows,
+  speedLevels,
   tabRows,
 } from "./logic";
 import { ConfigNotice, ModelList, SetupNotice } from "./model-list";
@@ -73,6 +74,8 @@ export interface ModelPickerProps {
   switchHint?: string;
   /** Offer effort levels beside the list (default true). */
   effort?: boolean;
+  /** Session pickers allow an explicit speed for this conversation. */
+  speed?: boolean;
   disabled?: boolean;
   placeholder?: string;
   /** Extra actions under the picker, e.g. "Use the project default". */
@@ -82,7 +85,8 @@ export interface ModelPickerProps {
   align?: "start" | "end";
 }
 
-const valueKey = (v: ModelChoice | null) => (v ? `${v.provider}|${v.model}|${v.effort}` : "");
+const valueKey = (v: ModelChoice | null) =>
+  v ? `${v.provider}|${v.model}|${v.effort}|${v.speed}` : "";
 
 /**
  * Provider, model and effort in one control. The trigger names all three; the popover has a
@@ -98,6 +102,7 @@ export function ModelPicker({
   handoff,
   switchHint,
   effort: offerEffort = true,
+  speed: offerSpeed = false,
   disabled,
   placeholder = "Choose a model",
   footer,
@@ -147,7 +152,11 @@ export function ModelPicker({
     : { levels: [], defaultEffort: undefined };
   const effort = shown ? effectiveEffort(levels, shown.effort, defaultEffort) : null;
   const selectedKey = provider && model ? rowKey(provider.id, model.id) : null;
-  const showColumn = offerEffort && openTabs.some((t) => t.provider.capabilities.reasoningEffort);
+  const showColumn = openTabs.some(
+    (t) =>
+      (offerEffort && t.provider.capabilities.reasoningEffort) ||
+      (offerSpeed && t.provider.capabilities.modelSpeed),
+  );
   // "Refresh models" asks the shown provider again; on Favourites, every provider offered here.
   const models = useRefreshModels();
   const refreshIds =
@@ -188,6 +197,9 @@ export function ModelPicker({
   // The effort pane follows the highlighted row without changing the draft until a click.
   const preview = rows.find((r) => r.key === highlight) ?? rows[0];
   const candidate = preview && preview.key !== selectedKey ? preview : undefined;
+  const speeds = offerSpeed
+    ? speedLevels(candidate?.provider ?? provider, candidate?.model ?? model)
+    : [];
   const previewLevels = candidate ? effortLevels(candidate.provider, candidate.model) : levels;
   const previewChoice = candidate
     ? chooseModel(
@@ -254,7 +266,10 @@ export function ModelPicker({
     // Picking the checked row keeps "the default" as the default rather than pinning it.
     if (row.key === selectedKey) next.model = current.model;
     commit(next);
-    if (showColumn && effortLevels(row.provider, row.model).length > 0) {
+    if (
+      (offerEffort && effortLevels(row.provider, row.model).length > 0) ||
+      (offerSpeed && speedLevels(row.provider, row.model).length > 0)
+    ) {
       requestAnimationFrame(() => focusEffort(contentRef.current));
     } else {
       setOpen(false);
@@ -306,6 +321,7 @@ export function ModelPicker({
           resolved={resolved}
           modelId={shown?.model ?? null}
           effort={offerEffort ? effort : null}
+          speed={offerSpeed ? shown?.speed : null}
           levels={offerEffort ? levels : []}
           placeholder={placeholder}
           ready={!provider || providerAvailability(provider.id, checks).ready}
@@ -329,7 +345,7 @@ export function ModelPicker({
           </p>
         ) : (
           <div className="flex h-[min(25rem,65dvh)] max-sm:h-auto max-sm:flex-col">
-            <div className="flex min-h-0 min-w-0 max-sm:h-[min(19rem,42dvh)]">
+            <div className="flex min-h-0 min-w-0 max-sm:h-[min(18rem,36dvh)]">
               {!searching && (
                 <ProviderRail
                   tabs={tabs}
@@ -347,8 +363,9 @@ export function ModelPicker({
                   refresh={refresh}
                 />
               )}
-              <div className="flex w-[23rem] min-w-0 flex-col max-sm:w-[min(23rem,calc(100vw-5rem))] max-sm:flex-1">
+              <div className="flex w-[23rem] min-w-0 flex-col max-sm:w-[min(23rem,calc(100vw-6rem))] max-sm:flex-1">
                 <ModelList
+                  pinSelection={offerSpeed}
                   inputRef={inputRef}
                   query={query}
                   onQueryChange={(q) => {
@@ -402,7 +419,12 @@ export function ModelPicker({
               <EffortColumn
                 modelLabel={candidate?.model.label ?? modelName(resolved) ?? ""}
                 missing={!candidate && Boolean(resolved.missing)}
-                levels={previewLevels}
+                speeds={speeds}
+                speed={previewChoice?.speed}
+                onSpeed={(speed) => {
+                  if (previewChoice) commit({ ...previewChoice, speed });
+                }}
+                levels={offerEffort ? previewLevels : []}
                 value={candidate ? (previewChoice?.effort ?? null) : effort}
                 defaultEffort={candidate ? candidate.model.defaultEffort : defaultEffort}
                 onPick={pickEffort}

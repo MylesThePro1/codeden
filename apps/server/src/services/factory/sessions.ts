@@ -32,7 +32,7 @@ export { FACTORY_STARTER, isFactorySession };
 /** A provider the runner offers, as a choice for new work (`FactorySessions.choices`). */
 export interface ProviderChoice extends ProviderRunnable {
   id: string;
-  /** Its name for people ("Gemini CLI"). */
+  /** Its name for people ("Antigravity CLI"). */
   name: string;
   /** False while providers haven't been detected yet, so `runnable` isn't known to be true. */
   checked: boolean;

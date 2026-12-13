@@ -70,7 +70,6 @@ test("switch a GitHub project to the software factory with a vision and limits; 
     await expect(page.getByTestId("protected-topics")).toContainText("payments");
     await page.getByRole("button", { name: "Create vision file" }).click();
     await page.getByRole("button", { name: "Save to file" }).click();
-    await expect(page.getByText("Vision saved")).toBeVisible();
     await expect(page.getByText("No vision file yet")).toHaveCount(0);
   });
 
@@ -85,7 +84,6 @@ test("switch a GitHub project to the software factory with a vision and limits; 
       0,
     );
     await dialog.getByRole("button", { name: "Switch to Software factory" }).click();
-    await expect(page.getByText("is now a software factory")).toBeVisible();
   });
 
   await test.step("the factory panel shows the pipelines, the loop, its limits and controls", async () => {

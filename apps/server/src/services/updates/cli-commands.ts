@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { dirname, join, posix, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import type { CliTool } from "@codeden/contracts";
 import { defaultShell, inspectFile, shellCommandLine } from "@codeden/providers";
 import type { Exec } from "../exec";
@@ -9,8 +9,7 @@ export const CLI_PACKAGES = {
   claude: "@anthropic-ai/claude-code",
   codex: "@openai/codex",
   opencode: "@opencode/cli",
-  gemini: "@google/gemini-cli",
-} satisfies Record<Exclude<CliTool, "cursor">, string>;
+} satisfies Record<Exclude<CliTool, "cursor" | "antigravity">, string>;
 
 export interface CliCommand {
   file: string;
@@ -65,7 +64,7 @@ export async function cliCommand(
     display: shellCommandLine(defaultShell(), program, args),
   });
   if (/[\r\n]/.test(file) || (process.platform === "win32" && /[%!"^]/.test(file))) return null;
-  if (id === "cursor") return command(file, "update");
+  if (id === "cursor" || id === "antigravity") return command(file, "update");
   if (!latest || !/^\d+\.\d+\.\d+$/.test(latest)) return null;
   const pkg = CLI_PACKAGES[id];
   const prefix = npmPrefix(file, pkg);
@@ -80,17 +79,6 @@ export async function cliCommand(
     const help = await exec(file, ["--help"], { cwd: home, timeoutMs: 5000 });
     if (help.code === 0 && /^\s*update\s+Update Codex\b/im.test(help.stdout)) {
       return command(file, "update");
-    }
-  }
-  if (id === "gemini") {
-    try {
-      const actual = realpathSync(file);
-      const bin = dirname(file);
-      if (actual.startsWith(`${join(dirname(bin), "Cellar", "gemini-cli")}/`)) {
-        return command(join(bin, "brew"), "upgrade", "gemini-cli");
-      }
-    } catch {
-      // A missing target needs a new setup check.
     }
   }
   return null;

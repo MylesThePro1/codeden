@@ -108,6 +108,7 @@ export const sessions = sqliteTable(
     provider: text("provider").notNull(),
     model: text("model"),
     effort: text("effort"),
+    speed: text("speed"),
     autonomy: text("autonomy").notNull(),
     planMode: integer("plan_mode", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */

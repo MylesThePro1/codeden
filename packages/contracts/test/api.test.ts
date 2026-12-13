@@ -271,15 +271,15 @@ describe("api schemas", () => {
     ).toBe("cursor");
   });
 
-  it("round-trips Gemini CLI's setup check and sign-in command", () => {
-    expect(SetupToolId.options).toContain("gemini");
+  it("round-trips Antigravity CLI's setup check and sign-in command", () => {
+    expect(SetupToolId.options).toContain("antigravity");
     const check = roundTrip(SetupCheck, {
-      id: "gemini",
-      label: "Gemini CLI",
+      id: "antigravity",
+      label: "Antigravity CLI",
       state: "ok",
       installed: true,
-      version: "0.68.0",
-      executablePath: "/usr/local/bin/gemini",
+      version: "1.5.30",
+      executablePath: "/usr/local/bin/agy",
       loggedIn: true,
       authMethod: "oauth-personal",
       account: "dev@example.com",
@@ -289,15 +289,25 @@ describe("api schemas", () => {
       durationMs: 120,
     });
     expect(check.authMethod).toBe("oauth-personal");
-    // Gemini CLI has no login command: run on its own, it asks how to sign in.
     expect(
-      roundTrip(LoginCommandResponse, { tool: "gemini", command: "gemini", args: [] }),
-    ).toEqual({ tool: "gemini", command: "gemini", args: [] });
+      roundTrip(LoginCommandResponse, {
+        tool: "antigravity",
+        command: "agy login",
+        args: ["login"],
+      }),
+    ).toEqual({ tool: "antigravity", command: "agy login", args: ["login"] });
   });
 
   it("round-trips OpenCode's setup check, sign-in command and provider info", () => {
     expect(SetupToolId.options).toContain("opencode");
-    expect(LoginToolId.options).toEqual(["claude", "codex", "opencode", "cursor", "gemini", "gh"]);
+    expect(LoginToolId.options).toEqual([
+      "claude",
+      "codex",
+      "opencode",
+      "cursor",
+      "antigravity",
+      "gh",
+    ]);
     const check = roundTrip(SetupCheck, {
       id: "opencode",
       label: "OpenCode",

@@ -787,8 +787,8 @@ export class FactoryService {
   }
 
   /**
-   * Whether new work can start on `provider` now and, if not, why and what fixes it ("Gemini
-   * CLI is too old (0.36.0, needs 0.68.0+): run `npm install -g @google/gemini-cli@latest`"):
+   * Whether new work can start on `provider` now and, if not, why and what fixes it ("Antigravity
+   * CLI is too old (1.5.20, needs 1.5.30+): run `agy update`"):
    * not offered by the runner, not installed, too old to run, signed out, at its usage limit or
    * backed off after a provider failure (§10.1, Provider availability).
    */

@@ -134,7 +134,7 @@ function Row({
       title={model.description ? `${model.label}: ${model.description}` : model.label}
       data-checked={selected}
       data-hidden={hidden || undefined}
-      className="group flex min-h-10 py-2 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] outline-none select-none data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+      className="group flex min-h-10 py-2 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
     >
       <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -210,6 +210,7 @@ const HIDDEN_TOGGLE = "::hidden";
  * list; Left on an empty search moves to the rail, Right at the end moves to the effort column.
  */
 export function ModelList({
+  pinSelection,
   inputRef,
   query,
   onQueryChange,
@@ -229,6 +230,8 @@ export function ModelList({
   onFocusRail,
   onFocusEffort,
 }: {
+  /** Crossing other rows on the way to Speed must not change the targeted model. */
+  pinSelection?: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
   query: string;
   onQueryChange: (q: string) => void;
@@ -273,6 +276,7 @@ export function ModelList({
   return (
     <CommandPrimitive
       shouldFilter={false}
+      disablePointerSelection={pinSelection}
       loop
       value={highlight}
       onValueChange={onHighlight}
@@ -323,7 +327,7 @@ export function ModelList({
             value={HIDDEN_TOGGLE}
             onSelect={hiddenToggle.onToggle}
             aria-expanded={hiddenToggle.shown}
-            className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs text-muted-foreground outline-none select-none data-[selected=true]:bg-accent data-[selected=true]:text-foreground"
+            className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs text-muted-foreground outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-foreground"
           >
             {hiddenToggle.shown ? (
               <EyeOff className="size-3.5" aria-hidden />

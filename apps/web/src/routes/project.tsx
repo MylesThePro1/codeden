@@ -14,8 +14,8 @@ import { useEffect, useRef } from "react";
 import { AutomationsPanel } from "@/components/automations/automations-panel";
 import { SectionLabel } from "@/components/common/bits";
 import { IconAction } from "@/components/common/icon-action";
-import { AutonomyModeButton } from "@/components/factory/autonomy-dialog";
 import { FactoryPanel } from "@/components/factory/factory-panel";
+import { ProjectMode } from "@/components/factory/project-mode";
 import { ProjectGithub } from "@/components/github/project-github";
 import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import { NowNext } from "@/components/project/now-next";
@@ -99,7 +99,6 @@ export function ProjectPage({
                 <FolderGit2 className="size-3" /> Local folder
               </span>
             )}
-            <AutonomyModeButton project={project} />
           </span>
         }
         actions={
@@ -158,8 +157,9 @@ export function ProjectPage({
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+      <div key={tab} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-6xl space-y-8 px-6 py-6">
+          {tab !== "github" && <ProjectMode key={project.id} project={project} />}
           {tab === "github" ? (
             <ProjectGithub project={project} />
           ) : tab === "settings" ? (

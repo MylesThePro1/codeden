@@ -46,6 +46,7 @@ const capabilities: ProviderCapabilities = {
   images: true,
   planMode: false,
   reasoningEffort: true,
+  modelSpeed: true,
   mcp: true,
   skills: true,
   // Approval and sandbox policy are per turn (`turn/start` overrides): changes wait for it.

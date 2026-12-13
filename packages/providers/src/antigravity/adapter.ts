@@ -13,48 +13,29 @@ import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from
 import { ModelCatalog } from "../models";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
-import { geminiSessionArgs, writeGeminiAdminPolicies } from "./admin-policy";
-import { geminiAllowListNotice } from "./allow-list";
 import {
-  detectGemini,
-  GEMINI_MIN_VERSION,
-  GEMINI_UPGRADE_COMMAND,
-  geminiTooOldMessage,
-  isSupportedGeminiVersion,
+  ANTIGRAVITY_MIN_VERSION,
+  ANTIGRAVITY_UPGRADE_COMMAND,
+  antigravityTooOldMessage,
+  detectAntigravity,
+  isSupportedAntigravityVersion,
 } from "./detect";
-import { geminiExtensions } from "./extensions";
-import { fallbackGeminiModels, geminiModelInfos } from "./models";
-import { GEMINI_ACP_ARGS, type GeminiProbe, probeGemini } from "./probe";
+import { antigravityModelInfos } from "./models";
+import { checkAntigravityPermissions } from "./permissions";
+import { ANTIGRAVITY_ACP_ARGS, type AntigravityProbe, probeAntigravity } from "./probe";
 
-export const GEMINI_PROVIDER_ID = "gemini";
+export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 
-/**
- * How CodeDen drives `gemini --acp`. No `authMethod`: Gemini CLI's `authenticate` rewrites the
- * login method in the user's settings (and clears a cached login of another kind), so sessions
- * use the login the user already chose. Agent sessions run in its `default` mode, which asks
- * before every edit, command and MCP tool; there is no read-only mode (its `plan` mode refuses
- * CodeDen's own tools), so read-only sessions stay in `default` and CodeDen's policy refuses
- * edits and commands. Each session also gets `--admin-policy` (`./admin-policy`), so allow-lists
- * in Gemini CLI's settings and policy files don't skip CodeDen's approvals, while the user's own
- * deny rules still apply.
- */
-export const GEMINI_AGENT: AcpAgentSpec = {
-  label: "Gemini CLI",
-  args: GEMINI_ACP_ARGS,
+/** Keep the user's cached login. Never initiate interactive authentication from ACP. */
+export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
+  label: "Antigravity CLI",
+  args: ANTIGRAVITY_ACP_ARGS,
   modes: { agent: "default", plan: "plan" },
-  extensions: geminiExtensions,
-  allowListNotice: geminiAllowListNotice,
+  effortOption: "thought_level",
+  requireMode: true,
 };
 
-/**
- * Honest flags (Principle 5). Approvals and the read-only level go through Gemini CLI's
- * permission requests, decided by CodeDen's policy for every call (so autonomy changes apply
- * live). Plan mode is its `plan` mode with CodeDen's plan approval; resume is `session/load`.
- * Not wired up: questions (Gemini CLI drops its `ask_user` tool in ACP mode), steering (ACP
- * can't add input to a running prompt), subagents, rollback, fork, reasoning effort and skills.
- * Images and MCP servers (CodeDen's tools are an HTTP MCP server) follow what the CLI reports
- * in `initialize`; plan mode, what its sessions list.
- */
+/** Only capabilities wired through the client. The handshake and session refine these. */
 const BASE_CAPABILITIES: ProviderCapabilities = {
   resume: true,
   steer: false,
@@ -66,16 +47,16 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   fork: false,
   images: true,
   planMode: true,
-  reasoningEffort: false,
+  reasoningEffort: true,
   mcp: true,
-  skills: false,
+  skills: true,
   liveAutonomy: true,
   readOnly: true,
 };
 
-export interface GeminiAdapterOptions {
+export interface AntigravityAdapterOptions {
   executable?: ResolvedCommand;
-  /** Where to look for the CLI (tests); default PATH, then Homebrew's folders on macOS. */
+  /** Where to look for the CLI (tests); default PATH, then the native installer's folder. */
   locate?: LocateOptions;
   /** Max time for a probe (detection). */
   probeTimeoutMs?: number;
@@ -83,28 +64,28 @@ export interface GeminiAdapterOptions {
   interruptTimeoutMs?: number;
 }
 
-/** Gemini CLI through its ACP server (`gemini --acp`), one process per session (§7.2). */
-export class GeminiAdapter implements ProviderAdapter {
-  readonly id = GEMINI_PROVIDER_ID;
-  readonly displayName = "Gemini CLI";
-  private readonly catalog = new ModelCatalog(fallbackGeminiModels());
+/** Antigravity CLI through its ACP server (`agy acp`), one process per session (§7.2). */
+export class AntigravityAdapter implements ProviderAdapter {
+  readonly id = ANTIGRAVITY_PROVIDER_ID;
+  readonly displayName = "Antigravity CLI";
+  private readonly catalog = new ModelCatalog(antigravityModelInfos({}));
   private info: AcpInitializeResult | undefined;
   /** Whether the last session listed a `plan` mode; unknown until one has. */
   private planListed: boolean | undefined;
   private found: { command: ResolvedCommand; version: string | null } | undefined;
 
-  constructor(private readonly options: GeminiAdapterOptions = {}) {}
+  constructor(private readonly options: AntigravityAdapterOptions = {}) {}
 
   /** The CLI to run: a given copy, the one detection found, else one looked up now. */
   private async executable(): Promise<{ command: ResolvedCommand; version: string | null }> {
     if (this.options.executable) return { command: this.options.executable, version: null };
     if (this.found) return this.found;
-    const lookup = await findExecutable("gemini", {
+    const lookup = await findExecutable("agy", {
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
-      minVersion: GEMINI_MIN_VERSION,
+      minVersion: ANTIGRAVITY_MIN_VERSION,
       ...this.options.locate,
     });
-    if (!lookup.command) throw new Error("Gemini CLI is not installed (no `gemini` on PATH)");
+    if (!lookup.command) throw new Error("Antigravity CLI is not installed (no `agy` on PATH)");
     this.found = { command: lookup.command, version: lookup.version };
     return this.found;
   }
@@ -112,7 +93,7 @@ export class GeminiAdapter implements ProviderAdapter {
   async detect(): Promise<ProviderStatus> {
     // A reinstall or an uninstall since the last detection: look again.
     this.found = undefined;
-    const status = await detectGemini({
+    const status = await detectAntigravity({
       ...(this.options.executable ? { executable: this.options.executable } : {}),
       ...(this.options.locate ? { locate: this.options.locate } : {}),
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
@@ -141,29 +122,24 @@ export class GeminiAdapter implements ProviderAdapter {
     return this.catalog.list();
   }
 
-  /**
-   * Gemini CLI lists its models only in a session (`models.availableModels`), so there is no
-   * `refreshModels`: its aliases stand in until a session reports the account's list.
-   */
+  /** The session supplies account-specific models and thinking levels. */
   onModelsChanged(listener: () => void): () => void {
     return this.catalog.subscribe(listener);
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
     const { command, version } = await this.executable();
-    if (version && !isSupportedGeminiVersion(version)) {
+    if (version && !isSupportedAntigravityVersion(version)) {
       throw new ProviderSessionError(
         "version_unsupported",
-        `${geminiTooOldMessage(version)}. Update it with \`${GEMINI_UPGRADE_COMMAND}\`.`,
+        `${antigravityTooOldMessage(version)}. Update it with \`${ANTIGRAVITY_UPGRADE_COMMAND}\`.`,
         "setup",
       );
     }
-    // Allow-lists in Gemini CLI's settings and policy files don't skip CodeDen's approvals, and
-    // the user's own deny rules stay in force.
-    const policies = writeGeminiAdminPolicies(opts.codedenHome, { cwd: opts.cwd });
+    checkAntigravityPermissions(opts.env);
     const session = new AcpSession(opts, {
       executable: command,
-      spec: { ...GEMINI_AGENT, args: geminiSessionArgs(GEMINI_AGENT.args, policies) },
+      spec: ANTIGRAVITY_AGENT,
       onSetup: (setup, info) => this.onSetup(setup, info),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs
@@ -183,15 +159,16 @@ export class GeminiAdapter implements ProviderAdapter {
   private onSetup(setup: AcpSessionSetup, info: AcpInitializeResult): void {
     this.info = info;
     const modes = modeIds(setup);
-    if (modes.length) this.planListed = modes.includes(GEMINI_AGENT.modes.plan ?? "plan");
+    if (modes.length) this.planListed = modes.includes(ANTIGRAVITY_AGENT.modes.plan ?? "plan");
     const reported = modelsOf(setup);
-    if (reported?.models.length) this.catalog.set(geminiModelInfos(reported.models));
+    if (reported?.models.length)
+      this.catalog.set(antigravityModelInfos(setup, this.catalog.list()));
   }
 
   /** Detection found a supported copy: sessions run it, after the handshake shows its flags. */
-  private async probe(exe: ResolvedCommand, version: string | null): Promise<GeminiProbe> {
+  private async probe(exe: ResolvedCommand, version: string | null): Promise<AntigravityProbe> {
     this.found = { command: exe, version };
-    const result = await probeGemini(exe, {
+    const result = await probeAntigravity(exe, {
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
     });
     if (result.info) this.info = result.info;
@@ -199,13 +176,12 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 }
 
-/** A session that couldn't start because Gemini CLI isn't signed in says how to sign in. */
+/** A session that couldn't start because Antigravity CLI isn't signed in says how to sign in. */
 function signInError(error: unknown): unknown {
   if (classifyAcpError(error) !== "auth") return error;
-  const message = error instanceof Error ? error.message : String(error);
   return new ProviderSessionError(
     "not_logged_in",
-    `Gemini CLI is not signed in (${message.replace(/\.$/, "")}). Run \`gemini\` and sign in with Google, or set GEMINI_API_KEY.`,
+    "Antigravity CLI is not signed in. Run `agy login`.",
     "auth",
   );
 }

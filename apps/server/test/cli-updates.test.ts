@@ -100,9 +100,20 @@ describe("updates to installed provider CLIs", () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
+  it("runs agy's own updater without looking it up on npm", async () => {
+    const { check, fetcher, service } = fixture();
+    check.id = "antigravity";
+    check.executablePath = "/bin/agy";
+    expect((await service.status()).tools[0]).toMatchObject({
+      latest: null,
+      command: expect.stringMatching(/agy.*update/),
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("isolates invalid registry data and rejects stale targets or changed paths", async () => {
     const { check, status, fetcher, service, exec } = fixture();
-    status.checks.push({ ...check, id: "gemini", version: "0.80.0" });
+    status.checks.push({ ...check, id: "claude", version: "0.80.0" });
     fetcher.mockImplementationOnce(async () =>
       Response.json({ latest: "2.4.10 && echo unexpected" }),
     );

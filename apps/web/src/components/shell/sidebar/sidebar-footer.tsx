@@ -70,7 +70,7 @@ function ProviderStatus({ count }: { count: number }) {
   );
 }
 
-/** Runner status line plus quick actions. `compact` renders a vertical stack for the rail. */
+/** Quick actions and connection problems. `compact` renders a vertical stack for the rail. */
 export function SidebarFooter({ compact = false }: { compact?: boolean }) {
   const { count } = useCliUpdates();
   const runner = useConnectionStore((s) => s.runner);
@@ -80,7 +80,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
   const openShortcuts = useUiStore((s) => s.setShortcutsOpen);
   const dark = resolveTheme(preference) === "dark";
 
-  const { tone, label, detail } = runnerStatusText(socket, runner);
+  const status = runnerStatusText(socket, runner);
 
   return (
     <>
@@ -88,24 +88,26 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
       <div
         className={cn(
           "flex border-t border-sidebar-border p-2",
-          compact ? "flex-col items-center gap-1" : "items-center gap-0.5",
+          compact ? "flex-col items-center gap-1" : "items-center justify-between gap-0.5",
         )}
       >
-        {!compact && (
+        {status && (
           <div
-            className="flex min-w-0 flex-1 items-center gap-2 px-1.5 text-2xs text-muted-foreground"
-            title={detail}
-          >
-            <StatusDot tone={tone} />
-            <span className="truncate">{label}</span>
-            {isMockMode && (
-              <span className="rounded border border-border px-1 text-3xs tracking-wide text-muted-foreground/80 uppercase">
-                mock
-              </span>
+            className={cn(
+              "flex min-w-0 items-center gap-2 text-2xs text-muted-foreground",
+              compact ? "mb-1" : "flex-1 px-1.5",
             )}
+            title={status.detail}
+          >
+            <StatusDot tone={status.tone} />
+            <span className={compact ? "sr-only" : "truncate"}>{status.label}</span>
           </div>
         )}
-        {compact && <StatusDot tone={tone} className="mb-1" />}
+        {!compact && isMockMode && (
+          <span className="rounded border border-border px-1 text-3xs tracking-wide text-muted-foreground/80 uppercase">
+            mock
+          </span>
+        )}
         <IconButton label="Keyboard shortcuts" onClick={() => openShortcuts(true)}>
           <Keyboard />
         </IconButton>

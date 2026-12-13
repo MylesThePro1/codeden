@@ -7,6 +7,7 @@ import {
   GitHubIssueRef,
   GitHubPrRef,
   Id,
+  ModelSpeed,
   ProviderId,
   ReasoningEffort,
   Role,
@@ -122,6 +123,8 @@ export const Session = z.object({
   provider: ProviderId,
   model: z.string().nullable(),
   effort: ReasoningEffort.nullable(),
+  /** Explicit speed on a model that offers speed selection. */
+  speed: ModelSpeed.nullable().optional(),
   autonomy: AutonomyLevel,
   /**
    * True while the session is planning (where the provider reports `capabilities.planMode`):
