@@ -6,6 +6,20 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.0] - 2026-12-13
+
+### Added
+
+- **App preview on the factory floor.** Watch an agent test your app on the Workshop screen. Click the screen to follow another session, inspect the full image or look back through the project's 24 latest factory browser screenshots.
+- **Optional factory sounds.** Turn on the speaker beside Fit for soft cues when a task changes hands, merges or needs you. Sound starts off and the floor remembers your choice on this device.
+
+### Changed
+
+- **More expressive factory crews.** Agents turn through corners, give each other room, glance at passing teammates and bounce gently when they land. At their desks they pause to read, nod or take a sip between tasks.
+- **More room for the factory.** Floor opens with a compact header and one bottom toolbar for Crew, App preview, PM chat, sounds and Fit. Open the three-dot menu for storeys, full screen and factory controls.
+- **A brighter workshop and lookout.** New windows, strip lights, floor markings and steel frames make each station easier to see. The big screen casts light onto nearby surfaces and agents as the app changes.
+- **Follow work through the factory.** The Board and the project diagram highlight active steps, show which work is waiting and animate issue numbers as tasks change stages. Reduced motion keeps the indicators still.
+
 ## [0.11.0] - 2026-12-13
 
 ### Added
