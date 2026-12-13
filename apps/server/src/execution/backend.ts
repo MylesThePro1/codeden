@@ -1,5 +1,25 @@
-import type { BackendStatus, SandboxRef, SandboxSpec, SandboxSummary } from "@codeden/contracts";
+import type {
+  BackendStatus,
+  BoxBackup,
+  RecoveryPoint,
+  SandboxRef,
+  SandboxSpec,
+  SandboxSummary,
+  Session,
+} from "@codeden/contracts";
 import type { ExecLinkConfig } from "../runner/transport-exec";
+
+export interface SavedBox {
+  backup: BoxBackup;
+  recovery: RecoveryPoint;
+}
+export interface BoxRecovery {
+  save(ref: SandboxRef, session: Session): Promise<SavedBox>;
+  check(ref: SandboxRef, session: Session, saved: SavedBox): Promise<void>;
+  verify(session: Session, saved: SavedBox): Promise<void>;
+  restore(ref: SandboxRef, session: Session, saved: SavedBox, origin: string): Promise<void>;
+  discardPrevious(session: Session, current: SavedBox): Promise<void>;
+}
 
 /**
  * An execution backend (`docs/remote-runners.md` §5): it makes, starts, stops and removes
@@ -7,6 +27,7 @@ import type { ExecLinkConfig } from "../runner/transport-exec";
  * reaches that runner only through the link (`codeden runner-link`), never a port.
  */
 export interface ExecutionBackend {
+  readonly recovery?: BoxRecovery;
   readonly id: SandboxRef["backend"];
   /** Whether the backend can be used on this machine, with the reason and the fix when not. */
   detect(opts?: { refresh?: boolean }): Promise<BackendStatus>;

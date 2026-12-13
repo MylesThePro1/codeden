@@ -275,6 +275,9 @@ export class SessionLauncher {
     }
     // A container session whose start failed has none: it gets one now, never runs elsewhere.
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    if (session.worktreeRemovedAt && session.workspace?.backup) {
+      session = (await this.restoreWorktree(session)).session;
+    }
     if (this.deps.sandboxes?.wants(session, project)) {
       await this.start(session.id, {
         workspace: { mode: "worktree" },
@@ -303,6 +306,27 @@ export class SessionLauncher {
   async restoreWorktree(session: Session): Promise<{ session: Session; setupNote: string | null }> {
     if (!session.worktreeRemovedAt) return { session, setupNote: null };
     const { repo } = this.deps;
+    if (session.workspace?.backup) {
+      const { sandboxes, projects, runner } = this.deps;
+      const project = session.projectId ? projects.get(session.projectId) : null;
+      if (!sandboxes || !project || sandboxes.target(project) !== "upstash-box")
+        throw new ServiceError(409, "runner_required", "Restore this workspace on Upstash Box.");
+      return repo.exclusive([session.id], async () => {
+        const s = repo.get(session.id);
+        if (!s.worktreeRemovedAt || s.runnerId || !s.workspace?.backup || s.workspace.releasing)
+          throw new ServiceError(409, "workspace_busy", "Box workspace state changed.");
+        const provider = runner.providers().find((p) => p.id === s.provider);
+        const runnerId = await sandboxes.place(s, project, provider);
+        const restored = repo.update(s.id, (current) => ({
+          ...current,
+          runnerId,
+          resumeToken: null,
+          worktreeRemovedAt: null,
+          workspace: { ...current.workspace, paused: false, releasing: false },
+        }));
+        return { session: restored, setupNote: null };
+      });
+    }
     const owner = repo.get(session.workspace?.owner ?? session.id);
     if (!owner.worktreePath || !owner.worktreeRemovedAt)
       throw new Error("The shared checkout cannot be restored safely");

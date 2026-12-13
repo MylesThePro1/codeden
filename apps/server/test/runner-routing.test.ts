@@ -3,15 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOME_RUNNER_ID, type RunnerRecord } from "@codeden/contracts";
 import type { WSContext } from "hono/ws";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { listRunnerRecords } from "../src/events/runner-projection";
 import { EventStore } from "../src/events/store";
+import { BoxTransfer } from "../src/execution/box-transfer";
+import { RunnerLimits } from "../src/execution/limits";
+import type { SandboxHub } from "../src/execution/sandboxes";
+import { UpstashBackend } from "../src/execution/upstash";
 import { TerminalBridge } from "../src/realtime/terminals";
 import { RunnerHub } from "../src/runner/hub";
 import { BrowserService } from "../src/services/browser/browser-service";
 import { type RunnerPort, type RunnerRouter, runnerUnavailable } from "../src/services/runner-port";
-import type { SessionRepo } from "../src/services/sessions/repo";
+import { SessionRepo } from "../src/services/sessions/repo";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
@@ -65,6 +69,64 @@ const createSession = (id: string, runnerId: string | null) =>
       payload: { session: { ...sampleSession, id, runnerId } },
     },
   ]);
+
+it("keeps a changed Box and reconciles a lost delete acknowledgement from a verified backup", async () => {
+  const repo = new SessionRepo(database.db, store);
+  const box = new UpstashBackend(dir, "dummy");
+  const runner = record({
+    id: "box",
+    backend: "upstash-box",
+    home: false,
+    sandboxRef: "source",
+    runnerId: "runner",
+    sessionId: "task",
+    state: "connected",
+  });
+  store.append([{ type: "runner.registered", sessionId: null, payload: { runner } }]);
+  createSession("task", "runner");
+  repo.update("task", (s) => ({ ...s, status: "stopped", workspace: { backend: "upstash-box" } }));
+  const saved = {
+    backup: { digest: "3".repeat(64), refs: "4".repeat(64), bytes: 128 },
+    recovery: { branch: "task", head: "a".repeat(40), tree: "b".repeat(40), index: "c".repeat(40) },
+  };
+  vi.spyOn(box.recovery, "save").mockResolvedValue(saved);
+  vi.spyOn(box.recovery, "check")
+    .mockRejectedValueOnce(new Error("changed"))
+    .mockResolvedValue(undefined);
+  const verify = vi.spyOn(box.recovery, "verify").mockResolvedValue(undefined);
+  const remove = vi.spyOn(box, "remove").mockImplementation(async () => {
+    expect(repo.get("task").workspace).toMatchObject({ ...saved, releasing: true });
+    throw new Error("lost reply");
+  });
+  vi.spyOn(box, "state").mockResolvedValueOnce("running").mockResolvedValue(null);
+  const hub = {
+    forRunnerId: () => ({ isConnected: () => true, request: async () => ({ busy: false }) }),
+    remove: async () => {},
+  } as unknown as SandboxHub;
+  const transfer = new BoxTransfer({ db: database.db, hub, box, fake: true }, new RunnerLimits());
+  const release = () =>
+    repo.exclusive(["task"], () =>
+      transfer.release(
+        repo,
+        repo.get("task"),
+        () => false,
+        async () => {},
+      ),
+    );
+  await expect(release()).rejects.toThrow("changed");
+  expect(remove).not.toHaveBeenCalled();
+  await transfer.reconcile(repo, repo.get("task"));
+  expect(repo.get("task").runnerId).toBe("runner");
+  await expect(release()).rejects.toThrow("lost reply");
+  await transfer.reconcile(repo, repo.get("task"));
+  expect(verify).toHaveBeenCalledOnce();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(repo.get("task")).toMatchObject({
+    runnerId: null,
+    worktreeRemovedAt: expect.any(String),
+    workspace: { ...saved, releasing: false },
+  });
+});
 
 describe("runners projection", () => {
   it("follows a runner through registered, connected, disconnected and deleted", () => {

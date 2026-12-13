@@ -7,9 +7,10 @@ import {
   type SandboxSummary,
   sandboxRefFor,
 } from "@codeden/contracts";
-import { Box } from "@upstash/box";
+import { Box, BoxError } from "@upstash/box";
 import type { ExecLinkConfig, LinkProcess } from "../runner/transport-exec";
 import { BackendError, type ExecutionBackend } from "./backend";
+import { BoxBackups } from "./box-backups";
 import { installId } from "./docker/backend";
 
 export const BOX_HOME = "/workspace/home/.codeden";
@@ -94,11 +95,13 @@ export function boxLink(get: () => Promise<Pick<Box, "exec">>): LinkProcess {
 export class UpstashBackend implements ExecutionBackend {
   readonly id = "upstash-box" as const;
   private readonly options;
+  readonly recovery: BoxBackups;
   constructor(
     private home: string,
     apiKey = process.env.CODEDEN_UPSTASH_BOX_API_KEY,
   ) {
     this.options = { apiKey, enableTelemetry: false };
+    this.recovery = new BoxBackups(home, (ref) => this.owned(ref));
   }
   private get label() {
     return `cd-${installId(this.home)}`;
@@ -131,7 +134,15 @@ export class UpstashBackend implements ExecutionBackend {
     if (!this.options.apiKey) throw new BackendError("Box credentials missing");
     try {
       return await op();
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof BoxError &&
+        error.statusCode === 409 &&
+        /box limit reached/i.test(error.message)
+      )
+        throw new BackendError(
+          "Upstash Box account limit reached. Paused Boxes still count. Release a backed-up Box or increase the account limit.",
+        );
       throw new BackendError(
         "Upstash Box request failed. Check connectivity and account permissions.",
       );
@@ -187,6 +198,8 @@ export class UpstashBackend implements ExecutionBackend {
         projectId: null,
         recordId: b.name?.replace(/^codeden-/, "") ?? null,
         version: null,
+        cpuSeconds: b.total_cpu_ns === undefined ? undefined : b.total_cpu_ns / 1e9,
+        computeUsd: b.total_compute_cost_usd,
         state:
           b.status === "paused"
             ? "exited"

@@ -9,6 +9,8 @@ import type {
   WorkspaceAction,
   WorkspaceResult,
 } from "@codeden/contracts";
+import { BackendError } from "../../execution/backend";
+import { BOX_BACKUP_LIMIT } from "../../execution/box-backups";
 import { runnerForSession } from "../runner-port";
 import { free, inventory, type StorageMeter } from "./storage-meter";
 import type { WorktreeCleanup } from "./worktree-cleanup";
@@ -66,7 +68,12 @@ export class StorageService {
       dueAt: policy.cleanup ? new Date(Date.parse(s.updatedAt) + due).toISOString() : null,
     };
     const state = (state: StorageRow["state"], reason: string) => ({ ...row, state, reason });
-    if (s.worktreeRemovedAt) return state("saved", "Saved revision available");
+    if (s.workspace?.releasing) return state("blocked", "Verifying workspace release");
+    if (s.worktreeRemovedAt)
+      return state(
+        "saved",
+        s.workspace?.backup ? "Verified Git bundle on server" : "Saved revision available",
+      );
     const held = this.cleanup.protectedBy(s);
     if (row.backend !== "local")
       return s.workspace?.paused
@@ -170,6 +177,8 @@ export class StorageService {
       ),
       trashBytes: (await this.meter.size(join(home, "wt", ".trash"))).bytes,
       artifactBytes: (await this.meter.size(join(home, "artifacts"))).bytes,
+      backupBytes: (await this.meter.size(join(home, "box-backups"))).bytes,
+      boxes: extra?.boxes,
       usage: extra?.usage ?? [],
     };
   }
@@ -177,7 +186,7 @@ export class StorageService {
     const { repo, projects, restore, sandboxes } = this.deps;
     const s = repo.get(id);
     if (s.workspace?.owner && s.workspace.owner !== id) return fail("Use the original workspace");
-    if (repo.moving(id)) return fail("Workspace busy");
+    if (repo.moving(id) || s.workspace?.releasing) return fail("Workspace busy");
     if (action === "pin" || action === "unpin") {
       repo.workspaceUpdate([id], (s) => ({
         ...s,
@@ -185,7 +194,54 @@ export class StorageService {
       }));
       return ok(action === "pin" ? "Workspace pinned" : "Pin removed");
     }
+    if (action === "backup-box") {
+      const transfer = sandboxes?.transfer;
+      if (
+        !transfer ||
+        s.role !== "agent" ||
+        !s.projectId ||
+        s.workspace?.backend !== "upstash-box" ||
+        this.cleanup.protectedBy(s)
+      )
+        return fail("Select an idle, unpinned Box task.");
+      try {
+        await repo.exclusive([id], async () => {
+          const limit = await this.meter.blocked(this.deps.settings().worktrees, BOX_BACKUP_LIMIT);
+          if (limit) throw new BackendError(`${limit}. Allow 64 MiB of space for a Box backup.`);
+          await transfer.release(
+            repo,
+            s,
+            () => !!this.cleanup.protectedBy(repo.get(id)),
+            () => this.deps.stopSession(id),
+          );
+        });
+        return ok("Box removed. Verified Git backup kept on the server.");
+      } catch (error) {
+        await transfer.reconcile(repo, repo.get(id)).catch(() => undefined);
+        if (repo.get(id).worktreeRemovedAt) return ok("Box removed. Verified backup kept.");
+        return fail(
+          error instanceof BackendError
+            ? error.message
+            : "Could not confirm Box release. Check server storage and runner status.",
+        );
+      } finally {
+        this.meter.invalidate(join(this.meter.home, "box-backups"));
+      }
+    }
+    if (action === "restore" && s.worktreeRemovedAt && s.workspace?.backup && restore) {
+      try {
+        await restore(id);
+        return ok("Restored Git workspace on a new Box.");
+      } catch (error) {
+        return fail(
+          error instanceof BackendError
+            ? error.message
+            : "Restore failed. Check runner limits and project placement. The backup is retained.",
+        );
+      }
+    }
     if (action === "wake" || action === "pause") {
+      if (s.worktreeRemovedAt) return fail("Restore the saved workspace first.");
       if (!sandboxes?.power || !s.workspace?.backend || s.workspace.backend === "local")
         return fail("No sandbox");
       if (action === "pause" && this.cleanup.protectedBy(s)) return fail("Workspace in use");

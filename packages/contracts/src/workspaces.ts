@@ -11,12 +11,20 @@ export const RecoveryPoint = z.object({
   index: Sha.optional(),
 });
 export type RecoveryPoint = z.infer<typeof RecoveryPoint>;
+/** A complete Git bundle in the private server home, verified against a fresh checkout. */
+export const BoxBackup = z.object({
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  refs: z.string().regex(/^[0-9a-f]{64}$/),
+  bytes: z.number().int().positive(),
+});
+export type BoxBackup = z.infer<typeof BoxBackup>;
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   owner: Id.optional(),
   pinned: z.boolean().optional(),
   backend: RunnerBackendId.optional(),
   recovery: RecoveryPoint.optional(),
+  backup: BoxBackup.optional(),
   releasing: z.boolean().optional(),
   generated: z.boolean().optional(),
   retired: z.boolean().optional(),
@@ -64,6 +72,16 @@ export type StorageRow = z.infer<typeof StorageRow>;
 export const StorageReport = z.object({
   rows: z.array(StorageRow),
   freeBytes: z.number(),
+  /** Server disk used by portable Box backups. */
+  backupBytes: z.number().nonnegative().optional(),
+  /** Lifetime counters for currently listed Boxes belonging to this installation. */
+  boxes: z
+    .object({
+      count: z.number().int().nonnegative(),
+      cpuSeconds: z.number().nonnegative().optional(),
+      computeUsd: z.number().nonnegative().optional(),
+    })
+    .optional(),
   databaseBytes: z.number(),
   unknown: z.array(z.string()),
   branches: z.number(),
@@ -84,6 +102,7 @@ export const WorkspaceAction = z.object({
     "release",
     "finish",
     "save",
+    "backup-box",
     "restore",
     "retire",
     "pause",

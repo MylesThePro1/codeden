@@ -80,7 +80,7 @@ export class StorageMeter {
     return size;
   }
   async refresh() {
-    const dirs = inventory(this.home);
+    const dirs = [...inventory(this.home), join(this.home, "box-backups")];
     this.total = (await Promise.all(dirs.map((dir) => this.size(dir)))).reduce(
       (n, s) => n + s.bytes,
       0,
@@ -89,11 +89,12 @@ export class StorageMeter {
     for (const path of this.cache.keys()) if (!dirs.includes(path)) this.cache.delete(path);
     return this.total;
   }
-  async blocked(policy: Settings["worktrees"]) {
-    if ((await free(this.home)) < policy.reserveGiB * GiB)
+  async blocked(policy: Settings["worktrees"], extraBytes = 0) {
+    if ((await free(this.home)) < policy.reserveGiB * GiB + extraBytes)
       return "Free disk space is below the workspace reserve";
     if (Date.now() - this.refreshed > 300000) await this.refresh();
-    if (this.total >= policy.budgetGiB * GiB) return "Workspace storage budget reached";
+    if (this.total + extraBytes >= policy.budgetGiB * GiB)
+      return "Workspace storage budget reached";
     return null;
   }
 }

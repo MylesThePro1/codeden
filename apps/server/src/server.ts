@@ -152,7 +152,7 @@ export interface StartServerOptions {
    * Execution backends for projects whose sessions run in sandboxes (`docs/remote-runners.md`
    * §5): Docker through the `docker` CLI by default; tests script one.
    */
-  executionBackends?: { docker?: ExecutionBackend };
+  executionBackends?: { docker?: ExecutionBackend; box?: ExecutionBackend };
   /** How long a new sandbox's runner may take to answer (default 2 minutes). */
   sandboxConnectTimeoutMs?: number;
   /** Network interfaces for the address list (tests). */
@@ -233,7 +233,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     hub: runners,
     settings: () => settings.get().worktrees,
     home: paths.home,
-    box: new UpstashBackend(paths.home),
+    box: opts.executionBackends?.box ?? new UpstashBackend(paths.home),
     docker:
       opts.executionBackends?.docker ??
       new DockerBackend({ home: paths.home, exec, gitIdentity: () => gitIdentity(exec), log }),

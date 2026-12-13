@@ -28,6 +28,18 @@ describe("workspace lifecycle", () => {
       },
     };
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    const saved = {
+      ...state,
+      backend: "upstash-box",
+      backup: { digest: "3".repeat(64), refs: "4".repeat(64), bytes: 1200 },
+    };
+    expect(WorkspaceState.parse(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+    expect(
+      WorkspaceState.safeParse({ ...saved, backup: { ...saved.backup, digest: "../bad" } }).success,
+    ).toBe(false);
+    expect(WorkspaceAction.parse({ action: "backup-box", sessionId: "task" }).action).toBe(
+      "backup-box",
+    );
     expect(WorkspaceState.safeParse({ recovery: { head: "main", branch: "main" } }).success).toBe(
       false,
     );
@@ -44,6 +56,8 @@ describe("workspace lifecycle", () => {
     });
     const report = {
       rows: [],
+      boxes: { count: 1, cpuSeconds: 1.4 },
+      backupBytes: 1200,
       freeBytes: 100,
       unknown: [],
       branches: 4,

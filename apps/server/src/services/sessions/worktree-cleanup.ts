@@ -31,7 +31,7 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   stopSession: (id: string) => Promise<unknown>;
   /** Removes the container of a session that ran in one (`docs/remote-runners.md` §16). */
   sandboxes?: Pick<SandboxService, "release"> &
-    Partial<Pick<SandboxService, "inventory" | "power">>;
+    Partial<Pick<SandboxService, "inventory" | "power" | "transfer">>;
   meter?: StorageMeter;
   /** Where a removal that keeps failing is reported (`cleanup_failed`). */
   inbox?: Pick<InboxService, "find" | "put" | "close">;
@@ -146,6 +146,8 @@ export class WorktreeCleanup {
    */
   async archive(id: string, opts: { force?: boolean } = {}): Promise<ArchiveSessionResponse> {
     const current = this.deps.repo.get(id);
+    if (this.deps.repo.moving(id) || current.workspace?.releasing)
+      throw badRequest("Workspace busy", "workspace_busy");
     if (current.role !== "agent") {
       throw badRequest("Only agent sessions can be archived", "not_archivable");
     }
@@ -372,6 +374,10 @@ export class WorktreeCleanup {
         if ((s.workspace?.owner && s.workspace.owner !== s.id) || this.deps.repo.moving(s.id))
           continue;
         try {
+          if (s.workspace?.releasing && s.workspace.backend === "upstash-box") {
+            await this.deps.sandboxes?.transfer?.reconcile(this.deps.repo, s);
+            continue;
+          }
           if (s.workspace?.releasing) await this.reconcile(s);
           if (
             settings.retireBranches &&
@@ -387,6 +393,7 @@ export class WorktreeCleanup {
             s.workspace.backend !== "local" &&
             !s.workspace.paused &&
             !s.workspace.dormant &&
+            !s.worktreeRemovedAt &&
             !this.protectedBy(s) &&
             now.getTime() - Date.parse(s.updatedAt) >= settings.idleMinutes * 60000
           )
