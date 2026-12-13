@@ -78,7 +78,7 @@ export function EffortColumn({
         <div
           role="radiogroup"
           aria-label="Reasoning effort"
-          className="flex shrink-0 flex-col gap-0.5 p-1.5"
+          className="flex shrink-0 flex-col gap-0.5 p-1.5 max-sm:grid max-sm:grid-cols-3"
           onKeyDown={(e) => onColumnKeyDown(e, onBack)}
         >
           {levels.map((level, i) => {
@@ -92,13 +92,17 @@ export function EffortColumn({
                 aria-checked={selected}
                 data-effort={level}
                 tabIndex={selected || (value === null && i === 0) ? 0 : -1}
-                className={cn(ROW, selected && "text-foreground")}
+                className={cn(
+                  ROW,
+                  "max-sm:gap-1 max-sm:px-1",
+                  selected && "text-foreground max-sm:bg-accent",
+                )}
                 onClick={() => onPick(level)}
               >
                 <EffortGlyph level={i + 1} of={levels.length} />
                 <span className="min-w-0 flex-1 truncate">{EFFORT_NAME[level]}</span>
                 {level === defaultEffort && !selected && (
-                  <span className="text-2xs text-muted-foreground/80">Default</span>
+                  <span className="text-2xs text-muted-foreground/80 max-sm:hidden">Default</span>
                 )}
                 {selected && <Check className="size-3.5" aria-hidden />}
               </button>
@@ -108,8 +112,8 @@ export function EffortColumn({
       )}
       {speeds.length > 0 && (
         <div className="mt-auto space-y-1.5 border-t border-border px-3 py-2.5">
-          <label className="block text-xs">
-            <span className="mb-1.5 flex items-center gap-1 font-medium">
+          <label className="block text-xs max-sm:flex max-sm:items-center max-sm:gap-3">
+            <span className="mb-1.5 flex items-center gap-1 font-medium max-sm:mb-0">
               <Zap aria-hidden className="size-3.5" /> Speed
             </span>
             <select

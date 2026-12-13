@@ -83,7 +83,7 @@ export function ProviderRail({
       aria-label="Providers"
       aria-orientation="vertical"
       data-picker-rail
-      className="flex w-16 md:w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-muted/20 p-1 no-scrollbar"
+      className="flex w-20 md:w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-muted/20 p-1 no-scrollbar"
       onKeyDown={(e) => onRailKeyDown(e, tabs, selectedId, onSelect, onFocusSearch, onHandoff)}
     >
       {tabs.map((tab) => {
@@ -109,7 +109,7 @@ export function ProviderRail({
                     else if (!locked) onSelect(tab.id);
                   }}
                   className={cn(
-                    "relative flex min-h-10 w-full gap-2 max-md:flex-col max-md:gap-1 max-md:py-1.5 md:justify-start md:px-2 pointer-coarse:min-h-11 items-center justify-center rounded-md outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50",
+                    "relative flex shrink-0 min-h-10 w-full gap-2 max-md:flex-col max-md:gap-1 max-md:py-1.5 md:justify-start md:px-2 pointer-coarse:min-h-11 items-center justify-center rounded-md outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50",
                     selected && "bg-accent",
                     locked && "cursor-not-allowed opacity-40 hover:bg-transparent",
                     handoff && "opacity-60 hover:opacity-100",

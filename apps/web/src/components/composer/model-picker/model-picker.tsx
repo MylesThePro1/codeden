@@ -345,7 +345,7 @@ export function ModelPicker({
           </p>
         ) : (
           <div className="flex h-[min(25rem,65dvh)] max-sm:h-auto max-sm:flex-col">
-            <div className="flex min-h-0 min-w-0 max-sm:h-[min(19rem,42dvh)]">
+            <div className="flex min-h-0 min-w-0 max-sm:h-[min(18rem,36dvh)]">
               {!searching && (
                 <ProviderRail
                   tabs={tabs}
@@ -363,8 +363,9 @@ export function ModelPicker({
                   refresh={refresh}
                 />
               )}
-              <div className="flex w-[23rem] min-w-0 flex-col max-sm:w-[min(23rem,calc(100vw-5rem))] max-sm:flex-1">
+              <div className="flex w-[23rem] min-w-0 flex-col max-sm:w-[min(23rem,calc(100vw-6rem))] max-sm:flex-1">
                 <ModelList
+                  pinSelection={offerSpeed}
                   inputRef={inputRef}
                   query={query}
                   onQueryChange={(q) => {
