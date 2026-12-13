@@ -28,12 +28,14 @@ import {
   REVIEW_SUMMARY_TRUNCATED,
   ReviewVerdict,
   ReviewVerdictSubmission,
+  RoleDefaults,
   SCOUT_UNAVAILABLE,
   ScoutState,
   ScoutStatus,
   SetAutonomyModeRequest,
   sameFollowUpTitle,
   truncateReviewSummary,
+  UpdateProjectRequest,
 } from "../src";
 import { ts } from "./fixtures";
 
@@ -319,6 +321,17 @@ describe("factory API contracts (§10.1)", () => {
       scoutProvider: "codex",
       scoutModel: "gpt-5.5-mini",
     } as const;
+    expect(
+      RoleDefaults.parse(JSON.parse(JSON.stringify({ provider: "codex", speed: "fast" }))).speed,
+    ).toBe("fast");
+    expect(UpdateProjectRequest.parse({ defaultSpeed: "standard" }).defaultSpeed).toBe("standard");
+    const speeds = {
+      builderSpeed: "fast",
+      docsBuilderSpeed: "standard",
+      scoutSpeed: null,
+      reviewerSpeed: "ultrafast",
+    };
+    expect(FactoryTuningPatch.parse(JSON.parse(JSON.stringify(speeds)))).toEqual(speeds);
     const routedTuning = FactoryTuning.parse(routed);
     expect(FactoryTuning.parse(JSON.parse(JSON.stringify(routedTuning)))).toEqual(routedTuning);
     expect(routedTuning).toMatchObject(routed);

@@ -89,10 +89,10 @@ export function PickerTrigger({
           {EFFORT_NAME[effort]}
         </span>
       )}
-      {speed && (
+      {speed && speed !== "standard" && (
         <span className="flex shrink-0 items-center gap-1">
-          <Zap className="size-3" aria-hidden />
-          {SPEED_NAME[speed]}
+          <Zap className="size-3.5 fill-current text-amber-600 dark:text-amber-400" aria-hidden />
+          {speed === "ultrafast" && "Ultra"}
         </span>
       )}
       <ChevronDown className="size-3 shrink-0 opacity-50" aria-hidden />

@@ -74,7 +74,7 @@ export interface ModelPickerProps {
   switchHint?: string;
   /** Offer effort levels beside the list (default true). */
   effort?: boolean;
-  /** Session pickers allow an explicit speed for this conversation. */
+  /** Offer speed controls on models that advertise tiers. */
   speed?: boolean;
   disabled?: boolean;
   placeholder?: string;
@@ -102,7 +102,7 @@ export function ModelPicker({
   handoff,
   switchHint,
   effort: offerEffort = true,
-  speed: offerSpeed = false,
+  speed: offerSpeed = true,
   disabled,
   placeholder = "Choose a model",
   footer,
@@ -424,6 +424,7 @@ export function ModelPicker({
                 onSpeed={(speed) => {
                   if (previewChoice) commit({ ...previewChoice, speed });
                 }}
+                offerEffort={offerEffort}
                 levels={offerEffort ? previewLevels : []}
                 value={candidate ? (previewChoice?.effort ?? null) : effort}
                 defaultEffort={candidate ? candidate.model.defaultEffort : defaultEffort}

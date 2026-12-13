@@ -14,6 +14,7 @@ export type ScoutDraft = Pick<
   | "maxIssuesPerRound"
   | "scoutProvider"
   | "scoutModel"
+  | "scoutSpeed"
 >;
 
 /** What the backlog threshold means, for its hint and the scout's description. */
@@ -115,8 +116,11 @@ export function ScoutTuning<T extends ScoutDraft>({
         autoDescription="Automatic: the project's provider"
         provider={tuning.scoutProvider}
         model={tuning.scoutModel}
+        speed={tuning.scoutSpeed}
         meanwhile="the scout starts on another available provider"
-        onChange={(scoutProvider, scoutModel) => onChange({ ...tuning, scoutProvider, scoutModel })}
+        onChange={(scoutProvider, scoutModel, _effort, scoutSpeed) =>
+          onChange({ ...tuning, scoutProvider, scoutModel, scoutSpeed })
+        }
       />
     </FactoryGroup>
   );

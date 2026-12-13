@@ -13,6 +13,7 @@ import {
   type UserInput,
 } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../errors";
+import { supportedSpeed } from "../providers/model-speed";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
@@ -47,7 +48,12 @@ function brief(text: string): UserInput {
 }
 
 /** Where a factory session starts: a provider, and a model and effort when one is chosen. */
-type StartOn = { provider: string; model: string | null; effort?: ReasoningEffort | null };
+type StartOn = {
+  provider: string;
+  model: string | null;
+  effort?: ReasoningEffort | null;
+  speed?: AgentChoice["speed"];
+};
 
 /** Statuses of sessions the kill switch stops: working ones, and those between turns. */
 const LIVE_STATUSES = new Set([...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]);
@@ -220,11 +226,16 @@ export class FactorySessions {
    * A start request's provider, and its model and effort only when chosen. An effort the model
    * doesn't offer is dropped (`supportedEffort`): the session runs at the model's default.
    */
-  private on(agent: StartOn): Pick<StartSessionRequestInit, "provider" | "model" | "effort"> {
+  private on(
+    agent: StartOn,
+  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
     const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
     const effort = supportedEffort(info, agent.model, agent.effort);
     return {
       provider: agent.provider,
+      ...(agent.provider !== "auto"
+        ? { speed: supportedSpeed(info, agent.model, agent.speed) }
+        : {}),
       ...(agent.model ? { model: agent.model } : {}),
       ...(effort ? { effort } : {}),
     };

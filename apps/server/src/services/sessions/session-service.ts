@@ -35,6 +35,7 @@ import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
+import { supportedSpeed } from "../providers/model-speed";
 import {
   type RunnerDeps,
   type RunnerPort,
@@ -917,11 +918,18 @@ export class SessionService {
     const settings = this.deps.settings.get();
     const now = new Date().toISOString();
     const provider = this.resolveProvider(req, project ? projectDefaultProvider(project) : null);
-    const defaults = roleModelDefaults(
-      settings.providers[req.role],
-      provider,
-      this.provider(provider),
-    );
+    const preset: RoleDefaults =
+      req.role === "agent" &&
+      project?.defaultProvider === provider &&
+      (project.defaultModel || project.defaultEffort || project.defaultSpeed)
+        ? {
+            provider,
+            model: project.defaultModel,
+            effort: project.defaultEffort,
+            speed: project.defaultSpeed,
+          }
+        : settings.providers[req.role];
+    const defaults = roleModelDefaults(preset, provider, this.provider(provider));
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
@@ -945,7 +953,12 @@ export class SessionService {
       provider,
       model: req.model ?? defaults.model,
       effort: req.effort ?? defaults.effort,
-      speed: req.speed ?? null,
+      speed:
+        req.speed !== undefined
+          ? req.speed
+          : preset.provider === provider && (!req.model || req.model === preset.model)
+            ? supportedSpeed(this.provider(provider), defaults.model, preset.speed)
+            : null,
       autonomy,
       planMode: req.planMode ?? false,
       // Frozen now, from the project's own folder (§9 Project checks).
@@ -1002,13 +1015,7 @@ function assertSpeed(
   model: string | null,
   speed: NonNullable<Session["speed"]>,
 ) {
-  const models = provider?.models ?? [];
-  const selected =
-    models.find((m) => m.id === model) ??
-    (!model || model === "default"
-      ? (models.find((m) => m.isDefault) ?? models[0])
-      : models.find((m) => m.resolvedId === model));
-  if (!provider?.capabilities.modelSpeed || !selected?.speeds?.some((s) => s.id === speed)) {
+  if (!supportedSpeed(provider, model, speed)) {
     throw badRequest(
       "This model does not offer the selected speed. Refresh models and try again.",
       "speed_unsupported",

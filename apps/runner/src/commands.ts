@@ -135,6 +135,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
         prompt: command.prompt,
         system: command.system,
         model,
+        speed: command.speed,
         timeoutMs: command.timeoutMs,
       });
       return { text, model };

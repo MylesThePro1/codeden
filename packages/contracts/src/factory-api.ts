@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { GitHubIssueRef, GitHubPrRef, Id, ProviderId, ReasoningEffort, Timestamp } from "./common";
+import {
+  GitHubIssueRef,
+  GitHubPrRef,
+  Id,
+  ModelSpeed,
+  ProviderId,
+  ReasoningEffort,
+  Timestamp,
+} from "./common";
 import { AutonomyMode, FactoryLimits, FactoryLoopState, MergePath } from "./factory";
 import { FactoryItemCost } from "./factory-cost";
 import { DigestFollowUps, FactoryFollowUp, ReviewFollowUps } from "./factory-follow-ups";
@@ -438,6 +446,8 @@ const FactoryTuningFields = z.object({
   builderProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for builders on `builderProvider`; `null` (the default): that provider's default. */
   builderModel: z.string().min(1).nullable().default(null),
+  /** Speed only on the selected builder model. */
+  builderSpeed: ModelSpeed.nullable().optional(),
   /**
    * Reasoning effort for builders on `builderModel`; `null` (the default): the model's default.
    * Used only with a chosen `builderProvider` (not `auto`), and dropped when a build falls back
@@ -455,6 +465,8 @@ const FactoryTuningFields = z.object({
    * default. Ignored while `docsBuilderProvider` is null.
    */
   docsBuilderModel: z.string().min(1).nullable().default(null),
+  /** Speed only on the selected docsBuilder model. */
+  docsBuilderSpeed: ModelSpeed.nullable().optional(),
   /**
    * Reasoning effort for docs builders on `docsBuilderModel`; `null` (the default): the model's
    * default. Ignored while `docsBuilderProvider` is null; dropped when a docs build falls back to
@@ -471,6 +483,8 @@ const FactoryTuningFields = z.object({
   scoutProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for the scout and its area reviewers on `scoutProvider`; `null`: its default. */
   scoutModel: z.string().min(1).nullable().default(null),
+  /** Speed only on the selected scout model. */
+  scoutSpeed: ModelSpeed.nullable().optional(),
   /**
    * Provider for the independent reviewer. `auto` (the default): a provider other than the
    * builder's when one is available, which gives the most independent review.
@@ -478,6 +492,8 @@ const FactoryTuningFields = z.object({
   reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */
   reviewerModel: z.string().min(1).nullable().default(null),
+  /** Speed only on the selected reviewer model. */
+  reviewerSpeed: ModelSpeed.nullable().optional(),
   /**
    * Reasoning effort for reviewers on `reviewerModel`; `null` (the default): the model's default.
    * Used only with a chosen `reviewerProvider` (not `auto`), and dropped when the review falls
@@ -543,7 +559,7 @@ export const FactoryTuningPatch = z.object(
           : (schema as z.ZodType);
       return [key, inner.optional()];
     }),
-  ) as unknown as { [K in keyof FactoryTuning]: z.ZodOptional<z.ZodType<FactoryTuning[K]>> },
+  ) as unknown as { [K in keyof FactoryTuning]-?: z.ZodOptional<z.ZodType<FactoryTuning[K]>> },
 );
 export type FactoryTuningPatch = z.infer<typeof FactoryTuningPatch>;
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AutonomyLevel, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, WhisperModelId } from "./voice-api";
@@ -62,6 +62,8 @@ export const RoleDefaults = z.object({
   provider: ProviderChoice.default("auto"),
   model: z.string().nullable().default(null),
   effort: ReasoningEffort.nullable().default(null),
+  /** Optional speed on the selected provider and model. */
+  speed: ModelSpeed.nullable().optional(),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
 
@@ -133,6 +135,8 @@ export const Settings = z.object({
     .object({
       provider: ProviderChoice.default("auto"),
       model: z.string().nullable().default(null),
+      /** Optional tier for the specified utility model. */
+      speed: ModelSpeed.nullable().optional(),
       jobs: z
         .object({
           followups: z.boolean().default(true),
