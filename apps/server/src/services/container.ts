@@ -60,6 +60,7 @@ import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-c
 import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
@@ -176,6 +177,7 @@ export interface AppServices {
   localStt: LocalSttService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
+  cliUpdates: CliUpdateService;
   setup: SetupService;
   /** Claude Code support: the Claude Agent SDK, installed on demand (§14). */
   claudeSdk: ClaudeSdkService;
@@ -487,6 +489,14 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     updates: createUpdates(opts),
+    cliUpdates: new CliUpdateService({
+      setup,
+      exec,
+      home: userHome,
+      enabled: () =>
+        opts.settings.get().updates.mode !== "off" && process.env.CODEDEN_UPDATE_CHECK !== "0",
+      fetch: opts.updates?.fetch,
+    }),
     images: new ImageService({
       registry: opts.imageEngines ?? defaultImageEngines(opts.secrets),
       settings: opts.settings,

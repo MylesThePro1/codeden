@@ -4,6 +4,7 @@ import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isMockMode } from "@/lib/api";
+import { useCliUpdates } from "@/lib/cli-updates";
 import { runnerStatusText } from "@/lib/runner-status";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "@/stores/connection";
@@ -39,6 +40,7 @@ function IconButton({
 
 /** Runner status line plus quick actions. `compact` renders a vertical stack for the rail. */
 export function SidebarFooter({ compact = false }: { compact?: boolean }) {
+  const { count } = useCliUpdates();
   const runner = useConnectionStore((s) => s.runner);
   const socket = useConnectionStore((s) => s.socket);
   const preference = useThemeStore((s) => s.preference);
@@ -98,15 +100,27 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground"
-            aria-label="Settings"
+            aria-label={
+              count
+                ? `Settings · ${count} CLI update${count === 1 ? "" : "s"} available`
+                : "Settings"
+            }
             asChild
           >
-            <Link to="/settings/$section" params={{ section: "general" }}>
+            <Link to="/settings/$section" params={{ section: "general" }} className="relative">
               <Settings />
+              {count > 0 && (
+                <span
+                  aria-hidden
+                  className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+                />
+              )}
             </Link>
           </Button>
         </TooltipTrigger>
-        <TooltipContent>Settings</TooltipContent>
+        <TooltipContent>
+          {count ? "Settings · CLI updates in Providers" : "Settings"}
+        </TooltipContent>
       </Tooltip>
     </div>
   );

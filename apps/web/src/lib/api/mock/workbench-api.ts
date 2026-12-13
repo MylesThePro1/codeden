@@ -1,5 +1,7 @@
 import {
   type ClaudeSdkStatus,
+  CliTool,
+  type CliUpdateStatus,
   CODEDEN_VERSION,
   type DiffResult,
   READ_ALOUD_SUMMARY_MAX_CHARS,
@@ -45,6 +47,8 @@ const artifacts: Record<string, () => string> = {
 type WorkbenchApi = Pick<
   CodeDenClient,
   | "getSetupStatus"
+  | "getCliUpdates"
+  | "installCliUpdate"
   | "getUpdates"
   | "getSystemUsage"
   | "updates"
@@ -80,6 +84,34 @@ type WorkbenchApi = Pick<
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
   let codexFixed = false;
+  const upgraded = new Map<string, string>();
+  const cliUpdates = (): CliUpdateStatus => ({
+    enabled: true,
+    checkedAt: new Date().toISOString(),
+    tools: setupChecks.flatMap(({ id, label, version }) => {
+      const tool = CliTool.safeParse(id);
+      if (!tool.success || !version) return [];
+      const latest = id === "codex" ? "0.177.4" : id === "cursor" ? null : version;
+      const current = upgraded.get(id) ?? version;
+      const updateAvailable = latest !== null && latest !== current;
+      return [
+        {
+          id: tool.data,
+          label,
+          current,
+          latest,
+          updateAvailable,
+          error: null,
+          executablePath: `/usr/local/bin/${id}`,
+          command: updateAvailable
+            ? `npm install -g @openai/codex@${latest}`
+            : !latest
+              ? "agent update"
+              : null,
+        },
+      ];
+    }),
+  });
   // Claude Code support "installs" over ~2.5s so the setup screen shows its progress.
   let sdkInstallStarted: number | null = null;
   const sdkStatus = (): ClaudeSdkStatus => {
@@ -109,17 +141,20 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
   };
 
   const setupStatus = (): SetupStatus => {
-    const checks = setupChecks.map((check) =>
-      check.id === "codex" && codexFixed
+    const checks = setupChecks.map((check) => {
+      if (check.id !== "codex") return check;
+      const version = upgraded.get(check.id) ?? check.version;
+      return codexFixed
         ? {
             ...check,
+            version,
             state: "ok" as const,
             loggedIn: true,
-            message: "v0.58.0 · signed in with ChatGPT",
+            message: `v${version} · signed in with ChatGPT`,
             fix: null,
           }
-        : check,
-    );
+        : { ...check, version, message: `Installed (${version}) but not signed in` };
+    });
     const ready = checks.some(
       (c) => world.snapshot.runner.providers.some((p) => p.id === c.id) && c.state === "ok",
     );
@@ -134,6 +169,11 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
 
   return {
     getSetupStatus: (opts) => delay(setupStatus(), opts?.refresh ? 900 : 400),
+    getCliUpdates: () => delay(cliUpdates()),
+    installCliUpdate: ({ id, latest }) => {
+      if (latest) upgraded.set(id, latest);
+      return delay(cliUpdates(), 900);
+    },
     getSystemUsage: () => delay(mockSystemUsage(), 120),
     getUpdates: () =>
       delay({

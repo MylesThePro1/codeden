@@ -1,6 +1,7 @@
 import {
   ArchivedSessionsPage,
   ClaudeSdkStatus,
+  CliUpdateStatus,
   CompactSessionResponse,
   CreateProjectResponse,
   DiffResult,
@@ -210,6 +211,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
 
     getSetupStatus: (o) =>
       get(`/setup/status${o?.refresh ? "?refresh=1" : ""}`, (v) => SetupStatus.parse(v)),
+    getCliUpdates: (refresh) =>
+      get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),
+    installCliUpdate: (request) =>
+      post("/setup/cli-updates", request, (v) => CliUpdateStatus.parse(v)),
     loginCommand: (tool) => post(`/setup/login/${tool}`, {}, (v) => LoginCommandResponse.parse(v)),
     refreshModels: (providerId) =>
       post(`/providers/${encodeURIComponent(providerId)}/refresh-models`, {}, (v) =>
