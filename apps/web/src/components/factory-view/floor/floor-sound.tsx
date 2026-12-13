@@ -1,7 +1,10 @@
 import { Volume2, VolumeX } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { placesOf, type ViewPipeline, type ViewPlace } from "../stages";
+
+import { CrewSound } from "./crew-sound";
+import type { ScreenFigure } from "./stage";
 
 const STORAGE = "codeden.factoryView.sound";
 const notes = {
@@ -20,7 +23,7 @@ function play(ctx: AudioContext, cue: Cue) {
       gain = ctx.createGain();
     osc.frequency.value = hz;
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.exponentialRampToValueAtTime(short ? 0.021 : 0.032, time + 0.009);
+    gain.gain.exponentialRampToValueAtTime(short ? 0.014 : 0.024, time + 0.009);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + (short ? 0.135 : 0.29));
     osc.connect(gain).connect(ctx.destination);
     osc.start(time);
@@ -41,41 +44,79 @@ function cueFor(before: Map<string, ViewPlace>, after: Map<string, ViewPlace>): 
   return cue;
 }
 
+export interface FloorSoundHandle {
+  sync: (figures: readonly ScreenFigure[], width: number, t: number) => void;
+  greet: (seed: string) => void;
+}
+
 /** Sound is local to the visible floor. Never replay the initial snapshot or background events. */
-export function FloorSound({ pipeline, stopped }: { pipeline: ViewPipeline; stopped: boolean }) {
+export function FloorSound({
+  ref,
+  pipeline,
+  stopped,
+  reduced,
+}: {
+  ref: Ref<FloorSoundHandle>;
+  pipeline: ViewPipeline;
+  stopped: boolean;
+  reduced: boolean;
+}) {
   const [enabled, setEnabled] = useState(() => localStorage.getItem(STORAGE) === "on");
-  const context = useRef<AudioContext | null>(null);
+  const room = useRef<CrewSound | null>(null);
   const previous = useRef<Map<string, ViewPlace> | null>(null);
   const last = useRef(-Infinity);
+  const active = enabled && !stopped;
 
-  // When the preference is remembered, wait for a gesture before creating audio resources.
+  useImperativeHandle(ref, () => ({
+    sync(figures, width, t) {
+      if (active && !reduced && !document.hidden && room.current?.ctx.state === "running")
+        room.current.sync(figures, width, t);
+    },
+    greet(seed) {
+      if (active && !document.hidden && room.current?.ctx.state === "running")
+        room.current.greet(seed);
+    },
+  }));
+
+  // With a remembered preference, wait for a gesture before creating audio.
+  // Closing the context cuts off tails and prevents a backlog on tab switches.
   useEffect(() => {
-    if (!enabled) return;
+    if (!active) return;
+    function close() {
+      void room.current?.ctx.close().catch(() => {});
+      room.current = null;
+    }
     function unlock() {
+      if (document.hidden) return;
       try {
-        context.current ??= new AudioContext();
-        const ctx = context.current;
+        room.current ??= new CrewSound(new AudioContext());
+        const { ctx } = room.current;
         if (ctx.state !== "running") void ctx.resume().catch(() => {});
       } catch {
         /* Audio can be unavailable in a locked-down browser. */
       }
     }
-    if (navigator.userActivation?.hasBeenActive) unlock();
+    function visibility() {
+      if (document.hidden) close();
+      else if (navigator.userActivation?.hasBeenActive) unlock();
+    }
+    visibility();
+    document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pointerup", unlock);
     window.addEventListener("keydown", unlock);
     return () => {
+      document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pointerup", unlock);
       window.removeEventListener("keydown", unlock);
-      void context.current?.close().catch(() => {});
-      context.current = null;
+      close();
     };
-  }, [enabled]);
+  }, [active]);
 
   useEffect(() => {
     const before = previous.current;
     const after = placesOf(pipeline);
     previous.current = after;
-    const ctx = context.current;
+    const ctx = room.current?.ctx;
     if (!enabled || !before || document.hidden || stopped || ctx?.state !== "running") return;
     const cue = cueFor(before, after);
     const now = performance.now();
@@ -86,12 +127,12 @@ export function FloorSound({ pipeline, stopped }: { pipeline: ViewPipeline; stop
   }, [enabled, pipeline, stopped]);
 
   function toggle() {
-    if (!enabled) {
+    if (!enabled && !stopped && !document.hidden) {
       try {
         const ctx = new AudioContext();
-        context.current = ctx;
+        room.current = new CrewSound(ctx);
         void ctx.resume().catch(() => {});
-        play(ctx, "handoff");
+        room.current.greet("welcome");
       } catch {
         return;
       }
@@ -108,7 +149,7 @@ export function FloorSound({ pipeline, stopped }: { pipeline: ViewPipeline; stop
       title={
         enabled
           ? "Mute factory sounds"
-          : "Enable factory sounds for handoffs, merges and work needing attention"
+          : "Enable typing, footsteps, character voices and factory alerts"
       }
       onClick={toggle}
     >

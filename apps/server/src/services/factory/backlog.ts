@@ -1,6 +1,7 @@
 import type { FactoryItem, FactoryLoop, Project } from "@codeden/contracts";
 import { type FactoryContext, raiseInbox } from "./context";
 import { itemHeld } from "./hold";
+import { legacyCiWait } from "./legacy-ci";
 import { busySlots } from "./slots";
 import { WAITING_STAGES } from "./store";
 
@@ -63,7 +64,11 @@ export function diagnoseStall(
     return;
   const items = ctx.store.items(project.id);
   const stuck = items.find(
-    (i) => i.failureKind === "stuck" && i.pr?.state === "open" && i.stage === "failed",
+    (i) =>
+      i.failureKind === "stuck" &&
+      i.pr?.state === "open" &&
+      i.stage === "failed" &&
+      !legacyCiWait(i),
   );
   const waiting = items.filter((i) => i.stage === "backlog" && !itemHeld(ctx, i));
   const index = issueIndex(ctx, project.id);
@@ -79,6 +84,7 @@ export function diagnoseStall(
     };
   const idle = busySlots(ctx, project.id) === 0 && !loop.scout.round;
   if (!idle) return;
+  if (root && legacyCiWait(root)) return;
   if (shared && (!root || ["rejected", "failed", "escalated", "ignored"].includes(root.stage)))
     return { reason: `${reason} Review the prerequisite before work can resume.`, notify: true };
   const overdue = (at: string) =>

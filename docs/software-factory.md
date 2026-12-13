@@ -175,7 +175,7 @@ Click the large screen above the Workshop or **App preview** to see the app at f
 
 When no agent browser is active, the screen shows the latest saved screenshot. The strip holds up to 24 recent screenshots from this project's factory sessions, including archived ones. Until a factory agent uses the browser or takes a screenshot, the screen waits. Work in an external browser or terminal won't appear there.
 
-The speaker beside **Fit** turns on soft sounds for handoffs, merges and work needing attention. The floor remembers your choice on this device. It starts muted and stays quiet in hidden tabs.
+The speaker in the bottom toolbar turns on soft sounds for handoffs, merges and work needing attention. Listen for keystrokes as agents type, footsteps as they cross the room and little voices when they react. Select a character to hear its greeting. The floor remembers your choice on this device. It starts muted and stays quiet in hidden tabs. Reduced motion also silences sounds tied to the animations.
 
 **Floor** draws the factory as a 3D building, seen from above at an angle. Its ground storey, the **Workshop**, is a cutaway: the back and left walls stand at full height, the front and right are a low curb, and there's no roof, so every station is in view. The zones run across the floor in the board's order, each with its name painted on the floor and on a wall sign:
 
@@ -472,11 +472,11 @@ Not covered: a pull request the reviewer rejected (the change shouldn't exist), 
 An item that failed for a reason outside its code goes back by itself on the next check after the cause is gone: to verification when its PR is open (the PR is picked up again, not redone), otherwise to building, with a message to the builder to carry on. These failures never count towards pausing the loop, and an item is put back at most three times. They are:
 - the builder or reviewer session died: an error, a runner restart, a message that raced a running turn. It goes back once the runner offers that provider again;
 - the builder session is gone: a fresh builder picks the work up, or an integrator looks after its open PR;
-- CI never started on the head commit although GitHub Actions are on. The factory starts it again: it updates the branch when the PR is behind the default branch, otherwise the builder pushes an empty commit. When the builder's session is gone, an integrator takes the PR over to push it, once an agent is free. CI isn't timed out until that happened.
+- A configured CI workflow never started on the head commit. The factory starts it again: it updates the branch when the PR is behind the default branch, otherwise the builder pushes an empty commit. When the builder's session is gone, an integrator takes the PR over to push it, once an agent is free. CI isn't timed out until that happened.
 
 What the item still owes comes back with it. If the reviewer hadn't re-checked a conflict resolution yet, a fresh reviewer does, and the earlier approval doesn't count until that re-check approves.
 
-Items that failed this way before this was added are recognised by their reason and recovered too.
+If an older version stopped a pull request because the repository had no CI, the factory rechecks it automatically on its next active cycle. Leave **Wait for configured CI** on. CodeDen skips CI when no checks apply and still enforces the other merge requirements.
 
 ### Closed issues settle their work
 
@@ -524,7 +524,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `maxReviewRounds` | Merge checks: Review rounds (how many times the reviewer may review a pull request before a request for changes fails the item; `0` turns reviews off). Settings saved before review rounds existed read as their old revise rounds plus one, which reviews exactly as before | `3` |
 | `maxFixAttempts` | Merge checks: Fix rounds (revise rounds before a failed CI run or merge check fails the item; revisions a review asked for count too) | `2` |
 | `watchTimeoutMin` | Merge checks: Watch main CI (minutes) (after an automatic merge; a failure while watched reverts it) | `120` |
-| `requireCi` | Merge checks: Wait for configured CI | `true` |
+| `requireCi` | Merging: Wait for configured CI | `true` |
 | `learnFromReviews` | Merge checks: Learn from reviews (reviewers record [lessons](#lessons-the-factory-learns-from-its-reviews), and new builders and reviewers get them) | `true` |
 | `auditCommand` | Merge checks: Audit command | none |
 | `minBacklog` | The scout: Review when fewer than (issues waiting; `0` turns scheduled rounds off) | `2` |

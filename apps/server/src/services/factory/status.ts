@@ -18,6 +18,7 @@ import { drainStatus } from "./drain";
 import { heldFollowUps } from "./follow-ups-held";
 import { heldIssues, itemHeld } from "./hold";
 import { itemCosts } from "./item-cost";
+import { pendingCiRecheck } from "./legacy-ci";
 import { lessonsInForce } from "./lessons";
 import { localDay, queueOrder } from "./policy";
 import { decidedPr } from "./pr-gone";
@@ -108,7 +109,7 @@ function mergeChecks(ctx: FactoryContext, i: FactoryItem): FactoryMergeChecks | 
 export async function buildStatus(ctx: FactoryContext, projectId: string): Promise<FactoryStatus> {
   const project = ctx.projects.get(projectId);
   const loop = ctx.store.loopOrNew(projectId, ctx.now());
-  const all = ctx.store.items(projectId, undefined, { limit: VIEW_ITEMS });
+  const all = ctx.store.items(projectId, undefined, { limit: VIEW_ITEMS }).map(pendingCiRecheck);
   // In the order free agents take them; parked ones are listed as held instead (`hold.ts`).
   const waiting = all
     .filter((i) => WAITING_STAGES.includes(i.stage) && !itemHeld(ctx, i))
@@ -124,7 +125,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     ctx.store.viewCandidates(projectId, failedSince, mergedSince),
     ctx.now(),
     (i) => owned(i) !== null,
-  );
+  ).map(pendingCiRecheck);
   // What each listed item cost so far, from one read of the ledger (ignored issues never ran).
   const costs = await itemCosts(ctx, projectId, project.factoryLimits, [
     ...new Map([...waiting, ...active, ...done, ...viewRecent].map((i) => [i.id, i])).values(),

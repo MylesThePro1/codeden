@@ -292,6 +292,16 @@ export interface PoseInput {
   desk: boolean;
 }
 
+/** Both hands share one cycle. Their lowest points are a quarter and three
+ * quarters through it. The sound follows the same presses and reading pauses. */
+export function typingAt(t: number, phase: number) {
+  const beat = (t / (3.7 + phase) + phase) % 1;
+  const reading = smooth((beat - 0.65) * 12) * (1 - smooth((beat - 0.87) * 8));
+  // Vary the spacing a little within each run.
+  const cycle = t / (0.36 + 0.08 * phase) + phase + 0.09 * wave(t, 0.83, phase);
+  return { cycle, reading };
+}
+
 /** The figure's pose at `t`. */
 export function poseAt(i: PoseInput): FigurePose {
   const look = STATUS_LOOK[i.status];
@@ -316,9 +326,8 @@ export function poseAt(i: PoseInput): FigurePose {
   if (moving) {
     if (look.pose === "type" && i.desk) {
       // Short runs of typing, then look up from the keyboard to read.
-      const beat = (t / (3.7 + phase) + phase) % 1;
-      const reading = smooth((beat - 0.65) * 12) * (1 - smooth((beat - 0.87) * 8));
-      const s = wave(t, 0.36 + 0.08 * phase, phase) * (1 - reading);
+      const { cycle, reading } = typingAt(t, phase);
+      const s = Math.sin(2 * Math.PI * cycle) * (1 - reading);
       lean += 0.047 * Math.abs(s) - 0.12 * reading;
       roll = 0.037 * s + 0.065 * reading;
       handL[0] += 0.029 * wave(t, 1.7, phase);
