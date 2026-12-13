@@ -170,6 +170,7 @@ Nothing is lost unless you choose **Remove anyway**: the branch and the turn che
 
 The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge first on Windows, Chrome first elsewhere) and gives every session its own browser context, so cookies, storage and tabs never cross sessions.
 
+- **Follow the agent.** The toolbar shows the latest action, such as navigating, reading the page or typing. An orange pointer moves to the target and pulses on clicks. It fades on its own and stays out of screenshots taken with `browser_screenshot`. You can still interact with the page. When the agent works in another tab, the panel follows its input and navigation.
 - **You see the page** live in the Browser tab, edge to edge. The page is laid out at the panel's own size and pixel density, so it is sharp and re-flows as you resize the panel (pick a fixed device size under **⋯ > Viewport** instead if you want one). Clicks, typing and scrolling always go straight to the page, even while an agent is using it; an **Agent is acting** chip shows when it is. Tabs, back, forward, reload and the address bar work as you'd expect.
 - **Several viewers** (say, your desktop and your phone) share one page size: the one you used or focused last decides it, and the others fit the page inside their panel.
 - **Agents drive the same tabs** with CodeDen's browser tools:
