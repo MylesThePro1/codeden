@@ -4,6 +4,7 @@ import { CameraRig } from "./camera";
 import { HEAD_Y } from "./crew-geometry";
 import { PREVIEW_KEY } from "./display";
 import type { FigureStatus } from "./figure-look";
+import type { FigureFrame } from "./frames";
 import { bindInput } from "./input";
 import { BAY_CRATE } from "./props";
 import { pickBox, pickFigure, rayAt, type ScreenPoint, screenAnchor } from "./screen";
@@ -25,6 +26,8 @@ export interface ScreenFigure {
   key: string;
   /** The figure's status; null for a crate. */
   status: FigureStatus | null;
+  /** The pose drawn for the visible crew, absent on crates. */
+  frame?: FigureFrame;
   /** Its feet, and the top of its head. */
   foot: ScreenPoint;
   head: ScreenPoint;
@@ -38,7 +41,7 @@ export interface StageEvents {
   /** A tap or click on a figure or crate, or on the empty floor (null). */
   onTap: (key: string | null) => void;
   /** After each frame: where every figure and crate is on screen, and the zoom in px per unit. */
-  onFrame: (figures: readonly ScreenFigure[], pxPerUnit: number, width: number) => void;
+  onFrame: (figures: readonly ScreenFigure[], pxPerUnit: number, width: number, t: number) => void;
 }
 
 const MAX_DPR = 2;
@@ -302,7 +305,8 @@ export class FloorStage {
   }
 
   private drawFrame(): void {
-    if (this.content) this.world.draw(this.clock(), this.reducedMotion, this.selected);
+    const t = this.clock();
+    if (this.content) this.world.draw(t, this.reducedMotion, this.selected);
     const now = performance.now();
     if (this.shadowsDirty || now - this.lastShadow >= 1000 / IDLE_FPS - 4) {
       this.renderer.shadowMap.needsUpdate = true;
@@ -316,7 +320,7 @@ export class FloorStage {
     for (const f of this.world.frames) {
       if (f.ghost) continue;
       const s = this.screenOf(f.key);
-      if (s) figures.push({ key: f.key, status: f.status, ...s });
+      if (s) figures.push({ key: f.key, status: f.status, frame: f, ...s });
     }
     for (const crate of this.world.crateTargets()) {
       const foot = screenAnchor(this.rig.camera, this.viewport, crate);
@@ -326,7 +330,7 @@ export class FloorStage {
       });
       figures.push({ key: crate.key, status: null, foot, head });
     }
-    this.events.onFrame(figures, this.rig.pxPerUnit(), this.viewport.width);
+    this.events.onFrame(figures, this.rig.pxPerUnit(), this.viewport.width, t);
   }
 
   private measure(): void {

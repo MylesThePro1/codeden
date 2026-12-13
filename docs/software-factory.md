@@ -175,7 +175,7 @@ Click the large screen above the Workshop or **App preview** to see the app at f
 
 When no agent browser is active, the screen shows the latest saved screenshot. The strip holds up to 24 recent screenshots from this project's factory sessions, including archived ones. Until a factory agent uses the browser or takes a screenshot, the screen waits. Work in an external browser or terminal won't appear there.
 
-The speaker beside **Fit** turns on soft sounds for handoffs, merges and work needing attention. The floor remembers your choice on this device. It starts muted and stays quiet in hidden tabs.
+The speaker in the bottom toolbar turns on soft sounds for handoffs, merges and work needing attention. Listen for keystrokes as agents type, footsteps as they cross the room and little voices when they react. Select a character to hear its greeting. The floor remembers your choice on this device. It starts muted and stays quiet in hidden tabs. Reduced motion also silences sounds tied to the animations.
 
 **Floor** draws the factory as a 3D building, seen from above at an angle. Its ground storey, the **Workshop**, is a cutaway: the back and left walls stand at full height, the front and right are a low curb, and there's no roof, so every station is in view. The zones run across the floor in the board's order, each with its name painted on the floor and on a wall sign:
 

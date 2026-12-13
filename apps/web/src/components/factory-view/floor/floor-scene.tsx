@@ -18,7 +18,7 @@ import { RecentActivity } from "./activity-icons";
 import { AppPreview } from "./app-preview";
 import { AgentCardView, BayCardView } from "./cards";
 import { PREVIEW_KEY } from "./display";
-import { FloorSound } from "./floor-sound";
+import { FloorSound, type FloorSoundHandle } from "./floor-sound";
 import { FigureLayer, type OverlayHandle } from "./overlay";
 import { useFloorPalette } from "./palette";
 import { PmChat } from "./pm-chat";
@@ -106,6 +106,7 @@ export function FloorScene({
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<FloorStage | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const sound = useRef<FloorSoundHandle>(null);
   const overlay = useRef<OverlayHandle>(null);
   const terminal = useRef<HTMLElement>(null);
   const navigate = useNavigate();
@@ -160,7 +161,10 @@ export function FloorScene({
         onLost: () => unsupported.current(),
         onHover: (key) => (key ? hoverRef.current.enter(key) : hoverRef.current.leave()),
         onTap: (key) => tapRef.current(key),
-        onFrame: (figures, u, width) => overlay.current?.sync(figures, u, width),
+        onFrame: (figures, u, width, t) => {
+          overlay.current?.sync(figures, u, width);
+          sound.current?.sync(figures, width, t);
+        },
       });
       stage.current.coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     } catch {
@@ -202,6 +206,7 @@ export function FloorScene({
   /** What clicking an agent does, in the scene or the roster: select it, then open it. */
   const activate = (a: SceneAgent) => {
     stage.current?.select(a.key);
+    sound.current?.greet(a.seed);
     setFocusKey(a.key);
     const open = openItem(a);
     if (open) return open();
@@ -333,7 +338,13 @@ export function FloorScene({
               <span className="hidden sm:inline">PM chat</span>
             </Button>
             <span className="mx-1 h-4 w-px bg-border" aria-hidden />
-            <FloorSound key={projectId} pipeline={pipeline} stopped={scene.stopped} />
+            <FloorSound
+              ref={sound}
+              key={`sound:${projectId}`}
+              pipeline={pipeline}
+              stopped={scene.stopped}
+              reduced={reduced}
+            />
             <Button
               size="sm"
               variant="ghost"
