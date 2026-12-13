@@ -40,7 +40,7 @@ const TAB_LABELS: Record<ProjectTab, string> = {
 
 type ProjectSearch = { tab?: ProjectTab; archived?: boolean };
 
-/** Project home: Now / Next, factory panel, sessions and automations, and GitHub (§8.4, §9). */
+/** Project home: factory panel, Now / Next, sessions and automations, and GitHub (§8.4, §9). */
 export function ProjectPage({
   projectId,
   tab,
@@ -169,8 +169,8 @@ export function ProjectPage({
             </div>
           ) : (
             <>
-              <NowNext work={work} projectId={projectId} titleOf={titleOf} />
               {factory && <FactoryPanel project={project} />}
+              <NowNext work={work} projectId={projectId} titleOf={titleOf} />
               <ProjectSpendCard projectId={projectId} />
               <section ref={sessionsRef} className="scroll-mt-6" aria-label="Sessions">
                 <div className="mb-2 flex items-center gap-3">
