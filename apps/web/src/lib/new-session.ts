@@ -2,6 +2,7 @@ import {
   type AutonomyLevel,
   type ConflictRecord,
   DEFAULT_CHECK_ROUNDS,
+  type ModelSpeed,
   type ProviderInfo,
   type ReasoningEffort,
   type StartSessionRequestInit,
@@ -19,6 +20,7 @@ export const LOCAL_CONFLICT_PREFIX = "local:";
 
 /** What the user picked in the draft; `null` means "the default". */
 export interface DraftChoice {
+  speed?: ModelSpeed | null;
   provider: string | null;
   model: string | null;
   effort: ReasoningEffort | null;
@@ -74,6 +76,7 @@ export interface DraftDefaults {
 
 /** The draft's choice with its defaults filled in: what the pickers show and the start sends. */
 export interface ResolvedDraft {
+  speed?: ModelSpeed | null;
   provider: ProviderInfo | undefined;
   model: string | null;
   /** Sent only when the provider reports `capabilities.reasoningEffort`. */
@@ -130,10 +133,20 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
     (d) => d && d.provider === provider?.id && (d.model !== null || d.effort !== null),
   );
   const fallback = provider?.models.find((m) => m.isDefault) ?? provider?.models[0];
+  const model = (mine ? choice.model : null) ?? preset?.model ?? fallback?.id ?? null;
+  const selected =
+    provider?.models.find((m) => m.id === model || m.resolvedId === model) ??
+    (model === "default" ? fallback : undefined);
   const autonomy = choice.autonomy ?? project?.autonomy ?? defaults.defaultAutonomy;
   return {
     provider,
-    model: (mine ? choice.model : null) ?? preset?.model ?? fallback?.id ?? null,
+    model,
+    speed:
+      mine &&
+      provider?.capabilities.modelSpeed &&
+      selected?.speeds?.some((s) => s.id === choice.speed)
+        ? choice.speed
+        : null,
     effort: provider?.capabilities.reasoningEffort
       ? ((mine ? choice.effort : null) ?? preset?.effort ?? null)
       : null,
@@ -152,7 +165,12 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
  */
 export function pickModel(
   choice: DraftChoice,
-  next: { provider: string; model: string | null; effort: ReasoningEffort | null },
+  next: {
+    provider: string;
+    model: string | null;
+    effort: ReasoningEffort | null;
+    speed?: ModelSpeed | null;
+  },
 ): DraftChoice {
   return { ...choice, ...next };
 }
@@ -176,6 +194,7 @@ export function buildStartRequest(
       : {}),
     ...(resolved.provider ? { provider: resolved.provider.id } : {}),
     ...(resolved.model ? { model: resolved.model } : {}),
+    ...(resolved.speed ? { speed: resolved.speed } : {}),
     ...(resolved.effort ? { effort: resolved.effort } : {}),
     ...(key ? { workKey: key } : {}),
     // A git project leaves it to the server (a new worktree); a folder that isn't one says so.

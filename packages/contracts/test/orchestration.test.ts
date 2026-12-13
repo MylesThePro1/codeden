@@ -238,6 +238,9 @@ describe("orchestration contracts (§8)", () => {
       input: { text: "hi", attachments: [] },
       whenBusy: "queue",
     });
+    expect(UpdateSessionRequest.parse({ speed: "fast" })).toEqual({ speed: "fast" });
+    expect(UpdateSessionRequest.parse({ speed: null })).toEqual({ speed: null });
+    expect(UpdateSessionRequest.safeParse({ speed: "unknown" }).success).toBe(false);
     expect(UpdateSessionRequest.parse({ model: null })).toEqual({ model: null });
     expect(() => UpdateSessionRequest.parse({})).toThrow();
   });
@@ -268,8 +271,15 @@ describe("orchestration contracts (§8)", () => {
         sessionId: "s1",
         model: "m",
         effort: "high",
+        speed: "ultrafast",
       }),
-    ).toEqual({ name: "session.configure", sessionId: "s1", model: "m", effort: "high" });
+    ).toEqual({
+      name: "session.configure",
+      sessionId: "s1",
+      model: "m",
+      effort: "high",
+      speed: "ultrafast",
+    });
   });
 });
 

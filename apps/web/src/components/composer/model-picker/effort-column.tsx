@@ -1,9 +1,9 @@
-import type { ReasoningEffort } from "@codeden/contracts";
-import { Check } from "lucide-react";
+import type { ModelInfo, ModelSpeed, ReasoningEffort } from "@codeden/contracts";
+import { Check, Zap } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import { EffortGlyph } from "./effort-glyph";
-import { EFFORT_NAME } from "./logic";
+import { EFFORT_NAME, SPEED_NAME } from "./logic";
 
 const ROW =
   "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none hover:bg-accent focus-visible:bg-accent";
@@ -40,6 +40,9 @@ export function EffortColumn({
   levels,
   value,
   defaultEffort,
+  speeds,
+  speed,
+  onSpeed,
   onPick,
   onBack,
 }: {
@@ -50,13 +53,16 @@ export function EffortColumn({
   /** The effort that will run (already resolved against the model's default). */
   value: ReasoningEffort | null;
   defaultEffort?: ReasoningEffort;
+  speeds: NonNullable<ModelInfo["speeds"]>;
+  speed?: ModelSpeed | null;
+  onSpeed: (speed: ModelSpeed | null) => void;
   onPick: (effort: ReasoningEffort) => void;
   onBack: () => void;
 }) {
   return (
     <div
       data-picker-effort
-      className="flex min-h-0 w-44 shrink-0 flex-col border-l border-border bg-muted/30 max-sm:h-[min(11rem,26dvh)] max-sm:w-full max-sm:border-t max-sm:border-l-0"
+      className="flex min-h-0 w-44 shrink-0 flex-col border-l border-border bg-muted/30 overflow-y-auto max-sm:max-h-[min(18rem,40dvh)] max-sm:w-full max-sm:border-t max-sm:border-l-0"
     >
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-3 py-2 text-xs">
         <span className="font-medium text-muted-foreground">Effort</span>
@@ -72,7 +78,7 @@ export function EffortColumn({
         <div
           role="radiogroup"
           aria-label="Reasoning effort"
-          className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5"
+          className="flex shrink-0 flex-col gap-0.5 p-1.5"
           onKeyDown={(e) => onColumnKeyDown(e, onBack)}
         >
           {levels.map((level, i) => {
@@ -100,6 +106,30 @@ export function EffortColumn({
           })}
         </div>
       )}
+      {speeds.length > 0 && (
+        <div className="mt-auto space-y-1.5 border-t border-border px-3 py-2.5">
+          <label className="block text-xs">
+            <span className="mb-1.5 flex items-center gap-1 font-medium">
+              <Zap aria-hidden className="size-3.5" /> Speed
+            </span>
+            <select
+              className="h-8 w-full rounded-md border border-border bg-background px-1.5 text-xs"
+              value={speed ?? ""}
+              onChange={(e) => onSpeed(speeds.find((s) => s.id === e.target.value)?.id ?? null)}
+            >
+              <option value="">Provider default</option>
+              {speeds.map((s) => (
+                <option key={s.id} value={s.id} title={s.description}>
+                  {SPEED_NAME[s.id]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-2xs leading-snug text-muted-foreground">
+            {speeds.find((s) => s.id === speed)?.description ?? "Faster speeds may cost more."}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -109,7 +139,7 @@ export function focusEffort(root: HTMLElement | null): boolean {
   const column = root?.querySelector("[data-picker-effort]");
   const row =
     column?.querySelector<HTMLElement>('[data-effort][aria-checked="true"]') ??
-    column?.querySelector<HTMLElement>("[data-effort]");
+    column?.querySelector<HTMLElement>("[data-effort],select");
   row?.focus();
   return Boolean(row);
 }

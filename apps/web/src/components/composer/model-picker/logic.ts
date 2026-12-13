@@ -1,6 +1,7 @@
 import type {
   ModelInfo,
   ModelRef,
+  ModelSpeed,
   ProviderInfo,
   ReasoningEffort,
   SetupCheck,
@@ -17,6 +18,17 @@ export interface ModelChoice {
   provider: string;
   model: string | null;
   effort: ReasoningEffort | null;
+  speed?: ModelSpeed | null;
+}
+
+export const SPEED_NAME: Record<ModelSpeed, string> = {
+  standard: "Standard",
+  fast: "Fast",
+  ultrafast: "Ultrafast",
+};
+
+export function speedLevels(provider?: ProviderInfo, model?: ModelInfo) {
+  return provider?.capabilities.modelSpeed ? (model?.speeds ?? []) : [];
 }
 
 export const EFFORT_ORDER: readonly ReasoningEffort[] = [
@@ -150,6 +162,15 @@ export function chooseModel(
     provider: provider.id,
     model: model.id,
     effort: clampEffort(levels, current.effort, model.defaultEffort),
+    ...(current.speed !== undefined
+      ? {
+          speed:
+            current.provider === provider.id &&
+            resolveModel(provider, current.model).model?.id === model.id
+              ? current.speed
+              : null,
+        }
+      : {}),
   };
 }
 

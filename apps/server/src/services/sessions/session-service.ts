@@ -165,6 +165,13 @@ export class SessionService {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
     }
+    if (req.model !== undefined || req.speed !== undefined) {
+      const session = this.deps.repo.get(id);
+      const model = req.model === undefined ? session.model : req.model;
+      if (req.speed) assertSpeed(this.provider(session.provider, id), model, req.speed);
+      // Changing models never carries a paid tier over implicitly.
+      else if (model !== session.model && session.speed) req = { ...req, speed: null };
+    }
     return updateSession(this.deps.repo, this.runnerOf(id), id, req);
   }
 
@@ -920,6 +927,7 @@ export class SessionService {
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));
     this.assertReadOnlySupported(req.role, provider, autonomy);
+    if (req.speed) assertSpeed(this.provider(provider), req.model ?? defaults.model, req.speed);
     // Either value is refused where plan mode doesn't exist, as for PATCH.
     if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
     return {
@@ -937,6 +945,7 @@ export class SessionService {
       provider,
       model: req.model ?? defaults.model,
       effort: req.effort ?? defaults.effort,
+      speed: req.speed ?? null,
       autonomy,
       planMode: req.planMode ?? false,
       // Frozen now, from the project's own folder (§9 Project checks).
@@ -985,4 +994,24 @@ function roleModelDefaults(
 
 function fallbackMeta(): StoredStartMeta {
   return { workspaceMode: "worktree", workspaceFallback: null, forced: null, queuedBehind: [] };
+}
+
+/** Only allow an explicit speed for a model the runner advertises it on. */
+function assertSpeed(
+  provider: ProviderInfo | undefined,
+  model: string | null,
+  speed: NonNullable<Session["speed"]>,
+) {
+  const models = provider?.models ?? [];
+  const selected =
+    models.find((m) => m.id === model) ??
+    (!model || model === "default"
+      ? (models.find((m) => m.isDefault) ?? models[0])
+      : models.find((m) => m.resolvedId === model));
+  if (!provider?.capabilities.modelSpeed || !selected?.speeds?.some((s) => s.id === speed)) {
+    throw badRequest(
+      "This model does not offer the selected speed. Refresh models and try again.",
+      "speed_unsupported",
+    );
+  }
 }

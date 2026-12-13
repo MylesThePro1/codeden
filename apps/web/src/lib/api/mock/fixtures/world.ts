@@ -274,6 +274,7 @@ export const providers: ProviderInfo[] = [
     displayName: "Claude Code",
     capabilities: {
       ...caps,
+      modelSpeed: true,
       liveAutonomy: true,
       mcpStatus: true,
       hookRuns: true,
@@ -282,6 +283,7 @@ export const providers: ProviderInfo[] = [
     models: [
       {
         id: "opus",
+        speeds: [{ id: "standard" }, { id: "fast" }],
         label: "Opus",
         description: "Most capable for complex work",
         efforts: ["low", "medium", "high", "xhigh", "max"],
@@ -311,6 +313,7 @@ export const providers: ProviderInfo[] = [
     displayName: "Codex",
     capabilities: {
       ...caps,
+      modelSpeed: true,
       systemPrompt: true,
       mcpStatus: true,
       subagents: false,
@@ -325,6 +328,7 @@ export const providers: ProviderInfo[] = [
     models: [
       {
         id: "gpt-6.1-sol",
+        speeds: [{ id: "standard" }, { id: "fast", description: "2× speed, increased usage" }],
         label: "gpt-6.1-sol",
         description: "Flagship model for agentic coding",
         efforts: ["low", "medium", "high", "xhigh", "max"],

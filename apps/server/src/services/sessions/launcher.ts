@@ -573,6 +573,7 @@ export class SessionLauncher {
       ...(project && !clonesWorkspaces(runner) ? { projectDir: project.path } : {}),
       model: session.model ?? undefined,
       effort: session.effort ?? undefined,
+      speed: session.speed ?? undefined,
       autonomy: session.autonomy,
       planMode: session.planMode ?? false,
       resumeToken: session.resumeToken ?? undefined,

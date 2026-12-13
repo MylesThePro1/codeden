@@ -21,6 +21,8 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 
 ## The composer
 
+Open the model picker in a new or existing session to set **Speed** when the selected model offers it. **Provider default** follows your provider's configuration. **Standard** selects normal speed explicitly. Faster options can cost more. The choice applies from the next turn and resets to the provider default when you switch models.
+
 - Text, pasted images and file attachments.
 - `@` to mention files, `/` for commands and skills.
 - Pickers for **provider**, **model** and **reasoning effort**, plus the session's **Permissions** (Read-only, Supervised, Auto or Full; see [Security](security.md#permissions)). Model and effort can be changed mid-session; they apply from the next turn. Permissions can be changed too: the level is saved on the session and applies from the next tool call on Claude Code, OpenCode, Cursor and Antigravity CLI, and from the next turn on Codex (the composer tells you which).

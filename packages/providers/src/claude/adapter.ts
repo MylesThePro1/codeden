@@ -40,6 +40,7 @@ const capabilities: ProviderCapabilities = {
   images: true,
   planMode: true,
   reasoningEffort: true,
+  modelSpeed: true,
   mcp: true,
   skills: true,
   // CodeDen's policy gates every tool call, so a change applies from the next one.

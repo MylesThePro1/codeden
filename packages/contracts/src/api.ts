@@ -6,6 +6,7 @@ import {
   ErrorInfo,
   GitHubIssueRef,
   Id,
+  ModelSpeed,
   ProviderId,
   ReasoningEffort,
   Role,
@@ -173,6 +174,8 @@ export const StartSessionRequest = z.object({
   provider: z.union([z.literal("auto"), ProviderId]).optional(),
   model: z.string().min(1).optional(),
   effort: ReasoningEffort.optional(),
+  /** Explicit speed on a model that offers speed selection. */
+  speed: ModelSpeed.optional(),
   autonomy: AutonomyLevel.optional(),
   /**
    * Start in plan mode: the agent explores and proposes a plan, and implements only once the
