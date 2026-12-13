@@ -188,6 +188,16 @@ One-click updates install into `~/.codeden/app/<version>/` with npm, then CodeDe
 - **`npx` keeps an old copy**: that's fine: the npx copy only launches the version in `~/.codeden/app`. To refresh npx's own copy, run `npx codeden@latest` once.
 - A `.install.lock` in `~/.codeden/app` left by a crashed install is cleared once its process is gone, or after 10 minutes. Old versions are pruned to the current and previous ones; a folder still in use on Windows is removed on a later update.
 
+### A new model is missing
+
+CodeDen asks the installed provider CLI for its models. A CLI can meet the minimum version and still omit new models. A separate desktop app may use a newer copy.
+
+Select **Review update** in the model picker, or open **Settings → Providers → CLI updates** and select **Check now**. If a release is available, choose **Update** to review the path and command. Finish active sessions with that tool before selecting **Update now**. This changes the same installation used by other apps. CodeDen checks the installed version again and refreshes the model lists. Existing sessions keep their selected models.
+
+While the app is open, CodeDen checks npm every six hours for releases of installed providers. Cursor checks only when you select **Check and update** and confirm. **Settings → General → Updates → Off** disables both CodeDen and CLI update checks. Even with **Install automatically** selected for CodeDen, you approve each CLI update.
+
+If the tool needs a manual update, use the installer for the path shown and select **Check now** again. For a current CLI, try the refresh button at the bottom of the model picker's provider list and check that your signed-in account has access to the model.
+
 ### "older than the tested minimum"
 
 CodeDen pins the Claude Agent SDK and the Codex protocol to versions it has been tested against, and reports CLIs that are too old (Claude Code 2.1.250+, Codex 0.160.0+, OpenCode 2.2.0+). Update them:

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
+import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
@@ -216,6 +217,9 @@ export function ProviderSettings() {
           );
         })}
       </SettingsSection>
+      <div id="cli-updates" className="scroll-mt-4">
+        <CliUpdates />
+      </div>
       <SettingsSection
         title="Defaults per role"
         description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."

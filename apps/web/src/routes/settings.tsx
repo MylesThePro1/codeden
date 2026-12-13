@@ -35,6 +35,7 @@ import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
 import { ShortcutList } from "@/components/shell/shortcuts";
 import { isMockMode } from "@/lib/api";
+import { useCliUpdates } from "@/lib/cli-updates";
 import { platform } from "@/lib/platform";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -101,6 +102,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
  * from, or to the start page when it was opened directly (#694).
  */
 export function SettingsPage({ section }: { section: string }) {
+  const { count } = useCliUpdates();
   const active = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
   const navigate = useNavigate();
   const router = useRouter();
@@ -127,6 +129,9 @@ export function SettingsPage({ section }: { section: string }) {
           {SECTIONS.map((s) => (
             <option key={s.id} value={s.id}>
               {s.label}
+              {s.id === "providers" && count > 0
+                ? ` (${count} update${count === 1 ? "" : "s"})`
+                : ""}
             </option>
           ))}
         </select>
@@ -146,6 +151,11 @@ export function SettingsPage({ section }: { section: string }) {
             >
               <s.icon className={cn("size-4", s.id === active?.id && "text-primary")} />
               {s.label}
+              {s.id === "providers" && count > 0 && (
+                <span className="ml-auto rounded-full bg-primary/10 px-1.5 text-2xs font-medium text-primary">
+                  {count}
+                </span>
+              )}
             </Link>
           ))}
           <div className="my-2 h-px bg-border" />

@@ -13,6 +13,7 @@ import { useSetupStatus } from "@/lib/queries";
 import { matchesCombo, shortcut } from "@/lib/shortcuts";
 import { isCustom, withCustomModels } from "./custom";
 import { EffortColumn, focusEffort } from "./effort-column";
+import { PickerCliUpdate } from "./footer";
 import { isHidden, visibleRows } from "./hidden";
 import {
   adjacentTab,
@@ -389,6 +390,9 @@ export function ModelPicker({
               />
             )}
           </div>
+        )}
+        {!searching && tab?.kind === "provider" && (
+          <PickerCliUpdate provider={tab.id} close={() => setOpen(false)} />
         )}
         {footer && (
           <div className="flex items-center gap-2 border-t border-border bg-muted/30 px-2 py-1.5">

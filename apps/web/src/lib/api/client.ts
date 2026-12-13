@@ -3,6 +3,8 @@ import type {
   ArchivedSessionsQueryInit,
   ArchiveSessionResponse,
   ClaudeSdkStatus,
+  CliUpdateRequest,
+  CliUpdateStatus,
   CompactSessionResponse,
   ConflictRecord,
   CreateProjectRequest,
@@ -277,6 +279,8 @@ export interface CodeDenClient {
   // First-run setup (§14).
   /** Detection results; `refresh` re-runs every check instead of using the cache. */
   getSetupStatus(opts?: { refresh?: boolean }): Promise<SetupStatus>;
+  getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
+  installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */
   getUpdates(opts?: { refresh?: boolean }): Promise<UpdateStatus>;
   /** This computer's CPU, memory and GPU load, for the System panel. */
