@@ -56,13 +56,11 @@ export function EffortColumn({
   return (
     <div
       data-picker-effort
-      className="flex min-h-0 w-44 shrink-0 flex-col border-l border-border bg-muted/30 max-sm:h-48 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+      className="flex min-h-0 w-44 shrink-0 flex-col border-l border-border bg-muted/30 max-sm:h-[min(11rem,26dvh)] max-sm:w-full max-sm:border-t max-sm:border-l-0"
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-3 py-2 text-xs">
         <span className="font-medium text-muted-foreground">Effort</span>
-        <span className="ml-auto min-w-0 truncate text-2xs text-muted-foreground/80">
-          {modelLabel}
-        </span>
+        <span className="min-w-0 wrap-anywhere text-xs text-foreground">{modelLabel}</span>
       </div>
       {levels.length === 0 ? (
         <p className="px-3 py-2.5 text-xs text-muted-foreground">

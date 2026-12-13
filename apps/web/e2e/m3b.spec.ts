@@ -80,7 +80,7 @@ test("switch a GitHub project to the software factory with a vision and limits; 
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /^Software factory/ }).click();
     await dialog.getByLabel("Daily budget (USD)").fill("5");
-    await dialog.getByLabel("Agents at once").fill("2");
+    await dialog.getByLabel("Agents at once", { exact: true }).fill("2");
     await expect(dialog.getByTestId("mode-requirements").locator("li[data-ok=false]")).toHaveCount(
       0,
     );

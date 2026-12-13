@@ -149,15 +149,16 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
       />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
-          <div className="mb-6 flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-card/50 p-0.5 text-xs">
+          <div className="mb-6 grid grid-cols-2 gap-1 rounded-xl bg-muted/60 p-1 text-[13px] sm:flex sm:w-fit sm:flex-wrap">
             {FILTERS.map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setFilter(f.id)}
+                aria-pressed={filter === f.id}
                 className={cn(
-                  "flex h-7 items-center gap-1.5 rounded-md px-2.5 whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground pointer-coarse:h-10",
-                  filter === f.id && "bg-accent text-foreground",
+                  "flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11",
+                  filter === f.id && "bg-card font-medium text-foreground shadow-xs",
                 )}
               >
                 {f.label}

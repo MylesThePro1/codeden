@@ -1,5 +1,7 @@
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { Minimize2 } from "lucide-react";
 import { useEffect } from "react";
+import { Hotkey } from "@/components/common/bits";
 import { useRoleSession } from "@/components/orchestration/role-chat";
 import { AddProjectDialog } from "@/components/setup/add-project-dialog";
 import { HandoffDialog } from "@/components/thread/handoff-dialog";
@@ -59,14 +61,18 @@ export function AppShell() {
   const hasWorkbench = hasRightPanel(useSession(sessionId));
   useGlobalShortcuts();
   useFirstRunRedirect();
-  const inlineSidebar = !viewport.drawerNav;
+  const focused = layout.focusMode && !viewport.drawerNav;
+  const inlineSidebar = !viewport.drawerNav && !focused;
   const collapsed = viewport.railNav || layout.sidebarCollapsed;
   const panel = sessionId && hasWorkbench ? sessionId : null;
   // Not over the transcript on phones and tablets, where the panel is a full-screen sheet.
-  useBrowserAutoOpen(panel, !viewport.sheetPanels);
+  useBrowserAutoOpen(panel, !viewport.sheetPanels && !focused);
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+    <div
+      data-density={layout.density}
+      className="flex h-dvh overflow-hidden bg-background text-foreground"
+    >
       {inlineSidebar &&
         (collapsed ? (
           <SidebarRail onExpand={viewport.railNav ? () => setNavOpen(true) : undefined} />
@@ -88,10 +94,20 @@ export function AppShell() {
 
       <main className="relative flex min-w-0 flex-1 flex-col">
         <UpdateBanner />
+        {focused && (
+          <button
+            type="button"
+            onClick={layout.toggleFocus}
+            className="flex shrink-0 items-center justify-center gap-2 border-b bg-sidebar px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Minimize2 className="size-3.5" />
+            Exit focus <Hotkey keys="Alt Shift F" />
+          </button>
+        )}
         <div className="flex min-h-0 flex-1 flex-col">
           <Outlet />
         </div>
-        {layout.drawerOpen && !viewport.phone && (
+        {!focused && layout.drawerOpen && !viewport.phone && (
           <>
             <ResizeHandle
               orientation="horizontal"
@@ -122,7 +138,7 @@ export function AppShell() {
           </SheetContent>
         </Sheet>
       )}
-      {panel && !viewport.sheetPanels && layout.rightOpen && (
+      {panel && !focused && !viewport.sheetPanels && layout.rightOpen && (
         <>
           <ResizeHandle
             label="Resize panel"

@@ -66,7 +66,7 @@ function Cards({
       </p>
     ) : null;
   return (
-    <ul className="flex flex-col gap-1.5">
+    <ul className="flex flex-col gap-2.5">
       {cards.map((c) => (
         <li key={c.item.id}>
           <ViewCardButton card={c} now={now} onOpen={onOpen} />
@@ -101,12 +101,12 @@ function Stage({
     <span className="flex min-w-0 items-center gap-1.5" title={off}>
       <span
         id={headingId}
-        className={cn("text-[12px] leading-tight font-medium", off && "text-muted-foreground/70")}
+        className={cn("text-[13px] leading-tight font-semibold", off && "text-muted-foreground/70")}
         data-off={off ? "" : undefined}
       >
         {label}
       </span>
-      <span className="rounded-full bg-muted px-1.5 text-[10px] leading-4 text-muted-foreground tabular-nums">
+      <span className="rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums">
         {count}
       </span>
     </span>
@@ -126,7 +126,7 @@ function Stage({
             aria-hidden
           />
         )}
-        <header className="flex min-h-10 shrink-0 items-center gap-1 border-b border-border px-2.5 py-1.5">
+        <header className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border px-3 py-2">
           {heading}
           <InfoHint label={label} className="ml-auto shrink-0">
             {hint}
@@ -182,6 +182,7 @@ function NeedsYou({
   projectId: string;
 }) {
   const headingId = useId();
+  const [expanded, setExpanded] = useState(true);
   if (cards.length === 0)
     return (
       <p className="flex items-center gap-1.5 px-1 text-2xs text-muted-foreground">
@@ -198,21 +199,30 @@ function NeedsYou({
       // long list never pushes the pipeline out of reach.
       className={cn(
         "flex flex-col rounded-xl border border-status-waiting/40 bg-status-waiting/[0.04] p-2",
-        wide && "max-h-[min(34vh,20rem)] shrink-0",
+        wide && "max-h-[min(36vh,21rem)] shrink-0",
       )}
       data-testid="factory-view-needs-you"
     >
       <h2
         id={headingId}
-        className="mb-1.5 flex items-center gap-1.5 px-1 text-[12px] font-medium text-status-waiting"
+        className="flex shrink-0 items-center gap-2 px-1 text-[13px] font-medium text-status-waiting"
       >
-        <UserRound className="size-3.5 shrink-0" aria-hidden />
-        <span className="whitespace-nowrap">{NEEDS_YOU_LABEL}</span>
-        <span className="rounded-full bg-status-waiting/12 px-1.5 text-[10px] leading-4 tabular-nums">
-          {cards.length}
-        </span>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex min-h-7 shrink-0 items-center gap-2 rounded-md px-1 hover:bg-status-waiting/10 pointer-coarse:min-h-11"
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ChevronDown
+            className={cn("size-4 motion-safe:transition-transform", !expanded && "-rotate-90")}
+          />
+          <span className="whitespace-nowrap">{NEEDS_YOU_LABEL}</span>
+          <span className="rounded-full bg-status-waiting/12 px-1.5 text-2xs leading-4 tabular-nums">
+            {cards.length}
+          </span>
+        </button>
         <span className="hidden truncate font-normal text-muted-foreground sm:inline">
-          Work only a person can move on: merge, retry or dismiss, answer, or approve a spec
+          Approvals, questions and blocked work
         </span>
         <FactoryGuideLink
           section={GUIDE_ANCHOR.needsYou}
@@ -221,19 +231,23 @@ function NeedsYou({
           Why is this here?
         </FactoryGuideLink>
       </h2>
-      <ul
-        className={cn(
-          "grid gap-1.5",
-          wide ? "min-h-0 grid-cols-4 overflow-y-auto scroll-thin" : "grid-cols-1 sm:grid-cols-2",
-        )}
-        data-testid="factory-view-needs-you-list"
-      >
-        {cards.map((c) => (
-          <li key={c.item.id}>
-            <NeedsYouCard card={c} now={now} onOpen={onOpen} projectId={projectId} />
-          </li>
-        ))}
-      </ul>
+      {expanded && (
+        <ul
+          className={cn(
+            "mt-2 grid gap-2.5",
+            wide
+              ? "min-h-0 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] overflow-y-auto scroll-thin"
+              : "grid-cols-1 sm:grid-cols-2",
+          )}
+          data-testid="factory-view-needs-you-list"
+        >
+          {cards.map((c) => (
+            <li key={c.item.id}>
+              <NeedsYouCard card={c} now={now} onOpen={onOpen} projectId={projectId} />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -279,7 +293,7 @@ export function PipelineBoard({
         // scrolls sideways instead.
         className={cn(
           wide
-            ? "grid min-h-[20rem] flex-1 grid-cols-[repeat(6,minmax(9rem,1fr))] gap-2 overflow-x-auto scroll-thin"
+            ? "grid min-h-[20rem] flex-1 grid-cols-[repeat(6,minmax(11.5rem,1fr))] gap-3 overflow-x-auto scroll-thin"
             : "flex flex-col gap-2",
         )}
         data-testid="factory-view-pipeline"
@@ -314,7 +328,7 @@ export function PipelineBoard({
                 {stage.id === "intake" && <HeldIssues held={f.held} />}
                 {stage.id === "intake" && ignored > 0 && (
                   <p
-                    className="px-1 text-[10px] text-status-waiting"
+                    className="px-1 text-2xs text-status-waiting"
                     title="Issues from authors who aren't trusted. Let them in from the factory panel."
                   >
                     {ignored} ignored (untrusted authors)

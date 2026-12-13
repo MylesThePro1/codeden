@@ -43,6 +43,7 @@ import {
   useEnabledProviders,
   useFavoriteModels,
   useHiddenModels,
+  useRecentModels,
 } from "./use-model-settings";
 import { useProjectProviders } from "./use-project-models";
 import { useRefreshModels } from "./use-refresh-models";
@@ -123,6 +124,7 @@ export function ModelPicker({
   const shown = optimistic ?? value;
 
   const { favorites, toggle: toggleFavorite } = useFavoriteModels();
+  const recent = useRecentModels();
   const { hidden, toggle: toggleHidden } = useHiddenModels();
   // Providers turned off in Settings stay out, unless one is already the choice.
   const offered = useEnabledProviders(given, lockedProvider ?? value?.provider);
@@ -166,10 +168,16 @@ export function ModelPicker({
 
   const searching = query.trim().length > 0;
   const searchable = openTabs.map((t) => t.provider);
+  const quick = [
+    ...favorites,
+    ...favoriteRows(recent, searchable)
+      .slice(0, 5)
+      .map((r) => ({ provider: r.provider.id, model: r.model.id })),
+  ];
   // Hidden models are left out everywhere unless selected, or revealed on a provider tab.
   const listFor = (q: string, t: PickerTab | undefined, reveal: boolean) =>
     visibleRows(
-      q.trim() ? searchRows(searchable, q, favorites) : tabRows(t, searchable, favorites),
+      q.trim() ? searchRows(searchable, q, favorites) : tabRows(t, searchable, quick),
       hidden,
       selectedKey,
       reveal && !q.trim() && t?.kind === "provider",
@@ -177,6 +185,17 @@ export function ModelPicker({
   const rowsFor = (q: string, t: PickerTab | undefined): ModelRow[] => listFor(q, t, false).rows;
   const list = listFor(query, tab, showHidden);
   const rows = list.rows;
+  // The effort pane follows the highlighted row without changing the draft until a click.
+  const preview = rows.find((r) => r.key === highlight) ?? rows[0];
+  const candidate = preview && preview.key !== selectedKey ? preview : undefined;
+  const previewLevels = candidate ? effortLevels(candidate.provider, candidate.model) : levels;
+  const previewChoice = candidate
+    ? chooseModel(
+        shown ?? { provider: candidate.provider.id, model: null, effort: null },
+        candidate.provider,
+        candidate.model,
+      )
+    : shown;
   const starred = new Set(favorites.map((f) => rowKey(f.provider, f.model)));
   const configWarnings = tab?.kind === "provider" ? warnings.get(tab.id) : undefined;
   const notice =
@@ -210,7 +229,7 @@ export function ModelPicker({
       // Starred models come first, except when the provider is fixed for this session.
       const start =
         (!lockedProvider &&
-        visibleRows(favoriteRows(favorites, searchable), hidden, selectedKey, false).rows.length > 0
+        visibleRows(favoriteRows(quick, searchable), hidden, selectedKey, false).rows.length > 0
           ? tabs.find((t) => t.kind === "favorites")
           : undefined) ??
         openTabs.find((t) => t.id === shown?.provider) ??
@@ -229,6 +248,7 @@ export function ModelPicker({
   };
 
   const pick = (row: ModelRow) => {
+    setHighlight(row.key);
     const current = shown ?? { provider: row.provider.id, model: null, effort: null };
     const next = chooseModel(current, row.provider, row.model);
     // Picking the checked row keeps "the default" as the default rather than pinning it.
@@ -242,7 +262,7 @@ export function ModelPicker({
   };
 
   const pickEffort = (level: ReasoningEffort) => {
-    if (shown) commit({ ...shown, effort: level });
+    if (previewChoice) commit({ ...previewChoice, effort: level });
     setOpen(false);
   };
 
@@ -295,7 +315,7 @@ export function ModelPicker({
         ref={contentRef}
         align={align}
         collisionPadding={8}
-        className="w-auto max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0"
+        className="w-auto max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] gap-0 overflow-y-auto rounded-2xl p-0"
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           inputRef.current?.focus();
@@ -308,8 +328,8 @@ export function ModelPicker({
             No providers are connected. Check that the runner is running.
           </p>
         ) : (
-          <div className="flex h-80 max-sm:h-auto max-sm:flex-col">
-            <div className="flex min-h-0 max-sm:h-64">
+          <div className="flex h-[min(25rem,65dvh)] max-sm:h-auto max-sm:flex-col">
+            <div className="flex min-h-0 min-w-0 max-sm:h-[min(19rem,42dvh)]">
               {!searching && (
                 <ProviderRail
                   tabs={tabs}
@@ -327,7 +347,7 @@ export function ModelPicker({
                   refresh={refresh}
                 />
               )}
-              <div className="flex w-80 min-w-0 flex-col max-sm:w-auto max-sm:flex-1">
+              <div className="flex w-[23rem] min-w-0 flex-col max-sm:w-[min(23rem,calc(100vw-5rem))] max-sm:flex-1">
                 <ModelList
                   inputRef={inputRef}
                   query={query}
@@ -342,7 +362,7 @@ export function ModelPicker({
                   notice={notice}
                   empty={
                     tab?.kind === "favorites"
-                      ? "No favourites yet. Star a model to pin it here."
+                      ? "Recent models appear here. Star a model to keep it first."
                       : undefined
                   }
                   isFavorite={(row) => starred.has(row.key)}
@@ -378,13 +398,13 @@ export function ModelPicker({
                 />
               </div>
             </div>
-            {showColumn && (
+            {showColumn && (preview || resolved.missing) && (
               <EffortColumn
-                modelLabel={modelName(resolved) ?? ""}
-                missing={Boolean(resolved.missing)}
-                levels={levels}
-                value={effort}
-                defaultEffort={defaultEffort}
+                modelLabel={candidate?.model.label ?? modelName(resolved) ?? ""}
+                missing={!candidate && Boolean(resolved.missing)}
+                levels={previewLevels}
+                value={candidate ? (previewChoice?.effort ?? null) : effort}
+                defaultEffort={candidate ? candidate.model.defaultEffort : defaultEffort}
                 onPick={pickEffort}
                 onBack={() => inputRef.current?.focus()}
               />

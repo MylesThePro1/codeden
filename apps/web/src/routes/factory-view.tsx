@@ -1,6 +1,6 @@
 import { type FactoryStatus, isFactoryMode, type Session, type Snapshot } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
-import { Bot, Factory, MessageSquare } from "lucide-react";
+import { Bot, Factory, Maximize2, MessageSquare, Minimize2 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
 import type { SceneChat } from "@/components/factory-view/floor/floor-scene";
@@ -127,7 +127,9 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
   const floor = view.mode === "floor" && !noWebgl;
   // Floor fills the space; the chat is part of it, docked where the column would be, or opened
   // over the scene on narrower screens.
+  const [boardOnly, setBoardOnly] = useState(false);
   const scene = floor;
+  const focusing = boardOnly && !scene;
   const [sceneOverlay, setSceneOverlay] = useState(false);
   const sceneChat: SceneChat = chatColumn
     ? { docked: true, open: chatOpen, setOpen: setChatOpen }
@@ -189,13 +191,26 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
 
   return (
     <Frame>
-      <div className="flex min-h-0 flex-1 flex-col" data-testid="factory-view">
+      <div className="workspace-enter flex min-h-0 flex-1 flex-col" data-testid="factory-view">
         <ViewHeader
           project={project}
           f={f}
           needsPerson={pipeline.needsPerson}
           failed={pipeline.failed}
           view={view}
+          boardAction={
+            !scene && (
+              <Button
+                size="sm"
+                variant={focusing ? "secondary" : "ghost"}
+                aria-pressed={focusing}
+                onClick={() => setBoardOnly(!boardOnly)}
+              >
+                {focusing ? <Minimize2 /> : <Maximize2 />}
+                {focusing ? "Exit focus" : "Focus board"}
+              </Button>
+            )
+          }
           storeys={
             floor ? (
               <StoreyTabs tabs={storeyList} focus={focus} onFocus={setStoreyPick} />
@@ -244,12 +259,12 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
                   Factory floor needs WebGL; showing the board.
                 </p>
               )}
-              <StatsStrip f={f} />
-              <OutsideWork f={f} pipeline={pipeline} count={outside} />
+              {!focusing && <StatsStrip f={f} />}
+              {!focusing && <OutsideWork f={f} pipeline={pipeline} count={outside} />}
               <PipelineBoard f={f} pipeline={pipeline} now={now} onOpen={setSelected} />
             </main>
           )}
-          {chatColumn && chatOpen && !scene && (
+          {!focusing && chatColumn && chatOpen && !scene && (
             <aside
               className="flex w-[340px] shrink-0 flex-col border-l border-border bg-surface/40 2xl:w-[400px]"
               aria-label="Project manager chat"
@@ -257,7 +272,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
               <QuickChat projectId={projectId} onCollapse={() => setChatOpen(false)} />
             </aside>
           )}
-          {wide && !(chatColumn && (chatOpen || scene)) && (
+          {!focusing && wide && !(chatColumn && (chatOpen || scene)) && (
             <button
               type="button"
               onClick={() =>
@@ -272,7 +287,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
             </button>
           )}
         </div>
-        {!wide && (
+        {!focusing && !wide && (
           <Button
             className="fixed right-4 bottom-4 z-10 rounded-full shadow-lg"
             onClick={() => (scene ? setSceneOverlay(true) : setChatSheet(true))}
