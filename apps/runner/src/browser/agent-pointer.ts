@@ -1,7 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserMouseAction } from "@codeden/contracts";
-import type { CDPSession, Locator } from "playwright-core";
+import type { CDPSession, Locator, Page } from "playwright-core";
 import type { BrowserSession } from "./session";
+
+// A screenshot on a tab the user is simply viewing needs no extra CDP round trips.
+const marked = new WeakSet<Page>();
 
 type Point = { x: number; y: number };
 type Cue = BrowserMouseAction | "type" | "press" | "select" | "upload";
@@ -91,6 +94,7 @@ export async function indicate(
       if (!box) return;
       point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     } else point = target;
+    marked.add(session.page(tabId));
     await session.withPointer(tabId, (cdp) => draw(cdp, point, action));
   } catch {
     // A moving or hidden element can still be actionable. Let Playwright decide.
@@ -98,6 +102,13 @@ export async function indicate(
 }
 
 /** Clear before capturing evidence, even if the viewer has just left. */
-export function clearPointer(session: BrowserSession, tabId: string) {
-  return session.withPointer(tabId, (cdp) => draw(cdp, null)).catch(() => undefined);
+export async function clearPointer(session: BrowserSession, tabId: string) {
+  const page = session.page(tabId);
+  if (!marked.has(page)) return;
+  try {
+    await session.withPointer(tabId, (cdp) => draw(cdp, null));
+    marked.delete(page);
+  } catch {
+    // A navigation can destroy the old document before the capture.
+  }
 }
