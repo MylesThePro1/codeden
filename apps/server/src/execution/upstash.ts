@@ -1,0 +1,198 @@
+import { PassThrough, Writable } from "node:stream";
+import {
+  type BackendStatus,
+  CODEDEN_VERSION,
+  type SandboxRef,
+  type SandboxSpec,
+  type SandboxSummary,
+  sandboxRefFor,
+} from "@codeden/contracts";
+import { Box } from "@upstash/box";
+import type { ExecLinkConfig, LinkProcess } from "../runner/transport-exec";
+import { BackendError, type ExecutionBackend } from "./backend";
+import { installId } from "./docker/backend";
+
+export const BOX_HOME = "/workspace/home/.codeden";
+const runtime = `/workspace/home/.codeden-runtime/${CODEDEN_VERSION}`;
+const node = `${runtime}/node_modules/.bin/node`;
+const bin = `${runtime}/node_modules/codeden/dist/`;
+/** Only fixed package names and the build version go in the startup script. */
+export function bootstrap(fake: boolean) {
+  const providers = fake ? "" : " @openai/codex @anthropic-ai/claude-code opencode-ai";
+  return [
+    "set -eu",
+    `mkdir -p ${runtime} ${BOX_HOME}`,
+    `cd ${runtime}`,
+    "if [ ! -f .installed ]; then",
+    " npm install --no-audit --no-fund node@24",
+    ` export PATH=${runtime}/node_modules/.bin:$PATH`,
+    ` npm install --no-audit --no-fund codeden@${CODEDEN_VERSION}${providers}`,
+    " touch .installed",
+    "fi",
+    `export PATH=${runtime}/node_modules/.bin:$PATH`,
+    `cd ${BOX_HOME}`,
+    "exec " +
+      node +
+      " " +
+      bin +
+      "runner.js --home " +
+      BOX_HOME +
+      " --backend upstash-box" +
+      (fake ? " --fake --no-builtin" : ""),
+  ].join("\n");
+}
+/** Bridge the binary runner link directly. No PTY, public port or token on argv. */
+export function boxLink(get: () => Promise<Pick<Box, "exec">>): LinkProcess {
+  const stdout = new PassThrough();
+  let killed = false;
+  const live = get().then((box) =>
+    box.exec.session({
+      argv: [node, `${bin}cli.js`, "runner-link", "--home", BOX_HOME],
+      onStdout: (data) => {
+        stdout.write(data);
+      },
+    }),
+  );
+  const done = live
+    .then(async (session) => {
+      if (killed) session.close();
+      return session.wait();
+    })
+    .catch(() => null)
+    .finally(() => stdout.end());
+  const stdin = new Writable({
+    write(chunk, _encoding, cb) {
+      void live
+        .then((session) => session.write(chunk))
+        .then(
+          () => cb(),
+          () => cb(new Error("Box link closed")),
+        );
+    },
+    final(cb) {
+      void live
+        .then((session) => session.endStdin())
+        .then(
+          () => cb(),
+          () => cb(),
+        );
+    },
+  });
+  return {
+    stdout,
+    stdin,
+    stderr: null,
+    kill() {
+      killed = true;
+      void live.then((s) => s.close()).catch(() => {});
+    },
+    onExit(listener) {
+      void done.then(listener);
+    },
+  };
+}
+export class UpstashBackend implements ExecutionBackend {
+  readonly id = "upstash-box" as const;
+  private readonly options;
+  constructor(
+    private home: string,
+    apiKey = process.env.CODEDEN_UPSTASH_BOX_API_KEY,
+  ) {
+    this.options = { apiKey, enableTelemetry: false };
+  }
+  private get label() {
+    return `cd-${installId(this.home)}`;
+  }
+  async detect(): Promise<BackendStatus> {
+    const status = { backend: this.id, version: CODEDEN_VERSION, fix: null };
+    if (!this.options.apiKey)
+      return {
+        ...status,
+        available: false,
+        code: "not_found",
+        reason: "Set CODEDEN_UPSTASH_BOX_API_KEY on the server",
+      };
+    try {
+      await this.list();
+      return { ...status, available: true, code: "ok", reason: null };
+    } catch {
+      return {
+        ...status,
+        available: false,
+        code: "detect_failed",
+        reason: "Check the Box connection and API key",
+      };
+    }
+  }
+  async prepare() {
+    return { image: `codeden@${CODEDEN_VERSION}` };
+  }
+  private async safe<T>(op: () => Promise<T>): Promise<T> {
+    if (!this.options.apiKey) throw new BackendError("Box credentials missing");
+    try {
+      return await op();
+    } catch {
+      throw new BackendError(
+        "Upstash Box request failed. Check connectivity and account permissions.",
+      );
+    }
+  }
+  async provision(spec: SandboxSpec) {
+    if ((await this.list()).some((b) => b.recordId === spec.recordId))
+      throw new BackendError(
+        "A Box for this task already exists. Reconcile it before starting another.",
+      );
+    const box = await this.safe(() =>
+      Box.create({
+        ...this.options,
+        runtime: "node",
+        labels: [this.label],
+        name: `codeden-${spec.recordId}`,
+        initCommand: bootstrap(spec.fake),
+      }),
+    );
+    return sandboxRefFor(box.id, this.id);
+  }
+  private async owned(ref: SandboxRef) {
+    if (!(await this.state(ref)))
+      throw new BackendError("Box missing or owned by a different installation");
+    return this.safe(() => Box.get(ref.container, this.options));
+  }
+  openLink(ref: SandboxRef): ExecLinkConfig {
+    return { kind: "exec", start: () => boxLink(() => this.owned(ref)) };
+  }
+  async state(ref: SandboxRef) {
+    return (await this.list()).find((r) => r.container === ref.container)?.state ?? null;
+  }
+  async start(ref: SandboxRef) {
+    const box = await this.owned(ref);
+    await this.safe(() => box.resume());
+  }
+  async stop(ref: SandboxRef) {
+    const box = await this.owned(ref);
+    await this.safe(() => box.pause());
+  }
+  async remove(ref: SandboxRef) {
+    const box = await this.owned(ref);
+    await this.safe(() => box.delete());
+  }
+  async list(): Promise<SandboxSummary[]> {
+    const boxes = await this.safe(() => Box.list({ ...this.options, label: this.label }));
+    return boxes
+      .filter((b) => b.labels?.includes(this.label) && b.status !== "deleted")
+      .map((b) => ({
+        container: b.id,
+        volume: null,
+        sessionId: null,
+        projectId: null,
+        recordId: b.name?.replace(/^codeden-/, "") ?? null,
+        version: null,
+        state:
+          b.status === "paused"
+            ? "exited"
+            : b.status === "running" || b.status === "idle"
+              ? "running"
+              : "other",
+      }));
+  }
+}

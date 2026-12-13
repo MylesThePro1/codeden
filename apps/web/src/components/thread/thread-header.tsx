@@ -11,6 +11,7 @@ import {
   FileDown,
   GitBranch,
   GitFork,
+  HardDrive,
   Maximize2,
   MoreHorizontal,
   PanelRight,
@@ -46,6 +47,7 @@ import { MARKDOWN_HINT, useSessionActions } from "@/lib/session-actions";
 import { hasRightPanel } from "@/lib/session-workspace";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
+import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useLayoutStore } from "@/stores/layout";
 import { SessionGithubBadges } from "./session-github-badges";
 
@@ -112,6 +114,24 @@ export const ThreadHeader = memo(function ThreadHeader({
   running: boolean;
 }) {
   const client = useClient();
+  const workspace = useMutation({
+    mutationFn: (action: "finish" | "restore" | "wake" | "pin" | "unpin") =>
+      client.workspaceAction({ sessionId: session.workspace?.owner ?? session.id, action }),
+    onSuccess: (r) => (r.ok ? toast.success(r.message) : toast.error(r.message)),
+    onError: (e) => toast.error(e.message),
+  });
+  const hasWorkspace = !!(session.workspace || session.worktreePath);
+  const storageLabel = session.workspace?.dormant
+    ? "On demand"
+    : session.workspace?.paused
+      ? "Paused"
+      : session.worktreeRemovedAt
+        ? "Released"
+        : session.workspace?.pinned
+          ? "Pinned"
+          : session.status === "running"
+            ? "Running"
+            : "On disk";
   const project = useProject(session.projectId);
   const layout = useLayoutStore();
   const { sheetPanels, phone } = useViewport();
@@ -177,6 +197,25 @@ export const ThreadHeader = memo(function ThreadHeader({
       </div>
 
       <div className="ml-1 hidden min-w-0 shrink items-center gap-1.5 overflow-hidden @[36rem]:flex">
+        {session.workspace?.waiting && (
+          <Link
+            to="/settings/$section"
+            params={{ section: "storage" }}
+            className="truncate text-xs text-amber-600"
+            title={session.workspace.waiting.reason}
+          >
+            {session.workspace.waiting.reason}
+          </Link>
+        )}
+        {hasWorkspace && (
+          <Link
+            className="shrink-0 rounded-full border px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
+            to="/settings/$section"
+            params={{ section: "storage" }}
+          >
+            {session.workspace?.backend ?? "local"} · {storageLabel}
+          </Link>
+        )}
         {session.branch && (
           <Chip
             className="hidden @[54rem]:inline-flex"
@@ -274,6 +313,70 @@ export const ThreadHeader = memo(function ThreadHeader({
               >
                 <Copy /> Copy branch name
               </DropdownMenuItem>
+            )}
+            {session.projectId && session.pr?.state === "merged" && (
+              <DropdownMenuItem asChild>
+                <Link
+                  to="/projects/$projectId/new"
+                  params={{ projectId: session.projectId }}
+                  onClick={() => {
+                    if (!session.projectId) return;
+                    const key = newSessionDraftKey(session.projectId),
+                      store = useComposerStore.getState(),
+                      current = getDraft(store, key).text;
+                    store.setText(
+                      key,
+                      (current ? `${current}\n` : "") +
+                        "Follow up on " +
+                        (session.title ?? session.purpose) +
+                        " (" +
+                        session.pr?.url +
+                        ", session " +
+                        session.id +
+                        "). ",
+                    );
+                    store.focus();
+                  }}
+                >
+                  <GitFork />
+                  Continue from latest {project?.defaultBranch ?? "main"}
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {hasWorkspace && (
+              <>
+                <DropdownMenuItem asChild>
+                  <Link to="/settings/$section" params={{ section: "storage" }}>
+                    <HardDrive />
+                    Storage & runners
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={workspace.isPending}
+                  onSelect={() => workspace.mutate(session.workspace?.pinned ? "unpin" : "pin")}
+                >
+                  {session.workspace?.pinned ? "Unpin" : "Pin"} workspace
+                </DropdownMenuItem>
+                {session.workspace?.paused ? (
+                  <DropdownMenuItem onSelect={() => workspace.mutate("wake")}>
+                    Resume runner
+                  </DropdownMenuItem>
+                ) : session.worktreeRemovedAt ? (
+                  <DropdownMenuItem onSelect={() => workspace.mutate("restore")}>
+                    Restore checkout
+                  </DropdownMenuItem>
+                ) : (
+                  session.worktreePath && (
+                    <DropdownMenuItem
+                      disabled={workspace.isPending || session.workspace?.pinned}
+                      onSelect={() => workspace.mutate("finish")}
+                    >
+                      Finish and release
+                    </DropdownMenuItem>
+                  )
+                )}
+                <DropdownMenuSeparator />
+              </>
             )}
             <DropdownMenuItem onSelect={actions.copyMarkdown}>
               <ClipboardCopy />

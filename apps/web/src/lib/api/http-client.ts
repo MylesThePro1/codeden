@@ -43,10 +43,12 @@ import {
   Snapshot,
   SpeechSummaryResponse,
   StartSessionResponse,
+  StorageReport,
   SystemUsage,
   ToolOutputResponse,
   TranscriptSearchResponse,
   UpdateStatus,
+  WorkspaceResult,
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { CodeDenClient, SendMode } from "./client";
@@ -184,6 +186,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     createProject: (input) => post("/projects", input, (v) => CreateProjectResponse.parse(v)),
     updateProject: (id, patch) =>
       call("PATCH", `/projects/${enc(id)}`, patch, (v) => Project.parse(v)),
+    storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
+    workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
       const params = new URLSearchParams();
       if (projectId) params.set("projectId", projectId);

@@ -83,6 +83,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     result: s.result ?? null,
     archivedAt: s.archivedAt ?? null,
     worktreeRemovedAt: s.worktreeRemovedAt ?? null,
+    workspace: s.workspace ?? null,
     forkedFrom: s.forkedFrom ?? null,
     startError: s.startError ?? null,
     mcpServers: s.mcpServers ?? null,

@@ -16,6 +16,7 @@ import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
 import { StartedBy, workFields } from "../work";
 import { SessionResult } from "../workbench";
+import { WorkspaceState } from "../workspaces";
 
 /**
  * Session lifecycle.
@@ -159,6 +160,8 @@ export const Session = z.object({
    * checkpoints stay; the worktree is recreated from the branch on the next message.
    */
   worktreeRemovedAt: Timestamp.nullable().optional(),
+  /** Recovery, ownership and pin state retained across restarts. */
+  workspace: WorkspaceState.nullable().optional(),
   /** Set when the session was forked from another one (its conversation and code). */
   forkedFrom: ForkOrigin.nullable().optional(),
   /**

@@ -10,6 +10,7 @@ import {
   type UserInput,
   type WorkspaceRequest,
 } from "@codeden/contracts";
+import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
@@ -63,7 +64,9 @@ export interface LauncherDeps extends RunnerDeps {
   /** Clone URLs and brokered credentials for runners that don't share this disk (§9). */
   git?: GitBroker;
   /** Sandboxes for projects whose sessions run in containers (`docs/remote-runners.md` §8). */
-  sandboxes?: Pick<SandboxService, "wants" | "place" | "release">;
+  beforeAllocate?: () => Promise<void>;
+  allocated?: (path: string) => void;
+  sandboxes?: Pick<SandboxService, "wants" | "place" | "release" | "target">;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
 }
@@ -112,6 +115,29 @@ export class SessionLauncher {
     try {
       await this.start(sessionId, opts);
     } catch (error) {
+      if (
+        !opts.fork &&
+        error instanceof ServiceError &&
+        ["runner_limit", "workspace_limit", "backend_unavailable"].includes(error.code) &&
+        error.status === 503
+      ) {
+        const repo = this.deps.repo;
+        if (repo.get(sessionId).status !== "starting") return;
+        repo.setStartMeta(sessionId, (m) => ({
+          ...defaultMeta(opts.workspace),
+          ...m,
+          pending: { workspace: opts.workspace, input: opts.input },
+        }));
+        repo.update(sessionId, (s) => ({
+          ...s,
+          status: "queued",
+          workspace: {
+            ...s.workspace,
+            waiting: { reason: error.message, retryAt: new Date(Date.now() + 60000).toISOString() },
+          },
+        }));
+        return;
+      }
       const code = unansweredCode(error);
       if (code) setUnanswered(this.deps.repo, sessionId, { code, at: new Date().toISOString() });
       this.fail(sessionId, "start", error);
@@ -128,17 +154,36 @@ export class SessionLauncher {
     const session = this.deps.repo.get(sessionId);
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
     const sandboxes = this.deps.sandboxes;
-    if (!project || !sandboxes?.wants(session, project, { fork: opts.fork !== undefined })) {
+    if (!sandboxes?.wants(session, project, { fork: opts.fork !== undefined })) {
       return this.startOn(session, project, opts);
+    }
+    // Creating a role conversation is a read path. Provision on its first message.
+    if (!opts.input && session.role !== "agent") {
+      this.deps.repo.update(sessionId, (s) => ({
+        ...s,
+        status: "idle",
+        workspace: { ...s.workspace, backend: sandboxes.target(project), dormant: true },
+      }));
+      return;
     }
     const home = this.deps.runner.providers().find((p) => p.id === session.provider);
     const runnerId = await sandboxes.place(session, project, home);
     const placed = this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId }));
+    const backend = runnerForSession(this.deps, sessionId).remote?.().backend;
+    this.deps.repo.workspaceUpdate([sessionId], (s) => ({
+      ...s,
+      workspace: { ...s.workspace, backend, paused: false, dormant: false },
+    }));
     try {
       await this.startOn(placed, project, opts);
     } catch (error) {
-      await sandboxes.release(this.deps.repo.get(sessionId), { force: true }).catch(() => null);
-      this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId: null }));
+      // A lost acknowledgement after preparation may hide a running turn. Never tear down that disk.
+      if (!this.deps.repo.find(sessionId)?.startMeta?.workspaceStart) throw error;
+      const released = await sandboxes
+        .release(this.deps.repo.get(sessionId), { force: true })
+        .catch(() => null);
+      if (released?.status !== "removed") throw error;
+      this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId: null, workspace: undefined }));
       throw error;
     }
   }
@@ -154,10 +199,34 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
+    if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
+    const owner =
+      opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
+        ? repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt)
+        : undefined;
+    if (
+      owner &&
+      (repo.moving(owner.id) ||
+        owner.workspace?.releasing ||
+        ["running", "waiting", "starting"].includes(owner.status))
+    )
+      throw new ServiceError(409, "workspace_busy", "The checkout is being released");
     repo.update(sessionId, (s) => ({
       ...s,
       cwd: ws.cwd,
       worktreePath: ws.worktreePath,
+      workspace: ws.worktreePath
+        ? {
+            ...s.workspace,
+            backend: "local",
+            generated:
+              !!ws.newBranch &&
+              (!opts.workspace.branch || opts.workspace.branch.startsWith("codeden/review-")) &&
+              !!ws.branch?.startsWith("codeden/"),
+          }
+        : owner
+          ? { ...s.workspace, owner: owner.id, backend: "local" }
+          : s.workspace,
       branch: ws.branch,
       baseBranch: ws.baseBranch,
     }));
@@ -206,7 +275,7 @@ export class SessionLauncher {
     }
     // A container session whose start failed has none: it gets one now, never runs elsewhere.
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
-    if (project && this.deps.sandboxes?.wants(session, project)) {
+    if (this.deps.sandboxes?.wants(session, project)) {
       await this.start(session.id, {
         workspace: { mode: "worktree" },
         ...(input ? { input } : {}),
@@ -232,9 +301,25 @@ export class SessionLauncher {
    * running the project's setup again. A no-op for sessions that still have their worktree.
    */
   async restoreWorktree(session: Session): Promise<{ session: Session; setupNote: string | null }> {
+    if (!session.worktreeRemovedAt) return { session, setupNote: null };
+    const { repo } = this.deps;
+    const owner = repo.get(session.workspace?.owner ?? session.id);
+    if (!owner.worktreePath || !owner.worktreeRemovedAt)
+      throw new Error("The shared checkout cannot be restored safely");
+    const ids = repo
+      .inFolder(owner.worktreePath)
+      .filter((s) => s.id === owner.id || s.workspace?.owner === owner.id)
+      .map((s) => s.id);
+    return repo.exclusive(ids, async () => {
+      const result = await this.restoreOwner(owner);
+      return { session: repo.get(session.id), setupNote: result.setupNote };
+    });
+  }
+  private async restoreOwner(session: Session) {
     if (!session.worktreeRemovedAt || !session.worktreePath || !session.projectId) {
       return { session, setupNote: null };
     }
+    await this.deps.beforeAllocate?.();
     const project = this.deps.projects.get(session.projectId);
     const runner = runnerForSession(this.deps, session.id);
     const result = await runner.request(
@@ -244,6 +329,8 @@ export class SessionLauncher {
         repoPath: project.path,
         strategy: "worktree",
         path: session.worktreePath,
+        recovery: session.workspace?.recovery,
+        requireExistingBranch: !session.workspace?.recovery,
         branch: session.branch ?? undefined,
         baseRef: session.baseBranch ?? project.defaultBranch ?? undefined,
         setupCommands: [],
@@ -252,13 +339,21 @@ export class SessionLauncher {
       PREPARE_TIMEOUT_MS,
     );
     this.deps.log?.(`session ${session.id}: recreated worktree ${result.cwd}`);
-    const updated = this.deps.repo.update(session.id, (s) => ({
+    const ids = this.deps.repo
+      .inFolder(session.worktreePath)
+      .filter((s) => s.id === session.id || s.workspace?.owner === session.id)
+      .map((s) => s.id);
+    this.deps.repo.workspaceUpdate(ids, (s) => ({
       ...s,
       cwd: result.cwd,
-      worktreePath: result.cwd,
+      worktreePath: s.id === session.id ? result.cwd : null,
       branch: result.branch ?? s.branch,
       worktreeRemovedAt: null,
+      updatedAt: new Date().toISOString(),
+      workspace: { ...s.workspace, releasing: false, retired: false },
     }));
+    this.deps.allocated?.(result.cwd);
+    const updated = this.deps.repo.get(session.id);
     return {
       session: updated,
       setupNote: await settleSetup(this.gate(runner), updated, project, result),
@@ -317,7 +412,10 @@ export class SessionLauncher {
           name: "session.start",
           sessionId: session.id,
           providerId: session.provider,
-          options: this.sessionOptions(session, token),
+          options: {
+            ...this.sessionOptions(session, token),
+            ...(clonesWorkspaces(runner) ? { env: remoteEnv(session.provider) } : {}),
+          },
           input,
         },
         START_TIMEOUT_MS,
@@ -388,8 +486,12 @@ export class SessionLauncher {
       // The orchestrator and PMs never write project code (§11.2). Agent sessions at the
       // `read_only` level carry it in `autonomy`, so it can change live.
       readOnly: session.role !== "agent",
-      codedenHome: this.deps.home,
-      artifactsDir: this.deps.artifacts?.sessionDir(session.id),
+      ...(clonesWorkspaces(runner)
+        ? {}
+        : {
+            codedenHome: this.deps.home,
+            artifactsDir: this.deps.artifacts?.sessionDir(session.id),
+          }),
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
@@ -482,6 +584,8 @@ export class SessionLauncher {
     fork?: LaunchFork,
   ): Promise<PreparedWorkspace> {
     if (!project) {
+      if (clonesWorkspaces(runner))
+        return plain((await runner.request({ name: "workspace.role" })).cwd);
       mkdirSync(this.deps.orchestratorDir, { recursive: true });
       return plain(this.deps.orchestratorDir);
     }
@@ -492,8 +596,16 @@ export class SessionLauncher {
         gate: this.gate(runner),
       });
     }
+    if (req.mode === "worktree") await this.deps.beforeAllocate?.();
     if (req.mode === "repo_root") return plain(project.path);
     if (req.mode === "existing") {
+      if (
+        req.path &&
+        this.deps.repo
+          .inFolder(req.path)
+          .some((s) => this.deps.repo.moving(s.id) || s.workspace?.releasing)
+      )
+        throw new ServiceError(409, "workspace_busy", "Workspace is changing");
       if (!req.path || !existsSync(req.path)) {
         throw new ServiceError(400, "workspace_missing", `Folder not found: ${req.path ?? ""}`);
       }
@@ -532,6 +644,7 @@ export class SessionLauncher {
       return {
         cwd: result.cwd,
         worktreePath: req.mode === "worktree" ? result.cwd : null,
+        newBranch: result.newBranch,
         branch: result.branch,
         baseBranch: fork ? fork.baseBranch : (baseRef ?? null),
         fallback: null,

@@ -25,6 +25,7 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@codeden/contracts";
+import { isActiveSession } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -77,7 +78,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
   /** Refuses starts a project's sandboxes can't host (`docs/remote-runners.md` §8). */
-  sandboxes?: Pick<SandboxService, "assertStartable" | "wants">;
+  sandboxes?: Pick<SandboxService, "assertStartable" | "wants"> &
+    Partial<Pick<SandboxService, "assertPlacement" | "power" | "recordFor">>;
   /**
    * Brings a project's record up to date with its folder (`isGitRepo`) when the start-up check
    * hasn't reached it yet (#425). Without it, starts trust the record as it is.
@@ -328,7 +330,13 @@ export class SessionService {
       pending: null,
     }));
     this.deps.repo.update(session.id, (s) =>
-      s.status === "queued" ? { ...s, status: "starting" } : s,
+      s.status === "queued"
+        ? {
+            ...s,
+            status: "starting",
+            workspace: s.workspace?.waiting ? { ...s.workspace, waiting: undefined } : s.workspace,
+          }
+        : s,
     );
     this.launchInBackground(session.id, pending.input, pending.workspace);
   }
@@ -618,6 +626,24 @@ export class SessionService {
    * meanwhile are delivered once it is settled again (`flushIfSettled`).
    */
   private async sendNow(session: Session, raw: UserInput, from: QueueSender): Promise<void> {
+    if (this.deps.repo.moving(session.id))
+      throw conflict("Workspace transition in progress. Retry when it finishes.", "workspace_busy");
+    if (session.workspace?.releasing)
+      throw conflict("Workspace release in progress", "workspace_busy");
+    if (
+      (session.worktreePath || session.workspace?.owner) &&
+      session.cwd &&
+      this.deps.repo
+        .inFolder(session.cwd)
+        .some(
+          (other) =>
+            other.id !== session.id && (isActiveSession(other) || this.delivering.has(other.id)),
+        )
+    )
+      throw conflict(
+        "Another task is using this checkout. Wait for it to finish or fork it.",
+        "workspace_busy",
+      );
     this.delivering.add(session.id);
     try {
       // A new message takes over from a check run; the loop's own message comes after its run.
@@ -664,6 +690,19 @@ export class SessionService {
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
+    const sandboxes = this.deps.sandboxes;
+    sandboxes?.assertPlacement?.(session);
+    if (
+      sandboxes?.power &&
+      sandboxes.recordFor?.(session) &&
+      (session.workspace?.paused || !this.runnerOf(session.id).isConnected())
+    ) {
+      await sandboxes.power(session, true);
+      this.deps.repo.workspaceUpdate([session.id], (s) => ({
+        ...s,
+        workspace: { ...s.workspace, paused: false },
+      }));
+    }
     const runner = this.runnerOf(session.id);
     await applyPendingConfig(this.deps.repo, runner, session);
     const previous = session.status;
@@ -763,9 +802,12 @@ export class SessionService {
   /** A session of a `docker` project that has no container (its start failed). */
   private needsSandbox(session: Session): boolean {
     const sandboxes = this.deps.sandboxes;
-    if (!sandboxes || !session.projectId || session.runnerId) return false;
+    if (!sandboxes || session.runnerId) return false;
     try {
-      return sandboxes.wants(session, this.deps.projects.get(session.projectId));
+      return sandboxes.wants(
+        session,
+        session.projectId ? this.deps.projects.get(session.projectId) : null,
+      );
     } catch {
       return false;
     }
@@ -786,7 +828,8 @@ export class SessionService {
   private resolveProvider(req: StartSessionRequest, projectDefault: string | null): string {
     const loaded = this.deps.runner.providers().map((p) => p.id);
     const { disabled } = this.deps.settings.get().providers;
-    const connected = this.deps.runner.isConnected();
+    const connected =
+      this.deps.settings.get().worktrees.remoteOnly === "off" && this.deps.runner.isConnected();
     if (req.provider && req.provider !== "auto") {
       if (disabled.includes(req.provider)) {
         throw badRequest(
@@ -823,7 +866,8 @@ export class SessionService {
    */
   configuredProvider(role: Session["role"], projectDefault: string | null): string | null {
     const available = this.deps.runner.providers().map((p) => p.id);
-    const connected = this.deps.runner.isConnected();
+    const connected =
+      this.deps.settings.get().worktrees.remoteOnly === "off" && this.deps.runner.isConnected();
     const { providers } = this.deps.settings.get();
     const roleDefault = providers[role].provider;
     for (const choice of [projectDefault, roleDefault === "auto" ? null : roleDefault]) {

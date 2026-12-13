@@ -58,6 +58,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  StorageReport,
   SystemUsage,
   ToolOutputResponse,
   TranscriptMessage,
@@ -67,6 +68,8 @@ import type {
   UpdateSessionRequest,
   UpdateStatus,
   UserInputInit,
+  WorkspaceAction,
+  WorkspaceResult,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
 import type { FactoryApi } from "./factory-api";
@@ -239,6 +242,8 @@ export interface CodeDenClient {
    * Where agent sessions can run (`docs/remote-runners.md` §5), each backend with the reason it
    * can't be used; with `projectId`, also whether that project may use it.
    */
+  storage(): Promise<StorageReport>;
+  workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   executionBackends(query?: {
     projectId?: string;
     refresh?: boolean;

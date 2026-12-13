@@ -18,6 +18,7 @@ import {
   SessionOptions,
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
+import { RecoveryPoint, WorkspaceInspection } from "../workspaces";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
@@ -144,6 +145,10 @@ export const RunnerCommand = z.discriminatedUnion("name", [
       /** Target directory for `worktree` / `existing`. */
       path: z.string().optional(),
       branch: z.string().optional(),
+      /** Restore these exact Git objects. */
+      recovery: RecoveryPoint.optional(),
+      /** Never recreate a missing historical branch at a new base. */
+      requireExistingBranch: z.boolean().optional(),
       baseRef: z.string().optional(),
       setupCommands: z.array(z.string()).default([]),
       /** Used for the default worktree path `<home>/wt/<projectSlug>/<sessionShort>`. */
@@ -194,8 +199,27 @@ export const RunnerCommand = z.discriminatedUnion("name", [
    * `worktree_in_use` (a file is held open; the worktree is untouched, retry later) or
    * `not_a_worktree` (left alone: not this repository's worktree, or outside `<home>/wt`).
    */
+  /** Inspect, reserve or retire a managed checkout. */
+  z.object({
+    name: z.literal("workspace.inspect"),
+    sessionId: Id,
+    repoPath: z.string().min(1),
+    path: z.string().min(1),
+    branch: z.string().nullable(),
+    users: z.array(Id),
+    measure: z.boolean().optional(),
+    reserve: z.enum(["clean", "save"]).optional(),
+    retire: RecoveryPoint.optional(),
+  }),
+  /** Create an empty non-repository working directory on the target runner. */
+  z.object({ name: z.literal("workspace.role") }),
+  /** Runtime leases, including terminals and browser contexts. */
+  z.object({ name: z.literal("workspace.busy"), sessionIds: z.array(Id), path: z.string() }),
   z.object({
     name: z.literal("workspace.remove"),
+    /** Compare against the reserved state again immediately before deletion. */
+    expected: RecoveryPoint.optional(),
+    users: z.array(Id).optional(),
     repoPath: z.string().min(1),
     path: z.string().min(1),
     deleteBranch: z.string().optional(),
@@ -425,6 +449,8 @@ export const RunnerCommandResults = {
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,
   "workspace.prepare": z.object({
+    /** The runner actually created the branch in this operation. */
+    newBranch: z.boolean().optional(),
     cwd: z.string(),
     branch: z.string().nullable(),
     created: z.boolean(),
@@ -472,6 +498,9 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
+  "workspace.role": z.object({ cwd: z.string().min(1) }),
+  "workspace.busy": z.object({ busy: z.boolean() }),
   "workspace.remove": z.object({
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */

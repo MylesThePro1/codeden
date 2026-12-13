@@ -1,5 +1,4 @@
 import type { Role } from "@codeden/contracts";
-import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
@@ -129,36 +128,6 @@ export function GeneralSettings() {
           <KillSwitchButton scope="global" on={settings.factory.killSwitch} size="xs" />
         </SettingRow>
         <UpdateModeSetting />
-      </SettingsSection>
-      <SettingsSection
-        title="Worktrees"
-        description="Each session's own copy of your project, and when to tidy them up."
-        hint="Archiving a session removes its worktree unless it has uncommitted changes. Branches and checkpoints are kept, and a cleaned-up worktree is recreated when you message the session again."
-      >
-        <SettingRow
-          label="Clean up inactive worktrees"
-          help="Skips sessions with an open pull request and worktrees with uncommitted changes."
-        >
-          <Switch
-            checked={settings.worktrees.cleanup}
-            onCheckedChange={(v) => update({ worktrees: { cleanup: v } })}
-          />
-        </SettingRow>
-        <SettingRow label="Inactive for" help="Days without activity before cleanup.">
-          <div className="flex items-baseline gap-2 text-xs text-muted-foreground">
-            <NumberField
-              min={1}
-              max={365}
-              aria-label="Days before cleanup"
-              disabled={!settings.worktrees.cleanup}
-              value={settings.worktrees.afterDays}
-              onChange={(afterDays) => update({ worktrees: { afterDays } })}
-              wrapperClassName="w-20"
-              className="h-8 text-xs"
-            />
-            days
-          </div>
-        </SettingRow>
       </SettingsSection>
     </>
   );

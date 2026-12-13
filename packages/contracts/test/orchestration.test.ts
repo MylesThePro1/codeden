@@ -352,9 +352,9 @@ describe("session archive and worktree cleanup (§9)", () => {
     expect(() => ProviderSwitchData.parse({ ...moved, reason: "other" })).toThrow();
   });
 
-  it("defaults worktree cleanup on, after a week", () => {
+  it("defaults worktree cleanup on, after one day", () => {
     const s = Settings.parse({});
-    expect(s.worktrees).toEqual({ cleanup: true, afterDays: 7 });
+    expect(s.worktrees).toMatchObject({ cleanup: true, afterDays: 1 });
     expect(() => Settings.parse({ worktrees: { afterDays: 0 } })).toThrow();
   });
 });

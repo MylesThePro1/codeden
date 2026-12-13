@@ -44,6 +44,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import { remoteEnv } from "../../execution/limits";
 import type { SettingsStore } from "../../settings-store";
 import { badRequest, conflict, errorMessage, notFound } from "../errors";
 import type { Exec } from "../exec";
@@ -173,6 +174,7 @@ export class FactoryService {
       store: this.data,
       github: deps.github,
       sessions: new FactorySessions({
+        remoteReady: (id) => deps.settings.get().worktrees.remoteOnly !== "off" && !!remoteEnv(id),
         sessions: deps.sessions,
         repo: deps.repo,
         runner: deps.runner,
