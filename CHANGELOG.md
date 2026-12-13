@@ -6,6 +6,14 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.10.0] - 2026-12-13
+
+### Added
+
+- Reuse private Upstash Boxes for trusted projects. Personal tasks and trusted factory builds use separate pools with fresh checkouts, verified backups and limits.
+- Sign in to Codex on the Box from a task, choose subscription billing, and manage accounts, runner health and recent releases in Storage & runners.
+- Run CodeDen under a service manager with `codeden serve` and check it with `codeden status`.
+
 ## [0.9.0] - 2026-12-13
 
 ### Added
