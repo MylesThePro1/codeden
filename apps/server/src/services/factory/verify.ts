@@ -176,8 +176,13 @@ export async function advanceVerifying(
   const settled = { nudges: nudgesFor(item.nudges, item.review) };
   // Red CI that fails only what fails on the default branch waits for it (`inherited-ci.ts`).
   const ciInherited = await inheritedCi(ctx, project, item, pr);
-  const age = now.getTime() - Date.parse(head.since);
-  const ci = await inspectCi(ctx, loop, item, pr, age, kicking);
+  // An unchanged head has already had time for checks to appear. Give checks
+  // discovered on resuming verification their full timeout from the restart.
+  const headAge = now.getTime() - Date.parse(head.since);
+  const age = item.nudges.verifying
+    ? Math.min(headAge, now.getTime() - Date.parse(item.nudges.verifying))
+    : headAge;
+  const ci = await inspectCi(ctx, loop, item, pr, { age, headAge }, kicking);
   const { checks, outcome } = evaluateChecks({
     pr,
     issueTitle: item.issue?.title ?? item.title,

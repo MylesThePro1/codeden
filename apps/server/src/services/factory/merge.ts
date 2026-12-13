@@ -249,8 +249,7 @@ export async function autoMerge(
   });
   ctx.onMerged?.(project.id);
   withdrawRequests(ctx, current);
-  const ready = ctx.inbox.find(readyInboxId(current.id));
-  if (ready?.status === "open") ctx.inbox.close(ready, "resolved", { note: "merged" });
+  closeInboxFor(ctx, current.id, "merged");
   if (current.issue && current.source !== "revert") {
     const passed = checks
       .filter((c) => c.state === "pass")

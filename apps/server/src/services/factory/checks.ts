@@ -120,7 +120,7 @@ const NEVER_STARTED = "CI never started on ";
 /** Why the `ci` check failed when no CI ever reported on the head commit. */
 export function ciNeverStarted(headSha: string | null): string {
   const head = headSha ? headSha.slice(0, 7) : "the head commit";
-  return `${NEVER_STARTED}${head}: is the workflow disabled, or are GitHub Actions turned off for the repository? Fix that and re-run CI, or turn off "Require CI" in the factory settings`;
+  return `${NEVER_STARTED}${head}.`;
 }
 
 /** A failed check the author can't fix in code: CI that never started. */
@@ -220,11 +220,7 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
         else if (i.ciWait) set("ci", "pending", i.ciWait);
         else if (!i.tuning.requireCi && !i.revert) set("ci", "skipped", "No checks reported");
         else if (!i.ciTimedOut)
-          set(
-            "ci",
-            "pending",
-            `Waiting for CI to start on ${i.pr.headSha?.slice(0, 7) ?? "the head"}`,
-          );
+          set("ci", "pending", "Checking whether CI applies to this pull request");
         else set("ci", "fail", ciNeverStarted(i.pr.headSha));
         break;
     }

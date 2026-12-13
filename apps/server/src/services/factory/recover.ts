@@ -10,6 +10,8 @@ import { isTransientRunnerError, isTurnRunningError } from "../sessions/outbox-h
 import { CI_KICK_NUDGE } from "./ci-kick";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
+import { legacyCiWait } from "./legacy-ci";
+import { closeInboxFor } from "./merge";
 import { continuePrompt } from "./prompts-integration";
 import { awaitedProvider, noteProviderWaits, type ProviderWait } from "./provider-wait";
 import { backOffRefused, letGoPrAgent, prAgent } from "./rebase";
@@ -127,7 +129,16 @@ export async function recoverInfraFailures(
   const waits: ProviderWait[] = [];
   for (const item of ctx.store.items(project.id, ["failed"])) {
     if (paused && item.source !== "revert") continue;
-    if (!recoverable(item) || (opts.only && !opts.only.has(item.id))) continue;
+    if (opts.only && !opts.only.has(item.id)) continue;
+    // This is an upgrade of the CI policy, not a failed agent turn. Re-evaluate
+    // every gate on the existing PR before the merge queue runs, even if the
+    // ownership poll just read it. No new build, empty commit or retry charge.
+    if (legacyCiWait(item)) {
+      if (!opts.resume && !loop.drain && openPr(ctx, project, item)?.state === "open")
+        recheckLegacyCi(ctx, item);
+      continue;
+    }
+    if (!recoverable(item)) continue;
     // A builder that lost a message race to its own turn is told to carry on by `turn-race.ts`.
     if (ownsTurnRaceFailure(ctx, item)) continue;
     // A person merged or closed its PR meanwhile: ownership finishes the item instead.
@@ -148,6 +159,28 @@ export async function recoverInfraFailures(
   // Once per tick (the pass that only moves items): how long work waited, and the PM's notice.
   if (!opts.resume) noteProviderWaits(ctx, project, waits);
   return next;
+}
+
+function recheckLegacyCi(ctx: FactoryContext, item: FactoryItem): void {
+  const at = ctx.now().toISOString();
+  ctx.store.updateItem(item.id, (i) => {
+    // Keep the observed head, approval and outstanding review obligations.
+    const nudges: FactoryItem["nudges"] = { ...i.nudges, verifying: at };
+    for (const key of ["ready", "ready_checked", "merge_queued", "owned_checked", CI_KICK_NUDGE])
+      delete nudges[key];
+    return {
+      ...i,
+      stage: "verifying",
+      checks: [],
+      failureKind: null,
+      finishedAt: null,
+      sessionsArchivedAt: null,
+      reason: null,
+      note: null,
+      nudges,
+    };
+  });
+  closeInboxFor(ctx, item.id, "CodeDen resumed verification of this pull request.");
 }
 
 async function recoverOne(

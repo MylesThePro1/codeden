@@ -69,6 +69,7 @@ import type { FactoryGithub } from "./github-port";
 import { holdIssue, releaseIssue } from "./hold";
 import { itemCosts } from "./item-cost";
 import { allowLargeChange } from "./large-change";
+import { pendingCiRecheck } from "./legacy-ci";
 import { forgetLesson, keepLessons } from "./lessons";
 import { runTick } from "./loop";
 import { MainCiReads } from "./main-ci";
@@ -549,7 +550,7 @@ export class FactoryService {
   async itemResponse(projectId: string, item: FactoryItem): Promise<FactoryItemResponse> {
     const limits = this.deps.projects.get(projectId).factoryLimits;
     const costs = await itemCosts(this.ctx, projectId, limits, [item]);
-    return { item, cost: costs.get(item.id) ?? null };
+    return { item: pendingCiRecheck(item), cost: costs.get(item.id) ?? null };
   }
 
   /**

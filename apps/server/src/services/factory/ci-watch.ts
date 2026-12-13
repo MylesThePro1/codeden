@@ -15,7 +15,7 @@ export async function inspectCi(
   loop: FactoryLoop,
   item: FactoryItem,
   pr: FactoryPr,
-  age: number,
+  { age, headAge }: { age: number; headAge: number },
   kicking: boolean,
 ): Promise<Decision> {
   if (pr.mergeable === "conflicting") return {};
@@ -29,7 +29,7 @@ export async function inspectCi(
     };
   if (!missing && !(pr.checks === "pending" && pr.reportedChecks === 0)) return {};
   if (!loop.tuning.requireCi && item.source !== "revert" && pr.mergeState !== "blocked") return {};
-  if (age < Math.min(60_000, ctx.ciGraceMs)) return {};
+  if (headAge < Math.min(60_000, ctx.ciGraceMs)) return {};
   const expected = await ctx.github
     .ciExpectation(item.projectId, pr)
     .catch(() => "unknown" as const);

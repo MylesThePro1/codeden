@@ -232,7 +232,7 @@ Failures outside the work's code never count toward the pause. The factory puts 
 
 - the builder's or reviewer's session died, or its provider dropped out: it goes back once a provider can work again;
 - the builder's session is gone: a fresh builder picks the work up, or an integrator looks after its open pull request;
-- **CI never started** on the head commit within 10 minutes: the factory starts it again (updating the branch, or pushing an empty commit).
+- **Configured CI never started** on the head commit within 10 minutes. The factory tries to start it again by updating the branch or pushing an empty commit. When no CI checks apply, CodeDen skips this step automatically.
 
 ### Spend per item
 
@@ -265,7 +265,7 @@ The **Needs you** lane in the Factory view, and the header's **need you** count,
 - **Answer the agent's question**: an agent asked you something or wants an approval.
 - **Approve the spec**: with [Approve specs before building](software-factory.md#approve-specs-before-building) on, a feature's spec waits for you after Analyze. Approve it and the agent builds it, or ask for changes and it revises the spec. While it waits it holds no agent and no room under **PRs open at most**.
 
-Your **inbox** also gets: specs to approve, pull requests ready for you, escalations, a paused loop (except for the budget), a regression (and a revert that can't merge), and work that's **stuck**: still conflicting after its one rebuild, refused by GitHub three times, waiting on CI that can never run (GitHub Actions off, or no workflow), or at its **per-item spend cap**.
+Your **inbox** also gets: specs to approve, pull requests ready for you, escalations, a paused loop (except for the budget), a regression (and a revert that can't merge), and work that's **stuck**: still conflicting after its one rebuild, refused by GitHub three times, waiting on required or unavailable checks after retries, or at its **per-item spend cap**.
 
 **The factory handles by itself:** merge conflicts and rebases, pull requests behind the default branch, infrastructure failures, re-reviews after new commits, CI that never started, issues closed on GitHub, and changes that are too large (the PM's call).
 
