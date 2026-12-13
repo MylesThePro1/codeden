@@ -276,6 +276,10 @@ export const Settings = z.object({
       monthlyUsd: z.number().nonnegative().default(0),
       hourlyUsd: z.number().nonnegative().default(0),
       remoteOnly: z.enum(["off", "docker", "upstash-box"]).default("off"),
+      /** Explicit approval to back up and release clean, finished factory Boxes. */
+      factoryBoxBackups: z.boolean().default(false),
+      /** Hold user-started Box tasks for a provider login in the Box terminal. */
+      boxDeviceLogin: z.boolean().default(false),
       retireBranches: z.boolean().default(false),
       branchDays: z.int().min(1).max(3650).default(30),
     })

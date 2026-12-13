@@ -54,6 +54,7 @@ export class SandboxLinks {
       const items = await backend.list().catch(() => null);
       if (!items) continue;
       if (backend.id === "upstash-box" && items.length) {
+        this.limits.observe(records, items);
         const sum = (key: "cpuSeconds" | "computeUsd") =>
           items.every((b) => typeof b[key] === "number")
             ? items.reduce((n, b) => n + (b[key] ?? 0), 0)
@@ -118,6 +119,8 @@ export class SandboxLinks {
         throw error;
       }
       this.limits.record(record.id, backend.id, false);
+      if (backend.id === "upstash-box")
+        this.limits.observe([record], await backend.list().catch(() => []));
     }
   }
 

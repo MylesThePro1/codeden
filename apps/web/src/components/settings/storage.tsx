@@ -169,6 +169,11 @@ export function StorageSettings() {
                     (policy.hourlyUsd
                       ? ` · estimated $${u.estimatedUsd.toFixed(2)}`
                       : " · no cost rate set")}
+                  {u.observedCpuSeconds !== undefined &&
+                    ` · ${u.observedCpuSeconds.toFixed(1)} observed CPU seconds`}
+                  {u.observedUsd !== undefined &&
+                    ` · observed compute $${u.observedUsd.toFixed(4)}`}
+                  {u.incomplete && " · incomplete billing data"}
                 </p>
               ))}
               {data.boxes && (
@@ -325,7 +330,27 @@ function Workspace({
         )}
       </div>
       <div className="text-muted-foreground">
-        {r.reason} · {new Date(r.lastUsed).toLocaleString()}
+        {r.login ? (
+          <div className="my-2 space-y-2 rounded-lg border bg-muted/40 p-3">
+            <strong className="text-foreground">Sign in to Codex on {r.login.name}</strong>
+            <p>
+              In the Upstash Console, open this Box and select Terminal. Run the command below and
+              follow the OpenAI link. Keep the code private. This task starts automatically after
+              sign-in.
+            </p>
+            <code className="block select-all break-all">{r.login.command}</code>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void copyWithFeedback(r.login?.command ?? "", "Command copied")}
+            >
+              Copy sign-in command
+            </Button>
+          </div>
+        ) : (
+          r.reason
+        )}{" "}
+        · {new Date(r.lastUsed).toLocaleString()}
         {r.recovery && ` · ${r.recovery.head.slice(0, 10)}`}
         {r.state === "ready" && r.dueAt && ` · Eligible ${new Date(r.dueAt).toLocaleString()}`}
         {!!r.attempts?.length && (

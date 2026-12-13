@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultSettings,
+  ProviderCapabilities,
   RunnerCommand,
   RunnerCommandResults,
   StorageReport,
@@ -9,6 +10,15 @@ import {
 } from "../src";
 
 describe("workspace lifecycle", () => {
+  it("only advertises credential variable names", () => {
+    const schema = ProviderCapabilities.pick({ runnerCredentials: true, boxLogin: true });
+    const input = {
+      boxLogin: "device",
+      runnerCredentials: ["EXAMPLE_API_KEY", "EXAMPLE_AUTH_TOKEN"],
+    };
+    expect(schema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+    expect(schema.safeParse({ runnerCredentials: ["PATH"] }).success).toBe(false);
+  });
   it("round-trips a role checkout without disclosing the server path", () => {
     expect(RunnerCommand.parse({ name: "workspace.role" })).toEqual({ name: "workspace.role" });
     expect(RunnerCommandResults["workspace.role"].parse({ cwd: "/role" })).toEqual({
@@ -18,6 +28,11 @@ describe("workspace lifecycle", () => {
   it("requires content identities and applies retention to clean PR workspaces", () => {
     const state = {
       owner: "task",
+      waiting: {
+        retryAt: "2026-12-13T12:00:00Z",
+        reason: "Sign in",
+        login: { name: "codeden-task", command: "codex login --device-auth" },
+      },
       releasing: true,
       backend: "local",
       recovery: {
@@ -53,6 +68,8 @@ describe("workspace lifecycle", () => {
       afterDays: 1,
       mergedMinutes: 30,
       idleMinutes: 15,
+      factoryBoxBackups: false,
+      boxDeviceLogin: false,
     });
     const report = {
       rows: [],
@@ -65,7 +82,15 @@ describe("workspace lifecycle", () => {
       trashBytes: 0,
       artifactBytes: 0,
       databaseBytes: 1,
-      usage: [],
+      usage: [
+        {
+          backend: "upstash-box",
+          activeMinutes: 1,
+          estimatedUsd: 0.1,
+          observedCpuSeconds: 3,
+          incomplete: true,
+        },
+      ],
     };
     expect(StorageReport.parse(report)).toEqual(report);
   });

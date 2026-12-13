@@ -14,7 +14,7 @@ export interface SavedBox {
   recovery: RecoveryPoint;
 }
 export interface BoxRecovery {
-  save(ref: SandboxRef, session: Session): Promise<SavedBox>;
+  save(ref: SandboxRef, session: Session, cleanOnly?: boolean): Promise<SavedBox>;
   check(ref: SandboxRef, session: Session, saved: SavedBox): Promise<void>;
   verify(session: Session, saved: SavedBox): Promise<void>;
   restore(ref: SandboxRef, session: Session, saved: SavedBox, origin: string): Promise<void>;
@@ -28,6 +28,10 @@ export interface BoxRecovery {
  */
 export interface ExecutionBackend {
   readonly recovery?: BoxRecovery;
+  deviceLogin?(
+    ref: SandboxRef,
+    version: string,
+  ): Promise<{ signedIn: boolean; command: string; env: Record<string, string> }>;
   readonly id: SandboxRef["backend"];
   /** Whether the backend can be used on this machine, with the reason and the fix when not. */
   detect(opts?: { refresh?: boolean }): Promise<BackendStatus>;

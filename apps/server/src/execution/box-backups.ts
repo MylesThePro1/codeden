@@ -16,6 +16,7 @@ const failures: Record<number, string> = {
   44: "The restore destination already exists.",
   45: "The checkout changed or the backup did not match.",
   46: "Box backups currently support bundles up to 64 MiB.",
+  48: "The checkout has local changes. Review them before backing up the Box.",
   47: "The restored files would differ. Check Git attributes, filters and line endings.",
 };
 async function transfer(box: Box, script: string, args: string[], input?: Buffer) {
@@ -93,10 +94,11 @@ export class BoxBackups implements BoxRecovery {
   async verify(s: Session, saved: SavedBox) {
     await this.read(s, saved);
   }
-  async save(ref: SandboxRef, s: Session): Promise<SavedBox> {
+  async save(ref: SandboxRef, s: Session, cleanOnly = false): Promise<SavedBox> {
     const data = await transfer(await this.owned(ref), exportGit, [
       ...location(s),
       String(BOX_BACKUP_LIMIT),
+      cleanOnly ? "clean" : "explicit",
     ]);
     const end = data.indexOf(10);
     if (end < 0 || end > 512) throw new BackendError("Incomplete Box backup.");

@@ -62,12 +62,15 @@ export class StorageService {
       ),
       state: "retained",
       reason: "Within retention window",
+      login: s.status === "queued" ? s.workspace?.waiting?.login : undefined,
       bytes: 0,
       singleLinkBytes: 0,
       recovery: s.workspace?.recovery,
       dueAt: policy.cleanup ? new Date(Date.parse(s.updatedAt) + due).toISOString() : null,
     };
     const state = (state: StorageRow["state"], reason: string) => ({ ...row, state, reason });
+    if (s.status === "queued" && s.workspace?.waiting && s.runnerId)
+      return state("active", s.workspace.waiting.reason);
     if (s.workspace?.releasing) return state("blocked", "Verifying workspace release");
     if (s.worktreeRemovedAt)
       return state(
@@ -182,7 +185,10 @@ export class StorageService {
       usage: extra?.usage ?? [],
     };
   }
-  async act({ sessionId: id, action }: WorkspaceAction): Promise<WorkspaceResult> {
+  async act(
+    { sessionId: id, action }: WorkspaceAction,
+    cleanOnly = false,
+  ): Promise<WorkspaceResult> {
     const { repo, projects, restore, sandboxes } = this.deps;
     const s = repo.get(id);
     if (s.workspace?.owner && s.workspace.owner !== id) return fail("Use the original workspace");
@@ -213,6 +219,7 @@ export class StorageService {
             s,
             () => !!this.cleanup.protectedBy(repo.get(id)),
             () => this.deps.stopSession(id),
+            cleanOnly,
           );
         });
         return ok("Box removed. Verified Git backup kept on the server.");

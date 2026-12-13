@@ -124,7 +124,7 @@ export async function recoverInfraFailures(
   // are the exception: a regression's pause waits on them.
   const paused = loop.state === "paused";
   let next = loop;
-  const providers = ctx.sessions.providers();
+  const providers = ctx.sessions.providers(project.id);
   const waits: ProviderWait[] = [];
   for (const item of ctx.store.items(project.id, ["failed"])) {
     if (paused && item.source !== "revert") continue;

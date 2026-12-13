@@ -112,15 +112,34 @@ export async function advanceVerifying(
   const conflicting = pr.mergeable === "conflicting";
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   const worktree = builder?.worktreePath ?? null;
-  const auditConfigured = Boolean(loop.tuning.auditCommand && worktree);
+  const remote = !!builder?.workspace?.backend && builder.workspace.backend !== "local";
+  const auditConfigured = Boolean(loop.tuning.auditCommand);
   const headKey = `${item.id}:${pr.headSha ?? ""}`;
-  carryAuditOver(item, pr, headKey);
+  const auditKey = JSON.stringify([
+    headKey,
+    builder?.id,
+    builder?.runnerId,
+    loop.tuning.auditCommand,
+  ]);
+  if (!remote)
+    carryAuditOver(item, pr, auditKey, builder?.id, builder?.runnerId, loop.tuning.auditCommand);
   // The audit runs in the builder's settled worktree: not once cleanup removed it, not while
   // the builder is mid-turn, and not on a head a rebase is about to replace. Until then it is
   // pending (still required before a merge), never skipped.
   const auditable = builder !== undefined && worktreeSettled(builder) && !conflicting;
-  if (auditable && worktree && loop.tuning.auditCommand && !auditCache.has(headKey)) {
-    auditCache.set(headKey, await runAudit(ctx, loop.tuning.auditCommand, worktree));
+  if (auditable && builder && loop.tuning.auditCommand && !auditCache.has(auditKey)) {
+    const command = loop.tuning.auditCommand;
+    if (remote) {
+      const result = await ctx.runnerAudit?.(builder, command, pr.headSha ?? "").catch(() => {
+        ctx.log?.(
+          `Factory audit pending for ${builder.id}. Check the assigned runner and capacity.`,
+        );
+        return null;
+      });
+      if (result) auditCache.set(auditKey, result);
+    } else if (worktree) {
+      auditCache.set(auditKey, await runAudit(ctx, command, worktree));
+    }
   }
   const evidence = await gatherEvidence(ctx, project, item, pr, headKey);
   // An exact revert's automated check stands in for the agent review (`revert.ts`).
@@ -150,7 +169,7 @@ export async function advanceVerifying(
     reviewOff: item.agentReview === false,
     evidence: evidence.screenshots,
     testOutput: evidence.testOutput,
-    audit: auditCache.get(headKey) ?? null,
+    audit: auditConfigured ? (auditCache.get(auditKey) ?? null) : null,
     auditConfigured,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
     ciInherited,
@@ -181,7 +200,7 @@ export async function advanceVerifying(
       );
     }
     // The audit is due but cleanup removed the builder's worktree: bring it back first.
-    if (auditConfigured && builder?.worktreeRemovedAt && !auditCache.has(headKey)) {
+    if (auditConfigured && builder?.worktreeRemovedAt && !auditCache.has(auditKey)) {
       return (
         (await beforeAgentTurn(current)) ??
         restoreForAudit(ctx, project, loop, current, builder, pr.headSha)
@@ -212,10 +231,17 @@ export async function advanceVerifying(
  * A head the merge queue made with GitHub's update-branch only merged the default branch in:
  * the audit result of the head before it still holds (it ran in the builder's worktree).
  */
-function carryAuditOver(item: FactoryItem, pr: FactoryPr, headKey: string): void {
+function carryAuditOver(
+  item: FactoryItem,
+  pr: FactoryPr,
+  headKey: string,
+  id: string | undefined,
+  runnerId: string | null | undefined,
+  command: string | null,
+): void {
   const prev = trackedHead(item);
   if (!prev || prev === pr.headSha || !item.nudges[`${UPDATE}${prev}`]) return;
-  const was = auditCache.get(`${item.id}:${prev}`);
+  const was = auditCache.get(JSON.stringify([`${item.id}:${prev}`, id, runnerId, command]));
   if (was && !auditCache.has(headKey)) auditCache.set(headKey, was);
 }
 

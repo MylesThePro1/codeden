@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import type { RunnerRecord, Settings } from "@codeden/contracts";
+import type {
+  ProviderCapabilities,
+  RunnerRecord,
+  SandboxSummary,
+  Settings,
+} from "@codeden/contracts";
 import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../json-file";
 import { ServiceError } from "../services/errors";
@@ -7,7 +12,7 @@ import { ServiceError } from "../services/errors";
 type Policy = Settings["worktrees"];
 /** Provider secrets are deliberately opt-in for each provider. Only the selected
  * provider on its dedicated runner receives the named variables on session.start. */
-export function remoteEnv(provider: string) {
+export function remoteEnv(provider: string, capabilities?: ProviderCapabilities) {
   const data = process.env.CODEDEN_RUNNER_CREDENTIALS;
   if (!data) return undefined;
   const allowed = z.record(
@@ -16,8 +21,19 @@ export function remoteEnv(provider: string) {
   );
   try {
     const config = z.record(z.string(), allowed).parse(JSON.parse(data));
-    if (Object.hasOwn(config, provider) && Object.keys(config[provider] ?? {}).length)
-      return config[provider];
+    const keys = capabilities?.runnerCredentials;
+    if (!keys?.length || !Object.hasOwn(config, provider)) return undefined;
+    const env = Object.fromEntries(
+      Object.entries(config[provider] ?? {}).filter(
+        ([key, value]) =>
+          keys.includes(key) &&
+          !key.startsWith("CODEDEN_") &&
+          !key.startsWith("UPSTASH_") &&
+          value.trim().length > 0 &&
+          !value.includes("\0"),
+      ),
+    );
+    if (Object.keys(env).length) return env;
   } catch {
     throw new ServiceError(
       503,
@@ -34,6 +50,12 @@ const Ledger = z.record(
     start: z.number().nullable(),
     ms: z.number(),
     month: z.string(),
+    startedMonth: z.string().optional(),
+    cpu: z.number().nonnegative().optional(),
+    usd: z.number().nonnegative().optional(),
+    baseCpu: z.number().nonnegative().optional(),
+    baseUsd: z.number().nonnegative().optional(),
+    sampleMonth: z.string().optional(),
   }),
 );
 export class RunnerLimits {
@@ -51,8 +73,51 @@ export class RunnerLimits {
       month = new Date(now).toISOString().slice(0, 7);
     const entry = this.data[id];
     const ms = entry ? this.elapsed(entry, now) : 0;
-    this.data[id] = { backend, month, start: running ? now : null, ms };
+    this.data[id] = {
+      ...entry,
+      backend,
+      month,
+      start: running ? now : null,
+      ms,
+      startedMonth: entry?.startedMonth ?? entry?.month ?? month,
+    };
     if (this.home) writeJsonFile(join(this.home, "runner-usage.json"), this.data);
+  }
+  /** Keep high-water marks even after deletion. A counter that straddles
+   * midnight UTC has no exact split, so baseline it at the first new sample. */
+  observe(records: RunnerRecord[], items: SandboxSummary[]) {
+    const month = new Date().toISOString().slice(0, 7);
+    let changed = false;
+    for (const item of items) {
+      const r = records.find((r) => r.backend === "upstash-box" && r.sandboxRef === item.container);
+      if (!r) continue;
+      const e = this.data[r.id];
+      if (!e) continue;
+      const before = JSON.stringify(e);
+      if (e.sampleMonth !== month) {
+        e.sampleMonth = month;
+        e.baseCpu = undefined;
+        e.baseUsd = undefined;
+      }
+      if (
+        typeof item.cpuSeconds === "number" &&
+        Number.isFinite(item.cpuSeconds) &&
+        item.cpuSeconds >= 0
+      ) {
+        e.cpu = Math.max(e.cpu ?? 0, item.cpuSeconds);
+        e.baseCpu ??= (e.startedMonth ?? e.month) === month ? 0 : e.cpu;
+      }
+      if (
+        typeof item.computeUsd === "number" &&
+        Number.isFinite(item.computeUsd) &&
+        item.computeUsd >= 0
+      ) {
+        e.usd = Math.max(e.usd ?? 0, item.computeUsd);
+        e.baseUsd ??= (e.startedMonth ?? e.month) === month ? 0 : e.usd;
+      }
+      if (before !== JSON.stringify(e)) changed = true;
+    }
+    if (changed && this.home) writeJsonFile(join(this.home, "runner-usage.json"), this.data);
   }
   private elapsed(entry: z.infer<typeof Ledger>[string], now: number) {
     const month = new Date(now).toISOString().slice(0, 7);
@@ -72,9 +137,32 @@ export class RunnerLimits {
         Object.values(this.data)
           .filter((e) => e.backend === backend)
           .reduce((n, e) => n + this.elapsed(e, Date.now()), 0) / 60000;
+      const month = new Date().toISOString().slice(0, 7);
+      const boxes = Object.values(this.data).filter(
+        (e) =>
+          e.backend === "upstash-box" &&
+          (e.month === month || e.start !== null || e.sampleMonth === month),
+      );
+      const samples = boxes.filter((e) => e.sampleMonth === month);
+      const sum = (key: "usd" | "cpu", base: "baseUsd" | "baseCpu") => {
+        const known = samples.filter((e) => e[key] !== undefined && e[base] !== undefined);
+        return known.length
+          ? known.reduce((n, e) => n + ((e[key] ?? 0) - (e[base] ?? 0)), 0)
+          : undefined;
+      };
       return {
         backend,
         activeMinutes,
+        ...(backend === "upstash-box" && boxes.length
+          ? {
+              observedUsd: sum("usd", "baseUsd"),
+              observedCpuSeconds: sum("cpu", "baseCpu"),
+              incomplete: boxes.some(
+                (e) =>
+                  e.sampleMonth !== month || e.baseUsd === undefined || e.startedMonth !== month,
+              ),
+            }
+          : {}),
         estimatedUsd:
           backend === "docker" ? 0 : (activeMinutes * (this.policy?.().hourlyUsd ?? 0)) / 60,
       };
@@ -95,7 +183,10 @@ export class RunnerLimits {
       if (
         kind === "upstash-box" &&
         policy.monthlyUsd > 0 &&
-        (!policy.hourlyUsd || this.usage().some((u) => u.estimatedUsd >= policy.monthlyUsd))
+        (!policy.hourlyUsd ||
+          this.usage().some(
+            (u) => Math.max(u.estimatedUsd, u.observedUsd ?? 0) >= policy.monthlyUsd,
+          ))
       )
         fail("Estimated monthly cost limit reached or hourly rate missing");
     }

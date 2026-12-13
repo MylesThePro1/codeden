@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import {
   CODEDEN_VERSION,
   HOME_RUNNER_ID,
@@ -185,8 +186,29 @@ export interface RunningServer {
  * platform-specific so a desktop shell can host it later (§17).
  */
 export async function startServer(opts: StartServerOptions): Promise<RunningServer> {
-  const log = opts.log ?? (() => {});
   const paths = ensureHome(opts.dataDir);
+  // A separate SQLite writer lock protects scheduling and migrations without
+  // holding a transaction on the event log. Process death releases the lock.
+  const owner = new DatabaseSync(`${paths.db}.owner`);
+  try {
+    owner.exec("BEGIN IMMEDIATE");
+  } catch {
+    owner.close();
+    throw new Error("CodeDen could not claim this server home. Check for another running server.");
+  }
+  try {
+    return await startOwnedServer(opts, paths, owner);
+  } catch (error) {
+    owner.close();
+    throw error;
+  }
+}
+async function startOwnedServer(
+  opts: StartServerOptions,
+  paths: ReturnType<typeof ensureHome>,
+  owner: DatabaseSync,
+): Promise<RunningServer> {
+  const log = opts.log ?? (() => {});
   const database = openDatabase(paths.db, opts.migrationsDir);
   const store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
@@ -473,6 +495,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       if ("closeAllConnections" in httpServer) httpServer.closeAllConnections();
       database.close();
       rmSync(paths.serverLock, { force: true });
+      owner.close();
     })();
     return closing;
   }

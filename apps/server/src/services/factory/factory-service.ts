@@ -125,6 +125,7 @@ export interface FactoryServiceDeps {
   notify: (draft: NoticeDraft, wake?: boolean) => void;
   settings: SettingsStore;
   exec: Exec;
+  runnerAudit?: import("./runner-audit").RunnerAudit;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
@@ -174,7 +175,18 @@ export class FactoryService {
       store: this.data,
       github: deps.github,
       sessions: new FactorySessions({
-        remoteReady: (id) => deps.settings.get().worktrees.remoteOnly !== "off" && !!remoteEnv(id),
+        remoteReady: (id, projectId) => {
+          const required = deps.settings.get().worktrees.remoteOnly;
+          const backend =
+            required === "off"
+              ? projectId
+                ? deps.projects.get(projectId).execution?.backend
+                : "local"
+              : required;
+          if (!backend || backend === "local") return undefined;
+          const capabilities = deps.runner.providers().find((p) => p.id === id)?.capabilities;
+          return !!capabilities?.credentialFree || !!remoteEnv(id, capabilities);
+        },
         sessions: deps.sessions,
         repo: deps.repo,
         runner: deps.runner,
@@ -195,6 +207,7 @@ export class FactoryService {
       notify: deps.notify,
       settings: deps.settings,
       exec: deps.exec,
+      runnerAudit: deps.runnerAudit,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),

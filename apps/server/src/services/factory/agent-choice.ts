@@ -100,8 +100,8 @@ export function chooseAgent(
   wanted: AgentWanted,
   what: string,
 ): AgentChoice | AgentWait {
-  const available = ctx.sessions.providers();
-  const blocked = ctx.sessions.unavailable();
+  const available = ctx.sessions.providers(project.id);
+  const blocked = ctx.sessions.unavailable(project.id);
   const chosen = wanted.provider !== "auto";
   if (blocked.length === 0) {
     return {

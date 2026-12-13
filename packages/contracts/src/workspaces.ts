@@ -18,6 +18,8 @@ export const BoxBackup = z.object({
   bytes: z.number().int().positive(),
 });
 export type BoxBackup = z.infer<typeof BoxBackup>;
+/** Public terminal instructions only. The one-time code stays in the Box terminal. */
+const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   owner: Id.optional(),
@@ -34,7 +36,9 @@ export const WorkspaceState = z.object({
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
   /** Admission refused before a provider received the request. */
-  waiting: z.object({ retryAt: z.string(), reason: z.string() }).optional(),
+  waiting: z
+    .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })
+    .optional(),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
 /** Assessment on the machine hosting the checkout. */
@@ -59,6 +63,7 @@ export const StorageRow = z.object({
   pinned: z.boolean(),
   state: z.enum(["active", "retained", "saved", "blocked", "paused", "ready", "changes"]),
   reason: z.string(),
+  login: BoxLogin.optional(),
   bytes: z.number().nonnegative(),
   singleLinkBytes: z.number().nonnegative(),
   recovery: RecoveryPoint.optional(),
@@ -89,7 +94,16 @@ export const StorageReport = z.object({
   trashBytes: z.number(),
   artifactBytes: z.number(),
   usage: z.array(
-    z.object({ backend: RunnerBackendId, activeMinutes: z.number(), estimatedUsd: z.number() }),
+    z.object({
+      backend: RunnerBackendId,
+      activeMinutes: z.number(),
+      estimatedUsd: z.number(),
+      /** Monotonic increases observed this UTC month, including released Boxes. */
+      observedUsd: z.number().nonnegative().optional(),
+      observedCpuSeconds: z.number().nonnegative().optional(),
+      /** True if any task has no provider-reported compute charge. */
+      incomplete: z.boolean().optional(),
+    }),
   ),
 });
 export type StorageReport = z.infer<typeof StorageReport>;

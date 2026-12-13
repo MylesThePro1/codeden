@@ -27,6 +27,7 @@ import { ClaudeSession } from "./session";
 export const CLAUDE_PROVIDER_ID = "claude";
 
 const capabilities: ProviderCapabilities = {
+  runnerCredentials: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
   resume: true,
   steer: true,
   interrupt: true,

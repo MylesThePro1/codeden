@@ -13,7 +13,7 @@ import {
 import type { Db } from "../db/client";
 import { listRunnerRecords } from "../events/runner-projection";
 import type { RunnerHub } from "../runner/hub";
-import { errorMessage, ServiceError } from "../services/errors";
+import { errorMessage, RunnerLoginRequired, ServiceError } from "../services/errors";
 import { githubCloneUrl } from "../services/git-broker";
 import type { RunnerPort } from "../services/runner-port";
 import { BackendError, type ExecutionBackend } from "./backend";
@@ -177,12 +177,44 @@ export class SandboxService {
     );
   }
 
+  private interactive(backend: string, capabilities: ProviderInfo["capabilities"]) {
+    return (
+      backend === "upstash-box" &&
+      this.deps.settings?.().boxDeviceLogin &&
+      capabilities.boxLogin === "device"
+    );
+  }
+  async deviceCredentials(s: Session, capabilities: ProviderInfo["capabilities"]) {
+    const r = this.recordFor(s);
+    if (
+      !r ||
+      r.sessionId !== s.id ||
+      !r.sandboxRef ||
+      !r.imageVersion ||
+      s.startedBy?.kind !== "user" ||
+      !this.interactive(r.backend, capabilities) ||
+      !this.deps.box?.deviceLogin
+    )
+      return undefined;
+    const result = await this.deps.box.deviceLogin(
+      sandboxRefFor(r.sandboxRef, r.backend),
+      r.imageVersion,
+    );
+    if (!result.signedIn)
+      throw new RunnerLoginRequired({ name: `codeden-${r.id}`, command: result.command });
+    return result.env;
+  }
   /** Refuse incompatible project and provider configurations before provisioning. */
   assertStartable(role: Role, project: Project | null, provider: ProviderInfo | undefined): void {
     if (!this.sandboxed(role, project)) return;
     if (project && project.kind !== "github")
       throw new ServiceError(400, "backend_unavailable", NOT_GITHUB);
-    if (provider && !provider.capabilities.credentialFree && !remoteEnv(provider.id)) {
+    if (
+      provider &&
+      !provider.capabilities.credentialFree &&
+      !remoteEnv(provider.id, provider.capabilities) &&
+      !this.interactive(this.target(project), provider.capabilities)
+    ) {
       throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
     }
   }
@@ -236,6 +268,10 @@ export class SandboxService {
         "runner_exists",
         "Reconcile the existing runner for this task before starting another.",
       );
+    if (target === "upstash-box" && this.deps.box && this.deps.settings?.().monthlyUsd) {
+      const items = await this.deps.box.list();
+      this.limits.observe(listRunnerRecords(this.deps.db), items);
+    }
     return this.limits.admit(target, listRunnerRecords(this.deps.db), true, async () => {
       const docker = this.backend(target);
       const status = await this.dockerStatus(project ?? undefined, {}, target);
@@ -243,7 +279,12 @@ export class SandboxService {
         const reason = [status.reason, status.fix].filter(Boolean).join(". ");
         throw new ServiceError(503, "backend_unavailable", reason || "Docker isn't available");
       }
-      if (home && !home.capabilities.credentialFree && !remoteEnv(session.provider)) {
+      if (
+        home &&
+        !home.capabilities.credentialFree &&
+        !remoteEnv(session.provider, home.capabilities) &&
+        !(session.startedBy?.kind === "user" && this.interactive(target, home.capabilities))
+      ) {
         throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
       }
       const saved =
@@ -346,6 +387,8 @@ export class SandboxService {
         message:
           "The Box disk is retained until an independent recovery source has been verified. Use Back up and delete Box in Storage & runners.",
       };
+    if (record.backend === "upstash-box")
+      this.limits.observe([record], await docker.list().catch(() => []));
     const check = await checkClone({
       runner: this.deps.hub.forRunnerId(session.runnerId as string),
       docker,

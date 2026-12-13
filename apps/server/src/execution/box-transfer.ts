@@ -67,6 +67,7 @@ export class BoxTransfer {
     s: Session,
     blocked: () => boolean,
     stop: () => Promise<unknown>,
+    cleanOnly = false,
   ) {
     const { box, record, recovery, ref } = this.source(s);
     const port = this.deps.hub.forRunnerId(s.runnerId as string);
@@ -94,13 +95,14 @@ export class BoxTransfer {
     await idle();
     if (s.status === "idle") await stop();
     await idle();
-    const saved = await recovery.save(ref, s);
+    const saved = await recovery.save(ref, s, cleanOnly);
     // Write the recovery pointer before any action that can destroy the source.
     repo.workspaceUpdate([s.id], (current) => ({
       ...current,
       workspace: { ...current.workspace, ...saved, releasing: true },
     }));
     await recovery.discardPrevious(s, saved).catch(() => undefined);
+    this.limits.observe([record], await box.list().catch(() => []));
     await recovery.check(ref, s, saved);
     await idle();
     await this.deps.hub.remove(record.id);

@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import {
   ACTIVE_SESSION_STATUSES,
   type ArchiveSessionResponse,
+  isFactorySession,
   type RawEventEnvelope,
   type Session,
   type SessionStatus,
@@ -137,6 +138,34 @@ export class WorktreeCleanup {
     this.unsubscribe?.();
     clearTimeout(this.timer);
     clearInterval(this.timer);
+  }
+
+  /** Finished factory work should immediately stop consuming compute. No implicit
+   * wake or approval of dirty work, even when automatic clean backups are on. */
+  async archiveFactory(id: string) {
+    const { repo, settings } = this.deps;
+    const before = repo.get(id);
+    if (!isFactorySession(before) || repo.moving(id)) return;
+    if (before.workspace?.backend !== "upstash-box") return this.archive(id);
+    if (this.protectedBy(before)) return;
+    const result = await this.archive(id);
+    const s = repo.get(id);
+    if (
+      !s.archivedAt ||
+      s.workspace?.backend !== "upstash-box" ||
+      s.workspace.paused ||
+      s.worktreeRemovedAt ||
+      !s.runnerId ||
+      this.protectedBy(s)
+    )
+      return result;
+    if (settings().worktrees.factoryBoxBackups && settings().worktrees.cleanup) {
+      const saved = await this.storage.act({ action: "backup-box", sessionId: id }, true);
+      if (saved.ok) return saved;
+      this.deps.log?.(`Factory Box retained. ${saved.message}`);
+    }
+    if (!repo.get(id).archivedAt || this.protectedBy(repo.get(id))) return result;
+    return this.storage.act({ action: "pause", sessionId: id });
   }
 
   /**

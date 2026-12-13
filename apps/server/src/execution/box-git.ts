@@ -73,8 +73,15 @@ unpack() (
 export const exportGit =
   common +
   String.raw`
+if test "$4" = clean; then
+  git -C "$1" status --porcelain --untracked-files=all > "$tmp/changes"
+  if test -s "$tmp/changes"; then exit 48; fi
+fi
 before=$(fingerprint "$1" "$2")
 read -r head index tree refs <<< "$before"
+if test "$4" = clean; then
+  test "$index" = "$tree" && test "$index" = "$(git -C "$1" rev-parse 'HEAD^{tree}')" || exit 48
+fi
 (
   cd "$1"
   git init -q --bare "$tmp/mirror"
