@@ -6,6 +6,22 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.11.0] - 2026-12-13
+
+### Added
+
+- Follow the agent in the Browser tab with a moving pointer, click feedback and live action labels. The panel follows the agent across tabs and keeps the pointer out of its screenshots.
+- Choose a speed beside reasoning effort in the session model picker when Codex or Claude Code offers faster responses for that model. Faster speeds may cost more.
+
+### Changed
+
+- **Antigravity CLI replaces Gemini CLI as a coding agent.** Install `agy` 1.5.30 or newer, run `agy login` and choose Antigravity CLI in CodeDen. Update any project defaults that still name `gemini` to `antigravity`. Gemini image generation is unchanged.
+- The project overview and settings now show all four project modes, highlight the current one and explain what it does. Choose a mode to review the change before switching.
+
+### Removed
+
+- **A quieter sidebar.** The green Ready indicator is gone from both sidebar sizes. Connection problems still appear in the footer.
+
 ## [0.10.0] - 2026-12-13
 
 ### Added
