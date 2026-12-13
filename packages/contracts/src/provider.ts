@@ -58,6 +58,10 @@ export const ProviderCapabilities = z.object({
    * False or absent: it needs credentials.
    */
   credentialFree: z.boolean().optional(),
+  /** Interactive CLI sign-in supported on a private Box for a user-started task. */
+  boxLogin: z.literal("device").optional(),
+  /** Delegated environment names recognised by this adapter on a dedicated runner. */
+  runnerCredentials: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*(API_KEY|AUTH_TOKEN)$/)).optional(),
   /**
    * The conversation can be compacted on demand (`ProviderSession.compact`, the runner's
    * `session.compact`): the provider summarizes its history to free up context, as a turn of its

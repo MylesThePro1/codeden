@@ -2,27 +2,25 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Settings } from "@codeden/contracts";
 import {
   type BackendStatus,
-  CODEDEN_VERSION,
   type Project,
   type ProjectExecutionBackend,
   type ProviderInfo,
   type Role,
-  type RunnerRecord,
-  type SandboxRef,
   type Session,
   sandboxRefFor,
   type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
 import type { Db } from "../db/client";
-import { findRunnerByRunnerId, listRunnerRecords } from "../events/runner-projection";
+import { listRunnerRecords } from "../events/runner-projection";
 import type { RunnerHub } from "../runner/hub";
-import { errorMessage, ServiceError } from "../services/errors";
+import { errorMessage, RunnerLoginRequired, ServiceError } from "../services/errors";
+import { githubCloneUrl } from "../services/git-broker";
 import type { RunnerPort } from "../services/runner-port";
 import { BackendError, type ExecutionBackend } from "./backend";
+import { BoxTransfer } from "./box-transfer";
 import { checkClone, deletedMessage, keptOutcome } from "./clone-check";
-import { SANDBOX_HOME } from "./docker/args";
 import { RunnerLimits, remoteEnv } from "./limits";
-import { BOX_HOME } from "./upstash";
+import { SandboxLinks } from "./sandbox-links";
 
 /** What sandboxes need of the runner hub: adding, finding and removing their runners. */
 export type SandboxHub = Pick<RunnerHub, "add" | "remove" | "client" | "forRunnerId">;
@@ -69,32 +67,31 @@ export const CREDENTIALS_UNAVAILABLE =
 
 const NOT_GITHUB = "Sandbox runners need a GitHub project to clone the repository";
 
-/** Poll until `done` or the deadline; true when `done` came true. */
-async function waitFor(done: () => boolean, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return true;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new BackendError(message)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
 /** Placement and lifecycle of one isolated runner per task. */
 export class SandboxService {
-  /** Settles once the sandboxes from before a server restart are linked again (`reattach`). */
-  reattached: Promise<void> = Promise.resolve();
-
+  private readonly links: SandboxLinks;
+  get reattached() {
+    return this.links.reattached;
+  }
+  reattach() {
+    return this.links.reattach();
+  }
+  inventory() {
+    return this.links.inventory();
+  }
+  power(session: Session, wake: boolean) {
+    return this.links.power(session, wake);
+  }
+  recordFor(session: Pick<Session, "runnerId">) {
+    return this.links.recordFor(session);
+  }
   readonly limits: RunnerLimits;
+  readonly transfer: BoxTransfer;
+  private readonly placing = new Set<string>();
   constructor(private readonly deps: SandboxServiceDeps) {
     this.limits = new RunnerLimits(deps.settings, deps.home);
+    this.links = new SandboxLinks(deps, this.limits);
+    this.transfer = new BoxTransfer(deps, this.limits);
   }
   private backend(id: string) {
     return id === "upstash-box" ? this.deps.box : this.deps.docker;
@@ -113,68 +110,6 @@ export class SandboxService {
         `This conversation belongs to a different runner. Start a new task on ${required}.`,
       );
   }
-  async inventory() {
-    const unknown: string[] = [];
-    const records = listRunnerRecords(this.deps.db).filter((r) => r.state !== "deleted");
-    for (const backend of [this.deps.docker, this.deps.box]) {
-      if (!backend) continue;
-      for (const item of await backend.list().catch(() => [])) {
-        if (!records.some((r) => r.backend === backend.id && r.sandboxRef === item.container))
-          unknown.push(`${backend.id} · ${item.container}`);
-      }
-    }
-    return { unknown, usage: this.limits.usage() };
-  }
-  async power(session: Session, wake: boolean) {
-    const record = this.recordFor(session);
-    const backend = record && this.backend(record.backend);
-    if (!record || !backend || !record.sandboxRef || record.sessionId !== session.id)
-      throw new BackendError("No owned runner available");
-    const ref = sandboxRefFor(record.sandboxRef, record.backend);
-    if (wake) {
-      if (this.deps.hub.client(record.id)?.status.state === "connected") return;
-      await this.limits.admit(backend.id, listRunnerRecords(this.deps.db), false, async () => {
-        const state = await backend.state(ref);
-        if (state === "exited") await backend.start(ref);
-        else if (state !== "running") throw new BackendError("Runner is missing or unavailable");
-        this.limits.record(record.id, backend.id, true);
-        await this.deps.hub.remove(record.id);
-        const client = this.addRunner(backend, record.id, ref, record);
-        await withTimeout(
-          client.start(),
-          this.deps.connectTimeoutMs ?? 120000,
-          "Runner did not answer",
-        );
-        if (client.status.runnerId !== session.runnerId)
-          throw new BackendError("Runner identity changed");
-        await waitFor(() => client.mcpProxyUrl !== null, 15000);
-      });
-    } else {
-      const port = this.deps.hub.forRunnerId(session.runnerId as string);
-      if (
-        !port.isConnected() ||
-        (
-          await port.request({
-            name: "workspace.busy",
-            path: session.cwd,
-            sessionIds: [session.id],
-          })
-        ).busy
-      )
-        throw new BackendError("Runner is busy or unavailable");
-      await this.deps.hub.remove(record.id);
-      try {
-        await backend.stop(ref);
-      } catch (error) {
-        void this.addRunner(backend, record.id, ref, record)
-          .start()
-          .catch(() => {});
-        throw error;
-      }
-      this.limits.record(record.id, backend.id, false);
-    }
-  }
-
   /** Every backend and whether it can be used now; for `project`, also whether it may. */
   async statuses(project?: Project, opts: { refresh?: boolean } = {}): Promise<BackendStatus[]> {
     const local: BackendStatus = {
@@ -242,12 +177,44 @@ export class SandboxService {
     );
   }
 
+  private interactive(backend: string, capabilities: ProviderInfo["capabilities"]) {
+    return (
+      backend === "upstash-box" &&
+      this.deps.settings?.().boxDeviceLogin &&
+      capabilities.boxLogin === "device"
+    );
+  }
+  async deviceCredentials(s: Session, capabilities: ProviderInfo["capabilities"]) {
+    const r = this.recordFor(s);
+    if (
+      !r ||
+      r.sessionId !== s.id ||
+      !r.sandboxRef ||
+      !r.imageVersion ||
+      s.startedBy?.kind !== "user" ||
+      !this.interactive(r.backend, capabilities) ||
+      !this.deps.box?.deviceLogin
+    )
+      return undefined;
+    const result = await this.deps.box.deviceLogin(
+      sandboxRefFor(r.sandboxRef, r.backend),
+      r.imageVersion,
+    );
+    if (!result.signedIn)
+      throw new RunnerLoginRequired({ name: `codeden-${r.id}`, command: result.command });
+    return result.env;
+  }
   /** Refuse incompatible project and provider configurations before provisioning. */
   assertStartable(role: Role, project: Project | null, provider: ProviderInfo | undefined): void {
     if (!this.sandboxed(role, project)) return;
     if (project && project.kind !== "github")
       throw new ServiceError(400, "backend_unavailable", NOT_GITHUB);
-    if (provider && !provider.capabilities.credentialFree && !remoteEnv(provider.id)) {
+    if (
+      provider &&
+      !provider.capabilities.credentialFree &&
+      !remoteEnv(provider.id, provider.capabilities) &&
+      !this.interactive(this.target(project), provider.capabilities)
+    ) {
       throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
     }
   }
@@ -272,7 +239,26 @@ export class SandboxService {
     project: Project | null,
     home: Pick<ProviderInfo, "capabilities"> | undefined,
   ): Promise<string> {
+    if (this.placing.has(session.id))
+      throw new ServiceError(
+        409,
+        "runner_exists",
+        "A runner is already being prepared for this task.",
+      );
+    this.placing.add(session.id);
+    try {
+      return await this.placeOnce(session, project, home);
+    } finally {
+      this.placing.delete(session.id);
+    }
+  }
+  private async placeOnce(
+    session: Session,
+    project: Project | null,
+    home: Pick<ProviderInfo, "capabilities"> | undefined,
+  ) {
     const target = this.target(project);
+    const restoring = !!(session.worktreeRemovedAt && session.workspace?.backup);
     const existing = listRunnerRecords(this.deps.db).some(
       (r) => r.sessionId === session.id && r.state !== "deleted" && !r.home,
     );
@@ -282,6 +268,10 @@ export class SandboxService {
         "runner_exists",
         "Reconcile the existing runner for this task before starting another.",
       );
+    if (target === "upstash-box" && this.deps.box && this.deps.settings?.().monthlyUsd) {
+      const items = await this.deps.box.list();
+      this.limits.observe(listRunnerRecords(this.deps.db), items);
+    }
     return this.limits.admit(target, listRunnerRecords(this.deps.db), true, async () => {
       const docker = this.backend(target);
       const status = await this.dockerStatus(project ?? undefined, {}, target);
@@ -289,14 +279,40 @@ export class SandboxService {
         const reason = [status.reason, status.fix].filter(Boolean).join(". ");
         throw new ServiceError(503, "backend_unavailable", reason || "Docker isn't available");
       }
-      if (home && !home.capabilities.credentialFree && !remoteEnv(session.provider)) {
+      if (
+        home &&
+        !home.capabilities.credentialFree &&
+        !remoteEnv(session.provider, home.capabilities) &&
+        !(session.startedBy?.kind === "user" && this.interactive(target, home.capabilities))
+      ) {
         throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
+      }
+      const saved =
+        restoring && session.workspace?.backup && session.workspace.recovery
+          ? { backup: session.workspace.backup, recovery: session.workspace.recovery }
+          : null;
+      if (restoring) {
+        if (
+          !saved ||
+          !docker.recovery ||
+          target !== "upstash-box" ||
+          project?.kind !== "github" ||
+          session.workspace?.backend !== target
+        )
+          throw new BackendError("Restore this workspace on its original Upstash Box backend.");
+        await docker.recovery.verify(session, saved);
       }
       const { image } = await docker.prepare((line) => this.deps.log?.(`docker: ${line}`));
       const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
+      const generation = listRunnerRecords(this.deps.db).filter(
+        (r) => r.sessionId === session.id && r.backend === target,
+      ).length;
       const recordId =
         target === "upstash-box"
-          ? createHash("sha256").update(session.id).digest("hex").slice(0, 24)
+          ? createHash("sha256")
+              .update(generation ? `${session.id}/${generation}` : session.id)
+              .digest("hex")
+              .slice(0, 24)
           : `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
       const ref = await docker.provision({
         recordId,
@@ -309,127 +325,38 @@ export class SandboxService {
       });
       try {
         this.limits.record(recordId, target, true);
-        const { runnerId, providers } = await this.connect(docker, recordId, ref, session, project);
+        const { runnerId, providers } = await this.links.connect(
+          docker,
+          recordId,
+          ref,
+          session,
+          project,
+        );
         if (!providers.includes(session.provider)) {
           throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
         }
+        if (saved && docker.recovery && project?.kind === "github")
+          await docker.recovery.restore(
+            ref,
+            session,
+            saved,
+            githubCloneUrl(project.github.owner, project.github.repo),
+          );
         return runnerId;
       } catch (error) {
-        await this.deps.hub.remove(recordId, { deleted: true }).catch(() => undefined);
-        await docker.remove(ref).catch(() => undefined);
-        this.limits.record(recordId, target, false);
+        await this.deps.hub.remove(recordId).catch(() => undefined);
+        try {
+          await docker.remove(ref);
+          await this.deps.hub.remove(recordId, { deleted: true });
+          this.limits.record(recordId, target, false);
+        } catch {
+          throw new BackendError(
+            "The new runner failed and cleanup could not be confirmed. Check Storage & runners before retrying.",
+          );
+        }
         throw error;
       }
     });
-  }
-
-  /** Add the sandbox's runner to the hub and wait until it is connected and configured. */
-  private async connect(
-    docker: ExecutionBackend,
-    recordId: string,
-    ref: SandboxRef,
-    session: Pick<Session, "id">,
-    project: Pick<Project, "id"> | null,
-  ): Promise<{ runnerId: string; providers: string[] }> {
-    const client = this.addRunner(docker, recordId, ref, {
-      sessionId: session.id,
-      projectId: project?.id ?? null,
-      imageVersion: CODEDEN_VERSION,
-    });
-    const ms = this.deps.connectTimeoutMs ?? (docker.id === "upstash-box" ? 300000 : 120_000);
-    await withTimeout(
-      client.start(),
-      ms,
-      `The runner in ${ref.container} did not answer within ${Math.round(ms / 1000)} s`,
-    );
-    const runnerId = client.status.runnerId;
-    if (!runnerId) throw new BackendError(`The runner in ${ref.container} reported no id`);
-    // The MCP proxy is configured right after the handshake; the session's tools need it.
-    await waitFor(() => client.mcpProxyUrl !== null, 15_000);
-    return { runnerId, providers: client.status.providers.map((p) => p.id) };
-  }
-
-  private addRunner(
-    docker: ExecutionBackend,
-    recordId: string,
-    ref: SandboxRef,
-    owner: { sessionId: string | null; projectId: string | null; imageVersion: string | null },
-  ) {
-    return this.deps.hub.add({
-      id: recordId,
-      backend: docker.id,
-      link: docker.openLink(ref),
-      // Reached only through the link: there is no lock file on this machine to find.
-      dir: docker.id === "upstash-box" ? BOX_HOME : SANDBOX_HOME,
-      lockFile: `${SANDBOX_HOME}/runner/runner.json`,
-      launch: null,
-      sandboxRef: ref.container,
-      projectId: owner.projectId,
-      sessionId: owner.sessionId,
-      imageVersion: owner.imageVersion,
-    });
-  }
-
-  /**
-   * After a server restart: link again to every sandbox that wasn't deleted, starting its
-   * container first when it had stopped. Sessions then continue in the same container and the
-   * client resumes the runner's journal from its ack position. A container that is gone marks
-   * its runner deleted, so its sessions fail naming it.
-   */
-  reattach(): Promise<void> {
-    this.reattached = this.reattachAll().catch((error: unknown) =>
-      this.deps.log?.(`sandboxes: reattach failed: ${errorMessage(error)}`),
-    );
-    return this.reattached;
-  }
-
-  private async reattachAll(): Promise<void> {
-    const records = listRunnerRecords(this.deps.db).filter(
-      (r) => r.backend !== "local" && r.state !== "deleted" && r.sandboxRef,
-    );
-    for (const record of records) {
-      if (this.deps.hub.client(record.id) || this.limits.paused(record.id)) continue;
-      const docker = this.backend(record.backend);
-      if (!docker) {
-        this.deps.log?.(`sandboxes: ${record.id} needs Docker, which this copy can't drive`);
-        continue;
-      }
-      const ref = sandboxRefFor(record.sandboxRef as string, record.backend);
-      try {
-        const state = await docker.state(ref);
-        if (state === null) {
-          this.deps.log?.(`sandboxes: ${ref.container} is gone; runner ${record.id} deleted`);
-          await this.deps.hub.remove(record.id, { deleted: true });
-          continue;
-        }
-        if (state === "exited") {
-          if (docker.id === "upstash-box") {
-            this.limits.record(record.id, docker.id, false);
-            continue;
-          }
-          await docker.start(ref);
-        }
-      } catch (error) {
-        // Docker isn't reachable now: link anyway, the client retries until it is.
-        this.deps.log?.(`sandboxes: checking ${ref.container}: ${errorMessage(error)}`);
-      }
-      const client = this.addRunner(docker, record.id, ref, record);
-      client
-        .start()
-        .catch((error: unknown) =>
-          this.deps.log?.(`sandboxes: ${record.id}: ${errorMessage(error)}`),
-        );
-    }
-  }
-
-  /** The live sandbox runner record of a session, if it runs in one. */
-  recordFor(session: Pick<Session, "runnerId">): RunnerRecord | undefined {
-    if (!session.runnerId) return undefined;
-    const record = findRunnerByRunnerId(this.deps.db, session.runnerId);
-    if (!record || record.home || record.backend === "local" || record.state === "deleted") {
-      return undefined;
-    }
-    return record.sandboxRef ? record : undefined;
   }
 
   /**
@@ -445,6 +372,8 @@ export class SandboxService {
   ): Promise<WorktreeCleanupOutcome | null> {
     const record = this.recordFor(session);
     if (!record) return null;
+    if (record.sessionId !== session.id || session.workspace?.releasing)
+      return { status: "failed", message: "The runner is not available for release." };
     const docker = this.backend(record.backend);
     if (!opts.force && this.limits.paused(record.id))
       return { status: "failed", message: "Resume the runner to verify its clone before removal" };
@@ -456,8 +385,10 @@ export class SandboxService {
       return {
         status: "failed",
         message:
-          "The Box disk is retained until an independent recovery source has been verified. Pause it in Storage & runners.",
+          "The Box disk is retained until an independent recovery source has been verified. Use Back up and delete Box in Storage & runners.",
       };
+    if (record.backend === "upstash-box")
+      this.limits.observe([record], await docker.list().catch(() => []));
     const check = await checkClone({
       runner: this.deps.hub.forRunnerId(session.runnerId as string),
       docker,

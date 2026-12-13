@@ -692,6 +692,8 @@ export class SessionService {
   private async deliver(session: Session, input: UserInput): Promise<void> {
     const sandboxes = this.deps.sandboxes;
     sandboxes?.assertPlacement?.(session);
+    if (session.worktreeRemovedAt && session.workspace?.backup)
+      session = (await this.deps.launcher.restoreWorktree(session)).session;
     if (
       sandboxes?.power &&
       sandboxes.recordFor?.(session) &&

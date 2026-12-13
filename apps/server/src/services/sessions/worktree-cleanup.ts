@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import {
   ACTIVE_SESSION_STATUSES,
   type ArchiveSessionResponse,
+  isFactorySession,
   type RawEventEnvelope,
   type Session,
   type SessionStatus,
@@ -31,7 +32,7 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   stopSession: (id: string) => Promise<unknown>;
   /** Removes the container of a session that ran in one (`docs/remote-runners.md` §16). */
   sandboxes?: Pick<SandboxService, "release"> &
-    Partial<Pick<SandboxService, "inventory" | "power">>;
+    Partial<Pick<SandboxService, "inventory" | "power" | "transfer">>;
   meter?: StorageMeter;
   /** Where a removal that keeps failing is reported (`cleanup_failed`). */
   inbox?: Pick<InboxService, "find" | "put" | "close">;
@@ -139,6 +140,34 @@ export class WorktreeCleanup {
     clearInterval(this.timer);
   }
 
+  /** Finished factory work should immediately stop consuming compute. No implicit
+   * wake or approval of dirty work, even when automatic clean backups are on. */
+  async archiveFactory(id: string) {
+    const { repo, settings } = this.deps;
+    const before = repo.get(id);
+    if (!isFactorySession(before) || repo.moving(id)) return;
+    if (before.workspace?.backend !== "upstash-box") return this.archive(id);
+    if (this.protectedBy(before)) return;
+    const result = await this.archive(id);
+    const s = repo.get(id);
+    if (
+      !s.archivedAt ||
+      s.workspace?.backend !== "upstash-box" ||
+      s.workspace.paused ||
+      s.worktreeRemovedAt ||
+      !s.runnerId ||
+      this.protectedBy(s)
+    )
+      return result;
+    if (settings().worktrees.factoryBoxBackups && settings().worktrees.cleanup) {
+      const saved = await this.storage.act({ action: "backup-box", sessionId: id }, true);
+      if (saved.ok) return saved;
+      this.deps.log?.(`Factory Box retained. ${saved.message}`);
+    }
+    if (!repo.get(id).archivedAt || this.protectedBy(repo.get(id))) return result;
+    return this.storage.act({ action: "pause", sessionId: id });
+  }
+
   /**
    * Stop the session if needed, hide it from the sidebar and remove its worktree. A worktree
    * with uncommitted changes is kept unless `force`. Calling it again on an archived session
@@ -146,6 +175,8 @@ export class WorktreeCleanup {
    */
   async archive(id: string, opts: { force?: boolean } = {}): Promise<ArchiveSessionResponse> {
     const current = this.deps.repo.get(id);
+    if (this.deps.repo.moving(id) || current.workspace?.releasing)
+      throw badRequest("Workspace busy", "workspace_busy");
     if (current.role !== "agent") {
       throw badRequest("Only agent sessions can be archived", "not_archivable");
     }
@@ -372,6 +403,10 @@ export class WorktreeCleanup {
         if ((s.workspace?.owner && s.workspace.owner !== s.id) || this.deps.repo.moving(s.id))
           continue;
         try {
+          if (s.workspace?.releasing && s.workspace.backend === "upstash-box") {
+            await this.deps.sandboxes?.transfer?.reconcile(this.deps.repo, s);
+            continue;
+          }
           if (s.workspace?.releasing) await this.reconcile(s);
           if (
             settings.retireBranches &&
@@ -387,6 +422,7 @@ export class WorktreeCleanup {
             s.workspace.backend !== "local" &&
             !s.workspace.paused &&
             !s.workspace.dormant &&
+            !s.worktreeRemovedAt &&
             !this.protectedBy(s) &&
             now.getTime() - Date.parse(s.updatedAt) >= settings.idleMinutes * 60000
           )

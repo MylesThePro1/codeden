@@ -15,7 +15,7 @@ import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
-import { errorMessage, ServiceError } from "../errors";
+import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
@@ -66,7 +66,8 @@ export interface LauncherDeps extends RunnerDeps {
   /** Sandboxes for projects whose sessions run in containers (`docs/remote-runners.md` §8). */
   beforeAllocate?: () => Promise<void>;
   allocated?: (path: string) => void;
-  sandboxes?: Pick<SandboxService, "wants" | "place" | "release" | "target">;
+  sandboxes?: Pick<SandboxService, "wants" | "place" | "release" | "target"> &
+    Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
 }
@@ -118,11 +119,36 @@ export class SessionLauncher {
       if (
         !opts.fork &&
         error instanceof ServiceError &&
-        ["runner_limit", "workspace_limit", "backend_unavailable"].includes(error.code) &&
+        ["runner_limit", "workspace_limit", "backend_unavailable", "runner_login"].includes(
+          error.code,
+        ) &&
         error.status === 503
       ) {
         const repo = this.deps.repo;
-        if (repo.get(sessionId).status !== "starting") return;
+        const current = repo.get(sessionId);
+        if (current.status !== "starting") return;
+        if (error instanceof RunnerLoginRequired && current.runnerId) {
+          const record = this.deps.sandboxes?.recordFor?.(current);
+          if (record && Date.now() - Date.parse(record.createdAt) > 15 * 60000) {
+            const paused = await this.deps.sandboxes?.power?.(current, false).then(
+              () => true,
+              () => false,
+            );
+            if (paused)
+              repo.workspaceUpdate([sessionId], (s) => ({
+                ...s,
+                workspace: { ...s.workspace, paused: true },
+              }));
+            this.fail(
+              sessionId,
+              "start",
+              new Error(
+                `Box sign-in timed out. ${error.login.name} was retained. Resume it in Storage & runners and sign in from its terminal with ${error.login.command}`,
+              ),
+            );
+            return;
+          }
+        }
         repo.setStartMeta(sessionId, (m) => ({
           ...defaultMeta(opts.workspace),
           ...m,
@@ -133,7 +159,13 @@ export class SessionLauncher {
           status: "queued",
           workspace: {
             ...s.workspace,
-            waiting: { reason: error.message, retryAt: new Date(Date.now() + 60000).toISOString() },
+            waiting: {
+              reason: error.message,
+              retryAt: new Date(
+                Date.now() + (error instanceof RunnerLoginRequired ? 15000 : 60000),
+              ).toISOString(),
+              ...(error instanceof RunnerLoginRequired ? { login: error.login } : {}),
+            },
           },
         }));
         return;
@@ -168,15 +200,16 @@ export class SessionLauncher {
     }
     const home = this.deps.runner.providers().find((p) => p.id === session.provider);
     const runnerId = await sandboxes.place(session, project, home);
-    const placed = this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId }));
+    this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId }));
     const backend = runnerForSession(this.deps, sessionId).remote?.().backend;
     this.deps.repo.workspaceUpdate([sessionId], (s) => ({
       ...s,
       workspace: { ...s.workspace, backend, paused: false, dormant: false },
     }));
     try {
-      await this.startOn(placed, project, opts);
+      await this.startOn(this.deps.repo.get(sessionId), project, opts);
     } catch (error) {
+      if (error instanceof ServiceError && error.code === "runner_login") throw error;
       // A lost acknowledgement after preparation may hide a running turn. Never tear down that disk.
       if (!this.deps.repo.find(sessionId)?.startMeta?.workspaceStart) throw error;
       const released = await sandboxes
@@ -198,6 +231,7 @@ export class SessionLauncher {
     const sessionId = session.id;
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
+    const runnerEnv = await this.credentials(runner, session);
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
     if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
     const owner =
@@ -249,6 +283,7 @@ export class SessionLauncher {
         baseBranch: ws.baseBranch,
       },
       withSetupNote(input, ws.setupNote),
+      runnerEnv,
     );
     if (brief) this.briefDelivered(sessionId);
     repo.update(sessionId, (s) => ({
@@ -275,6 +310,9 @@ export class SessionLauncher {
     }
     // A container session whose start failed has none: it gets one now, never runs elsewhere.
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    if (session.worktreeRemovedAt && session.workspace?.backup) {
+      session = (await this.restoreWorktree(session)).session;
+    }
     if (this.deps.sandboxes?.wants(session, project)) {
       await this.start(session.id, {
         workspace: { mode: "worktree" },
@@ -303,6 +341,27 @@ export class SessionLauncher {
   async restoreWorktree(session: Session): Promise<{ session: Session; setupNote: string | null }> {
     if (!session.worktreeRemovedAt) return { session, setupNote: null };
     const { repo } = this.deps;
+    if (session.workspace?.backup) {
+      const { sandboxes, projects, runner } = this.deps;
+      const project = session.projectId ? projects.get(session.projectId) : null;
+      if (!sandboxes || !project || sandboxes.target(project) !== "upstash-box")
+        throw new ServiceError(409, "runner_required", "Restore this workspace on Upstash Box.");
+      return repo.exclusive([session.id], async () => {
+        const s = repo.get(session.id);
+        if (!s.worktreeRemovedAt || s.runnerId || !s.workspace?.backup || s.workspace.releasing)
+          throw new ServiceError(409, "workspace_busy", "Box workspace state changed.");
+        const provider = runner.providers().find((p) => p.id === s.provider);
+        const runnerId = await sandboxes.place(s, project, provider);
+        const restored = repo.update(s.id, (current) => ({
+          ...current,
+          runnerId,
+          resumeToken: null,
+          worktreeRemovedAt: null,
+          workspace: { ...current.workspace, paused: false, releasing: false },
+        }));
+        return { session: restored, setupNote: null };
+      });
+    }
     const owner = repo.get(session.workspace?.owner ?? session.id);
     if (!owner.worktreePath || !owner.worktreeRemovedAt)
       throw new Error("The shared checkout cannot be restored safely");
@@ -382,6 +441,26 @@ export class SessionLauncher {
     this.deps.inbox.raiseRunFailed(session, key, message);
   }
 
+  private async credentials(runner: RunnerPort, session: Session) {
+    if (!clonesWorkspaces(runner)) return undefined;
+    const remote = runner.providers().find((p) => p.id === session.provider)?.capabilities;
+    if (remote?.credentialFree) return undefined;
+    // A remote hello cannot expand the server's allowlist for a provider.
+    const capabilities = this.deps.runner
+      .providers()
+      .find((p) => p.id === session.provider)?.capabilities;
+    const env =
+      remoteEnv(session.provider, capabilities) ??
+      (capabilities && (await this.deps.sandboxes?.deviceCredentials?.(session, capabilities)));
+    if (!env)
+      throw new ServiceError(
+        400,
+        "sandbox_credentials_unavailable",
+        "This runner needs a supported delegated credential or an enabled device sign-in.",
+      );
+    return env;
+  }
+
   /**
    * Open the provider session on the runner (`session.start`) with a freshly minted MCP token,
    * then retire the tokens no running process holds (§8.3). Started: the session's other
@@ -396,7 +475,13 @@ export class SessionLauncher {
    * (its events came first), did open it: it counts as opened, with the resume token its events
    * carry, rather than failing a session that is working.
    */
-  private async open(runner: RunnerPort, session: Session, input: UserInput | undefined) {
+  private async open(
+    runner: RunnerPort,
+    session: Session,
+    input: UserInput | undefined,
+    supplied?: Record<string, string>,
+  ) {
+    const env = supplied ?? (await this.credentials(runner, session));
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,
@@ -414,7 +499,7 @@ export class SessionLauncher {
           providerId: session.provider,
           options: {
             ...this.sessionOptions(session, token),
-            ...(clonesWorkspaces(runner) ? { env: remoteEnv(session.provider) } : {}),
+            ...(env ? { env } : {}),
           },
           input,
         },

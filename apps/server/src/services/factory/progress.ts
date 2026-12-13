@@ -64,6 +64,12 @@ export async function advanceBuilding(
   // The agent writing a revert couldn't start or carry on: it starts again (`revert-start.ts`).
   if (!s && revert) return revertStartFailed(ctx, project, loop, item, "its session is gone");
   if (!s) return failItem(ctx, loop, item, "The builder session is gone", infra);
+  if (s.status === "queued" && s.workspace?.waiting) {
+    const note = `Waiting for runner capacity. ${s.workspace.waiting.reason}`;
+    if (note !== item.note)
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
+    return loop;
+  }
   if (isActiveSession(s)) return loop;
   // The runner didn't answer its start: it may have started all the same (`late-start.ts`).
   const until = awaitingStart(ctx, s);

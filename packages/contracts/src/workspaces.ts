@@ -11,12 +11,22 @@ export const RecoveryPoint = z.object({
   index: Sha.optional(),
 });
 export type RecoveryPoint = z.infer<typeof RecoveryPoint>;
+/** A complete Git bundle in the private server home, verified against a fresh checkout. */
+export const BoxBackup = z.object({
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  refs: z.string().regex(/^[0-9a-f]{64}$/),
+  bytes: z.number().int().positive(),
+});
+export type BoxBackup = z.infer<typeof BoxBackup>;
+/** Public terminal instructions only. The one-time code stays in the Box terminal. */
+const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   owner: Id.optional(),
   pinned: z.boolean().optional(),
   backend: RunnerBackendId.optional(),
   recovery: RecoveryPoint.optional(),
+  backup: BoxBackup.optional(),
   releasing: z.boolean().optional(),
   generated: z.boolean().optional(),
   retired: z.boolean().optional(),
@@ -26,7 +36,9 @@ export const WorkspaceState = z.object({
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
   /** Admission refused before a provider received the request. */
-  waiting: z.object({ retryAt: z.string(), reason: z.string() }).optional(),
+  waiting: z
+    .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })
+    .optional(),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
 /** Assessment on the machine hosting the checkout. */
@@ -51,6 +63,7 @@ export const StorageRow = z.object({
   pinned: z.boolean(),
   state: z.enum(["active", "retained", "saved", "blocked", "paused", "ready", "changes"]),
   reason: z.string(),
+  login: BoxLogin.optional(),
   bytes: z.number().nonnegative(),
   singleLinkBytes: z.number().nonnegative(),
   recovery: RecoveryPoint.optional(),
@@ -64,6 +77,16 @@ export type StorageRow = z.infer<typeof StorageRow>;
 export const StorageReport = z.object({
   rows: z.array(StorageRow),
   freeBytes: z.number(),
+  /** Server disk used by portable Box backups. */
+  backupBytes: z.number().nonnegative().optional(),
+  /** Lifetime counters for currently listed Boxes belonging to this installation. */
+  boxes: z
+    .object({
+      count: z.number().int().nonnegative(),
+      cpuSeconds: z.number().nonnegative().optional(),
+      computeUsd: z.number().nonnegative().optional(),
+    })
+    .optional(),
   databaseBytes: z.number(),
   unknown: z.array(z.string()),
   branches: z.number(),
@@ -71,7 +94,16 @@ export const StorageReport = z.object({
   trashBytes: z.number(),
   artifactBytes: z.number(),
   usage: z.array(
-    z.object({ backend: RunnerBackendId, activeMinutes: z.number(), estimatedUsd: z.number() }),
+    z.object({
+      backend: RunnerBackendId,
+      activeMinutes: z.number(),
+      estimatedUsd: z.number(),
+      /** Monotonic increases observed this UTC month, including released Boxes. */
+      observedUsd: z.number().nonnegative().optional(),
+      observedCpuSeconds: z.number().nonnegative().optional(),
+      /** True if any task has no provider-reported compute charge. */
+      incomplete: z.boolean().optional(),
+    }),
   ),
 });
 export type StorageReport = z.infer<typeof StorageReport>;
@@ -84,6 +116,7 @@ export const WorkspaceAction = z.object({
     "release",
     "finish",
     "save",
+    "backup-box",
     "restore",
     "retire",
     "pause",

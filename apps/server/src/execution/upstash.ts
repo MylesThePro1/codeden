@@ -7,9 +7,11 @@ import {
   type SandboxSummary,
   sandboxRefFor,
 } from "@codeden/contracts";
-import { Box } from "@upstash/box";
+import { Box, BoxError } from "@upstash/box";
 import type { ExecLinkConfig, LinkProcess } from "../runner/transport-exec";
+import { ServiceError } from "../services/errors";
 import { BackendError, type ExecutionBackend } from "./backend";
+import { BoxBackups } from "./box-backups";
 import { installId } from "./docker/backend";
 
 export const BOX_HOME = "/workspace/home/.codeden";
@@ -41,13 +43,63 @@ export function bootstrap(fake: boolean) {
       (fake ? " --fake --no-builtin" : ""),
   ].join("\n");
 }
+// An advisory lock on the Box itself serializes controllers even across hosts.
+// flock execs runner-link, so a crashed link releases ownership automatically.
+const controllerLock = "/workspace/home/.codeden-controller.lock";
+
+/** Keep competing links out until pause/delete has been acknowledged by the API. */
+async function exclusiveBox(box: Box, op: () => Promise<unknown>) {
+  let ready!: () => void;
+  const acquired = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const guard = await box.exec.session({
+    argv: ["flock", "-F", "-w", "5", controllerLock, "sh", "-c", "printf 1 && cat >/dev/null"],
+    onStdout: (chunk) => {
+      if (chunk[0] === 49) ready();
+    },
+  });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const busy = () => {
+      throw new BackendError(
+        "Another controller may own this Box. Close the other connection before retrying.",
+      );
+    };
+    await Promise.race([
+      acquired,
+      guard.wait().then(busy, busy),
+      new Promise<void>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new BackendError("Box ownership could not be verified.")),
+          12000,
+        );
+      }),
+    ]);
+    await op();
+  } finally {
+    clearTimeout(timer);
+    guard.close();
+  }
+}
+
 /** Bridge the binary runner link directly. No PTY, public port or token on argv. */
 export function boxLink(get: () => Promise<Pick<Box, "exec">>): LinkProcess {
   const stdout = new PassThrough();
   let killed = false;
   const live = get().then((box) =>
     box.exec.session({
-      argv: [node, `${bin}cli.js`, "runner-link", "--home", BOX_HOME],
+      argv: [
+        "flock",
+        "-F",
+        "-n",
+        controllerLock,
+        node,
+        `${bin}cli.js`,
+        "runner-link",
+        "--home",
+        BOX_HOME,
+      ],
       onStdout: (data) => {
         stdout.write(data);
       },
@@ -94,11 +146,14 @@ export function boxLink(get: () => Promise<Pick<Box, "exec">>): LinkProcess {
 export class UpstashBackend implements ExecutionBackend {
   readonly id = "upstash-box" as const;
   private readonly options;
+  readonly recovery: BoxBackups;
   constructor(
     private home: string,
     apiKey = process.env.CODEDEN_UPSTASH_BOX_API_KEY,
+    private readonly loginHome = "/workspace/home/.codeden-codex",
   ) {
     this.options = { apiKey, enableTelemetry: false };
+    this.recovery = new BoxBackups(home, (ref) => this.owned(ref));
   }
   private get label() {
     return `cd-${installId(this.home)}`;
@@ -131,7 +186,18 @@ export class UpstashBackend implements ExecutionBackend {
     if (!this.options.apiKey) throw new BackendError("Box credentials missing");
     try {
       return await op();
-    } catch {
+    } catch (error) {
+      if (error instanceof BackendError) throw error;
+      if (
+        error instanceof BoxError &&
+        error.statusCode === 409 &&
+        /box limit reached/i.test(error.message)
+      )
+        throw new ServiceError(
+          503,
+          "runner_limit",
+          "Upstash Box account limit reached. Paused Boxes still count. Release a backed-up Box or increase the account limit.",
+        );
       throw new BackendError(
         "Upstash Box request failed. Check connectivity and account permissions.",
       );
@@ -158,6 +224,31 @@ export class UpstashBackend implements ExecutionBackend {
       throw new BackendError("Box missing or owned by a different installation");
     return this.safe(() => Box.get(ref.container, this.options));
   }
+  async deviceLogin(ref: SandboxRef, version: string) {
+    if (
+      !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
+      !/^\/(workspace\/home|dev\/shm)\/[.a-zA-Z0-9_-]+$/.test(this.loginHome)
+    )
+      throw new BackendError("Cannot determine the installed runtime for this Box.");
+    const box = await this.owned(ref);
+    const executable = `/workspace/home/.codeden-runtime/${version}/node_modules/.bin/codex`;
+    const command = `mkdir -p -m 700 ${this.loginHome} && CODEX_HOME=${this.loginHome} ${executable} login --device-auth`;
+    const signedIn = await this.safe(async () => {
+      const check = await box.exec.session({
+        argv: [executable, "login", "status"],
+        env: [`CODEX_HOME=${this.loginHome}`],
+      });
+      const timer = setTimeout(() => check.close(), 15000);
+      try {
+        check.endStdin();
+        return (await check.wait()) === 0;
+      } finally {
+        clearTimeout(timer);
+        check.close();
+      }
+    });
+    return { signedIn, command, env: { CODEX_HOME: this.loginHome } };
+  }
   openLink(ref: SandboxRef): ExecLinkConfig {
     return { kind: "exec", start: () => boxLink(() => this.owned(ref)) };
   }
@@ -170,11 +261,14 @@ export class UpstashBackend implements ExecutionBackend {
   }
   async stop(ref: SandboxRef) {
     const box = await this.owned(ref);
-    await this.safe(() => box.pause());
+    await this.safe(() => exclusiveBox(box, () => box.pause()));
   }
   async remove(ref: SandboxRef) {
-    const box = await this.owned(ref);
-    await this.safe(() => box.delete());
+    const state = await this.state(ref);
+    if (!state) throw new BackendError("Box missing or owned by a different installation");
+    const box = await this.safe(() => Box.get(ref.container, this.options));
+    if (state === "exited") await this.safe(() => box.delete());
+    else await this.safe(() => exclusiveBox(box, () => box.delete()));
   }
   async list(): Promise<SandboxSummary[]> {
     const boxes = await this.safe(() => Box.list({ ...this.options, label: this.label }));
@@ -187,6 +281,8 @@ export class UpstashBackend implements ExecutionBackend {
         projectId: null,
         recordId: b.name?.replace(/^codeden-/, "") ?? null,
         version: null,
+        cpuSeconds: b.total_cpu_ns === undefined ? undefined : b.total_cpu_ns / 1e9,
+        computeUsd: b.total_compute_cost_usd,
         state:
           b.status === "paused"
             ? "exited"

@@ -84,6 +84,24 @@ export function Policy() {
         />
       </SettingRow>
       <SettingRow
+        label="Allow device sign-in on a private Box"
+        help="For manually started Codex tasks without a delegated key. Open the Box terminal and follow the command in Storage. The login remains on that Box until logout or deletion. Anyone with Box access can use it. Each new Box needs its own sign-in."
+      >
+        <Switch
+          checked={p.boxDeviceLogin}
+          onCheckedChange={(boxDeviceLogin) => patch({ boxDeviceLogin })}
+        />
+      </SettingRow>
+      <SettingRow
+        label="Back up and delete clean factory Boxes"
+        help="With cleanup enabled, archive finished factory tasks to the server and delete their Box after a verified restore rehearsal. Files outside Git and provider sessions are lost. Other idle Boxes pause and keep their disks."
+      >
+        <Switch
+          checked={p.factoryBoxBackups}
+          onCheckedChange={(factoryBoxBackups) => patch({ factoryBoxBackups })}
+        />
+      </SettingRow>
+      <SettingRow
         label="Require a runner for all roles"
         help="Applies to the orchestrator, project managers and agents. Existing tasks on other backends cannot run. Configure provider credentials on the server. Cloud usage may incur charges."
       >

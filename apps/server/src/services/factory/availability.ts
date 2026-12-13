@@ -278,8 +278,8 @@ export class ProviderAvailability {
   }
 
   /** Why `provider` can't take new work now, or null when it can. */
-  unavailable(provider: string): Unavailable | null {
-    return this.check(provider)?.unavailable ?? null;
+  unavailable(provider: string, remote = false): Unavailable | null {
+    return this.check(provider, false, remote)?.unavailable ?? null;
   }
 
   /**
@@ -291,9 +291,9 @@ export class ProviderAvailability {
   runnable(
     provider: string,
     name = provider,
-    opts: { ignoreFailures?: boolean } = {},
+    opts: { ignoreFailures?: boolean; remote?: boolean } = {},
   ): ProviderRunnable {
-    const found = this.check(provider, opts.ignoreFailures);
+    const found = this.check(provider, opts.ignoreFailures, opts.remote);
     if (!found) {
       return { runnable: true, reason: null, until: null, detail: null, fix: null, message: null };
     }
@@ -310,9 +310,10 @@ export class ProviderAvailability {
   }
 
   /** Why `provider` can't take new work, with the detection issue that explains it, if any. */
-  private check(provider: string, ignoreFailures = false): Blocked | null {
+  private check(provider: string, ignoreFailures = false, remote = false): Blocked | null {
     const now = this.deps.now().getTime();
-    const status = this.statuses.get(provider);
+    // Remote keys have their own login and quota. Preserve failures seen on actual turns.
+    const status = remote ? undefined : this.statuses.get(provider);
     const issue = (...codes: ProviderIssue["code"][]) =>
       status?.issues.find((i) => codes.includes(i.code)) ?? null;
     const because = (reason: string, found: ProviderIssue | null, until: string | null = null) => ({
@@ -330,7 +331,7 @@ export class ProviderAvailability {
     if (status && status.loggedIn === false) {
       return because("not signed in", issue("not_logged_in"));
     }
-    const limited = this.limitedUntil(provider, now);
+    const limited = remote ? undefined : this.limitedUntil(provider, now);
     if (limited !== undefined) return because("at its usage limit", null, limited);
     if (ignoreFailures) return null;
     const failed = this.failures.get(provider);

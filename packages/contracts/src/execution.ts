@@ -164,5 +164,8 @@ export const SandboxSummary = z.object({
   /** The CodeDen version it was made by. */
   version: z.string().nullable(),
   state: SandboxState,
+  /** Lifetime counters when provided by the backend. */
+  cpuSeconds: z.number().nonnegative().optional(),
+  computeUsd: z.number().nonnegative().optional(),
 });
 export type SandboxSummary = z.infer<typeof SandboxSummary>;

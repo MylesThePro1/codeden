@@ -68,8 +68,10 @@ function chooseReviewer(
       model: builder?.model ?? null,
     },
     tuning: loop.tuning,
-    available: ctx.sessions.providers().filter((p) => !skipped.some((s) => s.provider === p)),
-    unavailable: [...ctx.sessions.unavailable(), ...skipped],
+    available: ctx.sessions
+      .providers(item.projectId)
+      .filter((p) => !skipped.some((s) => s.provider === p)),
+    unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
     name: (id) => ctx.sessions.displayName(id),
   });
 }
