@@ -1,4 +1,9 @@
-import type { FactoryPreview, PreviewAction, Project } from "@codeden/contracts";
+import {
+  type FactoryPreview,
+  isFactoryMode,
+  type PreviewAction,
+  type Project,
+} from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type Checkout, inside } from "./checkout";
@@ -51,6 +56,7 @@ class Preview {
     this.state.phase = "idle";
     this.state.error = null;
     this.state.plan = null;
+    this.state.output = "";
     await this.child.stop();
   }
   async close() {
@@ -115,7 +121,16 @@ class Preview {
 
   private async update(background: boolean, restart: boolean, generation: number) {
     const state = this.state;
-    const target = await this.checkout.fetch(this.project());
+    const project = this.project();
+    if (
+      this.approved &&
+      (project.archivedAt ||
+        !isFactoryMode(project.autonomyMode) ||
+        project.kind !== "github" ||
+        project.remoteWarning)
+    )
+      return this.stop();
+    const target = await this.checkout.fetch(project);
     if (generation !== this.generation) return;
     state.localNote = await this.checkout.syncOriginal(target);
     if (generation !== this.generation) return;

@@ -49,7 +49,7 @@ export async function discover(root: string) {
   const setup = config.setup.length ? config.setup : manifest ? [install] : [];
   const spec = { setup, command, cwd, port: configured?.port ?? null };
   return {
-    plan: { ...spec, id: digest([spec, pkg.scripts]) },
-    dependencies: digest([setup, manifest, lock && (await file(root, lock))]),
+    plan: { ...spec, id: digest([root, spec, pkg.scripts]) },
+    dependencies: digest([root, setup, manifest, lock && (await file(root, lock))]),
   };
 }

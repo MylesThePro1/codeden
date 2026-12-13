@@ -231,12 +231,14 @@ export class FactorySessions {
   ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
     const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
     const effort = supportedEffort(info, agent.model, agent.effort);
+    const speed = supportedSpeed(info, agent.model, agent.speed);
+    const model =
+      agent.model ??
+      (speed ? (info?.models.find((m) => m.isDefault) ?? info?.models[0])?.id : null);
     return {
       provider: agent.provider,
-      ...(agent.provider !== "auto"
-        ? { speed: supportedSpeed(info, agent.model, agent.speed) }
-        : {}),
-      ...(agent.model ? { model: agent.model } : {}),
+      ...(agent.provider !== "auto" ? { speed } : {}),
+      ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
     };
   }

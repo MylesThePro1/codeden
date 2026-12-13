@@ -189,17 +189,28 @@ export async function advanceWatching(
     done(null);
     return item.source === "revert" ? revertLanded(ctx, project, loop, item) : loop;
   };
+  const age = ctx.now().getTime() - Date.parse(item.mergedAt ?? item.updatedAt);
   let state: Awaited<ReturnType<typeof ctx.github.commitChecks>>;
   try {
     state = await ctx.github.commitChecks(project.id, item.mergeSha);
   } catch (error) {
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      note: `Could not read main CI: ${errorMessage(error)}`,
-    }));
+    if (item.source === "revert") return awaitRevertCi(ctx, project, loop, item, "none", age);
+    const detail = `Could not read CI on ${baseBranchOf(project)} for ${item.mergeSha.slice(0, 7)}: ${errorMessage(error)}`;
+    if (age > ctx.ciGraceMs) {
+      raiseInbox(ctx, {
+        id: `inbox:factory-merge-ci:${item.id}`,
+        kind: "message",
+        notify: "needs_you",
+        projectId: project.id,
+        pr: item.pr,
+        title: "Check CI on the merged commit",
+        body: `${detail}. Check the run on GitHub and restore repository access.`,
+      });
+      return done(detail);
+    }
+    ctx.store.updateItem(item.id, (i) => ({ ...i, note: detail }));
     return loop;
   }
-  const age = ctx.now().getTime() - Date.parse(item.mergedAt ?? item.updatedAt);
   const timedOut = age > loop.tuning.watchTimeoutMin * 60_000;
   if (state === "success") return landed();
   // Only a green run ends a regression: a revert waits for one, and the user hears when it doesn't come.
