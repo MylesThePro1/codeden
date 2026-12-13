@@ -161,6 +161,8 @@ export const Session = z.object({
    */
   worktreeRemovedAt: Timestamp.nullable().optional(),
   /** Recovery, ownership and pin state retained across restarts. */
+  /** Billing identity selected at creation. A missing credential never changes it. */
+  boxIdentity: z.enum(["subscription", "delegated"]).optional(),
   workspace: WorkspaceState.nullable().optional(),
   /** Set when the session was forked from another one (its conversation and code). */
   forkedFrom: ForkOrigin.nullable().optional(),

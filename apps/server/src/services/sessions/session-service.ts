@@ -30,7 +30,7 @@ import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, ServiceError } from "../errors";
+import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
@@ -79,7 +79,7 @@ export interface SessionServiceDeps extends RunnerDeps {
   outboxRetryMs?: number;
   /** Refuses starts a project's sandboxes can't host (`docs/remote-runners.md` §8). */
   sandboxes?: Pick<SandboxService, "assertStartable" | "wants"> &
-    Partial<Pick<SandboxService, "assertPlacement" | "power" | "recordFor">>;
+    Partial<Pick<SandboxService, "assertPlacement" | "power" | "recordFor" | "identityFor">>;
   /**
    * Brings a project's record up to date with its folder (`isGitRepo`) when the start-up check
    * hasn't reached it yet (#425). Without it, starts trust the record as it is.
@@ -351,7 +351,8 @@ export class SessionService {
     assertProjectActive(this.deps.projects, session);
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
-    if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
+    if (NOT_STARTED.has(session.status) || session.workspace?.waiting?.login)
+      return this.enqueue(id, req.input, from);
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);
@@ -381,6 +382,11 @@ export class SessionService {
     try {
       await this.sendNow(session, req.input, from);
     } catch (error) {
+      if (error instanceof RunnerLoginRequired && from === "user") {
+        const queued = this.enqueue(id, req.input, from, place);
+        this.waitForLogin(id, error);
+        return queued;
+      }
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
@@ -556,6 +562,7 @@ export class SessionService {
     const next = this.deps.outbox.peek(id);
     if (!next) return;
     const session = this.deps.repo.get(id);
+    if (session.workspace?.waiting?.login) return;
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
@@ -568,6 +575,11 @@ export class SessionService {
         this.flushIfSettled(id);
         return;
       }
+      if (error instanceof RunnerLoginRequired) {
+        this.deps.outbox.restore(next);
+        this.waitForLogin(id, error);
+        return;
+      }
       const transient = isTransientRunnerError(error);
       this.holds.hold(id, transient);
       this.deps.outbox.restore(next);
@@ -577,6 +589,17 @@ export class SessionService {
     }
   }
 
+  private waitForLogin(id: string, error: RunnerLoginRequired) {
+    this.deps.repo.update(id, (s) => ({
+      ...s,
+      status: "idle",
+      workspace: {
+        ...s.workspace,
+        loginSince: new Date().toISOString(),
+        waiting: { reason: error.message, login: error.login, retryAt: new Date().toISOString() },
+      },
+    }));
+  }
   /** A runner is ready again: retry the paused deliveries of its sessions (§4.2). */
   releaseOutboxes(which?: (sessionId: string) => boolean): void {
     this.holds.releaseAll(which);
@@ -895,6 +918,7 @@ export class SessionService {
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
+    const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));
     this.assertReadOnlySupported(req.role, provider, autonomy);
     // Either value is refused where plan mode doesn't exist, as for PATCH.
     if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
@@ -904,6 +928,7 @@ export class SessionService {
       role: req.role,
       parentSessionId: req.parentSessionId ?? null,
       startedBy: req.startedBy,
+      ...(boxIdentity ? { boxIdentity } : {}),
       purpose: work.purpose,
       workKey: work.workKey,
       scope: work.scope,

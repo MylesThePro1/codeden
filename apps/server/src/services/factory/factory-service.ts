@@ -125,6 +125,7 @@ export interface FactoryServiceDeps {
   notify: (draft: NoticeDraft, wake?: boolean) => void;
   settings: SettingsStore;
   exec: Exec;
+  placement?: import("./sessions").FactorySessionsDeps["placement"];
   runnerAudit?: import("./runner-audit").RunnerAudit;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
@@ -175,6 +176,7 @@ export class FactoryService {
       store: this.data,
       github: deps.github,
       sessions: new FactorySessions({
+        placement: deps.placement,
         remoteReady: (id, projectId) => {
           const required = deps.settings.get().worktrees.remoteOnly;
           const backend =

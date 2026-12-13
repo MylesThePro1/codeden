@@ -47,12 +47,14 @@ export class SandboxLinks {
   }
   async inventory() {
     const unknown: string[] = [];
+    let live: Map<string, string> | undefined;
     let boxes: StorageReport["boxes"];
     const records = listRunnerRecords(this.deps.db).filter((r) => r.state !== "deleted");
     for (const backend of [this.deps.docker, this.deps.box]) {
       if (!backend) continue;
       const items = await backend.list().catch(() => null);
       if (!items) continue;
+      if (backend.id === "upstash-box") live = new Map(items.map((i) => [i.container, i.state]));
       if (backend.id === "upstash-box" && items.length) {
         this.limits.observe(records, items);
         const sum = (key: "cpuSeconds" | "computeUsd") =>
@@ -70,7 +72,7 @@ export class SandboxLinks {
           unknown.push(`${backend.id} · ${item.container}`);
       }
     }
-    return { unknown, boxes, usage: this.limits.usage() };
+    return { unknown, boxes, live, usage: this.limits.usage() };
   }
   async power(session: Session, wake: boolean) {
     const record = this.recordFor(session);
@@ -131,9 +133,11 @@ export class SandboxLinks {
     ref: SandboxRef,
     session: Pick<Session, "id">,
     project: Pick<Project, "id"> | null,
+    pool?: RunnerRecord["pool"],
   ): Promise<{ runnerId: string; providers: string[] }> {
     const client = this.addRunner(docker, recordId, ref, {
-      sessionId: session.id,
+      pool: pool ? { ...pool, phase: "held" } : undefined,
+      sessionId: pool ? null : session.id,
       projectId: project?.id ?? null,
       imageVersion: CODEDEN_VERSION,
     });
@@ -154,18 +158,24 @@ export class SandboxLinks {
     docker: ExecutionBackend,
     recordId: string,
     ref: SandboxRef,
-    owner: { sessionId: string | null; projectId: string | null; imageVersion: string | null },
+    owner: {
+      pool?: RunnerRecord["pool"];
+      sessionId: string | null;
+      projectId: string | null;
+      imageVersion: string | null;
+    },
   ) {
     return this.deps.hub.add({
       id: recordId,
       backend: docker.id,
-      link: docker.openLink(ref),
+      link: docker.openLink(ref, owner.imageVersion),
       // Reached only through the link: there is no lock file on this machine to find.
       dir: docker.id === "upstash-box" ? BOX_HOME : SANDBOX_HOME,
       lockFile: `${SANDBOX_HOME}/runner/runner.json`,
       launch: null,
       sandboxRef: ref.container,
       projectId: owner.projectId,
+      pool: owner.pool,
       sessionId: owner.sessionId,
       imageVersion: owner.imageVersion,
     });
@@ -189,6 +199,7 @@ export class SandboxLinks {
       (r) => r.backend !== "local" && r.state !== "deleted" && r.sandboxRef,
     );
     for (const record of records) {
+      if (record.pool && (record.pool.phase !== "leased" || !record.sessionId)) continue;
       if (this.deps.hub.client(record.id) || this.limits.paused(record.id)) continue;
       const docker = this.backend(record.backend);
       if (!docker) {

@@ -69,6 +69,8 @@ export class StorageService {
       dueAt: policy.cleanup ? new Date(Date.parse(s.updatedAt) + due).toISOString() : null,
     };
     const state = (state: StorageRow["state"], reason: string) => ({ ...row, state, reason });
+    if (s.status === "queued" && s.workspace?.paused && s.workspace.waiting)
+      return state("paused", s.workspace.waiting.reason);
     if (s.status === "queued" && s.workspace?.waiting && s.runnerId)
       return state("active", s.workspace.waiting.reason);
     if (s.workspace?.releasing) return state("blocked", "Verifying workspace release");
@@ -170,6 +172,21 @@ export class StorageService {
     unknown.push(...(extra?.unknown ?? []));
     return {
       rows,
+      recentReleases: all
+        .flatMap((s) =>
+          s.worktreeRemovedAt && !s.workspace?.owner
+            ? [
+                {
+                  sessionId: s.id,
+                  at: s.worktreeRemovedAt,
+                  title: s.title ?? s.purpose,
+                  backedUp: !!s.workspace?.backup,
+                },
+              ]
+            : [],
+        )
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, 10),
       branches,
       checkpoints,
       freeBytes: await free(home),
@@ -182,6 +199,7 @@ export class StorageService {
       artifactBytes: (await this.meter.size(join(home, "artifacts"))).bytes,
       backupBytes: (await this.meter.size(join(home, "box-backups"))).bytes,
       boxes: extra?.boxes,
+      accounts: this.deps.sandboxes?.accounts?.list(this.deps.repo, extra?.live),
       usage: extra?.usage ?? [],
     };
   }
@@ -200,7 +218,8 @@ export class StorageService {
       }));
       return ok(action === "pin" ? "Workspace pinned" : "Pin removed");
     }
-    if (action === "backup-box") {
+    if (action === "backup-box" || action === "return-box") {
+      const returning = action === "return-box";
       const transfer = sandboxes?.transfer;
       if (
         !transfer ||
@@ -220,12 +239,18 @@ export class StorageService {
             () => !!this.cleanup.protectedBy(repo.get(id)),
             () => this.deps.stopSession(id),
             cleanOnly,
+            returning,
           );
         });
-        return ok("Box removed. Verified Git backup kept on the server.");
+        return ok(
+          returning
+            ? "Box returned. Verified Git backup kept on the server."
+            : "Box removed. Verified Git backup kept on the server.",
+        );
       } catch (error) {
         await transfer.reconcile(repo, repo.get(id)).catch(() => undefined);
-        if (repo.get(id).worktreeRemovedAt) return ok("Box removed. Verified backup kept.");
+        if (repo.get(id).worktreeRemovedAt)
+          return ok("Workspace released. Verified backup kept. Check Box status before reuse.");
         return fail(
           error instanceof BackendError
             ? error.message
@@ -256,7 +281,13 @@ export class StorageService {
         await sandboxes.power?.(s, action === "wake");
         repo.workspaceUpdate([id], (r) => ({
           ...r,
-          workspace: { ...r.workspace, paused: action === "pause" },
+          workspace: {
+            ...r.workspace,
+            paused: action === "pause",
+            ...(action === "wake" && r.workspace?.waiting?.login
+              ? { waiting: undefined, loginSince: undefined }
+              : {}),
+          },
         }));
         return ok(action === "pause" ? "Runner paused" : "Runner ready");
       });

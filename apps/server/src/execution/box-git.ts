@@ -108,6 +108,24 @@ export const checkGit =
 test "$(fingerprint "$1" "$2")" = "$3" || exit 45
 `;
 
+// Refuse a different or linked parent and any unrelated checkout.
+export const vacantGit = `
+set -eu
+root=/workspace/home/.codeden/ws
+test -d "$root" && test "$(cd "$root" && pwd -P)" = "$root" || exit 41
+test -z "$(ls -A -- "$root")" || exit 45
+`;
+export const parkGit =
+  checkGit +
+  `
+root=/workspace/home/.codeden/ws
+test "$(cd "$root" && pwd -P)" = "$root" || exit 41
+test "$(dirname -- "$1")" = "$root" && test "$(ls -A -- "$root")" = "$(basename -- "$1")" || exit 45
+test ! -L "$1" && test "$(fingerprint "$1" "$2")" = "$3" || exit 45
+rm -rf --one-file-system -- "$1"
+` +
+  vacantGit;
+
 export const importGit =
   common +
   `

@@ -128,6 +128,7 @@ export const sessions = sqliteTable(
     endedAt: text("ended_at"),
     archivedAt: text("archived_at"),
     worktreeRemovedAt: text("worktree_removed_at"),
+    boxIdentity: text("box_identity", { enum: ["subscription", "delegated"] }),
     workspace: json<WorkspaceState>("workspace"),
     /** The session this one was forked from, and the checkpoint its worktree started at. */
     forkedFrom: json<ForkOrigin>("forked_from"),

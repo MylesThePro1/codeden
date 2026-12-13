@@ -446,6 +446,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   const factory = new FactoryService({
+    placement: (project, id, trusted) =>
+      sandboxes.pools.capacity(project, sandboxes.target(project), id, trusted),
     db: opts.db,
     store: opts.store,
     projects,

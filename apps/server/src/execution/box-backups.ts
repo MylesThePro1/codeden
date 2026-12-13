@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BoxBackup, RecoveryPoint, type SandboxRef, type Session } from "@codeden/contracts";
 import type { Box } from "@upstash/box";
 import { BackendError, type BoxRecovery, type SavedBox } from "./backend";
-import { checkGit, exportGit, importGit } from "./box-git";
+import { checkGit, exportGit, importGit, parkGit, vacantGit } from "./box-git";
 
 // Bound both the incoming stream and the bytes sent on a restore.
 export const BOX_BACKUP_LIMIT = 64 * 1024 * 1024;
@@ -38,6 +38,7 @@ async function transfer(box: Box, script: string, args: string[], input?: Buffer
           live.write(input.subarray(pos, pos + 65536));
       live.endStdin();
       const code = await live.wait();
+      if (script === vacantGit && code === 45) return Buffer.from([1]);
       if (code !== 0 || size > limit)
         throw new BackendError(
           failures[code] ?? "Box Git verification failed. Check the clone and retry.",
@@ -142,6 +143,13 @@ export class BoxBackups implements BoxRecovery {
   async check(ref: SandboxRef, s: Session, saved: SavedBox) {
     await this.verify(s, saved);
     await transfer(await this.owned(ref), checkGit, identity(s, saved));
+  }
+  async park(ref: SandboxRef, s: Session, saved: SavedBox) {
+    await this.verify(s, saved);
+    await transfer(await this.owned(ref), parkGit, identity(s, saved));
+  }
+  async vacant(ref: SandboxRef) {
+    return (await transfer(await this.owned(ref), vacantGit, [])).length === 0;
   }
   async restore(ref: SandboxRef, s: Session, saved: SavedBox, origin: string) {
     if (!/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(origin))

@@ -12,6 +12,7 @@ import type { ExecLinkConfig, LinkProcess } from "../runner/transport-exec";
 import { ServiceError } from "../services/errors";
 import { BackendError, type ExecutionBackend } from "./backend";
 import { BoxBackups } from "./box-backups";
+import { startDeviceFlow } from "./box-login";
 import { installId } from "./docker/backend";
 
 export const BOX_HOME = "/workspace/home/.codeden";
@@ -84,7 +85,12 @@ async function exclusiveBox(box: Box, op: () => Promise<unknown>) {
 }
 
 /** Bridge the binary runner link directly. No PTY, public port or token on argv. */
-export function boxLink(get: () => Promise<Pick<Box, "exec">>): LinkProcess {
+export function boxLink(
+  get: () => Promise<Pick<Box, "exec">>,
+  version = CODEDEN_VERSION,
+): LinkProcess {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new BackendError("Invalid Box runtime version");
+  const installed = `/workspace/home/.codeden-runtime/${version}/node_modules`;
   const stdout = new PassThrough();
   let killed = false;
   const live = get().then((box) =>
@@ -94,8 +100,8 @@ export function boxLink(get: () => Promise<Pick<Box, "exec">>): LinkProcess {
         "-F",
         "-n",
         controllerLock,
-        node,
-        `${bin}cli.js`,
+        `${installed}/.bin/node`,
+        `${installed}/codeden/dist/cli.js`,
         "runner-link",
         "--home",
         BOX_HOME,
@@ -224,14 +230,38 @@ export class UpstashBackend implements ExecutionBackend {
       throw new BackendError("Box missing or owned by a different installation");
     return this.safe(() => Box.get(ref.container, this.options));
   }
-  async deviceLogin(ref: SandboxRef, version: string) {
+  private executable(version: string) {
     if (
       !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
       !/^\/(workspace\/home|dev\/shm)\/[.a-zA-Z0-9_-]+$/.test(this.loginHome)
     )
       throw new BackendError("Cannot determine the installed runtime for this Box.");
+    return `/workspace/home/.codeden-runtime/${version}/node_modules/.bin/codex`;
+  }
+  async beginLogin(ref: SandboxRef, version: string) {
     const box = await this.owned(ref);
-    const executable = `/workspace/home/.codeden-runtime/${version}/node_modules/.bin/codex`;
+    return this.safe(() => startDeviceFlow(box, this.executable(version), this.loginHome));
+  }
+  async logout(ref: SandboxRef, version: string) {
+    const box = await this.owned(ref);
+    await this.safe(async () => {
+      const proc = await box.exec.session({
+        argv: [this.executable(version), "logout"],
+        env: [`CODEX_HOME=${this.loginHome}`],
+      });
+      const timer = setTimeout(() => proc.close(), 15000);
+      try {
+        proc.endStdin();
+        if ((await proc.wait()) !== 0) throw new BackendError("Could not sign out of the Box.");
+      } finally {
+        clearTimeout(timer);
+        proc.close();
+      }
+    });
+  }
+  async deviceLogin(ref: SandboxRef, version: string) {
+    const executable = this.executable(version);
+    const box = await this.owned(ref);
     const command = `mkdir -p -m 700 ${this.loginHome} && CODEX_HOME=${this.loginHome} ${executable} login --device-auth`;
     const signedIn = await this.safe(async () => {
       const check = await box.exec.session({
@@ -249,8 +279,11 @@ export class UpstashBackend implements ExecutionBackend {
     });
     return { signedIn, command, env: { CODEX_HOME: this.loginHome } };
   }
-  openLink(ref: SandboxRef): ExecLinkConfig {
-    return { kind: "exec", start: () => boxLink(() => this.owned(ref)) };
+  openLink(ref: SandboxRef, version?: string | null): ExecLinkConfig {
+    return {
+      kind: "exec",
+      start: () => boxLink(() => this.owned(ref), version ?? CODEDEN_VERSION),
+    };
   }
   async state(ref: SandboxRef) {
     return (await this.list()).find((r) => r.container === ref.container)?.state ?? null;

@@ -18,10 +18,50 @@ export const BoxBackup = z.object({
   bytes: z.number().int().positive(),
 });
 export type BoxBackup = z.infer<typeof BoxBackup>;
-/** Public terminal instructions only. The one-time code stays in the Box terminal. */
+/** A local operator controls only the indicated current lease or a vacant slot. */
+export const BoxAccountRequest = z
+  .object({
+    recordId: Id,
+    sessionId: Id.nullable(),
+    action: z.enum(["login", "cancel", "check", "logout", "disconnect"]),
+  })
+  .strict();
+export type BoxAccountRequest = z.infer<typeof BoxAccountRequest>;
+/** Ephemeral response only. Never put a challenge in a session, event or query cache. */
+export const BoxAccountResult = z.discriminatedUnion("state", [
+  z.object({ state: z.enum(["connected", "signed-out", "cancelled", "disconnected"]) }).strict(),
+  z
+    .object({
+      state: z.literal("pending"),
+      userCode: z.string().regex(/^[A-Z0-9-]{6,20}$/i),
+      verificationUrl: z.literal("https://auth.openai.com/codex/device"),
+      expiresAt: z.iso.datetime(),
+    })
+    .strict(),
+]);
+export type BoxAccountResult = z.infer<typeof BoxAccountResult>;
+/** Non-secret summary from the latest verified account check. */
+export const BoxAccount = z.object({
+  recordId: Id,
+  sessionId: Id.nullable(),
+  projectId: Id.nullable(),
+  provider: Id,
+  purpose: z.enum(["personal", "factory", "dedicated"]),
+  identity: z.enum(["subscription", "delegated", "unconfigured"]),
+  status: z.enum(["connected", "signed-out", "pending", "unknown"]),
+  checkedAt: z.iso.datetime().optional(),
+  state: z.enum(["ready", "held", "leased", "offline", "paused", "missing", "outdated"]),
+  lastSeenAt: z.string().nullable(),
+});
+export type BoxAccount = z.infer<typeof BoxAccount>;
+/** Public fallback instructions only. */
 const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
+  /** Timeout is per sign-in attempt, independent of runner age. */
+  loginSince: z.iso.datetime().optional(),
+  /** Durable intent before returning a verified clone to a pool. */
+  returning: z.boolean().optional(),
   owner: Id.optional(),
   pinned: z.boolean().optional(),
   backend: RunnerBackendId.optional(),
@@ -76,6 +116,13 @@ export type StorageRow = z.infer<typeof StorageRow>;
 /** Read-only inventory. Unattributed resources require human inspection. */
 export const StorageReport = z.object({
   rows: z.array(StorageRow),
+  accounts: z.array(BoxAccount).optional(),
+  /** Most recent released workspaces with their current recovery status. */
+  recentReleases: z
+    .array(
+      z.object({ sessionId: Id, at: z.iso.datetime(), title: z.string(), backedUp: z.boolean() }),
+    )
+    .optional(),
   freeBytes: z.number(),
   /** Server disk used by portable Box backups. */
   backupBytes: z.number().nonnegative().optional(),
@@ -117,6 +164,7 @@ export const WorkspaceAction = z.object({
     "finish",
     "save",
     "backup-box",
+    "return-box",
     "restore",
     "retire",
     "pause",

@@ -1,4 +1,6 @@
 import {
+  BoxAccountRequest,
+  BoxAccountResult,
   type ExecutionBackendsResponse,
   StorageReport,
   WorkspaceAction,
@@ -6,7 +8,9 @@ import {
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
+import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
+import { forbidden } from "../services/errors";
 import { jsonBody, queryOf } from "./validate";
 
 /**
@@ -17,6 +21,14 @@ import { jsonBody, queryOf } from "./validate";
  */
 export function executionRoutes(s: AppServices) {
   return new Hono()
+    .post("/account", jsonBody(BoxAccountRequest), async (c) => {
+      if (isRemoteRequest(c))
+        throw forbidden("Manage Box accounts on the computer running CodeDen.");
+      c.header("Cache-Control", "no-store");
+      return c.json(
+        BoxAccountResult.parse(await s.sandboxes.accounts.act(s.sessionRepo, c.req.valid("json"))),
+      );
+    })
     .get("/storage", async (c) =>
       c.json(StorageReport.parse(await s.worktreeCleanup.storage.report())),
     )

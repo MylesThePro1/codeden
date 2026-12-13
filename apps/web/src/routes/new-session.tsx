@@ -1,6 +1,6 @@
 import type { AutonomyLevel } from "@codeden/contracts";
 import { Bug, FolderX, GitPullRequest, ListChecks } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { Composer } from "@/components/composer/composer";
 import { DraftOptions } from "@/components/composer/draft-options";
@@ -48,7 +48,14 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
       }),
     [draft.choice, providers, project, agent, defaultAutonomy],
   );
-  const start = useStartDraft(projectId, resolved, draft.workKey);
+  const policy = useSnapshotData((s) => s.settings.worktrees, null);
+  const canSubscribe =
+    policy?.boxDeviceLogin &&
+    resolved.provider?.capabilities.boxLogin === "device" &&
+    (policy.remoteOnly === "off" ? project?.execution.backend : policy.remoteOnly) ===
+      "upstash-box";
+  const [subscription, setSubscription] = useState(false);
+  const start = useStartDraft(projectId, resolved, draft.workKey, !!canSubscribe && subscription);
   const { checks, problems } = useProjectChecks(projectId);
 
   // Open ready to type, like a session.
@@ -136,6 +143,25 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
             <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
               <ProjectConfigProblems problems={problems} />
             </div>
+          )}
+          {canSubscribe && (
+            <label className="mx-auto flex w-full max-w-[46rem] items-start gap-2 px-3 pb-2 text-xs sm:px-6">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={subscription}
+                onChange={(e) => setSubscription(e.target.checked)}
+              />
+              <span>
+                <strong>Use my subscription</strong>
+                <span className="block text-muted-foreground">
+                  {subscription
+                    ? "Sign in on the Box. This task will never fall back to API billing."
+                    : "Server credentials may incur API charges. Without a key, CodeDen asks you to sign in."}{" "}
+                  Box charges are separate.
+                </span>
+              </span>
+            </label>
           )}
           <Composer
             draftKey={newSessionDraftKey(projectId)}

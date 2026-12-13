@@ -43,11 +43,46 @@ When the factory finishes with a Box, it tries to pause it immediately. To recla
 
 ### Connecting Codex on a private Box
 
-For a manually started task, enable **Allow device sign-in on a private Box** under **Settings → Storage & runners**. Select Codex on an Upstash Box project. Without a delegated key, CodeDen queues the first prompt and shows the Box display name and a command in Storage & runners. Open that Box in the Upstash Console, choose Terminal and run the command. Follow the OpenAI link, enter the one-time code there and approve the login. Enable device code login in ChatGPT security settings if necessary. No code or token needs to be pasted into CodeDen. See [Codex authentication](https://developers.openai.com/codex/auth/).
+1. On the server computer, enable **Allow device sign-in on a private Box** under **Settings → Storage & runners**. Select a GitHub project that uses Upstash Box.
+2. Start a Codex task. Choose **Use my subscription** to require that login even if a server API key is configured. Without a server key the task asks you to sign in automatically. Upstash charges are separate.
+3. Choose **Sign in on this Box** in the task, then **Open OpenAI**. Enter the one-time code on the OpenAI page and approve the request. Keep the code private. If the option is disabled, review [Codex authentication](https://developers.openai.com/codex/auth/). Storage also shows a command you can run in the matching Box terminal.
+4. The queued task starts on that Box. After 15 minutes without approval, CodeDen tries to pause the Box. Choose **Resume** in Storage to try again. To sign out, stop the task and use **Check account** and **Sign out** on its active Box.
 
-The server checks login status and starts the queued task on that same Box. After 15 minutes without sign-in it stops retrying and attempts to pause the Box. The login lives under `/workspace/home/.codeden-codex` on that Box. Everyone with control over that Box can access its files. Use a private Box with trusted code. To sign out, run the displayed command with `logout` in place of `login --device-auth`. A pause retains the login, while a replacement Box needs a fresh sign-in. Use dedicated provider keys for unattended factory tasks.
+The login stays under `/workspace/home/.codeden-codex` on that Box. Anyone who controls the disk or code that runs on it could use the account. Never share it with untrusted projects. CodeDen does not copy desktop login files. A pause retains the login, a replacement Box needs a fresh sign-in, and an expired login requires the account owner to approve again. Device sign-in is available for Codex. Unattended tasks need delegated provider credentials.
+
+### Reusing a private Box
+
+Under **Storage & runners → Private Boxes**, enable **Personal** or **Trusted builds** per project. Reuse is off by default. A Box belongs to one project, repository, provider, purpose and credential type. Each group defaults to two slots. Global running, retention and monthly limits still apply. Lowering a limit or disabling reuse leaves existing disks alone.
+
+- Personal tasks linked to an issue or pull request start on a dedicated Box. For other personal work, choose **Return to pool** on a clean task, or archive it with cleanup enabled. The server saves a Git bundle, rehearses a restore, verifies the checkout again, clears only the managed clone and pauses the Box. An open tool, dirty checkout or failed backup can block return. Inspect the task before removing files. Other files, tools, the runner journal and account state can persist on this disk.
+- For the factory, trusted issue builds use their own pool and server credentials. When several providers are available, automatic selection prefers a compatible ready Box. Scouts, area reviewers, independent reviews, integrations, reverts and untrusted work get dedicated Boxes. If capacity runs out, check the board and Storage before increasing the limits.
+- **Ready** means a slot is available for another compatible task. CodeDen verifies the runner and empty workspace again when waking it. **Held** means the handoff could not be verified. Inspect the Box in Upstash. **Outdated** means the idle Box has an older runtime. **Delete Box** permanently discards an unassigned disk, including its sign-in. Server backups stay available.
+- Use **Refresh inventory** to check ownership, account status and costs. A sign-in check records the latest known status. It cannot guarantee that a subscription has quota for the next turn. **Recent releases** lists the latest workspaces still released.
 
 ## Operating a server
+
+Run `codeden serve` as the same OS user that owns your projects. This foreground command opens no browser and omits the sign-in URL from service logs. Use `codeden status` for a health check. It exits with a nonzero code when the selected home has no healthy server. Run `codeden` from an interactive terminal on the host to open the running installation. Desktop can also attach to a server using the same home. For additional devices follow [remote access](remote-access.md). Keep a single server in charge of each home.
+
+For example, a per-user Linux service can run the following unit. Set the executable and PATH to the installed locations of CodeDen, Node, Git and your provider tools. Enable the unit through your user service manager. Keep the server account running across logout if jobs must continue unattended.
+
+```ini
+[Unit]
+Description=CodeDen server
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/codeden serve --home %h/.codeden
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/codeden/server.env
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target
+```
+
+Keep the optional environment file readable only by the server account. Stop the service before updating the package, then restart and check its status. A supervised installation leaves restarts to the service manager.
 
 Use persistent storage for the server home, its projects and the local Git object stores. Run one active server per home. A SQLite writer lock on a separate file keeps a second process from taking over the scheduler. Use a local filesystem with reliable SQLite locking. Each Box uses a process lock for the private runner connection, pause and removal while running. These locks do not replicate state or elect a leader between independent server homes. The existing authenticated runner link conveys commands, events and MCP traffic. The server keeps a home runner for local services. Keep endpoints on loopback. Choose Docker or Upstash Box in a GitHub project's settings, or select a required backend for every role. Existing sessions stay assigned. Start a new task for a different backend. Docker needs an accessible engine and permission to build images. Its initial build installs the provider CLIs. Rebuild the image when changing the environment.
 

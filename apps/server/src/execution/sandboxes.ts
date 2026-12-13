@@ -12,14 +12,17 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../db/client";
 import { listRunnerRecords } from "../events/runner-projection";
+import type { EventStore } from "../events/store";
 import type { RunnerHub } from "../runner/hub";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../services/errors";
 import { githubCloneUrl } from "../services/git-broker";
 import type { RunnerPort } from "../services/runner-port";
 import { BackendError, type ExecutionBackend } from "./backend";
+import { BoxAccounts } from "./box-accounts";
 import { BoxTransfer } from "./box-transfer";
 import { checkClone, deletedMessage, keptOutcome } from "./clone-check";
 import { RunnerLimits, remoteEnv } from "./limits";
+import { RunnerPools } from "./runner-pools";
 import { SandboxLinks } from "./sandbox-links";
 
 /** What sandboxes need of the runner hub: adding, finding and removing their runners. */
@@ -27,6 +30,8 @@ export type SandboxHub = Pick<RunnerHub, "add" | "remove" | "client" | "forRunne
 
 export interface SandboxServiceDeps {
   db: Db;
+  store?: EventStore;
+  providers?: () => ProviderInfo[];
   hub: SandboxHub;
   /** The Docker backend; absent where it can't be offered at all. */
   docker?: ExecutionBackend;
@@ -80,6 +85,10 @@ export class SandboxService {
     return this.links.inventory();
   }
   power(session: Session, wake: boolean) {
+    if (!wake) {
+      const r = this.recordFor(session);
+      if (r && r.sessionId === session.id) this.accounts.cancel(r.id);
+    }
     return this.links.power(session, wake);
   }
   recordFor(session: Pick<Session, "runnerId">) {
@@ -87,11 +96,15 @@ export class SandboxService {
   }
   readonly limits: RunnerLimits;
   readonly transfer: BoxTransfer;
+  readonly pools: RunnerPools;
+  readonly accounts: BoxAccounts;
   private readonly placing = new Set<string>();
   constructor(private readonly deps: SandboxServiceDeps) {
     this.limits = new RunnerLimits(deps.settings, deps.home);
     this.links = new SandboxLinks(deps, this.limits);
-    this.transfer = new BoxTransfer(deps, this.limits);
+    this.pools = new RunnerPools(deps, this.links, this.limits);
+    this.accounts = new BoxAccounts(deps, this.pools, this.limits);
+    this.transfer = new BoxTransfer(deps, this.limits, this.accounts);
   }
   private backend(id: string) {
     return id === "upstash-box" ? this.deps.box : this.deps.docker;
@@ -101,6 +114,20 @@ export class SandboxService {
     return policy !== "off" ? policy : (project?.execution.backend ?? "local");
   }
   assertPlacement(s: Session) {
+    const current = s.runnerId ? this.recordFor(s) : undefined;
+    if (
+      current?.pool &&
+      (current.sessionId !== s.id ||
+        current.projectId !== s.projectId ||
+        current.pool.phase !== "leased" ||
+        current.pool.provider !== s.provider ||
+        current.pool.identity !== (s.boxIdentity ?? current.pool.identity))
+    )
+      throw new ServiceError(
+        409,
+        "runner_required",
+        "The private Box belongs to a different task or provider. Start a new task.",
+      );
     const required = this.deps.settings?.().remoteOnly ?? "off";
     if (required === "off") return;
     if ((s.runnerId && this.recordFor(s)?.backend !== required) || (!s.runnerId && s.worktreePath))
@@ -200,9 +227,37 @@ export class SandboxService {
       sandboxRefFor(r.sandboxRef, r.backend),
       r.imageVersion,
     );
+    this.accounts.observe(r.id, result.signedIn);
     if (!result.signedIn)
       throw new RunnerLoginRequired({ name: `codeden-${r.id}`, command: result.command });
     return result.env;
+  }
+  identityFor(
+    s: { role: Role; startedBy: Session["startedBy"]; useSubscription?: boolean },
+    project: Project | null,
+    provider?: ProviderInfo,
+  ): Session["boxIdentity"] {
+    const manual = s.role === "agent" && s.startedBy.kind === "user";
+    const target = this.target(project);
+    const canLogin = manual && provider && this.interactive(target, provider.capabilities);
+    if (s.useSubscription && !canLogin)
+      throw new ServiceError(
+        400,
+        "runner_login",
+        "Select a supported private Box and enable device sign-in first.",
+      );
+    if (
+      !this.sandboxed(s.role, project) ||
+      !provider ||
+      target !== "upstash-box" ||
+      provider.capabilities.credentialFree
+    )
+      return;
+    if (canLogin && (s.useSubscription || !remoteEnv(provider.id, provider.capabilities)))
+      return "subscription";
+    if (!remoteEnv(provider.id, provider.capabilities))
+      throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
+    return "delegated";
   }
   /** Refuse incompatible project and provider configurations before provisioning. */
   assertStartable(role: Role, project: Project | null, provider: ProviderInfo | undefined): void {
@@ -222,6 +277,12 @@ export class SandboxService {
   /** Placement is decided before an agent or role can start. */
   wants(session: Session, project: Project | null, opts: { fork?: boolean } = {}): boolean {
     this.assertPlacement(session);
+    if (session.boxIdentity && !session.runnerId && this.target(project) !== "upstash-box")
+      throw new ServiceError(
+        409,
+        "runner_required",
+        "Restore the Upstash Box execution policy to continue this task.",
+      );
     if (opts.fork && this.sandboxed(session.role, project))
       throw new ServiceError(409, "runner_required", "Start a new task for this runner");
     return this.sandboxed(session.role, project) && !session.runnerId;
@@ -272,91 +333,118 @@ export class SandboxService {
       const items = await this.deps.box.list();
       this.limits.observe(listRunnerRecords(this.deps.db), items);
     }
-    return this.limits.admit(target, listRunnerRecords(this.deps.db), true, async () => {
-      const docker = this.backend(target);
-      const status = await this.dockerStatus(project ?? undefined, {}, target);
-      if (!docker || !status.available) {
-        const reason = [status.reason, status.fix].filter(Boolean).join(". ");
-        throw new ServiceError(503, "backend_unavailable", reason || "Docker isn't available");
-      }
-      if (
-        home &&
-        !home.capabilities.credentialFree &&
-        !remoteEnv(session.provider, home.capabilities) &&
-        !(session.startedBy?.kind === "user" && this.interactive(target, home.capabilities))
-      ) {
-        throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
-      }
-      const saved =
-        restoring && session.workspace?.backup && session.workspace.recovery
-          ? { backup: session.workspace.backup, recovery: session.workspace.recovery }
-          : null;
-      if (restoring) {
+    if (
+      session.boxIdentity === "subscription" &&
+      (target !== "upstash-box" || !home || !this.interactive(target, home.capabilities))
+    )
+      throw new ServiceError(
+        400,
+        "sandbox_credentials_unavailable",
+        "Enable private Box sign-in to resume this subscription task.",
+      );
+    const pool =
+      target === "upstash-box" && !restoring && home
+        ? this.pools.scope(
+            session,
+            project,
+            session.boxIdentity === "subscription" ||
+              (!session.boxIdentity &&
+                !remoteEnv(session.provider, home.capabilities) &&
+                !!this.interactive(target, home.capabilities)),
+          )
+        : undefined;
+    const create = (newId?: string) =>
+      this.limits.admit(target, listRunnerRecords(this.deps.db), true, async () => {
+        const docker = this.backend(target);
+        const status = await this.dockerStatus(project ?? undefined, {}, target);
+        if (!docker || !status.available) {
+          const reason = [status.reason, status.fix].filter(Boolean).join(". ");
+          throw new ServiceError(503, "backend_unavailable", reason || "Docker isn't available");
+        }
         if (
-          !saved ||
-          !docker.recovery ||
-          target !== "upstash-box" ||
-          project?.kind !== "github" ||
-          session.workspace?.backend !== target
-        )
-          throw new BackendError("Restore this workspace on its original Upstash Box backend.");
-        await docker.recovery.verify(session, saved);
-      }
-      const { image } = await docker.prepare((line) => this.deps.log?.(`docker: ${line}`));
-      const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
-      const generation = listRunnerRecords(this.deps.db).filter(
-        (r) => r.sessionId === session.id && r.backend === target,
-      ).length;
-      const recordId =
-        target === "upstash-box"
-          ? createHash("sha256")
-              .update(generation ? `${session.id}/${generation}` : session.id)
-              .digest("hex")
-              .slice(0, 24)
-          : `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
-      const ref = await docker.provision({
-        recordId,
-        sessionId: session.id,
-        projectId: project?.id ?? session.id,
-        image,
-        cpus: limits.cpus,
-        memoryMb: limits.memoryMb,
-        fake: this.deps.fake,
-      });
-      try {
-        this.limits.record(recordId, target, true);
-        const { runnerId, providers } = await this.links.connect(
-          docker,
-          recordId,
-          ref,
-          session,
-          project,
-        );
-        if (!providers.includes(session.provider)) {
+          home &&
+          !home.capabilities.credentialFree &&
+          !remoteEnv(session.provider, home.capabilities) &&
+          !(session.startedBy?.kind === "user" && this.interactive(target, home.capabilities))
+        ) {
           throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
         }
-        if (saved && docker.recovery && project?.kind === "github")
-          await docker.recovery.restore(
+        const saved =
+          restoring && session.workspace?.backup && session.workspace.recovery
+            ? { backup: session.workspace.backup, recovery: session.workspace.recovery }
+            : null;
+        if (restoring) {
+          if (
+            !saved ||
+            !docker.recovery ||
+            target !== "upstash-box" ||
+            project?.kind !== "github" ||
+            session.workspace?.backend !== target
+          )
+            throw new BackendError("Restore this workspace on its original Upstash Box backend.");
+          await docker.recovery.verify(session, saved);
+        }
+        const { image } = await docker.prepare((line) => this.deps.log?.(`docker: ${line}`));
+        const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
+        const generation = listRunnerRecords(this.deps.db).filter(
+          (r) => r.sessionId === session.id && r.backend === target,
+        ).length;
+        const recordId =
+          newId ??
+          (restoring
+            ? randomBytes(12).toString("hex")
+            : target === "upstash-box"
+              ? createHash("sha256")
+                  .update(generation ? `${session.id}/${generation}` : session.id)
+                  .digest("hex")
+                  .slice(0, 24)
+              : `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`);
+        const ref = await docker.provision({
+          recordId,
+          sessionId: session.id,
+          projectId: project?.id ?? session.id,
+          image,
+          cpus: limits.cpus,
+          memoryMb: limits.memoryMb,
+          fake: this.deps.fake,
+        });
+        try {
+          this.limits.record(recordId, target, true);
+          const { runnerId, providers } = await this.links.connect(
+            docker,
+            recordId,
             ref,
             session,
-            saved,
-            githubCloneUrl(project.github.owner, project.github.repo),
+            project,
+            pool,
           );
-        return runnerId;
-      } catch (error) {
-        await this.deps.hub.remove(recordId).catch(() => undefined);
-        try {
-          await docker.remove(ref);
-          await this.deps.hub.remove(recordId, { deleted: true });
-          this.limits.record(recordId, target, false);
-        } catch {
-          throw new BackendError(
-            "The new runner failed and cleanup could not be confirmed. Check Storage & runners before retrying.",
-          );
+          if (!providers.includes(session.provider)) {
+            throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
+          }
+          if (saved && docker.recovery && project?.kind === "github")
+            await docker.recovery.restore(
+              ref,
+              session,
+              saved,
+              githubCloneUrl(project.github.owner, project.github.repo),
+            );
+          if (pool) this.pools.claim(recordId, session, pool, runnerId);
+          return runnerId;
+        } catch (error) {
+          await this.deps.hub.remove(recordId).catch(() => undefined);
+          try {
+            await docker.remove(ref);
+            await this.deps.hub.remove(recordId, { deleted: true });
+            this.limits.record(recordId, target, false);
+          } catch {
+            throw new BackendError(
+              "The new runner failed and cleanup could not be confirmed. Check Storage & runners before retrying.",
+            );
+          }
+          throw error;
         }
-        throw error;
-      }
-    });
+      });
+    return pool && project ? this.pools.allocate(session, project, pool, create) : create();
   }
 
   /**
@@ -387,6 +475,7 @@ export class SandboxService {
         message:
           "The Box disk is retained until an independent recovery source has been verified. Use Back up and delete Box in Storage & runners.",
       };
+    this.accounts.cancel(record.id);
     if (record.backend === "upstash-box")
       this.limits.observe([record], await docker.list().catch(() => []));
     const check = await checkClone({

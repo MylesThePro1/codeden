@@ -99,11 +99,21 @@ export function chooseAgent(
   project: Project,
   wanted: AgentWanted,
   what: string,
+  trustedBuilder = false,
 ): AgentChoice | AgentWait {
-  const available = ctx.sessions.providers(project.id);
+  const providers = ctx.sessions.providers(project.id);
+  const slots = providers.map((id) => ({
+    id,
+    ...ctx.sessions.placement(project, id, trustedBuilder),
+  }));
+  const available = slots.filter((s) => !s.reason).map((s) => s.id);
+  if (providers.length && !available.length)
+    return { waiting: `Waiting for ${what} capacity. ${slots[0]?.reason}` };
   const blocked = ctx.sessions.unavailable(project.id);
   const chosen = wanted.provider !== "auto";
-  if (blocked.length === 0) {
+  const warm = slots.find((s) => s.warm && !s.reason);
+  if (!chosen && warm) return { provider: warm.id, model: null, effort: null };
+  if (blocked.length === 0 && providers.length === available.length) {
     return {
       provider: wanted.provider,
       model: chosen ? wanted.model : null,
