@@ -6,6 +6,14 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.8.0] - 2026-12-13
+
+### Changed
+
+- CodeDen now releases verified clean worktrees after a day of inactivity or 30 minutes after merge, including on existing installations. Pin work, review storage, save changes and restore the exact revision in Settings → Storage & runners.
+- Finish a task without hiding its conversation, start a follow-up from the latest default branch, and run Factory reviews in isolated checkouts.
+- Set disk and runner limits, pause idle sandboxes, and optionally require Docker or experimental Upstash Box execution for every role.
+
 ## [0.7.21] - 2026-12-13
 
 ### Added
