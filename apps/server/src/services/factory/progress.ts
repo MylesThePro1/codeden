@@ -7,6 +7,7 @@ import {
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
+import type { CommitChecks } from "./github-port";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { MERGED_AFTER } from "./merge";
@@ -173,6 +174,7 @@ export async function advanceWatching(
   project: Project,
   loop: FactoryLoop,
   item: FactoryItem,
+  checks?: Promise<CommitChecks>,
 ): Promise<FactoryLoop> {
   const done = (note: string | null) => {
     ctx.store.updateItem(item.id, (i) => ({
@@ -190,9 +192,9 @@ export async function advanceWatching(
     return item.source === "revert" ? revertLanded(ctx, project, loop, item) : loop;
   };
   const age = ctx.now().getTime() - Date.parse(item.mergedAt ?? item.updatedAt);
-  let state: Awaited<ReturnType<typeof ctx.github.commitChecks>>;
+  let state: CommitChecks;
   try {
-    state = await ctx.github.commitChecks(project.id, item.mergeSha);
+    state = await (checks ?? ctx.github.commitChecks(project.id, item.mergeSha));
   } catch (error) {
     if (item.source === "revert") return awaitRevertCi(ctx, project, loop, item, "none", age);
     const detail = `Could not read CI on ${baseBranchOf(project)} for ${item.mergeSha.slice(0, 7)}: ${errorMessage(error)}`;

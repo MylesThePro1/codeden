@@ -10,7 +10,7 @@ import { decideReview } from "./agent-review";
 import { settleApproval, verdictHead } from "./approval";
 import { codeFiles, evaluateChecks, hasTestResults, sameChecks } from "./checks";
 import { CI_KICK_NUDGE, kickCi } from "./ci-kick";
-import { inspectCi } from "./ci-watch";
+import { inspectCi, readVerification, type VerificationRead } from "./ci-watch";
 import { type FactoryContext, visionOf } from "./context";
 import { handleFailure } from "./failures";
 import type { FactoryPr, PrEvidence } from "./github-port";
@@ -57,8 +57,10 @@ export async function advanceVerifying(
   project: Project,
   loop: FactoryLoop,
   item: FactoryItem,
+  ahead?: Promise<VerificationRead> | VerificationRead,
 ): Promise<FactoryLoop> {
   if (!item.pr) return failItem(ctx, loop, item, "The item has no pull request");
+  const original = item.pr.number;
   item = adoptAgentPr(ctx, project, item);
   if (!item.pr) return loop;
   // Its builder or reviewer stopped on purpose, with a reason: that call, never a failure
@@ -77,9 +79,11 @@ export async function advanceVerifying(
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, ready_checked: at } }));
   }
-  let pr: FactoryPr;
+  let read: VerificationRead;
   try {
-    pr = await ctx.github.prDetails(project.id, item.pr.number);
+    read = await (ahead && item.pr.number === original
+      ? ahead
+      : readVerification(ctx, loop, item, item.pr.number));
   } catch (error) {
     const at = ctx.now();
     const since = item.nudges.ci_unavailable ?? at.toISOString();
@@ -103,12 +107,13 @@ export async function advanceVerifying(
       );
     return loop;
   }
+  const { pr } = read;
   if (pr.ref.state === "merged" || pr.ref.state === "closed") {
     prDecidedOutside(ctx, item, pr.ref);
     return loop;
   }
   // What it changes, for overlap-aware scheduling of the queue (`overlap.ts`).
-  ctx.prFiles.set(project.id, pr.ref.number, pr.files);
+  ctx.prFiles.set(project.id, pr.ref.number, changedPaths(pr));
   // Work over its spend cap moves on through the steps that start no agent turn (CI, the merge
   // queue, update-branch, the merge) and stops before one that would (`item-budget.ts`).
   const beforeAgentTurn = (current: FactoryItem) =>
@@ -170,6 +175,7 @@ export async function advanceVerifying(
   const nudgesFor = (n: FactoryItem["nudges"], review: ReviewVerdict | null) => {
     const tracked = settleConflict(trackHead(n, pr, at).nudges, pr, Boolean(review));
     delete tracked.ci_unavailable;
+    if (pr.checks !== "none") tracked.ci_reported ??= at;
     return settleApproval(n, tracked, pr, review, at);
   };
   const head = trackHead(item.nudges, pr, at);
@@ -182,7 +188,7 @@ export async function advanceVerifying(
   const age = item.nudges.verifying
     ? Math.min(headAge, now.getTime() - Date.parse(item.nudges.verifying))
     : headAge;
-  const ci = await inspectCi(ctx, loop, item, pr, { age, headAge }, kicking);
+  const ci = inspectCi(ctx, loop, item, read, { age, headAge }, kicking);
   const { checks, outcome } = evaluateChecks({
     pr,
     issueTitle: item.issue?.title ?? item.title,

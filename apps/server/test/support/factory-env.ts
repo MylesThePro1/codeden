@@ -252,6 +252,9 @@ export function createFactoryEnv(
       });
       return { status: "started", sessionId: session.id };
     },
+    steer: async (sessionId: string, input: { text: string }) => {
+      env.messages.push({ sessionId, text: input.text });
+    },
     send: async (
       sessionId: string,
       req: { input: { text: string }; whenBusy?: string },
