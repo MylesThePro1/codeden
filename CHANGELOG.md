@@ -6,6 +6,19 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.9.0] - 2026-12-13
+
+### Added
+
+- **Keep a task when you delete its Upstash Box.** In Settings → Storage & runners, back up an idle task to the server. CodeDen checks a trial restore before deleting the Box. Restore on a fresh Box from Settings or by sending a message.
+- **See cloud usage and capacity limits.** Storage shows server backup size and available provider counters for current Boxes alongside the monthly estimate. If the account is full, CodeDen explains that paused Boxes still count.
+- **Sign in to Codex on a private Upstash Box.** Enable device sign-in in Storage & runners, then follow the terminal instructions for the named Box. CodeDen waits for approval before starting your task. Unattended jobs use delegated provider credentials.
+
+### Changed
+
+- **Run factory audits on the assigned runner.** Remote builds must pass the configured audit on a clean checkout at the pull request revision. The factory accounts for runner credentials and capacity, pauses finished Boxes and can automatically back up and delete clean ones when enabled.
+- **Protect active runners.** CodeDen checks for a competing server using the same home and locks each remote Box connection. Storage keeps observed monthly compute usage across Box deletion and flags incomplete billing data.
+
 ## [0.8.0] - 2026-12-13
 
 ### Changed
