@@ -235,6 +235,8 @@ async function startOwnedServer(
     },
     onReady: (runnerId) => {
       services.checksLoop.onRunnerReady();
+      // Starts queued sessions that waited for a draining or missing runner (#27).
+      services.lifecycle.drainQueue();
       void services.recovery.onRunnerReady(runnerId);
     },
     requestTimeoutFloorMs: opts.runnerRequestTimeoutFloorMs,

@@ -54,6 +54,8 @@ export type FileEditCall = Extract<ToolCallItem, { toolKind: "file_edit" }>;
 export interface PendingStart {
   input?: UserInput;
   workspace: WorkspaceRequest;
+  /** Starts tried while the runner was draining or away, for the retry backoff (#27). */
+  attempts?: number;
 }
 
 /**

@@ -50,26 +50,33 @@ const ENDED = new Set(["stopped", "completed"]);
  */
 export class SessionLifecycle {
   private drainScheduled = false;
+  /** When the armed drain fires, so an earlier one can replace it. */
+  private drainAt = 0;
   /** Sessions whose title is being generated. */
   private readonly titling = new Set<string>();
   private unsubscribe: (() => void) | undefined;
 
   constructor(private readonly deps: LifecycleDeps) {}
 
+  /** The armed queue drain (at the earliest retry time, or 30 s at most). */
   private admissionTimer?: NodeJS.Timeout;
+  /** The 30 s sweep of starts that made no progress (#5), separate from the queue drain. */
+  private sweepTimer?: NodeJS.Timeout;
   start(): void {
-    this.admissionTimer = setInterval(() => {
-      if (this.deps.repo.queued().some((s) => s.workspace?.waiting)) this.scheduleDrain();
-      // A start that made no progress for 10 minutes explains itself and offers Retry (#5).
-      this.deps.sessions.sweepStalledStarts();
-    }, 30000);
-    this.admissionTimer.unref?.();
+    // A start that made no progress for 10 minutes explains itself and offers Retry (#5).
+    this.sweepTimer = setInterval(() => this.deps.sessions.sweepStalledStarts(), 30000);
+    this.sweepTimer.unref?.();
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
     this.scheduleDrain();
   }
 
   stop(): void {
-    clearInterval(this.admissionTimer);
+    clearTimeout(this.admissionTimer);
+    this.admissionTimer = undefined;
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    this.drainScheduled = false;
+    this.drainAt = 0;
     this.unsubscribe?.();
   }
 
@@ -87,6 +94,23 @@ export class SessionLifecycle {
       const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
       if (blockers.length === 0) this.deps.sessions.startQueued(session);
     });
+    this.armRetry();
+  }
+
+  /**
+   * Wake the queue at the earliest `waiting.retryAt` (a draining runner, a limit, a sign-in),
+   * and at least every 30 s as a fallback for anything that finished without an event.
+   */
+  private armRetry(): void {
+    if (this.admissionTimer) return;
+    const now = Date.now();
+    let at = now + 30_000;
+    for (const session of this.deps.repo.queued()) {
+      const waiting = session.workspace?.waiting;
+      const retryAt = waiting ? Date.parse(waiting.retryAt) : Number.NaN;
+      if (Number.isFinite(retryAt) && retryAt < at) at = retryAt;
+    }
+    this.scheduleDrain(Math.max(250, at - now));
   }
 
   private onEvents(events: RawEventEnvelope[]): void {
@@ -142,17 +166,24 @@ export class SessionLifecycle {
     }
   }
 
-  private scheduleDrain(): void {
-    if (this.drainScheduled) return;
+  private scheduleDrain(waitMs = 0): void {
+    const at = Date.now() + waitMs;
+    // An event may move the drain earlier, never later than the one already armed.
+    if (this.drainScheduled && this.drainAt <= at) return;
+    clearTimeout(this.admissionTimer);
     this.drainScheduled = true;
-    setImmediate(() => {
+    this.drainAt = at;
+    this.admissionTimer = setTimeout(() => {
       this.drainScheduled = false;
+      this.drainAt = 0;
+      this.admissionTimer = undefined;
       try {
         this.drainQueue();
       } catch (error) {
         this.deps.log?.(`queue: ${errorMessage(error)}`);
       }
-    });
+    }, waitMs);
+    this.admissionTimer.unref?.();
   }
 
   /**

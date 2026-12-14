@@ -184,7 +184,11 @@ export const turns = sqliteTable(
     /** What the turn was for (`TurnKind`, from its `turn.started`); null: `work`. */
     kind: text("kind").$type<TurnKind>(),
   },
-  (t) => [primaryKey({ columns: [t.sessionId, t.id] })],
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.id] }),
+    // Paging a transcript reads a thread's turns in start order (#27).
+    index("turns_thread").on(t.sessionId, t.threadId, t.startedAt),
+  ],
 );
 
 export const items = sqliteTable(
@@ -204,6 +208,8 @@ export const items = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.sessionId, t.id] }),
     index("items_thread").on(t.sessionId, t.threadId, t.position),
+    // A transcript page reads a few turns' items, not a whole thread's (#27).
+    index("items_turn").on(t.sessionId, t.threadId, t.turnId),
   ],
 );
 

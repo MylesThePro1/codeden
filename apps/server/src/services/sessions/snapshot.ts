@@ -11,6 +11,12 @@ type Deps = Pick<AppServices, "db" | "store" | "artifacts">;
 
 /** Ids per `IN (...)` list, well under SQLite's bound-parameter limit. */
 const IN_CHUNK = 500;
+/**
+ * How many root turns one request reaches back to open at an item (a search hit). A hit older
+ * than that opens the latest page instead: reading from it to the end would be the whole
+ * session, which is exactly the unbounded load opening a chat must never do (#27).
+ */
+const MAX_REACH_TURNS = 100;
 
 /**
  * `GET /api/sessions/:id/snapshot`: the whole session, or with `q.turns` only the latest root
@@ -79,7 +85,7 @@ export function sessionSnapshot(
   if (q.item !== undefined) {
     const turnId = rootTurnOf(s, sessionId, q.item, allThreads, rootId);
     const at = turnId ? rootTurns.findIndex((t) => t.id === turnId) : -1;
-    if (at !== -1 && at < start) start = at;
+    if (at !== -1 && at < start) start = Math.max(at, end - MAX_REACH_TURNS);
   }
   const page = rootTurns.slice(start, end);
   const pageTurnIds = page.map((t) => t.id);
