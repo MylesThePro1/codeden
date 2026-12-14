@@ -60,6 +60,8 @@ export class SessionLifecycle {
   start(): void {
     this.admissionTimer = setInterval(() => {
       if (this.deps.repo.queued().some((s) => s.workspace?.waiting)) this.scheduleDrain();
+      // A start that made no progress for 10 minutes explains itself and offers Retry (#5).
+      this.deps.sessions.sweepStalledStarts();
     }, 30000);
     this.admissionTimer.unref?.();
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
@@ -117,11 +119,14 @@ export class SessionLifecycle {
     if (sessionsChanged) this.scheduleDrain();
   }
 
-  /** Name an untitled session after its first user message (§7.4). Never throws. */
+  /**
+   * Name an untitled session after its first user message (§7.4). Never throws, and skipped
+   * while the machine is busy with another session's turn: a title can wait for a free one.
+   */
   private async titleFromFirstMessage(sessionId: string, text: string): Promise<void> {
     if (this.titling.has(sessionId)) return;
     const session = this.deps.repo.find(sessionId)?.session;
-    if (!session || session.title) return;
+    if (!session || session.title || this.deps.repo.busy(sessionId)) return;
     this.titling.add(sessionId);
     try {
       const title = await this.deps.utility.sessionTitle({
@@ -190,6 +195,7 @@ export class SessionLifecycle {
       if (
         !session.title &&
         !this.titling.has(sessionId) &&
+        !this.deps.repo.busy(sessionId) &&
         settings.utilityModel.jobs.sessionTitles
       ) {
         const title = await this.deps.utility.sessionTitle(ctx);

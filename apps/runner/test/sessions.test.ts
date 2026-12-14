@@ -144,6 +144,24 @@ describe("session hosting", () => {
     ).rejects.toMatchObject({ code: "unknown_session" });
   });
 
+  it("refuses a second open of a session it hosts or is opening (Retry never doubles it)", async () => {
+    await server.request(start("twice", home, "hello"));
+    await server.waitFor(turnCompleted("twice"), 20_000);
+    await expect(server.request(start("twice", home, "again"))).rejects.toMatchObject({
+      code: "session_exists",
+    });
+    // One provider process was opened, not two.
+    const opens = server
+      .events()
+      .filter(
+        (m) =>
+          m.event.kind === "session.process" &&
+          m.event.sessionId === "twice" &&
+          m.event.state === "starting",
+      );
+    expect(opens).toHaveLength(1);
+  });
+
   it("drains: waits for running turns, refuses new work, then exits", async () => {
     let shutdown = false;
     await server.close();

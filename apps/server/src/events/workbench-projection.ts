@@ -16,7 +16,7 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
   switch (e.type) {
     case "session.setup": {
       const row = tx
-        .select({ startMeta: sessions.startMeta })
+        .select({ startMeta: sessions.startMeta, workspace: sessions.workspace })
         .from(sessions)
         .where(eq(sessions.id, e.payload.sessionId))
         .get();
@@ -28,7 +28,22 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
         queuedBehind: [],
       };
       const startMeta = { ...meta, setup: mergeSetupStep(meta.setup ?? [], e.payload.step) };
-      tx.update(sessions).set({ startMeta }).where(eq(sessions.id, e.payload.sessionId)).run();
+      // The start's real step, from the runner: setup output is progress (a fresh `since`).
+      const starting = row.workspace?.starting;
+      const workspace = starting
+        ? {
+            ...row.workspace,
+            starting: {
+              step: "setup" as const,
+              detail: e.payload.step.command,
+              since: e.payload.step.updatedAt,
+            },
+          }
+        : undefined;
+      tx.update(sessions)
+        .set({ startMeta, ...(workspace ? { workspace } : {}) })
+        .where(eq(sessions.id, e.payload.sessionId))
+        .run();
       return;
     }
     case "checkpoint.created": {

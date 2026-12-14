@@ -1,6 +1,12 @@
-import { type Session, UserInput, type UserInputInit } from "@codeden/contracts";
+import {
+  type Session,
+  UserInput,
+  type UserInputInit,
+  type WorkspaceStarting,
+} from "@codeden/contracts";
 import { Loader2 } from "lucide-react";
 import { useMemo } from "react";
+import { startStepText } from "@/lib/start-step";
 import { UserMessage } from "./messages";
 
 /**
@@ -11,13 +17,17 @@ import { UserMessage } from "./messages";
 export function FirstMessage({
   input,
   status,
+  starting,
 }: {
   input: UserInputInit;
   /** The session's status: a note says what it waits for while it is starting or queued. */
   status: Session["status"];
+  /** The real step of the start (waiting for a slot, workspace, setup, agent), when known. */
+  starting?: WorkspaceStarting;
 }) {
-  const note =
-    status === "starting"
+  const note = starting
+    ? startStepText(starting)
+    : status === "starting"
       ? "Starting the session…"
       : status === "queued"
         ? "Queued behind running work…"
