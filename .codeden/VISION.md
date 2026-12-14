@@ -184,7 +184,7 @@ Things the factory never does, so they never come up for approval:
 - Spending money, paid services, new accounts or credentials.
 - Publishing to the official package on npm, or writing to the official repository or
   anyone else's fork. Reading them is fine.
-- Rebasing or force-pushes our `main`.
+- Rebasing or force-pushing our `main`.
 - Widening what agents may do, or weakening the risk classifier. Changes there only
   tighten or fix.
 - Removing or weakening a goal, a principle or a safety line in this file.
