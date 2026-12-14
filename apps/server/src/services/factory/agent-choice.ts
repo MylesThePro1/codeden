@@ -9,6 +9,7 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
+import { findModel, highestEffort } from "../providers/model-choice";
 import { earliestUntil, untilText } from "./availability";
 import type { FactoryContext } from "./context";
 
@@ -154,7 +155,12 @@ export function chooseAgent(
         provider: target.provider,
         model,
         speed: model === target.model ? target.speed : undefined,
-        effort: model === target.model ? target.effort : null,
+        // A list entry runs at the highest level its model supports; the primary keeps what
+        // the settings asked (or the model's own default).
+        effort:
+          model === target.model
+            ? target.effort
+            : highestEffort(findModel(ctx.sessions.provider(target.provider), model)),
       };
     }
   }

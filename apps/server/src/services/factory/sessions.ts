@@ -5,6 +5,7 @@ import {
   type FactoryItem,
   isActiveSession,
   type ModelInfo,
+  type ProviderInfo,
   type ReasoningEffort,
   type Session,
   StartSessionRequest,
@@ -228,6 +229,11 @@ export class FactorySessions {
   /** The models a provider lists (aliases with the full ids they run), from the runner. */
   models(provider: string): ModelInfo[] {
     return this.deps.runner.providers().find((p) => p.id === provider)?.models ?? [];
+  }
+
+  /** A provider as the runner reports it, models included. */
+  provider(id: string): ProviderInfo | undefined {
+    return this.deps.runner.providers().find((p) => p.id === id);
   }
 
   /**
