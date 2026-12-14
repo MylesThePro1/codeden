@@ -5,7 +5,7 @@ import type { FactoryPr } from "./github-port";
 import { restoreInherited } from "./inherited-ci";
 import { overBudgetNote, overItemBudget } from "./item-budget";
 import { prDecidedOutside } from "./merge";
-import { changedPaths } from "./policy";
+import { changedPaths, clearFailures } from "./policy";
 import {
   advanceConflicting,
   baseBranchOf,
@@ -63,7 +63,8 @@ export async function advanceOwned(
 ): Promise<FactoryLoop> {
   if (!item.pr) {
     const original = rebuildOriginal(item);
-    if (original) await advanceOriginal(ctx, project, item, original);
+    if (original && (await advanceOriginal(ctx, project, item, original)))
+      return clearFailures(loop);
     return loop;
   }
   // An integrator that opened a new PR for the work: the item follows it (still a person's to
@@ -75,8 +76,7 @@ export async function advanceOwned(
   // Merged or closed by a person: the synced PR says so, no API call.
   const ref = ctx.github.prRef(project.id, item.pr.number);
   if (ref && (ref.state === "merged" || ref.state === "closed")) {
-    prDecidedOutside(ctx, item, ref);
-    return loop;
+    return prDecidedOutside(ctx, item, ref) ? clearFailures(loop) : loop;
   }
   // A failure outside its code goes back to verification by itself (`recover.ts`).
   if (recoverable(item)) return loop;
@@ -96,8 +96,7 @@ export async function advanceOwned(
     nudges: { ...trackHead(i.nudges, pr, at).nudges, [CHECKED]: at },
   }));
   if (pr.ref.state === "merged" || pr.ref.state === "closed") {
-    prDecidedOutside(ctx, current, pr.ref);
-    return loop;
+    return prDecidedOutside(ctx, current, pr.ref) ? clearFailures(loop) : loop;
   }
   if (pr.mergeable !== "conflicting") {
     const resolved = rebaseAsks(item) > 0 && pr.mergeable === "mergeable";
@@ -176,23 +175,23 @@ async function advanceOriginal(
   project: Project,
   item: FactoryItem,
   original: NonNullable<FactoryItem["pr"]>,
-): Promise<void> {
+): Promise<boolean> {
   const decided = (ref: GitHubPrRef | null): ref is GitHubPrRef =>
     ref?.state === "merged" || ref?.state === "closed";
   // The synced PR says so without an API call; GitHub itself is read every few minutes.
   let ref = ctx.github.prRef(project.id, original.number);
   if (!decided(ref)) {
-    if (!due(ctx, item)) return;
+    if (!due(ctx, item)) return false;
     try {
       ref = (await ctx.github.prDetails(project.id, original.number)).ref;
     } catch (error) {
       note(ctx, item, `Could not read #${original.number}: ${errorMessage(error)}`);
-      return;
+      return false;
     }
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, [CHECKED]: at } }));
   }
-  if (decided(ref)) prDecidedOutside(ctx, item, ref);
+  return decided(ref) ? prDecidedOutside(ctx, item, ref) : false;
 }
 
 /**

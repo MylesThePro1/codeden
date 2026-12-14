@@ -11,8 +11,10 @@ import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
+import { RoleModelList } from "./role-model-list";
 import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
@@ -107,6 +109,7 @@ export function GeneralSettings() {
       </SettingsSection>
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
+      <ModelDataPolicySettings />
       <SettingsSection title="Background work">
         <SettingRow
           label="Automations"
@@ -155,39 +158,47 @@ export function ProviderSettings() {
           const current = settings.providers[role];
           const auto = current.provider === "auto";
           return (
-            <SettingRow key={role} label={label} help={help}>
-              <div className="rounded-lg border border-border px-1 py-0.5">
-                <ModelPicker
-                  providers={providers}
-                  align="end"
-                  placeholder="Auto"
-                  value={
-                    auto
-                      ? null
-                      : {
-                          provider: current.provider,
-                          model: current.model,
-                          effort: current.effort,
-                          speed: current.speed ?? null,
-                        }
-                  }
-                  onChange={(next) => update({ providers: { [role]: next } })}
-                  footer={(close) => (
-                    <PickerFooterChoice
-                      active={auto}
-                      onClick={() => {
-                        update({
-                          providers: {
-                            [role]: { provider: "auto", model: null, effort: null, speed: null },
-                          },
-                        });
-                        close();
-                      }}
-                    >
-                      Auto: the first ready provider and its default model
-                    </PickerFooterChoice>
-                  )}
-                />
+            <SettingRow key={role} label={label} help={help} stacked>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="rounded-lg border border-border px-1 py-0.5">
+                  <ModelPicker
+                    providers={providers}
+                    align="end"
+                    placeholder="Auto"
+                    value={
+                      auto
+                        ? null
+                        : {
+                            provider: current.provider,
+                            model: current.model,
+                            effort: current.effort,
+                            speed: current.speed ?? null,
+                          }
+                    }
+                    onChange={(next) => update({ providers: { [role]: next } })}
+                    footer={(close) => (
+                      <PickerFooterChoice
+                        active={auto}
+                        onClick={() => {
+                          update({
+                            providers: {
+                              [role]: { provider: "auto", model: null, effort: null, speed: null },
+                            },
+                          });
+                          close();
+                        }}
+                      >
+                        Auto: the first ready provider and its default model
+                      </PickerFooterChoice>
+                    )}
+                  />
+                </div>
+                <div className="min-w-0 flex-1 basis-64">
+                  <div className="mb-1 text-2xs font-medium text-muted-foreground">
+                    Models in order, tried when this one is limited
+                  </div>
+                  <RoleModelList role={role} providers={providers} />
+                </div>
               </div>
             </SettingRow>
           );

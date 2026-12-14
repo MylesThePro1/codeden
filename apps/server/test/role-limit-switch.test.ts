@@ -1,0 +1,165 @@
+import {
+  type ProviderInfo,
+  type RawEventEnvelope,
+  type Session,
+  Settings,
+  type UserInput,
+} from "@codeden/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { RoleLimitSwitch } from "../src/services/orchestration/role-limit-switch";
+import type { StoredStartMeta } from "../src/services/sessions/repo";
+
+const now = Date.parse("2026-12-13T12:00:00.000Z");
+const later = (ms: number) => new Date(now + ms).toISOString();
+
+const provider = (id: string, models: { id: string; efforts?: string[] }[]): ProviderInfo =>
+  ({
+    id,
+    displayName: id,
+    capabilities: { readOnly: true, reasoningEffort: true },
+    models: models.map((m) => ({ id: m.id, label: m.id, efforts: m.efforts ?? [] })),
+  }) as unknown as ProviderInfo;
+
+const session = (over: Partial<Session> = {}): Session =>
+  ({
+    id: "s1",
+    role: "pm",
+    projectId: null,
+    provider: "opencode",
+    model: "a",
+    status: "failed",
+    rootThreadId: "t1",
+    ...over,
+  }) as Session;
+
+function env(opts: { providers?: ProviderInfo[]; settings?: string[]; clock?: () => number }) {
+  let current = session();
+  let meta: StoredStartMeta | null = null;
+  const appended: unknown[] = [];
+  const inbox: unknown[] = [];
+  const updates: { id: string; req: unknown }[] = [];
+  const queued: unknown[] = [];
+  const timers: { fn: () => void; ms: number }[] = [];
+  const fallBack = vi.fn(async () => undefined);
+  const switcher = new RoleLimitSwitch({
+    store: { append: (events: unknown[]) => void appended.push(...events) } as never,
+    repo: {
+      find: (id: string) =>
+        id === current.id ? { session: current, usage: null, startMeta: meta } : undefined,
+      setStartMeta: (_id: string, change: (m: StoredStartMeta | null) => StoredStartMeta) => {
+        meta = change(meta);
+      },
+    } as never,
+    roles: { fallBack } as never,
+    inbox: { put: (item: unknown) => void inbox.push(item) } as never,
+    projects: { get: () => undefined } as never,
+    settings: {
+      get: () =>
+        Settings.parse({
+          providers: {
+            pm: {
+              provider: "opencode",
+              model: "a",
+              models: (opts.settings ?? ["b"]).map((model) => ({ provider: "opencode", model })),
+            },
+          },
+        }),
+    } as never,
+    runner: {
+      providers: () => opts.providers ?? [provider("opencode", [{ id: "a" }, { id: "b" }])],
+    },
+    sessions: {
+      update: async (id: string, req: Partial<Session>) => {
+        updates.push({ id, req });
+        current = { ...current, ...req } as Session;
+        return current;
+      },
+      adoptQueued: (id: string, messages: unknown) => void queued.push({ id, messages }),
+    } as never,
+    ready: async () => ["opencode"],
+    timezone: () => "UTC",
+    now: opts.clock ?? (() => now),
+    setTimer: (fn, ms) => {
+      timers.push({ fn, ms });
+      return timers.length - 1;
+    },
+    clearTimer: () => {},
+  });
+  return {
+    switcher,
+    appended,
+    inbox,
+    updates,
+    queued,
+    timers,
+    fallBack,
+    meta: () => meta,
+  };
+}
+
+function failed(retryAt: string | null = later(60_000)): RawEventEnvelope {
+  return {
+    type: "agent.turn.failed",
+    sessionId: "s1",
+    payload: {
+      threadId: "t1",
+      turnId: "u1",
+      error: { kind: "usage_limit", message: "limit", retryAt },
+    },
+  } as unknown as RawEventEnvelope;
+}
+
+const input: UserInput = { text: "hello", attachments: [], from: "user" };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("RoleLimitSwitch", () => {
+  it("moves to the next model on the same provider in place and sends the message again", async () => {
+    const e = env({});
+    e.switcher.sending(session(), input, "user");
+    e.switcher.onEvents([failed()]);
+    await e.switcher.idle();
+    expect(e.fallBack).not.toHaveBeenCalled();
+    expect(e.updates).toEqual([{ id: "s1", req: { model: "b", effort: null } }]);
+    expect(e.queued).toEqual([{ id: "s1", messages: [{ input, from: "user" }] }]);
+    expect(e.meta()?.fallback?.limited["opencode::a"]).toBe(later(60_000));
+    expect(e.appended.length).toBe(1);
+    expect(e.inbox.length).toBe(0);
+  });
+
+  it("does nothing for a sign-in error", async () => {
+    const e = env({});
+    e.switcher.sending(session(), input, "user");
+    e.switcher.onEvents([
+      {
+        type: "agent.turn.failed",
+        sessionId: "s1",
+        payload: { threadId: "t1", turnId: "u1", error: { kind: "auth", message: "sign in" } },
+      } as unknown as RawEventEnvelope,
+    ]);
+    await e.switcher.idle();
+    expect(e.updates).toEqual([]);
+    expect(e.queued).toEqual([]);
+  });
+
+  it("queues the message when every model is limited, and tries again at the reset", async () => {
+    let clock = now;
+    const e = env({ clock: () => clock });
+    e.switcher.sending(session(), input, "user");
+    e.switcher.onEvents([failed(later(60_000))]);
+    await e.switcher.idle();
+    // a is limited: the switch went to b.
+    expect(e.updates.length).toBe(1);
+    // b fails as well: every model is limited, so it waits.
+    e.switcher.onEvents([failed(later(120_000))]);
+    await e.switcher.idle();
+    expect(e.timers.length).toBe(1);
+    expect(e.timers[0]?.ms).toBe(60_000);
+    // At a's reset, a is tried again and the message sent there.
+    clock = now + 60_001;
+    const before = e.queued.length;
+    e.timers[0]?.fn();
+    await settle();
+    expect(e.updates.at(-1)).toEqual({ id: "s1", req: { model: "a", effort: null } });
+    expect(e.queued.length).toBe(before + 1);
+  });
+});

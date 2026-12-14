@@ -11,7 +11,7 @@ The technical details behind CodeDen: where it keeps its data, how to configure 
 | Settings | **Settings** in the UI, stored in `<home>/settings.json` (non-secret) |
 | Usage prices and budgets | **Usage** in the UI, stored in `<home>/usage-settings.json` |
 | API keys | Settings, stored in the OS keychain |
-| Per-project setup | `.codeden/project.json` in the repo: worktree setup commands, the dev server and the project's checks |
+| Per-project setup | `.codeden/project.json` in the repo: worktree setup commands, the dev server, the project's checks and how many run at once |
 | Automations | `~/.codeden/automations/*.md` (all projects) and `<repo>/.codeden/automations/*.md` |
 | Project vision | `<repo>/.codeden/VISION.md`, or `<repo>/VISION.md` when that is missing (software and dark factory) |
 

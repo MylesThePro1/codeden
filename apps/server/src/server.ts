@@ -158,6 +158,8 @@ export interface StartServerOptions {
   sandboxConnectTimeoutMs?: number;
   /** Network interfaces for the address list (tests). */
   networkInterfaces?: () => InterfaceMap;
+  /** How many sessions may open at once per runner (#5); the machine's size by default. */
+  parallelStarts?: number;
   log?: (message: string) => void;
 }
 
@@ -278,6 +280,7 @@ async function startOwnedServer(
     locate: opts.locate,
     refreshPath: opts.refreshPath,
     utility: opts.utility,
+    presence: hub,
     userHome: opts.userHome,
     projectsDir: opts.projectsDir,
     askUserWaitMs: opts.askUserWaitMs,
@@ -293,6 +296,7 @@ async function startOwnedServer(
     worktreeCleanup: opts.worktreeCleanup,
     autoRetry: opts.autoRetry,
     gitBroker: opts.gitBroker,
+    parallelStarts: opts.parallelStarts,
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.

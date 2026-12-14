@@ -90,7 +90,9 @@ export default {
   files: ["**/*", "!**/*.map", "!**/*.d.ts"],
   afterPack: prepareNativeModules,
   protocols: [{ name: "CodeDen", schemes: ["codeden"] }],
-  publish: [{ provider: "github", owner: "leonvanzyl", repo: "codeden", releaseType: "release" }],
+  // This fork updates from its own releases: following the official feed would replace this
+  // build with the official one. app-update.yml in the built app is generated from this.
+  publish: [{ provider: "github", owner: "MylesThePro1", repo: "codeden", releaseType: "release" }],
   electronFuses: {
     // The server and runner run on the app's binary as Node.js (ELECTRON_RUN_AS_NODE).
     runAsNode: true,

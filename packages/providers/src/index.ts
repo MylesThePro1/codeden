@@ -7,6 +7,12 @@ export * from "./async-queue";
 export * from "./claude";
 export * from "./codex";
 export * from "./cursor";
+export {
+  MODEL_DATA_POLICIES,
+  type ModelDataPolicyEntry,
+  modelDataPolicy,
+  withDataPolicy,
+} from "./data-policy";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
 export * from "./image";
@@ -48,6 +54,7 @@ export {
 } from "./util/locate";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
+export { powershell, system32, systemPowershell, systemTool } from "./util/powershell";
 export {
   defaultShell,
   quoteForShell,

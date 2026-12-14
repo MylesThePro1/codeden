@@ -303,6 +303,18 @@ describe("factory API contracts (§10.1)", () => {
     const tuned = FactoryTuning.parse(agents);
     expect(FactoryTuning.parse(JSON.parse(JSON.stringify(tuned)))).toEqual(tuned);
     expect(tuned).toMatchObject(agents);
+    // Ordered model lists for builders and reviewers: empty by default, round-tripped.
+    expect(loop.tuning).toMatchObject({ builderModels: [], reviewerModels: [] });
+    const lists = {
+      builderModels: [{ provider: "opencode", model: "opencode/a" }],
+      reviewerModels: [{ provider: "codex", model: "gpt-5.5" }],
+    };
+    const withLists = FactoryTuning.parse(lists);
+    expect(FactoryTuning.parse(JSON.parse(JSON.stringify(withLists)))).toEqual(withLists);
+    expect(withLists).toMatchObject(lists);
+    expect(FactoryTuning.safeParse({ builderModels: [{ provider: "opencode" }] }).success).toBe(
+      false,
+    );
     expect(SetAutonomyModeRequest.parse({ mode: "dark_factory", tuning: agents }).tuning).toEqual(
       agents,
     );
@@ -744,6 +756,17 @@ describe("factory API contracts (§10.1)", () => {
       lastTickAt: null,
     });
     expect(status.tuning.requireCi).toBe(true);
+    // A status from before the session breakdown reads as factory-only; a counted one round-trips.
+    expect(status.factorySessions).toBe(0);
+    expect(status.openPrs).toBe(0);
+    const counted = FactoryStatus.parse({
+      ...status,
+      activeSessions: 3,
+      factorySessions: 1,
+      openPrs: 4,
+    });
+    expect(FactoryStatus.parse(JSON.parse(JSON.stringify(counted)))).toEqual(counted);
+    expect(FactoryStatus.safeParse({ ...status, factorySessions: -1 }).success).toBe(false);
     // A status from before budget resets reads as not reset; a reset one round-trips.
     expect(status.budgetResetAt).toBeNull();
     const reset = FactoryStatus.parse({ ...status, budgetResetAt: ts });

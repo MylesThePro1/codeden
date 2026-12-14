@@ -225,8 +225,15 @@ describe("OpenCode models", () => {
         efforts: [],
         isDefault: true,
         contextWindow: 200000,
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
       },
-      { id: "openai/gpt-5.5", label: "GPT-5.5", description: "OpenAI", efforts: ["medium", "max"] },
+      {
+        id: "openai/gpt-5.5",
+        label: "GPT-5.5",
+        description: "OpenAI",
+        efforts: ["medium", "max"],
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
     ]);
     expect(fallbackOpenCodeModels("down")[0]).toMatchObject({ id: "default", isDefault: true });
   });

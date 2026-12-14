@@ -39,6 +39,7 @@ import {
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { ModelRef } from "./settings";
 
 /**
  * The factory loop of software-factory and dark-factory projects (§10.1): work items, merge
@@ -446,6 +447,12 @@ const FactoryTuningFields = z.object({
   builderProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for builders on `builderProvider`; `null` (the default): that provider's default. */
   builderModel: z.string().min(1).nullable().default(null),
+  /**
+   * More models builders may run on, in order after the builder's own: one at its usage limit
+   * or unavailable gives way to the next, and new builds spread across them. Empty (the
+   * default): the provider's other models, then another provider.
+   */
+  builderModels: z.array(ModelRef).default([]),
   /** Speed only on the selected builder model. */
   builderSpeed: ModelSpeed.nullable().optional(),
   /**
@@ -492,6 +499,12 @@ const FactoryTuningFields = z.object({
   reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */
   reviewerModel: z.string().min(1).nullable().default(null),
+  /**
+   * More models reviewers may run on, in order after the reviewer's own: one at its usage
+   * limit or unavailable gives way to the next. Empty (the default): the provider's other
+   * models, then the fallback.
+   */
+  reviewerModels: z.array(ModelRef).default([]),
   /** Speed only on the selected reviewer model. */
   reviewerSpeed: ModelSpeed.nullable().optional(),
   /**
@@ -1063,7 +1076,19 @@ export const FactoryStatus = z.object({
   /** Today's merges, failures and reverts and the 7-day median time to merge. */
   stats: FactoryStats.prefault({}),
   consecutiveFailures: z.int().nonnegative(),
+  /**
+   * Agent sessions working in the project right now, whichever started them: the factory, a PM,
+   * a person or an automation (`ACTIVE_SESSION_STATUSES`, unarchived). The factory's agent limit
+   * still counts only the sessions it started (`factorySessions`).
+   */
   activeSessions: z.int().nonnegative(),
+  /** Of `activeSessions`, the ones the factory started: they hold its agent slots. */
+  factorySessions: z.int().nonnegative().default(0),
+  /**
+   * Open pull requests the project is working on, each once: every open or draft PR linked to
+   * an agent session, plus every open PR the factory owns (`wip.openPrs` is the factory's).
+   */
+  openPrs: z.int().nonnegative().default(0),
   /** The work-in-progress limit and how close the factory is to it. */
   wip: FactoryWip.prefault({}),
   /** Waiting: being classified (`candidate`) or for a free agent (`backlog`). */

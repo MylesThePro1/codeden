@@ -19,6 +19,7 @@ import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import { findModel, resolveModel } from "../providers/model-choice";
 import {
   clonesWorkspaces,
   type RunnerDeps,
@@ -35,6 +36,8 @@ import { ownBranch } from "./own-branch";
 import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
+import { clearStartStep, setStartStep } from "./start-progress";
+import { StartSlots } from "./start-slots";
 import { tokenSaverNote } from "./token-saver";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
 
@@ -70,6 +73,11 @@ export interface LauncherDeps extends RunnerDeps {
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /**
+   * How many sessions may open at once per runner (#5). Shared with the utility jobs, which
+   * yield while the machine is busy.
+   */
+  startSlots?: StartSlots;
 }
 
 /**
@@ -92,7 +100,12 @@ export interface LaunchOptions {
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
-const START_TIMEOUT_MS = 60_000;
+/**
+ * How long the server waits for `session.start`. It outlasts the provider's own start limits
+ * (20 s, then one longer 60 s wait on an overloaded machine, `OPENCODE_START_TIMEOUT_MS`), so a
+ * merely slow start is never reported as a failed run (#5).
+ */
+const START_TIMEOUT_MS = 3 * 60_000;
 /**
  * `session.start` refusals after which no provider process of the session runs on the runner:
  * it was neither hosted nor being opened (those answer `session_exists`), and this open failed.
@@ -106,7 +119,11 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
  * instead of throwing, since starts run in the background.
  */
 export class SessionLauncher {
-  constructor(private readonly deps: LauncherDeps) {}
+  private readonly slots: StartSlots;
+
+  constructor(private readonly deps: LauncherDeps) {
+    this.slots = deps.startSlots ?? new StartSlots();
+  }
 
   /**
    * Start a new session in the background: failures mark it failed (see `start`). A start the
@@ -231,72 +248,95 @@ export class SessionLauncher {
     const sessionId = session.id;
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
-    const runnerEnv = await this.credentials(runner, session);
-    if (session.workspace?.loginSince)
-      repo.workspaceUpdate([session.id], (s) => ({
+    const release = await this.takeStartSlot(runner, sessionId);
+    try {
+      setStartStep(repo, sessionId, "workspace");
+      const runnerEnv = await this.credentials(runner, session);
+      if (session.workspace?.loginSince)
+        repo.workspaceUpdate([session.id], (s) => ({
+          ...s,
+          workspace: { ...s.workspace, loginSince: undefined },
+        }));
+      const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
+      if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
+      const owner =
+        opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
+          ? repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt)
+          : undefined;
+      if (
+        owner &&
+        (repo.moving(owner.id) ||
+          owner.workspace?.releasing ||
+          ["running", "waiting", "starting"].includes(owner.status))
+      )
+        throw new ServiceError(409, "workspace_busy", "The checkout is being released");
+      repo.update(sessionId, (s) => ({
         ...s,
-        workspace: { ...s.workspace, loginSince: undefined },
-      }));
-    const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
-    if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
-    const owner =
-      opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
-        ? repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt)
-        : undefined;
-    if (
-      owner &&
-      (repo.moving(owner.id) ||
-        owner.workspace?.releasing ||
-        ["running", "waiting", "starting"].includes(owner.status))
-    )
-      throw new ServiceError(409, "workspace_busy", "The checkout is being released");
-    repo.update(sessionId, (s) => ({
-      ...s,
-      cwd: ws.cwd,
-      worktreePath: ws.worktreePath,
-      workspace: ws.worktreePath
-        ? {
-            ...s.workspace,
-            backend: "local",
-            generated:
-              !!ws.newBranch &&
-              (!opts.workspace.branch || opts.workspace.branch.startsWith("codeden/review-")) &&
-              !!ws.branch?.startsWith("codeden/"),
-          }
-        : owner
-          ? { ...s.workspace, owner: owner.id, backend: "local" }
-          : s.workspace,
-      branch: ws.branch,
-      baseBranch: ws.baseBranch,
-    }));
-    // Prepared: later starts open the session where it now is.
-    repo.setStartMeta(sessionId, (m) => ({
-      ...defaultMeta(opts.workspace),
-      ...m,
-      workspaceStart: null,
-      ...(ws.fallback ? { workspaceFallback: ws.fallback } : {}),
-    }));
-    const brief = this.pendingBrief(sessionId);
-    const input = brief ? withHandoffBrief(brief, opts.input) : opts.input;
-    const result = await this.open(
-      runner,
-      {
-        ...session,
         cwd: ws.cwd,
         worktreePath: ws.worktreePath,
+        workspace: ws.worktreePath
+          ? {
+              ...s.workspace,
+              backend: "local",
+              generated:
+                !!ws.newBranch &&
+                (!opts.workspace.branch || opts.workspace.branch.startsWith("codeden/review-")) &&
+                !!ws.branch?.startsWith("codeden/"),
+            }
+          : owner
+            ? { ...s.workspace, owner: owner.id, backend: "local" }
+            : s.workspace,
         branch: ws.branch,
         baseBranch: ws.baseBranch,
-      },
-      withSetupNote(input, ws.setupNote),
-      runnerEnv,
+      }));
+      // Prepared: later starts open the session where it now is.
+      repo.setStartMeta(sessionId, (m) => ({
+        ...defaultMeta(opts.workspace),
+        ...m,
+        workspaceStart: null,
+        ...(ws.fallback ? { workspaceFallback: ws.fallback } : {}),
+      }));
+      const brief = this.pendingBrief(sessionId);
+      const input = brief ? withHandoffBrief(brief, opts.input) : opts.input;
+      setStartStep(repo, sessionId, "opening");
+      const result = await this.open(
+        runner,
+        {
+          ...session,
+          cwd: ws.cwd,
+          worktreePath: ws.worktreePath,
+          branch: ws.branch,
+          baseBranch: ws.baseBranch,
+        },
+        withSetupNote(input, ws.setupNote),
+        runnerEnv,
+      );
+      if (brief) this.briefDelivered(sessionId);
+      repo.update(sessionId, (s) => ({
+        ...s,
+        resumeToken: s.resumeToken ?? result.resumeToken,
+        runnerId: runner.runnerId() ?? s.runnerId,
+        status: s.status === "starting" ? (input ? "running" : "idle") : s.status,
+      }));
+    } finally {
+      release();
+      clearStartStep(repo, sessionId);
+    }
+  }
+
+  /**
+   * Take one of the runner's start slots (#5), showing "waiting for a start slot" while
+   * others are open. The release is idempotent.
+   */
+  private async takeStartSlot(runner: RunnerPort, sessionId: string): Promise<() => void> {
+    return this.slots.acquire(slotKey(runner), (ahead) =>
+      setStartStep(
+        this.deps.repo,
+        sessionId,
+        "waiting",
+        ahead > 0 ? `${ahead} start${ahead === 1 ? "" : "s"} ahead` : undefined,
+      ),
     );
-    if (brief) this.briefDelivered(sessionId);
-    repo.update(sessionId, (s) => ({
-      ...s,
-      resumeToken: s.resumeToken ?? result.resumeToken,
-      runnerId: runner.runnerId() ?? s.runnerId,
-      status: s.status === "starting" ? (input ? "running" : "idle") : s.status,
-    }));
   }
 
   /**
@@ -327,16 +367,24 @@ export class SessionLauncher {
     }
     const runner = runnerForSession(this.deps, session.id);
     await this.requireRunner(runner);
-    const { session: current, setupNote } = await this.restoreWorktree(session);
-    const brief = this.pendingBrief(session.id);
-    const first = brief ? withHandoffBrief(brief, input) : input;
-    const result = await this.open(runner, current, withSetupNote(first, setupNote));
-    if (brief) this.briefDelivered(session.id);
-    this.deps.repo.update(session.id, (s) => ({
-      ...s,
-      resumeToken: result.resumeToken ?? s.resumeToken,
-      runnerId: runner.runnerId() ?? s.runnerId,
-    }));
+    const release = await this.takeStartSlot(runner, session.id);
+    try {
+      setStartStep(this.deps.repo, session.id, "workspace");
+      const { session: current, setupNote } = await this.restoreWorktree(session);
+      const brief = this.pendingBrief(session.id);
+      const first = brief ? withHandoffBrief(brief, input) : input;
+      setStartStep(this.deps.repo, session.id, "opening");
+      const result = await this.open(runner, current, withSetupNote(first, setupNote));
+      if (brief) this.briefDelivered(session.id);
+      this.deps.repo.update(session.id, (s) => ({
+        ...s,
+        resumeToken: result.resumeToken ?? s.resumeToken,
+        runnerId: runner.runnerId() ?? s.runnerId,
+      }));
+    } finally {
+      release();
+      clearStartStep(this.deps.repo, session.id);
+    }
   }
 
   /**
@@ -499,6 +547,7 @@ export class SessionLauncher {
         })
       : null;
     this.markVendorHistory(runner, session);
+    session = this.repairModel(runner, session);
     const turnsBefore = this.deps.repo.turnCount(session.id);
     try {
       const result = await runner.request(
@@ -528,6 +577,22 @@ export class SessionLauncher {
       }
       throw error;
     }
+  }
+
+  /**
+   * A stored model the provider no longer lists under that name (an alias renamed, a model
+   * moved) is matched to what it lists now, and the session keeps the repaired id. A name that
+   * matches nothing stays: the provider may still take a model it doesn't list.
+   */
+  private repairModel(runner: RunnerPort, session: Session): Session {
+    if (!session.model) return session;
+    const provider = runner.providers().find((p) => p.id === session.provider);
+    if (!provider || provider.models.length === 0 || findModel(provider, session.model))
+      return session;
+    const resolved = resolveModel([provider], { provider: session.provider, model: session.model });
+    if (!resolved.ok) return session;
+    this.deps.log?.(`session ${session.id}: model "${session.model}" is now "${resolved.model}"`);
+    return this.deps.repo.update(session.id, (s) => ({ ...s, model: resolved.model }));
   }
 
   /**
@@ -755,6 +820,11 @@ export class SessionLauncher {
       };
     }
   }
+}
+
+/** Start slots are per machine: the runner that will host the agent. */
+function slotKey(runner: RunnerPort): string {
+  return runner.runnerId() ?? "home";
 }
 
 function plain(cwd: string): PreparedWorkspace {

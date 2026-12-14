@@ -2,7 +2,12 @@ import type { ProviderIssue, ProviderStatus, RateLimitWindow } from "@codeden/co
 import { errorMessage } from "../errors";
 import type { RunnerPort } from "../runner-port";
 import { providerLoginCommand } from "../setup/tool-lookup";
-import type { ProviderBackoff, ProviderBackoffStore } from "./provider-backoffs";
+import {
+  backoffKey,
+  type ProviderBackoff,
+  type ProviderBackoffStore,
+  splitBackoffKey,
+} from "./provider-backoffs";
 
 /**
  * Which providers can take new factory work (§10.1, Provider availability). A provider is
@@ -101,7 +106,7 @@ export class ProviderAvailability {
   /** Whether a detection has answered yet; until then nothing is known about any provider. */
   private detected = false;
   private running: Promise<void> | undefined;
-  /** Providers a factory session failed on, and until when (persisted through `backoffs`). */
+  /** Providers and models a factory session failed on, and until when (persisted through `backoffs`). */
   private readonly failures: Map<string, ProviderBackoff>;
   /**
    * When the factory last learned something about each provider: it backed it off, a person
@@ -194,29 +199,38 @@ export class ProviderAvailability {
    * first login seen after a failure detection hadn't seen yet is the one to compare with.
    */
   private noticeLogins(): void {
-    for (const [provider, backoff] of this.failures) {
+    for (const [key, backoff] of this.failures) {
       if (!backoff.signin) continue;
+      const provider = splitBackoffKey(key).provider;
       const login = loginOf(this.statuses.get(provider));
       if (login === null || login === backoff.login) continue;
       if (backoff.login === null) {
-        this.setFailure(provider, { ...backoff, login });
+        this.setFailure(key, { ...backoff, login });
       } else {
         this.deps.log?.(`factory: ${provider} has a new login; new work can use it again`);
-        this.clearFailure(provider);
+        this.clearSignin(provider);
       }
     }
   }
 
   /**
-   * A factory session failed because of its provider: skip it for new work until `until` (a
-   * usage limit's reset), a fixed while when that isn't known, or, for a sign-in failure, until
-   * its login changes (see the class).
+   * A factory session failed because of its provider or model: skip it for new work until
+   * `until` (a usage limit's reset), a fixed while when that isn't known, or, for a sign-in
+   * failure, until its login changes (see the class). With `model`, only that model is
+   * skipped: another model of the provider can still take work.
    */
-  markFailed(provider: string, reason: string, until: string | null, signin = false): void {
+  markFailed(
+    provider: string,
+    reason: string,
+    until: string | null,
+    signin = false,
+    model?: string | null,
+  ): void {
     const now = this.deps.now();
+    const key = backoffKey({ provider, model });
     this.changedAt.set(provider, now.getTime());
     if (signin) {
-      this.setFailure(provider, {
+      this.setFailure(key, {
         reason,
         until: new Date(now.getTime() + SIGNIN_RETRY_MS).toISOString(),
         signin: true,
@@ -225,7 +239,7 @@ export class ProviderAvailability {
       });
       return;
     }
-    this.setFailure(provider, {
+    this.setFailure(key, {
       reason,
       until: until ?? new Date(now.getTime() + PROVIDER_FAILURE_BACKOFF_MS).toISOString(),
       signin: false,
@@ -240,9 +254,11 @@ export class ProviderAvailability {
    * backs it off again.
    */
   recheck(provider?: string): void {
-    for (const [id, backoff] of this.failures) {
-      if (backoff.signin && (provider === undefined || id === provider)) this.clearFailure(id);
-    }
+    if (provider === undefined) {
+      for (const key of [...this.failures.keys()]) {
+        if (this.failures.get(key)?.signin) this.clearFailure(key);
+      }
+    } else this.clearSignin(provider);
     const now = this.deps.now().getTime();
     if (provider === undefined) this.recheckedAllAt = now;
     else this.changedAt.set(provider, now);
@@ -252,12 +268,17 @@ export class ProviderAvailability {
 
   /**
    * Whether the factory learned something about `provider` at or after `at`: it backed the
-   * provider off, a person asked to check it again (Check now, Retry), or detection saw a new
-   * login. A provider failure from before then says nothing new about the provider now.
+   * provider (or one of its models) off, a person asked to check it again (Check now, Retry), or
+   * detection saw a new login. A provider failure from before then says nothing new about the
+   * provider now.
    */
   changedSince(provider: string, at: string): boolean {
     const since = Date.parse(at);
-    const failedAt = this.failures.get(provider)?.failedAt;
+    const failedAt = this.keysOf(provider)
+      .map((key) => this.failures.get(key)?.failedAt)
+      .filter((t): t is string => Boolean(t))
+      .sort()
+      .at(-1);
     const times = [
       this.changedAt.get(provider) ?? 0,
       this.recheckedAllAt,
@@ -266,33 +287,53 @@ export class ProviderAvailability {
     return times.some((t) => t > 0 && t >= since);
   }
 
-  private setFailure(provider: string, backoff: ProviderBackoff): void {
-    this.failures.set(provider, backoff);
-    this.deps.backoffs?.put(provider, backoff);
+  /** The keys of a provider's back-offs: the provider's own and each of its models'. */
+  private keysOf(provider: string): string[] {
+    return [...this.failures.keys()].filter(
+      (key) => key === provider || key.startsWith(`${provider}::`),
+    );
   }
 
-  private clearFailure(provider: string): void {
-    this.failures.delete(provider);
-    this.deps.backoffs?.remove(provider);
+  /** End every sign-in back-off of a provider (the login changed, or a person asked). */
+  private clearSignin(provider: string): void {
+    for (const key of this.keysOf(provider)) {
+      if (this.failures.get(key)?.signin) this.clearFailure(key);
+    }
   }
 
-  /** Why `provider` can't take new work now, or null when it can. */
-  unavailable(provider: string, remote = false): Unavailable | null {
-    return this.check(provider, false, remote)?.unavailable ?? null;
+  private setFailure(key: string, backoff: ProviderBackoff): void {
+    this.failures.set(key, backoff);
+    this.deps.backoffs?.put(splitBackoffKey(key), backoff);
+  }
+
+  private clearFailure(key: string): void {
+    this.failures.delete(key);
+    this.deps.backoffs?.remove(splitBackoffKey(key));
   }
 
   /**
-   * Whether `provider` can run new work now and, when it can't, why, until when, and the fix
-   * detection names (the issue's message and command). `name` is the provider's name for the
-   * message ("Antigravity CLI"). `ignoreFailures` leaves out the back-off after a factory session
-   * failed on it (a person's own Retry decides for itself).
+   * Why `provider` (or one of its models, with `model`) can't take new work now, or null when
+   * it can. Without a model, only a back-off of the whole provider counts.
+   */
+  unavailable(
+    provider: string,
+    opts: { remote?: boolean; model?: string | null } = {},
+  ): Unavailable | null {
+    return this.check(provider, { ...opts, ignoreFailures: false })?.unavailable ?? null;
+  }
+
+  /**
+   * Whether `provider` (or one of its models, with `model`) can run new work now and, when it
+   * can't, why, until when, and the fix detection names (the issue's message and command). `name`
+   * is the provider's name for the message ("Antigravity CLI"). `ignoreFailures` leaves out the
+   * back-off after a factory session failed on it (a person's own Retry decides for itself).
    */
   runnable(
     provider: string,
     name = provider,
-    opts: { ignoreFailures?: boolean; remote?: boolean } = {},
+    opts: { ignoreFailures?: boolean; remote?: boolean; model?: string | null } = {},
   ): ProviderRunnable {
-    const found = this.check(provider, opts.ignoreFailures, opts.remote);
+    const found = this.check(provider, opts);
     if (!found) {
       return { runnable: true, reason: null, until: null, detail: null, fix: null, message: null };
     }
@@ -308,8 +349,24 @@ export class ProviderAvailability {
     };
   }
 
+  /** The back-off that applies to a target: its model's first, else the provider's own. */
+  private failureFor(
+    provider: string,
+    model: string | null | undefined,
+  ): { key: string; backoff: ProviderBackoff } | null {
+    for (const key of [backoffKey({ provider, model }), provider]) {
+      const backoff = this.failures.get(key);
+      if (backoff) return { key, backoff };
+    }
+    return null;
+  }
+
   /** Why `provider` can't take new work, with the detection issue that explains it, if any. */
-  private check(provider: string, ignoreFailures = false, remote = false): Blocked | null {
+  private check(
+    provider: string,
+    opts: { ignoreFailures?: boolean; remote?: boolean; model?: string | null } = {},
+  ): Blocked | null {
+    const remote = opts.remote ?? false;
     const now = this.deps.now().getTime();
     // Remote keys have their own login and quota. Preserve failures seen on actual turns.
     const status = remote ? undefined : this.statuses.get(provider);
@@ -332,14 +389,15 @@ export class ProviderAvailability {
     }
     const limited = remote ? undefined : this.limitedUntil(provider, now);
     if (limited !== undefined) return because("at its usage limit", null, limited);
-    if (ignoreFailures) return null;
-    const failed = this.failures.get(provider);
-    if (failed && Date.parse(failed.until) > now) {
-      if (!failed.signin) return because(failed.reason, null, failed.until);
+    if (opts.ignoreFailures) return null;
+    const failed = this.failureFor(provider, opts.model);
+    if (failed && Date.parse(failed.backoff.until) > now) {
+      const { backoff } = failed;
+      if (!backoff.signin) return because(backoff.reason, null, backoff.until);
       // Until its login changes: no time to show, and signing in is the fix.
       const command = providerLoginCommand(provider);
       return because(
-        failed.reason,
+        backoff.reason,
         command
           ? {
               code: "not_logged_in",
@@ -349,7 +407,7 @@ export class ProviderAvailability {
           : null,
       );
     }
-    if (failed) this.clearFailure(provider);
+    if (failed) this.clearFailure(failed.key);
     return null;
   }
 

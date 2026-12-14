@@ -3,7 +3,7 @@ import { errorMessage, ServiceError } from "../errors";
 import { type FactoryContext, factoryNotice, raiseInbox } from "./context";
 import { followUpsAtMerge } from "./follow-ups";
 import type { FactoryPr } from "./github-port";
-import { changedPaths } from "./policy";
+import { changedPaths, clearFailures } from "./policy";
 import { spotCheckAtMerge } from "./spot-checks";
 import { stuckDecisionId, stuckInboxId } from "./stuck";
 
@@ -63,12 +63,15 @@ export function withdrawRequests(ctx: FactoryContext, item: FactoryItem): void {
   }
 }
 
-/** The PR was merged or closed by someone (a person, on GitHub). */
+/**
+ * The PR was merged or closed by someone (a person, on GitHub). True when it merged: the
+ * caller ends the failure streak then (`clearFailures`).
+ */
 export function prDecidedOutside(
   ctx: FactoryContext,
   item: FactoryItem,
   ref: NonNullable<FactoryItem["pr"]>,
-): void {
+): boolean {
   withdrawRequests(ctx, item);
   const at = ctx.now().toISOString();
   const merged = ref.state === "merged";
@@ -95,6 +98,7 @@ export function prDecidedOutside(
   if (merged)
     ctx.onMerged?.(item.projectId, ref.number, ctx.prFiles.get(item.projectId, ref.number) ?? []);
   closeInboxFor(ctx, item.id, merged ? "merged" : "closed");
+  return merged;
 }
 
 /** Every check passed and the factory doesn't merge this one: it's the user's to merge. */
@@ -275,5 +279,5 @@ export async function autoMerge(
     itemIds: [current.id],
     wake: false,
   });
-  return { ...loop, mergesToday: loop.mergesToday + 1, consecutiveFailures: 0 };
+  return clearFailures({ ...loop, mergesToday: loop.mergesToday + 1 });
 }

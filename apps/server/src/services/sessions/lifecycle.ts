@@ -25,7 +25,14 @@ export interface LifecycleDeps {
   settings: SettingsStore;
   utility: UtilityService;
   tokens: McpTokenStore;
+  /** Which sessions a connected UI is watching (the realtime hub's transcript watches). */
+  presence?: SessionPresence;
   log?: (message: string) => void;
+}
+
+/** A UI's transcript watches: a session nobody watches gets no follow-up suggestions. */
+export interface SessionPresence {
+  isWatched(sessionId: string): boolean;
 }
 
 /**
@@ -53,6 +60,8 @@ export class SessionLifecycle {
   start(): void {
     this.admissionTimer = setInterval(() => {
       if (this.deps.repo.queued().some((s) => s.workspace?.waiting)) this.scheduleDrain();
+      // A start that made no progress for 10 minutes explains itself and offers Retry (#5).
+      this.deps.sessions.sweepStalledStarts();
     }, 30000);
     this.admissionTimer.unref?.();
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
@@ -110,11 +119,14 @@ export class SessionLifecycle {
     if (sessionsChanged) this.scheduleDrain();
   }
 
-  /** Name an untitled session after its first user message (§7.4). Never throws. */
+  /**
+   * Name an untitled session after its first user message (§7.4). Never throws, and skipped
+   * while the machine is busy with another session's turn: a title can wait for a free one.
+   */
   private async titleFromFirstMessage(sessionId: string, text: string): Promise<void> {
     if (this.titling.has(sessionId)) return;
     const session = this.deps.repo.find(sessionId)?.session;
-    if (!session || session.title) return;
+    if (!session || session.title || this.deps.repo.busy(sessionId)) return;
     this.titling.add(sessionId);
     try {
       const title = await this.deps.utility.sessionTitle({
@@ -183,13 +195,23 @@ export class SessionLifecycle {
       if (
         !session.title &&
         !this.titling.has(sessionId) &&
+        !this.deps.repo.busy(sessionId) &&
         settings.utilityModel.jobs.sessionTitles
       ) {
         const title = await this.deps.utility.sessionTitle(ctx);
         if (title) this.deps.repo.update(sessionId, (s) => (s.title ? s : { ...s, title }));
       }
       const hasFollowups = turnItems.some((r) => r.item.kind === "followups");
-      if (!hasFollowups && settings.followups.enabled && settings.utilityModel.jobs.followups) {
+      // Suggestions are optional work: only for a session someone is watching, and not while
+      // the machine is busy with another turn.
+      const wanted = this.deps.presence?.isWatched(sessionId) ?? true;
+      if (
+        !hasFollowups &&
+        wanted &&
+        !this.deps.repo.busy(sessionId) &&
+        settings.followups.enabled &&
+        settings.utilityModel.jobs.followups
+      ) {
         const suggestions = await this.deps.utility.suggestFollowups(ctx);
         if (suggestions && suggestions.length > 0) {
           this.deps.store.append([

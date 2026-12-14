@@ -51,7 +51,7 @@ import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
-import { SessionLifecycle } from "./sessions/lifecycle";
+import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { QuestionBroker } from "./sessions/questions";
@@ -59,6 +59,7 @@ import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
+import { StartSlots } from "./sessions/start-slots";
 import { StorageMeter } from "./sessions/storage-meter";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
@@ -101,6 +102,8 @@ export interface ServicesOptions {
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
   utility?: UtilityService;
+  /** Which sessions a connected UI is watching; without it, every session counts as watched. */
+  presence?: SessionPresence;
   /** Default clone location (`~/codeden-projects`). */
   projectsDir?: string;
   /** User home for provider config roots (`~/.claude`, `~/.codex`). */
@@ -137,6 +140,8 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** How many sessions may open at once per runner (#5); the machine's size by default. */
+  parallelStarts?: number;
   log?: (message: string) => void;
 }
 
@@ -224,11 +229,16 @@ export function createServices(opts: ServicesOptions): AppServices {
   const userHome = opts.userHome ?? homedir();
   const runners = opts.runners ?? singleRunner(opts.runner);
   const sandboxes = opts.sandboxes ?? noSandboxes(opts.db, opts.runner);
+  // One pool of start slots for the whole server (per runner inside): starts hold one, and
+  // utility jobs yield to them while the machine is busy (#5).
+  const startSlots = new StartSlots(opts.parallelStarts);
+  const homeSlots = () => startSlots.busy(opts.runner.runnerId() ?? "home");
   const utility =
     opts.utility ??
     new ProviderUtilityService({
       settings: () => opts.settings.get(),
       oneShot: runnerOneShot(opts.runner),
+      busy: homeSlots,
     });
   const projects = new ProjectService({
     db: opts.db,
@@ -288,6 +298,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    startSlots,
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -346,6 +357,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
+    ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
   const github = new GithubService({

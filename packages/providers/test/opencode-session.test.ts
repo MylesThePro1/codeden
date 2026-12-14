@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { AgentEvent, ItemOf, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
-import { OpenCodeAdapter } from "../src/opencode/adapter";
+import { OpenCodeAdapter, type OpenCodeAdapterOptions } from "../src/opencode/adapter";
+import type { OpenCodeUtilityModel } from "../src/opencode/one-shot";
 import { validateEventStream } from "../src/replay/validate";
 
 const fakeOpenCode = {
@@ -107,8 +108,17 @@ class Reader {
 const sessions: ProviderSession[] = [];
 /** The fake's lists are complete at once: settle them in milliseconds, not the product's ~1.6 s. */
 const catalog = { pollMs: 10, settlePolls: 2 };
-const adapter = () =>
-  new OpenCodeAdapter({ executable: fakeOpenCode, noGuardPlugin: true, catalog });
+const adapter = (extra: Partial<OpenCodeAdapterOptions> = {}) =>
+  new OpenCodeAdapter({ executable: fakeOpenCode, noGuardPlugin: true, catalog, ...extra });
+
+/** Wait for a condition the fake server's log shows (a process exits on its own time). */
+async function waitFor(check: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for the fake server");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 
 async function open(extra: Partial<SessionOptions> = {}, a = adapter()) {
   const session = await a.openSession(options(extra));
@@ -133,6 +143,7 @@ afterEach(async () => {
   delete process.env.FAKE_OPENCODE_LOG;
   delete process.env.FAKE_OPENCODE_STATE;
   delete process.env.FAKE_OPENCODE_MODE;
+  delete process.env.FAKE_OPENCODE_MODELS_DELAY_MS;
 });
 
 describe("OpenCode session", () => {
@@ -669,8 +680,18 @@ describe("OpenCode session", () => {
 });
 
 describe("OpenCode utility model", () => {
+  const utilities: OpenCodeUtilityModel[] = [];
+  const utility = (a = adapter()): OpenCodeUtilityModel => {
+    const util = a.utilityModel() as OpenCodeUtilityModel;
+    utilities.push(util);
+    return util;
+  };
+  afterEach(async () => {
+    await Promise.all(utilities.splice(0).map((u) => u.close()));
+  });
+
   it("runs a tool-less one-shot through generate/text, system prompt first", async () => {
-    const util = adapter().utilityModel();
+    const util = utility();
     const text = await util.runOneShot({
       prompt: "Summarise",
       system: "Be brief",
@@ -680,20 +701,44 @@ describe("OpenCode utility model", () => {
     expect(util.providerId).toBe("opencode");
   });
 
-  it("picks the cheapest model of the default's provider when Settings name none", async () => {
-    const util = adapter().utilityModel();
-    // The default is Opus on Anthropic: Haiku is cheaper there (GPT-5.5 is on another provider).
+  it("keeps OpenCode's default when every model it could pick is paid", async () => {
+    const util = utility();
+    // The default is Opus on Anthropic: Haiku is cheaper there, but paid, and the owner chose
+    // neither for the side jobs.
     expect(await util.runOneShot({ prompt: "Title", model: util.defaultModel })).toBe(
-      "echo: Title via anthropic/claude-haiku-5-5",
+      "echo: Title via default",
     );
     expect(await util.runOneShot({ prompt: "Title", model: "default" })).toBe(
-      "echo: Title via anthropic/claude-haiku-5-5",
+      "echo: Title via default",
     );
+  });
+
+  it("waits for the model list before sending a model chosen in Settings", async () => {
+    // A real OpenCode prints its URL before its provider and model lists are loaded; a request
+    // sent right away fails with "Model not found" (#14), costing a whole server start.
+    process.env.FAKE_OPENCODE_MODELS_DELAY_MS = "3000";
+    const util = utility();
+    expect(await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).toBe(
+      "echo: Title via openai/gpt-5.5",
+    );
+  });
+
+  it("reuses one server for several jobs and closes it when idle", async () => {
+    const util = utility(adapter({ utilityIdleMs: 50 }));
+    // Two jobs at once share the start, and the server after it.
+    expect(
+      await Promise.all([util.runOneShot({ prompt: "One" }), util.runOneShot({ prompt: "Two" })]),
+    ).toEqual(["echo: One via default", "echo: Two via default"]);
+    expect(logged().filter((r) => r.kind === "start")).toHaveLength(1);
+    // Idle: the server closes itself, and the next job starts a fresh one.
+    await waitFor(() => logged().some((r) => r.kind === "stdin-closed"));
+    await util.runOneShot({ prompt: "Three" });
+    expect(logged().filter((r) => r.kind === "start")).toHaveLength(2);
   });
 
   it("leaves the model to OpenCode when the model list can't be read", async () => {
     process.env.FAKE_OPENCODE_MODE = "models-error";
-    const util = adapter().utilityModel();
+    const util = utility();
     expect(await util.runOneShot({ prompt: "Title" })).toBe("echo: Title via default");
   });
 });

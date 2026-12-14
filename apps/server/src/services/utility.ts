@@ -128,6 +128,10 @@ const PREFERENCE = ["claude", "codex", "opencode"];
 const TIMEOUT_MS = 60_000;
 /** Read-aloud waits on the summary, so it gets less time than the other jobs. */
 const SPEECH_TIMEOUT_MS = 30_000;
+/** Jobs in a row that fail on every provider before the utility model pauses. */
+export const UTILITY_PAUSE_AFTER = 3;
+/** How long it pauses after that: one notice, not hours of failing retries. */
+export const UTILITY_PAUSE_MS = 15 * 60_000;
 
 const TLDR_SYSTEM = [
   "You write the spoken TL;DR of a coding agent's final message. It is read aloud by a text-to-speech voice, so the listener cannot skim.",
@@ -160,20 +164,57 @@ export class ProviderUtilityService implements UtilityService {
     private readonly deps: {
       settings: () => Settings;
       oneShot: OneShotPort;
+      /**
+       * The machine is busy (every start slot taken, more waiting): optional side jobs such as
+       * titles and follow-up suggestions are skipped rather than competing with agents (#5).
+       */
+      busy?: () => boolean;
       /** Utility failures: always visible (the server log), since they change what users get. */
       warn?: (message: string) => void;
+      /** The clock (tests move it); `Date.now` by default. */
+      now?: () => number;
     },
   ) {}
 
   /** Set while no provider can run one-shots, so that is reported once, not on every job. */
   private reportedNoProvider = false;
+  /** Failed jobs in a row (every provider), and the pause they opened. */
+  private failures = 0;
+  private pausedUntil = 0;
 
   private warn(message: string): void {
     (this.deps.warn ?? defaultWarn)(message);
   }
 
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /**
+   * Whether a pause is on. It ends by itself: the next job after it tries again, and three
+   * more failures open a new pause.
+   */
+  private paused(): boolean {
+    if (this.pausedUntil === 0) return false;
+    if (this.now() < this.pausedUntil) return true;
+    this.pausedUntil = 0;
+    return false;
+  }
+
+  /** Count a job that no provider answered; the third in a row opens the pause, with one notice. */
+  private noteFailure(job: string): void {
+    this.failures++;
+    if (this.failures < UTILITY_PAUSE_AFTER) return;
+    this.failures = 0;
+    this.pausedUntil = this.now() + UTILITY_PAUSE_MS;
+    this.warn(
+      `utility: ${job} keeps failing; pausing utility jobs for ${UTILITY_PAUSE_MS / 60_000} minutes`,
+    );
+  }
+
   async sessionTitle(ctx: TurnContext): Promise<string | null> {
     if (!this.deps.settings().utilityModel.jobs.sessionTitles) return null;
+    if (this.deps.busy?.()) return null;
     const source = ctx.firstMessage ?? ctx.finalMessage;
     if (!source) return null;
     const out = await this.run(
@@ -190,6 +231,7 @@ export class ProviderUtilityService implements UtilityService {
 
   async suggestFollowups(ctx: TurnContext): Promise<FollowupSuggestion[] | null> {
     if (!this.deps.settings().utilityModel.jobs.followups || !ctx.finalMessage) return null;
+    if (this.deps.busy?.()) return null;
     const files = ctx.changedFiles?.length ? `\nFiles changed: ${ctx.changedFiles.join(", ")}` : "";
     const out = await this.run(
       "follow-ups",
@@ -244,6 +286,7 @@ export class ProviderUtilityService implements UtilityService {
     prompt: string,
     opts: { timeoutMs?: number } = {},
   ): Promise<string | null> {
+    if (this.paused()) return null;
     const { utilityModel, providers } = this.deps.settings();
     const available = this.deps.oneShot
       .available()
@@ -272,7 +315,10 @@ export class ProviderUtilityService implements UtilityService {
           speed: providerId === chosen && model ? (utilityModel.speed ?? undefined) : undefined,
           timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
         });
-        if (text.trim()) return text.trim();
+        if (text.trim()) {
+          this.failures = 0;
+          return text.trim();
+        }
         this.warn(`utility: ${job} on ${providerId} returned nothing`);
       } catch (error) {
         this.warn(
@@ -280,6 +326,7 @@ export class ProviderUtilityService implements UtilityService {
         );
       }
     }
+    this.noteFailure(job);
     return null;
   }
 }

@@ -7,6 +7,7 @@ import type {
   SetupCheck,
 } from "@codeden/contracts";
 import { type ReactNode, useId } from "react";
+import { ModelListEditor } from "@/components/common/model-list-editor";
 import { DEFAULT_MODEL_ID } from "@/components/composer/model-picker/alias";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import {
@@ -23,6 +24,7 @@ export type AgentsDraft = Pick<
   FactoryTuning,
   | "builderProvider"
   | "builderModel"
+  | "builderModels"
   | "builderEffort"
   | "builderSpeed"
   | "docsBuilderProvider"
@@ -31,6 +33,7 @@ export type AgentsDraft = Pick<
   | "docsBuilderSpeed"
   | "reviewerProvider"
   | "reviewerModel"
+  | "reviewerModels"
   | "reviewerEffort"
   | "reviewerSpeed"
   | "reviewerFallback"
@@ -71,6 +74,7 @@ export function AgentsTuning({
   projectId?: string;
 }) {
   const id = useId();
+  const providers = useSnapshotData((s) => s.runner.providers, []);
   return (
     <FactoryGroup
       title="Agents"
@@ -92,6 +96,18 @@ export function AgentsTuning({
           onChange({ ...value, builderProvider, builderModel, builderEffort, builderSpeed })
         }
       />
+      <FactoryRow
+        label="Builder fallback models"
+        help="Tried in order when the builder's model is at its limit or unavailable."
+        stacked
+      >
+        <ModelListEditor
+          value={value.builderModels}
+          onChange={(builderModels) => onChange({ ...value, builderModels })}
+          providers={providers}
+          emptyText="None: the provider's other models are tried first, then another provider."
+        />
+      </FactoryRow>
       <AgentPicker
         label="Docs builder"
         help="Writes docs changes. A cheaper model is often enough."
@@ -130,6 +146,18 @@ export function AgentsTuning({
           onChange({ ...value, reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed })
         }
       />
+      <FactoryRow
+        label="Reviewer fallback models"
+        help="Tried in order when the reviewer's model is at its limit or unavailable."
+        stacked
+      >
+        <ModelListEditor
+          value={value.reviewerModels}
+          onChange={(reviewerModels) => onChange({ ...value, reviewerModels })}
+          providers={providers}
+          emptyText="None: the provider's other models are tried first, then the fallback below."
+        />
+      </FactoryRow>
       <FactoryRow
         label="If the reviewer can't run"
         htmlFor={`${id}-fb`}

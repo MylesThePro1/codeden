@@ -1,5 +1,10 @@
 import type { SetupToolId } from "@codeden/contracts";
-import { CLAUDE_MIN_VERSION, CODEX_MIN_VERSION, isElectronRuntime } from "@codeden/providers";
+import {
+  CLAUDE_MIN_VERSION,
+  CODEX_MIN_VERSION,
+  isElectronRuntime,
+  powershell,
+} from "@codeden/providers";
 import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
 import { base, type CheckEnv, type CheckResult, installFix, MIN_NODE_MAJOR } from "./check-base";
@@ -359,6 +364,71 @@ export async function checkNode({ nodeVersion, platform }: CheckEnv): Promise<Ch
   return { ...check, state: "ok", message: `Node.js ${check.version}` };
 }
 
+/**
+ * Process listing, which leftover clean-up depends on: CodeDen reads the process table to end
+ * what a session left behind. Windows runs PowerShell, found from %SystemRoot% first since its
+ * folder is not always on PATH (#15); elsewhere `ps`.
+ */
+export async function checkProcesses({ exec, platform, env }: CheckEnv): Promise<CheckResult> {
+  const check = base("processes");
+  if (platform !== "win32") {
+    const ps = await exec("ps", ["-A", "-o", "pid="], { timeoutMs: 10_000 });
+    return ps.code === 0
+      ? {
+          ...check,
+          installed: true,
+          executablePath: ps.path,
+          state: "ok",
+          message: "ps lists processes",
+        }
+      : {
+          ...check,
+          state: "warning",
+          message: "Process listing does not work; leftover processes can't be cleaned up",
+          detail: runDetail("ps -A -o pid=", ps),
+        };
+  }
+  let file: string;
+  try {
+    file = powershell(env);
+  } catch (error) {
+    return {
+      ...check,
+      state: "warning",
+      message: error instanceof Error ? error.message : String(error),
+      fix: installFix("processes", platform),
+    };
+  }
+  const probe = await exec(
+    file,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process -Property ProcessId | Select-Object -First 1 | Out-Null",
+    ],
+    { timeoutMs: 15_000 },
+  );
+  if (probe.code !== 0) {
+    return {
+      ...check,
+      installed: true,
+      executablePath: file,
+      state: "warning",
+      message: "Process listing does not work; leftover processes can't be cleaned up",
+      detail: runDetail("PowerShell process query", probe),
+      fix: installFix("processes", platform),
+    };
+  }
+  return {
+    ...check,
+    installed: true,
+    executablePath: file,
+    state: "ok",
+    message: `PowerShell at ${file}`,
+  };
+}
+
 export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>> = {
   claude: checkClaude,
   codex: checkCodex,
@@ -369,4 +439,5 @@ export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>
   git: checkGit,
   browser: checkBrowser,
   node: checkNode,
+  processes: checkProcesses,
 };

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, extname, isAbsolute, join } from "node:path";
-import { knownLocations } from "@codeden/providers";
+import { knownLocations, systemTool } from "@codeden/providers";
 
 /** Result of running a tool. Output is capped; never log it when it may hold secrets. */
 export interface ExecResult {
@@ -188,7 +188,10 @@ export const runTool: Exec = (command, args, opts = {}) => {
 function killTree(pid: number | undefined): void {
   if (!pid) return;
   if (isWindows) {
-    spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" });
+    spawn(systemTool("taskkill") ?? "taskkill", ["/pid", String(pid), "/t", "/f"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
     return;
   }
   try {

@@ -2,12 +2,15 @@ import type {
   FactoryItem,
   FactoryTuning,
   ModelInfo,
+  ModelRef,
   ModelSpeed,
   Project,
   ProviderInfo,
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
+import { findModel, highestEffort } from "../providers/model-choice";
+import { modelAllowed } from "../providers/model-data-policy";
 import { earliestUntil, untilText } from "./availability";
 import type { FactoryContext } from "./context";
 
@@ -27,6 +30,10 @@ export interface AgentWanted {
   /** Null or absent: the model's default. Like the model, only with a chosen provider. */
   effort?: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /** More models to try, in order, after the first: a limited one gives way to the next. */
+  models?: readonly ModelRef[];
+  /** Which of them a new session starts on: they take turns by this number. */
+  turn?: number;
 }
 
 /** Where a session starts: `auto` lets the session service pick, as it always has. */
@@ -49,11 +56,12 @@ export interface AgentWait {
 
 /** Who builds an item: docs on the docs builder when one is chosen, the rest on the builder. */
 export function builderWanted(
-  item: Pick<FactoryItem, "type">,
+  item: Pick<FactoryItem, "type"> & { id?: string },
   tuning: Pick<
     FactoryTuning,
     | "builderProvider"
     | "builderModel"
+    | "builderModels"
     | "builderEffort"
     | "builderSpeed"
     | "docsBuilderProvider"
@@ -75,7 +83,16 @@ export function builderWanted(
     model: tuning.builderModel,
     effort: tuning.builderEffort,
     speed: tuning.builderSpeed,
+    models: tuning.builderModels,
+    turn: item.id ? turnOf(item.id) : undefined,
   };
+}
+
+/** A stable number from a key, so new sessions spread across a model list in turn. */
+export function turnOf(key: string): number {
+  let n = 0;
+  for (let i = 0; i < key.length; i++) n = (n * 31 + key.charCodeAt(i)) >>> 0;
+  return n;
 }
 
 /** Where the scout and its area reviewers run: what the settings ask, and where new ones start. */
@@ -122,9 +139,51 @@ export function chooseAgent(
     return { waiting: `Waiting for ${what} capacity. ${slots[0]?.reason}` };
   const blocked = ctx.sessions.unavailable(project.id);
   const chosen = wanted.provider !== "auto";
+  // The configured models, in order (the primary first): the first target that can run now.
+  // Limits are tracked per model, so a limited model gives way to the next of its provider.
+  // With a list, sessions take turns starting on a different entry (a stable number per item).
+  const targets = [
+    {
+      provider: wanted.provider,
+      model: wanted.model,
+      effort: wanted.effort ?? null,
+      speed: wanted.speed,
+    },
+    ...(wanted.models ?? []).map((m) => ({
+      provider: m.provider as string,
+      model: m.model as string | null,
+      effort: null as ReasoningEffort | null,
+      speed: undefined as ModelSpeed | null | undefined,
+    })),
+  ];
+  const turn = targets.length > 1 ? (wanted.turn ?? 0) % targets.length : 0;
+  const ordered = [...targets.slice(turn), ...targets.slice(0, turn)];
+  const wantedModel = chosen ? pickModel(ctx, project, wanted.provider, wanted.model) : null;
+  for (const target of ordered) {
+    if (target.provider === "auto" || !available.includes(target.provider)) continue;
+    const model = pickModel(ctx, project, target.provider, target.model);
+    if (model === "none") continue;
+    return {
+      provider: target.provider,
+      model,
+      speed: model === target.model ? target.speed : undefined,
+      // A list entry runs at the highest level its model supports; the primary keeps what
+      // the settings asked (or the model's own default).
+      effort:
+        model === target.model
+          ? target.effort
+          : highestEffort(findModel(ctx.sessions.provider(target.provider), model)),
+    };
+  }
   const warm = slots.find((s) => s.warm && !s.reason);
-  if (!chosen && warm) return { provider: warm.id, model: null, effort: null };
-  if (blocked.length === 0 && providers.length === available.length) {
+  if (!chosen && warm && modelAllowed(project, ctx.sessions.provider(warm.id), null))
+    return { provider: warm.id, model: null, effort: null };
+  if (
+    blocked.length === 0 &&
+    providers.length === available.length &&
+    wantedModel !== "none" &&
+    (!chosen || modelAllowed(project, ctx.sessions.provider(wanted.provider), wanted.model))
+  ) {
     return {
       provider: wanted.provider,
       model: chosen ? wanted.model : null,
@@ -137,18 +196,50 @@ export function chooseAgent(
       waiting: `Waiting: no ${what} provider available${untilText(earliestUntil(blocked))}`,
     };
   }
-  if (chosen && available.includes(wanted.provider)) {
-    return {
-      provider: wanted.provider,
-      model: wanted.model,
-      speed: wanted.speed,
-      effort: wanted.effort ?? null,
-    };
-  }
   const roleDefault = ctx.settings.get().providers.agent.provider;
   const order = [wanted.provider, project.defaultProvider, roleDefault, ...available];
-  const provider = order.find((p): p is string => Boolean(p) && available.includes(p as string));
-  return { provider: provider ?? (available[0] as string), model: null, effort: null };
+  for (const id of new Set(order.filter((p): p is string => Boolean(p)))) {
+    if (!available.includes(id)) continue;
+    const model = pickModel(ctx, project, id, id === wanted.provider ? wanted.model : null);
+    if (model === "none") continue;
+    return {
+      provider: id,
+      model,
+      speed: id === wanted.provider && model === wanted.model ? wanted.speed : undefined,
+      effort: id === wanted.provider && model === wanted.model ? (wanted.effort ?? null) : null,
+    };
+  }
+  return { waiting: `Waiting: every model of ${what} providers is at its limit` };
+}
+
+/**
+ * The first model of `provider` that can take work now: the preferred one, then the provider's
+ * default, then the rest. `none` when it lists models and every one is backed off (or may train
+ * in a project that blocks it, #10); without a list (not detected yet) only the provider-level
+ * back-off is known.
+ */
+function pickModel(
+  ctx: FactoryContext,
+  project: Project,
+  provider: string,
+  preferred: string | null,
+): string | null | "none" {
+  const info = ctx.sessions.provider(provider);
+  const models = ctx.sessions.models(provider);
+  const order = [
+    ...(preferred ? [preferred] : []),
+    ...models.filter((m) => m.isDefault).map((m) => m.id),
+    ...models.map((m) => m.id),
+  ];
+  for (const id of new Set(order)) {
+    if (!modelAllowed(project, info, id)) continue;
+    if (!ctx.sessions.modelUnavailable(provider, id)) return id;
+  }
+  if (models.length === 0) {
+    if (ctx.sessions.modelUnavailable(provider, null)) return "none";
+    return modelAllowed(project, info, preferred) ? preferred : "none";
+  }
+  return "none";
 }
 
 /**

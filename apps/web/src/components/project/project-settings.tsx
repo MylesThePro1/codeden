@@ -1,8 +1,14 @@
-import type { AutonomyLevel, Project } from "@codeden/contracts";
+import type { AutonomyLevel, Project, ProviderInfo } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
+import { ModelListEditor } from "@/components/common/model-list-editor";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
-import { Segmented, SettingRow, SettingsSection } from "@/components/settings/settings-ui";
+import {
+  Segmented,
+  SettingRow,
+  SettingsSection,
+  useSettings,
+} from "@/components/settings/settings-ui";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { useProjectActions } from "@/lib/project-actions";
@@ -93,6 +99,13 @@ export function ProjectSettings({ project }: { project: Project }) {
         </div>
       </SettingRow>
       <SettingRow
+        label="Models in order"
+        help="Tried one after another when a model is at its usage limit. A project's list replaces the one in Settings → Providers."
+        stacked
+      >
+        <ProjectModelLists project={project} providers={providers} />
+      </SettingRow>
+      <SettingRow
         label="Permissions"
         help={`What new sessions start with. Default: ${AUTONOMY[globalAutonomy].short}, from Settings → Autonomy.`}
         stacked
@@ -111,5 +124,38 @@ export function ProjectSettings({ project }: { project: Project }) {
       </SettingRow>
       <ProjectTokenSaverRow project={project} />
     </SettingsSection>
+  );
+}
+
+/** A project's ordered models per role, kept in `settings.providers.projectModels`. */
+function ProjectModelLists({
+  project,
+  providers,
+}: {
+  project: Project;
+  providers: ProviderInfo[];
+}) {
+  const { settings, update } = useSettings();
+  const lists = settings.providers.projectModels[project.id];
+  const rows = [
+    { role: "pm", label: "Project manager" },
+    { role: "agent", label: "Agent sessions" },
+  ] as const;
+  return (
+    <div className="space-y-3">
+      {rows.map(({ role, label }) => (
+        <div key={role}>
+          <div className="mb-1 text-2xs font-medium text-muted-foreground">{label}</div>
+          <ModelListEditor
+            value={lists?.[role] ?? []}
+            onChange={(models) =>
+              update({ providers: { projectModels: { [project.id]: { [role]: models } } } })
+            }
+            providers={providers}
+            emptyText="None: the list in Settings → Providers is used."
+          />
+        </div>
+      ))}
+    </div>
   );
 }

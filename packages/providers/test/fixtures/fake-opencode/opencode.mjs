@@ -5,11 +5,19 @@
 // FAKE_OPENCODE_MODE: "no-providers" (nothing configured), "models-error" (`/api/model` 500),
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "no-archive" (PATCH
 // rejects `archived`, like an OpenCode without archiving).
+// FAKE_OPENCODE_MODELS_DELAY_MS: the provider and model lists stay empty that long after start,
+// like a real OpenCode still loading them; generate/text fails an unknown model as it does.
+// FAKE_OPENCODE_URL_DELAY_MS: the URL line is printed that late, like a server on a busy machine.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_OPENCODE_MODE ?? "";
+const startedAt = Date.now();
+const modelsDelayMs = Number(process.env.FAKE_OPENCODE_MODELS_DELAY_MS ?? 0);
+// Print the URL this late, like a server on an overloaded machine.
+const urlDelayMs = Number(process.env.FAKE_OPENCODE_URL_DELAY_MS ?? 0);
+const modelsLoaded = () => Date.now() - startedAt >= modelsDelayMs;
 const logFile = process.env.FAKE_OPENCODE_LOG;
 const stateFile = process.env.FAKE_OPENCODE_STATE;
 const log = (entry) => {
@@ -310,13 +318,14 @@ const server = createServer((req, res) => {
     if (path === "/api/info") return send(res, 200, { version: "2.2.7", pid: process.pid });
     if (path === "/api/provider") {
       const own = CONFIG_PROVIDERS.map(([id, p]) => ({ id, name: p.name ?? id }));
+      if (!modelsLoaded()) return send(res, 200, { data: [] });
       return send(res, 200, { data: mode === "no-providers" ? own : [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }, { id: "lmstudio", name: "LM Studio" }, ...own] });
     }
     if (path === "/api/credential") {
       return send(res, 200, { data: mode === "no-providers" ? [] : [{ id: "c1", integrationID: "anthropic", active: true }, { id: "c2", integrationID: "openai", active: false }] });
     }
-    if (path === "/api/model") return mode === "models-error" ? send(res, 500, { message: "models down" }) : send(res, 200, { data: [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] });
-    if (path === "/api/model/default") return send(res, 200, { data: mode === "no-providers" ? null : MODELS[0] });
+    if (path === "/api/model") return mode === "models-error" ? send(res, 500, { message: "models down" }) : send(res, 200, { data: modelsLoaded() ? [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] : [] });
+    if (path === "/api/model/default") return send(res, 200, { data: mode === "no-providers" || !modelsLoaded() ? null : MODELS[0] });
     if (path === "/api/mcp") return send(res, 200, { data: [{ name: "playwright", status: "connected" }, ...Object.keys(config.mcp?.servers ?? {}).map((name) => ({ name, status: "connected" }))] });
     if (path === "/api/command" || path === "/api/skill") {
       const directory = url.searchParams.get("location[directory]") ?? process.cwd();
@@ -335,7 +344,16 @@ const server = createServer((req, res) => {
       setTimeout(() => execute(sid, `${body.name} ${body.text}`), 5);
       return send(res, 204);
     }
-    if (path === "/api/experimental/generate/text") return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
+    if (path === "/api/experimental/generate/text") {
+      // A model that has not loaded (or does not exist) fails like OpenCode: "Model not found".
+      if (body.model) {
+        const known = [...MODELS, ...CONFIG_MODELS].some((m) => m.providerID === body.model.providerID && m.id === body.model.id);
+        if (!modelsLoaded() || !known) {
+          return send(res, 404, { _tag: "ProviderModelNotFoundError", message: `Model not found: ${body.model.providerID}/${body.model.id}` });
+        }
+      }
+      return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
+    }
     if (path === "/api/session" && req.method === "POST") {
       const sid = id("ses");
       sessions[sid] = { id: sid, ...body, cost: 0, tokens };
@@ -411,7 +429,9 @@ const server = createServer((req, res) => {
 
 if (mode !== "hang") {
   server.listen(0, "127.0.0.1", () => {
-    process.stdout.write(`${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`);
+    const line = `${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`;
+    if (urlDelayMs > 0) setTimeout(() => process.stdout.write(line), urlDelayMs);
+    else process.stdout.write(line);
   });
 }
 process.stdin.on("data", () => {});

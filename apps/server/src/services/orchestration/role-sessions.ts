@@ -1,6 +1,7 @@
 import {
   isActiveSession,
   type QueuedMessage,
+  type ReasoningEffort,
   type RoleSessionsRef,
   type Session,
   type Settings,
@@ -28,9 +29,12 @@ export type OrchestrationRole = "orchestrator" | "pm";
  */
 export type ReplaceReason = "moved" | "fresh" | "limit" | "reset";
 
-/** A fallback after a usage limit: the provider that takes over, and the message to send again. */
+/** A fallback after a usage limit: the target that takes over, and the message to send again. */
 export interface FallbackPlan {
   provider: string;
+  /** The model to run there; null: the provider's default. */
+  model?: string | null;
+  effort?: ReasoningEffort | null;
   fallback: RoleFallback;
   /** The message of the turn that failed, sent first on the new session. */
   first?: Pick<QueuedMessage, "input" | "from">;
@@ -168,8 +172,8 @@ export class RoleSessions {
 
   /**
    * How the session is to be replaced now, or null while it stays: its role's setting moved, or
-   * it runs on a fallback whose limit has reset (back to the provider it left, if the runner
-   * still has it, else as settings say). Never while a turn is under way.
+   * it runs on a fallback whose limit has reset (back to the target it left, if the runner still
+   * has it, else as settings say). Never while a turn is under way.
    */
   private retirement(session: Session): Replacement | null {
     if (isActiveSession(session) || this.deps.sessions.isDelivering(session.id)) return null;
@@ -184,7 +188,14 @@ export class RoleSessions {
     const fallback = this.deps.repo.find(session.id)?.startMeta?.fallback;
     if (!fallback || !this.deps.runner.isConnected()) return null;
     if (!limitReset(fallback, this.deps.now?.() ?? Date.now())) return null;
-    return { why: "reset", provider: fallback.home };
+    const model = fallback.homeModel ?? null;
+    // Back on the provider it never left: only its model changes, in place (its history stays).
+    if (fallback.home === session.provider) {
+      return model !== (session.model ?? null)
+        ? { why: "reset", provider: fallback.home, model }
+        : null;
+    }
+    return { why: "reset", provider: fallback.home, model };
   }
 
   /**
@@ -224,6 +235,19 @@ export class RoleSessions {
     always: boolean,
     given: Replacement = MOVED,
   ): Promise<Session | undefined> {
+    // A reset on the provider the session never left: change its model in place, history kept.
+    if (existing && given.why === "reset" && given.provider === existing.provider) {
+      const updated = await this.deps.sessions.update(existing.id, {
+        model: given.model ?? null,
+        effort: given.effort ?? null,
+      });
+      this.deps.repo.setStartMeta(existing.id, (meta) => ({
+        ...(meta ?? EMPTY_META),
+        fallback: null,
+      }));
+      this.deps.onMoved?.(existing, updated, given.why);
+      return updated;
+    }
     const key = keyOf(role, projectId);
     const queued = existing ? await this.retire(existing, given.why) : [];
     if (existing) this.retired.set(key, { session: existing, plan: given });
@@ -403,7 +427,12 @@ export class RoleSessions {
       startedBy: { kind: "user" },
       title: project ? `PM · ${project.name}` : "Orchestrator",
       autonomy: "auto",
-      ...(plan.provider && this.loaded(plan.provider) && { provider: plan.provider }),
+      ...(plan.provider &&
+        this.loaded(plan.provider) && {
+          provider: plan.provider,
+          ...(plan.model && { model: plan.model }),
+          ...(plan.effort && { effort: plan.effort }),
+        }),
     });
     const result = await this.deps.sessions.start(request);
     if (result.status !== "started") {
@@ -412,9 +441,16 @@ export class RoleSessions {
     const session = this.find(role, projectId);
     if (!session) throw new ServiceError(500, "role_session_missing", "Role session vanished");
     const { fallback } = plan;
-    // Back on the provider it left (its limit reset before the fallback's own): no fallback now.
-    if (fallback && session.provider === plan.provider && session.provider !== fallback.home) {
-      this.deps.repo.setStartMeta(session.id, (meta) => ({ ...(meta ?? EMPTY_META), fallback }));
+    // Back on the target it left (its limit reset before the fallback's own): no fallback now.
+    const home =
+      fallback &&
+      session.provider === fallback.home &&
+      (session.model ?? null) === (fallback.homeModel ?? null);
+    if (fallback && session.provider === plan.provider) {
+      this.deps.repo.setStartMeta(session.id, (meta) => ({
+        ...(meta ?? EMPTY_META),
+        fallback: home ? null : fallback,
+      }));
     }
     return session;
   }
