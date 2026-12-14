@@ -125,6 +125,8 @@ export const StorageRow = z.object({
   login: BoxLogin.optional(),
   bytes: z.number().nonnegative(),
   singleLinkBytes: z.number().nonnegative(),
+  /** Size is still being measured. */
+  pending: z.boolean().optional(),
   recovery: RecoveryPoint.optional(),
   dueAt: z.string().nullable(),
   retired: z.boolean(),
@@ -159,6 +161,8 @@ export const StorageReport = z.object({
   checkpoints: z.number(),
   trashBytes: z.number(),
   artifactBytes: z.number(),
+  /** Some sizes are still being measured in the background. */
+  measuring: z.boolean().optional(),
   usage: z.array(
     z.object({
       backend: RunnerBackendId,
