@@ -409,4 +409,45 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
     expect(h.server.services.factory.isUnattended(mine)).toBe(false);
     expect(h.server.services.factory.isUnattended(scout)).toBe(true);
   });
+
+  it("keeps a builder's report tools listed for the session's whole life", async () => {
+    const { itemId, builder } = await trustedIssue("Report tools stay listed", ["bug"]);
+    const listed = (sessionId: string) =>
+      h.server.services.tools
+        .forRole("agent", { sessionId, projectId: h.projectId })
+        .map((t) => t.name);
+    // The item leaves building while its provider session stays open (a late start adopted after
+    // a failure, a restart): a provider lists MCP tools once at open, so they must still be there.
+    h.server.services.factory.data.updateItem(itemId, (i) => ({
+      ...i,
+      stage: "failed",
+      reason: "infrastructure: the runner went away",
+      finishedAt: new Date().toISOString(),
+    }));
+    expect(listed(builder)).toEqual(
+      expect.arrayContaining(["factory_report_reproduction", "factory_submit_analysis"]),
+    );
+    // Back in building, the same session reports as usual.
+    h.server.services.factory.data.updateItem(itemId, (i) => ({
+      ...i,
+      stage: "building",
+      reason: null,
+      finishedAt: null,
+    }));
+    const reported = await call(
+      "agent",
+      "factory_report_reproduction",
+      { reproduced: true, summary: "save('') throws TypeError", testPath: "test/save.test.ts" },
+      builder,
+    );
+    expect(reported.recorded).toBe(true);
+    expect(pipelineStep(item(itemId))).toBe("implement");
+    // A factory session that isn't a builder (the PR's reviewer) is not offered them.
+    openPr({ sessionId: builder, title: item(itemId).title, files: ["src/save.ts"] });
+    await tick();
+    const reviewer = item(itemId).reviewerSessionId as string;
+    expect(listed(reviewer)).not.toEqual(
+      expect.arrayContaining(["factory_report_reproduction", "factory_submit_analysis"]),
+    );
+  });
 });

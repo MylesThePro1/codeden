@@ -98,12 +98,12 @@ export async function awaitTurnRaceResume(
  * to the building step. Any other is told to carry on, which also brings an archived builder
  * and its worktree back, but only while an agent is free.
  *
- * The item is back in building before that turn starts: the builder's factory tools
- * (`factory_report_reproduction`, `factory_submit_analysis`) are offered only to the builder of
- * an item in building, its provider lists them once, while it opens, and its reports need the
- * item there. If the turn doesn't start, the item goes back to exactly how it was (failed, and
- * recoverable on a later tick), unless a report moved it on meanwhile. While the factory drains,
- * `only` the drain's items go back.
+ * The item is back in building before that turn starts: the builder's reports
+ * (`factory_report_reproduction`, `factory_submit_analysis`) are accepted only for the builder
+ * of an item in building, so they need it there when the turn calls them. If the turn doesn't
+ * start, the item goes back to exactly how it was (failed, and recoverable on a later tick),
+ * unless a report moved it on meanwhile. While the factory drains, `only` the drain's items go
+ * back.
  */
 export async function recoverTurnRaceFailures(
   ctx: FactoryContext,

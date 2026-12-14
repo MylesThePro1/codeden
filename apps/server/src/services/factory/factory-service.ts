@@ -820,11 +820,19 @@ export class FactoryService {
     return this.ctx.sessions.runnableNow(provider);
   }
 
-  /** Whether a session is a factory builder (it may report a reproduction or analysis). */
+  /**
+   * Whether a session is a factory builder (it may report a reproduction or analysis). Matched
+   * by the work it does - an item names it as builder, or shares its work key - never by the
+   * item's stage now: a provider lists MCP tools once when the session opens, which can happen
+   * before the item enters (or after it leaves) building. The report itself still needs the
+   * item in building with this session (`builderItem` in `pipeline.ts`).
+   */
   isBuilder(sessionId: string): boolean {
     const s = this.deps.repo.find(sessionId)?.session;
     if (!s?.projectId || !isFactorySession(s)) return false;
-    return this.data.items(s.projectId, ["building"]).some((i) => i.builderSessionId === s.id);
+    return this.data
+      .items(s.projectId)
+      .some((i) => i.builderSessionId === s.id || i.workKey === s.workKey);
   }
 
   /**
