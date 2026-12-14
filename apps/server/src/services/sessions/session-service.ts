@@ -61,6 +61,7 @@ import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
+import { sweepStalledStarts as sweepStarts } from "./start-progress";
 import { startWorkspace } from "./start-workspace";
 
 export interface SessionServiceDeps extends RunnerDeps {
@@ -327,6 +328,14 @@ export class SessionService {
   private async sourceProjectChecked(sessionId: string): Promise<void> {
     const projectId = this.deps.repo.find(sessionId)?.session.projectId;
     if (projectId) await this.deps.projectChecks?.current(projectId);
+  }
+
+  /**
+   * A start that made no progress for 10 minutes explains itself, fails, and gets a Retry
+   * item (#5); Retry continues the same session, never a second one.
+   */
+  sweepStalledStarts(): void {
+    sweepStarts({ repo: this.deps.repo, inbox: this.deps.inbox });
   }
 
   /** Start a queued session whose blockers finished (called by the queue). */

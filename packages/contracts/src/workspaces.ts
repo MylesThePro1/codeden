@@ -56,6 +56,23 @@ export const BoxAccount = z.object({
 export type BoxAccount = z.infer<typeof BoxAccount>;
 /** Public fallback instructions only. */
 const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
+/**
+ * The step a session's start is on, in order: waiting for a start slot, making the workspace,
+ * running its setup, opening the agent.
+ */
+export const WorkspaceStartStep = z.enum(["waiting", "workspace", "setup", "opening"]);
+export type WorkspaceStartStep = z.infer<typeof WorkspaceStartStep>;
+/** What a start is doing now, so a long one shows its real step instead of a generic spinner. */
+export const WorkspaceStarting = z.object({
+  step: WorkspaceStartStep,
+  /** More about the step: what it waits behind, the setup command. */
+  detail: z.string().optional(),
+  /** When this step began. A start that keeps one step this long is stalled. */
+  since: z.iso.datetime(),
+  /** No progress for 10 minutes: the session says so and offers Retry. */
+  stalled: z.boolean().optional(),
+});
+export type WorkspaceStarting = z.infer<typeof WorkspaceStarting>;
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   /** Timeout is per sign-in attempt, independent of runner age. */
@@ -79,6 +96,8 @@ export const WorkspaceState = z.object({
   waiting: z
     .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })
     .optional(),
+  /** The step a start (or resume) is on, while it runs. */
+  starting: WorkspaceStarting.optional(),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
 /** Assessment on the machine hosting the checkout. */

@@ -7,6 +7,7 @@
 // rejects `archived`, like an OpenCode without archiving).
 // FAKE_OPENCODE_MODELS_DELAY_MS: the provider and model lists stay empty that long after start,
 // like a real OpenCode still loading them; generate/text fails an unknown model as it does.
+// FAKE_OPENCODE_URL_DELAY_MS: the URL line is printed that late, like a server on a busy machine.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -14,6 +15,8 @@ const args = process.argv.slice(2);
 const mode = process.env.FAKE_OPENCODE_MODE ?? "";
 const startedAt = Date.now();
 const modelsDelayMs = Number(process.env.FAKE_OPENCODE_MODELS_DELAY_MS ?? 0);
+// Print the URL this late, like a server on an overloaded machine.
+const urlDelayMs = Number(process.env.FAKE_OPENCODE_URL_DELAY_MS ?? 0);
 const modelsLoaded = () => Date.now() - startedAt >= modelsDelayMs;
 const logFile = process.env.FAKE_OPENCODE_LOG;
 const stateFile = process.env.FAKE_OPENCODE_STATE;
@@ -426,7 +429,9 @@ const server = createServer((req, res) => {
 
 if (mode !== "hang") {
   server.listen(0, "127.0.0.1", () => {
-    process.stdout.write(`${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`);
+    const line = `${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`;
+    if (urlDelayMs > 0) setTimeout(() => process.stdout.write(line), urlDelayMs);
+    else process.stdout.write(line);
   });
 }
 process.stdin.on("data", () => {});

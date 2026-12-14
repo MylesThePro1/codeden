@@ -333,6 +333,17 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  /** Sessions a start may be opening (starting, or queued behind work), oldest first. */
+  starting(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(inArray(sessions.status, ["starting", "queued"]))
+      .orderBy(asc(sessions.createdAt))
+      .all()
+      .map(rowToSession);
+  }
+
   /** Whether another session is running (or waiting on) a turn: the machine is busy. */
   busy(exceptId?: string): boolean {
     const row = this.db

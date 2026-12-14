@@ -74,6 +74,7 @@ describe("workspace lifecycle", () => {
       },
       releasing: true,
       backend: "local",
+      starting: { step: "setup", detail: "pnpm install", since: "2026-12-13T12:00:00Z" },
       recovery: {
         head: "1".repeat(40),
         tree: "2".repeat(40),
