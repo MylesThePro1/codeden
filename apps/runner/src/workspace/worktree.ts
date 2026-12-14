@@ -2,11 +2,17 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { RunnerCommandOf, RunnerCommandResult, RunnerEvent } from "@codeden/contracts";
+import {
+  DEFAULT_PROJECT_BUILDS,
+  type RunnerCommandOf,
+  type RunnerCommandResult,
+  type RunnerEvent,
+} from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { restoreFiles, topLevel } from "../git/checkpoints";
 import { git, gitOk, isWorkTree } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
+import type { BuildQueue } from "../process/build-queue";
 import type { ProcessSupervisor } from "../process/supervisor";
 import { endProcessesInside } from "../process/worktree-processes";
 import { prepareClone } from "./clone";
@@ -20,6 +26,8 @@ export interface WorkspaceContext {
   home: string;
   supervisor: ProcessSupervisor;
   emit: (event: RunnerEvent) => void;
+  /** Limits heavy builds of one project (setup commands here, checks from the server). */
+  builds?: BuildQueue;
 }
 
 /** Short, path-safe form of a session id (worktree directory and default branch name). */
@@ -257,6 +265,15 @@ export async function prepareWorkspace(
       commands,
       supervisor: ctx.supervisor,
       emit: ctx.emit,
+      ...(ctx.builds
+        ? {
+            builds: {
+              queue: ctx.builds,
+              key: cmd.repoPath ?? target.cwd,
+              limit: config?.builds.maxConcurrent ?? DEFAULT_PROJECT_BUILDS,
+            },
+          }
+        : {}),
     });
   }
   if (!held) return { ...target, config, setup };

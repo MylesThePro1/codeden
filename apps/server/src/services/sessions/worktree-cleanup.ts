@@ -410,6 +410,108 @@ export class WorktreeCleanup {
         workspace: { ...o.workspace, releasing: false },
       }));
   }
+  /** Why a worktree the sweep did not remove stays, in a few words (the sweep's summary). */
+  private keepReason(session: Session): string {
+    if (IN_USE.has(session.status) || this.deps.hasLease?.(session.id)) return "active";
+    if (session.workspace?.pinned) return "pinned";
+    if (this.protectedBy(session)) return "another session";
+    return "waiting";
+  }
+
+  /**
+   * A worktree within its retention window that the budget may release early: a finished agent
+   * session nothing protects. Whether it is clean is only known by trying (a dirty one is kept).
+   */
+  private prunable(session: Session, settings: Settings["worktrees"]): boolean {
+    if (!settings.cleanup || session.archivedAt) return false;
+    if (session.status === "failed" || session.status === "interrupted") return false;
+    if (this.protectedBy(session)) return false;
+    return runnerForSession(this.deps, session.id).isConnected();
+  }
+
+  /**
+   * When workspace storage is over its budget (or free disk under its reserve), release the
+   * oldest clean, finished worktrees even before their time window, until it is back under it.
+   * A worktree with changes is kept: `workspace.remove` without force refuses it, and the sweep
+   * moves on to the next. Nothing is ever forced.
+   */
+  private async pruneForBudget(
+    settings: Settings["worktrees"],
+    now: Date,
+    counts: Map<string, number>,
+  ): Promise<string[]> {
+    if (!this.deps.home) return [];
+    const { meter } = this.storage;
+    const blocked = () => meter.blocked(settings);
+    if (!(await blocked())) {
+      this.reportBudget(null, 0);
+      return [];
+    }
+    const candidates = this.deps.repo
+      .withWorktrees()
+      .filter((s) => !cleanupDue(s, now, settings) && this.prunable(s, settings))
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    const removed: string[] = [];
+    for (const session of candidates) {
+      if (!(await blocked())) break;
+      const result = await this.removeWorktree(session.id, { force: false });
+      if (result.status === "removed") {
+        removed.push(session.id);
+        counts.set("removed", (counts.get("removed") ?? 0) + 1);
+        await meter.refresh();
+      } else if (result.status === "kept_changes") {
+        counts.set("changes", (counts.get("changes") ?? 0) + 1);
+      } else if (result.status === "failed") {
+        counts.set("removal failed", (counts.get("removal failed") ?? 0) + 1);
+      }
+    }
+    this.reportBudget(await blocked(), removed.length);
+    return removed;
+  }
+
+  private readonly budgetInboxId = "inbox:workspace-budget";
+
+  /** One inbox note while the workspace budget stays exceeded; resolved once it is under it. */
+  private reportBudget(blocked: string | null, removed: number): void {
+    const inbox = this.deps.inbox;
+    if (!inbox) return;
+    const existing = inbox.find(this.budgetInboxId);
+    if (!blocked) {
+      if (existing?.status === "open") {
+        inbox.close(existing, "resolved", {
+          by: "codeden",
+          note: "Workspace storage is back under its budget",
+        });
+      }
+      return;
+    }
+    const now = this.now().toISOString();
+    const body = `${blocked}. CodeDen released ${removed} clean workspace(s) this sweep and keeps trying. Pinned, active or changed work stays on disk. Raise the budget or release work in Settings → Storage & runners.`;
+    if (existing?.status === "dismissed" || (existing?.status === "open" && existing.body === body))
+      return;
+    inbox.put({
+      id: this.budgetInboxId,
+      kind: "cleanup_failed",
+      status: "open",
+      priority: "normal",
+      notify: "failure",
+      title: "Workspace storage is over its budget",
+      body,
+      projectId: null,
+      sessionId: null,
+      threadId: null,
+      itemId: null,
+      requestId: null,
+      issue: null,
+      pr: null,
+      automationRunId: null,
+      createdAt: existing?.status === "open" ? existing.createdAt : now,
+      updatedAt: now,
+      resolvedAt: null,
+      resolution: null,
+    });
+  }
+
   async sweep(): Promise<string[]> {
     if (this.sweeping) return [];
     this.sweeping = true;
@@ -450,11 +552,38 @@ export class WorktreeCleanup {
         }
       }
       if (!this.deps.runner.isConnected()) return removed;
+      const counts = new Map<string, number>();
       for (const session of this.deps.repo.withWorktrees()) {
         if (!cleanupDue(session, now, settings)) continue;
         const force = Boolean(session.archivedAt) && this.forced.has(session.id);
         const result = await this.removeWorktree(session.id, { force });
-        if (result.status === "removed") removed.push(session.id);
+        if (result.status === "removed") {
+          removed.push(session.id);
+          counts.set("removed", (counts.get("removed") ?? 0) + 1);
+        } else if (result.status === "kept_changes") {
+          counts.set("changes", (counts.get("changes") ?? 0) + 1);
+        } else if (result.status === "failed") {
+          counts.set("removal failed", (counts.get("removal failed") ?? 0) + 1);
+        }
+      }
+      removed.push(...(await this.pruneForBudget(settings, now, counts)));
+      // One line saying what stays and why, so a home full of worktrees explains itself.
+      for (const session of this.deps.repo.withWorktrees()) {
+        if (removed.includes(session.id)) continue;
+        const reason = this.keepReason(session);
+        counts.set(reason, (counts.get(reason) ?? 0) + 1);
+      }
+      const kept = ["changes", "pinned", "active", "another session", "runner offline", "waiting"]
+        .map((reason) => [reason, counts.get(reason) ?? 0] as const)
+        .filter(([, n]) => n > 0)
+        .map(([reason, n]) => `${n} ${reason}`);
+      const failed = counts.get("removal failed") ?? 0;
+      if (failed > 0) kept.push(`${failed} removal failed`);
+      const gone = counts.get("removed") ?? 0;
+      if (gone + kept.length > 0) {
+        this.deps.log?.(
+          `worktree cleanup: ${gone} removed${kept.length > 0 ? `; kept ${kept.join(", ")}` : ""}`,
+        );
       }
       if (this.deps.home) await this.storage.meter.refresh();
     } catch (error) {

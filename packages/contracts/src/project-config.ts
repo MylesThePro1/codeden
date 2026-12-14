@@ -18,6 +18,19 @@ export const CHECK_DEFAULT_TIMEOUT_SEC = 600;
 export const CHECK_MAX_TIMEOUT_SEC = 3600;
 /** Most checks a project may define. */
 export const MAX_PROJECT_CHECKS = 20;
+/** Most heavy builds of one project CodeDen runs at once. */
+export const MAX_PROJECT_BUILDS = 8;
+/** Heavy builds of one project CodeDen runs at once when it sets no limit. */
+export const DEFAULT_PROJECT_BUILDS = 2;
+
+/**
+ * How many heavy builds (checks and setup commands, where Gradle or Kotlin daemons pile up)
+ * of one project run at once. The rest wait in line, first come first served.
+ */
+export const ProjectBuilds = z.object({
+  maxConcurrent: z.int().min(1).max(MAX_PROJECT_BUILDS).default(DEFAULT_PROJECT_BUILDS),
+});
+export type ProjectBuilds = z.infer<typeof ProjectBuilds>;
 
 /**
  * One of a project's checks (§9 Project checks): a command such as `pnpm typecheck` or
@@ -55,6 +68,8 @@ export const ProjectConfigFile = z.object({
     .array(z.union([z.string().trim().min(1).max(2000), ProjectCheck]))
     .max(MAX_PROJECT_CHECKS)
     .default([]),
+  /** How many heavy builds of this project run at once (default 2). */
+  builds: ProjectBuilds.prefault({}),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
@@ -84,7 +99,8 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
-Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
+- \`builds\`: \`{ "maxConcurrent": 2 }\` (1 to ${MAX_PROJECT_BUILDS}) - how many heavy builds (checks and setup commands) of this project run at once; the rest wait in line.
+Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"], "builds": { "maxConcurrent": 2 } }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
 
 /** What is wrong with a `.codeden/project.json`, as `parseProjectConfig` reports it. */

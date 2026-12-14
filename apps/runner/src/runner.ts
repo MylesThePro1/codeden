@@ -34,6 +34,7 @@ import { assertSingleInstance, readLock, removeOwnLock } from "./lock";
 import { LinkMcpUpstream } from "./mcp/link-upstream";
 import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy";
 import { ProcessSupervisor } from "./process/supervisor";
+import { BuildQueue } from "./process/build-queue";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
 import { CheckRunner } from "./workspace/checks";
@@ -235,6 +236,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     for (const conn of connections) conn.close("replaced by another runner");
   };
 
+  const builds = new BuildQueue(log);
   const core: RunnerCore = {
     home: opts.home,
     backend: opts.backend ?? "local",
@@ -246,7 +248,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     registry,
     browser,
     files,
-    checks: new CheckRunner(supervisor),
+    checks: new CheckRunner(supervisor, process.env, builds),
+    builds,
     docker:
       opts.docker !== undefined
         ? opts.docker

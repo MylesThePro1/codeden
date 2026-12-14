@@ -21,6 +21,7 @@ import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
 import { listPorts } from "./ports";
+import type { BuildQueue } from "./process/build-queue";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
 import type { SessionHost } from "./session-host";
@@ -49,6 +50,8 @@ export interface RunnerCore {
   files: WorkspaceFsHost;
   /** `check.*`: a session's project checks (§9 Project checks). */
   checks: CheckRunner;
+  /** Heavy builds of one project, at most its limit at once (`.codeden/project.json` `builds`). */
+  builds: BuildQueue;
   /** The docker CLI, to take down Compose projects agents left in worktrees (#704); null: none. */
   docker: DockerCli | null;
   startedAt: string;
@@ -182,6 +185,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
         home: core.home,
         supervisor: core.supervisor,
         emit: core.emit,
+        builds: core.builds,
       });
     case "workspace.role": {
       const cwd = join(core.home, "orchestrator");

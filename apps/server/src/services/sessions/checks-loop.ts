@@ -19,6 +19,7 @@ import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import type { RunnerPort } from "../runner-port";
+import { readProjectConfig } from "../projects/project-config";
 import { cardMessage, checksMessage, failingChecks, loopSkipReason } from "./checks";
 import type { SessionRepo } from "./repo";
 
@@ -162,6 +163,7 @@ export class ChecksLoop {
     const sessionId = session.id;
     const commands = session.checks?.commands ?? [];
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
+    const buildLimit = project ? readProjectConfig(project.path)?.builds.maxConcurrent : undefined;
     for (const [index, check] of commands.entries()) {
       if (run.outcome) return;
       this.setCheck(sessionId, run, index, { status: "running" });
@@ -176,6 +178,12 @@ export class ChecksLoop {
             command: check.command,
             timeoutMs,
             ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+            ...(project
+              ? {
+                  projectPath: project.path,
+                  ...(buildLimit !== undefined ? { maxConcurrent: buildLimit } : {}),
+                }
+              : {}),
           },
           timeoutMs + RUNNER_MARGIN_MS,
         );

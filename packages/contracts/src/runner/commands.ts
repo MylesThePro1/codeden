@@ -9,7 +9,7 @@ import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
+import { CHECK_MAX_TIMEOUT_SEC, MAX_PROJECT_BUILDS, ProjectConfigFile } from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -319,6 +319,13 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * environment sets is kept. Default true; false (`Project.agentCiEnv` off) adds nothing.
      */
     ciEnv: z.boolean().optional(),
+    /**
+     * The project the check belongs to (its repository root), so its builds share one limit
+     * across sessions. Absent from an older server: the check runs on its own.
+     */
+    projectPath: z.string().min(1).optional(),
+    /** At most this many builds of that project at once (`.codeden/project.json` `builds`). */
+    maxConcurrent: z.int().min(1).max(MAX_PROJECT_BUILDS).optional(),
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),

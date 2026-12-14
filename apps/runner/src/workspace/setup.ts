@@ -1,4 +1,5 @@
 import { type RunnerEvent, SETUP_TAIL_LIMIT } from "@codeden/contracts";
+import type { BuildQueue } from "../process/build-queue";
 import type { ProcessSupervisor } from "../process/supervisor";
 
 export interface SetupStep {
@@ -19,6 +20,8 @@ export interface RunSetupOptions {
   timeoutMs?: number;
   /** Flush buffered output at least this often. Default 250ms. */
   flushMs?: number;
+  /** Shares a project's build limit with its other setup commands and checks. */
+  builds?: { queue: BuildQueue; key: string; limit: number };
 }
 
 /** Max output journaled per command; the rest is dropped with a notice. */
@@ -46,23 +49,27 @@ export async function runSetup(opts: RunSetupOptions): Promise<SetupStep[]> {
       buffer = "";
     };
     const timer = setInterval(flush, opts.flushMs ?? 250);
-    const result = await opts.supervisor.runShell(command, {
-      cwd: opts.cwd,
-      timeoutMs: opts.timeoutMs,
-      label: `setup: ${command}`,
-      onOutput: (chunk) => {
-        tail = (tail + chunk).slice(-SETUP_TAIL_LIMIT);
-        if (truncated) return;
-        if (total + chunk.length > MAX_OUTPUT) {
-          buffer += `${chunk.slice(0, MAX_OUTPUT - total)}\n[output truncated]\n`;
-          truncated = true;
-        } else {
-          buffer += chunk;
-        }
-        total += chunk.length;
-        if (buffer.length >= FLUSH_BYTES) flush();
-      },
-    });
+    const run = () =>
+      opts.supervisor.runShell(command, {
+        cwd: opts.cwd,
+        timeoutMs: opts.timeoutMs,
+        label: `setup: ${command}`,
+        onOutput: (chunk) => {
+          tail = (tail + chunk).slice(-SETUP_TAIL_LIMIT);
+          if (truncated) return;
+          if (total + chunk.length > MAX_OUTPUT) {
+            buffer += `${chunk.slice(0, MAX_OUTPUT - total)}\n[output truncated]\n`;
+            truncated = true;
+          } else {
+            buffer += chunk;
+          }
+          total += chunk.length;
+          if (buffer.length >= FLUSH_BYTES) flush();
+        },
+      });
+    const result = opts.builds
+      ? await opts.builds.queue.run(opts.builds.key, opts.builds.limit, undefined, run)
+      : await run();
     clearInterval(timer);
     flush();
     const ok = result.exitCode === 0 && !result.timedOut;

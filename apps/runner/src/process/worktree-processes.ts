@@ -11,6 +11,9 @@ import {
 } from "./inside";
 import { processTable } from "./table";
 import { killTree } from "./tree";
+import type { DaemonConnections } from "./daemon-connections";
+import { readDaemonConnections } from "./daemon-connections";
+import { buildDaemon, sparedDaemons } from "./daemons";
 
 export interface EndProcessesOptions {
   /** The CodeDen home: its `server.json` names the server process, which is never ended. */
@@ -46,6 +49,8 @@ export interface EndProcessesOptions {
   table?: () => Promise<ProcessRow[]>;
   /** Ends a process tree (tests). */
   kill?: (pid: number) => Promise<void>;
+  /** Reads which build daemons have a client connected (tests). */
+  connections?: DaemonConnections;
 }
 
 /** When this runner process started (ms since the epoch). */
@@ -96,8 +101,11 @@ function describe(row: ProcessRow): string {
  * Windows, by anyone but a person in an editor, terminal or file manager (`endableForRemoval`).
  * CodeDen itself is never ended: not the runner, not the server, and not their ancestors (the
  * CLI, the desktop app). Each is ended with its whole tree, so nothing with one of those, or a
- * person's app, running under it is chosen (`processesToEnd`). `dir` may name several folders
- * (one moved away, by both its paths). Returns the pids it ended; never throws.
+ * person's app, running under it is chosen (`processesToEnd`). Neither is a shared build daemon
+ * that is busy (or whose state can't be read): Gradle and Kotlin daemons are reused by other
+ * sessions, so they are spared with everything they started, and only a daemon proven idle is
+ * ended like any other leftover. `dir` may name several folders (one moved away, by both its
+ * paths). Returns the pids it ended; never throws.
  */
 export async function endProcessesInside(
   dir: string | readonly string[],
@@ -115,6 +123,27 @@ export async function endProcessesInside(
   const windows = process.platform === "win32";
   const protect = [process.pid, ...(server !== undefined ? [server] : [])];
   const spare = new Set(opts.spare ? withDescendants(opts.spare, rows) : []);
+  // Gradle and Kotlin daemons are shared between sessions. One with a client connected, or whose
+  // state can't be read, is never ended, and neither is anything under it, so a tree kill of its
+  // ancestor can't reach it either. An idle one is a normal leftover.
+  const daemons = new Map<number, string>();
+  for (const r of rows) {
+    const kind = buildDaemon(r);
+    if (kind) daemons.set(r.pid, kind);
+  }
+  const connected =
+    daemons.size === 0
+      ? new Set<number>()
+      : await (opts.connections ?? readDaemonConnections)([...daemons.keys()]).catch(
+          () => undefined,
+        );
+  const keptDaemons = sparedDaemons(rows, connected);
+  for (const pid of keptDaemons) spare.add(pid);
+  if (daemons.size > 0) {
+    const kept = [...daemons.keys()].filter((pid) => keptDaemons.has(pid));
+    const names = kept.map((pid) => `${daemons.get(pid)} daemon (${pid})`);
+    if (names.length > 0) opts.log?.(`kept ${names.length} build daemon(s) in use: ${names.join(", ")}`);
+  }
   // A folder moved away at `startedBefore`: what started since, or at an unknown time, is kept
   // like a spared terminal, so neither it nor a process it runs under (whose tree kill would
   // end it) is chosen.
