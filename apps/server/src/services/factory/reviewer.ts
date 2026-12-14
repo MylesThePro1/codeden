@@ -1,4 +1,5 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contracts";
+import { findModel, highestEffort } from "../providers/model-choice";
 import { turnOf } from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
@@ -74,6 +75,7 @@ function chooseReviewer(
       .filter((p) => !skipped.some((s) => s.provider === p)),
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
     turn: turnOf(item.id),
+    effortOf: (provider, model) => highestEffort(findModel(ctx.sessions.provider(provider), model)),
     usableModels: (provider) => {
       const models = ctx.sessions.models(provider);
       if (models.length === 0) return ctx.sessions.modelUnavailable(provider, null) ? [] : [null];

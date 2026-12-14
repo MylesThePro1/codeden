@@ -53,6 +53,8 @@ export interface ReviewerInput {
    * the provider lists. Lets a model at its own limit give way to another of the same provider.
    */
   usableModels?: (provider: string) => readonly (string | null)[];
+  /** The highest effort a model supports, for a fallback entry that names none. */
+  effortOf?: (provider: string, model: string | null) => ReasoningEffort | null;
   /** Which configured model a new session starts on: they take turns by this number. */
   turn?: number;
   /** A provider's name for notes. */
@@ -108,7 +110,10 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
           wait: false,
           provider: target.provider,
           model,
-          effort: model === target.model ? tuning.reviewerEffort : null,
+          effort:
+            model === target.model
+              ? tuning.reviewerEffort
+              : (input.effortOf?.(target.provider, model) ?? null),
           speed: model === target.model ? tuning.reviewerSpeed : undefined,
           crossProvider: target.provider !== author.provider,
           note: null,

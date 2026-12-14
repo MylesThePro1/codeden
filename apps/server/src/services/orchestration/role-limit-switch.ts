@@ -204,7 +204,7 @@ export class RoleLimitSwitch {
     const found = this.deps.repo.find(sessionId);
     const session = found?.session;
     const hit = this.hits.get(sessionId);
-    if (!session || !hit) return;
+    if (!session || session.archivedAt || !hit) return;
     const now = this.deps.now?.() ?? Date.now();
     const current: ModelTarget = { provider: session.provider, model: session.model };
     const earlier = found.startMeta?.fallback ?? null;
