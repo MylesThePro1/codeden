@@ -1,4 +1,5 @@
 import type { ErrorKind } from "@codeden/contracts";
+import { isDatabaseContention } from "./database";
 import type { OcError } from "./protocol";
 
 const CONTEXT = /context (window|length)|too long|maximum context|prompt is too long|token limit/i;
@@ -37,6 +38,9 @@ export function classifyOpenCodeError(
   if (status === 429 && QUOTA.test(text)) {
     return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
   }
+  // The shared database being busy (many sessions, a migration race): it clears on its own,
+  // so the server's automatic retry continues this same session (#16).
+  if (isDatabaseContention(text)) return { kind: "transient" };
   if (status === 429 || status >= 500 || TRANSIENT.test(text)) return { kind: "transient" };
   return { kind: "fatal" };
 }

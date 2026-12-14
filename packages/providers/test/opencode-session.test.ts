@@ -587,6 +587,32 @@ describe("OpenCode session", () => {
     });
   });
 
+  // Issue #16: every session shares OpenCode's one database, so a busy write is temporary.
+  it("retries a prompt OpenCode refused because the shared database was busy", async () => {
+    process.env.FAKE_OPENCODE_MODE = "database-busy-once";
+    const { reader } = await open({}, adapter({ databaseRetryDelaysMs: [0] }));
+    const events = await reader.turn("hello");
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    // Refused once (nothing ran), then the same prompt once: never queued twice.
+    expect(requests(/\/prompt$/)).toHaveLength(2);
+  });
+
+  it("marks a turn that hit the shared database as transient, so the session is continued", async () => {
+    const { reader } = await open();
+    const events = await reader.turn("busy");
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.failed",
+      error: { kind: "transient", message: "Storage is in use by another process" },
+    });
+  });
+
+  it("retries a server start that lost the shared database's migration race", async () => {
+    process.env.FAKE_OPENCODE_MODE = "database-busy-at-start";
+    const { session } = await open({}, adapter({ databaseRetryDelaysMs: [0] }));
+    expect(session.resumeToken()).toMatch(/^ses_/);
+    expect(requests(/^\/api\/session$/, "POST")).toHaveLength(1);
+  });
+
   it("switches model and effort for the next turn", async () => {
     const { session, reader } = await open({ model: "anthropic/claude-opus-5-5" });
     await session.configure?.({ model: "openai/gpt-5.5", effort: "medium" });

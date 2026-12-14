@@ -1,0 +1,41 @@
+/**
+ * Contention on OpenCode's shared database. Every `opencode serve` CodeDen starts reads the
+ * same SQLite file (`~/.local/share/opencode/opencode.db`), so with many sessions open at once
+ * SQLite answers a write with "database is locked" / "Storage is in use by another process",
+ * and servers started together after an update race the same schema migration ("Failed to
+ * execute statement", e.g. a table that already exists). Nothing is lost: the other writer
+ * finishes and the statement runs again, so these are retried instead of failed (#16).
+ */
+
+/** SQLite contention messages, as OpenCode reports them (see above). */
+const CONTENTION =
+  /failed to execute statement|storage is in use|database (table )?is (locked|busy)|sqlite_busy/i;
+
+/** Whether a failure is the shared database being busy, which clears on its own. */
+export function isDatabaseContention(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return CONTENTION.test(text);
+}
+
+/** Waits before each retry of a step that hit database contention. */
+export const DATABASE_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000, 10_000];
+
+/**
+ * Run `work`, retrying it while it fails on database contention: after a short wait the other
+ * writer has finished and the same step succeeds. Anything else, and contention past the last
+ * delay, is thrown as it is. Only steps OpenCode refused (nothing was queued or written) may
+ * be wrapped, so a retry never repeats work that already ran.
+ */
+export async function retryOnDatabaseContention<T>(
+  work: () => Promise<T>,
+  delaysMs: readonly number[] = DATABASE_RETRY_DELAYS_MS,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= delaysMs.length || !isDatabaseContention(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+    }
+  }
+}
