@@ -56,6 +56,7 @@ const ORDER: SetupToolId[] = [
   "git",
   "browser",
   "node",
+  "processes",
 ];
 /** Agent providers: setup is ready when at least one is installed and signed in. */
 export const PROVIDER_CHECKS: readonly SetupToolId[] = [

@@ -608,7 +608,8 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser and Node.js.
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser, Node.js
+ * and `processes` (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -620,6 +621,7 @@ export const SetupToolId = z.enum([
   "git",
   "browser",
   "node",
+  "processes",
 ]);
 export type SetupToolId = z.infer<typeof SetupToolId>;
 

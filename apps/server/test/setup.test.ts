@@ -1,6 +1,6 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ExecutableLookup } from "@codeden/providers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Exec, ExecResult } from "../src/services/exec";
@@ -342,6 +342,44 @@ describe("SetupService", () => {
       state: "missing",
       fix: { kind: "upgrade", command: "agy update" },
     });
+  });
+
+  it("warns when Windows process listing has no PowerShell, and checks the probe", async () => {
+    const root = mkdtempSync(join(tmpdir(), "codeden-processes-"));
+    try {
+      const env = { SystemRoot: root, PATH: "" };
+      const check = async (exec?: Exec) =>
+        (
+          await service({}, { platform: "win32", env, ...(exec ? { exec } : {}) }).status()
+        ).checks.find((c) => c.id === "processes");
+      expect(await check()).toMatchObject({
+        state: "warning",
+        message: expect.stringContaining("PowerShell was not found"),
+        fix: { kind: "install" },
+      });
+
+      const exe = join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      mkdirSync(dirname(exe), { recursive: true });
+      writeFileSync(exe, "");
+      const answer =
+        (result: Partial<ExecResult>): Exec =>
+        async (command) => ({
+          code: 0,
+          stdout: "",
+          stderr: "",
+          notFound: false,
+          timedOut: false,
+          path: command,
+          ...(basename(command) === "powershell.exe" ? result : {}),
+        });
+      expect(await check(answer({}))).toMatchObject({ state: "ok", executablePath: exe });
+      expect(await check(answer({ code: 1, stderr: "Access denied" }))).toMatchObject({
+        state: "warning",
+        detail: expect.stringContaining("Access denied"),
+      });
+    } finally {
+      removeTree(root);
+    }
   });
 
   it("persists completion in settings and hands out login commands", () => {
