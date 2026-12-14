@@ -727,16 +727,20 @@ export class SessionService {
     if (!found) return;
     const session = found.session;
     if (found.startMeta?.pending) {
-      // The queue's own rule: a session later in it doesn't block this one, or two starts
-      // waiting on each other would never begin.
-      const queued = this.deps.repo.queued();
-      const index = queued.findIndex((s) => s.id === id);
-      const later = new Set(queued.slice(index + 1).map((s) => s.id));
-      const others = this.deps.repo
-        .activeWork(session.projectId)
-        .filter((w) => w.id !== id && !later.has(w.id));
-      if (findConflicts({ workKey: session.workKey, scope: session.scope }, others).length > 0)
-        return;
+      // A start that waited for conflicting work checks it again; a fork or handoff does not
+      // (it continues its source, whose work key and scope it keeps).
+      if (found.startMeta.queuedBehind.length > 0) {
+        // The queue's own rule: a session later in it doesn't block this one, or two starts
+        // waiting on each other would never begin.
+        const queued = this.deps.repo.queued();
+        const index = queued.findIndex((s) => s.id === id);
+        const later = new Set(queued.slice(index + 1).map((s) => s.id));
+        const others = this.deps.repo
+          .activeWork(session.projectId)
+          .filter((w) => w.id !== id && !later.has(w.id));
+        if (findConflicts({ workKey: session.workKey, scope: session.scope }, others).length > 0)
+          return;
+      }
       this.startQueued(session);
       return;
     }
