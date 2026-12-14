@@ -22,6 +22,9 @@ export function isTurnRunningError(error: unknown): boolean {
   );
 }
 
+/** Longest single timer (setTimeout's limit); longer waits re-arm. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /**
  * Sessions whose queued-message delivery failed. The message went back in its place and
  * delivery pauses, so a failing send never loops on the status change it causes. It resumes
@@ -55,6 +58,28 @@ export class OutboxHolds {
       : undefined;
     timer?.unref?.();
     this.held.set(sessionId, timer);
+  }
+
+  /** Pause delivery until `at` (epoch ms), then retry (a usage limit reset). */
+  holdUntil(sessionId: string, at: number): void {
+    this.release(sessionId);
+    const arm = (ms: number) => {
+      const timer = setTimeout(
+        () => {
+          const left = at - Date.now();
+          if (left > 0) {
+            arm(left);
+            return;
+          }
+          this.held.delete(sessionId);
+          this.opts.onRetry(sessionId);
+        },
+        Math.min(Math.max(0, ms), MAX_TIMER_MS),
+      );
+      timer.unref?.();
+      this.held.set(sessionId, timer);
+    };
+    arm(at - Date.now());
   }
 
   release(sessionId: string): void {

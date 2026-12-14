@@ -73,6 +73,7 @@ function chooseReviewer(
       .filter((p) => !skipped.some((s) => s.provider === p)),
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
     name: (id) => ctx.sessions.displayName(id),
+    models: (id) => ctx.sessions.models(id),
   });
 }
 

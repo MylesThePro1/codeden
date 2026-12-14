@@ -82,7 +82,10 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   models(): ModelInfo[] {
-    return [{ id: "fake-1", label: "Fake 1", efforts: [], isDefault: true }];
+    return [
+      { id: "fake-1", label: "Fake 1", efforts: ["low", "high"], isDefault: true },
+      { id: "fake-2", label: "Fake 2", efforts: ["high"] },
+    ];
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {

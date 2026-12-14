@@ -1,6 +1,7 @@
 import {
   isActiveSession,
   type QueuedMessage,
+  type ReasoningEffort,
   type RoleSessionsRef,
   type Session,
   type Settings,
@@ -28,11 +29,15 @@ export type OrchestrationRole = "orchestrator" | "pm";
  */
 export type ReplaceReason = "moved" | "fresh" | "limit" | "reset";
 
-/** A fallback after a usage limit: the provider that takes over, and the message to send again. */
+/** A fallback after a usage limit: the model that takes over, and the message to send again. */
 export interface FallbackPlan {
   provider: string;
+  /** The model to run (a listed id); null or absent: the provider's default. */
+  model?: string | null;
+  /** The effort for the model; absent: the model's own default. */
+  effort?: ReasoningEffort | null;
   fallback: RoleFallback;
-  /** The message of the turn that failed, sent first on the new session. */
+  /** The message of the turn that failed, sent first on the new session (or the same one). */
   first?: Pick<QueuedMessage, "input" | "from">;
 }
 
@@ -184,7 +189,17 @@ export class RoleSessions {
     const fallback = this.deps.repo.find(session.id)?.startMeta?.fallback;
     if (!fallback || !this.deps.runner.isConnected()) return null;
     if (!limitReset(fallback, this.deps.now?.() ?? Date.now())) return null;
-    return { why: "reset", provider: fallback.home };
+    return {
+      why: "reset",
+      provider: fallback.home,
+      model: fallback.homeModel ?? this.defaultModel(fallback.home),
+    };
+  }
+
+  /** A provider's default model id, as the home runner lists it. */
+  private defaultModel(provider: string): string | null {
+    const info = this.deps.runner.providers().find((p) => p.id === provider);
+    return (info?.models.find((m) => m.isDefault) ?? info?.models[0])?.id ?? null;
   }
 
   /**
@@ -348,6 +363,46 @@ export class RoleSessions {
   }
 
   /**
+   * The role's model hit its usage limit but another model of the same provider can take over:
+   * keep the session (its branch, history and task) and run the next turn on the new model. The
+   * failed turn's message is queued again. Undefined (nothing changed) when the session is no
+   * longer the role's, is changing, or runs a turn again.
+   */
+  async switchModel(session: Session, plan: FallbackPlan): Promise<Session | undefined> {
+    const role = session.role as OrchestrationRole;
+    const key = keyOf(role, session.projectId);
+    const current = this.find(role, session.projectId);
+    if (this.changing.has(key) || current?.id !== session.id) return undefined;
+    if (isActiveSession(current) || this.deps.sessions.isDelivering(current.id)) return undefined;
+    return this.exclusive(key, async () => {
+      // The failed run is being retried on another model: its Retry would duplicate it.
+      for (const item of this.deps.inbox.list({ sessionId: session.id })) {
+        if (item.kind === "run_failed") {
+          this.deps.inbox.close(item, "dismissed", { reason: "moved to another model" });
+        }
+      }
+      await this.deps.sessions.update(session.id, {
+        model: plan.model ?? null,
+        effort: plan.effort ?? null,
+      });
+      this.deps.repo.setStartMeta(session.id, (meta) => ({
+        ...(meta ?? EMPTY_META),
+        fallback: plan.fallback,
+      }));
+      this.deps.sessions.adoptQueued(session.id, plan.first ? [plan.first] : []);
+      return this.find(role, session.projectId);
+    });
+  }
+
+  /**
+   * Queue the message of a failed turn and hold its delivery until `at` (a usage limit reset),
+   * when the role tries again. Used when every model is limited.
+   */
+  queueUntil(session: Session, first: Pick<QueuedMessage, "input" | "from">, at: string): void {
+    this.deps.sessions.queueUntil(session.id, first.input, first.from, Date.parse(at));
+  }
+
+  /**
    * "Start fresh" (§8.1, a person's action): archive the role's current session (stopped, its
    * transcript kept, read-only) and start a new one under the same work key, on the provider
    * and model the settings name. It is the same single change as a provider move (`replace`),
@@ -404,6 +459,8 @@ export class RoleSessions {
       title: project ? `PM · ${project.name}` : "Orchestrator",
       autonomy: "auto",
       ...(plan.provider && this.loaded(plan.provider) && { provider: plan.provider }),
+      ...(plan.model ? { model: plan.model } : {}),
+      ...(plan.effort ? { effort: plan.effort } : {}),
     });
     const result = await this.deps.sessions.start(request);
     if (result.status !== "started") {

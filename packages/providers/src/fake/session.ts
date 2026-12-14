@@ -55,6 +55,8 @@ export class FakeSession implements ProviderSession {
   private readonly token: string;
   private counter = 0;
   private turn: TurnState | undefined;
+  /** A `[fail:usage:once]` prompt already failed: the next turn on this session runs. */
+  private usageFailed = false;
   private readonly pending = new Map<string, (response: RuntimeResponse) => void>();
 
   constructor(
@@ -69,7 +71,7 @@ export class FakeSession implements ProviderSession {
     this.events.push({
       type: "session.updated",
       resumeToken: this.token,
-      model: "fake-1",
+      model: opts.model ?? "fake-1",
       commands: FAKE_COMMANDS,
     });
   }
@@ -196,11 +198,16 @@ export class FakeSession implements ProviderSession {
         });
         return;
       }
-      // Classified failures: `[fail:transient]` (an overloaded API) and `[fail:usage]` (a usage
-      // limit that resets a second later).
-      if (prompt.includes("[fail:transient]") || prompt.includes("[fail:usage]")) {
+      // Classified failures: `[fail:transient]` (an overloaded API), `[fail:usage]` (a usage
+      // limit that resets a second later) and `[fail:usage:once]` (the first one only, so a
+      // test can watch a session recover on another model).
+      const usageOnce = prompt.includes("[fail:usage:once]");
+      const failOnce = usageOnce && !this.usageFailed;
+      if (failOnce) this.usageFailed = true;
+      const failUsage = prompt.includes("[fail:usage]") || failOnce;
+      if (prompt.includes("[fail:transient]") || failUsage) {
         await this.step(turn);
-        const usage = prompt.includes("[fail:usage]");
+        const usage = failUsage;
         this.emit({
           type: "turn.failed",
           threadId,
@@ -212,7 +219,7 @@ export class FakeSession implements ProviderSession {
                 message: "Scripted usage limit",
                 retryable: true,
                 kind: "usage_limit",
-                retryAt: new Date(Date.now() + 1000).toISOString(),
+                retryAt: new Date(Date.now() + (usageOnce ? 3_600_000 : 1000)).toISOString(),
               }
             : {
                 code: "overloaded",

@@ -52,6 +52,7 @@ import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle } from "./sessions/lifecycle";
+import { AgentModelSwitch } from "./sessions/model-switch";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { QuestionBroker } from "./sessions/questions";
@@ -331,6 +332,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const agentModels = new AgentModelSwitch({
+    providers: () => opts.runner.providers(),
+    settings: () => opts.settings.get(),
+    update: (id, choice) => sessions.update(id, choice).then(() => undefined),
+  });
   const queue = new QueueService({
     outbox,
     repo: sessionRepo,
@@ -593,6 +599,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       inbox,
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      switchModel: (session, error) => Promise.resolve(agentModels.next(session, error)),
+      applyModel: (id, choice) => agentModels.apply(id, choice),
       ...opts.autoRetry,
       log: opts.log,
     }),

@@ -35,6 +35,7 @@ import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
+import { findModel, modelSuggestions } from "../providers/model-choice";
 import { supportedSpeed } from "../providers/model-speed";
 import {
   type RunnerDeps,
@@ -165,6 +166,12 @@ export class SessionService {
       if (req.planMode !== undefined) {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
+    }
+    if (req.model !== undefined && req.model !== null) {
+      req = {
+        ...req,
+        model: this.checkedModel(this.deps.repo.get(id).provider, req.model, id),
+      };
     }
     if (req.model !== undefined || req.speed !== undefined) {
       const session = this.deps.repo.get(id);
@@ -551,6 +558,15 @@ export class SessionService {
   }
 
   /**
+   * Queue a message and hold its delivery until `at` (epoch ms), e.g. a usage limit reset: the
+   * session is queued and tries again then, instead of failing the message now.
+   */
+  queueUntil(id: string, input: UserInput, from: QueueSender, at: number): void {
+    this.deps.outbox.push(id, input, from);
+    this.holds.holdUntil(id, at);
+  }
+
+  /**
    * Queue messages taken from another session (`stopKeepingQueue`) for this one, in their
    * order and each with its sender. They are delivered like any queued message.
    */
@@ -721,6 +737,7 @@ export class SessionService {
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
+    session = this.repairedModel(session);
     const sandboxes = this.deps.sandboxes;
     sandboxes?.assertPlacement?.(session);
     if (session.worktreeRemovedAt && session.workspace?.backup)
@@ -857,6 +874,46 @@ export class SessionService {
     return runner.providers().find((p) => p.id === id);
   }
 
+  /**
+   * The model id a choice names, matched to the provider's list (a bare name such as
+   * `subq-savant-1.4-free` to the full id it runs). Refused with suggestions when the provider
+   * lists its models and none matches; a custom model the user added is kept as written. A
+   * provider not loaded yet (no models) lets the name through, as it always has.
+   */
+  private checkedModel(provider: string, name: string, sessionId?: string): string {
+    if (name === "default") return name;
+    const info = this.provider(provider, sessionId);
+    if (!info || info.models.length === 0) return name;
+    const custom = this.deps.settings.get().models.custom[provider] ?? [];
+    if (custom.some((m) => m.id === name)) return name;
+    const found = findModel(info.models, name);
+    if (found) return found.id;
+    const suggestions = modelSuggestions(info.models, name);
+    throw badRequest(
+      `No model "${name}" is offered by ${info.displayName}${suggestions.length ? `. Did you mean ${suggestions.join(", ")}?` : ""}`,
+      "unknown_model",
+    );
+  }
+
+  /**
+   * A saved model name a provider now lists differently (a bare name from an older session,
+   * an alias that resolved to a full id): repaired to the listed id on resume. Nothing changes
+   * when the name is listed, can't be matched, or the provider isn't known.
+   */
+  private repairedModel(session: Session): Session {
+    if (!session.model) return session;
+    const info = this.provider(session.provider, session.id);
+    if (!info || info.models.length === 0) return session;
+    if (info.models.some((m) => m.id === session.model || m.resolvedId === session.model)) {
+      return session;
+    }
+    const found = findModel(info.models, session.model);
+    if (!found) return session;
+    return this.deps.repo.update(session.id, (s) =>
+      s.model === session.model ? { ...s, model: found.id } : s,
+    );
+  }
+
   /** A new session's provider. One turned off in Settings → Providers is never chosen. */
   private resolveProvider(req: StartSessionRequest, projectDefault: string | null): string {
     const loaded = this.deps.runner.providers().map((p) => p.id);
@@ -927,15 +984,17 @@ export class SessionService {
             model: project.defaultModel,
             effort: project.defaultEffort,
             speed: project.defaultSpeed,
+            fallbackModels: [],
           }
         : settings.providers[req.role];
     const defaults = roleModelDefaults(preset, provider, this.provider(provider));
+    const model = req.model !== undefined ? this.checkedModel(provider, req.model) : defaults.model;
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));
     this.assertReadOnlySupported(req.role, provider, autonomy);
-    if (req.speed) assertSpeed(this.provider(provider), req.model ?? defaults.model, req.speed);
+    if (req.speed) assertSpeed(this.provider(provider), model, req.speed);
     // Either value is refused where plan mode doesn't exist, as for PATCH.
     if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
     return {
@@ -951,13 +1010,13 @@ export class SessionService {
       progress: null,
       title: req.title ?? null,
       provider,
-      model: req.model ?? defaults.model,
+      model,
       effort: req.effort ?? defaults.effort,
       speed:
         req.speed !== undefined
           ? req.speed
-          : preset.provider === provider && (!req.model || req.model === preset.model)
-            ? supportedSpeed(this.provider(provider), defaults.model, preset.speed)
+          : preset.provider === provider && (!model || model === preset.model)
+            ? supportedSpeed(this.provider(provider), model, preset.speed)
             : null,
       autonomy,
       planMode: req.planMode ?? false,

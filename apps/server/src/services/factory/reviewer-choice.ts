@@ -1,4 +1,4 @@
-import type { FactoryTuning, ModelSpeed, ReasoningEffort } from "@codeden/contracts";
+import type { FactoryTuning, ModelInfo, ModelSpeed, ReasoningEffort } from "@codeden/contracts";
 import { earliestUntil, type Unavailable, unavailableText, untilText } from "./availability";
 
 /**
@@ -45,6 +45,19 @@ export interface ReviewerInput {
   unavailable: ReadonlyArray<{ provider: string } & Unavailable>;
   /** A provider's name for notes. */
   name?: (id: string) => string;
+  /** A provider's models, to review on a different model from the builder's when possible. */
+  models?: (provider: string) => readonly ModelInfo[];
+}
+
+/** A listed model of `provider` other than the builder's, when there is one. */
+function differentModel(
+  input: ReviewerInput,
+  provider: string,
+  authorModel: string | null,
+): string | null {
+  const models = input.models?.(provider) ?? [];
+  const other = models.find((m) => m.id !== authorModel && m.resolvedId !== authorModel);
+  return other?.id ?? null;
 }
 
 /**
@@ -65,10 +78,15 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
   if (tuning.reviewerProvider !== "auto") {
     wanted = tuning.reviewerProvider;
     if (available.includes(wanted)) {
+      // A reviewer left to its provider's default reviews on another model than the builder's.
+      const model =
+        tuning.reviewerModel === null && wanted === author.provider
+          ? (differentModel(input, wanted, author.model) ?? tuning.reviewerModel)
+          : tuning.reviewerModel;
       return {
         wait: false,
         provider: wanted,
-        model: tuning.reviewerModel,
+        model,
         effort: tuning.reviewerEffort,
         speed: tuning.reviewerSpeed,
         crossProvider: wanted !== author.provider,
@@ -90,13 +108,18 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
     }
     const blocked = input.unavailable.find((u) => u.provider !== author.provider);
     if (!blocked) {
-      // Only one provider at all: the review runs on the author's, as it always has.
+      // Only one provider at all: the review runs on the author's, as it always has, but on
+      // another of its models when it has one.
       const same =
         author.provider && available.includes(author.provider) ? author.provider : available[0];
+      const model =
+        same === author.provider
+          ? (differentModel(input, same as string, author.model) ?? author.model)
+          : null;
       return {
         wait: false,
         provider: same as string,
-        model: same === author.provider ? author.model : null,
+        model,
         effort: null,
         crossProvider: false,
         note: `No provider other than ${name(same as string)} is available; the review ran on the same provider as the author.`,

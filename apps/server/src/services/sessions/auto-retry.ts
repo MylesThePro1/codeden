@@ -16,6 +16,7 @@ import type { TurnRecord } from "../../events/reducer/types";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { AgentModelChoice } from "./model-switch";
 import type { SessionRepo } from "./repo";
 
 /** Waits before the 1st, 2nd and 3rd automatic retry after a transient failure. */
@@ -112,6 +113,10 @@ export interface AutoRetryDeps {
   settings: () => Settings;
   /** Send a message from CodeDen to an idle session. */
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
+  /** Continue a limited session on another model of its provider; null when none is left. */
+  switchModel?: (session: Session, error: ErrorInfo) => Promise<AgentModelChoice | null>;
+  /** Apply a model switch to the session: its next turn uses it, its history stays. */
+  applyModel?: (sessionId: string, choice: AgentModelChoice) => Promise<void>;
   now?: () => number;
   delaysMs?: readonly number[];
   usageMarginMs?: number;
@@ -131,6 +136,8 @@ export interface AutoRetryDeps {
  */
 export class AutoRetry {
   private readonly timers = new Map<string, { turnId: string; timer: NodeJS.Timeout }>();
+  /** Sessions whose model switch is under way, so two listeners never switch twice. */
+  private readonly switching = new Set<string>();
   private unsubscribe: (() => void) | undefined;
   private stopped = false;
 
@@ -178,14 +185,94 @@ export class AutoRetry {
     }
   }
 
-  /** Decide about a session's last root turn now: schedule, give up, or nothing. */
+  /** Decide about a session's last root turn now: switch model, schedule, give up, or nothing. */
   evaluate(sessionId: string): void {
     try {
       const decision = this.decide(sessionId);
-      if (decision.action === "retry") this.schedule(sessionId, decision);
-      else if (decision.action === "give_up") this.giveUp(sessionId, decision);
+      if (decision.action === "retry") {
+        // A limited model gives way to the next one of its provider at once, when there is one.
+        if (decision.error.kind === "usage_limit" && this.deps.switchModel) {
+          void this.switchNow(sessionId, decision);
+          return;
+        }
+        this.schedule(sessionId, decision);
+      } else if (decision.action === "give_up") this.giveUp(sessionId, decision);
     } catch (error) {
       this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
+    }
+  }
+
+  /**
+   * Continue a limited session on another model of its provider right away; when none is left,
+   * schedule the wait for the reset as before. Guarded so two listeners never switch twice.
+   */
+  private async switchNow(
+    sessionId: string,
+    decision: Extract<RetryDecision, { action: "retry" }>,
+  ): Promise<void> {
+    if (this.switching.has(sessionId) || this.timers.has(sessionId)) return;
+    this.switching.add(sessionId);
+    try {
+      const switched = await this.trySwitch(sessionId, decision);
+      if (this.stopped) return;
+      if (!switched) {
+        this.schedule(sessionId, decision);
+        return;
+      }
+      this.deps.log?.(`auto-retry: continuing session ${sessionId} on ${switched.model}`);
+      await this.deps.send(sessionId, {
+        text: continueMessage(decision.error),
+        attachments: [],
+        from: "codeden",
+      });
+    } catch (error) {
+      this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
+      this.giveUp(sessionId, { ...decision, action: "give_up", exhausted: false });
+    } finally {
+      this.switching.delete(sessionId);
+    }
+  }
+
+  /** Move the session to another model of its provider, or null when none is left. */
+  private async trySwitch(
+    sessionId: string,
+    decision: Extract<RetryDecision, { action: "retry" }>,
+  ): Promise<AgentModelChoice | null> {
+    const { switchModel, applyModel } = this.deps;
+    if (!switchModel) return null;
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session) return null;
+    const choice = await switchModel(session, decision.error);
+    if (!choice) return null;
+    await applyModel?.(sessionId, choice);
+    this.notice(sessionId, decision.turn, {
+      message: `Switched to ${choice.model} and continuing now.`,
+      data: { model: choice.model, switched: true },
+    });
+    return choice;
+  }
+
+  private async fire(sessionId: string, turnId: string): Promise<void> {
+    this.timers.delete(sessionId);
+    if (this.stopped) return;
+    let decision: RetryDecision;
+    try {
+      decision = this.decide(sessionId);
+    } catch (error) {
+      this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
+      return;
+    }
+    if (decision.action === "give_up") return this.giveUp(sessionId, decision);
+    if (decision.action !== "retry" || decision.turn.id !== turnId) return;
+    // A very long wait (a weekly limit) re-arms until it is due.
+    if (decision.at > this.now()) return this.schedule(sessionId, decision);
+    this.deps.log?.(`auto-retry: continuing session ${sessionId} (attempt ${decision.attempt})`);
+    try {
+      const text = continueMessage(decision.error);
+      await this.deps.send(sessionId, { text, attachments: [], from: "codeden" });
+    } catch (error) {
+      this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
+      this.giveUp(sessionId, { ...decision, action: "give_up", exhausted: false });
     }
   }
 
@@ -225,30 +312,6 @@ export class AutoRetry {
     );
     timer.unref?.();
     this.timers.set(sessionId, { turnId: plan.turn.id, timer });
-  }
-
-  private async fire(sessionId: string, turnId: string): Promise<void> {
-    this.timers.delete(sessionId);
-    if (this.stopped) return;
-    let decision: RetryDecision;
-    try {
-      decision = this.decide(sessionId);
-    } catch (error) {
-      this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
-      return;
-    }
-    if (decision.action === "give_up") return this.giveUp(sessionId, decision);
-    if (decision.action !== "retry" || decision.turn.id !== turnId) return;
-    // A very long wait (a weekly limit) re-arms until it is due.
-    if (decision.at > this.now()) return this.schedule(sessionId, decision);
-    this.deps.log?.(`auto-retry: continuing session ${sessionId} (attempt ${decision.attempt})`);
-    try {
-      const text = continueMessage(decision.error);
-      await this.deps.send(sessionId, { text, attachments: [], from: "codeden" });
-    } catch (error) {
-      this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
-      this.giveUp(sessionId, { ...decision, action: "give_up", exhausted: false });
-    }
   }
 
   /** Fail the session the usual way, with the `run_failed` item the reducer would have raised. */

@@ -57,6 +57,13 @@ export const ImageGenerationOverride = z.object({
 });
 export type ImageGenerationOverride = z.infer<typeof ImageGenerationOverride>;
 
+/** A model named by its provider and the provider's model id. */
+export const ModelRef = z.object({
+  provider: ProviderId,
+  model: z.string().min(1),
+});
+export type ModelRef = z.infer<typeof ModelRef>;
+
 /** Default provider/model/effort for one role. */
 export const RoleDefaults = z.object({
   provider: ProviderChoice.default("auto"),
@@ -64,15 +71,15 @@ export const RoleDefaults = z.object({
   effort: ReasoningEffort.nullable().default(null),
   /** Optional speed on the selected provider and model. */
   speed: ModelSpeed.nullable().optional(),
+  /**
+   * More models the role may run on, in order, after `provider`/`model`: when the model a role
+   * session runs on is at its usage limit, the role moves to the next entry that is ready
+   * (§8.1). Entries name their provider, so one list can span providers. A model a provider no
+   * longer lists is skipped (the role says so once). Empty: only other providers are tried.
+   */
+  fallbackModels: z.array(ModelRef).default([]),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
-
-/** A model named by its provider and the provider's model id. */
-export const ModelRef = z.object({
-  provider: ProviderId,
-  model: z.string().min(1),
-});
-export type ModelRef = z.infer<typeof ModelRef>;
 
 /**
  * A model id the user added for a provider that doesn't list it (a new model, or one only

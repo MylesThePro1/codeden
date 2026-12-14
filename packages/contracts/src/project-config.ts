@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProviderId } from "./common";
+import { ModelRef } from "./settings";
 
 /** Dev-server definition in `.codeden/project.json`. */
 export const DevServerConfig = z.object({
@@ -47,6 +48,12 @@ export const ProjectConfigFile = z.object({
   devServer: z.union([z.string().min(1), DevServerConfig]).optional(),
   defaultProvider: ProviderId.optional(),
   /**
+   * Models this project's role sessions (orchestrator, PM, agents) may move to when the one
+   * they run on is at its usage limit, in order (§8.1). A bare model id is matched to the
+   * provider's listed model; one the provider no longer lists is skipped.
+   */
+  fallbackModels: z.array(ModelRef).default([]),
+  /**
    * The project's checks, e.g. `pnpm typecheck` and `pnpm test`: a bare command string or a
    * definition with its own timeout. Sessions that keep going until checks pass run them after
    * each turn.
@@ -83,6 +90,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`setup\`: an array of shell commands run in order in every new worktree, e.g. \`["pnpm install"]\`.
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
+- \`fallbackModels\`: models sessions in this project may move to when theirs is at its usage limit, in order, each \`{ "provider": "opencode", "model": "opencode/x" }\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;

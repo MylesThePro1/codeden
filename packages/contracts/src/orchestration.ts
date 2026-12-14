@@ -267,6 +267,12 @@ export const ProviderSwitchData = z.object({
   reason: z.enum(["usage_limit", "limit_reset", "no_fallback"]),
   from: ProviderId,
   to: ProviderId.nullable(),
+  /**
+   * The model `from` ran when the limit hit, and the model `to` runs now (provider model ids).
+   * Absent on switches recorded before models were tracked; null means the provider's default.
+   */
+  fromModel: z.string().nullable().optional(),
+  toModel: z.string().nullable().optional(),
   /** When the usage limit resets, if the provider said. */
   retryAt: Timestamp.nullable(),
 });
