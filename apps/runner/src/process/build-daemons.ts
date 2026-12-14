@@ -52,11 +52,11 @@ export function parseGradleDaemonStatus(output: string): Map<number, GradleDaemo
 }
 
 /**
- * Which daemons a session's end may stop: its own Gradle daemons that `gradle --status` reports
- * IDLE, and none at all while any daemon is BUSY. A busy daemon may share its Kotlin daemon with
- * ours, and a build must never lose its compiler; the Kotlin daemons under a stopped Gradle
- * daemon go with its process tree. A Kotlin daemon on its own is kept: nothing tells whether a
- * client is using it.
+ * Which Gradle daemons a session's end may stop: its own that `gradle --status` reports IDLE,
+ * and none at all while any daemon is BUSY. A busy daemon may share its Kotlin daemon with ours,
+ * and a build must never lose its compiler. `stopBuildDaemons` ends the session's own Kotlin
+ * daemons by pid under the same gate, since one already adopted by init (or otherwise out of its
+ * Gradle daemon's process tree) is not reached by that tree's kill.
  */
 export function chooseBuildDaemons(
   daemons: readonly BuildDaemon[],
@@ -78,10 +78,11 @@ export function gradleStatus(cwd: string): Promise<string | null> {
   if (!existsSync(file)) return Promise.resolve(null);
   return new Promise((resolve) => {
     execFile(
-      process.platform === "win32" ? wrapper : `./${wrapper}`,
+      // Prefixed with the cwd: a bare `gradlew.bat` is not found there through cmd.
+      process.platform === "win32" ? `.\\${wrapper}` : `./${wrapper}`,
       ["--status"],
       { cwd, windowsHide: true, timeout: 30_000, shell: process.platform === "win32" },
-      (_error, stdout) => resolve(stdout || null),
+      (error, stdout) => resolve(error ? null : stdout || null),
     );
   });
 }
@@ -102,17 +103,31 @@ export interface StopBuildDaemonsOptions {
 
 /**
  * Stop the build daemons a stopped session started and left behind, after its other leftovers:
- * only its own, only idle ones, and never any while one is busy. Returns the pids it ended.
+ * only its own, only idle ones, and never any while one is busy. The status is read a second
+ * time immediately before killing, and only pids still IDLE then are ended, so a daemon that
+ * started a build meanwhile is kept. The session's own Kotlin daemons are ended by pid under
+ * the same gate, covering ones no longer under a stopped Gradle daemon's tree (adopted by
+ * init); a Kotlin daemon with no owned idle Gradle daemon stopping is kept, since nothing
+ * tells whether a client is using it. Returns the pids it ended.
  */
 export async function stopBuildDaemons(opts: StopBuildDaemonsOptions): Promise<number[]> {
   const daemons = buildDaemonsIn(opts.rows, opts.owned);
   if (!daemons.some((d) => d.kind === "gradle")) return [];
-  const output = await (opts.status ?? gradleStatus)(opts.cwd).catch(() => null);
+  const readStatus = opts.status ?? gradleStatus;
+  const output = await readStatus(opts.cwd).catch(() => null);
   if (output === null) return [];
-  const stop = chooseBuildDaemons(daemons, parseGradleDaemonStatus(output));
-  if (stop.length === 0) return [];
+  const first = chooseBuildDaemons(daemons, parseGradleDaemonStatus(output));
+  if (first.length === 0) return [];
+  const confirm = await readStatus(opts.cwd).catch(() => null);
+  if (confirm === null) return [];
+  const states = parseGradleDaemonStatus(confirm);
+  if ([...states.values()].some((state) => state === "busy")) return [];
+  const gradleStop = first.filter((pid) => states.get(pid) === "idle");
+  if (gradleStop.length === 0) return [];
+  const kotlinStop = daemons.filter((d) => d.kind === "kotlin").map((d) => d.pid);
+  const stop = [...gradleStop, ...kotlinStop];
   const kill = opts.kill ?? ((pid: number) => killTree(pid, 2_000));
-  await Promise.all(stop.map((pid) => kill(pid).catch(() => undefined)));
+  for (const pid of stop) await kill(pid).catch(() => undefined);
   opts.log?.(`stopped ${stop.length} idle build daemon(s): ${stop.join(", ")}`);
   return stop;
 }
