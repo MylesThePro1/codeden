@@ -1,9 +1,10 @@
-import { Sparkles } from "lucide-react";
+import { RotateCcw, Sparkles } from "lucide-react";
 import { useMemo } from "react";
 import { BoxLoginControls } from "@/components/box-login-controls";
 import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   useEarlierTurns,
@@ -22,6 +23,35 @@ import { McpNotice } from "./mcp-notice";
 import { QueuedMessages } from "./queued-messages";
 import { ThreadHeader } from "./thread-header";
 import { Transcript } from "./transcript";
+
+/**
+ * A failed load, with Retry: it loads the same session again (by id), so it can never open a
+ * second one.
+ */
+function LoadError({
+  title,
+  message,
+  onRetry,
+}: {
+  title: string;
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <EmptyState
+      icon={<Sparkles />}
+      title={title}
+      className="flex-1"
+      action={
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          <RotateCcw /> Retry
+        </Button>
+      }
+    >
+      {message}
+    </EmptyState>
+  );
+}
 
 function TranscriptSkeleton() {
   return (
@@ -50,9 +80,19 @@ export function ThreadView({
   focusItemId?: string;
 }) {
   // An older archived session isn't in the snapshot: it is fetched by id.
-  const { session, loading } = useSessionLookup(sessionId);
+  const {
+    session,
+    loading,
+    error: sessionError,
+    retry: retrySession,
+  } = useSessionLookup(sessionId);
   // The latest turns, reaching back to the item it opens at; earlier ones load on scroll.
-  const { transcript, isLoading, error } = useTranscript(sessionId, { item: focusItemId });
+  const {
+    transcript,
+    isLoading,
+    error,
+    retry: retryTranscript,
+  } = useTranscript(sessionId, { item: focusItemId });
   const earlier = useEarlierTurns(sessionId);
   const threadId = transcript?.rootThreadId ?? session?.rootThreadId ?? null;
   const running = Boolean(transcript && threadId && activeTurn(transcript, threadId));
@@ -91,6 +131,15 @@ export function ThreadView({
         </div>
       );
     }
+    if (sessionError) {
+      return (
+        <LoadError
+          title="Couldn't load this session"
+          message={sessionError.message}
+          onRetry={retrySession}
+        />
+      );
+    }
     return (
       <EmptyState icon={<Sparkles />} title="Session not found" className="flex-1">
         It may have been archived.
@@ -112,9 +161,11 @@ export function ThreadView({
       {overview}
       <McpNotice session={session} />
       {error ? (
-        <EmptyState icon={<Sparkles />} title="Couldn't load this session" className="flex-1">
-          {error.message}
-        </EmptyState>
+        <LoadError
+          title="Couldn't load this session"
+          message={error.message}
+          onRetry={retryTranscript}
+        />
       ) : hasItems && transcript && threadId ? (
         <Transcript
           waiting={session.status === "waiting"}

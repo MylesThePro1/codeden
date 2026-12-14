@@ -1,6 +1,6 @@
 import type { RunnerEvent, SessionStatus } from "@codeden/contracts";
 import { Draft } from "./draft";
-import { closeInbox, openRunFailed, runFailedAgain, runFailedInbox } from "./items";
+import { closeInbox, isRequestItem, openRunFailed, runFailedAgain, runFailedInbox } from "./items";
 import { isFactorySigninFailure, signinFailed } from "./signin";
 import type { Mutation, ProjectionReader } from "./types";
 
@@ -30,6 +30,14 @@ export function reduceProcessEvent(
   for (const inbox of d.openInboxForSession(session.id)) {
     if (inbox.kind !== "approval" && inbox.kind !== "question") continue;
     d.putInbox(closeInbox(inbox, "dismissed", { status: "cancelled", reason: event.state }, ts));
+  }
+  // Cancel the mirrored items too (#29): dismissing only the inbox item left a live-looking
+  // approval card in the transcript that nothing could answer. Deferred `ask_user`
+  // questions keep their item, as recovery keeps them (§4.2).
+  for (const record of d.openRequestItems(session.id)) {
+    if (!isRequestItem(record.item)) continue;
+    if (record.item.kind === "user_question" && record.item.deferred) continue;
+    d.putItem({ ...record, item: { ...record.item, status: "cancelled" }, updatedAt: ts });
   }
 
   if (event.state === "exited" && event.reason === "runner_exit") {

@@ -97,6 +97,8 @@ export interface LaunchOptions {
   input?: UserInput;
   workspace: WorkspaceRequest;
   fork?: LaunchFork;
+  /** Starts tried before this one (a queued retry), for its backoff while the runner is away. */
+  attempts?: number;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -133,6 +135,15 @@ export class SessionLauncher {
     try {
       await this.start(sessionId, opts);
     } catch (error) {
+      // A runner that is draining (an upgrade or shutdown is finishing its turns) or not
+      // connected yet takes no new work. The start waits in the queue for it, with backoff,
+      // instead of failing: the runner comes back and the session starts then (#27).
+      const runnerCode =
+        runnerErrorCode(error) ?? (error instanceof ServiceError ? error.code : undefined);
+      if (!opts.fork && (runnerCode === "draining" || runnerCode === "runner_unavailable")) {
+        this.waitForRunner(sessionId, opts, runnerCode);
+        return;
+      }
       if (
         !opts.fork &&
         error instanceof ServiceError &&
@@ -187,6 +198,38 @@ export class SessionLauncher {
       if (code) setUnanswered(this.deps.repo, sessionId, { code, at: new Date().toISOString() });
       this.fail(sessionId, "start", error);
     }
+  }
+
+  /**
+   * The runner can't take the start now (it is draining for a restart, or not connected): keep
+   * the start in the queue and try again with exponential backoff (2 s to 30 s). The session
+   * says why it waits, and the queue starts it once the runner is ready (#27). It is the same
+   * session, so a retry never makes a second one.
+   */
+  private waitForRunner(sessionId: string, opts: LaunchOptions, code: string): void {
+    const { repo } = this.deps;
+    const current = repo.find(sessionId);
+    if (current?.session.status !== "starting") return;
+    const attempts = opts.attempts ?? current.startMeta?.pending?.attempts ?? 0;
+    const delayMs = Math.min(2000 * 2 ** attempts, 30_000);
+    const reason =
+      code === "draining"
+        ? "The runner is restarting. This session starts automatically when it is ready."
+        : "Waiting for the runner to connect. This session starts automatically when it is ready.";
+    repo.setStartMeta(sessionId, (m) => ({
+      ...defaultMeta(opts.workspace),
+      ...m,
+      pending: { workspace: opts.workspace, input: opts.input, attempts: attempts + 1 },
+    }));
+    repo.update(sessionId, (s) => ({
+      ...s,
+      status: "queued",
+      workspace: {
+        ...s.workspace,
+        waiting: { reason, retryAt: new Date(Date.now() + delayMs).toISOString() },
+      },
+    }));
+    this.deps.log?.(`session ${sessionId}: runner ${code}; retrying in ${delayMs} ms`);
   }
 
   /**
@@ -490,6 +533,9 @@ export class SessionLauncher {
     const session = this.deps.repo.update(sessionId, (s) =>
       s.status === "stopped" ? s : { ...s, status: "failed" },
     );
+    // A failed session's approvals can no longer be answered (#29); its deferred ask_user
+    // questions stay, since an answer arrives as a message.
+    this.deps.repo.cancelOpenRequests(sessionId, false);
     if (runnerErrorCode(error) === "open_failed") return;
     this.deps.inbox.raiseRunFailed(session, key, message);
   }

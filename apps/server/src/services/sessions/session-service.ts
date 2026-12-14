@@ -410,7 +410,13 @@ export class SessionService {
           }
         : s,
     );
-    this.launchInBackground(session.id, pending.input, pending.workspace);
+    this.launchInBackground(
+      session.id,
+      pending.input,
+      pending.workspace,
+      undefined,
+      pending.attempts,
+    );
   }
 
   /** Send now, steer or queue (`whenBusy`); `from` labels the message if it is queued. */
@@ -561,8 +567,8 @@ export class SessionService {
 
   /**
    * Stop a session: drop its queued messages, end its provider process, revoke its MCP tokens
-   * and dismiss its open questions. A session that already finished (completed, failed) keeps
-   * its status.
+   * and expire its open approvals and questions (cancelled, never approved, #29). A session
+   * that already finished (completed, failed) keeps its status.
    */
   async stop(id: string): Promise<Session> {
     const session = this.deps.repo.get(id);
@@ -580,6 +586,9 @@ export class SessionService {
     // The provider process is gone, so its tokens go too (§8.3), whatever status the session
     // keeps: a failed session isn't revoked by the lifecycle. Resuming mints a new token.
     this.deps.tokens.revokeSession(id);
+    // The requests themselves end cancelled, not just their inbox items (#29), so no
+    // live-looking approval card survives in the transcript either.
+    this.deps.repo.cancelOpenRequests(id, true);
     this.deps.inbox.dismissRequestsForSession(id, "session stopped");
     return this.deps.repo.update(id, (s) =>
       FINISHED.has(s.status) ? s : { ...s, status: "stopped", endedAt: new Date().toISOString() },
@@ -944,11 +953,17 @@ export class SessionService {
     input: UserInput | undefined,
     workspace: WorkspaceRequest,
     fork?: LaunchFork,
+    attempts?: number,
   ) {
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
     const promise = this.deps.launcher
-      .launch(id, { input: prepared, workspace, ...(fork ? { fork } : {}) })
+      .launch(id, {
+        input: prepared,
+        workspace,
+        ...(fork ? { fork } : {}),
+        ...(attempts ? { attempts } : {}),
+      })
       .finally(() => this.launching.delete(id));
     this.launching.set(id, promise);
   }

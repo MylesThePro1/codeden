@@ -11,6 +11,7 @@ import { useTranscriptsStore } from "@/stores/transcripts";
 import type { CodeDenClient } from "./api/client";
 import { syncSessionQueries } from "./archived-sessions";
 import { invalidateAutomations } from "./automations";
+import { bounded } from "./bounded";
 import { invalidateFactory } from "./factory";
 import { snapshotKey } from "./queries";
 import { applyDomainEvent } from "./snapshot-reducer";
@@ -95,8 +96,9 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
   const load = () =>
     queryClient.fetchQuery({
       queryKey: snapshotKey,
-      queryFn: () => client.getSnapshot(),
+      queryFn: () => bounded(client.getSnapshot(), "Loading the session list"),
       staleTime: 0,
+      retry: 1,
     });
 
   const connect = (fromSeq: number) => {
@@ -121,12 +123,16 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
           break;
         case "resync":
           // The server can't replay the gap: reload everything and resubscribe.
-          void load().then((snap) => {
-            if (stopped) return;
-            conn().setSeq(snap.seq);
-            void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "snapshot" });
-            connect(snap.seq);
-          });
+          void load()
+            .then((snap) => {
+              if (stopped) return;
+              conn().setSeq(snap.seq);
+              void queryClient.invalidateQueries({
+                predicate: (q) => q.queryKey[0] !== "snapshot",
+              });
+              connect(snap.seq);
+            })
+            .catch(() => conn().setSocket("closed"));
           break;
         default:
           break;
@@ -134,15 +140,26 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
     });
   };
 
-  load()
-    .then((snap) => {
-      if (stopped) return;
-      conn().setAuth("ok");
-      conn().setSeq(snap.seq);
-      conn().setRunner(snap.runner, snap.runners);
-      connect(snap.seq);
-    })
-    .catch(() => conn().setSocket("closed"));
+  // The first snapshot is what the app renders: a failed or slow one is retried with backoff
+  // (and bounded), so the shell never waits on it forever (#27).
+  const loadAndConnect = async (): Promise<void> => {
+    for (;;) {
+      try {
+        const snap = await load();
+        if (stopped) return;
+        conn().setAuth("ok");
+        conn().setSeq(snap.seq);
+        conn().setRunner(snap.runner, snap.runners);
+        connect(snap.seq);
+        return;
+      } catch {
+        if (stopped) return;
+        conn().setSocket("closed");
+        await new Promise((r) => setTimeout(r, 2_000));
+      }
+    }
+  };
+  void loadAndConnect();
 
   return () => {
     stopped = true;

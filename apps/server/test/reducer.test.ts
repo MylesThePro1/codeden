@@ -321,6 +321,97 @@ describe("approvals and questions", () => {
     expect(p.session().status).toBe("idle");
   });
 
+  it("cancels a subagent approval left open when the root turn ends (#29)", () => {
+    const deferred: Item = {
+      id: "q1",
+      kind: "user_question",
+      status: "in_progress",
+      requestId: "rq",
+      deferred: true,
+      questions: [
+        {
+          id: "db",
+          question: "Which database?",
+          options: [],
+          multiSelect: false,
+          allowFreeText: true,
+        },
+      ],
+    };
+    p.apply(
+      "s1",
+      { type: "thread.started", thread: { id: "t-child", parentThreadId: T, parentItemId: "sub" } },
+      { type: "turn.started", threadId: "t-child", turnId: "u-child" },
+      started(approval("in_progress"), "u-child", "t-child"),
+      started(deferred, "u-child", "t-child"),
+      { type: "turn.completed", threadId: T, turnId: U },
+    );
+    // The approval can no longer be answered once the root turn is over; the deferred
+    // ask_user question outlives its turn, as before.
+    expect(p.item("a1")?.item.status).toBe("cancelled");
+    expect(p.inbox.get("inbox:s1:a1")?.status).toBe("dismissed");
+    expect(p.item("q1")?.item.status).toBe("in_progress");
+    expect(p.inbox.get("inbox:s1:q1")?.status).toBe("open");
+    expect(p.session().status).toBe("idle");
+  });
+
+  it("cancels approvals across threads when the root turn fails (#29)", () => {
+    p.apply(
+      "s1",
+      { type: "thread.started", thread: { id: "t-child", parentThreadId: T, parentItemId: "sub" } },
+      { type: "turn.started", threadId: "t-child", turnId: "u-child" },
+      started(approval("in_progress"), "u-child", "t-child"),
+      { type: "turn.failed", threadId: T, turnId: U, error: { message: "boom" } },
+    );
+    expect(p.session().status).toBe("failed");
+    expect(p.item("a1")?.item.status).toBe("cancelled");
+    expect(p.inbox.get("inbox:s1:a1")?.status).toBe("dismissed");
+  });
+
+  it("never opens an approval that arrives after its turn ended (#29)", () => {
+    p.apply("s1", { type: "turn.completed", threadId: T, turnId: U });
+    expect(p.session().status).toBe("idle");
+    p.apply("s1", started(approval("in_progress")));
+    expect(p.item("a1")?.item.status).toBe("cancelled");
+    // No inbox item was ever opened for it.
+    expect(p.inbox.get("inbox:s1:a1")).toBeUndefined();
+    expect(p.session().status).toBe("idle");
+  });
+
+  it("never opens an approval on a session that already stopped (#29)", () => {
+    p.addSession({ ...p.session(), status: "stopped" });
+    p.apply("s1", started(approval("in_progress")));
+    expect(p.item("a1")?.item.status).toBe("cancelled");
+    expect(p.inbox.get("inbox:s1:a1")?.status).toBeUndefined();
+    expect(p.session().status).toBe("stopped");
+  });
+
+  it("cancels the approval item when the process exits or crashes (#29)", () => {
+    p.apply("s1", started(approval("in_progress")));
+    p.applyProcess(
+      { kind: "session.process", sessionId: "s1", state: "exited", reason: "stopped" },
+      1,
+    );
+    expect(p.session().status).toBe("stopped");
+    expect(p.item("a1")?.item.status).toBe("cancelled");
+    expect(p.inbox.get("inbox:s1:a1")?.status).toBe("dismissed");
+
+    p.addSession({ ...sampleSession, status: "starting", projectId: "p1" });
+    p.apply(
+      "s1",
+      { type: "thread.started", thread: { id: T } },
+      { type: "turn.started", threadId: T, turnId: "u2" },
+      started(approval("in_progress"), "u2"),
+    );
+    p.applyProcess(
+      { kind: "session.process", sessionId: "s1", state: "crashed", error: { message: "boom" } },
+      2,
+    );
+    expect(p.session().status).toBe("failed");
+    expect(p.item("a1")?.item.status).toBe("cancelled");
+    expect(p.inbox.get("inbox:s1:a1")?.status).toBe("dismissed");
+  });
+
   it("does not recreate an inbox item when the request is updated", () => {
     p.apply("s1", started(approval("in_progress")));
     const mutations = p.apply("s1", {
