@@ -16,6 +16,7 @@ import {
   type FactorySpotCheckResponse,
   type FactoryStepTimes,
   FactoryStepTimesQuery,
+  FinishAndPauseResponse,
   KillSwitchRequest,
   PreviewAction,
   PutVisionRequest,
@@ -29,7 +30,8 @@ import { jsonBody, queryOf } from "./validate";
  * `/api/projects/:id/...`: autonomy mode, vision, the factory panel and its controls (§10.1).
  * Mounted under `/projects`. `factory/scout` is "Run scout now": 409 `scout_unavailable` with
  * the reason when no round can start. `kill-switch` takes `mode` (`now`, the default, or
- * `drain`: finish the work in flight, then stop); `factory/resume` also cancels a drain.
+ * `drain`: finish the work in flight, then stop; with `resumeAfterRestart`, safe restart #18:
+ * the loop resumes by itself when CodeDen next starts); `factory/resume` also cancels a drain.
  * `factory/reset-budget` is the user's **Reset budget**: today's spend so far stops counting
  * toward today's daily budget (Usage and the digest still report the whole day); a loop paused
  * for the daily budget runs again. No agent tool calls it.
@@ -63,8 +65,10 @@ export function projectFactoryRoutes(s: AppServices) {
       c.json(await f.putVision(c.req.param("id"), c.req.valid("json").contents)),
     )
     .post("/:id/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
-      const { on, mode, drainLimitMin } = c.req.valid("json");
-      return c.json(await f.setKillSwitch(c.req.param("id"), on, { mode, drainLimitMin }));
+      const { on, mode, drainLimitMin, resumeAfterRestart } = c.req.valid("json");
+      return c.json(
+        await f.setKillSwitch(c.req.param("id"), on, { mode, drainLimitMin, resumeAfterRestart }),
+      );
     })
     .post("/:id/factory/resume", async (c) => c.json(await f.resume(c.req.param("id"))))
     .post("/:id/factory/reset-budget", async (c) => {
@@ -159,10 +163,17 @@ export function projectFactoryRoutes(s: AppServices) {
     );
 }
 
-/** `/api/factory`: the global kill switch (Stop now only: 400 `drain_per_project` for a drain). */
+/**
+ * `/api/factory`: the global kill switch (Stop now only: 400 `drain_per_project` for a drain)
+ * and **Finish and pause** for every factory project at once (safe restart, #18).
+ */
 export function factoryRoutes(s: AppServices) {
-  return new Hono().post("/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
-    const { on, mode } = c.req.valid("json");
-    return c.json(await s.factory.setGlobalKillSwitch(on, mode));
-  });
+  return new Hono()
+    .post("/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
+      const { on, mode, resumeAfterRestart } = c.req.valid("json");
+      return c.json(await s.factory.setGlobalKillSwitch(on, mode, resumeAfterRestart));
+    })
+    .post("/finish-and-pause", async (c) =>
+      c.json(FinishAndPauseResponse.parse(await s.factory.finishAndPause())),
+    );
 }

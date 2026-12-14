@@ -656,6 +656,13 @@ export const FactoryLoop = z.object({
   /** The drain in progress ("Finish current work, then stop"); null when none runs. */
   drain: FactoryDrain.nullable().default(null),
   /**
+   * Safe restart (#18): the owner chose **Finish and pause**, so this loop resumes by itself
+   * when CodeDen next starts (it stays stopped/draining until then). Set with the drain and
+   * kept when the drain finishes; cleared by resuming, stopping now, leaving the factory
+   * modes, or by that boot-time resume. Loops saved before it existed have none.
+   */
+  resumeAfterRestart: z.boolean().default(false),
+  /**
    * When the one-time sweep archived the failed factory sessions that earlier versions left
    * behind after replacing them (issue #411); null until the first tick after the upgrade has
    * run it. Later failures are archived as they are replaced, or with their finished item.
@@ -854,6 +861,12 @@ export const DRAIN_UNAVAILABLE = "drain_unavailable";
 export const FACTORY_DRAINING = "draining";
 
 /**
+ * Error code of a kill-switch request with `resumeAfterRestart` but no drain (400): resuming
+ * after a restart only makes sense with "Finish current work, then stop" (safe restart, #18).
+ */
+export const RESUME_AFTER_RESTART_NEEDS_DRAIN = "resume_after_restart_needs_drain";
+
+/**
  * `POST /api/projects/:id/kill-switch` and `POST /api/factory/kill-switch`. `on: false` releases
  * the switch and cancels a drain (Resume). `mode` defaults to `now`, as before it existed; the
  * global switch only stops now.
@@ -866,6 +879,13 @@ export const KillSwitchRequest = z.object({
    * absent: no time limit.
    */
   drainLimitMin: z.int().positive().max(DRAIN_LIMIT_MAX_MIN).nullable().optional(),
+  /**
+   * Safe restart (#18, **Finish and pause**): with `mode: "drain"`, the loop resumes by itself
+   * when CodeDen next starts instead of staying stopped until the owner resumes it. The queue
+   * (waiting items) is persisted either way. Refused without a drain
+   * (`RESUME_AFTER_RESTART_NEEDS_DRAIN`).
+   */
+  resumeAfterRestart: z.boolean().default(false),
 });
 export type KillSwitchRequest = z.infer<typeof KillSwitchRequest>;
 /** What a client sends (`mode` may be left out). */
@@ -880,6 +900,10 @@ export const KillSwitchResponse = z.object({
   draining: z.boolean().default(false),
   /** Items of the drain still in flight. */
   inFlight: z.int().nonnegative().default(0),
+  /** Safe restart: this loop resumes by itself when CodeDen next starts (#18). */
+  resumeAfterRestart: z.boolean().default(false),
+  /** Items waiting in the queue (being classified or for a free agent), saved across a restart. */
+  queued: z.int().nonnegative().default(0),
 });
 export type KillSwitchResponse = z.infer<typeof KillSwitchResponse>;
 
@@ -892,6 +916,8 @@ export const FactoryDrainStatus = z.object({
   total: z.int().nonnegative(),
   /** When it falls back to Stop now; null: no time limit. */
   deadline: Timestamp.nullable(),
+  /** Safe restart (#18): the loop resumes by itself when CodeDen next starts. */
+  resumeAfterRestart: z.boolean().default(false),
 });
 export type FactoryDrainStatus = z.infer<typeof FactoryDrainStatus>;
 
@@ -899,6 +925,35 @@ export type FactoryDrainStatus = z.infer<typeof FactoryDrainStatus>;
 export function drainText(inFlight: number): string {
   return `Draining: ${inFlight} item${inFlight === 1 ? "" : "s"} in flight`;
 }
+
+/** One project's part of **Finish and pause** (`POST /api/factory/finish-and-pause`, #18). */
+export const SafeRestartProject = z.object({
+  projectId: Id,
+  /** A drain is running in this project: its work in flight finishes, then it stops. */
+  draining: z.boolean(),
+  /** Items of the drain still in flight. */
+  inFlight: z.int().nonnegative(),
+  /** Items waiting in the queue, saved across the restart. */
+  queued: z.int().nonnegative(),
+  /** Why this project did not start finishing-and-pausing; null when it did. */
+  note: z.string().nullable(),
+});
+export type SafeRestartProject = z.infer<typeof SafeRestartProject>;
+
+/**
+ * `POST /api/factory/finish-and-pause` (safe restart, #18): every factory project finishes its
+ * work in flight, saves its queue and resumes by itself when CodeDen next starts. Non-factory
+ * projects are not listed; a project that cannot drain (e.g. the global kill switch is on)
+ * carries a `note` instead.
+ */
+export const FinishAndPauseResponse = z.object({
+  projects: z.array(SafeRestartProject),
+  /** Items in flight across the listed projects. */
+  inFlight: z.int().nonnegative(),
+  /** Items waiting in queues across the listed projects. */
+  queued: z.int().nonnegative(),
+});
+export type FinishAndPauseResponse = z.infer<typeof FinishAndPauseResponse>;
 
 /** A work item as the factory panel and its pipeline diagram show it. */
 export const FactoryWorkItem = z.object({
@@ -1060,6 +1115,11 @@ export const FactoryStatus = z.object({
    * `draining` meanwhile, unless the loop is paused.
    */
   drain: FactoryDrainStatus.nullable().default(null),
+  /**
+   * Safe restart (#18): this loop (or, when `drain` is null and the loop is stopped, its queue)
+   * resumes by itself when CodeDen next starts, because **Finish and pause** was chosen.
+   */
+  resumeAfterRestart: z.boolean().default(false),
   limits: FactoryLimits,
   tuning: FactoryTuning,
   /**

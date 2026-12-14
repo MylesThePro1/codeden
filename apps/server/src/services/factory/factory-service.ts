@@ -29,11 +29,13 @@ import {
   type FactorySpotCheckResponse,
   type FactoryStatus,
   type FactoryStepTimes,
+  type FinishAndPauseResponse,
   isFactoryMode,
   type KillSwitchMode,
   type KillSwitchResponse,
   type Project,
   type RawEventEnvelope,
+  RESUME_AFTER_RESTART_NEEDS_DRAIN,
   type ReviewVerdict,
   type ScorecardDays,
   type Session,
@@ -234,6 +236,9 @@ export class FactoryService {
   start(): void {
     settleLegacyCiNotices(this.ctx);
     this.unsubscribe ??= this.deps.store.subscribe((events) => this.onEvents(events));
+    // Safe restart (#18): loops the owner left at "Finish and pause" resume now, before the
+    // first tick (the ticks queue behind this on each project's chain).
+    void this.resumeAfterRestarts();
     if (this.deps.options?.autoTick === false) return;
     const every = this.deps.options?.tickMs ?? 30_000;
     this.interval ??= setInterval(() => void this.tickAll(), every);
@@ -415,7 +420,12 @@ export class FactoryService {
             }
           : {}),
         ...(!entering
-          ? { state: "idle" as const, drain: null, scout: { ...loop.scout, round: null } }
+          ? {
+              state: "idle" as const,
+              drain: null,
+              resumeAfterRestart: false,
+              scout: { ...loop.scout, round: null },
+            }
           : {}),
       });
     });
@@ -446,16 +456,124 @@ export class FactoryService {
   async setKillSwitch(
     projectId: string,
     on: boolean,
-    opts: { mode?: KillSwitchMode; drainLimitMin?: number | null } = {},
+    opts: {
+      mode?: KillSwitchMode;
+      drainLimitMin?: number | null;
+      resumeAfterRestart?: boolean;
+    } = {},
   ): Promise<KillSwitchResponse> {
-    if (on && opts.mode === "drain") return this.drain(projectId, opts.drainLimitMin);
+    if (opts.resumeAfterRestart && !(on && opts.mode === "drain")) {
+      throw badRequest(
+        "Resuming after a restart goes with finishing current work first (Finish and pause)",
+        RESUME_AFTER_RESTART_NEEDS_DRAIN,
+      );
+    }
+    if (on && opts.mode === "drain")
+      return this.drain(projectId, opts.drainLimitMin, opts.resumeAfterRestart ?? false);
     this.writeKillSwitch(projectId, on);
     if (on)
-      return { on, stoppedSessions: await this.halt(projectId), draining: false, inFlight: 0 };
+      return {
+        on,
+        stoppedSessions: await this.halt(projectId),
+        draining: false,
+        inFlight: 0,
+        resumeAfterRestart: false,
+        queued: 0,
+      };
     const drained = this.deps.inbox.find(drainInboxId(projectId));
     if (drained?.status === "open") this.deps.inbox.close(drained, "resolved", { note: "resumed" });
     await this.serialize(projectId, "resume after kill", () => this.resumeAfterKill(projectId));
-    return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+    return {
+      on,
+      stoppedSessions: [],
+      draining: false,
+      inFlight: 0,
+      resumeAfterRestart: false,
+      queued: 0,
+    };
+  }
+
+  /**
+   * **Finish and pause** in every factory project (safe restart, #18): each drains its work in
+   * flight, keeps its queue, and resumes by itself when CodeDen next starts. A project that
+   * cannot drain (the global kill switch is on) comes back with a `note` instead.
+   */
+  async finishAndPause(): Promise<FinishAndPauseResponse> {
+    const projects = [];
+    let inFlight = 0;
+    let queued = 0;
+    for (const p of this.deps.projects.list()) {
+      if (!isFactoryMode(p.autonomyMode) || p.archivedAt) continue;
+      try {
+        const res = await this.drain(p.id, undefined, true);
+        projects.push({
+          projectId: p.id,
+          draining: res.draining,
+          inFlight: res.inFlight,
+          queued: res.queued,
+          note: null,
+        });
+        inFlight += res.inFlight;
+        queued += res.queued;
+      } catch (error) {
+        const waiting = this.queuedCount(p.id);
+        projects.push({
+          projectId: p.id,
+          draining: false,
+          inFlight: 0,
+          queued: waiting,
+          note: errorMessage(error),
+        });
+        queued += waiting;
+      }
+    }
+    return { projects, inFlight, queued };
+  }
+
+  /** Items waiting in the project's queue (being classified or for a free agent). */
+  private queuedCount(projectId: string): number {
+    return this.data.items(projectId, ["candidate", "backlog"]).length;
+  }
+
+  /**
+   * The boot step of safe restart (#18), once per start: every loop left at **Finish and pause**
+   * resumes — its kill switch (on when its drain finished) released, a drain a PC restart cut
+   * short cancelled, the pause it was in kept — and its saved queue runs again on the next tick.
+   * Queued after `start`'s earlier writers and before the first tick on each project's chain.
+   */
+  async resumeAfterRestarts(): Promise<void> {
+    let projects: ReturnType<FactoryServiceDeps["projects"]["list"]>;
+    try {
+      projects = this.deps.projects.list();
+    } catch (error) {
+      this.deps.log?.(`factory: listing projects: ${errorMessage(error)}`);
+      return;
+    }
+    for (const p of projects) {
+      if (!this.data.loop(p.id)?.resumeAfterRestart) continue;
+      await this.serialize(p.id, "resume after restart", () => this.resumeAfterRestart(p.id)).catch(
+        (error: unknown) =>
+          this.deps.log?.(`factory: resume after restart ${p.id}: ${errorMessage(error)}`),
+      );
+    }
+  }
+
+  private resumeAfterRestart(projectId: string): void {
+    const loop = this.data.loopOrNew(projectId, this.ctx.now());
+    if (!loop.resumeAfterRestart) return;
+    const project = this.deps.projects.get(projectId);
+    const runs = isFactoryMode(project.autonomyMode) && !project.archivedAt;
+    if (runs && project.killSwitch) this.writeKillSwitch(projectId, false);
+    this.data.saveLoop({
+      ...loop,
+      // A pause the loop was in (its budget, failures) survives the restart; it is not the
+      // owner's to lose. Otherwise the loop runs again, as after releasing a kill switch.
+      state: runs && loop.pausedReason ? "paused" : "idle",
+      drain: null,
+      resumeAfterRestart: false,
+    });
+    this.deps.log?.(`factory: ${projectId}: resumed after restart (safe restart)`);
+    this.soon(projectId);
   }
 
   /**
@@ -467,10 +585,17 @@ export class FactoryService {
   async setGlobalKillSwitch(
     on: boolean,
     mode: KillSwitchMode = "now",
+    resumeAfterRestart = false,
   ): Promise<KillSwitchResponse> {
     if (on && mode === "drain") {
       throw badRequest(
         "Finishing current work before stopping is per project; the global switch stops every factory now",
+        DRAIN_PER_PROJECT,
+      );
+    }
+    if (resumeAfterRestart) {
+      throw badRequest(
+        "Resuming after a restart is per project; use Finish and pause for every factory at once",
         DRAIN_PER_PROJECT,
       );
     }
@@ -483,7 +608,14 @@ export class FactoryService {
         stoppedSessions.push(...(await this.halt(p.id)));
       } else if (!p.killSwitch && this.data.loop(p.id)) this.resumeAfterKill(p.id);
     }
-    return { on, stoppedSessions, draining: false, inFlight: 0 };
+    return {
+      on,
+      stoppedSessions,
+      draining: false,
+      inFlight: 0,
+      resumeAfterRestart: false,
+      queued: 0,
+    };
   }
 
   /**
@@ -501,6 +633,7 @@ export class FactoryService {
         pausedReason: null,
         consecutiveFailures: 0,
         drain: null,
+        resumeAfterRestart: false,
       });
     });
     const paused = this.deps.inbox.find(`inbox:factory-paused:${projectId}`);
@@ -914,6 +1047,7 @@ export class FactoryService {
   private async drain(
     projectId: string,
     limitMin: number | null | undefined,
+    resumeAfterRestart = false,
   ): Promise<KillSwitchResponse> {
     const project = this.deps.projects.get(projectId);
     if (!isFactoryMode(project.autonomyMode)) {
@@ -928,12 +1062,35 @@ export class FactoryService {
         DRAIN_UNAVAILABLE,
       );
     }
+    const queued = this.queuedCount(projectId);
     if (project.killSwitch) {
-      return { on: true, stoppedSessions: [], draining: false, inFlight: 0 };
+      // Everything is stopped already, so there is nothing to drain, but Finish and pause
+      // still saves the queue's restart: the loop resumes by itself when CodeDen next starts.
+      const loop = resumeAfterRestart
+        ? await this.serialize(projectId, "mark restart", () =>
+            this.data.saveLoop({
+              ...this.data.loopOrNew(projectId, this.ctx.now()),
+              resumeAfterRestart: true,
+            }),
+          )
+        : this.data.loop(projectId);
+      return {
+        on: true,
+        stoppedSessions: [],
+        draining: false,
+        inFlight: 0,
+        resumeAfterRestart: loop?.resumeAfterRestart ?? false,
+        queued,
+      };
     }
     const res = await this.serialize(projectId, "drain", async () => {
       const started = await startDrain(this.ctx, projectId, limitMin);
-      const loop = this.data.saveLoop(await advanceDrain(this.ctx, project, started.loop));
+      // Safe restart (#18): mark the loop before advancing it, so a drain that finishes at
+      // once (nothing in flight) keeps the mark through `finishDrain`'s stopped loop.
+      const marked = resumeAfterRestart
+        ? { ...started.loop, resumeAfterRestart: true }
+        : started.loop;
+      const loop = this.data.saveLoop(await advanceDrain(this.ctx, project, marked));
       return { loop, stoppedSessions: started.stoppedSessions };
     });
     this.soon(projectId);
@@ -943,6 +1100,8 @@ export class FactoryService {
       stoppedSessions: res.stoppedSessions,
       draining,
       inFlight: drainStatus(this.ctx, projectId, res.loop)?.inFlight ?? 0,
+      resumeAfterRestart: res.loop.resumeAfterRestart,
+      queued,
     };
   }
 
@@ -959,9 +1118,14 @@ export class FactoryService {
   /** The switch is off: a stopped loop runs again and a drain is cancelled (a pause stays). */
   private resumeAfterKill(projectId: string): void {
     const loop = this.data.loopOrNew(projectId, this.ctx.now());
-    if (loop.state === "stopped" || loop.state === "draining" || loop.drain) {
+    if (
+      loop.state === "stopped" ||
+      loop.state === "draining" ||
+      loop.drain ||
+      loop.resumeAfterRestart
+    ) {
       const state = loop.state === "paused" ? "paused" : "idle";
-      this.data.saveLoop({ ...loop, state, drain: null });
+      this.data.saveLoop({ ...loop, state, drain: null, resumeAfterRestart: false });
     }
     this.soon(projectId);
   }
