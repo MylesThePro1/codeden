@@ -375,6 +375,24 @@ describe("session archive and worktree cleanup (§9)", () => {
       retryAt: null,
     };
     expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(removed)))).toEqual(removed);
+    // A dead endpoint is bounded and names the full ids of the failed and target models.
+    const endpoint = {
+      reason: "endpoint_unavailable",
+      from: "opencode",
+      fromModel: "opencode-go/muse-ember-1.1-free",
+      to: "opencode",
+      toModel: "opencode-go/subq-savant-1.4-free",
+      retryAt: null,
+      attempt: 3,
+      maxAttempts: 2,
+    };
+    expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(endpoint)))).toEqual(endpoint);
+    expect(
+      ProviderSwitchData.parse({ ...endpoint, reason: "endpoint_retry", attempt: 1 }),
+    ).toMatchObject({
+      reason: "endpoint_retry",
+      attempt: 1,
+    });
     expect(PROVIDER_SWITCH_CODE).toBe("provider_switch");
     expect(() => ProviderSwitchData.parse({ ...moved, reason: "other" })).toThrow();
   });

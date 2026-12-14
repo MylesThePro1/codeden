@@ -361,12 +361,7 @@ async function reviewerProviderFailed(
   cause: ProviderCause,
 ): Promise<FactoryLoop> {
   if (providerWide(cause))
-    ctx.sessions.providerFailed(
-      s.provider,
-      cause,
-      undefined,
-      cause.signin ? undefined : (s.model ?? undefined),
-    );
+    ctx.sessions.providerFailed(s.provider, cause, undefined, cause.model ?? undefined);
   if (s.status === "idle") await ctx.sessions.stop(s.id);
   const name = ctx.sessions.displayName(s.provider);
   ctx.log?.(`factory: ${item.id}: reviewer on ${s.provider} failed (${cause.reason})`);

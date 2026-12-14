@@ -2,7 +2,9 @@ import {
   type AgentEventOf,
   agentEventToNewEvent,
   type InboxItem,
+  isFactorySession,
   PROVIDER_SWITCH_CODE,
+  type ProviderId,
   type ProviderSwitchData,
   type QueuedMessage,
   type RawEventEnvelope,
@@ -34,15 +36,21 @@ import type { ReplaceReason, RoleSessions } from "./role-sessions";
 
 export interface RoleLimitSwitchDeps {
   store: Pick<EventStore, "append">;
-  repo: Pick<SessionRepo, "find" | "setStartMeta">;
+  repo: Pick<SessionRepo, "find" | "setStartMeta" | "update" | "rootItems">;
   roles: Pick<RoleSessions, "fallBack">;
   inbox: Pick<InboxService, "put">;
   projects: Pick<ProjectService, "get">;
   settings: Pick<SettingsStore, "get">;
   /** The home runner: only a provider it loaded can take a role over. */
   runner: Pick<RunnerPort, "providers">;
-  /** Sending a message again on the same session, and changing its model in place. */
-  sessions: Pick<SessionService, "update" | "adoptQueued">;
+  /**
+   * Sending a message again on the same session, changing its model in place, and (for an
+   * agent session moving to another provider) handing it off and retiring the source.
+   */
+  sessions: Pick<
+    SessionService,
+    "update" | "adoptQueued" | "handoff" | "stopKeepingQueue" | "restoreQueued"
+  >;
   /**
    * Ids of the providers that can run new work now (installed and signed in). Without it, or
    * when it fails, every loaded provider counts as ready.
@@ -58,6 +66,10 @@ export interface RoleLimitSwitchDeps {
 
 type Sent = Pick<QueuedMessage, "input" | "from">;
 type TurnRef = { threadId: string; turnId: string };
+
+/** Bounded retries on a dead model endpoint before the work switches to another model (#39). */
+export const ENDPOINT_RETRIES = 2;
+export const ENDPOINT_RETRY_DELAY_MS = 10_000;
 
 const EMPTY_META = {
   workspaceMode: "repo_root" as const,
@@ -85,23 +97,32 @@ export function switchInboxId(role: Session["role"], projectId: string | null): 
  *
  * Every model limited: the message is kept and tried again when the earliest limit resets
  * (the notice says when). A sign-in error or a broken prompt never causes a switch: only a
- * usage limit does. Agent sessions move models on their provider only; another provider is a
- * handoff, which they wait for the user (or the auto-retry) to make.
+ * usage limit does. An agent session moves to another provider by handoff (§9): a new session
+ * there with its branch, checkpoint and a brief of its work, the failed message sent again
+ * after the brief, and the source archived. Factory sessions are left to the factory, which
+ * backs the model off and starts the work again on the next one (§10.1).
  */
 export class RoleLimitSwitch {
   /** The last message sent to each role session, to send again if its turn hits a limit. */
   private readonly lastSent = new Map<string, Sent>();
   /** Notices for a new role session, shown in its first turn. */
   private readonly pending = new Map<string, { data: ProviderSwitchData; message: string }>();
-  /** The limit a switch under way acts on, by the session that hit it. */
-  private readonly hits = new Map<string, { retryAt: string | null; at: TurnRef }>();
+  /** The failure a switch under way acts on, by the session that hit it. */
+  private readonly hits = new Map<
+    string,
+    { retryAt: string | null; at: TurnRef; endpoint?: boolean }
+  >();
   /** Messages waiting for every model's limit to reset, by session. */
   private readonly waiting = new Map<
     string,
     { timer: unknown; first: Sent | undefined; at: string | null }
   >();
-  /** Configured models already reported as removed, by session and target. */
-  private readonly noticedRemoved = new Set<string>();
+  /** Consecutive dead-endpoint failures per session, reset when a turn works or we switch. */
+  private readonly endpointAttempts = new Map<string, number>();
+  /** The bounded endpoint retry waiting on each session, so a new turn cancels it. */
+  private readonly endpointTimers = new Map<string, unknown>();
+  /** The turn that a retry sent, so its start doesn't erase the attempt count. */
+  private readonly endpointRetryFiring = new Set<string>();
   private work: Promise<void> = Promise.resolve();
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
@@ -111,10 +132,13 @@ export class RoleLimitSwitch {
     this.clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as NodeJS.Timeout));
   }
 
-  /** A message is on its way to a role session (before the digest is added to it). */
+  /** A message is on its way to a session (before the digest is added to it). */
   sending(session: Session, input: UserInput, from: QueuedMessage["from"]): void {
-    if (session.role !== "agent") this.lastSent.set(session.id, { input, from });
+    // A factory session's own loop sends its work again (or not): never recorded here.
+    if (!isFactorySession(session)) this.lastSent.set(session.id, { input, from });
     this.cancelWaiting(session.id);
+    // A real message starts a turn of its own: no endpoint retry still waits to send one.
+    this.cancelEndpointTimer(session.id);
   }
 
   onEvents(events: RawEventEnvelope[]): void {
@@ -122,20 +146,73 @@ export class RoleLimitSwitch {
       if (!e.sessionId) continue;
       if (e.type === "agent.turn.started") {
         const event = e.payload as AgentEventOf<"turn.started">;
+        const root = this.deps.repo.find(e.sessionId)?.session.rootThreadId;
+        if (root && root !== event.threadId) continue;
+        if (this.endpointRetryFiring.has(e.sessionId)) {
+          // This is the turn a bounded retry sent: keep the attempt count.
+          this.endpointRetryFiring.delete(e.sessionId);
+        } else {
+          // A new message is running: no endpoint retry still waits to send it again.
+          this.clearEndpoint(e.sessionId);
+        }
         const waiting = this.pending.get(e.sessionId);
         if (!waiting) continue;
         this.pending.delete(e.sessionId);
         this.notice(e.sessionId, event, waiting.data, waiting.message);
+      } else if (e.type === "agent.turn.completed") {
+        // The model worked: forget the endpoint failures that led to the retries. A
+        // subagent's turn says nothing about the root turn's model.
+        const completed = e.payload as AgentEventOf<"turn.completed">;
+        const root = this.deps.repo.find(e.sessionId)?.session.rootThreadId;
+        if (!root || root === completed.threadId) {
+          this.clearEndpoint(e.sessionId);
+          this.endpointRetryFiring.delete(e.sessionId);
+        }
       } else if (e.type === "agent.turn.failed") {
         const event = e.payload as AgentEventOf<"turn.failed">;
         const session = this.deps.repo.find(e.sessionId)?.session;
         if (!session || session.archivedAt) continue;
+        // The factory moves its own sessions (per-model back-offs, a fresh start on the next
+        // model or provider); this switch is for the roles and people's agent sessions.
+        if (isFactorySession(session)) continue;
         if (session.rootThreadId && session.rootThreadId !== event.threadId) continue;
-        if (event.error.kind !== "usage_limit") continue;
+        const kind = event.error.kind;
+        if (kind !== "usage_limit" && kind !== "endpoint_unavailable") {
+          this.clearEndpoint(session.id);
+          continue;
+        }
         if (!this.deps.settings.get().providers.autoSwitchOnLimit) continue;
+        // The first message of a session is sent at start, not through `sending()`: read it
+        // from the failed turn's transcript so a retry (and a switch) can send it again.
+        if (!this.lastSent.has(session.id)) {
+          const [item] = this.deps.repo.rootItems(session, ["user_message"], 1);
+          if (item?.kind === "user_message")
+            this.lastSent.set(session.id, {
+              input: item.input,
+              from: item.input.from ?? "user",
+            });
+        }
+        if (kind === "endpoint_unavailable") {
+          const attempt = (this.endpointAttempts.get(session.id) ?? 0) + 1;
+          this.endpointAttempts.set(session.id, attempt);
+          if (attempt <= ENDPOINT_RETRIES) {
+            this.retryEndpoint(
+              session,
+              {
+                threadId: event.threadId,
+                turnId: event.turnId,
+              },
+              attempt,
+            );
+            continue;
+          }
+          this.clearEndpoint(session.id);
+          this.endpointRetryFiring.delete(session.id);
+        }
         this.hits.set(session.id, {
           retryAt: event.error.retryAt ?? null,
           at: { threadId: event.threadId, turnId: event.turnId },
+          ...(kind === "endpoint_unavailable" ? { endpoint: true } : {}),
         });
         this.work = this.work
           .then(() => this.switch(session.id))
@@ -153,6 +230,52 @@ export class RoleLimitSwitch {
   dispose(): void {
     for (const entry of this.waiting.values()) this.clearTimer(entry.timer);
     this.waiting.clear();
+    for (const timer of this.endpointTimers.values()) this.clearTimer(timer);
+    this.endpointTimers.clear();
+  }
+
+  /** Cancel a dead-endpoint retry: a turn is under way again or the model was switched. */
+  private clearEndpoint(sessionId: string): void {
+    const timer = this.endpointTimers.get(sessionId);
+    if (timer !== undefined) this.clearTimer(timer);
+    this.endpointTimers.delete(sessionId);
+    this.endpointAttempts.delete(sessionId);
+  }
+
+  /**
+   * A model endpoint is down: tell the user which full model id failed and which retry this
+   * is, then send the failed message again after a short wait. Only a bounded number of
+   * retries happen on the same model; after that `switch` moves the work (§8.1, #39).
+   */
+  private retryEndpoint(session: Session, at: TurnRef, attempt: number): void {
+    const from: ModelTarget = { provider: session.provider, model: session.model };
+    const data: ProviderSwitchData = {
+      reason: "endpoint_retry",
+      from: from.provider,
+      fromModel: from.model,
+      to: null,
+      toModel: null,
+      retryAt: new Date((this.deps.now?.() ?? Date.now()) + ENDPOINT_RETRY_DELAY_MS).toISOString(),
+      attempt,
+      maxAttempts: ENDPOINT_RETRIES,
+    };
+    this.notice(session.id, at, data, this.text(data));
+    this.cancelEndpointTimer(session.id);
+    const timer = this.setTimer(() => {
+      this.endpointTimers.delete(session.id);
+      const first = this.lastSent.get(session.id);
+      if (first) {
+        this.endpointRetryFiring.add(session.id);
+        this.deps.sessions.adoptQueued(session.id, [first]);
+      }
+    }, ENDPOINT_RETRY_DELAY_MS);
+    this.endpointTimers.set(session.id, timer);
+  }
+
+  private cancelEndpointTimer(sessionId: string): void {
+    const timer = this.endpointTimers.get(sessionId);
+    if (timer !== undefined) this.clearTimer(timer);
+    this.endpointTimers.delete(sessionId);
   }
 
   /** The ordered targets a role may run on: its default, its list, then its project's default. */
@@ -214,8 +337,7 @@ export class RoleLimitSwitch {
     const role = session.role !== "agent";
     const next = pickTarget({
       preferred: this.preferred(session),
-      // An agent session stays on its provider: another one is a handoff, not a switch.
-      providers: role ? providers : providers.filter((p) => p.id === session.provider),
+      providers,
       ready: await this.readyProviders(),
       limited: fallback.limited,
       now,
@@ -223,7 +345,7 @@ export class RoleLimitSwitch {
       exclude: current,
     });
     if (!next) {
-      if (role) this.allLimited(session, current, fallback, hit);
+      this.allLimited(session, current, fallback, hit);
       return;
     }
     const effort = effortFor(
@@ -239,15 +361,26 @@ export class RoleLimitSwitch {
         fallback,
       }));
       const data: ProviderSwitchData = {
-        reason: "usage_limit",
+        reason: hit.endpoint ? "endpoint_unavailable" : "usage_limit",
         from: current.provider,
         fromModel: current.model,
         to: next.provider,
         toModel: next.model,
         retryAt: hit.retryAt,
+        ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES } : {}),
       };
       this.notice(sessionId, hit.at, data, this.text(data));
       if (first) this.deps.sessions.adoptQueued(sessionId, [first]);
+      return;
+    }
+    if (!role) {
+      // An agent session on another provider: a handoff (§9), or the wait below.
+      const moved = await this.handOff(session, next, effort, fallback, {
+        at: hit.at,
+        retryAt: hit.retryAt,
+        endpoint: hit.endpoint,
+      });
+      if (!moved) this.allLimited(session, current, fallback, hit);
       return;
     }
     try {
@@ -265,6 +398,69 @@ export class RoleLimitSwitch {
   }
 
   /**
+   * Move an agent session to another provider by handoff (§9): a new session there with the
+   * source's branch and checkpoint and a brief of its work as its first message, the failed
+   * turn's message sent again after the brief, and the source stopped and archived (its
+   * queued messages move along). The conversation itself cannot move between providers; the
+   * brief carries the task. False when the handoff can't be made (no branch, a non-git
+   * project, the target can't take its permissions), so the caller waits instead.
+   */
+  private async handOff(
+    session: Session,
+    next: ModelTarget,
+    effort: ReturnType<typeof effortFor>,
+    fallback: ReturnType<typeof afterLimit>,
+    hit: { at?: TurnRef; retryAt: string | null; endpoint?: boolean },
+  ): Promise<boolean> {
+    const first = this.lastSent.get(session.id);
+    const from: ModelTarget = { provider: session.provider, model: session.model };
+    let created: string;
+    try {
+      const res = await this.deps.sessions.handoff(session.id, {
+        provider: next.provider as ProviderId,
+        model: next.model,
+        effort,
+        note: `CodeDen moved this session from ${from.provider}/${from.model ?? ""} to ${next.provider}/${next.model ?? ""} because the first model ${hit.endpoint ? "kept returning an unavailable endpoint" : "hit its usage limit"}. The message that failed there is sent again after this brief: carry on with it.`,
+      });
+      created = res.sessionId;
+    } catch (error) {
+      this.deps.log?.(`provider switch: handoff of ${session.id}: ${errorMessage(error)}`);
+      return false;
+    }
+    let queued: QueuedMessage[] = [];
+    try {
+      queued = await this.deps.sessions.stopKeepingQueue(session.id);
+    } catch (error) {
+      this.deps.log?.(`provider switch: stopping ${session.id}: ${errorMessage(error)}`);
+    }
+    this.deps.repo.update(session.id, (s) =>
+      s.archivedAt
+        ? s
+        : { ...s, archivedAt: new Date(this.deps.now?.() ?? Date.now()).toISOString() },
+    );
+    this.deps.repo.setStartMeta(created, (meta) => ({
+      ...(meta ?? EMPTY_META),
+      fallback,
+    }));
+    const data: ProviderSwitchData = {
+      reason: hit.endpoint ? "endpoint_unavailable" : "usage_limit",
+      from: from.provider,
+      fromModel: from.model,
+      to: next.provider,
+      toModel: next.model,
+      retryAt: hit.retryAt,
+      ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES } : {}),
+    };
+    const message = this.text(data);
+    if (hit.at) this.notice(session.id, hit.at, data, message);
+    this.pending.set(created, { data, message });
+    this.lastSent.delete(session.id);
+    if (first) this.lastSent.set(created, first);
+    this.deps.sessions.adoptQueued(created, [...(first ? [first] : []), ...queued]);
+    return true;
+  }
+
+  /**
    * No model or provider can take over: tell the role when the earliest limit resets and try
    * its message again then. Without a known reset, nothing is retried (it would loop).
    */
@@ -272,19 +468,22 @@ export class RoleLimitSwitch {
     session: Session,
     current: ModelTarget,
     fallback: ReturnType<typeof afterLimit>,
-    hit: { retryAt: string | null; at: TurnRef },
+    hit: { retryAt: string | null; at: TurnRef; endpoint?: boolean },
   ): void {
     const now = this.deps.now?.() ?? Date.now();
     const at = earliestLimit(fallback.limited, now);
     const data: ProviderSwitchData = {
-      reason: "no_fallback",
+      reason: hit.endpoint ? "endpoint_unavailable" : "no_fallback",
       from: current.provider,
       fromModel: current.model,
       to: null,
       toModel: null,
       retryAt: at ?? hit.retryAt,
+      ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES } : {}),
     };
     this.notice(session.id, hit.at, data, this.text(data));
+    // Kept on the session, so the wait at the reset knows every limit still ahead.
+    this.deps.repo.setStartMeta(session.id, (meta) => ({ ...(meta ?? EMPTY_META), fallback }));
     const first = this.lastSent.get(session.id);
     this.cancelWaiting(session.id);
     if (!at) return;
@@ -308,7 +507,7 @@ export class RoleLimitSwitch {
     const role = session.role !== "agent";
     const next = pickTarget({
       preferred: this.preferred(session),
-      providers: role ? providers : providers.filter((p) => p.id === session.provider),
+      providers,
       ready: await this.readyProviders(),
       limited,
       now,
@@ -340,6 +539,12 @@ export class RoleLimitSwitch {
     const plan = fallback
       ? { ...fallback, until: null }
       : { home: current.provider, homeModel: current.model, until: null, limited };
+    if (!role) {
+      // The waiting message is the one to send again on the handed-off session.
+      if (entry.first) this.lastSent.set(sessionId, entry.first);
+      await this.handOff(session, next, effort, plan, { retryAt: entry.at });
+      return;
+    }
     const created = await this.deps.roles.fallBack(session, {
       provider: next.provider,
       model: next.model,
@@ -360,14 +565,17 @@ export class RoleLimitSwitch {
   /** Tell once about each configured model the provider no longer lists (free models come and go). */
   private noticeRemoved(session: Session, at: TurnRef): void {
     const providers = this.deps.runner.providers();
+    const seen = new Set(this.deps.repo.find(session.id)?.startMeta?.noticedRemovedModels ?? []);
+    let changed = false;
     for (const target of this.chain(session)) {
       const provider = providers.find((p) => p.id === target.provider);
       // A provider that lists no models yet (not detected) says nothing about one.
       if (!provider || provider.models.length === 0) continue;
       if (!target.model || findModel(provider, target.model)) continue;
-      const key = `${session.id}:${targetKey(target)}`;
-      if (this.noticedRemoved.has(key)) continue;
-      this.noticedRemoved.add(key);
+      const key = targetKey(target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      changed = true;
       const data: ProviderSwitchData = {
         reason: "model_removed",
         from: target.provider,
@@ -378,6 +586,11 @@ export class RoleLimitSwitch {
       };
       this.notice(session.id, at, data, this.text(data));
     }
+    if (changed)
+      this.deps.repo.setStartMeta(session.id, (meta) => ({
+        ...(meta ?? EMPTY_META),
+        noticedRemovedModels: [...seen],
+      }));
   }
 
   private async readyProviders(): Promise<Set<string> | null> {
@@ -400,12 +613,16 @@ export class RoleLimitSwitch {
     if (sameTarget(from, to)) return;
     const hit = this.hits.get(from.id);
     const data: ProviderSwitchData = {
-      reason: why === "limit" ? "usage_limit" : "limit_reset",
+      reason:
+        why === "limit" ? (hit?.endpoint ? "endpoint_unavailable" : "usage_limit") : "limit_reset",
       from: from.provider,
       fromModel: from.model,
       to: to.provider,
       toModel: to.model,
       retryAt: why === "limit" ? (hit?.retryAt ?? null) : null,
+      ...(why === "limit" && hit?.endpoint
+        ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES }
+        : {}),
     };
     const fallback = this.deps.repo.find(from.id)?.startMeta?.fallback;
     const home = fallback
@@ -421,10 +638,14 @@ export class RoleLimitSwitch {
 
   private text(data: ProviderSwitchData, home?: ModelTarget): string {
     const providers = this.deps.runner.providers();
+    const full = (provider: string, model: string | null | undefined) =>
+      model ? `${provider}/${model}` : provider;
     const names = {
       from: targetName(providers, { provider: data.from, model: data.fromModel ?? null }),
       to: data.to ? targetName(providers, { provider: data.to, model: data.toModel ?? null }) : "",
       home: home ? targetName(providers, home) : undefined,
+      fromFull: full(data.from, data.fromModel),
+      toFull: data.to ? full(data.to, data.toModel) : "",
     };
     return switchText(data, names, this.deps.timezone());
   }
@@ -463,7 +684,7 @@ export class RoleLimitSwitch {
         threadId: at.threadId,
         turnId: at.turnId,
         item: {
-          id: `provider-switch-${at.turnId}`,
+          id: `provider-switch-${at.turnId}-${data.reason}${data.attempt ? `-${data.attempt}` : ""}`,
           kind: "notice",
           status: "completed",
           level: data.reason === "no_fallback" ? "warning" : "info",

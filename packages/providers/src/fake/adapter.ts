@@ -24,6 +24,11 @@ export interface FakeProviderOptions {
   followups?: boolean;
   /** Assistant reply for a prompt. Default: `Echo: <prompt>`. */
   reply?: (prompt: string) => string;
+  /**
+   * A model whose endpoint is scripted as down (§7.3, #39): every turn on it fails with
+   * OpenCode's exact "Endpoint is unavailable" error until the option is removed.
+   */
+  failEndpoint?: string;
 }
 
 const capabilities: ProviderCapabilities = {
@@ -82,7 +87,10 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   models(): ModelInfo[] {
-    return [{ id: "fake-1", label: "Fake 1", efforts: [], isDefault: true }];
+    return [
+      { id: "fake-1", label: "Fake 1", efforts: [], isDefault: true },
+      { id: "fake-2", label: "Fake 2", efforts: [] },
+    ];
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {

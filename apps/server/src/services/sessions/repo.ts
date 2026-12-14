@@ -83,6 +83,11 @@ export type StoredStartMeta = SessionStartMeta & {
    * its usage limit (`RoleFallback`): where the role goes back to, and when.
    */
   fallback?: RoleFallback | null;
+  /**
+   * Configured models already reported as removed for this session (`targetKey`s): one
+   * notice per model, kept across restarts (`RoleLimitSwitch.noticeRemoved`).
+   */
+  noticedRemovedModels?: string[];
   /** A fork's workspace plan (§9): prepared before any start until the worktree exists. */
   forkStart?: ForkStart | null;
   /**

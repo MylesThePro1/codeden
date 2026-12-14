@@ -49,6 +49,9 @@ export type ProviderId = z.infer<typeof ProviderId>;
  * - `transient`: overloaded or failing API, a dropped connection, the agent CLI exiting; trying
  *   again shortly may work.
  * - `usage_limit`: the account's usage limit is reached; it works again at `retryAt`.
+ * - `endpoint_unavailable`: the model's upstream endpoint is down (e.g. OpenCode's
+ *   "Upstream request failed: Endpoint is unavailable."). Retrying the same model is
+ *   bounded, then CodeDen switches to another configured model (#2, #39).
  * - `context_full`: the conversation no longer fits the model's context window.
  * - `auth`: the provider's login or credentials need the user.
  * - `setup`: the provider's CLI can't run sessions as installed: it is older than the oldest
@@ -58,6 +61,7 @@ export type ProviderId = z.infer<typeof ProviderId>;
 export const ErrorKind = z.enum([
   "transient",
   "usage_limit",
+  "endpoint_unavailable",
   "context_full",
   "auth",
   "setup",

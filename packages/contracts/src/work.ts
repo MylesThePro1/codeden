@@ -23,8 +23,8 @@ export type StartedBy = z.infer<typeof StartedBy>;
 export const FACTORY_STARTER: StartedBy = { kind: "pm", id: "factory" };
 
 /** A session the factory loop started (builder, reviewer, scout, lens or revert). */
-export function isFactorySession(s: { startedBy: StartedBy }): boolean {
-  return s.startedBy.kind === FACTORY_STARTER.kind && s.startedBy.id === FACTORY_STARTER.id;
+export function isFactorySession(s: { startedBy?: StartedBy | null }): boolean {
+  return s.startedBy?.kind === FACTORY_STARTER.kind && s.startedBy?.id === FACTORY_STARTER.id;
 }
 
 /**

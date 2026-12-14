@@ -7,6 +7,50 @@ import type { ModelInfo, ProviderInfo, ReasoningEffort } from "@codeden/contract
  * The same matching repairs a stored session model after a provider renames or removes entries.
  */
 
+/**
+ * The providers with the user's custom models (`settings.models.custom`: ids a provider
+ * doesn't list) merged in, as the picker offers them, so a list naming one resolves like any
+ * other. A listed id wins; a custom entry takes the provider's default model's efforts.
+ */
+export function withCustomModels(
+  providers: readonly ProviderInfo[],
+  custom: Readonly<Record<string, readonly { id: string; label?: string }[]>> | undefined,
+): ProviderInfo[] {
+  if (!custom) return [...providers];
+  return providers.map((p) => {
+    const extra = custom[p.id] ?? [];
+    if (extra.length === 0) return p;
+    const listed = new Set(
+      p.models.flatMap((m) => [m.id, ...(m.resolvedId ? [m.resolvedId] : [])]),
+    );
+    const added: ModelInfo[] = extra
+      .filter((m) => !listed.has(m.id))
+      .map((m) => ({
+        id: m.id,
+        label: m.label ?? m.id,
+        efforts: p.models.find((x) => x.isDefault)?.efforts ?? p.models[0]?.efforts ?? [],
+      }));
+    return added.length ? { ...p, models: [...p.models, ...added] } : p;
+  });
+}
+
+/**
+ * Resolve every entry of an ordered model list against `providers`, full ids back: a bare
+ * name is matched to the one id it can only mean. The first entry that resolves to nothing
+ * (unknown, or a name several models share) fails the whole save, with suggestions.
+ */
+export function resolveModelList<T extends { provider: string; model: string }>(
+  providers: readonly ProviderInfo[],
+  entries: readonly T[],
+): T[] {
+  return entries.map((entry) => {
+    if (!providers.some((p) => p.id === entry.provider)) return entry;
+    const resolved = resolveModel(providers, { provider: entry.provider, model: entry.model });
+    if (!resolved.ok) throw Object.assign(new Error(resolved.message), { code: "unknown_model" });
+    return { ...entry, provider: resolved.provider, model: resolved.model } as T;
+  });
+}
+
 /** The effort levels, lowest to highest (the order `ReasoningEffort` declares). */
 const EFFORT_ORDER: readonly ReasoningEffort[] = [
   "minimal",

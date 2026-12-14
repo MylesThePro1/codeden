@@ -54,7 +54,7 @@ const REVIEWS_MEANWHILE: Record<ReviewerFallback, string> = {
 
 /** How a chosen effort behaves, for the roles that have one. */
 const EFFORT_NOTE =
-  "Effort and speed apply only on the provider and model chosen here: work that falls back to another provider runs at that model's default.";
+  "Effort and speed apply only on the provider and model chosen here: work that falls back to another provider runs at that model's default, and a fallback model from the lists below runs at the highest effort it supports.";
 
 /**
  * Builder, docs builder and reviewer provider, model and reasoning effort (§10.1), from the

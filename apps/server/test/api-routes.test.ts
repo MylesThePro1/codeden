@@ -12,7 +12,7 @@ import {
   StartSessionResponse,
   TranscriptSearchResponse,
 } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import type { Exec } from "../src/services/exec";
 import { removeTree } from "./support/remove-tree";
@@ -198,6 +198,47 @@ describe("api routes", () => {
       expect(calls).toMatchObject([{ orchestrator: { provider: "auto" } }]);
     } finally {
       roles.applyProviderSettings = original;
+    }
+  });
+
+  it("saves ordered model lists with full provider/model ids, or refuses a bare unknown", async () => {
+    const providers = [
+      {
+        id: "opencode",
+        displayName: "OpenCode",
+        capabilities: {},
+        models: [{ id: "opencode-go/muse-ember-1.1-free", label: "Muse Ember 1.1", efforts: [] }],
+      },
+    ];
+    const spy = vi.spyOn(server.services.runner, "providers").mockReturnValue(providers as never);
+    try {
+      const bare = await call("PATCH", "/settings", {
+        providers: { agent: { models: [{ provider: "opencode", model: "muse-ember-1.1-free" }] } },
+      });
+      expect(bare.status).toBe(200);
+      expect(
+        (bare.json() as { providers: { agent: { models: unknown[] } } }).providers.agent.models,
+      ).toEqual([{ provider: "opencode", model: "opencode-go/muse-ember-1.1-free", effort: null }]);
+      // A project's own list goes through the same check.
+      const project = await call("PATCH", "/settings", {
+        providers: {
+          projectModels: {
+            p1: { pm: [{ provider: "opencode", model: "muse-ember-1.1-free" }] },
+          },
+        },
+      });
+      expect(project.status).toBe(200);
+      expect(
+        (project.json() as { providers: { projectModels: Record<string, unknown> } }).providers
+          .projectModels.p1,
+      ).toMatchObject({ pm: [{ model: "opencode-go/muse-ember-1.1-free" }] });
+      const unknown = await call("PATCH", "/settings", {
+        providers: { agent: { models: [{ provider: "opencode", model: "no-such-model" }] } },
+      });
+      expect(unknown.status).toBe(400);
+      expect(unknown.json()).toMatchObject({ error: { code: "unknown_model" } });
+    } finally {
+      spy.mockRestore();
     }
   });
 

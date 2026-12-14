@@ -264,8 +264,19 @@ export const ProviderSwitchData = z.object({
    * - `limit_reset`: the limit of `to` has reset and the role moved back to it from `from`.
    * - `no_fallback`: `from` hit its usage limit and no other provider could take over (`to` null).
    * - `model_removed`: `fromModel` is no longer offered by its provider, so it was skipped.
+   * - `endpoint_retry`: `fromModel`'s endpoint is unavailable; a bounded retry on it is under
+   *   way (`attempt` of `maxAttempts`) before CodeDen switches.
+   * - `endpoint_unavailable`: after those retries the endpoint was still down and the work
+   *   moved to `to` (or `no_fallback`-like waiting when `to` is null).
    */
-  reason: z.enum(["usage_limit", "limit_reset", "no_fallback", "model_removed"]),
+  reason: z.enum([
+    "usage_limit",
+    "limit_reset",
+    "no_fallback",
+    "model_removed",
+    "endpoint_retry",
+    "endpoint_unavailable",
+  ]),
   from: ProviderId,
   /** The model that hit the limit; absent or null: the provider's default. */
   fromModel: z.string().nullable().optional(),
@@ -274,6 +285,9 @@ export const ProviderSwitchData = z.object({
   toModel: z.string().nullable().optional(),
   /** When the usage limit resets, if the provider said. */
   retryAt: Timestamp.nullable(),
+  /** Bounded endpoint retries: which attempt this notice is about, and the cap. */
+  attempt: z.int().positive().optional(),
+  maxAttempts: z.int().positive().optional(),
 });
 export type ProviderSwitchData = z.infer<typeof ProviderSwitchData>;
 

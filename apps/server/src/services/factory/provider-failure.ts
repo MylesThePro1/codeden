@@ -27,6 +27,12 @@ const TOO_OLD = "too old to run (update it)";
 /** Its login needs the user (`auth`): backed off until the login changes, not for a while. */
 const NOT_SIGNED_IN: ProviderCause = { reason: "not signed in", until: null, signin: true };
 
+/**
+ * Which model a failure backs off (`ProviderCause.model`): a usage limit is that model's
+ * alone (the session's model then), so another model of the provider can still take work.
+ * A sign-in failure or a CLI too old is the whole provider's: no model.
+ */
+
 /** Whether the failure keeps all new factory work off the provider, not just the item's reviews. */
 export function providerWide(cause: Unavailable): boolean {
   return cause.reason !== FAILING_TO_START;
@@ -57,9 +63,17 @@ export function providerFailure(
   const turn = repo.turn(s.id, last);
   if (turn?.status !== "failed" || !turn.error) return null;
   if (turn.error.kind === "usage_limit") {
-    return { reason: "at its usage limit", until: turn.error.retryAt ?? null };
+    return {
+      reason: "at its usage limit",
+      until: turn.error.retryAt ?? null,
+      model: s.model ?? null,
+    };
   }
   if (turn.error.kind === "auth") return NOT_SIGNED_IN;
+  // A dead model endpoint (§7.3, #39) is that model's, not the provider's: back it off by
+  // model so the factory's builder/reviewer lists move to the next one.
+  if (turn.error.kind === "endpoint_unavailable")
+    return { reason: "endpoint unavailable", until: null, model: s.model ?? null };
   return null;
 }
 

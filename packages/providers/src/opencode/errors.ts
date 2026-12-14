@@ -3,6 +3,12 @@ import type { OcError } from "./protocol";
 
 const CONTEXT = /context (window|length)|too long|maximum context|prompt is too long|token limit/i;
 const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
+/**
+ * A model endpoint that is down (not the provider being signed out or the account limited),
+ * e.g. `server_error: Upstream request failed: Endpoint is unavailable.` from a free model.
+ * Retrying the same endpoint forever never works: it is per model, not whole provider (#2, #39).
+ */
+const ENDPOINT_DOWN = /endpoint (?:is )?unavailable|upstream request failed/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /** OpenCode's error type when it has no usable model for the session. */
@@ -30,6 +36,7 @@ export function classifyOpenCodeError(
     return { kind: "auth" };
   }
   if (CONTEXT.test(text)) return { kind: "context_full" };
+  if (ENDPOINT_DOWN.test(text)) return { kind: "endpoint_unavailable" };
   const retryAt =
     typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
       ? new Date(now + error.retryAfterMs).toISOString()

@@ -23,6 +23,8 @@ import {
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
+import { badRequest, errorMessage } from "../services/errors";
+import { resolveModelList, withCustomModels } from "../services/providers/model-choice";
 import { jsonBody, queryOf } from "./validate";
 
 /**
@@ -55,9 +57,27 @@ export function projectFactoryRoutes(s: AppServices) {
       c.json(FactoryPreview.parse(await s.previews.act(c.req.param("id"), c.req.valid("json")))),
     )
     .get("/:id/factory", async (c) => c.json(await f.status(c.req.param("id"))))
-    .put("/:id/autonomy", jsonBody(SetAutonomyModeRequest), async (c) =>
-      c.json(await f.setMode(c.req.param("id"), c.req.valid("json"))),
-    )
+    .put("/:id/autonomy", jsonBody(SetAutonomyModeRequest), async (c) => {
+      const req = c.req.valid("json");
+      // The builder and reviewer model lists are checked like a role's (full ids stored, a
+      // bare name matched or refused with suggestions); a provider the runner doesn't have
+      // (yet) can't be judged and is left as it is.
+      const tuning = req.tuning;
+      if (tuning && (tuning.builderModels || tuning.reviewerModels)) {
+        const loaded = withCustomModels(s.runner.providers(), s.settings.get().models.custom);
+        if (loaded.length > 0) {
+          try {
+            if (tuning.builderModels)
+              tuning.builderModels = resolveModelList(loaded, tuning.builderModels);
+            if (tuning.reviewerModels)
+              tuning.reviewerModels = resolveModelList(loaded, tuning.reviewerModels);
+          } catch (error) {
+            throw badRequest(errorMessage(error), "unknown_model");
+          }
+        }
+      }
+      return c.json(await f.setMode(c.req.param("id"), req));
+    })
     .get("/:id/vision", (c) => c.json(f.vision(c.req.param("id"))))
     .put("/:id/vision", jsonBody(PutVisionRequest), async (c) =>
       c.json(await f.putVision(c.req.param("id"), c.req.valid("json").contents)),

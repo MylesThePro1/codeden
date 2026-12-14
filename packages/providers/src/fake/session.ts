@@ -55,6 +55,8 @@ export class FakeSession implements ProviderSession {
   private readonly token: string;
   private counter = 0;
   private turn: TurnState | undefined;
+  /** The model this session currently runs (a switch applies from the next turn). */
+  private model: string;
   private readonly pending = new Map<string, (response: RuntimeResponse) => void>();
 
   constructor(
@@ -63,13 +65,14 @@ export class FakeSession implements ProviderSession {
   ) {
     this.autonomy = opts.autonomy;
     this.planMode = opts.planMode;
+    this.model = opts.model ?? "fake-1";
     this.token = opts.resumeToken ?? `fake-${opts.sessionId}`;
     this.rootThreadId = `${opts.sessionId}:thread-root`;
     this.events.push({ type: "thread.started", thread: { id: this.rootThreadId } });
     this.events.push({
       type: "session.updated",
       resumeToken: this.token,
-      model: "fake-1",
+      model: opts.model ?? "fake-1",
       commands: FAKE_COMMANDS,
     });
   }
@@ -84,7 +87,8 @@ export class FakeSession implements ProviderSession {
   async configure(change: SessionConfigChange): Promise<void> {
     this.lastConfig = { ...this.lastConfig, ...change };
     if (change.model !== undefined) {
-      this.events.push({ type: "session.updated", model: change.model ?? "fake-1" });
+      this.model = change.model ?? "fake-1";
+      this.events.push({ type: "session.updated", model: this.model });
     }
   }
 
@@ -193,6 +197,25 @@ export class FakeSession implements ProviderSession {
           turnId,
           forkPoint,
           error: { code: "fake_failure", message: "Scripted failure", retryable: true },
+        });
+        return;
+      }
+      // A model whose endpoint is down (#39): the exact reported error. A bounded retry on
+      // the same model then a switch is what the server does with it.
+      const endpointDown = this.model === (this.fake.failEndpoint ?? "fake-1");
+      if (prompt.includes("[fail:endpoint]") && endpointDown) {
+        await this.step(turn);
+        this.emit({
+          type: "turn.failed",
+          threadId,
+          turnId,
+          forkPoint,
+          error: {
+            code: "opencode_server_error",
+            message: "server_error: Upstream request failed: Endpoint is unavailable.",
+            retryable: true,
+            kind: "endpoint_unavailable",
+          },
         });
         return;
       }
