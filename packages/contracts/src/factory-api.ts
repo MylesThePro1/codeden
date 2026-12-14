@@ -1076,7 +1076,19 @@ export const FactoryStatus = z.object({
   /** Today's merges, failures and reverts and the 7-day median time to merge. */
   stats: FactoryStats.prefault({}),
   consecutiveFailures: z.int().nonnegative(),
+  /**
+   * Agent sessions working in the project right now, whichever started them: the factory, a PM,
+   * a person or an automation (`ACTIVE_SESSION_STATUSES`, unarchived). The factory's agent limit
+   * still counts only the sessions it started (`factorySessions`).
+   */
   activeSessions: z.int().nonnegative(),
+  /** Of `activeSessions`, the ones the factory started: they hold its agent slots. */
+  factorySessions: z.int().nonnegative().default(0),
+  /**
+   * Open pull requests the project is working on, each once: every open or draft PR linked to
+   * an agent session, plus every open PR the factory owns (`wip.openPrs` is the factory's).
+   */
+  openPrs: z.int().nonnegative().default(0),
   /** The work-in-progress limit and how close the factory is to it. */
   wip: FactoryWip.prefault({}),
   /** Waiting: being classified (`candidate`) or for a free agent (`backlog`). */

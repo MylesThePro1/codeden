@@ -52,6 +52,10 @@ export const factoryStatus = defineTool({
       spendToday: s.spendToday,
       mergesToday: s.mergesToday,
       consecutiveFailures: s.consecutiveFailures,
+      // Every working agent session in the project, of which the factory started `factorySessions`.
+      activeSessions: s.activeSessions,
+      factorySessions: s.factorySessions,
+      openPrs: s.openPrs,
       waiting: s.backlog.map(brief),
       inProgress: s.inProgress.map(brief),
       ignored: s.ignored.map(brief),

@@ -249,6 +249,8 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       globalKillSwitch: world.snapshot.settings.factory.killSwitch,
       tuning,
       activeSessions: Math.min(f.inProgress.length, f.limits.maxConcurrentSessions),
+      factorySessions: Math.min(f.inProgress.length, f.limits.maxConcurrentSessions),
+      openPrs: f.inProgress.filter((w) => w.pr).length,
       // The work-in-progress limit follows the agent limit (no `maxOpenPrs` set).
       wip: {
         openPrs: f.inProgress.filter((w) => w.pr).length,
