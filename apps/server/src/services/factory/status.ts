@@ -147,6 +147,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     killSwitch: project.killSwitch,
     globalKillSwitch: globalKill,
     drain: drainStatus(ctx, projectId, loop),
+    resumeAfterRestart: loop.resumeAfterRestart,
     limits: project.factoryLimits,
     tuning: loop.tuning,
     spendToday: { usd: Math.round(spend.usd * 10_000) / 10_000, tokens: spend.tokens },

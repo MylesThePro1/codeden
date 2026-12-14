@@ -312,6 +312,7 @@ A round that runs over 3 hours is closed. No round starts at the open pull reque
 |---|---|
 | **Kill switch** (factory panel or Factory view) | Stops the project's loop and every factory session: builders, reviewers, the scout and its area reviewers. Builds without a pull request go back to the queue; work with one keeps its place. Nothing moves or merges until you turn it off. |
 | **Global factory kill switch** (Settings → General) | The same for every project. |
+| **Finish and pause** (the drain's switch, or Settings → General for every project) | Finishes the work in flight, keeps the queue, and resumes by itself when CodeDen next starts, e.g. after a PC restart. See [the kill switch](software-factory.md#the-kill-switch). |
 | **Resume** | Shown while the loop is paused. Clears the pause and the failure count. There is no manual pause: use the kill switch. |
 | **Reset budget** | Today's spend so far stops counting toward the daily budget, and a pause for the budget ends. Usage and the digest still report the whole day (see [Resetting today's budget](#resetting-todays-budget)). |
 | **Check now** | Runs a pass right away instead of waiting up to 30 seconds. Providers skipped because they [weren't signed in](#reviewers-and-providers) are tried again, and checked again in the background. |

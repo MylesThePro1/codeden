@@ -21,7 +21,11 @@ export function DrainChip({ f }: { f: FactoryStatus }) {
       <span className="shrink-0">{drainText(f.drain.inFlight)}</span>
       {paused && <span className="truncate font-normal">· paused: {f.pausedReason}</span>}
       <InfoHint label="draining">
-        {`Finishing current work, then stopping: no new issues, builds or scout rounds start, while the work in flight carries on until it merges, fails or needs you. Then the factory stops by itself. Resume cancels it; Stop now stops everything at once.${deadline}`}
+        {`Finishing current work, then stopping: no new issues, builds or scout rounds start, while the work in flight carries on until it merges, fails or needs you. Then the factory stops by itself. Resume cancels it; Stop now stops everything at once.${deadline}${
+          f.drain.resumeAfterRestart
+            ? " Finish and pause: the queue is saved and the factory resumes by itself when CodeDen next starts."
+            : ""
+        }`}
       </InfoHint>
     </span>
   );

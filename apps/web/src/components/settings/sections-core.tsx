@@ -1,7 +1,7 @@
 import type { Role } from "@codeden/contracts";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
-import { KillSwitchButton } from "@/components/factory/kill-switch";
+import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
 import { useSnapshotData } from "@/lib/queries";
@@ -127,6 +127,12 @@ export function GeneralSettings() {
           }
         >
           <KillSwitchButton scope="global" on={settings.factory.killSwitch} size="xs" />
+        </SettingRow>
+        <SettingRow
+          label="Finish and pause for a restart"
+          help="Every factory finishes its work in flight, saves its queue and resumes by itself when CodeDen next starts (e.g. after a PC restart)."
+        >
+          <FinishAndPauseButton size="xs" />
         </SettingRow>
         <UpdateModeSetting />
       </SettingsSection>

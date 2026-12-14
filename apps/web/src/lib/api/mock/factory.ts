@@ -498,31 +498,50 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
     async killSwitch(scope, on, opts = {}) {
       if (scope === "global") {
         if (on && opts.mode === "drain") throw new Error("Draining is per project");
+        if (opts.resumeAfterRestart) throw new Error("Resuming after a restart is per project");
         const settings = { ...world.snapshot.settings, factory: { killSwitch: on } };
         world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
         world.factory.clear();
-        return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+        return {
+          on,
+          stoppedSessions: [],
+          draining: false,
+          inFlight: 0,
+          resumeAfterRestart: false,
+          queued: 0,
+        };
       }
       const s = status(scope.projectId);
       // A drain: the work in flight finishes first (the mock keeps it draining until resumed).
       const inFlight = s.inProgress.length;
+      const queued = s.backlog.length;
       if (on && opts.mode === "drain" && inFlight > 0) {
         const at = now();
         const deadline = opts.drainLimitMin
           ? new Date(Date.parse(at) + opts.drainLimitMin * 60_000).toISOString()
           : null;
+        const restart = opts.resumeAfterRestart ?? false;
         world.factory.set(scope.projectId, {
           ...s,
           loopState: "draining",
-          drain: { since: at, inFlight, total: inFlight, deadline },
+          resumeAfterRestart: restart,
+          drain: { since: at, inFlight, total: inFlight, deadline, resumeAfterRestart: restart },
         });
-        return { on: false, stoppedSessions: [], draining: true, inFlight };
+        return {
+          on: false,
+          stoppedSessions: [],
+          draining: true,
+          inFlight,
+          resumeAfterRestart: restart,
+          queued,
+        };
       }
       world.factory.set(scope.projectId, {
         ...s,
         killSwitch: on,
         loopState: on ? "stopped" : "building",
         drain: null,
+        resumeAfterRestart: false,
       });
       const p = project(scope.projectId);
       if (p)
@@ -531,11 +550,67 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           sessionId: null,
           payload: { project: { ...p, killSwitch: on } },
         });
-      return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+      return {
+        on,
+        stoppedSessions: [],
+        draining: false,
+        inFlight: 0,
+        resumeAfterRestart: false,
+        queued: 0,
+      };
+    },
+    async finishAndPause() {
+      const projects = [];
+      let inFlight = 0;
+      let queued = 0;
+      for (const p of world.snapshot.projects) {
+        if (!isFactoryMode(p.autonomyMode)) continue;
+        const s = status(p.id);
+        const mine = s.inProgress.length;
+        const waiting = s.backlog.length;
+        if (mine > 0) {
+          world.factory.set(p.id, {
+            ...s,
+            loopState: "draining",
+            resumeAfterRestart: true,
+            drain: {
+              since: now(),
+              inFlight: mine,
+              total: mine,
+              deadline: null,
+              resumeAfterRestart: true,
+            },
+          });
+        } else {
+          world.factory.set(p.id, {
+            ...s,
+            killSwitch: true,
+            loopState: "stopped",
+            drain: null,
+            resumeAfterRestart: true,
+          });
+        }
+        projects.push({
+          projectId: p.id,
+          draining: mine > 0,
+          inFlight: mine,
+          queued: waiting,
+          note: null,
+        });
+        inFlight += mine;
+        queued += waiting;
+      }
+      return delay({ projects, inFlight, queued });
     },
     async resume(id) {
       const s = status(id);
-      if (s.drain) world.factory.set(id, { ...s, drain: null, loopState: "building" });
+      if (s.drain)
+        world.factory.set(id, {
+          ...s,
+          drain: null,
+          loopState: "building",
+          resumeAfterRestart: false,
+        });
       return delay(loop(id));
     },
     async resetBudget(id) {

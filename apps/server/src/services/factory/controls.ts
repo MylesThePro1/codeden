@@ -73,6 +73,10 @@ export function stoppedLoop(loop: FactoryLoop): FactoryLoop {
  */
 export async function haltProject(ctx: FactoryContext, projectId: string): Promise<string[]> {
   const stopped = await stopWork(ctx, projectId);
-  ctx.store.saveLoop(stoppedLoop(ctx.store.loopOrNew(projectId, ctx.now())));
+  // Stop now is the owner changing their mind: a safe restart (#18) no longer resumes the loop.
+  ctx.store.saveLoop({
+    ...stoppedLoop(ctx.store.loopOrNew(projectId, ctx.now())),
+    resumeAfterRestart: false,
+  });
   return stopped;
 }
