@@ -16,6 +16,8 @@ import {
   ResolveConflictResponse,
   RoleMessageResponse,
   RoleSessionResponse,
+  SendOncePreview,
+  SendOnceResult,
   Session,
   SessionGithubResponse,
   StartFreshRoleResponse,
@@ -51,6 +53,14 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
       get(`/orchestration/projects/${enc(id)}/status`, (v) => ProjectStatus.parse(v)),
     overview: () => get("/orchestration/overview", (v) => Overview.parse(v)),
     notices: (q = {}) => get(`/orchestration/notices${qs(q)}`, (v) => Notice.array().parse(v)),
+    previewSendOnce: (text) =>
+      post("/orchestration/orchestrator/preview-send-once", { text }, (v) =>
+        SendOncePreview.parse(v),
+      ),
+    sendOnce: (previewId, parts) =>
+      post("/orchestration/orchestrator/send-once", { previewId, parts }, (v) =>
+        SendOnceResult.parse(v),
+      ),
   };
 }
 

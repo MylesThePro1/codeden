@@ -109,14 +109,66 @@ export function orchestrationRoutes(s: AppServices) {
           unassigned.push({ text: p.text, reason: "No project assigned" });
           continue;
         }
-        items.push({
-          projectId: p.projectId,
-          projectName: p.projectName ?? null,
-          sessionId: null,
-          status: "started",
-          link: null,
-          error: null,
-        });
+        try {
+          const result = await s.sessions.start({
+            projectId: p.projectId,
+            role: "agent",
+            provider: "auto",
+            startedBy: { kind: "orchestrator" },
+            purpose: (p.title?.trim() || p.text.slice(0, 120).trim() || "Send once task").slice(
+              0,
+              300,
+            ),
+            input: { text: p.text, attachments: [] },
+            workspace: {},
+          });
+          if (result.status === "started") {
+            items.push({
+              projectId: p.projectId,
+              projectName: p.projectName ?? null,
+              sessionId: result.sessionId,
+              status: "started",
+              link: `/sessions/${result.sessionId}`,
+              error: null,
+            });
+          } else if (result.status === "conflict") {
+            items.push({
+              projectId: p.projectId,
+              projectName: p.projectName ?? null,
+              sessionId: null,
+              status: "conflict",
+              link: null,
+              error: "Conflicting work in progress",
+            });
+          } else if (result.status === "skipped") {
+            items.push({
+              projectId: p.projectId,
+              projectName: p.projectName ?? null,
+              sessionId: null,
+              status: "skipped",
+              link: null,
+              error: null,
+            });
+          } else {
+            items.push({
+              projectId: p.projectId,
+              projectName: p.projectName ?? null,
+              sessionId: null,
+              status: "failed",
+              link: null,
+              error: "Unexpected start result",
+            });
+          }
+        } catch (err) {
+          items.push({
+            projectId: p.projectId,
+            projectName: p.projectName ?? null,
+            sessionId: null,
+            status: "failed",
+            link: null,
+            error: err instanceof Error ? err.message : "Failed to start session",
+          });
+        }
       }
       previews.delete(previewId);
       return c.json({ previewId, items, unassigned } satisfies SendOnceResult);

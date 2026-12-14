@@ -205,6 +205,35 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
           pmMessages: [],
         }),
       notices: () => delay([]),
+      previewSendOnce: (text) =>
+        delay({
+          id: `mock-so-${Date.now()}`,
+          originalText: text,
+          createdAt: new Date().toISOString(),
+          parts: world.snapshot.projects
+            .filter((p) => !p.archivedAt)
+            .map((p) => ({
+              projectId: p.id,
+              projectName: p.name,
+              text: `Task for ${p.name}: ${text.slice(0, 80)}`,
+              title: null,
+              assigned: true,
+              reason: null,
+            })),
+        }),
+      sendOnce: (previewId, parts) =>
+        delay({
+          previewId,
+          items: parts.map((p) => ({
+            projectId: p.projectId,
+            projectName: p.projectName ?? null,
+            sessionId: null,
+            status: "started" as const,
+            link: null,
+            error: null,
+          })),
+          unassigned: [],
+        }),
     },
     github: {
       connection: () => delay(connection),

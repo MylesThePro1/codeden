@@ -52,6 +52,9 @@ import type {
   RoleMessageResponse,
   SecretKey,
   SecretsStatus,
+  SendOncePart,
+  SendOncePreview,
+  SendOnceResult,
   Session,
   SessionGithubResponse,
   SkillSwitchDiff,
@@ -231,6 +234,8 @@ export interface OrchestrationApi {
     target?: OrchestrationRole;
     limit?: number;
   }): Promise<Notice[]>;
+  previewSendOnce(text: string): Promise<SendOncePreview>;
+  sendOnce(previewId: string, parts: SendOncePart[]): Promise<SendOnceResult>;
 }
 
 // ------------------------------------------------------------------ GitHub (§9)
