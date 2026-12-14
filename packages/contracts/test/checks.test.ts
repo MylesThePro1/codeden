@@ -38,6 +38,11 @@ describe("project checks contracts", () => {
       false,
     );
     expect(ProjectConfigFile.safeParse({ checks: Array(21).fill("x") }).success).toBe(false);
+    expect(ProjectConfigFile.parse({}).maxConcurrentBuilds).toBe(1);
+    expect(roundTrip(ProjectConfigFile, { maxConcurrentBuilds: 3 }).maxConcurrentBuilds).toBe(3);
+    for (const bad of [0, 21, 1.5]) {
+      expect(ProjectConfigFile.safeParse({ maxConcurrentBuilds: bad }).success).toBe(false);
+    }
   });
 
   it("carries the frozen checks and the loop setting on the session", () => {
@@ -102,6 +107,10 @@ describe("project checks contracts", () => {
       outcome: "continuing",
     };
     expect(roundTrip(CheckRunData, data)).toEqual(data);
+    const waiting = { ...data, waiting: 2 };
+    delete (waiting as { outcome?: unknown }).outcome;
+    expect(roundTrip(CheckRunData, waiting).waiting).toBe(2);
+    expect(CheckRunData.safeParse({ ...data, waiting: 0 }).success).toBe(false);
     const item = roundTrip(Item, {
       id: "checks-t1",
       kind: "notice",

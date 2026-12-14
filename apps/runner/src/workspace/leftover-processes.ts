@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
 import { CommandError } from "../errors";
+import { type StopBuildDaemonsOptions, stopBuildDaemons } from "../process/build-daemons";
 import { cutOffByStop } from "../process/cut-off";
 import type { ProcessRow } from "../process/inside";
 import type { ProcessSupervisor } from "../process/supervisor";
@@ -26,6 +27,8 @@ export interface LeftoverContext {
   log?: (message: string) => void;
   /** Reads the process table and ends process trees (tests). */
   processes?: Pick<EndProcessesOptions, "table" | "kill">;
+  /** Reads build daemon states and ends them (tests). */
+  builds?: Pick<StopBuildDaemonsOptions, "status" | "kill">;
 }
 
 /**
@@ -82,20 +85,33 @@ export async function stopWithLeftovers(
     const before = own && span ? await table().catch(() => undefined) : undefined;
     await stop();
     if (!own || cwd === undefined) return;
-    const cutOff = (after: readonly ProcessRow[]): ReadonlySet<number> => {
-      // The table has been read again: a stop from now on can't cut off anything it shows.
-      if (span) openStops.delete(span);
-      if (!before || !span || span.overlapped) return new Set();
-      return cutOffByStop({ before, after, runnerPid: process.pid, tracked });
-    };
+    // One table read serves both cleanups: once it is read, a stop from now on can't cut off
+    // anything it shows.
+    const after = before ? await table().catch(() => undefined) : undefined;
+    if (span) openStops.delete(span);
+    const cutFor = (rows: readonly ProcessRow[]): ReadonlySet<number> =>
+      before && span && !span.overlapped
+        ? cutOffByStop({ before, after: rows, runnerPid: process.pid, tracked })
+        : new Set();
     await endProcessesInside(cwd, {
       home: ctx.home,
       seen,
       spare: ctx.supervisor.list().map((p) => p.pid),
       log: ctx.log,
       ...ctx.processes,
-      ...(before ? { inside: cutOff } : {}),
+      ...(after ? { table: async () => after } : {}),
+      ...(before ? { inside: cutFor } : {}),
     });
+    // Build daemons outlive the agent that started them and live outside the worktree (a
+    // Gradle or Kotlin daemon in the user's home), so the folder rules never see them.
+    if (after)
+      await stopBuildDaemons({
+        cwd,
+        rows: after,
+        owned: new Set([...(seen ?? []), ...cutFor(after)]),
+        log: ctx.log,
+        ...ctx.builds,
+      });
   } finally {
     if (span) openStops.delete(span);
   }

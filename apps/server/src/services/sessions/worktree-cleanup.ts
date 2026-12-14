@@ -16,7 +16,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
-import type { SessionRepo } from "./repo";
+import { folderKey, type SessionRepo } from "./repo";
 import { StorageService } from "./storage";
 import { StorageMeter } from "./storage-meter";
 
@@ -86,6 +86,51 @@ export function cleanupDue(session: Session, now: Date, settings: Settings["work
 }
 
 /**
+ * Sessions over the retained-workspace cap (`Settings.worktrees.maxRetained`), worst first:
+ * what a sweep may release to get back under it. One session per local worktree folder,
+ * counting every folder still on disk (a folder several sessions share counts once; a
+ * sandbox's clone has its own backend cap). Archived and finished work goes before sessions
+ * still open, then the least recently used. Never one in use, pinned or protected. Unsaved
+ * work isn't judged here: the runner's inspection keeps a worktree with changes (or unknown
+ * ignored files), and the sweep moves on to the next one.
+ */
+export function overRetainedCap(
+  sessions: readonly Session[],
+  cap: number,
+  protectedBy: (s: Session) => string | null,
+): Session[] {
+  const byFolder = new Map<string, Session>();
+  for (const s of sessions) {
+    if (!s.worktreePath || s.worktreeRemovedAt) continue;
+    if (s.workspace?.backend && s.workspace.backend !== "local") continue;
+    if (s.workspace?.owner && s.workspace.owner !== s.id) continue;
+    const key = folderKey(s.worktreePath);
+    const other = byFolder.get(key);
+    if (!other || retentionRank(s) < retentionRank(other)) byFolder.set(key, s);
+  }
+  const all = [...byFolder.values()].sort(
+    (a, b) =>
+      retentionRank(a) - retentionRank(b) ||
+      a.updatedAt.localeCompare(b.updatedAt) ||
+      a.createdAt.localeCompare(b.createdAt),
+  );
+  const excess = all.length - cap;
+  if (excess <= 0) return [];
+  return all
+    .filter(
+      (s) =>
+        !IN_USE.has(s.status) && !s.workspace?.pinned && !s.workspace?.releasing && !protectedBy(s),
+    )
+    .slice(0, excess);
+}
+
+/** Archived first (0), then finished sessions (1), then ones still open (2). */
+function retentionRank(s: Session): number {
+  if (s.archivedAt) return 0;
+  return ["completed", "stopped", "failed", "interrupted"].includes(s.status) ? 1 : 2;
+}
+
+/**
  * Reserve, inspect and journal a release before asking the runner to remove the checkout.
  */
 export class WorktreeCleanup {
@@ -94,6 +139,8 @@ export class WorktreeCleanup {
   private sweeping = false;
   /** Archived sessions whose user chose to discard uncommitted changes, until removed. */
   private readonly forced = new Set<string>();
+  /** Worktrees kept for unsaved work this process already inspected: not inspected again each sweep. */
+  private readonly keptChanges = new Set<string>();
 
   readonly storage: StorageService;
   constructor(readonly deps: WorktreeCleanupDeps) {
@@ -191,7 +238,10 @@ export class WorktreeCleanup {
       s.archivedAt ? s : { ...s, archivedAt: this.now().toISOString() },
     );
     const force = opts.force === true;
-    if (force) this.forced.add(id);
+    if (force) {
+      this.forced.add(id);
+      this.keptChanges.delete(id);
+    }
     // A session in a container has a clone there instead of a worktree: the container goes,
     // unless the clone holds work that exists nowhere else.
     if (this.deps.repo.get(id).workspace?.pinned)
@@ -227,6 +277,7 @@ export class WorktreeCleanup {
     const current = this.deps.repo.get(id);
     if (isArchivedRoleSession(current)) throw archivedRoleRefusal(current);
     this.forced.delete(id);
+    this.keptChanges.delete(id);
     return this.deps.repo.update(id, (s) => (s.archivedAt ? { ...s, archivedAt: null } : s));
   }
 
@@ -247,6 +298,8 @@ export class WorktreeCleanup {
     if (users.some((s) => this.deps.repo.moving(s))) return outcome("failed", "Workspace is busy");
     return this.deps.repo.exclusive(users, async () => {
       const attempt = await this.removeReserved(id, opts);
+      if (attempt.status === "removed") this.keptChanges.delete(id);
+      else if (attempt.status === "kept_changes") this.keptChanges.add(id);
       const result = attempt.status === "removed" ? "Workspace released" : attempt.message;
       const history = this.deps.repo.get(id).workspace?.attempts ?? [];
       if (result && history[0]?.result !== result)
@@ -455,6 +508,18 @@ export class WorktreeCleanup {
         const force = Boolean(session.archivedAt) && this.forced.has(session.id);
         const result = await this.removeWorktree(session.id, { force });
         if (result.status === "removed") removed.push(session.id);
+      }
+      // The due policy has no count: a home that keeps working can keep any number of
+      // checkouts. `maxRetained` bounds local workspaces like retained runners, releasing the
+      // worst first. A worktree kept for unsaved work is skipped until someone retries it.
+      if (settings.cleanup) {
+        const over = overRetainedCap(this.deps.repo.withWorktrees(), settings.maxRetained, (s) =>
+          this.keptChanges.has(s.id) ? "Unsaved changes" : this.protectedBy(s),
+        );
+        for (const session of over) {
+          const result = await this.removeWorktree(session.id, { force: false });
+          if (result.status === "removed") removed.push(session.id);
+        }
       }
       if (this.deps.home) await this.storage.meter.refresh();
     } catch (error) {

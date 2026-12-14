@@ -106,6 +106,11 @@ export const CheckRunData = z.object({
   round: z.int().nonnegative(),
   maxRounds: CheckRounds,
   checks: z.array(CheckResult).min(1),
+  /**
+   * Where it waits for a build slot, when the project limits how many checks run at once
+   * (`maxConcurrentBuilds`): 1 is next. Absent once it runs.
+   */
+  waiting: z.int().positive().optional(),
   /** Set once the run has ended. */
   outcome: CheckRunOutcome.optional(),
 });

@@ -126,6 +126,23 @@ describe("keep going until checks pass (#371)", () => {
     expect(c.checkRuns()).toEqual([]);
   });
 
+  it("runs one heavy build at a time per project, and the rest wait in line", async () => {
+    c.script.set("pnpm typecheck", ["hang"]);
+    const a = c.newSession();
+    c.turn(a, user("a"));
+    await until(c.hanging);
+    const b = c.newSession();
+    const second = c.turn(b, user("b"));
+    await until(() => c.card(b, second)?.data.waiting === 1);
+    expect(c.card(b, second)?.item.message).toBe("Waiting for a build slot (next in line)");
+    expect(c.checkRuns()).toEqual(["pnpm typecheck"]);
+    // Stopping the one that builds lets the next one in.
+    await c.sessions.interrupt(a);
+    await until(() => c.card(b, second)?.data.waiting === undefined);
+    await until(c.hanging);
+    expect(c.checkRuns()).toEqual(["pnpm typecheck", "pnpm typecheck"]);
+  });
+
   it("marks a card a restart left running as interrupted", async () => {
     const id = c.newSession({ ...CHECKS, untilPass: false });
     const t = c.turn(id, user("x"));
