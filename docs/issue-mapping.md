@@ -32,5 +32,6 @@ This table maps each original issue number to its number in this fork.
 
 Notes:
 
-- `state` is the state of the original issue in MylesThePro1/codeden at copy time (all 23 were open). Originals #27 and #29 were closed upstream shortly after the copy (resolved on the MylesThePro1 fork by PRs #44 and #48, merged 2026-12-14T06:14Z - after this fork's sync point, so the fixes are not in this fork and the copies remain open here).
+- `state` is the state of the original issue in MylesThePro1/codeden at copy time (all 23 were open). Originals #27 and #29 were closed upstream shortly after the copy (resolved on the MylesThePro1 fork by PRs #44 and #48, merged 2026-12-14T06:14Z, after this fork's first sync point).
+- Follow-up sync (2026-12-14): sync PR #25 merged MylesThePro1 main into this fork's main, bringing in the fixes for upstream #27 and #29. Their copies #14 and #15 were closed after that sync, so the open copies now match upstream one-for-one: 21 open issues in this fork, the same 21 MylesThePro1/codeden currently has open (23 at copy time minus the two closed upstream; no new upstream issues since the copy).
 - Labels on MylesThePro1/codeden that did not exist here were created first: `send upstream`, `codeden-factory`, `keep in fork`, `needs owner`, `factory:bug`, `factory:feature`, `factory:hold`.
