@@ -3,6 +3,8 @@
 // are logged to FAKE_OPENCODE_LOG (one JSON line each, with the env CodeDen passed); sessions
 // persist to FAKE_OPENCODE_STATE so a new process can resume them.
 // FAKE_OPENCODE_MODE: "no-providers" (nothing configured), "models-error" (`/api/model` 500),
+// "slow-models" (the URL comes first, the provider and model lists load a moment later, like
+// OpenCode 2.4.x; generate/text rejects a model that is not listed yet),
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "no-archive" (PATCH
 // rejects `archived`, like an OpenCode without archiving).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,6 +41,12 @@ log({
   electron: process.env.ELECTRON_RUN_AS_NODE ?? null,
   extraEnv: process.env.CODEDEN_TEST_EXTRA ?? null,
 });
+
+// `slow-models`: the server is up before its location services are (ready.ts describes the
+// real OpenCode doing the same), so the lists stay empty for a moment after the URL prints.
+const startedAt = Date.now();
+const SLOW_MODELS_MS = 300;
+const modelsReady = () => mode !== "slow-models" || Date.now() - startedAt >= SLOW_MODELS_MS;
 
 const sessions = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
 const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(sessions));
@@ -310,13 +318,14 @@ const server = createServer((req, res) => {
     if (path === "/api/info") return send(res, 200, { version: "2.2.7", pid: process.pid });
     if (path === "/api/provider") {
       const own = CONFIG_PROVIDERS.map(([id, p]) => ({ id, name: p.name ?? id }));
+      if (!modelsReady()) return send(res, 200, { data: [] });
       return send(res, 200, { data: mode === "no-providers" ? own : [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }, { id: "lmstudio", name: "LM Studio" }, ...own] });
     }
     if (path === "/api/credential") {
       return send(res, 200, { data: mode === "no-providers" ? [] : [{ id: "c1", integrationID: "anthropic", active: true }, { id: "c2", integrationID: "openai", active: false }] });
     }
-    if (path === "/api/model") return mode === "models-error" ? send(res, 500, { message: "models down" }) : send(res, 200, { data: [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] });
-    if (path === "/api/model/default") return send(res, 200, { data: mode === "no-providers" ? null : MODELS[0] });
+    if (path === "/api/model") return mode === "models-error" ? send(res, 500, { message: "models down" }) : send(res, 200, { data: modelsReady() ? [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] : [] });
+    if (path === "/api/model/default") return send(res, 200, { data: mode === "no-providers" || !modelsReady() ? null : MODELS[0] });
     if (path === "/api/mcp") return send(res, 200, { data: [{ name: "playwright", status: "connected" }, ...Object.keys(config.mcp?.servers ?? {}).map((name) => ({ name, status: "connected" }))] });
     if (path === "/api/command" || path === "/api/skill") {
       const directory = url.searchParams.get("location[directory]") ?? process.cwd();
@@ -335,7 +344,16 @@ const server = createServer((req, res) => {
       setTimeout(() => execute(sid, `${body.name} ${body.text}`), 5);
       return send(res, 204);
     }
-    if (path === "/api/experimental/generate/text") return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
+    if (path === "/api/experimental/generate/text") {
+      // Like OpenCode, only a model in the loaded list can run: a request sent before the
+      // lists are ready fails with "Model not found" (the bug in issue #14).
+      const known = modelsReady() ? [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] : [];
+      const wanted = body.model;
+      if (wanted && !known.some((m) => m.providerID === wanted.providerID && m.id === wanted.id)) {
+        return send(res, 400, { message: `Model not found: ${wanted.providerID}/${wanted.id}` });
+      }
+      return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
+    }
     if (path === "/api/session" && req.method === "POST") {
       const sid = id("ses");
       sessions[sid] = { id: sid, ...body, cost: 0, tokens };
