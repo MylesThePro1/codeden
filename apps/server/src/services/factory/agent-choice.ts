@@ -31,6 +31,8 @@ export interface AgentWanted {
   speed?: ModelSpeed | null;
   /** More models to try, in order, after the first: a limited one gives way to the next. */
   models?: readonly ModelRef[];
+  /** Which of them a new session starts on: they take turns by this number. */
+  turn?: number;
 }
 
 /** Where a session starts: `auto` lets the session service pick, as it always has. */
@@ -53,7 +55,7 @@ export interface AgentWait {
 
 /** Who builds an item: docs on the docs builder when one is chosen, the rest on the builder. */
 export function builderWanted(
-  item: Pick<FactoryItem, "type">,
+  item: Pick<FactoryItem, "type"> & { id?: string },
   tuning: Pick<
     FactoryTuning,
     | "builderProvider"
@@ -81,7 +83,15 @@ export function builderWanted(
     effort: tuning.builderEffort,
     speed: tuning.builderSpeed,
     models: tuning.builderModels,
+    turn: item.id ? turnOf(item.id) : undefined,
   };
+}
+
+/** A stable number from a key, so new sessions spread across a model list in turn. */
+export function turnOf(key: string): number {
+  let n = 0;
+  for (let i = 0; i < key.length; i++) n = (n * 31 + key.charCodeAt(i)) >>> 0;
+  return n;
 }
 
 /** Where the scout and its area reviewers run: what the settings ask, and where new ones start. */
@@ -130,6 +140,7 @@ export function chooseAgent(
   const chosen = wanted.provider !== "auto";
   // The configured models, in order (the primary first): the first target that can run now.
   // Limits are tracked per model, so a limited model gives way to the next of its provider.
+  // With a list, sessions take turns starting on a different entry (a stable number per item).
   const targets = [
     {
       provider: wanted.provider,
@@ -144,25 +155,24 @@ export function chooseAgent(
       speed: undefined as ModelSpeed | null | undefined,
     })),
   ];
-  let wantedModel: string | null | "none" = null;
-  if (chosen) {
-    for (const [i, target] of targets.entries()) {
-      if (!available.includes(target.provider)) continue;
-      const model = pickModel(ctx, target.provider, target.model);
-      if (i === 0) wantedModel = model;
-      if (model === "none") continue;
-      return {
-        provider: target.provider,
-        model,
-        speed: model === target.model ? target.speed : undefined,
-        // A list entry runs at the highest level its model supports; the primary keeps what
-        // the settings asked (or the model's own default).
-        effort:
-          model === target.model
-            ? target.effort
-            : highestEffort(findModel(ctx.sessions.provider(target.provider), model)),
-      };
-    }
+  const turn = targets.length > 1 ? (wanted.turn ?? 0) % targets.length : 0;
+  const ordered = [...targets.slice(turn), ...targets.slice(0, turn)];
+  const wantedModel = chosen ? pickModel(ctx, wanted.provider, wanted.model) : null;
+  for (const target of ordered) {
+    if (target.provider === "auto" || !available.includes(target.provider)) continue;
+    const model = pickModel(ctx, target.provider, target.model);
+    if (model === "none") continue;
+    return {
+      provider: target.provider,
+      model,
+      speed: model === target.model ? target.speed : undefined,
+      // A list entry runs at the highest level its model supports; the primary keeps what
+      // the settings asked (or the model's own default).
+      effort:
+        model === target.model
+          ? target.effort
+          : highestEffort(findModel(ctx.sessions.provider(target.provider), model)),
+    };
   }
   const warm = slots.find((s) => s.warm && !s.reason);
   if (!chosen && warm) return { provider: warm.id, model: null, effort: null };

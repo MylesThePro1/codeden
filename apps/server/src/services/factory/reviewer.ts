@@ -1,4 +1,5 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contracts";
+import { turnOf } from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
 import { letGoReviewer } from "./cleanup";
@@ -72,6 +73,7 @@ function chooseReviewer(
       .providers(item.projectId)
       .filter((p) => !skipped.some((s) => s.provider === p)),
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
+    turn: turnOf(item.id),
     usableModels: (provider) => {
       const models = ctx.sessions.models(provider);
       if (models.length === 0) return ctx.sessions.modelUnavailable(provider, null) ? [] : [null];

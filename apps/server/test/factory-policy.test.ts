@@ -158,6 +158,22 @@ describe("factory policy (§10.1)", () => {
     expect(pick([])).toMatchObject({ provider: "codex" });
   });
 
+  it("takes turns through the reviewer list", () => {
+    const pick = (turn: number) =>
+      pickReviewer({
+        author: { provider: "claude", model: null },
+        tuning: FactoryTuning.parse({
+          reviewerProvider: "opencode",
+          reviewerModels: [{ provider: "codex", model: "gpt-5.5" }],
+        }),
+        available: ["opencode", "codex"],
+        unavailable: [],
+        turn,
+      });
+    expect(pick(0)).toMatchObject({ provider: "opencode" });
+    expect(pick(1)).toMatchObject({ provider: "codex", model: "gpt-5.5" });
+  });
+
   it("falls back from an unavailable reviewer as the settings say", () => {
     const limited = [{ provider: "codex", reason: "at its usage limit", until: null }];
     const pick = (patch: object, available = ["claude"]) =>

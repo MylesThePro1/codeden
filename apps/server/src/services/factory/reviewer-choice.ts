@@ -53,6 +53,8 @@ export interface ReviewerInput {
    * the provider lists. Lets a model at its own limit give way to another of the same provider.
    */
   usableModels?: (provider: string) => readonly (string | null)[];
+  /** Which configured model a new session starts on: they take turns by this number. */
+  turn?: number;
   /** A provider's name for notes. */
   name?: (id: string) => string;
 }
@@ -92,9 +94,15 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
         { provider: wanted, model: tuning.reviewerModel },
         ...tuning.reviewerModels.map((m) => ({ provider: m.provider as string, model: m.model })),
       ];
-      for (const target of targets) {
+      const turn = targets.length > 1 ? (input.turn ?? 0) % targets.length : 0;
+      for (const target of [...targets.slice(turn), ...targets.slice(0, turn)]) {
         if (!available.includes(target.provider)) continue;
-        const model = usableModel(input, target.provider, target.model);
+        const model = usableModel(
+          input,
+          target.provider,
+          target.model,
+          target.provider === author.provider ? author.model : null,
+        );
         if (model === undefined) continue;
         return {
           wait: false,
