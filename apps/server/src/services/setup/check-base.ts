@@ -16,6 +16,7 @@ const LABELS: Record<SetupToolId, string> = {
   git: "git",
   browser: "Browser",
   node: "Node.js",
+  processes: "Process cleanup",
 };
 
 /** The one command that installs (or updates) a tool on this platform. */
@@ -76,6 +77,12 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         kind: "upgrade",
         command: `Install Node.js ${MIN_NODE_MAJOR} or newer`,
         url: "https://nodejs.org",
+      };
+    case "processes":
+      return {
+        kind: "install",
+        command: "winget install --id Microsoft.PowerShell",
+        url: "https://aka.ms/powershell",
       };
   }
 }

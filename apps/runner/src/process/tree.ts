@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { powershell, systemTool } from "@codeden/providers";
 
 const isWindows = process.platform === "win32";
 
@@ -46,7 +47,9 @@ export async function waitForExit(
 export async function killTree(pid: number, graceMs = 2_000): Promise<void> {
   if (!isAlive(pid)) return;
   if (isWindows) {
-    await exec("taskkill", ["/T", "/F", "/PID", String(pid)]).catch(() => undefined);
+    await exec(systemTool("taskkill") ?? "taskkill", ["/T", "/F", "/PID", String(pid)]).catch(
+      () => undefined,
+    );
     return;
   }
   const descendants = await listDescendants(pid).catch(() => [] as number[]);
@@ -188,7 +191,7 @@ export function parseProcessTable(output: string): Map<number, number[]> {
 /** Every process with its parent (and, on Windows, its start time). */
 async function processRows(): Promise<ProcessEntry[]> {
   const output = isWindows
-    ? await exec("powershell.exe", [
+    ? await exec(powershell(), [
         "-NoProfile",
         "-NonInteractive",
         "-Command",

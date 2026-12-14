@@ -48,6 +48,7 @@ export {
 } from "./util/locate";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
+export { powershell, system32, systemPowershell, systemTool } from "./util/powershell";
 export {
   defaultShell,
   quoteForShell,

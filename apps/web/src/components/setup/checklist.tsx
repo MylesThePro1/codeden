@@ -41,6 +41,7 @@ const PENDING: { id: string; label: string }[] = [
   { id: "gh", label: "GitHub CLI" },
   { id: "git", label: "git identity" },
   { id: "browser", label: "Browser for agents" },
+  { id: "processes", label: "Process cleanup" },
 ];
 
 const fixLabel: Record<NonNullable<SetupCheck["fix"]>["kind"], string> = {
