@@ -1,8 +1,12 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildDaemonKind,
   buildDaemonsIn,
   chooseBuildDaemons,
+  gradleStatus,
   parseGradleDaemonStatus,
   stopBuildDaemons,
 } from "../src/process/build-daemons";
@@ -106,7 +110,7 @@ describe("stopping a session's build daemons", () => {
     ...over,
   });
 
-  it("ends an idle Gradle daemon with its tree (the Kotlin daemon under it)", async () => {
+  it("ends an idle Gradle daemon and the session's Kotlin daemon with it", async () => {
     const killed: number[] = [];
     const stopped = await stopBuildDaemons(
       opts({
@@ -115,8 +119,57 @@ describe("stopping a session's build daemons", () => {
         },
       }),
     );
-    expect(stopped).toEqual([10]);
+    expect(stopped).toEqual([10, 11]);
+    expect(killed).toEqual([10, 11]);
+  });
+
+  it("ends an adopted Kotlin daemon the session started, even outside the Gradle daemon's tree", async () => {
+    // Adopted: its parent is no longer the Gradle daemon (10) — init's pid here. A tree kill
+    // of 10 alone would miss it, so the session's own Kotlin daemon is ended by pid too.
+    const adopted = [row(10, GRADLE), { ...row(11, KOTLIN), ppid: 1 }];
+    const killed: number[] = [];
+    expect(
+      await stopBuildDaemons(
+        opts({
+          rows: adopted,
+          kill: async (pid) => {
+            killed.push(pid);
+          },
+        }),
+      ),
+    ).toEqual([10, 11]);
+    expect(killed).toEqual([10, 11]);
+  });
+
+  it("does not end a Kotlin daemon that is not the session's, even beside its idle Gradle daemon", async () => {
+    const killed: number[] = [];
+    expect(
+      await stopBuildDaemons(
+        opts({
+          owned: new Set([10]),
+          kill: async (pid) => {
+            killed.push(pid);
+          },
+        }),
+      ),
+    ).toEqual([10]);
     expect(killed).toEqual([10]);
+  });
+
+  it("keeps a standalone Kotlin daemon of the session's when no Gradle daemon of its is stopped", async () => {
+    const killed: number[] = [];
+    expect(
+      await stopBuildDaemons(
+        opts({
+          rows: [row(11, KOTLIN)],
+          owned: new Set([11]),
+          kill: async (pid) => {
+            killed.push(pid);
+          },
+        }),
+      ),
+    ).toEqual([]);
+    expect(killed).toEqual([]);
   });
 
   it("never ends a busy daemon", async () => {
@@ -134,21 +187,119 @@ describe("stopping a session's build daemons", () => {
     expect(killed).toEqual([]);
   });
 
-  it("asks for the daemon states only when a Gradle daemon is the session's", async () => {
+  it("asks for the daemon states only when a Gradle daemon is the session's, then re-checks before killing", async () => {
     let asked = 0;
     const status = async () => {
       asked++;
       return IDLE;
     };
-    expect(await stopBuildDaemons(opts({ status }))).toEqual([10]);
-    expect(asked).toBe(1);
+    expect(await stopBuildDaemons(opts({ status }))).toEqual([10, 11]);
+    // Once to choose, once immediately before the kill (the busy re-check).
+    expect(asked).toBe(2);
     expect(
       await stopBuildDaemons(opts({ rows: [row(11, KOTLIN)], owned: new Set([11]), status })),
     ).toEqual([]);
-    expect(asked).toBe(1);
+    expect(asked).toBe(2);
+  });
+
+  it("ends nothing when a daemon turned busy between the status reads", async () => {
+    const killed: number[] = [];
+    let asked = 0;
+    const status = async () => (++asked === 1 ? IDLE : "    10 BUSY     8.5");
+    expect(
+      await stopBuildDaemons(
+        opts({
+          status,
+          kill: async (pid) => {
+            killed.push(pid);
+          },
+        }),
+      ),
+    ).toEqual([]);
+    expect(killed).toEqual([]);
+    expect(asked).toBe(2);
+  });
+
+  it("ends nothing when a daemon is no longer reported IDLE on the re-check", async () => {
+    const killed: number[] = [];
+    let asked = 0;
+    const status = async () => (++asked === 1 ? IDLE : "No Gradle daemons are running.");
+    expect(
+      await stopBuildDaemons(
+        opts({
+          status,
+          kill: async (pid) => {
+            killed.push(pid);
+          },
+        }),
+      ),
+    ).toEqual([]);
+    expect(killed).toEqual([]);
+  });
+
+  it("ends nothing when the re-check itself can't be read", async () => {
+    const killed: number[] = [];
+    let asked = 0;
+    const status = async () => (++asked === 1 ? IDLE : null);
+    expect(
+      await stopBuildDaemons(
+        opts({
+          status,
+          kill: async (pid) => {
+            killed.push(pid);
+          },
+        }),
+      ),
+    ).toEqual([]);
+    expect(killed).toEqual([]);
   });
 
   it("stops nothing when the wrapper can't say", async () => {
     expect(await stopBuildDaemons(opts({ status: async () => null }))).toEqual([]);
+  });
+});
+
+describe("reading gradle --status through the wrapper", () => {
+  /** A project folder whose wrapper prints an IDLE line and exits with `exitCode`. */
+  function wrapperDir(exitCode: number): string {
+    const dir = mkdtempSync(join(tmpdir(), "codeden-gradle-status-"));
+    if (process.platform === "win32") {
+      writeFileSync(
+        join(dir, "gradlew.bat"),
+        `@echo off\r\necho     10 IDLE     8.5\r\nexit /b ${exitCode}\r\n`,
+      );
+    } else {
+      const file = join(dir, "gradlew");
+      writeFileSync(file, `#!/bin/sh\necho "    10 IDLE     8.5"\nexit ${exitCode}\n`);
+      chmodSync(file, 0o755);
+    }
+    return dir;
+  }
+
+  it("resolves null when the wrapper fails, even though it printed a status", async () => {
+    const dir = wrapperDir(1);
+    try {
+      expect(await gradleStatus(dir)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves the output when the wrapper succeeds", async () => {
+    const dir = wrapperDir(0);
+    try {
+      expect(await gradleStatus(dir)).toContain("10 IDLE");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves null with no wrapper", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codeden-gradle-status-"));
+    try {
+      expect(await gradleStatus(dir)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -57,7 +57,10 @@ function openStop(): StopSpan {
  *
  * Windows doesn't report working directories, so there what the stop cuts off from the
  * runner's process tree counts as running in the worktree (`cutOffByStop`), unless another stop
- * overlapped this one: then only executables and command lines tell.
+ * overlapped this one: then only executables and command lines tell, and build-daemon cleanup
+ * is skipped too, since the cut-off set can't be attributed to this session. On every platform
+ * the post-stop table is read when the folder is the session's own, so build daemons are
+ * cleaned up on Linux and macOS as well as Windows.
  */
 export async function stopWithLeftovers(
   ctx: LeftoverContext,
@@ -85,9 +88,10 @@ export async function stopWithLeftovers(
     const before = own && span ? await table().catch(() => undefined) : undefined;
     await stop();
     if (!own || cwd === undefined) return;
-    // One table read serves both cleanups: once it is read, a stop from now on can't cut off
-    // anything it shows.
-    const after = before ? await table().catch(() => undefined) : undefined;
+    // One table read serves both cleanups on every platform: once it is read, a stop from now
+    // on can't cut off anything it shows. On Linux/macOS it is what the seen descendants are
+    // matched against for build daemons; on Windows it also feeds `cutOffByStop`.
+    const after = await table().catch(() => undefined);
     if (span) openStops.delete(span);
     const cutFor = (rows: readonly ProcessRow[]): ReadonlySet<number> =>
       before && span && !span.overlapped
@@ -103,7 +107,10 @@ export async function stopWithLeftovers(
       ...(before ? { inside: cutFor } : {}),
     });
     // Build daemons outlive the agent that started them and live outside the worktree (a
-    // Gradle or Kotlin daemon in the user's home), so the folder rules never see them.
+    // Gradle or Kotlin daemon in the user's home), so the folder rules never see them. Owned
+    // is what the agent's descendants were seen to include before the stop, plus the cut-off
+    // set on Windows; when Windows stops overlapped, the cut-off set is empty and this finds
+    // nothing to stop.
     if (after)
       await stopBuildDaemons({
         cwd,

@@ -52,11 +52,12 @@ export function parseGradleDaemonStatus(output: string): Map<number, GradleDaemo
 }
 
 /**
- * Which daemons a session's end may stop: its own Gradle daemons that `gradle --status` reports
- * IDLE, and none at all while any daemon is BUSY. A busy daemon may share its Kotlin daemon with
- * ours, and a build must never lose its compiler; the Kotlin daemons under a stopped Gradle
- * daemon go with its process tree. A Kotlin daemon on its own is kept: nothing tells whether a
- * client is using it.
+ * Which Gradle daemons a session's end may stop: its own that `gradle --status` reports IDLE,
+ * and none at all while any daemon is BUSY. A busy daemon may share its Kotlin daemon with
+ * ours, and a build must never lose its compiler. Kotlin daemons are not chosen here (the
+ * status says nothing about them); `stopBuildDaemons` ends the session's own alongside a
+ * stopped Gradle daemon, and keeps a standalone one, since nothing tells whether a client
+ * is using it.
  */
 export function chooseBuildDaemons(
   daemons: readonly BuildDaemon[],
@@ -70,7 +71,9 @@ export function chooseBuildDaemons(
 
 /**
  * `gradle --status` in `cwd`, through the project's wrapper: null when there is no wrapper or
- * it can't be read. It starts a JVM, so it is only asked when a Gradle daemon is known.
+ * it can't be read, including when the wrapper exits with an error — its partial output is
+ * not a readable status, and only a complete one may decide a kill. It starts a JVM, so it
+ * is only asked when a Gradle daemon is known.
  */
 export function gradleStatus(cwd: string): Promise<string | null> {
   const wrapper = process.platform === "win32" ? "gradlew.bat" : "gradlew";
@@ -78,10 +81,12 @@ export function gradleStatus(cwd: string): Promise<string | null> {
   if (!existsSync(file)) return Promise.resolve(null);
   return new Promise((resolve) => {
     execFile(
-      process.platform === "win32" ? wrapper : `./${wrapper}`,
+      // Relative, so a worktree path with spaces stays one shell word: cmd doesn't search
+      // the working directory for a bare `gradlew.bat`, and POSIX needs the `./` anyway.
+      process.platform === "win32" ? `.\\${wrapper}` : `./${wrapper}`,
       ["--status"],
       { cwd, windowsHide: true, timeout: 30_000, shell: process.platform === "win32" },
-      (_error, stdout) => resolve(stdout || null),
+      (error, stdout) => resolve(error ? null : stdout || null),
     );
   });
 }
@@ -102,17 +107,33 @@ export interface StopBuildDaemonsOptions {
 
 /**
  * Stop the build daemons a stopped session started and left behind, after its other leftovers:
- * only its own, only idle ones, and never any while one is busy. Returns the pids it ended.
+ * only its own, only idle ones, and never any while one is busy. The status is read twice, the
+ * second time immediately before the kill, and only pids still IDLE then are ended: a daemon
+ * can start a build between the first read and the kill. The session's own Kotlin daemons go
+ * alongside a stopped Gradle daemon, ended by pid rather than only through its tree, since a
+ * Kotlin daemon that detached or was adopted is no longer in that tree at kill time; a Kotlin
+ * daemon alone (no Gradle daemon of the session's stopped) is kept. Returns the pids ended.
  */
 export async function stopBuildDaemons(opts: StopBuildDaemonsOptions): Promise<number[]> {
   const daemons = buildDaemonsIn(opts.rows, opts.owned);
   if (!daemons.some((d) => d.kind === "gradle")) return [];
-  const output = await (opts.status ?? gradleStatus)(opts.cwd).catch(() => null);
-  if (output === null) return [];
-  const stop = chooseBuildDaemons(daemons, parseGradleDaemonStatus(output));
+  const readStates = async (): Promise<Map<number, GradleDaemonStatus> | null> => {
+    const output = await (opts.status ?? gradleStatus)(opts.cwd).catch(() => null);
+    return typeof output !== "string" ? null : parseGradleDaemonStatus(output);
+  };
+  const first = await readStates();
+  if (first === null) return [];
+  const candidates = chooseBuildDaemons(daemons, first);
+  if (candidates.length === 0) return [];
+  const confirmed = await readStates();
+  if (confirmed === null) return [];
+  const stillIdle = chooseBuildDaemons(daemons, confirmed);
+  const stop = candidates.filter((pid) => stillIdle.includes(pid));
   if (stop.length === 0) return [];
+  const kotlin = daemons.filter((d) => d.kind === "kotlin").map((d) => d.pid);
+  const ended = [...stop, ...kotlin];
   const kill = opts.kill ?? ((pid: number) => killTree(pid, 2_000));
-  await Promise.all(stop.map((pid) => kill(pid).catch(() => undefined)));
-  opts.log?.(`stopped ${stop.length} idle build daemon(s): ${stop.join(", ")}`);
-  return stop;
+  await Promise.all(ended.map((pid) => kill(pid).catch(() => undefined)));
+  opts.log?.(`stopped ${ended.length} build daemon(s): ${ended.join(", ")}`);
+  return ended;
 }
