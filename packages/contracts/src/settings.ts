@@ -92,6 +92,16 @@ export const ModelRef = z.object({
 });
 export type ModelRef = z.infer<typeof ModelRef>;
 
+/** Role model lists overridden for one project (`Settings.providers.projectModels`). */
+export const ProjectRoleModels = z
+  .object({
+    orchestrator: z.array(RoleModel).default([]),
+    pm: z.array(RoleModel).default([]),
+    agent: z.array(RoleModel).default([]),
+  })
+  .prefault({});
+export type ProjectRoleModels = z.infer<typeof ProjectRoleModels>;
+
 /**
  * A model id the user added for a provider that doesn't list it (a new model, or one only
  * exposed through the provider's own config). The id is sent to the provider unchanged.
@@ -146,6 +156,11 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /**
+       * A project's own ordered model lists, by project id: they replace the role's list for
+       * that project's sessions (the orchestrator has none: it belongs to no project).
+       */
+      projectModels: z.record(z.string(), ProjectRoleModels).default({}),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */

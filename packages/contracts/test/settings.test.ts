@@ -95,6 +95,21 @@ describe("Settings.providers.<role>.models", () => {
       Settings.parse({ providers: { pm: { models: [{ provider: "codex", model: "" }] } } }),
     ).toThrow();
   });
+
+  it("round-trips a project's own lists, which default to none", () => {
+    expect(defaultSettings().providers.projectModels).toEqual({});
+    const projectModels = {
+      p1: {
+        pm: [{ provider: "opencode", model: "opencode/a", effort: "high" }],
+        agent: [{ provider: "codex", model: "gpt-5.5", effort: null }],
+      },
+    };
+    const parsed = Settings.parse({ providers: { projectModels } });
+    expect(parsed.providers.projectModels.p1).toMatchObject(projectModels.p1);
+    // A project entry without a role list gets an empty one, not a missing one.
+    expect(parsed.providers.projectModels.p1?.orchestrator).toEqual([]);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
 });
 
 describe("Settings.voice.readAloud.content", () => {

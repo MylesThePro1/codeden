@@ -263,8 +263,9 @@ export const ProviderSwitchData = z.object({
    * - `usage_limit`: `from` hit its usage limit and the role moved to `to`.
    * - `limit_reset`: the limit of `to` has reset and the role moved back to it from `from`.
    * - `no_fallback`: `from` hit its usage limit and no other provider could take over (`to` null).
+   * - `model_removed`: `fromModel` is no longer offered by its provider, so it was skipped.
    */
-  reason: z.enum(["usage_limit", "limit_reset", "no_fallback"]),
+  reason: z.enum(["usage_limit", "limit_reset", "no_fallback", "model_removed"]),
   from: ProviderId,
   /** The model that hit the limit; absent or null: the provider's default. */
   fromModel: z.string().nullable().optional(),

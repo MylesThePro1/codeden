@@ -115,8 +115,9 @@ export function targetName(
 ): string {
   const provider = providers.find((p) => p.id === target.provider);
   const name = provider?.displayName ?? target.provider;
+  if (!target.model) return name;
   const model = findModel(provider, target.model);
-  return target.model && model ? `${name} · ${model.label}` : name;
+  return `${name} · ${model?.label ?? target.model}`;
 }
 
 /**
@@ -203,5 +204,7 @@ export function switchText(
       return `Switched back from ${names.from} to ${names.to}: ${names.home ?? names.to}'s usage limit has reset.`;
     case "no_fallback":
       return `${names.from} hit its usage limit${until} and no other model or provider is ready to take over, so nothing was switched.${data.retryAt ? " Your message is queued and will be tried again once the limit resets." : ""} Sign in to another provider (Settings → Providers), or send your message again once the limit has reset.`;
+    case "model_removed":
+      return `${names.from} is no longer offered by its provider, so it was skipped.`;
   }
 }

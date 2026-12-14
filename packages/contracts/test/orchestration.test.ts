@@ -367,6 +367,14 @@ describe("session archive and worktree cleanup (§9)", () => {
     expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(byModel)))).toEqual(byModel);
     const stuck = { reason: "no_fallback", from: "claude", to: null, retryAt: null };
     expect(ProviderSwitchData.parse(stuck)).toEqual(stuck);
+    const removed = {
+      reason: "model_removed",
+      from: "opencode",
+      fromModel: "opencode/gone",
+      to: null,
+      retryAt: null,
+    };
+    expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(removed)))).toEqual(removed);
     expect(PROVIDER_SWITCH_CODE).toBe("provider_switch");
     expect(() => ProviderSwitchData.parse({ ...moved, reason: "other" })).toThrow();
   });

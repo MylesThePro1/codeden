@@ -188,6 +188,7 @@ describe("targetName", () => {
         model: "opencode-go/x",
       }),
     ).toBe("opencode · Free One");
-    expect(targetName([], { provider: "opencode", model: "x" })).toBe("opencode");
+    // A model the provider doesn't list keeps its id, so a notice can name it.
+    expect(targetName([], { provider: "opencode", model: "x" })).toBe("opencode · x");
   });
 });

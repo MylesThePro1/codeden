@@ -15,7 +15,7 @@ import { errorMessage } from "../errors";
 import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
-import { effortFor } from "../providers/model-choice";
+import { effortFor, findModel } from "../providers/model-choice";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
@@ -27,6 +27,7 @@ import {
   roleName,
   sameTarget,
   switchText,
+  targetKey,
   targetName,
 } from "./role-fallback";
 import type { ReplaceReason, RoleSessions } from "./role-sessions";
@@ -99,6 +100,8 @@ export class RoleLimitSwitch {
     string,
     { timer: unknown; first: Sent | undefined; at: string | null }
   >();
+  /** Configured models already reported as removed, by session and target. */
+  private readonly noticedRemoved = new Set<string>();
   private work: Promise<void> = Promise.resolve();
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
@@ -163,8 +166,10 @@ export class RoleLimitSwitch {
     };
     if (defaults.provider !== "auto")
       push({ provider: defaults.provider, model: defaults.model, effort: defaults.effort });
-    for (const m of defaults.models)
-      push({ provider: m.provider, model: m.model, effort: m.effort });
+    // A project's own list replaces the role's for its sessions.
+    const projectList = project ? settings.projectModels[project.id]?.[session.role] : undefined;
+    const models = projectList && projectList.length > 0 ? projectList : defaults.models;
+    for (const m of models) push({ provider: m.provider, model: m.model, effort: m.effort });
     const projectDefault = project ? projectDefaultProvider(project) : null;
     if (projectDefault)
       push({
@@ -204,6 +209,7 @@ export class RoleLimitSwitch {
     const current: ModelTarget = { provider: session.provider, model: session.model };
     const earlier = found.startMeta?.fallback ?? null;
     const fallback = afterLimit(earlier, current, hit.retryAt, now);
+    this.noticeRemoved(session, hit.at);
     const providers = this.deps.runner.providers();
     const role = session.role !== "agent";
     const next = pickTarget({
@@ -349,6 +355,29 @@ export class RoleLimitSwitch {
     if (!entry) return;
     this.clearTimer(entry.timer);
     this.waiting.delete(sessionId);
+  }
+
+  /** Tell once about each configured model the provider no longer lists (free models come and go). */
+  private noticeRemoved(session: Session, at: TurnRef): void {
+    const providers = this.deps.runner.providers();
+    for (const target of this.chain(session)) {
+      const provider = providers.find((p) => p.id === target.provider);
+      // A provider that lists no models yet (not detected) says nothing about one.
+      if (!provider || provider.models.length === 0) continue;
+      if (!target.model || findModel(provider, target.model)) continue;
+      const key = `${session.id}:${targetKey(target)}`;
+      if (this.noticedRemoved.has(key)) continue;
+      this.noticedRemoved.add(key);
+      const data: ProviderSwitchData = {
+        reason: "model_removed",
+        from: target.provider,
+        fromModel: target.model,
+        to: null,
+        toModel: null,
+        retryAt: null,
+      };
+      this.notice(session.id, at, data, this.text(data));
+    }
   }
 
   private async readyProviders(): Promise<Set<string> | null> {
