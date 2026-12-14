@@ -756,6 +756,17 @@ describe("factory API contracts (§10.1)", () => {
       lastTickAt: null,
     });
     expect(status.tuning.requireCi).toBe(true);
+    // A status from before the session breakdown reads as factory-only; a counted one round-trips.
+    expect(status.factorySessions).toBe(0);
+    expect(status.openPrs).toBe(0);
+    const counted = FactoryStatus.parse({
+      ...status,
+      activeSessions: 3,
+      factorySessions: 1,
+      openPrs: 4,
+    });
+    expect(FactoryStatus.parse(JSON.parse(JSON.stringify(counted)))).toEqual(counted);
+    expect(FactoryStatus.safeParse({ ...status, factorySessions: -1 }).success).toBe(false);
     // A status from before budget resets reads as not reset; a reset one round-trips.
     expect(status.budgetResetAt).toBeNull();
     const reset = FactoryStatus.parse({ ...status, budgetResetAt: ts });

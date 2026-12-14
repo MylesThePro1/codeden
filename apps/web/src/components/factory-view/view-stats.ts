@@ -32,7 +32,7 @@ export function shortDuration(ms: number): string {
 }
 
 /** Pull requests the factory still holds: not merged and not replaced by a newer one. */
-export function openPrs(f: FactoryStatus) {
+export function openFactoryPrs(f: FactoryStatus) {
   return f.pullRequests.filter((p) => p.state !== "merged" && p.state !== "superseded");
 }
 
@@ -48,7 +48,7 @@ export function mergePathNote(stats: FactoryStatus["stats"]): string | undefined
 export function viewStats(f: FactoryStatus): StatTile[] {
   const budgetUsd = f.limits.dailyBudget.usd;
   const budgetTokens = f.limits.dailyBudget.tokens;
-  const open = openPrs(f);
+  const open = openFactoryPrs(f);
   const queued = open.filter((p) => p.queuePosition !== null).length;
   const forYou = open.filter((p) => p.state === "waiting_for_you" || p.state === "stuck").length;
   const { stats } = f;
@@ -56,12 +56,12 @@ export function viewStats(f: FactoryStatus): StatTile[] {
   return [
     {
       id: "spend",
-      label: "Spend today",
+      label: "Factory spend today",
       value: budgetUsd ? usd(f.spendToday.usd) : compact(f.spendToday.tokens),
       detail: budgetUsd
-        ? `of ${usd(budgetUsd)}`
+        ? `of ${usd(budgetUsd)} daily budget`
         : budgetTokens
-          ? `of ${compact(budgetTokens)} tokens`
+          ? `of ${compact(budgetTokens)} daily tokens`
           : "no budget set",
       bar: {
         value: budgetUsd ? f.spendToday.usd : f.spendToday.tokens,
@@ -90,13 +90,26 @@ export function viewStats(f: FactoryStatus): StatTile[] {
       label: "Agents working",
       value: String(f.activeSessions),
       detail: `of ${f.limits.maxConcurrentSessions}`,
-      bar: { value: f.activeSessions, max: f.limits.maxConcurrentSessions, warn: false },
+      note:
+        f.factorySessions < f.activeSessions
+          ? `${f.factorySessions} factory · ${f.activeSessions - f.factorySessions} other`
+          : undefined,
+      bar: {
+        value: f.factorySessions,
+        max: f.limits.maxConcurrentSessions,
+        warn: false,
+      },
     },
     {
       id: "prs",
       label: "Open PRs",
-      value: String(open.length),
-      detail: forYou > 0 ? `${forYou} for you` : queued > 0 ? `${queued} queued` : undefined,
+      value: String(f.openPrs),
+      detail:
+        forYou > 0
+          ? `${forYou} for you · ${f.wip.openPrs} factory`
+          : queued > 0
+            ? `${queued} queued · ${f.wip.openPrs} factory`
+            : `${f.wip.openPrs} factory of ${f.wip.limit}`,
     },
     {
       id: "failures",

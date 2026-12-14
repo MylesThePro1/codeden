@@ -119,8 +119,9 @@ export function FactoryPanel({ project }: { project: Project }) {
 
   if (!f) return <Skeleton className="h-72 w-full rounded-xl" />;
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
-  const readyCount = f.inProgress.filter(
-    (w) => w.step === "merge" && w.stage === "verifying",
+  // The same figure as the Factory view's "for you": open factory PRs waiting on a person.
+  const readyCount = f.pullRequests.filter(
+    (p) => p.state === "waiting_for_you" || p.state === "stuck",
   ).length;
   const budgetUsd = f.limits.dailyBudget.usd;
   const budgetTokens = f.limits.dailyBudget.tokens;
@@ -230,7 +231,7 @@ export function FactoryPanel({ project }: { project: Project }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Meter
-            label="Spend today"
+            label="Factory spend today"
             value={spent}
             max={budgetUsd ?? budgetTokens ?? 0}
             display={
@@ -251,13 +252,19 @@ export function FactoryPanel({ project }: { project: Project }) {
             max={f.limits.maxConcurrentSessions}
             display={`${f.activeSessions} / ${f.limits.maxConcurrentSessions}`}
             warn={false}
+            note={
+              f.factorySessions < f.activeSessions
+                ? `${f.factorySessions} factory · ${f.activeSessions - f.factorySessions} other`
+                : undefined
+            }
           />
           <Meter
-            label="PRs in progress"
-            value={f.wip.openPrs}
-            max={f.wip.limit}
-            display={`${f.wip.openPrs} / ${f.wip.limit}`}
+            label="PRs open"
+            value={f.openPrs}
+            max={Math.max(f.openPrs, f.wip.limit)}
+            display={`${f.openPrs} open`}
             warn={false}
+            note={`${f.wip.openPrs} factory of ${f.wip.limit}`}
           />
           {f.limits.autoMerge ? (
             <Meter

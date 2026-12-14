@@ -4,6 +4,7 @@ import { failedChecks, notAuthorFixable } from "./checks";
 import { type FactoryContext, factoryNotice } from "./context";
 import { stopBeforeAgentTurn } from "./item-budget";
 import { failItem } from "./outcomes";
+import { clearFailures } from "./policy";
 import { prGone } from "./pr-gone";
 import { fixPrompt, tooLargePrompt } from "./prompts";
 import { MERGE_QUEUED } from "./queue";
@@ -48,7 +49,9 @@ export async function handleFailure(
   conflictsWith: string | null = null,
 ): Promise<FactoryLoop> {
   // A PR that merged or closed since the step read it needs no revise round, and isn't failed.
-  if (prGone(ctx, item)) return loop;
+  // A merge is a success: it ends the failure streak.
+  if (prGone(ctx, item))
+    return ctx.store.item(item.id)?.stage === "merged" ? clearFailures(loop) : loop;
   const failed = failedChecks(item.checks);
   // CI red on a revert too: the default branch can't be fixed by merging it (`revert-blocked.ts`).
   const ciRed = failed.find((c) => c.name === "ci" && !notAuthorFixable(c));
