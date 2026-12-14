@@ -410,7 +410,13 @@ export class SessionService {
           }
         : s,
     );
-    this.launchInBackground(session.id, pending.input, pending.workspace);
+    this.launchInBackground(
+      session.id,
+      pending.input,
+      pending.workspace,
+      undefined,
+      pending.attempts,
+    );
   }
 
   /** Send now, steer or queue (`whenBusy`); `from` labels the message if it is queued. */
@@ -947,11 +953,17 @@ export class SessionService {
     input: UserInput | undefined,
     workspace: WorkspaceRequest,
     fork?: LaunchFork,
+    attempts?: number,
   ) {
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
     const promise = this.deps.launcher
-      .launch(id, { input: prepared, workspace, ...(fork ? { fork } : {}) })
+      .launch(id, {
+        input: prepared,
+        workspace,
+        ...(fork ? { fork } : {}),
+        ...(attempts ? { attempts } : {}),
+      })
       .finally(() => this.launching.delete(id));
     this.launching.set(id, promise);
   }

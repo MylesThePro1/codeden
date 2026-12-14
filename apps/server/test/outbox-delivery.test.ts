@@ -95,6 +95,27 @@ describe("queued message delivery", () => {
     expect(texts()).toEqual(["two"]);
   });
 
+  it("holds a message while the runner drains, and delivers it once the runner is ready", async () => {
+    let draining = true;
+    const { sessions, launcher, sent } = service({
+      status: "idle",
+      send: async () => {
+        if (draining) throw new RunnerCommandError("draining", "Runner is draining");
+      },
+    });
+    outbox.push("s1", input("one"));
+    await sessions.flushOutbox("s1");
+    // Back in the queue, not failed: a drain is a restart, not a refusal.
+    expect(texts()).toEqual(["one"]);
+    expect(launcher.fail).not.toHaveBeenCalled();
+
+    draining = false;
+    sessions.releaseOutboxes();
+    await sessions.flushOutbox("s1");
+    expect(sent).toEqual(["one"]);
+    expect(texts()).toEqual([]);
+  });
+
   it("delivers held messages as soon as the runner is ready again", async () => {
     let away = true;
     const { sessions, sent } = service({

@@ -5,6 +5,7 @@ import { ProjectTile } from "@/components/shell/sidebar/project-group";
 import { ApprovalCard } from "@/components/thread/cards/approval-card";
 import { QuestionCard } from "@/components/thread/cards/question-card";
 import { Markdown } from "@/components/thread/markdown";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ago } from "@/lib/format";
 import { settledNote } from "@/lib/inbox";
@@ -32,12 +33,22 @@ function planBefore(transcript: TranscriptState, itemId: string): string | undef
 /** The mirrored approval or question, answered with the same card as the transcript. */
 function MirroredRequest({ item }: { item: InboxItem }) {
   // The latest turn, reaching back to the request if it is older.
-  const { transcript } = useTranscript(item.sessionId ?? undefined, {
+  const { transcript, error, retry } = useTranscript(item.sessionId ?? undefined, {
     turns: 1,
     ...(item.itemId ? { item: item.itemId } : {}),
   });
   const mirrored = item.itemId ? transcript?.items[item.itemId]?.item : undefined;
   if (!item.sessionId) return null;
+  if (error) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1">Couldn't load this request: {error.message}</span>
+        <Button variant="outline" size="xs" onClick={retry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
   if (!transcript) return <Skeleton className="h-24 w-full rounded-xl" />;
   if (mirrored?.kind === "approval_request") {
     const plan =
