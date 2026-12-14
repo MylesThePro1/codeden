@@ -37,14 +37,37 @@ export interface ReviewerInput {
   author: { provider: string | null; model: string | null };
   tuning: Pick<
     FactoryTuning,
-    "reviewerProvider" | "reviewerModel" | "reviewerEffort" | "reviewerSpeed" | "reviewerFallback"
+    | "reviewerProvider"
+    | "reviewerModel"
+    | "reviewerModels"
+    | "reviewerEffort"
+    | "reviewerSpeed"
+    | "reviewerFallback"
   >;
   /** Providers that can take new work now. */
   available: readonly string[];
   /** Providers the runner offers that can't, and why. */
   unavailable: ReadonlyArray<{ provider: string } & Unavailable>;
+  /**
+   * The models of a provider that can take work now (null: its default). Absent: every model
+   * the provider lists. Lets a model at its own limit give way to another of the same provider.
+   */
+  usableModels?: (provider: string) => readonly (string | null)[];
   /** A provider's name for notes. */
   name?: (id: string) => string;
+}
+
+/** The model to run on `provider`: the wanted one when usable (and not `avoid`), else the first usable. */
+function usableModel(
+  input: ReviewerInput,
+  provider: string,
+  wanted: string | null,
+  avoid?: string | null,
+): string | null | undefined {
+  const usable = input.usableModels?.(provider);
+  if (!usable) return wanted;
+  if (wanted && usable.includes(wanted) && wanted !== avoid) return wanted;
+  return usable.find((m) => m !== avoid) ?? usable[0];
 }
 
 /**
@@ -65,15 +88,24 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
   if (tuning.reviewerProvider !== "auto") {
     wanted = tuning.reviewerProvider;
     if (available.includes(wanted)) {
-      return {
-        wait: false,
-        provider: wanted,
-        model: tuning.reviewerModel,
-        effort: tuning.reviewerEffort,
-        speed: tuning.reviewerSpeed,
-        crossProvider: wanted !== author.provider,
-        note: null,
-      };
+      const targets = [
+        { provider: wanted, model: tuning.reviewerModel },
+        ...tuning.reviewerModels.map((m) => ({ provider: m.provider as string, model: m.model })),
+      ];
+      for (const target of targets) {
+        if (!available.includes(target.provider)) continue;
+        const model = usableModel(input, target.provider, target.model);
+        if (model === undefined) continue;
+        return {
+          wait: false,
+          provider: target.provider,
+          model,
+          effort: model === target.model ? tuning.reviewerEffort : null,
+          speed: model === target.model ? tuning.reviewerSpeed : undefined,
+          crossProvider: target.provider !== author.provider,
+          note: null,
+        };
+      }
     }
   } else {
     const others = available.filter((p) => p !== author.provider);
@@ -82,7 +114,7 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
       return {
         wait: false,
         provider: preferred,
-        model: null,
+        model: usableModel(input, preferred, null) ?? null,
         effort: null,
         crossProvider: true,
         note: null,
@@ -96,7 +128,13 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
       return {
         wait: false,
         provider: same as string,
-        model: same === author.provider ? author.model : null,
+        model:
+          usableModel(
+            input,
+            same as string,
+            null,
+            same === author.provider ? author.model : null,
+          ) ?? null,
         effort: null,
         crossProvider: false,
         note: `No provider other than ${name(same as string)} is available; the review ran on the same provider as the author.`,
@@ -123,7 +161,7 @@ function fallback(
     return {
       wait: false,
       provider: author.provider,
-      model: author.model,
+      model: usableModel(input, author.provider, author.model) ?? author.model,
       effort: null,
       crossProvider: false,
       note: `${reason}; the review ran on the builder's provider (${name(author.provider)}) in a fresh session.`,
@@ -136,7 +174,9 @@ function fallback(
   return {
     wait: false,
     provider: other,
-    model: other === author.provider ? author.model : null,
+    model:
+      usableModel(input, other, other === author.provider ? author.model : null) ??
+      (other === author.provider ? author.model : null),
     effort: null,
     crossProvider: other !== author.provider,
     note: `${reason}; the review ran on ${name(other)}.`,

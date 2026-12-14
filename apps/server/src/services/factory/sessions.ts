@@ -143,11 +143,16 @@ export class FactorySessions {
   }
 
   /** Why `provider` can't take new work: turned off in Settings, else what availability says. */
-  private blocked(provider: string, projectId?: string): Unavailable | null {
+  private blocked(provider: string, projectId?: string, model?: string | null): Unavailable | null {
     if (this.deps.disabled().includes(provider)) return TURNED_OFF;
     const remote = this.deps.remoteReady?.(provider, projectId);
     if (remote === false) return { reason: "missing a supported runner credential", until: null };
-    return this.deps.availability.unavailable(provider, remote);
+    return this.deps.availability.unavailable(provider, { remote, model });
+  }
+
+  /** Why `model` of `provider` can't take new work now (null: it can). */
+  modelUnavailable(provider: string, model: string | null): Unavailable | null {
+    return this.blocked(provider, undefined, model);
   }
 
   /**
@@ -156,7 +161,10 @@ export class FactorySessions {
    * Settings, can't run either.
    * Starts a background detection when the last one is old; never waits for it.
    */
-  runnable(provider: string, opts: { ignoreFailures?: boolean } = {}): ProviderRunnable {
+  runnable(
+    provider: string,
+    opts: { ignoreFailures?: boolean; model?: string | null } = {},
+  ): ProviderRunnable {
     this.deps.availability.refresh();
     const name = this.displayName(provider);
     const reason = !this.deps.runner.providers().some((p) => p.id === provider)
@@ -254,14 +262,20 @@ export class FactorySessions {
   }
 
   /**
-   * A factory session failed because of its provider: new work skips it for a while, or until
-   * its login changes after a sign-in failure. With `failedAt`, a failure from before the factory
-   * last learned something about the provider (it backed it off, a person asked to check it
-   * again, a new login) changes nothing: it was acted on already, or the provider is fixed since.
+   * A factory session failed because of its provider (or `model`): new work skips it for a
+   * while, or until its login changes after a sign-in failure. With `failedAt`, a failure from
+   * before the factory last learned something about the provider (it backed it off, a person
+   * asked to check it again, a new login) changes nothing: it was acted on already, or the
+   * provider is fixed since.
    */
-  providerFailed(provider: string, cause: ProviderCause, failedAt?: string): void {
+  providerFailed(
+    provider: string,
+    cause: ProviderCause,
+    failedAt?: string,
+    model?: string | null,
+  ): void {
     if (failedAt && this.deps.availability.changedSince(provider, failedAt)) return;
-    this.deps.availability.markFailed(provider, cause.reason, cause.until, cause.signin);
+    this.deps.availability.markFailed(provider, cause.reason, cause.until, cause.signin, model);
   }
 
   /**

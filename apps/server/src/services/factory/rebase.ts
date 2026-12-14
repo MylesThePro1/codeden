@@ -202,7 +202,12 @@ export function usablePrAgent(ctx: FactoryContext, item: FactoryItem): UsablePrA
 export function backOffRefused(ctx: FactoryContext, s: Session): boolean {
   const cause = providerFailure(ctx.repo, ctx.inbox, s);
   if (!cause || !providerWide(cause)) return false;
-  ctx.sessions.providerFailed(s.provider, cause, s.updatedAt);
+  ctx.sessions.providerFailed(
+    s.provider,
+    cause,
+    s.updatedAt,
+    cause.signin ? undefined : (s.model ?? undefined),
+  );
   return true;
 }
 

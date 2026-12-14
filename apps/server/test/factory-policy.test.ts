@@ -137,6 +137,27 @@ describe("factory policy (§10.1)", () => {
     expect(pick(null, ["claude", "codex"])).toMatchObject({ provider: "codex" });
   });
 
+  it("moves a reviewer to another model of its provider when its model is limited", () => {
+    const pick = (usable: string[]) =>
+      pickReviewer({
+        author: { provider: "claude", model: null },
+        tuning: FactoryTuning.parse({
+          reviewerProvider: "opencode",
+          reviewerModel: "a",
+          reviewerEffort: "high",
+        }),
+        available: ["opencode", "codex"],
+        unavailable: [],
+        usableModels: (p) => (p === "opencode" ? usable : [null]),
+      });
+    // Its own model first, with the effort the settings ask.
+    expect(pick(["a", "b"])).toMatchObject({ provider: "opencode", model: "a", effort: "high" });
+    // Its model is at a limit: the next model of the same provider, without the effort.
+    expect(pick(["b"])).toMatchObject({ provider: "opencode", model: "b", effort: null });
+    // None of its models can run: the fallback takes another provider.
+    expect(pick([])).toMatchObject({ provider: "codex" });
+  });
+
   it("falls back from an unavailable reviewer as the settings say", () => {
     const limited = [{ provider: "codex", reason: "at its usage limit", until: null }];
     const pick = (patch: object, available = ["claude"]) =>

@@ -303,6 +303,18 @@ describe("factory API contracts (§10.1)", () => {
     const tuned = FactoryTuning.parse(agents);
     expect(FactoryTuning.parse(JSON.parse(JSON.stringify(tuned)))).toEqual(tuned);
     expect(tuned).toMatchObject(agents);
+    // Ordered model lists for builders and reviewers: empty by default, round-tripped.
+    expect(loop.tuning).toMatchObject({ builderModels: [], reviewerModels: [] });
+    const lists = {
+      builderModels: [{ provider: "opencode", model: "opencode/a" }],
+      reviewerModels: [{ provider: "codex", model: "gpt-5.5" }],
+    };
+    const withLists = FactoryTuning.parse(lists);
+    expect(FactoryTuning.parse(JSON.parse(JSON.stringify(withLists)))).toEqual(withLists);
+    expect(withLists).toMatchObject(lists);
+    expect(FactoryTuning.safeParse({ builderModels: [{ provider: "opencode" }] }).success).toBe(
+      false,
+    );
     expect(SetAutonomyModeRequest.parse({ mode: "dark_factory", tuning: agents }).tuning).toEqual(
       agents,
     );
