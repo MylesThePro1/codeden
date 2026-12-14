@@ -43,6 +43,9 @@ export interface SessionPresence {
  */
 const ENDED = new Set(["stopped", "completed"]);
 
+/** Statuses of a session that has ended: its pending approvals expire with it (#29). */
+const EXPIRED_ON_END = new Set(["completed", "failed", "stopped"]);
+
 /**
  * Reacts to committed events: starts queued sessions whose blockers finished (§8.4 `wait`),
  * sends queued messages when a session goes idle, and runs utility-model hooks after a root
@@ -96,6 +99,22 @@ export class SessionLifecycle {
         sessionsChanged = true;
         const { session } = e.payload as { session: Session };
         if (ENDED.has(session.status)) this.deps.tokens.revokeSession(session.id);
+        if (EXPIRED_ON_END.has(session.status)) {
+          // An ended session's approvals can no longer be answered: expire them instead of
+          // leaving a dead prompt in the inbox that only a restart cleared (#29). Deferred
+          // until after this notification, like the other work here, and never approves
+          // anything. A failed session keeps its deferred ask_user questions: an answer
+          // arrives as a message and revives it.
+          const includeDeferred = session.status !== "failed";
+          const id = session.id;
+          setImmediate(() => {
+            try {
+              this.deps.repo.cancelOpenRequests(id, includeDeferred);
+            } catch (error) {
+              this.deps.log?.(`approvals: expiring ${id}'s requests: ${errorMessage(error)}`);
+            }
+          });
+        }
         const settled = session.status === "idle" || session.status === "failed";
         if (settled && this.deps.sessions.hasOutbox(session.id)) {
           setImmediate(() => void this.deps.sessions.flushOutbox(session.id));

@@ -490,6 +490,9 @@ export class SessionLauncher {
     const session = this.deps.repo.update(sessionId, (s) =>
       s.status === "stopped" ? s : { ...s, status: "failed" },
     );
+    // A failed session's approvals can no longer be answered (#29); its deferred ask_user
+    // questions stay, since an answer arrives as a message.
+    this.deps.repo.cancelOpenRequests(sessionId, false);
     if (runnerErrorCode(error) === "open_failed") return;
     this.deps.inbox.raiseRunFailed(session, key, message);
   }
