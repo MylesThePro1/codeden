@@ -228,7 +228,7 @@ A live summary for screen readers describes the scene ("4 building, 1 in review,
 
 **On a phone** Floor shows one storey at a time (the tabs read **Workshop** and **Lookout**), the **Crew** button opens the roster as a sheet from the bottom with larger rows, and figures are easier to tap. Drag and pinch work as anywhere else.
 
-Floor follows the light and dark themes. It loads only when you pick it. It draws continuously only while something moves: up to 30 frames a second for the crew's idle motion, smoothly while the camera moves, and not at all once nothing moves (with reduced motion on, or while the factory is stopped), and never while the tab is hidden. If your browser can't run WebGL, or loses it and doesn't get it back, the view shows the board with "Factory floor needs WebGL; showing the board." for the rest of that visit.
+Floor follows the light and dark themes. It loads only when you pick it. It draws continuously only while something moves: up to 30 frames a second for the crew's idle motion, smoothly while the camera moves, and not at all once nothing moves (with reduced motion on, or while the factory is stopped), and never while the tab is hidden. On a busy computer it lowers the idle rate and resolution instead of dropping frames, and climbs back when frames are fast again. If your browser can't run WebGL, or loses it and doesn't get it back, the view shows the board with "Factory floor needs WebGL; showing the board." for the rest of that visit.
 
 ### Finished work cleans up after itself
 

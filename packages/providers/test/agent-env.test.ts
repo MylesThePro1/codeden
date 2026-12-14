@@ -126,12 +126,25 @@ describe("agent session environment", () => {
       codeden_debug: "1",
       ELECTRON_RUN_AS_NODE: "1",
       NOT_CODEDEN_HOME: "kept",
+      // The user's package caches stay shared between workspaces: nothing points them per worktree.
+      HOME: "/home/me",
+      PNPM_HOME: "/home/me/.local/share/pnpm",
+      npm_config_cache: "/home/me/.npm",
       EMPTY: undefined,
     };
-    expect(agentEnv({}, base)).toEqual({ PATH: "/bin", NOT_CODEDEN_HOME: "kept" });
+    expect(agentEnv({}, base)).toEqual({
+      PATH: "/bin",
+      NOT_CODEDEN_HOME: "kept",
+      HOME: "/home/me",
+      PNPM_HOME: "/home/me/.local/share/pnpm",
+      npm_config_cache: "/home/me/.npm",
+    });
     expect(agentEnv({ CODEDEN_SESSION_EXTRA: "given", PATH: "/usr/bin" }, base)).toEqual({
       PATH: "/usr/bin",
       NOT_CODEDEN_HOME: "kept",
+      HOME: "/home/me",
+      PNPM_HOME: "/home/me/.local/share/pnpm",
+      npm_config_cache: "/home/me/.npm",
       CODEDEN_SESSION_EXTRA: "given",
     });
   });

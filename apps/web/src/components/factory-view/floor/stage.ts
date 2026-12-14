@@ -7,16 +7,18 @@ import type { FigureStatus } from "./figure-look";
 import type { FigureFrame } from "./frames";
 import { bindInput } from "./input";
 import { BAY_CRATE } from "./props";
+import { type FrameQuality, frameQuality, START_QUALITY } from "./quality";
 import { pickBox, pickFigure, rayAt, type ScreenPoint, screenAnchor } from "./screen";
 import { FloorWorld, type WorldContent } from "./world";
 
 /**
  * Floor mode's stage (#420, #476): one WebGL renderer for the world (the Workshop, the Lookout,
  * the crew), its camera and input. It draws continuously only while something animates: at
- * most 30 frames a second for the crew's idle loops, every display frame while the camera moves,
- * and on demand once nothing does (reduced motion, a stopped factory). Never while the tab is
- * hidden or the canvas is off screen. The pixel ratio is capped at 2. Throws when WebGL can't
- * start; calls `onLost` when the context is lost and doesn't come back.
+ * most 30 frames a second for the crew's idle loops, less when frames run long (quality.ts
+ * lowers the rate and pixel ratio on a busy computer), every display frame while the camera
+ * moves, and on demand once nothing does (reduced motion, a stopped factory). Never while the
+ * tab is hidden or the canvas is off screen. The pixel ratio is capped at 2. Throws when WebGL
+ * can't start; calls `onLost` when the context is lost and doesn't come back.
  */
 
 export type StageContent = WorldContent;
@@ -47,8 +49,8 @@ export interface StageEvents {
 const MAX_DPR = 2;
 /** How long a lost context may take to come back before the view gives up on it. */
 const RESTORE_MS = 3000;
-/** Idle loops draw at most this often. */
-export const IDLE_FPS = 30;
+/** The smoothed frame time's weight for the newest frame. */
+const FRAME_EMA = 0.1;
 
 export class FloorStage {
   private readonly renderer: WebGLRenderer;
@@ -76,6 +78,11 @@ export class FloorStage {
   /** Frames drawn, for the dev stats overlay. */
   drawn = 0;
   private timed = { ms: 0, frames: 0 };
+  /** Smoothed main-thread frame time and the tier it chose, after the first frames. */
+  private frameMs = 0;
+  private frameSamples = 0;
+  private quality: FrameQuality = { ...START_QUALITY };
+  private pixelRatio = 0;
   private lastShadow = 0;
   /** The scene changed (data, focus, size): redraw the shadows with the next frame. */
   private shadowsDirty = true;
@@ -226,11 +233,25 @@ export class FloorStage {
    * Draw calls and triangles of the last frame, frames drawn, and the main thread's time per
    * frame in milliseconds, averaged since the last call (the dev stats overlay).
    */
-  stats(): { calls: number; triangles: number; drawn: number; ms: number } {
+  stats(): {
+    calls: number;
+    triangles: number;
+    drawn: number;
+    ms: number;
+    cap: number;
+    frameMs: number;
+  } {
     const r = this.renderer.info.render;
     const ms = this.timed.frames ? this.timed.ms / this.timed.frames : 0;
     this.timed = { ms: 0, frames: 0 };
-    return { calls: r.calls, triangles: r.triangles, drawn: this.drawn, ms };
+    return {
+      calls: r.calls,
+      triangles: r.triangles,
+      drawn: this.drawn,
+      ms,
+      cap: this.quality.fps,
+      frameMs: this.frameMs,
+    };
   }
 
   setPreview(image: HTMLImageElement | null, mode?: string, title?: string) {
@@ -278,7 +299,7 @@ export class FloorStage {
       return;
     }
     if (this.timer || !this.world.animating(this.clock(), this.reducedMotion)) return;
-    const wait = Math.max(0, 1000 / IDLE_FPS - (performance.now() - this.lastDrawn) - 4);
+    const wait = Math.max(0, 1000 / this.quality.fps - (performance.now() - this.lastDrawn) - 4);
     this.timer = window.setTimeout(() => {
       this.timer = 0;
       if (!this.raf && this.canDraw()) this.raf = requestAnimationFrame(this.frame);
@@ -300,15 +321,37 @@ export class FloorStage {
   private draw(): void {
     const start = performance.now();
     this.drawFrame();
-    this.timed.ms += performance.now() - start;
+    const took = performance.now() - start;
+    this.timed.ms += took;
     this.timed.frames += 1;
+    // Ignore the first frames (shader compiles and uploads): they say nothing about steady state.
+    if (this.frameSamples >= 2) {
+      this.frameMs = this.frameMs ? this.frameMs * (1 - FRAME_EMA) + took * FRAME_EMA : took;
+      const dt = Math.min(250, performance.now() - this.lastDrawn);
+      this.quality = frameQuality(
+        this.frameMs,
+        { ...this.quality, heldMs: this.quality.heldMs + dt },
+        this.rig.moving,
+      );
+      this.applyQuality();
+    }
+    this.frameSamples += 1;
+  }
+
+  /** Applies the tier's pixel ratio scale to the renderer, resizing only when it changed. */
+  private applyQuality(): void {
+    const ratio = Math.min(MAX_DPR, window.devicePixelRatio || 1) * this.quality.scale;
+    if (Math.abs(ratio - this.pixelRatio) < 0.01) return;
+    this.pixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(this.viewport.width, this.viewport.height, false);
   }
 
   private drawFrame(): void {
     const t = this.clock();
     if (this.content) this.world.draw(t, this.reducedMotion, this.selected);
     const now = performance.now();
-    if (this.shadowsDirty || now - this.lastShadow >= 1000 / IDLE_FPS - 4) {
+    if (this.shadowsDirty || now - this.lastShadow >= 1000 / this.quality.fps - 4) {
       this.renderer.shadowMap.needsUpdate = true;
       this.lastShadow = now;
       this.shadowsDirty = false;
@@ -337,14 +380,20 @@ export class FloorStage {
     const w = Math.max(1, this.host.clientWidth);
     const h = Math.max(1, this.host.clientHeight);
     this.viewport = { width: w, height: h };
-    this.renderer.setPixelRatio(Math.min(MAX_DPR, window.devicePixelRatio || 1));
-    this.renderer.setSize(w, h, false);
+    this.pixelRatio = 0;
+    this.applyQuality();
     this.rig.setViewport(w, h);
     if (this.framing) this.rig.fit(false);
     this.invalidate();
   }
 
   private readonly visibility = (): void => {
+    // Hidden frames are not this machine's speed: measure again when the tab is back.
+    if (document.visibilityState !== "visible") {
+      this.frameMs = 0;
+      this.frameSamples = 0;
+      this.quality = { ...this.quality, heldMs: 0 };
+    }
     this.schedule();
   };
 

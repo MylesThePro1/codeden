@@ -26,6 +26,8 @@ export interface Harness {
   home: string;
   repo: string;
   server: RunningServer;
+  /** Milliseconds from the `startServer` call to the runner being ready. */
+  startupMs: number;
   projectId: string;
   api: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
   detail: (id: string) => Promise<SessionDetail>;
@@ -72,6 +74,7 @@ export async function startHarness(
   git("add", ".");
   git("commit", "-q", "-m", "init");
 
+  const starting = performance.now();
   const server = await startServer({
     port: 0,
     dataDir: join(home, "data"),
@@ -85,6 +88,7 @@ export async function startHarness(
     runnerRequestTimeoutFloorMs: RUNNER_REQUEST_TIMEOUT_FLOOR_MS,
     ...extra,
   });
+  const startupMs = performance.now() - starting;
   const api = async (method: string, path: string, body?: unknown) => {
     const send = () =>
       fetch(`${server.url}/api${path}`, {
@@ -113,6 +117,7 @@ export async function startHarness(
     home,
     repo,
     server,
+    startupMs,
     projectId,
     api,
     detail,
