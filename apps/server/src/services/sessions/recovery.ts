@@ -83,6 +83,12 @@ export class SessionRecovery {
     };
     let hosted = await this.hostedSessions(runner);
     if (!hosted) return;
+    // Sessions that ended (completed, failed or stopped) before approvals expired on
+    // session end can still hold a prompt nobody can answer (#29): clear those whatever
+    // runner hosts them, so an upgrade restart needs no manual dismiss.
+    const expired = repo.expireEndedSessionRequests();
+    if (expired > 0)
+      this.deps.log?.(`recovery: expired ${expired} open request(s) of ended sessions`);
     for (const id of candidates) {
       if (!stillCutOff(id)) continue;
       // Resuming the candidates before this one took a while, and the session may have come
