@@ -25,7 +25,14 @@ export interface LifecycleDeps {
   settings: SettingsStore;
   utility: UtilityService;
   tokens: McpTokenStore;
+  /** Which sessions a connected UI is watching (the realtime hub's transcript watches). */
+  presence?: SessionPresence;
   log?: (message: string) => void;
+}
+
+/** A UI's transcript watches: a session nobody watches gets no follow-up suggestions. */
+export interface SessionPresence {
+  isWatched(sessionId: string): boolean;
 }
 
 /**
@@ -189,7 +196,16 @@ export class SessionLifecycle {
         if (title) this.deps.repo.update(sessionId, (s) => (s.title ? s : { ...s, title }));
       }
       const hasFollowups = turnItems.some((r) => r.item.kind === "followups");
-      if (!hasFollowups && settings.followups.enabled && settings.utilityModel.jobs.followups) {
+      // Suggestions are optional work: only for a session someone is watching, and not while
+      // the machine is busy with another turn.
+      const wanted = this.deps.presence?.isWatched(sessionId) ?? true;
+      if (
+        !hasFollowups &&
+        wanted &&
+        !this.deps.repo.busy(sessionId) &&
+        settings.followups.enabled &&
+        settings.utilityModel.jobs.followups
+      ) {
         const suggestions = await this.deps.utility.suggestFollowups(ctx);
         if (suggestions && suggestions.length > 0) {
           this.deps.store.append([

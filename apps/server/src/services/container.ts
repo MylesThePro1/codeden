@@ -51,7 +51,7 @@ import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
-import { SessionLifecycle } from "./sessions/lifecycle";
+import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { QuestionBroker } from "./sessions/questions";
@@ -101,6 +101,8 @@ export interface ServicesOptions {
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
   utility?: UtilityService;
+  /** Which sessions a connected UI is watching; without it, every session counts as watched. */
+  presence?: SessionPresence;
   /** Default clone location (`~/codeden-projects`). */
   projectsDir?: string;
   /** User home for provider config roots (`~/.claude`, `~/.codex`). */
@@ -346,6 +348,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
+    ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
   const github = new GithubService({

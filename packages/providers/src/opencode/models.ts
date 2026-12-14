@@ -100,11 +100,12 @@ function basePrice(m: OcModel): number | undefined {
 /**
  * The utility model on OpenCode when Settings name none (§7.4): the cheapest model from the
  * provider of OpenCode's default model, by listed input + output price per million tokens
- * (base price), a free one included. Staying on that provider keeps side jobs on the account
- * the user already chose (Sonnet's provider gives Haiku, never another provider's free tier).
- * Disabled, deprecated and unpriced models are skipped (the default too), and the default wins
- * ties. Undefined when nothing qualifies (no default, no prices): OpenCode then uses its own
- * default.
+ * (base price). Staying on that provider keeps side jobs on the account the user already chose,
+ * never another provider's free tier. Disabled, deprecated and unpriced models are skipped (the
+ * default too), and the default wins ties.
+ *
+ * Only a free model (price 0) is picked: a paid one is never chosen for the owner, who did not
+ * choose it. Undefined then: OpenCode uses its own default, which the owner configured.
  */
 export function cheapUtilityModel(
   models: readonly OcModel[],
@@ -124,7 +125,8 @@ export function cheapUtilityModel(
     if (price === undefined) continue;
     if (!best || price < best.price) best = { model, price };
   }
-  return best ? { providerID: best.model.providerID, id: best.model.id } : undefined;
+  if (best?.price !== 0) return undefined;
+  return { providerID: best.model.providerID, id: best.model.id };
 }
 
 /** Efforts of a model in a list, by CodeDen id. */

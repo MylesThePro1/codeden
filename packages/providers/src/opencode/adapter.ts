@@ -73,6 +73,8 @@ export interface OpenCodeAdapterOptions {
    * probes and the utility model; tests with a fake server shorten the settle window.
    */
   catalog?: CatalogPolling;
+  /** How long the utility model's shared server is kept after its last job (tests shorten it). */
+  utilityIdleMs?: number;
 }
 
 /** OpenCode through a private `opencode serve` per session, over its v2 HTTP API (§7.2). */
@@ -83,6 +85,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private listed = false;
   private readonly freshness = new ModelFreshness();
   private probing: Promise<OpenCodeProbe> | undefined;
+  /** One utility model per adapter, so its shared server serves every small job. */
+  private utility: OpenCodeUtilityModel | undefined;
   /** Lists made with a project's own config (#643), per project. */
   private readonly projectLists = new OpenCodeProjectModels({
     probe: async (exe, projectConfig) =>
@@ -182,7 +186,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   utilityModel(): UtilityModel {
-    return new OpenCodeUtilityModel(() => this.executable(), this.options.catalog);
+    this.utility ??= new OpenCodeUtilityModel(() => this.executable(), {
+      ...(this.options.catalog ? { catalog: this.options.catalog } : {}),
+      ...(this.options.utilityIdleMs !== undefined
+        ? { idleCloseMs: this.options.utilityIdleMs }
+        : {}),
+    });
+    return this.utility;
   }
 
   private probeOptions(projectConfig?: Record<string, unknown>) {

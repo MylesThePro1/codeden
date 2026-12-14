@@ -20,6 +20,7 @@ import {
   and,
   asc,
   type Column,
+  count,
   desc,
   eq,
   gt,
@@ -27,6 +28,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
   or,
   type SQL,
   sql,
@@ -329,6 +331,21 @@ export class SessionRepo {
       .orderBy(asc(sessions.createdAt))
       .all()
       .map(rowToSession);
+  }
+
+  /** Whether another session is running (or waiting on) a turn: the machine is busy. */
+  busy(exceptId?: string): boolean {
+    const row = this.db
+      .select({ n: count() })
+      .from(sessions)
+      .where(
+        and(
+          exceptId ? ne(sessions.id, exceptId) : undefined,
+          inArray(sessions.status, ["running", "waiting"]),
+        ),
+      )
+      .get();
+    return (row?.n ?? 0) > 0;
   }
 
   /** Running or queued work in a project: sessions and automation runs (§8.4). */
