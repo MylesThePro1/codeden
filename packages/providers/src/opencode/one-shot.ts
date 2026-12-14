@@ -2,43 +2,65 @@ import { tmpdir } from "node:os";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
-import type { OpenCodeClient } from "./client";
 import { modelRef } from "./config";
 import { cheapUtilityModel } from "./models";
-import type { OcModelRef } from "./protocol";
-import { type CatalogPolling, readProviderCatalog } from "./ready";
+import { type CatalogPolling, type OcCatalog, readProviderCatalog } from "./ready";
 import { OpenCodeServer } from "./server";
 
-/** Empty string = no model chosen in Settings: a cheap one is picked (`cheapUtilityModel`). */
+/** Empty string = no model chosen in Settings: a free one is picked (`cheapUtilityModel`). */
 export const OPENCODE_UTILITY_MODEL = "";
 
+/** How long the shared utility server stays up after its last job before it is closed. */
+export const UTILITY_IDLE_CLOSE_MS = 60_000;
+
+export interface OpenCodeUtilityOptions {
+  /** How the model lists are polled (tests shorten it). */
+  catalog?: CatalogPolling;
+  /** How long the server is kept after its last job (tests shorten it). */
+  idleCloseMs?: number;
+}
+
 /**
- * One-shot OpenCode call for the utility model (§7.4): a short-lived private server answers
+ * One-shot OpenCode call for the utility model (§7.4): a private server answers
  * `POST /api/experimental/generate/text`, a plain text generation with no session, no tools and
  * no MCP servers. That endpoint takes no system prompt, so `system` goes in front of the prompt.
- * With no model chosen in Settings, the cheapest model from the default model's provider is
- * used, read from the same server's model lists (no model call).
+ *
+ * One server serves every small job (titles, suggestions, factory classifications) and is
+ * closed once it has been idle for a while, instead of one start per job: OpenCode loads its
+ * provider and model lists a moment after printing its URL, so the lists are read (and cached)
+ * before any request, also for a model chosen in Settings, which would otherwise fail with
+ * "Model not found". With no model chosen, the cheapest free model of the default's provider
+ * is used; a paid one is never picked for the owner (`cheapUtilityModel`).
  */
 export class OpenCodeUtilityModel implements UtilityModel {
   readonly providerId = "opencode";
   readonly defaultModel = OPENCODE_UTILITY_MODEL;
 
+  private server: OpenCodeServer | undefined;
+  private starting: Promise<OpenCodeServer> | undefined;
+  /** The shared server's settled catalog, read once per server (it drops when it closes). */
+  private catalog: OcCatalog | undefined;
+  /** Jobs using (or starting) the server now; it closes only when this reaches zero. */
+  private jobs = 0;
+  private idleTimer: NodeJS.Timeout | undefined;
+
   constructor(
     private readonly resolveExecutable: () => ResolvedCommand | undefined,
-    /** How the model lists are polled for the cheap model (tests shorten it). */
-    private readonly catalog: CatalogPolling = {},
+    private readonly options: OpenCodeUtilityOptions = {},
   ) {}
 
   async runOneShot(request: OneShotRequest): Promise<string> {
-    const exe = this.resolveExecutable();
-    if (!exe) throw new Error("OpenCode is not installed");
     const { signal, dispose } = oneShotSignal(request);
-    let server: OpenCodeServer | undefined;
+    this.jobs++;
+    this.cancelIdleClose();
     try {
-      server = await OpenCodeServer.start(exe, { cwd: tmpdir(), signal });
+      const server = await this.acquire();
+      const catalog = await this.readCatalog(server, signal);
       const model = explicitModel(request.model)
         ? modelRef(request.model)
-        : await cheapModel(server.client, signal, this.catalog);
+        : catalog
+          ? cheapUtilityModel(catalog.models, catalog.defaultModel)
+          : undefined;
       const prompt = request.system
         ? `${request.system.trim()}\n\n---\n\n${request.prompt}`
         : request.prompt;
@@ -55,24 +77,72 @@ export class OpenCodeUtilityModel implements UtilityModel {
       throw error;
     } finally {
       dispose();
-      await server?.close();
+      this.release();
     }
   }
-}
 
-/** The cheap utility model, or undefined (OpenCode's default) when the lists can't be read. */
-async function cheapModel(
-  client: OpenCodeClient,
-  signal: AbortSignal,
-  polling: CatalogPolling,
-): Promise<OcModelRef | undefined> {
-  try {
-    // The lists load asynchronously after the server prints its URL (#651): read them the
-    // same settling way the picker probe does, so utility jobs keep their cheap model.
-    const catalog = await readProviderCatalog(client, signal, polling);
-    return cheapUtilityModel(catalog.models, catalog.defaultModel);
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return undefined;
+  /** The shared server, started on first use; a crashed one is replaced. */
+  private acquire(): Promise<OpenCodeServer> {
+    if (this.server && !this.server.exited) return Promise.resolve(this.server);
+    if (this.server?.exited) {
+      this.server = undefined;
+      this.catalog = undefined;
+    }
+    this.starting ??= (async () => {
+      const exe = this.resolveExecutable();
+      if (!exe) throw new Error("OpenCode is not installed");
+      const server = await OpenCodeServer.start(exe, { cwd: tmpdir() });
+      this.server = server;
+      return server;
+    })().finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
+  }
+
+  /**
+   * The server's provider and model lists, settling them first (#651, #14). A failed read is
+   * not fatal: a chosen model is still sent, and no model means OpenCode's own default.
+   */
+  private async readCatalog(
+    server: OpenCodeServer,
+    signal: AbortSignal,
+  ): Promise<OcCatalog | undefined> {
+    if (this.catalog) return this.catalog;
+    try {
+      const catalog = await readProviderCatalog(server.client, signal, this.options.catalog);
+      // Kept for this server's lifetime (a login or config change shows up on the next one),
+      // so a slow or empty list is waited on once, not for every job.
+      this.catalog = catalog;
+      return catalog;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return undefined;
+    }
+  }
+
+  private release(): void {
+    this.jobs--;
+    if (this.jobs > 0) return;
+    const timer = setTimeout(() => {
+      this.idleTimer = undefined;
+      void this.close();
+    }, this.options.idleCloseMs ?? UTILITY_IDLE_CLOSE_MS);
+    timer.unref();
+    this.idleTimer = timer;
+  }
+
+  private cancelIdleClose(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+  }
+
+  /** Close the shared server now (idle, or the process is going away). */
+  async close(): Promise<void> {
+    this.cancelIdleClose();
+    const server = this.server;
+    this.server = undefined;
+    this.catalog = undefined;
+    await server?.close();
   }
 }

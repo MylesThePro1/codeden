@@ -140,6 +140,12 @@ export class WsHub {
     for (const client of this.clients) send(client.ws, { type: "runner", ...status });
   }
 
+  /** Whether some connected UI is watching this session's transcript (its panel is open). */
+  isWatched(sessionId: string): boolean {
+    for (const client of this.clients) if (client.watches.has(sessionId)) return true;
+    return false;
+  }
+
   /** Push an update check or self-update change to every client (§16). */
   broadcastUpdate(update: UpdateStatus): void {
     for (const client of this.clients) send(client.ws, { type: "update", update });

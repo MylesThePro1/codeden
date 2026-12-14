@@ -278,6 +278,7 @@ async function startOwnedServer(
     locate: opts.locate,
     refreshPath: opts.refreshPath,
     utility: opts.utility,
+    presence: hub,
     userHome: opts.userHome,
     projectsDir: opts.projectsDir,
     askUserWaitMs: opts.askUserWaitMs,

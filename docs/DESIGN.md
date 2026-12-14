@@ -310,16 +310,16 @@ A conversation is a **thread** made of **turns**, and each turn holds **items**.
 Small side jobs use one configurable **utility model**, so they never need a separate API key:
 
 - **The jobs:** follow-up prompt suggestions (§13), compressing a final message for read-aloud (§11.3), session titles, short summaries in notices, and the "where it got to" summary in a handoff's brief (§9, `handoffSummaries`: at most 12 lines from a compact transcript, a 45 s timeout, the source's last reply when it's off or nothing answers).
-- **How it runs:** a one-shot call through an installed provider with no tools. The default is a small Claude model through the Agent SDK, or a small Codex model when only Codex is set up, or, when only OpenCode is, the cheapest model OpenCode lists from its default model's provider, by listed price (through its text generation endpoint; OpenCode's default model when no prices are known).
+- **How it runs:** a one-shot call through an installed provider with no tools. The default is a small Claude model through the Agent SDK, or a small Codex model when only Codex is set up, or, when only OpenCode is, the cheapest free model OpenCode lists from its default model's provider (through its text generation endpoint; OpenCode's own default model when none is free). OpenCode's provider and model lists are waited for, and read once per server, before any request, also for a model chosen in Settings, which would otherwise fail with "Model not found"; one `opencode serve` serves all these small jobs and is closed once idle.
 - **Controls:** the model is chosen in Settings, and each job can be switched off. The read-aloud TL;DR is controlled by `voice.readAloud.content` (§11.3), not by a job toggle.
-- **Failures are visible:** a failed or empty one-shot, and having no provider that can run one, are written to the server log (stderr) whatever the debug setting, and the job falls back as described for it.
+- **Failures are visible:** a failed or empty one-shot, and having no provider that can run one, are written to the server log (stderr) whatever the debug setting, and the job falls back as described for it. After three failed jobs in a row the utility model pauses for 15 minutes with one notice, instead of retrying for hours.
 
 ### 7.5 Follow-up prompts
 
 When a turn completes (not a compaction, §7.1), CodeDen offers two to four suggested next prompts:
 
 - **Primary source:** the agent calls `suggest_followups` as its last action. CodeDen's system prompt asks it to, and the agent has the full context at no extra cost.
-- **Fallback:** when the agent didn't call the tool, the utility model proposes follow-ups from the final message and the turn's changes.
+- **Fallback:** when the agent didn't call the tool, the utility model proposes follow-ups from the final message and the turn's changes. It is skipped for a session no connected UI is watching, and while another session is running a turn (the machine is busy).
 - **In the UI:** suggestions are stored as an item on the turn and shown as chips above the composer. A click fills the composer for editing; a setting makes it send straight away. Each suggestion stays until it is used or dismissed (added 2026-12-09, #648): picking one never drops the others, and chips stay while a turn runs. The chips gather the suggestions of the last three turns that made some, newest first, each prompt once, six at most; the ones used or dismissed are kept per session in the browser. A chip's menu also **queues** it (it runs after the current turn, one turn at a time), opens it **as an issue** on a GitHub project (backlog for the factory or the PM; nothing runs now) or **dismisses** it.
 - **PMs** can read an agent's follow-ups when deciding what to do next.
 
