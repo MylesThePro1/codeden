@@ -297,9 +297,9 @@ async function recoverOne(
 /**
  * Back to building with a "continue" message to its builder. That starts an agent turn, so it
  * waits for a free agent, and the turn starts now or not at all (`startTurn` never queues past
- * the agent limit). The item is in building before the turn starts (the builder's factory tools
- * are offered to the builder of an item in building); when the turn doesn't start it goes back
- * to failed as it was, counting the attempt unless the runner was only away or busy.
+ * the agent limit). The item is in building before the turn starts (its reports are accepted
+ * only for the builder of an item in building); when the turn doesn't start it goes back to
+ * failed as it was, counting the attempt unless the runner was only away or busy.
  */
 async function resumeBuilder(
   ctx: FactoryContext,
