@@ -115,7 +115,8 @@ export async function startFakeRunner(dir: string, runnerId: string): Promise<Fa
     send: async (seq, event) => {
       if (!open()) return;
       socket?.send(JSON.stringify({ type: "event", seq, ts: TS, event }));
-      await waitUntil(() => acked.includes(seq) || !open(), 15_000);
+      // An ack is cumulative: the batch's highest seq acked covers every event below it.
+      await waitUntil(() => acked.some((ackedSeq) => ackedSeq >= seq) || !open(), 15_000);
     },
     stream: (stream) => socket?.send(JSON.stringify({ type: "stream", ts: TS, stream })),
     claim: (id) => {
