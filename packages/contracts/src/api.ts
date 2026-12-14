@@ -18,7 +18,13 @@ import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/ses
 import { ProjectExecutionBackend } from "./execution";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
-import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
+import {
+  BrokenExecutable,
+  ModelTraining,
+  ProjectModels,
+  ProviderInfo,
+  RuntimeResponse,
+} from "./provider";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -108,6 +114,8 @@ export const UpdateProjectRequest = z.object({
   pinned: z.boolean().optional(),
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
+  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10). */
+  blockTrainingModels: z.boolean().optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
    * isn't on GitHub and while Docker isn't available, with the reason.
@@ -340,6 +348,12 @@ export const SessionStartMeta = z.object({
   workspaceFallback: z.string().nullable(),
   forced: z.object({ reason: z.string(), conflictsWith: z.array(Id) }).nullable(),
   queuedBehind: z.array(Id),
+  /**
+   * The training label the session's model carried when the model was chosen (#10). A send is
+   * refused when the model's label has since become `may-train` in a project that blocks it.
+   * Absent: recorded before labels existed (counts as not `may-train`).
+   */
+  modelTraining: ModelTraining.optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
 });

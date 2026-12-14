@@ -128,6 +128,7 @@ it("keeps a PM turn the user started through a server-only restart (#137)", asyn
     visionPath: ".codeden/VISION.md",
     factoryLimits: FactoryLimits.parse({}),
     killSwitch: false,
+    blockTrainingModels: true,
     timezone: null,
     pinned: false,
     sortOrder: 0,

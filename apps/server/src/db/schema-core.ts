@@ -76,6 +76,10 @@ export const projects = sqliteTable(
     timezone: text("timezone"),
     /** Agent sessions run with `CI=true` (§4.2); the migration keeps it on for every project. */
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),
+    /** Block models that may train on what they are sent (#10); the migration keeps it on (fail closed). */
+    blockTrainingModels: integer("block_training_models", { mode: "boolean" })
+      .notNull()
+      .default(true),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
     executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
       .notNull()

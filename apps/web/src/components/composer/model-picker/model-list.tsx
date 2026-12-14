@@ -1,3 +1,4 @@
+import type { ModelInfo } from "@codeden/contracts";
 import { Command as CommandPrimitive } from "cmdk";
 import { ArrowRight, Check, Eye, EyeOff, Search, Star, TriangleAlert } from "lucide-react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
@@ -105,6 +106,47 @@ function RowAction({
   );
 }
 
+/**
+ * A model's data-use label (#10): may train (a warning), no training, or unknown when unstated.
+ * The tooltip adds retention and, when a source is catalogued, its link and check date.
+ */
+function DataPolicyBadge({ model }: { model: ModelInfo }) {
+  const policy = model.dataPolicy;
+  const training =
+    policy?.training === "may-train"
+      ? "may train on what it is sent"
+      : policy?.training === "no-train"
+        ? "does not train on what it is sent"
+        : "training unknown";
+  const retention =
+    policy?.retention === "kept"
+      ? "keeps data"
+      : policy?.retention === "not-kept"
+        ? "does not keep data"
+        : "retention unknown";
+  const source = policy?.source ? ` Source: ${policy.source}.` : "";
+  const checked = policy?.checkedAt ? ` Checked ${policy.checkedAt}.` : "";
+  const label =
+    policy?.training === "may-train"
+      ? "may train"
+      : policy?.training === "no-train"
+        ? "no training"
+        : "unknown";
+  return (
+    <span
+      title={`${training}; ${retention}.${source}${checked}`}
+      className={cn(
+        "shrink-0 rounded border px-1 text-3xs",
+        policy?.training === "may-train"
+          ? "border-status-waiting/50 font-medium text-status-waiting"
+          : "border-border text-muted-foreground",
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 function Row({
   row,
   selected,
@@ -147,6 +189,7 @@ function Row({
             Default
           </span>
         )}
+        <DataPolicyBadge model={model} />
         {custom && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Custom

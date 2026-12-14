@@ -52,6 +52,8 @@ export function projectToRow(p: Project): ProjectRow {
     killSwitch: p.killSwitch,
     timezone: p.timezone,
     agentCiEnv: p.agentCiEnv,
+    // Events written before the setting existed carry none: block, failing closed (#10).
+    blockTrainingModels: p.blockTrainingModels ?? true,
     // Events written before the setting existed carry none: those projects run locally.
     executionBackend: p.execution?.backend ?? "local",
     pinned: p.pinned,

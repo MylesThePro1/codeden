@@ -402,6 +402,7 @@ describe("issue intake ownership (§10.1)", () => {
     visionPath: ".codeden/VISION.md",
     factoryLimits: FactoryLimits.parse({}),
     killSwitch: false,
+    blockTrainingModels: true,
     timezone: null,
     agentCiEnv: true,
     execution: { backend: "local" },
