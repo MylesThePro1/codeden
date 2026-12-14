@@ -7,9 +7,9 @@ import {
   type RoleMessageResponse,
   type RoleSessionResponse,
   SendOnceRequest,
-  type SendOnceResult,
   StartFreshRoleRequest,
   type StartFreshRoleResponse,
+  UpdateSendOncePreviewRequest,
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
@@ -34,18 +34,6 @@ export function orchestrationRoutes(s: AppServices) {
     const { session, archived } = await o.roles.startFresh(role, projectId, sessionId);
     return { session, archivedSessionId: archived.id };
   };
-  type PreviewPart = {
-    projectId: string | null;
-    projectName: string | null;
-    text: string;
-    title: string | null;
-    assigned: boolean;
-    reason: string | null;
-  };
-  const previews = new Map<
-    string,
-    { originalText: string; parts: PreviewPart[]; createdAt: string }
-  >();
   return new Hono()
     .get("/orchestrator", (c) =>
       c.json<RoleSessionResponse>({ session: o.roles.find("orchestrator", null) ?? null }),
@@ -63,64 +51,24 @@ export function orchestrationRoutes(s: AppServices) {
     )
     .post("/orchestrator/preview-send-once", jsonBody(PreviewSendOnceRequest), async (c) => {
       const { text } = c.req.valid("json");
-      const projects = s.projects.list().filter((p) => !p.archivedAt);
-      const chunks = text
-        .split(/[\n;]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const parts: PreviewPart[] = [];
-      for (const chunk of chunks.length ? chunks : [text]) {
-        const lower = chunk.toLowerCase();
-        const found = projects.find((p) => lower.includes(p.name.toLowerCase()));
-        if (found) {
-          parts.push({
-            projectId: found.id,
-            projectName: found.name,
-            text: chunk,
-            title: null,
-            assigned: true,
-            reason: null,
-          });
-        } else {
-          parts.push({
-            projectId: null,
-            projectName: null,
-            text: chunk,
-            title: null,
-            assigned: false,
-            reason: "Could not assign to a project",
-          });
-        }
-      }
-      const id = `so_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      const createdAt = new Date().toISOString();
-      previews.set(id, { originalText: text, parts, createdAt });
-      return c.json({ id, originalText: text, parts, createdAt });
+      return c.json(o.sendOnce.preview(text));
     })
+    .patch(
+      "/orchestrator/preview-send-once/:previewId",
+      jsonBody(UpdateSendOncePreviewRequest),
+      async (c) => {
+        const { parts } = c.req.valid("json");
+        return c.json(o.sendOnce.update(c.req.param("previewId"), parts));
+      },
+    )
     .post("/orchestrator/send-once", jsonBody(SendOnceRequest), async (c) => {
       const { previewId, parts } = c.req.valid("json");
-      const preview = previews.get(previewId);
-      if (!preview) return c.json({ error: "Preview not found" }, 404);
-      type Item = SendOnceResult["items"][number];
-      const items: Item[] = [];
-      const unassigned: SendOnceResult["unassigned"] = [];
-      for (const p of parts) {
-        if (!p.projectId) {
-          unassigned.push({ text: p.text, reason: "No project assigned" });
-          continue;
-        }
-        items.push({
-          projectId: p.projectId,
-          projectName: p.projectName ?? null,
-          sessionId: null,
-          status: "started",
-          link: null,
-          error: null,
-        });
-      }
-      previews.delete(previewId);
-      return c.json({ previewId, items, unassigned } satisfies SendOnceResult);
+      return c.json(await o.sendOnce.send(previewId, parts));
     })
+    .get("/orchestrator/send-once", (c) => c.json(o.sendOnce.list()))
+    .get("/orchestrator/send-once/:batchId", (c) =>
+      c.json(o.sendOnce.batch(c.req.param("batchId"))),
+    )
     .get("/projects/:projectId/pm", (c) => c.json(pmSession(c.req.param("projectId"))))
     .post("/projects/:projectId/pm", async (c) => {
       const projectId = c.req.param("projectId");

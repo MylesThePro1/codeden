@@ -4,6 +4,12 @@ import {
   type GithubPr,
   type GithubPrDetails,
   type ProjectStatus,
+  type SendOnceBatch,
+  type SendOnceBatchesResponse,
+  type SendOncePart,
+  type SendOncePreview,
+  type SendOncePreviewPart,
+  type SendOnceResult,
   type Session,
   type StartSessionResponse,
   type WorkSummary,
@@ -128,6 +134,22 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     if (!found) throw new Error(`No PR ${id}`);
     return live(found);
   };
+  const activeProjects = () => world.snapshot.projects.filter((p) => !p.archivedAt);
+  const previews = new Map<string, SendOncePreview>();
+  let batches: SendOnceBatch[] = [];
+  const partStatus = (sessionId: string | null) =>
+    sessionId
+      ? (world.snapshot.sessions.find((s) => s.id === sessionId)?.status ?? "failed")
+      : null;
+  const refresh = (batch: SendOnceBatch): SendOnceBatch => ({
+    ...batch,
+    items: batch.items.map((item) => {
+      const status = partStatus(item.sessionId);
+      return status
+        ? { ...item, status, done: ["idle", "completed", "failed", "stopped"].includes(status) }
+        : item;
+    }),
+  });
 
   return {
     async updateSession(id, patch) {
@@ -205,6 +227,119 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
           pmMessages: [],
         }),
       notices: () => delay([]),
+      async previewSendOnce(text) {
+        const projects = activeProjects();
+        const parts: SendOncePreviewPart[] = text
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const project = projects.find((p) => line.toLowerCase().includes(p.name.toLowerCase()));
+            return {
+              id: uid("sop"),
+              projectId: project?.id ?? null,
+              projectName: project?.name ?? null,
+              text: line,
+              title: line.slice(0, 80),
+              assigned: Boolean(project),
+              reason: project ? null : "No project named in this part",
+            };
+          });
+        const preview: SendOncePreview = {
+          id: uid("so"),
+          originalText: text,
+          parts: parts.length
+            ? parts
+            : [
+                {
+                  id: uid("sop"),
+                  projectId: projects[0]?.id ?? null,
+                  projectName: projects[0]?.name ?? null,
+                  text,
+                  title: text.slice(0, 80),
+                  assigned: Boolean(projects[0]),
+                  reason: projects[0] ? null : "No projects to send to",
+                },
+              ],
+          createdAt: now(),
+        };
+        previews.set(preview.id, preview);
+        return delay(preview);
+      },
+      async updateSendOncePreview(previewId, parts) {
+        const preview = previews.get(previewId);
+        if (!preview) throw new Error("Preview not found");
+        const projects = activeProjects();
+        const next: SendOncePreview = {
+          ...preview,
+          parts: parts.map((part) => {
+            const project = projects.find((p) => p.id === part.projectId);
+            return {
+              ...part,
+              projectName: project?.name ?? null,
+              assigned: Boolean(project),
+              reason: project ? null : "No project assigned",
+            };
+          }),
+        };
+        previews.set(previewId, next);
+        return delay(next);
+      },
+      async sendOnce(previewId, parts: SendOncePart[]) {
+        const preview = previews.get(previewId);
+        if (!preview) throw new Error("Preview not found");
+        const items: SendOnceBatch["items"] = [];
+        const unassigned: SendOnceBatch["unassigned"] = [];
+        for (const part of parts) {
+          if (!part.projectId) {
+            unassigned.push({ partId: part.id, text: part.text, reason: "No project assigned" });
+            continue;
+          }
+          const sessionId = deps.createSession(
+            part.projectId,
+            part.text,
+            `request:${part.title ?? part.text.slice(0, 40)}`,
+          );
+          const status = partStatus(sessionId) ?? "queued";
+          items.push({
+            partId: part.id,
+            projectId: part.projectId,
+            projectName: part.projectName ?? null,
+            text: part.text,
+            title: part.title ?? null,
+            sessionId,
+            link: `/sessions/${sessionId}`,
+            status,
+            done: ["idle", "completed", "failed", "stopped"].includes(status),
+            error: null,
+          });
+        }
+        const batch: SendOnceBatch = {
+          id: uid("sob"),
+          originalText: preview.originalText,
+          createdAt: now(),
+          items,
+          unassigned,
+        };
+        batches = [batch, ...batches];
+        previews.delete(previewId);
+        const result: SendOnceResult = {
+          previewId,
+          batchId: batch.id,
+          items,
+          unassigned,
+        };
+        return delay(result);
+      },
+      async sendOnceBatches() {
+        const response: SendOnceBatchesResponse = { batches: batches.map(refresh) };
+        return delay(response);
+      },
+      async sendOnceBatch(batchId) {
+        const batch = batches.find((b) => b.id === batchId);
+        if (!batch) throw new Error("Batch not found");
+        return delay(refresh(batch));
+      },
     },
     github: {
       connection: () => delay(connection),

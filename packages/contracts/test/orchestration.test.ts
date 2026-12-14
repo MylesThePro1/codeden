@@ -15,6 +15,9 @@ import {
   ProviderSwitchData,
   RoleMessageRequest,
   RunnerCommand,
+  SendOnceBatch,
+  SendOnceBatchesResponse,
+  SendOncePartStatus,
   SendOncePreview,
   SendOnceRequest,
   SendOnceResult,
@@ -25,6 +28,7 @@ import {
   StartFreshRoleRequest,
   StartFreshRoleResponse,
   StartWorkResult,
+  UpdateSendOncePreviewRequest,
   UpdateSessionRequest,
   type WorkSummary,
   WorktreeCleanupOutcome,
@@ -389,55 +393,76 @@ describe("session archive and worktree cleanup (§9)", () => {
     expect(() => Settings.parse({ worktrees: { afterDays: 0 } })).toThrow();
   });
 
-  it("round-trips send-once (control page) preview/send/result contracts", () => {
+  it("round-trips send-once (control page) preview/edit/send/track contracts", () => {
     const previewReq = PreviewSendOnceRequest.parse({
       text: "do A for project one; do B for project two",
     });
     expect(previewReq.text).toBeTruthy();
+    const part = {
+      id: "part1",
+      projectId: "p1",
+      projectName: "Project One",
+      text: "do A",
+      title: "Part A",
+      assigned: true,
+      reason: null,
+    };
     const preview = SendOncePreview.parse({
       id: "so1",
       originalText: "do A for project one; do B for project two",
       createdAt: ts,
       parts: [
+        part,
         {
-          projectId: "p1",
-          projectName: "Project One",
-          text: "do A",
-          title: "Part A",
-          assigned: true,
-          reason: null,
-        },
-        {
+          id: "part2",
           projectId: null,
           projectName: null,
           text: "do something unclear",
           title: null,
           assigned: false,
-          reason: "Could not assign to a project",
+          reason: "No project named in this part",
         },
       ],
     });
     expect(preview.parts).toHaveLength(2);
     expect(preview.parts[1]?.assigned).toBe(false);
+    const editReq = UpdateSendOncePreviewRequest.parse({
+      parts: [{ ...part, text: "do A (edited)", projectId: "p2", projectName: "Project Two" }],
+    });
+    expect(editReq.parts[0]?.text).toContain("edited");
     const sendReq = SendOnceRequest.parse({
       previewId: "so1",
-      parts: [{ projectId: "p1", projectName: "Project One", text: "do A (edited)" }],
+      parts: [{ id: "part1", projectId: "p1", projectName: "Project One", text: "do A (edited)" }],
     });
     expect(sendReq.parts[0]?.text).toContain("edited");
+    const item = {
+      partId: "part1",
+      projectId: "p1",
+      projectName: "Project One",
+      text: "do A (edited)",
+      title: "Part A",
+      sessionId: "s1",
+      link: "/sessions/s1",
+      status: "running" as const,
+      done: false,
+      error: null,
+    };
     const result = SendOnceResult.parse({
       previewId: "so1",
-      items: [
-        {
-          projectId: "p1",
-          projectName: "Project One",
-          sessionId: "s1",
-          status: "started",
-          link: null,
-          error: null,
-        },
-      ],
-      unassigned: [{ text: "do something unclear", reason: "Could not assign to a project" }],
+      batchId: "b1",
+      items: [item],
+      unassigned: [{ partId: "part2", text: "do something unclear", reason: "No project" }],
     });
-    expect(result.items[0]?.status).toBe("started");
+    expect(result.items[0]?.status).toBe("running");
+    const batch = SendOnceBatch.parse({
+      id: "b1",
+      originalText: preview.originalText,
+      createdAt: ts,
+      items: [item],
+      unassigned: result.unassigned,
+    });
+    expect(SendOnceBatchesResponse.parse({ batches: [batch] }).batches[0]?.id).toBe("b1");
+    expect(SendOncePartStatus.parse("waiting")).toBe("waiting");
+    expect(() => SendOncePartStatus.parse("started")).toThrow();
   });
 });

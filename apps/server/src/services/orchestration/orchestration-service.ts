@@ -57,6 +57,7 @@ import {
 import { Reminders } from "./reminders";
 import { RoleLimitSwitch } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
+import { SendOnceService } from "./send-once";
 import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
 
 export interface OrchestrationOptions {
@@ -114,6 +115,8 @@ export class OrchestrationService {
   readonly wakes: WakeScheduler;
   readonly loops: LoopGuard;
   readonly reminders: Reminders;
+  /** Control page "Send once": split, preview, send and track one instruction across projects. */
+  readonly sendOnce: SendOnceService;
   private readonly cards: NoticeCards;
   private readonly delivery: NoticeDelivery;
   /** Moves a role to another provider when its own hits its usage limit (§8.1). */
@@ -189,6 +192,13 @@ export class OrchestrationService {
     });
     const minDelayMs = deps.options?.wakeupMinDelayMs;
     this.reminders = new Reminders({ notices: this.notices, wakes: this.wakes, minDelayMs });
+    this.sendOnce = new SendOnceService({
+      db: deps.db,
+      store: deps.store,
+      projects: deps.projects,
+      sessions: deps.sessions,
+      repo: deps.repo,
+    });
   }
 
   start(): void {

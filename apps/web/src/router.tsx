@@ -43,6 +43,7 @@ const FactoryViewPage = lazyRouteComponent(
   () => import("@/routes/factory-view"),
   "FactoryViewPage",
 );
+const ControlPage = lazyRouteComponent(() => import("@/routes/control"), "ControlPage");
 const HomePage = lazyRouteComponent(() => import("@/routes/home"), "HomePage");
 const InboxPage = lazyRouteComponent(() => import("@/routes/inbox"), "InboxPage");
 const MemoryPage = lazyRouteComponent(() => import("@/routes/memory"), "MemoryPage");
@@ -364,6 +365,7 @@ const reportsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   shell.addChildren([
     createRoute({ getParentRoute: () => shell, path: "/", component: HomePage }),
+    createRoute({ getParentRoute: () => shell, path: "/control", component: ControlPage }),
     inboxRoute,
     reportsRoute,
     searchRoute,
