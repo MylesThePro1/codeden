@@ -40,6 +40,7 @@ export class QueueService {
 
   delete(sessionId: string, messageId: string): void {
     this.deps.outbox.remove(this.require(sessionId, messageId), "deleted");
+    this.deps.sessions.forgetTurnWait(sessionId);
   }
 
   /**

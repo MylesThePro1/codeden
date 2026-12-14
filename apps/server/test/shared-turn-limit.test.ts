@@ -71,9 +71,7 @@ describe("shared turn limit", () => {
     // own approval). Today nothing limits it, so it runs too.
     const outcome = await waitUntil(async () => {
       const detail = await h.detail(second);
-      return ["queued", "running", "waiting"].includes(detail.session.status)
-        ? detail
-        : undefined;
+      return ["queued", "running", "waiting"].includes(detail.session.status) ? detail : undefined;
     });
     expect(outcome.session.status).toBe("queued");
     expect(outcome.session.workspace?.waiting?.reason).toMatch(/turn/i);

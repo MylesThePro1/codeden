@@ -94,7 +94,18 @@ export const WorkspaceState = z.object({
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
   /** Admission refused before a provider received the request. */
   waiting: z
-    .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })
+    .object({
+      retryAt: z.string(),
+      reason: z.string(),
+      login: BoxLogin.optional(),
+      /**
+       * What it waits for: runner or workspace capacity (the default when absent), a provider
+       * sign-in (also shown by `login`), or a shared turn slot (#3).
+       */
+      kind: z.enum(["runner", "login", "turn"]).optional(),
+      /** When the wait began; the shared turn line is served oldest first. */
+      since: z.iso.datetime().optional(),
+    })
     .optional(),
   /** The step a start (or resume) is on, while it runs. */
   starting: WorkspaceStarting.optional(),
