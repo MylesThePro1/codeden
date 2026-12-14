@@ -1,9 +1,10 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "c87af8dc-f8e4-4f37-99af-90efea27151e",
+  "id": "b7dc8a51-5b31-458d-89c9-43bc9aae1317",
   "prevIds": [
-    "e60abad7-0718-4078-97fe-296880a0644a"
+    "193a5da9-c69b-4888-b04a-b5dd1f83b299",
+    "b9cf03c3-bddd-42df-a44f-26d125564564"
   ],
   "ddl": [
     {
@@ -1341,6 +1342,16 @@
     {
       "table": "projects",
       "name": "agent_ci_env",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "true",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "projects",
+      "name": "block_training_models",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -3641,6 +3652,28 @@
       "entityType": "indexes"
     },
     {
+      "table": "items",
+      "name": "items_turn",
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        },
+        {
+          "value": "thread_id",
+          "isExpression": false
+        },
+        {
+          "value": "turn_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "mcp_tokens",
       "name": "mcp_tokens_hash",
       "columns": [
@@ -3738,6 +3771,28 @@
         },
         {
           "value": "work_key",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "turns",
+      "name": "turns_thread",
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        },
+        {
+          "value": "thread_id",
+          "isExpression": false
+        },
+        {
+          "value": "started_at",
           "isExpression": false
         }
       ],
