@@ -57,6 +57,17 @@ export const ImageGenerationOverride = z.object({
 });
 export type ImageGenerationOverride = z.infer<typeof ImageGenerationOverride>;
 
+/**
+ * One model in a role's ordered list (`RoleDefaults.models`): the provider's model id and the
+ * reasoning effort to run it at. Null effort: the highest level the model supports.
+ */
+export const RoleModel = z.object({
+  provider: ProviderId,
+  model: z.string().min(1),
+  effort: ReasoningEffort.nullable().default(null),
+});
+export type RoleModel = z.infer<typeof RoleModel>;
+
 /** Default provider/model/effort for one role. */
 export const RoleDefaults = z.object({
   provider: ProviderChoice.default("auto"),
@@ -64,6 +75,13 @@ export const RoleDefaults = z.object({
   effort: ReasoningEffort.nullable().default(null),
   /** Optional speed on the selected provider and model. */
   speed: ModelSpeed.nullable().optional(),
+  /**
+   * The ordered models this role may run on, after the default above (Settings → Providers):
+   * when the current one is at its usage limit or unavailable, the role moves to the next and
+   * keeps its branch, history and task. Empty: only the default, then the provider's other
+   * models. A model the provider no longer lists is skipped.
+   */
+  models: z.array(RoleModel).default([]),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
 
@@ -73,6 +91,16 @@ export const ModelRef = z.object({
   model: z.string().min(1),
 });
 export type ModelRef = z.infer<typeof ModelRef>;
+
+/** Role model lists overridden for one project (`Settings.providers.projectModels`). */
+export const ProjectRoleModels = z
+  .object({
+    orchestrator: z.array(RoleModel).default([]),
+    pm: z.array(RoleModel).default([]),
+    agent: z.array(RoleModel).default([]),
+  })
+  .prefault({});
+export type ProjectRoleModels = z.infer<typeof ProjectRoleModels>;
 
 /**
  * A model id the user added for a provider that doesn't list it (a new model, or one only
@@ -128,6 +156,11 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /**
+       * A project's own ordered model lists, by project id: they replace the role's list for
+       * that project's sessions (the orchestrator has none: it belongs to no project).
+       */
+      projectModels: z.record(z.string(), ProjectRoleModels).default({}),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */

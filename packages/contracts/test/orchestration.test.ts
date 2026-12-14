@@ -356,8 +356,25 @@ describe("session archive and worktree cleanup (§9)", () => {
     expect(older.providers).toMatchObject({ pm: { provider: "codex" }, autoSwitchOnLimit: true });
     const moved = { reason: "usage_limit", from: "claude", to: "codex", retryAt: ts };
     expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(moved)))).toEqual(moved);
+    // A model-level move names the models; older notices without them still parse.
+    const byModel = {
+      ...moved,
+      from: "opencode",
+      fromModel: "opencode/a",
+      to: "opencode",
+      toModel: "opencode/b",
+    };
+    expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(byModel)))).toEqual(byModel);
     const stuck = { reason: "no_fallback", from: "claude", to: null, retryAt: null };
     expect(ProviderSwitchData.parse(stuck)).toEqual(stuck);
+    const removed = {
+      reason: "model_removed",
+      from: "opencode",
+      fromModel: "opencode/gone",
+      to: null,
+      retryAt: null,
+    };
+    expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(removed)))).toEqual(removed);
     expect(PROVIDER_SWITCH_CODE).toBe("provider_switch");
     expect(() => ProviderSwitchData.parse({ ...moved, reason: "other" })).toThrow();
   });

@@ -16,6 +16,7 @@ import { automations, inboxItems, sessions } from "../db/schema";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, forbidden } from "../services/errors";
+import { resolveModel } from "../services/providers/model-choice";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
@@ -143,6 +144,22 @@ export function createApi(ctx: ApiContext) {
           }
         }
         const before = s.settings.get().providers;
+        // A role's ordered models are checked against what the runner lists now (full ids
+        // stored, a bare name matched to the one it can only mean, or refused with suggestions).
+        const loaded = s.runner.providers();
+        if (patch.providers && loaded.length > 0) {
+          for (const role of ["orchestrator", "pm", "agent"] as const) {
+            const entry = patch.providers[role];
+            if (!entry || !Array.isArray(entry.models)) continue;
+            entry.models = entry.models.map((m) => {
+              // A provider the runner doesn't have (yet) is left as it is: it can't be judged.
+              if (!loaded.some((p) => p.id === m.provider)) return m;
+              const resolved = resolveModel(loaded, { provider: m.provider, model: m.model });
+              if (!resolved.ok) throw badRequest(resolved.message, "unknown_model");
+              return { ...m, provider: resolved.provider, model: resolved.model };
+            });
+          }
+        }
         let settings: ReturnType<typeof s.settings.update>;
         try {
           settings = s.settings.update(patch);

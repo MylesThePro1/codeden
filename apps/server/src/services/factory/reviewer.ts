@@ -1,4 +1,6 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contracts";
+import { findModel, highestEffort } from "../providers/model-choice";
+import { turnOf } from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
 import { letGoReviewer } from "./cleanup";
@@ -72,6 +74,13 @@ function chooseReviewer(
       .providers(item.projectId)
       .filter((p) => !skipped.some((s) => s.provider === p)),
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
+    turn: turnOf(item.id),
+    effortOf: (provider, model) => highestEffort(findModel(ctx.sessions.provider(provider), model)),
+    usableModels: (provider) => {
+      const models = ctx.sessions.models(provider);
+      if (models.length === 0) return ctx.sessions.modelUnavailable(provider, null) ? [] : [null];
+      return models.map((m) => m.id).filter((id) => !ctx.sessions.modelUnavailable(provider, id));
+    },
     name: (id) => ctx.sessions.displayName(id),
   });
 }
@@ -351,7 +360,13 @@ async function reviewerProviderFailed(
   s: Session,
   cause: ProviderCause,
 ): Promise<FactoryLoop> {
-  if (providerWide(cause)) ctx.sessions.providerFailed(s.provider, cause);
+  if (providerWide(cause))
+    ctx.sessions.providerFailed(
+      s.provider,
+      cause,
+      undefined,
+      cause.signin ? undefined : (s.model ?? undefined),
+    );
   if (s.status === "idle") await ctx.sessions.stop(s.id);
   const name = ctx.sessions.displayName(s.provider);
   ctx.log?.(`factory: ${item.id}: reviewer on ${s.provider} failed (${cause.reason})`);

@@ -223,6 +223,7 @@ export class OrchestrationService {
 
   stop(): void {
     this.unsubscribe?.();
+    this.limits.dispose();
     this.wakes.dispose();
     this.loops.dispose();
     this.delivery.dispose();

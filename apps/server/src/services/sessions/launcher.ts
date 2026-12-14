@@ -19,6 +19,7 @@ import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import { findModel, resolveModel } from "../providers/model-choice";
 import {
   clonesWorkspaces,
   type RunnerDeps,
@@ -499,6 +500,7 @@ export class SessionLauncher {
         })
       : null;
     this.markVendorHistory(runner, session);
+    session = this.repairModel(runner, session);
     const turnsBefore = this.deps.repo.turnCount(session.id);
     try {
       const result = await runner.request(
@@ -528,6 +530,22 @@ export class SessionLauncher {
       }
       throw error;
     }
+  }
+
+  /**
+   * A stored model the provider no longer lists under that name (an alias renamed, a model
+   * moved) is matched to what it lists now, and the session keeps the repaired id. A name that
+   * matches nothing stays: the provider may still take a model it doesn't list.
+   */
+  private repairModel(runner: RunnerPort, session: Session): Session {
+    if (!session.model) return session;
+    const provider = runner.providers().find((p) => p.id === session.provider);
+    if (!provider || provider.models.length === 0 || findModel(provider, session.model))
+      return session;
+    const resolved = resolveModel([provider], { provider: session.provider, model: session.model });
+    if (!resolved.ok) return session;
+    this.deps.log?.(`session ${session.id}: model "${session.model}" is now "${resolved.model}"`);
+    return this.deps.repo.update(session.id, (s) => ({ ...s, model: resolved.model }));
   }
 
   /**

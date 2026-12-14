@@ -105,7 +105,13 @@ export async function advanceBuilding(
     // old, signed out) also keeps new work off the provider, so the retry starts elsewhere.
     if (s.status === "failed") {
       const cause = providerFailure(ctx.repo, ctx.inbox, s);
-      if (cause && providerWide(cause)) ctx.sessions.providerFailed(s.provider, cause);
+      if (cause && providerWide(cause))
+        ctx.sessions.providerFailed(
+          s.provider,
+          cause,
+          undefined,
+          cause.signin ? undefined : (s.model ?? undefined),
+        );
       if (revert) return revertStartFailed(ctx, project, loop, item, revertSessionFailure(ctx, s));
       return failItem(ctx, loop, item, BUILDER_FAILED_REASON, infra);
     }

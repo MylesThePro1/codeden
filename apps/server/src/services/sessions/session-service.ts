@@ -927,6 +927,7 @@ export class SessionService {
             model: project.defaultModel,
             effort: project.defaultEffort,
             speed: project.defaultSpeed,
+            models: [],
           }
         : settings.providers[req.role];
     const defaults = roleModelDefaults(preset, provider, this.provider(provider));

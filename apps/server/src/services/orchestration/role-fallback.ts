@@ -1,31 +1,78 @@
-import type { ProviderInfo, ProviderSwitchData } from "@codeden/contracts";
+import type { ProviderInfo, ProviderSwitchData, ReasoningEffort } from "@codeden/contracts";
 import { localDateTime } from "../automations/cron";
+import { findModel } from "../providers/model-choice";
 import { autoOrder } from "../sessions/provider-order";
 
 /**
- * A role on a fallback provider (§8.1, `settings.providers.autoSwitchOnLimit`): the orchestrator
- * or a PM whose provider hit its usage limit runs on another one until the limit resets. Kept
- * with the fallback session's start metadata (`StoredStartMeta.fallback`), so a restart keeps it.
+ * A role on a fallback provider or model (§8.1, `settings.providers.autoSwitchOnLimit`): the
+ * orchestrator or a PM whose own hit its usage limit runs on another one until the limit resets.
+ * Kept with the fallback session's start metadata (`StoredStartMeta.fallback`), so a restart
+ * keeps it.
  */
 export interface RoleFallback {
   /** The provider the role ran on when it first hit a limit: where it goes back to. */
   home: string;
+  /** The model it ran there; null or absent: that provider's default. */
+  homeModel?: string | null;
   /**
    * When `home`'s limit resets. Null: the provider didn't say, so the role stays on the fallback
    * until its provider setting is changed.
    */
   until: string | null;
   /**
-   * Providers that hit their limit since the role left `home`, with the time each is skipped
-   * until, so a second limit never moves the role onto a provider still at its own.
+   * Targets that hit their limit since the role left `home`, with the time each is skipped
+   * until, so a second limit never moves the role onto one still at its own. Keyed by
+   * `targetKey` (a bare provider id covers all of its models: an older fallback, or a
+   * provider-wide limit).
    */
   limited: Record<string, string>;
+}
+
+/** A provider and model a role can run on. `model` null: the provider's default model. */
+export interface ModelTarget {
+  provider: string;
+  model: string | null;
+  effort?: ReasoningEffort | null;
 }
 
 /** How long after a usage limit resets the role goes back (as agent sessions' retries wait). */
 export const LIMIT_RESET_MARGIN_MS = 60_000;
 /** A limit without a reset time keeps its provider out of the fallbacks for this long. */
 const UNKNOWN_RESET_MS = 60 * 60_000;
+
+/**
+ * The key a target is tracked by: provider and model together, so `opencode/x` and
+ * `opencode-go/x` count apart on the one provider `opencode`.
+ */
+export function targetKey(target: Pick<ModelTarget, "provider" | "model">): string {
+  return target.model ? `${target.provider}::${target.model}` : target.provider;
+}
+
+/** Whether two targets are the same provider and model. */
+export function sameTarget(
+  a: Pick<ModelTarget, "provider" | "model">,
+  b: Pick<ModelTarget, "provider" | "model">,
+): boolean {
+  return a.provider === b.provider && (a.model ?? null) === (b.model ?? null);
+}
+
+/**
+ * When a limit that covers `target` is over, or null when none does. A limit recorded for a
+ * provider alone covers every one of its models.
+ */
+export function limitedUntil(
+  limited: Record<string, string>,
+  target: Pick<ModelTarget, "provider" | "model">,
+  now: number,
+): string | null {
+  let latest: string | null = null;
+  for (const key of [targetKey(target), target.provider]) {
+    const until = limited[key];
+    if (!until || Date.parse(until) <= now) continue;
+    if (!latest || Date.parse(until) > Date.parse(latest)) latest = until;
+  }
+  return latest;
+}
 
 /** Whether the limit that moved the role away has reset, so its next turn goes back. */
 export function limitReset(fallback: RoleFallback, now: number): boolean {
@@ -35,62 +82,114 @@ export function limitReset(fallback: RoleFallback, now: number): boolean {
 }
 
 /**
- * The fallback state after `provider` hit its limit (until `retryAt`, when it said), given the
- * state of the session it happened on (null when that one ran on the role's own provider). The
- * provider that just failed is always skipped for a while, also when the reset time it gave has
- * already passed (a stale one), so the role never "falls back" onto the provider at its limit.
+ * The fallback state after `target` hit its limit (until `retryAt`, when it said), given the
+ * state of the session it happened on (null when that one ran on the role's own target). The
+ * target that just failed is always skipped for a while, also when the reset time it gave has
+ * already passed (a stale one), so the role never "falls back" onto the target at its limit.
  */
 export function afterLimit(
   earlier: RoleFallback | null,
-  provider: string,
+  target: ModelTarget,
   retryAt: string | null,
   now: number,
 ): RoleFallback {
   const known = retryAt && Number.isFinite(Date.parse(retryAt)) ? retryAt : null;
   const limited: Record<string, string> = {};
-  for (const [id, until] of Object.entries(earlier?.limited ?? {})) {
-    if (Date.parse(until) > now) limited[id] = until;
+  for (const [key, until] of Object.entries(earlier?.limited ?? {})) {
+    if (Date.parse(until) > now) limited[key] = until;
   }
   const ahead = known && Date.parse(known) > now ? known : null;
-  limited[provider] = ahead ?? new Date(now + UNKNOWN_RESET_MS).toISOString();
-  return { home: earlier?.home ?? provider, until: earlier ? earlier.until : known, limited };
+  limited[targetKey(target)] = ahead ?? new Date(now + UNKNOWN_RESET_MS).toISOString();
+  return {
+    home: earlier?.home ?? target.provider,
+    homeModel: earlier ? (earlier.homeModel ?? null) : target.model,
+    until: earlier ? earlier.until : known,
+    limited,
+  };
+}
+
+/** A target's name for people: "OpenCode · SWE-1.6", or the provider's when no model is set. */
+export function targetName(
+  providers: readonly ProviderInfo[],
+  target: Pick<ModelTarget, "provider" | "model">,
+): string {
+  const provider = providers.find((p) => p.id === target.provider);
+  const name = provider?.displayName ?? target.provider;
+  if (!target.model) return name;
+  const model = findModel(provider, target.model);
+  return `${name} · ${model?.label ?? target.model}`;
 }
 
 /**
- * The provider a role moves to when its own is at its usage limit, or null when none can take
- * over. In order: `preferred` (the role's provider setting, then the defaults), then every other
- * provider the runner loaded, in the order Auto tries them. Only a provider that is loaded, can
- * run read-only (`capabilities.readOnly`: the roles never write), is ready (installed and signed
- * in) and isn't at a limit of its own. Never decided by a provider's id. Pure.
+ * The next target a role can move to, or null when none can take over. In order: `preferred`
+ * (the role's ordered models, from after the one that failed), then every model of every other
+ * provider the runner loaded, in the order Auto tries them (each provider's default model
+ * first). Only a target whose provider is loaded, can run read-only when asked (`readOnly`: the
+ * roles never write), is ready (installed and signed in) and isn't at a limit of its own. A
+ * model the provider no longer lists is skipped. Never decided by a provider's id. Pure.
  */
-export function pickFallback(opts: {
-  preferred: readonly (string | null | undefined)[];
+export function pickTarget(opts: {
+  preferred: readonly ModelTarget[];
   /** The providers the home runner loaded. */
   providers: readonly ProviderInfo[];
   /** Ids of the providers that can run new work now; null: not known, so every loaded one. */
   ready: ReadonlySet<string> | null;
   limited: Record<string, string>;
   now: number;
-}): string | null {
+  readOnly?: boolean;
+  /** The target that just failed: never picked in this round. */
+  exclude?: ModelTarget | null;
+}): ModelTarget | null {
   const loaded = new Map(opts.providers.map((p) => [p.id, p]));
-  const usable = (id: string) => {
-    const until = opts.limited[id];
-    if (until && Date.parse(until) > opts.now) return false;
-    return loaded.get(id)?.capabilities.readOnly === true && (opts.ready?.has(id) ?? true);
+  const usable = (target: ModelTarget): ModelTarget | null => {
+    const provider = loaded.get(target.provider);
+    if (!provider) return null;
+    if (opts.readOnly && provider.capabilities.readOnly !== true) return null;
+    if (opts.ready && !opts.ready.has(target.provider)) return null;
+    if (limitedUntil(opts.limited, target, opts.now)) return null;
+    if (opts.exclude && sameTarget(opts.exclude, target)) return null;
+    // A named model the provider doesn't list (it was removed) is skipped; a provider that
+    // lists none yet (not detected) lets the name through.
+    if (target.model && provider.models.length > 0 && !findModel(provider, target.model))
+      return null;
+    return { provider: target.provider, model: target.model, effort: target.effort ?? null };
   };
-  const order = [
-    ...opts.preferred.filter((id): id is string => !!id && id !== "auto"),
-    ...autoOrder([...loaded.keys()]),
-  ];
-  return order.find(usable) ?? null;
+  for (const target of opts.preferred) {
+    const found = usable(target);
+    if (found) return found;
+  }
+  for (const id of autoOrder([...loaded.keys()])) {
+    const provider = loaded.get(id) as ProviderInfo;
+    const models: (string | null)[] =
+      provider.models.length > 0
+        ? [
+            ...provider.models.filter((m) => m.isDefault).map((m) => m.id),
+            ...provider.models.filter((m) => !m.isDefault).map((m) => m.id),
+          ]
+        : [null];
+    for (const model of models) {
+      const found = usable({ provider: id, model });
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** The earliest reset among the limited targets still ahead (null: none known). */
+export function earliestLimit(limited: Record<string, string>, now: number): string | null {
+  const times = Object.values(limited)
+    .map((until) => Date.parse(until))
+    .filter((at) => Number.isFinite(at) && at > now)
+    .sort((a, b) => a - b);
+  return times[0] !== undefined ? new Date(times[0]).toISOString() : null;
 }
 
 /** "Orchestrator" or "PM", to start a sentence about the role. */
 export const roleName = (role: "orchestrator" | "pm") => (role === "pm" ? "PM" : "Orchestrator");
 
 /**
- * The line shown in the role's chat and the inbox. `names` are the providers' names for people
- * (`from`, `to` and, for a reset, the provider whose limit reset).
+ * The line shown in the role's chat and the inbox. `names` are the targets' names for people
+ * (`from`, `to` and, for a reset, the target whose limit reset).
  */
 export function switchText(
   data: ProviderSwitchData,
@@ -104,6 +203,8 @@ export function switchText(
     case "limit_reset":
       return `Switched back from ${names.from} to ${names.to}: ${names.home ?? names.to}'s usage limit has reset.`;
     case "no_fallback":
-      return `${names.from} hit its usage limit${until} and no other provider is ready to take over, so nothing was switched. Sign in to another provider (Settings → Providers), or send your message again once the limit has reset.`;
+      return `${names.from} hit its usage limit${until} and no other model or provider is ready to take over, so nothing was switched.${data.retryAt ? " Your message is queued and will be tried again once the limit resets." : ""} Sign in to another provider (Settings → Providers), or send your message again once the limit has reset.`;
+    case "model_removed":
+      return `${names.from} is no longer offered by its provider, so it was skipped.`;
   }
 }

@@ -39,6 +39,7 @@ import {
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { ModelRef } from "./settings";
 
 /**
  * The factory loop of software-factory and dark-factory projects (§10.1): work items, merge
@@ -446,6 +447,12 @@ const FactoryTuningFields = z.object({
   builderProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for builders on `builderProvider`; `null` (the default): that provider's default. */
   builderModel: z.string().min(1).nullable().default(null),
+  /**
+   * More models builders may run on, in order after the builder's own: one at its usage limit
+   * or unavailable gives way to the next, and new builds spread across them. Empty (the
+   * default): the provider's other models, then another provider.
+   */
+  builderModels: z.array(ModelRef).default([]),
   /** Speed only on the selected builder model. */
   builderSpeed: ModelSpeed.nullable().optional(),
   /**
@@ -492,6 +499,12 @@ const FactoryTuningFields = z.object({
   reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */
   reviewerModel: z.string().min(1).nullable().default(null),
+  /**
+   * More models reviewers may run on, in order after the reviewer's own: one at its usage
+   * limit or unavailable gives way to the next. Empty (the default): the provider's other
+   * models, then the fallback.
+   */
+  reviewerModels: z.array(ModelRef).default([]),
   /** Speed only on the selected reviewer model. */
   reviewerSpeed: ModelSpeed.nullable().optional(),
   /**
