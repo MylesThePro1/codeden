@@ -176,6 +176,7 @@ export function createFactoryEnv(
     visionPath: ".codeden/VISION.md",
     factoryLimits: FactoryLimits.parse({ dailyBudget: { usd: 10 }, ...opts.limits }),
     killSwitch: false,
+    blockTrainingModels: true,
     timezone: null,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),

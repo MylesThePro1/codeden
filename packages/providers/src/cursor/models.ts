@@ -1,4 +1,4 @@
-import type { ModelInfo } from "@codeden/contracts";
+import { type ModelInfo, UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import type { AcpModel } from "../acp/config";
 import { DEFAULT_MODEL_ID } from "../util/model";
 
@@ -16,6 +16,7 @@ export function fallbackCursorModels(note?: string): ModelInfo[] {
       description: note ? `${CONFIGURED_MODEL}. ${note}` : CONFIGURED_MODEL,
       efforts: [],
       isDefault: true,
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     },
   ];
 }
@@ -36,6 +37,7 @@ export function cursorModelInfos(models: readonly AcpModel[]): ModelInfo[] {
       label: m.name || m.id,
       ...(m.description ? { description: m.description } : {}),
       efforts: [],
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     });
   }
   return out;

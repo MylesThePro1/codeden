@@ -141,6 +141,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     visionPath: ".codeden/VISION.md",
     factoryLimits: {} as Project["factoryLimits"],
     killSwitch: false,
+    blockTrainingModels: true,
     timezone: null,
     createdAt: ts,
     updatedAt: ts,

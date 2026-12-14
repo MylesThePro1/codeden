@@ -48,6 +48,12 @@ describe("realtime runner status", () => {
               label: "GPT-6.1-Sol",
               efforts: ["low", "medium", "high", "xhigh", "max"],
               isDefault: true,
+              dataPolicy: {
+                training: "unknown",
+                retention: "unknown",
+                source: null,
+                checkedAt: null,
+              },
             },
           ],
         },

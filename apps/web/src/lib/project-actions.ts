@@ -103,6 +103,23 @@ export function useProjectActions() {
           return false;
         }
       },
+      setBlockTrainingModels: async (project: Project, blockTrainingModels: boolean) => {
+        const set = (value: boolean) =>
+          setProjects((list) =>
+            list.map((p) => (p.id === project.id ? { ...p, blockTrainingModels: value } : p)),
+          );
+        set(blockTrainingModels);
+        try {
+          await client.updateProject(project.id, { blockTrainingModels });
+          return true;
+        } catch (error) {
+          set(project.blockTrainingModels);
+          toast.error(`Couldn't change ${project.name}'s model policy`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
       /** Where the project's new agent sessions run (`Project.execution`); refused with a toast. */
       setExecutionBackend: async (project: Project, backend: ProjectExecutionBackend) => {
         const set = (value: ProjectExecutionBackend) =>

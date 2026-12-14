@@ -5,6 +5,7 @@ import type {
   SessionOptions,
 } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
+import { withDataPolicy } from "../data-policy";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import type { ResolvedCommand } from "../util/exec";
@@ -157,7 +158,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
    */
   async projectModels(projectDir: string, opts: { refresh?: boolean } = {}) {
     await this.located();
-    return this.projectLists.list(this.executable(), projectDir, opts);
+    const listed = await this.projectLists.list(this.executable(), projectDir, opts);
+    // Per-project lists bypass `providerInfo`, so they carry the data-use label (#10) here.
+    return { ...listed, models: withDataPolicy(OPENCODE_PROVIDER_ID, listed.models) };
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {

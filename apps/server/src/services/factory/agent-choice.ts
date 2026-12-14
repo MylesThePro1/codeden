@@ -10,6 +10,7 @@ import type {
   Session,
 } from "@codeden/contracts";
 import { findModel, highestEffort } from "../providers/model-choice";
+import { modelAllowed } from "../providers/model-data-policy";
 import { earliestUntil, untilText } from "./availability";
 import type { FactoryContext } from "./context";
 
@@ -157,10 +158,10 @@ export function chooseAgent(
   ];
   const turn = targets.length > 1 ? (wanted.turn ?? 0) % targets.length : 0;
   const ordered = [...targets.slice(turn), ...targets.slice(0, turn)];
-  const wantedModel = chosen ? pickModel(ctx, wanted.provider, wanted.model) : null;
+  const wantedModel = chosen ? pickModel(ctx, project, wanted.provider, wanted.model) : null;
   for (const target of ordered) {
     if (target.provider === "auto" || !available.includes(target.provider)) continue;
-    const model = pickModel(ctx, target.provider, target.model);
+    const model = pickModel(ctx, project, target.provider, target.model);
     if (model === "none") continue;
     return {
       provider: target.provider,
@@ -175,8 +176,14 @@ export function chooseAgent(
     };
   }
   const warm = slots.find((s) => s.warm && !s.reason);
-  if (!chosen && warm) return { provider: warm.id, model: null, effort: null };
-  if (blocked.length === 0 && providers.length === available.length && wantedModel !== "none") {
+  if (!chosen && warm && modelAllowed(project, ctx.sessions.provider(warm.id), null))
+    return { provider: warm.id, model: null, effort: null };
+  if (
+    blocked.length === 0 &&
+    providers.length === available.length &&
+    wantedModel !== "none" &&
+    (!chosen || modelAllowed(project, ctx.sessions.provider(wanted.provider), wanted.model))
+  ) {
     return {
       provider: wanted.provider,
       model: chosen ? wanted.model : null,
@@ -193,7 +200,7 @@ export function chooseAgent(
   const order = [wanted.provider, project.defaultProvider, roleDefault, ...available];
   for (const id of new Set(order.filter((p): p is string => Boolean(p)))) {
     if (!available.includes(id)) continue;
-    const model = pickModel(ctx, id, id === wanted.provider ? wanted.model : null);
+    const model = pickModel(ctx, project, id, id === wanted.provider ? wanted.model : null);
     if (model === "none") continue;
     return {
       provider: id,
@@ -207,14 +214,17 @@ export function chooseAgent(
 
 /**
  * The first model of `provider` that can take work now: the preferred one, then the provider's
- * default, then the rest. `none` when it lists models and every one is backed off; without a
- * list (not detected yet) only the provider-level back-off is known.
+ * default, then the rest. `none` when it lists models and every one is backed off (or may train
+ * in a project that blocks it, #10); without a list (not detected yet) only the provider-level
+ * back-off is known.
  */
 function pickModel(
   ctx: FactoryContext,
+  project: Project,
   provider: string,
   preferred: string | null,
 ): string | null | "none" {
+  const info = ctx.sessions.provider(provider);
   const models = ctx.sessions.models(provider);
   const order = [
     ...(preferred ? [preferred] : []),
@@ -222,10 +232,12 @@ function pickModel(
     ...models.map((m) => m.id),
   ];
   for (const id of new Set(order)) {
+    if (!modelAllowed(project, info, id)) continue;
     if (!ctx.sessions.modelUnavailable(provider, id)) return id;
   }
   if (models.length === 0) {
-    return ctx.sessions.modelUnavailable(provider, null) ? "none" : preferred;
+    if (ctx.sessions.modelUnavailable(provider, null)) return "none";
+    return modelAllowed(project, info, preferred) ? preferred : "none";
   }
   return "none";
 }

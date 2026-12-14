@@ -72,6 +72,13 @@ const projectBase = {
    */
   agentCiEnv: z.boolean().default(true),
   /**
+   * Block models known to may train on what they are sent (#10). On by default: repository
+   * visibility is not stored, so this fails closed — every project is treated as private until
+   * its owner turns it off (a public project's owner would). Defaults to true so events and rows
+   * written before it existed still parse.
+   */
+  blockTrainingModels: z.boolean().default(true),
+  /**
    * Where the project's new agent sessions run (`docs/remote-runners.md` §5): `local` worktrees
    * (the default) or, experimentally, a Docker container per session. Only GitHub projects can
    * use `docker`. Defaults to `local` so events written before the setting existed still parse.

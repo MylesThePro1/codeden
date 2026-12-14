@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `block_training_models` integer DEFAULT true NOT NULL;
