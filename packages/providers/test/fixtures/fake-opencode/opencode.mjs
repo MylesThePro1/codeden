@@ -9,6 +9,7 @@
 // first server started against this state exits like one that lost the migration race).
 // FAKE_OPENCODE_MODELS_DELAY_MS: the provider and model lists stay empty that long after start,
 // like a real OpenCode still loading them; generate/text fails an unknown model as it does.
+// FAKE_OPENCODE_URL_DELAY_MS: the URL line is printed that late, like a server on a busy machine.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -16,6 +17,8 @@ const args = process.argv.slice(2);
 const mode = process.env.FAKE_OPENCODE_MODE ?? "";
 const startedAt = Date.now();
 const modelsDelayMs = Number(process.env.FAKE_OPENCODE_MODELS_DELAY_MS ?? 0);
+// Print the URL this late, like a server on an overloaded machine.
+const urlDelayMs = Number(process.env.FAKE_OPENCODE_URL_DELAY_MS ?? 0);
 const modelsLoaded = () => Date.now() - startedAt >= modelsDelayMs;
 const logFile = process.env.FAKE_OPENCODE_LOG;
 const stateFile = process.env.FAKE_OPENCODE_STATE;
@@ -63,6 +66,7 @@ let databaseBusyOnce = mode === "database-busy-once";
 const clients = new Set();
 const waiters = new Map(); // permission/form id -> resolve(reply)
 const running = new Map(); // session id -> { interrupted, steers: [] }
+let bgShell; // the background shell `background` started, until `haltbg` stops it
 let seq = 0;
 const id = (p) => `${p}_${process.pid}_${++seq}`;
 const tokens = { input: 100, output: 20, reasoning: 5, cache: { read: 10, write: 0 } };
@@ -192,6 +196,16 @@ const SCRIPTS = {
     const command = "pnpm test";
     await tool(sid, msg, "shell", { command, description: "Run tests" }, gated(sid, "shell", [command], undefined, "all passed", { metadata: { exit: 0 } }));
     say(sid, msg, "Shell done.", 1);
+  },
+  async background(sid, msg) {
+    bgShell = id("shl");
+    emit("shell.created", { info: { id: bgShell, command: "pnpm dev", cwd: sessions[sid]?.location?.directory } });
+    say(sid, msg, "Background started.");
+  },
+  async haltbg(sid, msg) {
+    if (bgShell) emit("shell.exited", { id: bgShell, exit: 0 });
+    bgShell = undefined;
+    say(sid, msg, "Background stopped.");
   },
   async push(sid, msg) {
     const command = "git push --force origin main";
@@ -449,7 +463,9 @@ const server = createServer((req, res) => {
 
 if (mode !== "hang") {
   server.listen(0, "127.0.0.1", () => {
-    process.stdout.write(`${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`);
+    const line = `${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`;
+    if (urlDelayMs > 0) setTimeout(() => process.stdout.write(line), urlDelayMs);
+    else process.stdout.write(line);
   });
 }
 process.stdin.on("data", () => {});

@@ -1,4 +1,5 @@
 import type { ModelInfo, ProviderCapabilities, ProviderInfo } from "@codeden/contracts";
+import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import {
   afterLimit,
@@ -18,6 +19,7 @@ const model = (id: string, over: Partial<ModelInfo> = {}): ModelInfo => ({
   id,
   label: id,
   efforts: [],
+  dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
   ...over,
 });
 

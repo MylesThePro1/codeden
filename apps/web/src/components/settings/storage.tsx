@@ -63,6 +63,7 @@ export function StorageSettings() {
     queryFn: () => client.storage(),
     retry: false,
     refetchOnWindowFocus: false,
+    refetchInterval: (q) => (q.state.data?.measuring ? 2000 : false),
   });
   const [filter, setFilter] = useState("live");
   const [sort, setSort] = useState("size");
@@ -130,7 +131,9 @@ export function StorageSettings() {
           <div className="flex items-center gap-2 text-sm">
             <HardDrive size={16} />
             <strong>
-              {data ? `${bytes(total)} of ${policy.budgetGiB} GiB` : "Measuring storage…"}
+              {data
+                ? `${bytes(total)} of ${policy.budgetGiB} GiB${data.measuring ? " (measuring…)" : ""}`
+                : "Measuring storage…"}
             </strong>
             <span className="ml-auto text-xs text-muted-foreground">
               {data && `${bytes(data.freeBytes)} free`}
@@ -352,7 +355,13 @@ function Workspace({
           {r.title}
         </Link>
         <span className="shrink-0 font-mono">
-          {r.state === "saved" ? "Saved" : r.backend === "local" ? bytes(r.bytes) : r.backend}
+          {r.state === "saved"
+            ? "Saved"
+            : r.backend === "local"
+              ? r.pending
+                ? "Measuring…"
+                : bytes(r.bytes)
+              : r.backend}
         </span>
       </div>
       <div className="break-all text-muted-foreground">

@@ -59,6 +59,7 @@ import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
+import { StartSlots } from "./sessions/start-slots";
 import { StorageMeter } from "./sessions/storage-meter";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
@@ -139,6 +140,8 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** How many sessions may open at once per runner (#5); the machine's size by default. */
+  parallelStarts?: number;
   log?: (message: string) => void;
 }
 
@@ -226,11 +229,16 @@ export function createServices(opts: ServicesOptions): AppServices {
   const userHome = opts.userHome ?? homedir();
   const runners = opts.runners ?? singleRunner(opts.runner);
   const sandboxes = opts.sandboxes ?? noSandboxes(opts.db, opts.runner);
+  // One pool of start slots for the whole server (per runner inside): starts hold one, and
+  // utility jobs yield to them while the machine is busy (#5).
+  const startSlots = new StartSlots(opts.parallelStarts);
+  const homeSlots = () => startSlots.busy(opts.runner.runnerId() ?? "home");
   const utility =
     opts.utility ??
     new ProviderUtilityService({
       settings: () => opts.settings.get(),
       oneShot: runnerOneShot(opts.runner),
+      busy: homeSlots,
     });
   const projects = new ProjectService({
     db: opts.db,
@@ -252,10 +260,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
   });
   let sessions: SessionService | undefined;
-  const inbox = new InboxService(opts.db, opts.store, () => (sessionId, requestId, response) => {
-    if (!sessions) throw new Error("Session service not ready");
-    return sessions.respond(sessionId, { requestId, response });
-  });
+  const inbox = new InboxService(
+    opts.db,
+    opts.store,
+    () => (sessionId, requestId, response) => {
+      if (!sessions) throw new Error("Session service not ready");
+      return sessions.respond(sessionId, { requestId, response });
+    },
+    () => async (sessionId, text) => {
+      if (!sessions) throw new Error("Session service not ready");
+      await sessions.send(
+        sessionId,
+        { input: { text, attachments: [] }, whenBusy: "queue" },
+        "user",
+      );
+    },
+  );
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
@@ -290,6 +310,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    startSlots,
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.

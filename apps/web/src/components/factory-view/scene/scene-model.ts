@@ -121,7 +121,7 @@ export function sceneOf(inputs: AgentInputs, prev: Seating | null, plan: FloorPl
     bay: repairBay(pipeline),
     merged: pipeline.stages.merged.filter((c) => c.item.stage === "merged").map((c) => c.item.id),
     shipped: f.limits.autoMerge ? f.mergesToday : f.stats.mergedToday,
-    board: { working: f.activeSessions, waiting: pipeline.needsPerson },
+    board: { working: f.factorySessions, waiting: pipeline.needsPerson },
     ciRunning: all.some((c) => c.pr?.state === "waiting_ci" || c.item.stage === "watching"),
     gauge: budgetGauge(f),
     scout:

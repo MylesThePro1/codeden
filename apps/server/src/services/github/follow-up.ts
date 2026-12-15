@@ -61,7 +61,11 @@ export class PrFollowUp {
       }
       return linkChanged(s) ? { ...s, pr: ref } : s;
     });
-    if (closeIt) this.deps.inbox.dismissRequestsForSession(session.id, "pull request merged");
+    if (closeIt) {
+      // The session ends completed: its requests expire cancelled with it (#29).
+      this.deps.repo.cancelOpenRequests(session.id, true);
+      this.deps.inbox.dismissRequestsForSession(session.id, "pull request merged");
+    }
     await this.linkBack(updated, pr);
   }
 

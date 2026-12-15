@@ -18,7 +18,7 @@ import { inheritedCi } from "./inherited-ci";
 import { stopBeforeAgentTurn } from "./item-budget";
 import { prDecidedOutside, readyForYou } from "./merge";
 import { escalate, failItem, markStuck, runAudit } from "./outcomes";
-import { changedPaths, isUiFile, withVisionFile } from "./policy";
+import { changedPaths, clearFailures, isUiFile, withVisionFile } from "./policy";
 import { decidedPr } from "./pr-gone";
 import { joinQueue, leaveQueue } from "./queue";
 import {
@@ -71,8 +71,7 @@ export async function advanceVerifying(
   if (item.nudges.ready && !mayAutoMerge(item, project.factoryLimits)) {
     const ref = ctx.github.prRef(project.id, item.pr.number);
     if (ref && (ref.state === "merged" || ref.state === "closed")) {
-      prDecidedOutside(ctx, item, ref);
-      return loop;
+      return prDecidedOutside(ctx, item, ref) ? clearFailures(loop) : loop;
     }
     const last = Date.parse(item.nudges.ready_checked ?? item.nudges.ready);
     if (ctx.now().getTime() - last < READY_RECHECK_MS) return loop;
@@ -109,8 +108,7 @@ export async function advanceVerifying(
   }
   const { pr } = read;
   if (pr.ref.state === "merged" || pr.ref.state === "closed") {
-    prDecidedOutside(ctx, item, pr.ref);
-    return loop;
+    return prDecidedOutside(ctx, item, pr.ref) ? clearFailures(loop) : loop;
   }
   // What it changes, for overlap-aware scheduling of the queue (`overlap.ts`).
   ctx.prFiles.set(project.id, pr.ref.number, changedPaths(pr));
@@ -189,6 +187,10 @@ export async function advanceVerifying(
     ? Math.min(headAge, now.getTime() - Date.parse(item.nudges.verifying))
     : headAge;
   const ci = inspectCi(ctx, loop, item, read, { age, headAge }, kicking);
+  // A person's newest word on the issue or PR: unreadable is pending, never a pass.
+  const ownerComment = await ctx.github
+    .ownerComment(project.id, pr.ref.number, item.issue?.number ?? null, pr.headSha)
+    .catch(() => null);
   const { checks, outcome } = evaluateChecks({
     pr,
     issueTitle: item.issue?.title ?? item.title,
@@ -206,6 +208,7 @@ export async function advanceVerifying(
     ciAbsent: ci.absent,
     ciWait: ci.wait,
     ciInherited,
+    ownerComment,
     limits: project.factoryLimits,
     tuning: loop.tuning,
     largeChange: item.largeChange ?? null,
@@ -253,7 +256,9 @@ export async function advanceVerifying(
     return reviewerStalled(ctx, project, loop, current);
   }
 
-  // Every check passed: the merge queue merges it in its turn, or a person does.
+  // Every check passed: a successful run ends the failure streak.
+  loop = clearFailures(loop);
+  // The merge queue merges it in its turn, or a person does.
   if (!mayAutoMerge(current, project.factoryLimits) || !isFactoryMode(project.autonomyMode)) {
     current = leaveQueue(ctx, current);
     await readyForYou(ctx, project, current);

@@ -7,6 +7,7 @@ import type {
   SessionOptions,
   UserInput,
 } from "@codeden/contracts";
+import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { AsyncQueue } from "../async-queue";
 import { instantiateFixture, type ReplayFixture } from "./fixture";
@@ -184,7 +185,7 @@ export class ReplayProvider implements ProviderAdapter {
 
   models(): ModelInfo[] {
     const id = this.fixture.model ?? "recorded";
-    return [{ id, label: id, efforts: [], isDefault: true }];
+    return [{ id, label: id, efforts: [], isDefault: true, dataPolicy: UNKNOWN_MODEL_DATA_POLICY }];
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {

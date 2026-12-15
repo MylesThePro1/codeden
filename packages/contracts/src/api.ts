@@ -18,7 +18,13 @@ import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/ses
 import { ProjectExecutionBackend } from "./execution";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
-import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
+import {
+  BrokenExecutable,
+  ModelTraining,
+  ProjectModels,
+  ProviderInfo,
+  RuntimeResponse,
+} from "./provider";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -108,6 +114,8 @@ export const UpdateProjectRequest = z.object({
   pinned: z.boolean().optional(),
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
+  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10). */
+  blockTrainingModels: z.boolean().optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
    * isn't on GitHub and while Docker isn't available, with the reason.
@@ -340,6 +348,12 @@ export const SessionStartMeta = z.object({
   workspaceFallback: z.string().nullable(),
   forced: z.object({ reason: z.string(), conflictsWith: z.array(Id) }).nullable(),
   queuedBehind: z.array(Id),
+  /**
+   * The training label the session's model carried when the model was chosen (#10). A send is
+   * refused when the model's label has since become `may-train` in a project that blocks it.
+   * Absent: recorded before labels existed (counts as not `may-train`).
+   */
+  modelTraining: ModelTraining.optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
 });
@@ -595,6 +609,39 @@ export const RestoreInboxResponse = z.object({
   ids: z.array(Id),
 });
 export type RestoreInboxResponse = z.infer<typeof RestoreInboxResponse>;
+
+/** Most factory decisions one answer request covers. */
+export const INBOX_ANSWERS_MAX = 20;
+
+/** One factory decision's answer: its inbox item and what the user answered. */
+export const InboxAnswer = z.object({
+  id: Id,
+  answer: z.string().min(1).max(2_000),
+});
+export type InboxAnswer = z.infer<typeof InboxAnswer>;
+
+/**
+ * `POST /api/inbox/answers`: answer several factory decisions at once (one merged question
+ * covers repeats from several projects). Each answer goes to its item's own session as a user
+ * message, then the item is resolved with it; one with no session is only resolved. An answer is
+ * a message, never an approval.
+ */
+export const AnswerInboxRequest = z.object({
+  answers: z.array(InboxAnswer).min(1).max(INBOX_ANSWERS_MAX),
+});
+export type AnswerInboxRequest = z.infer<typeof AnswerInboxRequest>;
+
+/** What became of one answer: `ok` false with why (not a factory decision, no session reached). */
+export const AnswerInboxResult = z.object({
+  id: Id,
+  ok: z.boolean(),
+  error: z.string().optional(),
+});
+export type AnswerInboxResult = z.infer<typeof AnswerInboxResult>;
+
+/** One result per answer, in the order asked; one failure never stops the others. */
+export const AnswerInboxResponse = z.object({ results: z.array(AnswerInboxResult) });
+export type AnswerInboxResponse = z.infer<typeof AnswerInboxResponse>;
 
 /** `GET /api/inbox/counts`: the sidebar badge numbers. */
 export const InboxCounts = z.object({

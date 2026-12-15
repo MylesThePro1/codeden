@@ -42,6 +42,19 @@ export const asksAtEveryLevel = (risk: RiskAssessment): boolean =>
   risk.risky && (risk.codeden === true || risk.always === true);
 
 /**
+ * True for a verdict Full still asks about: what every level asks about, and the truly
+ * dangerous set the owner named for #17: secrets and credentials, writes or deletes outside
+ * the workspace, force pushes and other destructive git, and code downloaded to run.
+ */
+export const asksAtFull = (risk: RiskAssessment): boolean =>
+  asksAtEveryLevel(risk) ||
+  (risk.risky &&
+    (risk.action === "outside_worktree" ||
+      risk.action === "secrets" ||
+      risk.action === "git_destructive" ||
+      risk.action === "network"));
+
+/**
  * How severe a verdict is: the highest permission level that still asks about it. CodeDen's own
  * credentials (every level asks, and read-only sessions are refused) come before what else every
  * level asks about, then a write outside the worktree, which Full asks about, then the risks only

@@ -7,6 +7,7 @@ import type {
   GitHubIssueRef,
   GitHubPrRef,
   GitHubRepo,
+  InboxDecision,
   Item,
   JsonValue,
   McpServerState,
@@ -76,6 +77,10 @@ export const projects = sqliteTable(
     timezone: text("timezone"),
     /** Agent sessions run with `CI=true` (§4.2); the migration keeps it on for every project. */
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),
+    /** Block models that may train on what they are sent (#10); the migration keeps it on (fail closed). */
+    blockTrainingModels: integer("block_training_models", { mode: "boolean" })
+      .notNull()
+      .default(true),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
     executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
       .notNull()
@@ -184,7 +189,11 @@ export const turns = sqliteTable(
     /** What the turn was for (`TurnKind`, from its `turn.started`); null: `work`. */
     kind: text("kind").$type<TurnKind>(),
   },
-  (t) => [primaryKey({ columns: [t.sessionId, t.id] })],
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.id] }),
+    // Paging a transcript reads a thread's turns in start order (#27).
+    index("turns_thread").on(t.sessionId, t.threadId, t.startedAt),
+  ],
 );
 
 export const items = sqliteTable(
@@ -204,6 +213,8 @@ export const items = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.sessionId, t.id] }),
     index("items_thread").on(t.sessionId, t.threadId, t.position),
+    // A transcript page reads a few turns' items, not a whole thread's (#27).
+    index("items_turn").on(t.sessionId, t.threadId, t.turnId),
   ],
 );
 
@@ -225,6 +236,8 @@ export const inboxItems = sqliteTable(
     issue: json<GitHubIssueRef>("issue"),
     pr: json<GitHubPrRef>("pr"),
     automationRunId: text("automation_run_id"),
+    /** The structured question of a factory decision (`InboxItem.decision`); null otherwise. */
+    decision: json<InboxDecision>("decision"),
     /** How many times it happened (`InboxItem.attempts`): a failed run counts each retry. */
     attempts: integer("attempts").notNull().default(1),
     createdAt: text("created_at").notNull(),

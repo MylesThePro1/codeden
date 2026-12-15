@@ -30,6 +30,7 @@ function project(
     visionPath: ".codeden/VISION.md",
     factoryLimits: limits,
     killSwitch: false,
+    blockTrainingModels: true,
     timezone: null,
     agentCiEnv: true,
     execution: { backend: "local" as const },
@@ -289,6 +290,7 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "high",
         isDefault: true,
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
         contextWindow: 200_000,
       },
       {
@@ -298,6 +300,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high"],
         defaultEffort: "medium",
         contextWindow: 200_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "haiku",
@@ -305,6 +313,12 @@ export const providers: ProviderInfo[] = [
         description: "Fastest, for quick answers",
         efforts: [],
         contextWindow: 200_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
     ],
   },
@@ -335,6 +349,7 @@ export const providers: ProviderInfo[] = [
         defaultEffort: "medium",
         isDefault: true,
         contextWindow: 400_000,
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
       },
       {
         id: "gpt-6.1-sol-mini",
@@ -343,6 +358,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "low",
         contextWindow: 400_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "gpt-6-astra",
@@ -351,6 +372,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "high",
         contextWindow: 400_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "gpt-6-astra-mini",
@@ -359,6 +386,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "medium",
         contextWindow: 272_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "gpt-6-nova",
@@ -367,6 +400,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "medium",
         contextWindow: 272_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "gpt-5.6-luna",
@@ -375,6 +414,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "medium",
         contextWindow: 272_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "gpt-5.6-luna-mini",
@@ -383,6 +428,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "low",
         contextWindow: 272_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "gpt-5.5-terra",
@@ -391,6 +442,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         defaultEffort: "high",
         contextWindow: 200_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
     ],
   },
@@ -413,6 +470,12 @@ export const providers: ProviderInfo[] = [
         efforts: ["low", "medium", "high", "xhigh", "max"],
         isDefault: true,
         contextWindow: 1_000_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "openai/gpt-6.1-sol",
@@ -420,6 +483,12 @@ export const providers: ProviderInfo[] = [
         description: "OpenAI",
         efforts: ["low", "medium", "high", "xhigh"],
         contextWindow: 400_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "deepseek/deepseek-v4.1",
@@ -427,6 +496,12 @@ export const providers: ProviderInfo[] = [
         description: "DeepSeek",
         efforts: ["low", "high", "max"],
         contextWindow: 1_000_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "zai/glm-5.3",
@@ -434,6 +509,12 @@ export const providers: ProviderInfo[] = [
         description: "Z.AI",
         efforts: [],
         contextWindow: 200_000,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "ollama/qwen3.8:27b",
@@ -441,6 +522,12 @@ export const providers: ProviderInfo[] = [
         description: "Ollama (local)",
         efforts: [],
         contextWindow: 262_144,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
       {
         id: "opencode/iceman-free",
@@ -448,6 +535,12 @@ export const providers: ProviderInfo[] = [
         description: "OpenCode",
         efforts: [],
         contextWindow: 262_144,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
     ],
   },
@@ -473,10 +566,31 @@ export const providers: ProviderInfo[] = [
         description: "The model selected in Cursor's CLI (Cursor's own default)",
         efforts: [],
         isDefault: true,
+        dataPolicy: {
+          training: "unknown" as const,
+          retention: "unknown" as const,
+          source: null,
+          checkedAt: null,
+        },
       },
-      { id: "auto", label: "Auto", efforts: [] },
-      { id: "composer-2", label: "Composer 2", efforts: [] },
-      { id: "gpt-6.1-sol-high", label: "GPT-6.1 Sol High", efforts: [] },
+      {
+        id: "auto",
+        label: "Auto",
+        efforts: [],
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
+      {
+        id: "composer-2",
+        label: "Composer 2",
+        efforts: [],
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
+      {
+        id: "gpt-6.1-sol-high",
+        label: "GPT-6.1 Sol High",
+        efforts: [],
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
     ],
   },
   {
@@ -496,9 +610,25 @@ export const providers: ProviderInfo[] = [
       readOnly: true,
     },
     models: [
-      { id: "default", label: "Default", efforts: [], isDefault: true },
-      { id: "gemini-3-pro", label: "Gemini 3 Pro", efforts: ["low", "medium", "high"] },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", efforts: [] },
+      {
+        id: "default",
+        label: "Default",
+        efforts: [],
+        isDefault: true,
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
+      {
+        id: "gemini-3-pro",
+        label: "Gemini 3 Pro",
+        efforts: ["low", "medium", "high"],
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
+      {
+        id: "gemini-2.5-flash",
+        label: "Gemini 2.5 Flash",
+        efforts: [],
+        dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      },
     ],
   },
 ];

@@ -6,6 +6,7 @@ import {
   PanelLeftClose,
   Pin,
   Plus,
+  RotateCcw,
   Search,
   X,
 } from "lucide-react";
@@ -27,7 +28,7 @@ import { SidebarFooter } from "./sidebar-footer";
 
 /** Sessions appear under their project. The Inbox collects decisions across projects. */
 export function Sidebar({ width, onClose }: { width: number | string; onClose?: () => void }) {
-  const { data } = useSnapshot();
+  const { data, isPending, isError, error, refetch } = useSnapshot();
   const density = useLayoutStore((s) => s.density);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const openPalette = useUiStore((s) => s.setPaletteOpen);
@@ -128,6 +129,33 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         className="mt-3 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
       >
         <div className="flex min-w-0 flex-col gap-1 px-3 pb-3">
+          {!data && isPending && (
+            <div
+              role="status"
+              aria-label="Loading sessions"
+              className="flex flex-col gap-2 px-2 py-1"
+            >
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="h-6 animate-pulse rounded-md bg-sidebar-accent/60"
+                  style={{ width: `${90 - i * 12}%` }}
+                />
+              ))}
+            </div>
+          )}
+          {!data && isError && (
+            <div
+              role="alert"
+              className="mx-1 flex flex-col items-start gap-2 rounded-md border border-sidebar-border p-3"
+            >
+              <p className="text-xs font-medium">Couldn't load your sessions</p>
+              <p className="text-2xs text-muted-foreground">{error.message}</p>
+              <Button variant="outline" size="xs" onClick={() => void refetch()}>
+                <RotateCcw /> Retry
+              </Button>
+            </div>
+          )}
           {pinned.length > 0 && (
             <section aria-label="Pinned projects" className="flex flex-col gap-1">
               <div className="flex h-7 items-center gap-1.5 pt-1 pl-2">

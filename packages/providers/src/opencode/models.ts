@@ -1,5 +1,8 @@
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
-import { ReasoningEffort as ReasoningEffortSchema } from "@codeden/contracts";
+import {
+  ReasoningEffort as ReasoningEffortSchema,
+  UNKNOWN_MODEL_DATA_POLICY,
+} from "@codeden/contracts";
 import { DEFAULT_MODEL_ID } from "../util/model";
 import { modelId } from "./config";
 import type { OcModel, OcModelRef, OcProvider } from "./protocol";
@@ -19,6 +22,7 @@ export function fallbackOpenCodeModels(note?: string): ModelInfo[] {
       description: note ? `${CONFIGURED_MODEL}. ${note}` : CONFIGURED_MODEL,
       efforts: [],
       isDefault: true,
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     },
   ];
 }
@@ -54,6 +58,7 @@ export function modelInfoFromOpenCode(
     efforts: effortsOf(m),
     ...(isDefault ? { isDefault: true } : {}),
     ...(context && Number.isInteger(context) && context > 0 ? { contextWindow: context } : {}),
+    dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
   };
 }
 

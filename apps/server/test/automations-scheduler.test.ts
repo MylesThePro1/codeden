@@ -26,6 +26,7 @@ const project: Project = {
   visionPath: ".codeden/VISION.md",
   factoryLimits: {} as Project["factoryLimits"],
   killSwitch: false,
+  blockTrainingModels: true,
   timezone: "UTC",
   agentCiEnv: true,
   execution: { backend: "local" },

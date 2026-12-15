@@ -6,6 +6,7 @@ import type {
   ProviderStatus,
   SessionOptions,
 } from "@codeden/contracts";
+import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import {
   type ForkConversationOptions,
   type ProviderAdapter,
@@ -78,6 +79,7 @@ function fallbackModels(note?: string): ModelInfo[] {
       description: note ? `${CONFIGURED_MODEL}. ${note}` : CONFIGURED_MODEL,
       efforts: ["minimal", "low", "medium", "high", "xhigh"],
       isDefault: true,
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     },
   ];
 }

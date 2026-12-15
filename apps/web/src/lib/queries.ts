@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import { type CodeDenClient, useClient } from "./api";
+import { bounded } from "./bounded";
 import { sessionLoader } from "./session-batch";
 import type { TranscriptState } from "./transcript/reducer";
 
@@ -14,8 +15,9 @@ export function useSnapshot() {
   const client = useClient();
   return useQuery({
     queryKey: snapshotKey,
-    queryFn: () => client.getSnapshot(),
+    queryFn: () => bounded(client.getSnapshot(), "Loading the session list"),
     staleTime: Infinity,
+    retry: 1,
   });
 }
 
@@ -68,7 +70,7 @@ export const sessionRecordKey = (sessionId: string) => ["session-record", sessio
 function sessionRecordQuery(client: CodeDenClient, sessionId: string, enabled: boolean) {
   return {
     queryKey: sessionRecordKey(sessionId),
-    queryFn: () => sessionLoader(client)(sessionId),
+    queryFn: () => bounded(sessionLoader(client)(sessionId), "Loading the session"),
     enabled,
     staleTime: Infinity,
     retry: false,
@@ -83,6 +85,8 @@ function sessionRecordQuery(client: CodeDenClient, sessionId: string, enabled: b
 export function useSessionLookup(sessionId: string | undefined): {
   session: Session | undefined;
   loading: boolean;
+  error: Error | null;
+  retry: () => void;
 } {
   const client = useClient();
   const { data: snapshot } = useSnapshot();
@@ -92,6 +96,8 @@ export function useSessionLookup(sessionId: string | undefined): {
   return {
     session: listed ?? (fetch ? (record.data ?? undefined) : undefined),
     loading: Boolean(sessionId) && (!snapshot || (fetch && record.isLoading)),
+    error: fetch ? record.error : null,
+    retry: () => void record.refetch(),
   };
 }
 
@@ -184,6 +190,7 @@ export function useTranscript(
   transcript: TranscriptState | undefined;
   isLoading: boolean;
   error: Error | null;
+  retry: () => void;
 } {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -191,9 +198,14 @@ export function useTranscript(
   const item = opts.item;
   const query = useQuery({
     queryKey: ["session", sessionId, turns, item ?? null],
-    queryFn: () => client.getSessionSnapshot(sessionId ?? "", { turns, ...(item ? { item } : {}) }),
+    queryFn: () =>
+      bounded(
+        client.getSessionSnapshot(sessionId ?? "", { turns, ...(item ? { item } : {}) }),
+        "Loading the transcript",
+      ),
     enabled: Boolean(sessionId),
     staleTime: Infinity,
+    retry: 1,
   });
   const resynced = useRef(false);
   useEffect(() => {
@@ -214,7 +226,12 @@ export function useTranscript(
     });
   }, [client, queryClient, sessionId, seq]);
   const transcript = useTranscriptsStore((s) => (sessionId ? s.byId[sessionId] : undefined));
-  return { transcript, isLoading: query.isLoading, error: query.error };
+  return {
+    transcript,
+    isLoading: query.isLoading,
+    error: query.error,
+    retry: () => void query.refetch(),
+  };
 }
 
 /** The root turns before a loaded transcript's earliest one, and loading them a page at a time. */
@@ -235,10 +252,10 @@ export function useEarlierTurns(sessionId: string): EarlierTurns {
       const t = useTranscriptsStore.getState().byId[sessionId];
       const before = t?.rootThreadId ? t.threads[t.rootThreadId]?.turnIds[0] : undefined;
       if (!t || !before || t.earlierTurns === 0) return;
-      const snap = await client.getSessionSnapshot(sessionId, {
-        turns: TRANSCRIPT_PAGE_TURNS,
-        before,
-      });
+      const snap = await bounded(
+        client.getSessionSnapshot(sessionId, { turns: TRANSCRIPT_PAGE_TURNS, before }),
+        "Loading earlier turns",
+      );
       useTranscriptsStore.getState().load(snap);
     },
     onError: (error) => toast.error("Couldn't load earlier turns", { description: error.message }),

@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type {
-  FactoryDecisionRequest,
-  Item,
-  ItemOf,
-  Project,
-  RawEventEnvelope,
-  RespondRequest,
-  Session,
+import {
+  type FactoryDecisionRequest,
+  type InboxItem,
+  type Item,
+  type ItemOf,
+  isFactoryDecision,
+  normalizeInboxQuestion,
+  type Project,
+  type RawEventEnvelope,
+  type RespondRequest,
+  type Session,
 } from "@codeden/contracts";
 import { badRequest, errorMessage } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
@@ -28,7 +31,8 @@ export const UNATTENDED_ANSWER = [
   "Not asked: this project runs as a dark factory, so nobody is watching to answer. Decide yourself:",
   "- Follow the project vision. It wins over the current code: when the code doesn't match the vision (a different stack or architecture, say), the work that brings it in line comes first, as its own item, and work that would be thrown away by it waits.",
   "- Stay inside the vision's scope and the factory's limits, and prefer the smaller, reversible option.",
-  "Then call `factory_record_decision` with the question, what you decided and why, so the user can review and override it later, and carry on.",
+  "- First check the project's decision files (the vision, `.codeden/notes.md`, docs) for a question already settled: follow that answer instead of deciding again.",
+  "Then call `factory_record_decision` with the question, what you decided and why, so the user can review and override it later, and carry on. The same question in a project is recorded once, never asked again.",
   "Set `needsHuman: true` only for a protected area, a vision that is missing or contradicts itself, or something irreversible outside the code (deploys, releases, data, money). That flags it for the user without waiting: skip only the work that depends on it.",
   "If the user is talking to you directly in this conversation, ask them in your reply instead.",
 ].join("\n");
@@ -105,7 +109,9 @@ export async function answerProviderQuestion(
 
 /**
  * `factory_record_decision`: put a factory decision in front of the user (the inbox and the
- * daily digest). Also used for the PM's size allowances.
+ * daily digest). Also used for the PM's size allowances. A question the project already asked
+ * (open, answered or dismissed) is never asked again: nothing is raised, and the answer says
+ * whether it is still waiting or already settled.
  */
 export function recordDecision(
   ctx: FactoryContext,
@@ -115,7 +121,20 @@ export function recordDecision(
   if (!by.projectId) {
     throw badRequest("Only a project's sessions record factory decisions", "no_project");
   }
+  const earlier = recordedDecision(ctx, by.projectId, req.question);
+  if (earlier) {
+    const message =
+      earlier.status === "open"
+        ? "Already recorded: it is in the user's inbox, still waiting. Carry on."
+        : earlier.status === "resolved"
+          ? answeredByUser(earlier)
+            ? "Already settled by the user's answer. Follow it and carry on."
+            : "Already settled (its issue was closed, or the factory finished it). Carry on."
+          : "Already dismissed by the user. Carry on.";
+    return { inboxItemId: earlier.id, message };
+  }
   const id = `${DECISION_INBOX_PREFIX}${randomUUID()}`;
+  const session = by.sessionId ? ctx.repo.find(by.sessionId)?.session : undefined;
   raiseInbox(ctx, {
     id,
     kind: "message",
@@ -124,6 +143,12 @@ export function recordDecision(
     priority: req.needsHuman ? "high" : "low",
     projectId: by.projectId,
     sessionId: by.sessionId,
+    issue: session?.issue ?? null,
+    decision: {
+      question: oneSentence(req.question),
+      recommendation: req.decision,
+      options: req.options.slice(0, 3),
+    },
     title: `${req.needsHuman ? "Factory needs you" : "Factory decided"}: ${oneLine(req.question, 120)}`,
     body: [
       `**Question:** ${req.question}`,
@@ -133,8 +158,8 @@ export function recordDecision(
       `**Why:** ${req.reasoning}`,
       "",
       req.needsHuman
-        ? "The factory carried on with everything that doesn't depend on this. Reply in the session, or change the vision, to settle it."
-        : "Nothing waited on you. To change it, tell the project manager or edit the vision.",
+        ? "The factory carried on with everything that doesn't depend on this. Answer it here, reply in the session, or change the vision, to settle it."
+        : "Nothing waited on you. Answer it here to tell the session, or to change it tell the project manager or edit the vision.",
     ].join("\n"),
   });
   return {
@@ -143,6 +168,47 @@ export function recordDecision(
       ? "Recorded and flagged for the user. Don't wait: carry on with the work that doesn't depend on it."
       : "Recorded. Carry on.",
   };
+}
+
+/**
+ * The project's earlier decision on the same question (`normalizeInboxQuestion`), newest
+ * first: an open one, else one the user answered, else one they dismissed.
+ */
+function recordedDecision(
+  ctx: Pick<FactoryContext, "inbox">,
+  projectId: string,
+  question: string,
+): InboxItem | undefined {
+  const key = normalizeInboxQuestion(question);
+  const found: InboxItem[] = [];
+  for (const status of ["open", "resolved", "dismissed"] as const) {
+    found.push(
+      ...ctx.inbox
+        .list({ projectId, status })
+        .filter((i) => isFactoryDecision(i) && normalizeInboxQuestion(i.decision.question) === key),
+    );
+  }
+  return found[0];
+}
+
+/** Whether the user answered the decision (its resolution holds their answer). */
+function answeredByUser(item: InboxItem): boolean {
+  const r = item.resolution;
+  return (
+    typeof r === "object" &&
+    r !== null &&
+    !Array.isArray(r) &&
+    (r as { by?: unknown }).by === "user" &&
+    typeof (r as { answer?: unknown }).answer === "string"
+  );
+}
+
+/** One line, and one sentence: the question up to its first sentence end when it has several. */
+function oneSentence(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const first = line.match(/^.*?[.?!](?=\s|$)/)?.[0]?.trim();
+  const sentence = first || line;
+  return /[.?!]$/.test(sentence) ? sentence : `${sentence}?`;
 }
 
 function oneLine(text: string, max: number): string {

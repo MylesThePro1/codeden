@@ -4,13 +4,21 @@ import { AlertTriangle, CheckCheck, Inbox } from "lucide-react";
 import { useEffect, useState } from "react";
 import { EmptyState, SectionLabel } from "@/components/common/bits";
 import { DismissView, useBulkDismiss } from "@/components/inbox/bulk-dismiss";
+import { FactoryQuestionCard } from "@/components/inbox/factory-question-card";
 import { FOCUSED_ENTRY, InboxEntry, inboxEntryId } from "@/components/inbox/inbox-entry";
 import { pickable, SelectBar, useInboxSelection } from "@/components/inbox/select-bar";
 import { ConflictCard } from "@/components/project/conflict-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
-import { groupInbox, type InboxFilter, inboxCounts, splitForDismiss } from "@/lib/inbox";
+import {
+  FACTORY_QUESTIONS,
+  groupFactoryQuestions,
+  groupInbox,
+  type InboxFilter,
+  inboxCounts,
+  splitForDismiss,
+} from "@/lib/inbox";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "./page-header";
@@ -221,14 +229,22 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
                     {g.id === "run_failed" && <DismissFailedRuns items={g.items} />}
                   </div>
                   <div className="space-y-5">
-                    {g.items.map((item) => (
-                      <InboxEntry
-                        key={item.id}
-                        item={item}
-                        focused={item.id === focusItemId}
-                        select={selectFor(item)}
-                      />
-                    ))}
+                    {g.id === FACTORY_QUESTIONS
+                      ? groupFactoryQuestions(g.items).map((q) => (
+                          <FactoryQuestionCard
+                            key={q.key}
+                            group={q}
+                            focused={q.items.some((item) => item.id === focusItemId)}
+                          />
+                        ))
+                      : g.items.map((item) => (
+                          <InboxEntry
+                            key={item.id}
+                            item={item}
+                            focused={item.id === focusItemId}
+                            select={selectFor(item)}
+                          />
+                        ))}
                   </div>
                 </section>
               ))}

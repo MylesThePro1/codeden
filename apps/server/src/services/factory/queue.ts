@@ -9,10 +9,11 @@ import { approvalCovers } from "./approval";
 import { CONFLICTS_DETAIL } from "./checks";
 import type { FactoryContext } from "./context";
 import { fastMergeVerdict, noteProtectionForcesStrict, withMainCi } from "./fast-merge";
-import type { FactoryPr, MainSince } from "./github-port";
+import type { FactoryPr, MainSince, OwnerCommentRead } from "./github-port";
 import { waitsForMain } from "./inherited-ci";
 import { autoMerge, githubRefused, type MergeFailed, prDecidedOutside } from "./merge";
 import { markStuck } from "./outcomes";
+import { clearFailures } from "./policy";
 import {
   baseBranchOf,
   QUEUE_UPDATED,
@@ -182,8 +183,10 @@ export async function act(
     return nothing;
   }
   if (pr.ref.state === "merged" || pr.ref.state === "closed") {
-    prDecidedOutside(ctx, item, pr.ref);
-    return nothing;
+    return {
+      did: "nothing",
+      loop: prDecidedOutside(ctx, item, pr.ref) ? clearFailures(loop) : loop,
+    };
   }
   const sha = pr.headSha;
   if (sha && sha !== trackedHead(item)) ctx.recheckSoon?.(project.id);
@@ -203,6 +206,9 @@ export async function act(
     (pr.checks === "none" && ci?.state !== "skipped")
   )
     return nothing;
+  // The last gate before the merge: a person's newest word on the issue or PR holds it, and the
+  // next verification pass escalates it to them.
+  if (await ownerHolds(ctx, project, item, pr)) return nothing;
   return mergeOrUpdate(ctx, project, loop, item, pr, sha, pass);
 }
 
@@ -281,6 +287,46 @@ async function mergeOrUpdate(
     why = fast.strict;
   }
   return updateWithMain(ctx, project, loop, item, pr.ref.number, sha, main.behind, why);
+}
+
+/**
+ * Whether a person's newest comment on the issue or pull request holds the merge: the owner
+ * commented after the head commit. The PR leaves the queue and the next verification pass
+ * escalates it to them (`owner_comment`). GitHub that can't be read holds this attempt too,
+ * and tries again on the next pass.
+ */
+async function ownerHolds(
+  ctx: FactoryContext,
+  project: Project,
+  item: FactoryItem,
+  pr: FactoryPr,
+): Promise<boolean> {
+  let read: OwnerCommentRead;
+  try {
+    read = await ctx.github.ownerComment(
+      project.id,
+      pr.ref.number,
+      item.issue?.number ?? null,
+      pr.headSha,
+    );
+  } catch (error) {
+    note(ctx, item, `Could not read the owner's comments: ${errorMessage(error)}; trying again`);
+    return true;
+  }
+  const comment = read.comment;
+  if (!comment) return false;
+  if (!read.headAt) {
+    note(ctx, item, `Could not date the head commit to compare @${comment.author}'s comment`);
+    return true;
+  }
+  if (Date.parse(comment.at) <= Date.parse(read.headAt)) return false;
+  note(
+    ctx,
+    item,
+    `The owner commented after this head commit (@${comment.author}, ${comment.at}): waiting for them`,
+  );
+  leaveQueue(ctx, item);
+  return true;
 }
 
 /** GitHub's answer when branch protection wants the PR up to date before it merges. */

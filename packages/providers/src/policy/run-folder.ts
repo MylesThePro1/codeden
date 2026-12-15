@@ -1,7 +1,9 @@
 import { mostSevere, type RiskAssessment } from "./assessment";
+import { codedenAccess } from "./codeden-home";
 import { binName, CD, unwrap } from "./command-words";
 import { moveTo } from "./locations";
-import { isUnknownDir, type PathContext, pathApi } from "./paths";
+import { isTempRoot, isUnknownDir, isWritable, type PathContext, pathApi } from "./paths";
+import { powershellRead } from "./powershell-reads";
 import { programDenial } from "./read-only";
 import { matchesLong } from "./read-only-options";
 import { findPaths } from "./search-runs";
@@ -161,8 +163,26 @@ export function folderRisk(cmd: SimpleCommand, ctx: PathContext): RiskAssessment
   if (tokens.length === 0) return undefined;
   const bin = binName(tokens[0]);
   if (NAVIGATION.has(bin)) return undefined;
-  const reads = programDenial(bin, tokens.slice(1)) === undefined;
-  const risks = runFolders(cmd, ctx).flatMap((dir) => runsInRisk(dir, reads, ctx) ?? []);
+  // Whether it reads only matters outside the folders the session may write in, so it is
+  // worked out only when such a folder is met: most commands run in the worktree.
+  let reads: boolean | undefined;
+  const readsHere = (): boolean => {
+    if (reads !== undefined) return reads;
+    // PowerShell's reading cmdlets (and safe script blocks) first; the read-only allowlist after.
+    const powershell = powershellRead(cmd);
+    reads =
+      powershell === "reads" ||
+      (powershell === "unknown" && programDenial(bin, tokens.slice(1)) === undefined);
+    return reads;
+  };
+  const risks = runFolders(cmd, ctx).flatMap((dir) => {
+    const writable =
+      !isUnknownDir(dir) &&
+      (isWritable(dir, ctx) || isTempRoot(dir, ctx)) &&
+      codedenAccess(dir, ctx) === undefined;
+    if (writable) return [];
+    return runsInRisk(dir, readsHere(), ctx) ?? [];
+  });
   return risks.length > 0 ? mostSevere(risks) : undefined;
 }
 

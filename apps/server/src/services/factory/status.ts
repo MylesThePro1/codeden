@@ -6,7 +6,9 @@ import {
   type FactoryStatus,
   type FactoryWorkItem,
   type GitHubPrRef,
+  isActiveSession,
   isFactoryMode,
+  isFactorySession,
   LESSONS_IN_BRIEF,
   type Project,
   pipelineStep,
@@ -137,6 +139,21 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   const githubLogin = isFactoryMode(project.autonomyMode)
     ? await ctx.github.viewerLogin().catch(() => null)
     : null;
+  // Every working agent session counts, whoever started it; only the factory's hold its slots.
+  const agents = ctx.sessions.agents(projectId);
+  const working = agents.filter(isActiveSession);
+  const prs = pullRequests(ctx, project, all);
+  // Open PRs the project works on, each once: those linked to its agent sessions and the
+  // factory's own (a session's PR is often both).
+  const open = new Set<number>();
+  for (const s of agents) {
+    if (!s.pr || (s.pr.state !== "open" && s.pr.state !== "draft")) continue;
+    open.add(s.pr.number);
+  }
+  for (const p of prs) {
+    if (p.pr.state === "open" || p.pr.state === "draft") open.add(p.pr.number);
+  }
+  const wip = wipOf(ctx, project, loop);
   return {
     projectId,
     mode: project.autonomyMode,
@@ -147,6 +164,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     killSwitch: project.killSwitch,
     globalKillSwitch: globalKill,
     drain: drainStatus(ctx, projectId, loop),
+    resumeAfterRestart: loop.resumeAfterRestart,
     limits: project.factoryLimits,
     tuning: loop.tuning,
     spendToday: { usd: Math.round(spend.usd * 10_000) / 10_000, tokens: spend.tokens },
@@ -154,12 +172,15 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     mergesToday: loop.day === today ? loop.mergesToday : 0,
     stats: factoryStats(all, ctx.now()),
     consecutiveFailures: loop.consecutiveFailures,
-    activeSessions: ctx.sessions.activeCount(projectId),
-    wip: wipOf(ctx, project, loop),
+    activeSessions: working.length,
+    factorySessions: working.filter(isFactorySession).length,
+    // The factory's own count is never capped by the panel's PR list.
+    openPrs: Math.max(open.size, wip.openPrs),
+    wip,
     backlog: waiting.map(toWork),
     inProgress: active.map(toWork),
     mergeChecks: [...active, ...done].flatMap((i) => mergeChecks(ctx, i) ?? []).slice(0, 20),
-    pullRequests: pullRequests(ctx, project, all),
+    pullRequests: prs,
     recent: done.map(toWork),
     viewRecent: viewRecent.map(toWork),
     ignored: ignored.map((i) => workItem(i)),

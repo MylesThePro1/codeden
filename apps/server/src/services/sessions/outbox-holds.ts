@@ -1,9 +1,12 @@
 import { runnerErrorCode } from "../runner-port";
 
-/** Runner failures worth retrying: the runner is away or slow, not refusing the message. */
+/**
+ * Runner failures worth retrying: the runner is away, restarting (draining) or slow, not
+ * refusing the message.
+ */
 export function isTransientRunnerError(error: unknown): boolean {
   const code = runnerErrorCode(error);
-  return code === "runner_unavailable" || code === "timeout";
+  return code === "runner_unavailable" || code === "timeout" || code === "draining";
 }
 
 /** The provider's words when it refuses a turn because one is running. */

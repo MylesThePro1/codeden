@@ -5,6 +5,7 @@ import type {
   SessionOptions,
 } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
+import { withDataPolicy } from "../data-policy";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import type { ResolvedCommand } from "../util/exec";
@@ -75,6 +76,11 @@ export interface OpenCodeAdapterOptions {
   catalog?: CatalogPolling;
   /** How long the utility model's shared server is kept after its last job (tests shorten it). */
   utilityIdleMs?: number;
+  /**
+   * How long a session's server is kept after its last turn before it closes and the next
+   * message reopens it (tests shorten it); `0` keeps servers for the session's whole life.
+   */
+  idleTimeoutMs?: number;
   /** Waits before retrying a step that hit the shared OpenCode database's contention (#16). */
   databaseRetryDelaysMs?: readonly number[];
 }
@@ -159,7 +165,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
    */
   async projectModels(projectDir: string, opts: { refresh?: boolean } = {}) {
     await this.located();
-    return this.projectLists.list(this.executable(), projectDir, opts);
+    const listed = await this.projectLists.list(this.executable(), projectDir, opts);
+    // Per-project lists bypass `providerInfo`, so they carry the data-use label (#10) here.
+    return { ...listed, models: withDataPolicy(OPENCODE_PROVIDER_ID, listed.models) };
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
@@ -170,6 +178,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const listFor = () => this.projectLists.cached(opts.projectDir) ?? this.catalog.list();
     const session = new OpenCodeSession(opts, {
       executable,
+      ...(this.options.idleTimeoutMs !== undefined
+        ? { idleTimeoutMs: this.options.idleTimeoutMs }
+        : {}),
       ...(this.options.noGuardPlugin ? {} : { pluginDir: guardPluginDir() }),
       modelEfforts: (model) => modelEfforts(listFor(), model),
       contextWindow: (model) => {

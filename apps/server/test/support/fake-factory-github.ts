@@ -13,11 +13,19 @@ import type {
   FactoryPr,
   IssueAuthor,
   MainSince,
+  OwnerCommentRead,
   PrEvidence,
 } from "../../src/services/factory/github-port";
+import { isCodedenComment } from "../../src/services/github/issues";
 
 /** Main's head before anything merged. */
 const MAIN_START = "main0000000";
+
+/** Default when a comment was written: before every head, so it never blocks a merge. */
+const COMMENT_AT = "2026-01-01T00:00:00.000Z";
+
+/** Default date of a PR's head commit. */
+const HEAD_AT = "2026-06-01T00:00:00.000Z";
 
 /** A pull request in the scripted GitHub. */
 export interface FakePr extends FactoryPr {
@@ -48,6 +56,8 @@ export class FakeFactoryGithub implements FactoryGithub {
     body: string;
     author?: string;
     association?: GithubAuthorAssociation;
+    /** When it was written (default: `COMMENT_AT`, before every head). */
+    at?: string;
   }> = [];
   merges: Array<{ number: number; sha: string | null; title: string }> = [];
   reverts: Array<{ sha: string; prNumber: number }> = [];
@@ -133,6 +143,35 @@ export class FakeFactoryGithub implements FactoryGithub {
     return this.comments
       .filter((c) => c.number === number)
       .map((c) => ({ login: c.author ?? this.viewer, association: c.association ?? "none" }));
+  }
+
+  /** When each head commit was made (default `HEAD_AT`). */
+  headDates = new Map<string, string>();
+
+  async ownerComment(
+    _projectId: string,
+    prNumber: number,
+    issueNumber: number | null,
+    headSha: string | null,
+  ): Promise<OwnerCommentRead> {
+    if (!this.commentsReadable) throw new Error("GitHub is having a moment (502)");
+    const numbers = new Set([prNumber, ...(issueNumber ? [issueNumber] : [])]);
+    const owner = this.comments
+      .filter((c) => numbers.has(c.number))
+      .filter((c) => (c.association ?? "none") === "owner")
+      .filter((c) => !isCodedenComment(c.body))
+      .map((c) => ({
+        number: c.number,
+        author: c.author ?? this.viewer ?? "an owner",
+        at: c.at ?? COMMENT_AT,
+        url: `https://github.com/acme/app/issues/${c.number}#comment`,
+        body: c.body,
+      }))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    return {
+      comment: owner[0] ?? null,
+      headAt: headSha ? (this.headDates.get(headSha) ?? HEAD_AT) : null,
+    };
   }
 
   /** An issue opened on GitHub by `author` (what the sync would project). */

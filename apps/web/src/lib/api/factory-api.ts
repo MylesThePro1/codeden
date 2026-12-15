@@ -19,6 +19,7 @@ import {
   FactorySpotCheckResponse,
   FactoryStatus,
   FactoryStepTimes,
+  FinishAndPauseResponse,
   type KillSwitchMode,
   type KillSwitchRequestInit,
   KillSwitchResponse,
@@ -69,8 +70,13 @@ export interface FactoryApi {
   killSwitch(
     scope: { projectId: string } | "global",
     on: boolean,
-    opts?: { mode?: KillSwitchMode; drainLimitMin?: number | null },
+    opts?: { mode?: KillSwitchMode; drainLimitMin?: number | null; resumeAfterRestart?: boolean },
   ): Promise<KillSwitchResponse>;
+  /**
+   * **Finish and pause** in every factory project (safe restart, #18): each finishes its work
+   * in flight, saves its queue and resumes by itself when CodeDen next starts.
+   */
+  finishAndPause(): Promise<FinishAndPauseResponse>;
   /** Clear a pause and the failure count, and cancel a drain. */
   resume(projectId: string): Promise<FactoryLoop>;
   /**
@@ -178,6 +184,8 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
         { on, ...opts } satisfies KillSwitchRequestInit,
         (v) => KillSwitchResponse.parse(v),
       ),
+    finishAndPause: () =>
+      post("/factory/finish-and-pause", {}, (v) => FinishAndPauseResponse.parse(v)),
     resume: (id) => post(`${p(id)}/factory/resume`, {}, (v) => FactoryLoop.parse(v)),
     resetBudget: (id) => post(`${p(id)}/factory/reset-budget`, {}, (v) => FactoryStatus.parse(v)),
     tick: (id) => post(`${p(id)}/factory/tick`, {}, (v) => FactoryStatus.parse(v)),

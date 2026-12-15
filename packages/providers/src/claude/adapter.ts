@@ -5,6 +5,7 @@ import type {
   ReasoningEffort,
   SessionOptions,
 } from "@codeden/contracts";
+import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import {
   type ForkConversationOptions,
   type ProviderAdapter,
@@ -12,6 +13,7 @@ import {
   type RefreshModelsOptions,
   withFork,
 } from "../adapter";
+import { modelDataPolicy } from "../data-policy";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import type { ResolvedCommand } from "../util/exec";
@@ -65,10 +67,16 @@ const FALLBACK_MODELS: ModelInfo[] = [
     description: "Claude Code's default model",
     efforts: EFFORTS,
     isDefault: true,
+    dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
   },
-  { id: "opus", label: "Opus", efforts: EFFORTS },
-  { id: "sonnet", label: "Sonnet", efforts: EFFORTS },
-  { id: "haiku", label: "Haiku", efforts: [] },
+  { id: "opus", label: "Opus", efforts: EFFORTS, dataPolicy: modelDataPolicy("claude", "opus") },
+  {
+    id: "sonnet",
+    label: "Sonnet",
+    efforts: EFFORTS,
+    dataPolicy: modelDataPolicy("claude", "sonnet"),
+  },
+  { id: "haiku", label: "Haiku", efforts: [], dataPolicy: modelDataPolicy("claude", "haiku") },
 ];
 
 export interface ClaudeAdapterOptions {

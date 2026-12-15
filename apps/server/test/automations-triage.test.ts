@@ -80,6 +80,7 @@ describe("issue triage (§10)", () => {
       visionPath: ".codeden/VISION.md",
       factoryLimits: FactoryLimits.parse({}),
       killSwitch: false,
+      blockTrainingModels: true,
       timezone: null,
       agentCiEnv: true,
       execution: { backend: "local" },
