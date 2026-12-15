@@ -46,6 +46,8 @@ The **Control** page (in the sidebar) sends one instruction to several projects 
 
 Sending starts one agent session per assigned part in its project and returns the session ids, so every part is tracked work with its own link. The Control page keeps the batch in one place and follows each part's status (queued, working, needs you, done, failed) until it is done. Batches are stored in CodeDen's event log, so a restart or a reload keeps them; the preview itself is a draft until it is sent.
 
+Below it, **Model scores** shows factory work accepted, sent back and failed per provider and model across every project, builders and reviewers separate, over a selectable 7, 30 or 90 day window. See [the scorecard](software-factory.md#the-scorecard).
+
 ## Status digests
 
 Every time the orchestrator or a PM wakes (you message it, a notice arrives, another role asks it something), CodeDen prepends a fresh, compact status block to its input, so it knows the current state without spending a tool call:
