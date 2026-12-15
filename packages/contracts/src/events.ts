@@ -24,6 +24,7 @@ import { GITHUB_EVENT_PAYLOADS } from "./github";
 import { ConflictRecord, Notice } from "./orchestration";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
+import { SendOnceBatch } from "./send-once";
 import { Settings } from "./settings";
 import { Checkpoint, QueuedMessage, SetupStep } from "./workbench";
 
@@ -156,6 +157,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("notice.returned", z.object({ noticeIds: z.array(Id), at: Timestamp })),
   /** A start request matched running work; persisted with its `conflict` inbox item (§8.4). */
   globalEvent("conflict.created", z.object({ conflict: ConflictRecord })),
+  /** A Send once batch was sent: its parts and the sessions they started (Control page). */
+  globalEvent("send_once.sent", z.object({ batch: SendOnceBatch })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
   // GitHub sync (§9); `sessionId` is the PR's linked session when there is one.

@@ -109,6 +109,7 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "notice.delivered":
     case "notice.returned":
     case "conflict.created":
+    case "send_once.sent":
       applyOrchestrationProjection(tx, e);
       return [];
     case "github.synced":

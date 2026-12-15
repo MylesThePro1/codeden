@@ -1,10 +1,10 @@
 import type { EventOf } from "@codeden/contracts";
 import { eq, inArray } from "drizzle-orm";
-import { conflicts, notices } from "../../db/schema-orchestration";
+import { conflicts, notices, sendOnceBatches } from "../../db/schema-orchestration";
 import type { Tx } from "../../events/projection-db";
 
 type OrchestrationEvent = EventOf<
-  "notice.created" | "notice.delivered" | "notice.returned" | "conflict.created"
+  "notice.created" | "notice.delivered" | "notice.returned" | "conflict.created" | "send_once.sent"
 >;
 
 /** Project orchestration events (§8) inside the append transaction, so they can be rebuilt. */
@@ -60,6 +60,20 @@ export function applyOrchestrationProjection(tx: Tx, e: OrchestrationEvent): voi
           createdAt: conflict.createdAt,
         })
         .onConflictDoNothing()
+        .run();
+      return;
+    }
+    case "send_once.sent": {
+      const { batch } = e.payload;
+      const row = {
+        id: batch.id,
+        originalText: batch.originalText,
+        batch,
+        createdAt: batch.createdAt,
+      };
+      tx.insert(sendOnceBatches)
+        .values(row)
+        .onConflictDoUpdate({ target: sendOnceBatches.id, set: row })
         .run();
       return;
     }

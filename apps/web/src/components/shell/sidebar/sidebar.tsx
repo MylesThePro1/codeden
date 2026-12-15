@@ -8,6 +8,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Send,
   X,
 } from "lucide-react";
 import { Hotkey, SectionLabel } from "@/components/common/bits";
@@ -96,6 +97,10 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           </span>
           <span className="flex-1 font-medium">Orchestrator</span>
           {orchestrator && <StatusDot status={orchestrator.status} />}
+        </NavRow>
+        <NavRow href="/control" link={{ to: "/control" }}>
+          <Send className="size-4 text-muted-foreground" />
+          <span className="flex-1">Control</span>
         </NavRow>
         <NavRow href="/inbox" link={{ to: "/inbox" }}>
           <Inbox className="size-4 text-muted-foreground" />

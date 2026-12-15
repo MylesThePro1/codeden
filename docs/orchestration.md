@@ -40,6 +40,12 @@ Both chats show the role badge, the model, the running cost and a **Read-only** 
 
 ![The orchestrator summarising running work, items waiting on you and recent finishes](images/orchestrator.png)
 
+## Send once
+
+The **Control** page (in the sidebar) sends one instruction to several projects at once. Write the instruction naming the projects, for example "Storefront: fix the checkout button. Billing API: add a retry to the webhooks." CodeDen splits it into a part per project it names, and shows the split as an editable preview: each part's text can be rewritten, its project changed or cleared, parts removed and new ones added. A part that names no project is kept, marked unassigned, and reported back instead of started.
+
+Sending starts one agent session per assigned part in its project and returns the session ids, so every part is tracked work with its own link. The Control page keeps the batch in one place and follows each part's status (queued, working, needs you, done, failed) until it is done. Batches are stored in CodeDen's event log, so a restart or a reload keeps them; the preview itself is a draft until it is sent.
+
 ## Status digests
 
 Every time the orchestrator or a PM wakes (you message it, a notice arrives, another role asks it something), CodeDen prepends a fresh, compact status block to its input, so it knows the current state without spending a tool call:
