@@ -140,6 +140,10 @@ function candidateQuery(
     filters.push("ss.project_id = ?");
     params.push(query.projectId);
   }
+  if (query.sessionId) {
+    filters.push("ss.id = ?");
+    params.push(query.sessionId);
+  }
   if (query.role) {
     filters.push("ss.role = ?");
     params.push(query.role);

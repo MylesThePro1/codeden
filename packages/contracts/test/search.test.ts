@@ -48,6 +48,10 @@ describe("transcript search contracts", () => {
       limit: 5,
       projectId: "p1",
     });
+    // The in-session prompt jump (#91) scopes the search to one session.
+    expect(TranscriptSearchQuery.parse({ q: "cart", sessionId: "s1" })).toMatchObject({
+      sessionId: "s1",
+    });
     expect(TranscriptSearchQuery.safeParse({ q: "cart", limit: "101" }).success).toBe(false);
     expect(TranscriptSearchQuery.safeParse({ q: "   " }).success).toBe(false);
     expect(TranscriptSearchQuery.safeParse({ q: "x".repeat(201) }).success).toBe(false);
