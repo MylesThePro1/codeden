@@ -62,6 +62,7 @@ import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import { startWorkspace } from "./start-workspace";
+import type { TurnLimiter } from "./turn-limit";
 
 export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
@@ -78,6 +79,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   utility?: Pick<UtilityService, "handoffSummary">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
+  /**
+   * The global turn limit (`settings.sessions.maxActiveTurns`): at most that many agent turns
+   * run at once across every project. Without it nothing is limited.
+   */
+  turns?: TurnLimiter;
   /** Refuses starts a project's sandboxes can't host (`docs/remote-runners.md` §8). */
   sandboxes?: Pick<SandboxService, "assertStartable" | "wants"> &
     Partial<Pick<SandboxService, "assertPlacement" | "power" | "recordFor" | "identityFor">>;
@@ -126,6 +132,8 @@ export class SessionService {
    * waits in the queue, which moves on with the rest, instead of starting a turn on it.
    */
   private readonly retiring = new Set<string>();
+  /** Sessions whose turn waits for a free slot under the global turn limit. */
+  private readonly turnWaiting = new Set<string>();
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.holds = new OutboxHolds({
@@ -257,6 +265,8 @@ export class SessionService {
 
     const queued = queuedBehind.length > 0;
     const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    // Before it exists: a session that is created as `starting` would count as its own turn.
+    const admission = queued ? null : this.turnAdmission(session);
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -274,6 +284,15 @@ export class SessionService {
     repo.create(session, meta);
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
+    }
+    if (admission && !admission.ok) {
+      this.holdTurn(session, admission);
+      repo.setStartMeta(session.id, (m) => ({
+        ...(m ?? meta),
+        pending: { input: req.input && this.externalize(session, req.input), workspace },
+      }));
+      repo.update(session.id, (s) => ({ ...s, status: "queued" }));
+      return { status: "queued", sessionId: session.id, behind: [] };
     }
     this.launchInBackground(session.id, req.input, workspace);
     return { status: "started", sessionId: session.id };
@@ -331,6 +350,7 @@ export class SessionService {
 
   /** Start a queued session whose blockers finished (called by the queue). */
   startQueued(session: Session): void {
+    if (!this.admit(session)) return;
     const meta = this.deps.repo.find(session.id)?.startMeta;
     const pending = meta?.pending ?? { workspace: { mode: "worktree" as const } };
     this.deps.repo.setStartMeta(session.id, (m) => ({
@@ -387,6 +407,11 @@ export class SessionService {
     }
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
+    if (!this.admit(session)) {
+      const queued = this.enqueue(id, req.input, from, place);
+      this.holds.hold(id, true);
+      return queued;
+    }
     try {
       await this.sendNow(session, req.input, from);
     } catch (error) {
@@ -504,6 +529,7 @@ export class SessionService {
     const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
     this.holds.release(id);
+    this.clearTurnWait(id);
     if (session.status !== "queued" && session.status !== "created") {
       try {
         await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);
@@ -574,6 +600,10 @@ export class SessionService {
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    if (!this.admit(session, next.createdAt)) {
+      this.holds.hold(id, true);
+      return;
+    }
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);
@@ -628,7 +658,13 @@ export class SessionService {
     if (this.delivering.has(id)) return;
     const session = this.deps.repo.get(id);
     if (inArchivedProject(this.deps.projects, session) || isArchivedRoleSession(session)) return;
-    await this.sendNow(session, { text, attachments: [], from: "codeden" }, "codeden");
+    const input = { text, attachments: [], from: "codeden" as const };
+    if (!this.admit(session)) {
+      this.deps.outbox.push(id, input, "codeden");
+      this.holds.hold(id, true);
+      return;
+    }
+    await this.sendNow(session, input, "codeden");
   }
 
   sessionsWithQueuedMessages(): string[] {
@@ -717,6 +753,68 @@ export class SessionService {
     const status = this.deps.repo.find(id)?.session.status;
     if (!status || !FLUSHABLE.has(status)) return;
     setImmediate(() => void this.flushOutbox(id).catch(() => undefined));
+  }
+
+  /** Agent sessions with a turn on its way to a runner (they count against the turn limit). */
+  deliveringAgents(): number {
+    let n = 0;
+    for (const id of this.delivering) {
+      if (this.deps.repo.find(id)?.session.role === "agent") n += 1;
+    }
+    return n;
+  }
+
+  /** The turn limit's answer for the session, without recording it. */
+  private turnAdmission(session: Session, since?: string) {
+    return this.deps.turns?.admit(
+      {
+        sessionId: session.id,
+        projectId: session.projectId,
+        role: session.role,
+        ...(since ? { since } : {}),
+      },
+      this.deliveringAgents(),
+    );
+  }
+
+  /**
+   * Whether the session's next turn may start now. When it may not, the session says why and
+   * where it is in line (`TurnLimiter`), and the caller keeps the work queued.
+   */
+  private admit(session: Session, since?: string): boolean {
+    const admission = this.turnAdmission(session, since);
+    if (!admission) return true;
+    if (admission.ok) {
+      this.clearTurnWait(session.id);
+      return true;
+    }
+    this.holdTurn(session, admission);
+    return false;
+  }
+
+  private holdTurn(session: Session, admission: { reason: string }): void {
+    this.turnWaiting.add(session.id);
+    const current = this.deps.repo.find(session.id)?.session;
+    if (current) this.deps.turns?.hold(current, admission);
+  }
+
+  private clearTurnWait(id: string): void {
+    if (!this.turnWaiting.delete(id)) return;
+    this.deps.turns?.release(id);
+  }
+
+  /**
+   * A turn ended (or the limit changed): the turns held for a free slot look again. Their
+   * queued messages are delivered in order and queued sessions are drained by the lifecycle.
+   */
+  releaseTurnWaits(): void {
+    const held = [...this.turnWaiting];
+    this.turnWaiting.clear();
+    for (const id of held) {
+      this.deps.turns?.release(id);
+      this.holds.release(id);
+      if (this.deps.outbox.count(id) > 0) void this.flushOutbox(id).catch(() => undefined);
+    }
   }
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */

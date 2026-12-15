@@ -35,6 +35,8 @@ export interface LifecycleDeps {
  * old one is revoked once the runner has started it (`SessionLauncher`).
  */
 const ENDED = new Set(["stopped", "completed"]);
+/** Statuses in which the session is not holding a turn: a slot may have freed. */
+const TURN_OVER = new Set(["idle", "interrupted", "failed", "stopped", "completed"]);
 
 /**
  * Reacts to committed events: starts queued sessions whose blockers finished (§8.4 `wait`),
@@ -87,6 +89,8 @@ export class SessionLifecycle {
         sessionsChanged = true;
         const { session } = e.payload as { session: Session };
         if (ENDED.has(session.status)) this.deps.tokens.revokeSession(session.id);
+        // A finished turn frees a slot: held turns look again, oldest first.
+        if (TURN_OVER.has(session.status)) this.deps.sessions.releaseTurnWaits();
         const settled = session.status === "idle" || session.status === "failed";
         if (settled && this.deps.sessions.hasOutbox(session.id)) {
           setImmediate(() => void this.deps.sessions.flushOutbox(session.id));

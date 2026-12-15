@@ -98,9 +98,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export class SystemUsageSampler {
   private lastCpu: CpuReading | null = null;
+  private lastAvailable: number | null = null;
   private cached: { usage: SystemUsage; at: number } | null = null;
   private inflight: Promise<SystemUsage> | null = null;
   private gpuRetryAt = 0;
+
+  /** Free memory from the last sample, without measuring again; null before the first one. */
+  lastAvailableBytes(): number | null {
+    return this.lastAvailable;
+  }
 
   async sample(): Promise<SystemUsage> {
     const now = Date.now();
@@ -118,6 +124,7 @@ export class SystemUsageSampler {
       await sleep(FIRST_READING_GAP_MS);
     }
     const [gpus, available] = await Promise.all([this.gpus(), this.availableMemory()]);
+    this.lastAvailable = available;
     const next = readCpu(Date.now());
     this.lastCpu = next;
     const total = os.totalmem();
