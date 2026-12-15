@@ -131,9 +131,12 @@ describe("Codex requests under CodeDen's policy (§11.2)", () => {
       for (const cmd of ["git clean -fdx", "make clean", "git push --force origin main"]) {
         expect((await decide(at("/elsewhere", cmd), level)).asked, `${level}: ${cmd}`).toBe(true);
       }
-      // CodeDen's own home, another session's worktree included, asks even for a read.
+      // Writing in CodeDen's own home asks, and so does a read there at Auto; at Full a read
+      // of another session's worktree runs (#50).
       expect((await decide(at("/home/me/.codeden", "rm -rf *"), level)).asked).toBe(true);
-      expect((await decide(at("/home/me/.codeden/wt/p/s2", "git log"), level)).asked).toBe(true);
+      expect((await decide(at("/home/me/.codeden/wt/p/s2", "git log"), level)).asked).toBe(
+        level === "auto",
+      );
       // Input typed into a running terminal: its shell may have moved anywhere.
       expect((await decide(at("/w", "rm -rf build", "writeStdin"), level)).asked).toBe(true);
     }

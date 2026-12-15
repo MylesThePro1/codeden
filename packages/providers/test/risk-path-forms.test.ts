@@ -49,7 +49,7 @@ describe("Windows device paths", () => {
     expect(fromDevicePath("\\\\server\\share")).toBe("\\\\server\\share");
   });
 
-  it("reach CodeDen's credentials and home at every level", () => {
+  it("reach CodeDen's credentials at every level, and its home at Auto", () => {
     const p = new ClaudePolicy("full", win);
     for (const prefix of ["\\\\?\\", "\\\\.\\", "\\??\\"]) {
       for (const tool of ["Read", "Write"]) {
@@ -59,7 +59,11 @@ describe("Windows device paths", () => {
       }
     }
     const other = "//?/C:/Users/me/.codeden/wt/proj/other/x.ts";
-    expect(p.gate("Read", { file_path: other })).toMatchObject({ ask: true, action: "secrets" });
+    expect(new ClaudePolicy("auto", win).gate("Read", { file_path: other })).toMatchObject({
+      ask: true,
+    });
+    // #50: another session's worktree is readable at Full.
+    expect(p.gate("Read", { file_path: other })).toMatchObject({ ask: false });
     for (const ctx of [ps, auto]) {
       for (const command of [
         `cat "\\\\?\\${TOKEN}"`,

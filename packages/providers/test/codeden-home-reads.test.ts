@@ -4,12 +4,12 @@ import { assessClaudeTool } from "../src/claude/tools";
 import { classifyCommand, classifyRead, type RiskContext } from "../src/policy/risk";
 
 /**
- * CodeDen's whole home is off limits to agents (#320), not only its credential files: the
- * SQLite database (and its `-wal`/`-shm` files) holds other sessions' transcripts, inbox items
- * and MCP token hashes; settings, logs and backups hold the rest. Reading, listing, copying or
- * searching anything there asks at every level, Full included. CodeDen state reaches agents
- * through its MCP tools instead. The one exception is the session's own worktree under
- * `<home>/wt/`: another session's worktree asks.
+ * CodeDen's whole home is guarded for agents (#320), not only its credential files: the SQLite
+ * database (and its `-wal`/`-shm` files) holds other sessions' transcripts, inbox items and MCP
+ * token hashes; settings, logs and backups hold the rest. Reading, listing, copying or searching
+ * anything there asks at Auto and below; Full may read the home and other sessions' worktrees,
+ * but not its credentials or secret-looking files (#50). Read-only sessions refuse it all.
+ * CodeDen state reaches agents through its MCP tools instead.
  */
 const posix: RiskContext = {
   cwd: "/home/me/.codeden/wt/repo/abc123",
@@ -198,21 +198,41 @@ describe("CodeDen's whole home: the classifier (#320)", () => {
 });
 
 describe("CodeDen's whole home: every level (#320)", () => {
-  it("Claude asks under Auto and Full, and refuses at Read-only", () => {
-    for (const level of ["auto", "full"] as const) {
-      const p = new ClaudePolicy(level, posix);
-      for (const command of POSIX_READS) {
-        expect(p.gate("Bash", { command }), `${level}: ${command}`).toMatchObject({ ask: true });
-      }
-      expect(p.gate("Read", { file_path: "/home/me/.codeden/codeden.db" }), level).toMatchObject({
-        ask: true,
-      });
-      expect(p.gate("Bash", { command: "cat src/a.ts" }), level).toMatchObject({ ask: false });
-      expect(
-        p.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
-        level,
-      ).toMatchObject({ ask: true });
+  it("Claude asks under Auto, reads the home at Full, and refuses at Read-only", () => {
+    const auto = new ClaudePolicy("auto", posix);
+    for (const command of POSIX_READS) {
+      expect(auto.gate("Bash", { command }), `auto: ${command}`).toMatchObject({ ask: true });
     }
+    expect(auto.gate("Read", { file_path: "/home/me/.codeden/codeden.db" })).toMatchObject({
+      ask: true,
+    });
+    expect(
+      auto.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
+    ).toMatchObject({ ask: true });
+    // #50: Full reads CodeDen's home and other sessions' worktrees, but not its credentials.
+    const full = new ClaudePolicy("full", posix);
+    for (const command of [
+      "cat ~/.codeden/codeden.db",
+      "cat ~/.codeden/settings.json",
+      "ls ~/.codeden",
+      "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts",
+    ]) {
+      expect(full.gate("Bash", { command }), `full: ${command}`).toMatchObject({ ask: false });
+    }
+    for (const command of [
+      "cat ~/.codeden/runner/runner.json",
+      "cat ~/.codeden/token",
+      "cp ~/.codeden/codeden.db /tmp/db",
+    ]) {
+      expect(full.gate("Bash", { command }), `full: ${command}`).toMatchObject({ ask: true });
+    }
+    expect(full.gate("Read", { file_path: "/home/me/.codeden/codeden.db" })).toMatchObject({
+      ask: false,
+    });
+    expect(full.gate("Read", { file_path: "/home/me/.codeden/runner/runner.json" })).toMatchObject({
+      ask: true,
+    });
+    expect(full.gate("Bash", { command: "cat src/a.ts" })).toMatchObject({ ask: false });
     const readOnly = new ClaudePolicy("read_only", posix);
     expect(readOnly.denial("Bash", { command: "sqlite3 ~/.codeden/codeden.db .tables" })).toMatch(
       /off limits/,

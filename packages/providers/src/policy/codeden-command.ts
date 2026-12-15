@@ -3,13 +3,14 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
 } from "./codeden-home";
 import { listsCodedenHome, reachesHomeThroughFolder, reachesThroughFolder } from "./codeden-search";
 import { binName, CD, DISCARD, unwrap } from "./command-words";
-import type { PathContext } from "./paths";
-import { onlyReads } from "./read-only";
+import { isSecretPath, type PathContext } from "./paths";
+import { programDenial } from "./read-only";
 import { secretArgument } from "./secrets";
 import { type SimpleCommand, type WordPaths, wordPaths } from "./shell";
 
@@ -44,6 +45,19 @@ export function codedenCommand(
   const { tokens } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);
+  // A command that only reads may read CodeDen's home at Full (#50); one that writes there
+  // asks at every level. Its output feeding another command does not count as only reading.
+  const reading = !feeds && programDenial(bin, args) === undefined;
+  const homeRisk = (reason: string, reads: boolean, target: string): RiskAssessment =>
+    reads && !isSecretPath(target) && !looksCredential(target, ctx)
+      ? {
+          risky: true,
+          action: "outside_worktree",
+          reason,
+          codeden: true,
+          fullAllows: true,
+        }
+      : credentialsRisk(reason);
   for (const target of cmd.writes) {
     const access = DISCARD.test(target) ? undefined : codedenAccess(target, ctx);
     if (access) return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
@@ -55,21 +69,23 @@ export function codedenCommand(
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.codeden\codeden.db}`).
   for (const item of cmd.reads ?? []) {
     const access = codedenAccess(item, feeds ? ctx : forReading(ctx));
-    if (access) return credentialsRisk(`Reads ${CODEDEN_WHAT[access]}: ${item}`);
+    if (access) {
+      return homeRisk(`Reads ${CODEDEN_WHAT[access]}: ${item}`, !feeds && access === "home", item);
+    }
   }
   if (CD.has(bin)) return undefined;
   const paths = pathsOf(cmd);
-  const reads = (a: string) => touchesCodedenCredentials(a, ctx);
-  const touched = secretArgument(bin, args, [], reads, paths);
+  const credential = (a: string) => touchesCodedenCredentials(a, ctx);
+  const touched = secretArgument(bin, args, [], credential, paths);
   if (touched) return credentialsRisk(`Accesses CodeDen's own credentials: ${touched}`);
   const through = reachesThroughFolder(bin, args, ctx, feeds, paths);
   if (through) return credentialsRisk(`Reaches CodeDen's own credentials from ${through}`);
-  const home = !feeds && onlyReads(bin, args) ? forReading(ctx) : ctx;
+  const home = reading ? forReading(ctx) : ctx;
   const inHome = (a: string) => touchesCodedenHome(a, home);
   const opened = secretArgument(bin, args, [], inHome, paths);
-  if (opened) return credentialsRisk(`Accesses CodeDen's own home: ${opened}`);
+  if (opened) return homeRisk(`Accesses CodeDen's own home: ${opened}`, reading, opened);
   const listed = listsCodedenHome(bin, args, home);
-  if (listed) return credentialsRisk(`Lists CodeDen's own home: ${listed}`);
+  if (listed) return homeRisk(`Lists CodeDen's own home: ${listed}`, reading, listed);
   const below = reachesHomeThroughFolder(bin, args, home, feeds, paths);
-  return below ? credentialsRisk(`Reaches CodeDen's own home from ${below}`) : undefined;
+  return below ? homeRisk(`Reaches CodeDen's own home from ${below}`, reading, below) : undefined;
 }

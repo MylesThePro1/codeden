@@ -73,8 +73,9 @@ describe("scripts read on the input", () => {
       "source <(echo 'rm -rf /other')",
       ". <(echo 'rm -rf /other')",
       "sh < <(echo 'rm -rf /other')",
-      "echo 'cat /home/me/.codeden/install.json' | sh",
     ]);
+    // #50: reading CodeDen's home (not its credentials) runs at Full, asks at Auto.
+    asksAtAuto(["echo 'cat /home/me/.codeden/install.json' | sh"]);
     asksAtBoth(["echo 'Remove-Item C:\\other -Recurse' | pwsh -Command -"], ps);
   });
 

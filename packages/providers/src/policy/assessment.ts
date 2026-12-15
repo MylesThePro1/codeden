@@ -20,6 +20,12 @@ export type RiskAssessment =
        * (`./provider-logins`), which would hand over the user's account.
        */
       always?: true;
+      /**
+       * A read of CodeDen's own home or another session's worktree (#50): Full runs it without
+       * asking, Auto and below still ask, and read-only sessions still refuse it (`codeden`).
+       * Ranked below every other risk, so it never hides one.
+       */
+      fullAllows?: true;
     };
 
 export const SAFE: RiskAssessment = { risky: false };
@@ -47,12 +53,13 @@ export const asksAtEveryLevel = (risk: RiskAssessment): boolean =>
  * the workspace, force pushes and other destructive git, and code downloaded to run.
  */
 export const asksAtFull = (risk: RiskAssessment): boolean =>
-  asksAtEveryLevel(risk) ||
-  (risk.risky &&
-    (risk.action === "outside_worktree" ||
-      risk.action === "secrets" ||
-      risk.action === "git_destructive" ||
-      risk.action === "network"));
+  risk.risky &&
+  risk.fullAllows !== true &&
+  (asksAtEveryLevel(risk) ||
+    risk.action === "outside_worktree" ||
+    risk.action === "secrets" ||
+    risk.action === "git_destructive" ||
+    risk.action === "network");
 
 /**
  * How severe a verdict is: the highest permission level that still asks about it. CodeDen's own
@@ -62,6 +69,8 @@ export const asksAtFull = (risk: RiskAssessment): boolean =>
  */
 function severity(risk: RiskAssessment): number {
   if (!risk.risky) return 0;
+  // A read Full allows ranks above no risk at all, and below every risk that asks.
+  if (risk.fullAllows === true) return 0.5;
   if (risk.codeden === true) return 4;
   if (risk.always === true) return 3;
   return risk.action === "outside_worktree" ? 2 : 1;

@@ -217,7 +217,6 @@ describe("ordinary work in a worktree under CodeDen's home asks at no level (#66
       const p = new ClaudePolicy(level, win);
       for (const command of [
         "cat /c/Users/me/.codeden/runner/runner.json",
-        'cd "C:\\Users\\me\\.codeden\\wt\\proj\\other" && git status',
         'rm -rf "$(pwd)/../other"',
       ]) {
         expect(p.gate("Bash", { command }), `${level} ${command}`).toMatchObject({ ask: true });
@@ -226,5 +225,9 @@ describe("ordinary work in a worktree under CodeDen's home asks at no level (#66
         p.gate("Write", { file_path: "C:\\Users\\me\\.codeden\\settings.json" }),
       ).toMatchObject({ ask: true });
     }
+    // #50: reading a sibling worktree runs at Full; Auto still asks.
+    const sibling = 'cd "C:\\Users\\me\\.codeden\\wt\\proj\\other" && git status';
+    expect(new ClaudePolicy("auto", win).gate("Bash", { command: sibling }).ask).toBe(true);
+    expect(new ClaudePolicy("full", win).gate("Bash", { command: sibling }).ask).toBe(false);
   });
 });
