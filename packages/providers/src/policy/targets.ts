@@ -138,13 +138,21 @@ export function classifyGlob(
   const reading = forReading({ ...ctx, dir });
   const reaching = alts.filter((alt) => touchesCodedenHome(alt, reading));
   if (reaching.length === 0) return SAFE;
-  // Listing only another worktree under `<home>/wt/` is a read Full allows (#50), refused
-  // for read-only sessions like the home reads in `classifyRead`.
-  if (reaching.every((alt) => inWorktrees(alt, reading) && !looksCredential(alt, reading))) {
+  // Listing the home is a read Full allows like `ls` there (#50, #70 review), refused for
+  // read-only sessions like the home reads in `classifyRead`; a credential-looking name or
+  // a credential file keeps the every-level verdict (checked above for the files).
+  if (
+    reaching.every(
+      (alt) => !looksCredential(alt, reading) && !touchesCodedenCredentials(alt, reading),
+    )
+  ) {
+    const wtOnly = reaching.every((alt) => inWorktrees(alt, reading));
     return {
       risky: true,
       action: "outside_worktree",
-      reason: `Lists another worktree: ${pattern}`,
+      reason: wtOnly
+        ? `Lists another worktree: ${pattern}`
+        : `Lists CodeDen's own home: ${pattern}`,
       codeden: true,
       fullAllows: true,
     };

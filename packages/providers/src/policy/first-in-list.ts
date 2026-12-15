@@ -10,8 +10,10 @@ import type { RiskContext } from "./targets";
 /**
  * The walk the risk classifier (`./risk`) makes over a whole command line before anything else
  * (§11.2), for what every level asks about: CodeDen's own home and credentials, an agent CLI's
- * login, an agent's allow-list. The first verdict a check gives anywhere wins, so an earlier
- * ordinary risk (`cat .env; …`) can't hide one of those.
+ * login, an agent's allow-list. `firstInList` gives the first verdict a check gives anywhere,
+ * so an earlier ordinary risk (`cat .env; …`) can't hide one of those; `allInList` gives them
+ * all, for checks whose later verdicts matter more than an earlier Full-allows one (#70 review:
+ * a home read must not hide a credential read later in the same line).
  */
 
 /**
@@ -44,6 +46,34 @@ export function firstInList(
   check: CommandCheck,
   feeds = false,
 ): RiskAssessment | undefined {
+  const out: RiskAssessment[] = [];
+  walkInList(list, given, depth, check, feeds, out, true);
+  return out[0];
+}
+
+/** Every verdict `check` gives anywhere in `list`, in the order the walk reaches them. */
+export function allInList(
+  list: SimpleCommand[],
+  given: RiskContext,
+  depth: number,
+  check: CommandCheck,
+  feeds = false,
+): RiskAssessment[] {
+  const out: RiskAssessment[] = [];
+  walkInList(list, given, depth, check, feeds, out, false);
+  return out;
+}
+
+/** The shared walk behind `firstInList`/`allInList`; true when the walk stopped (first hit, or too many locations). */
+function walkInList(
+  list: SimpleCommand[],
+  given: RiskContext,
+  depth: number,
+  check: CommandCheck,
+  feeds: boolean,
+  out: RiskAssessment[],
+  firstOnly: boolean,
+): boolean {
   let heres = [withFunctions(list, given)];
   let head = 0;
   for (const [i, cmd] of list.entries()) {
@@ -53,12 +83,17 @@ export function firstInList(
     for (const here of heres) {
       const inside = within(here, cmd, feed);
       for (const nested of cmd.nested) {
-        const found = firstInList(nested, inside, depth, check, true);
-        if (found) return found;
+        if (walkInList(nested, inside, depth, check, true, out, firstOnly) && firstOnly) {
+          return true;
+        }
       }
       for (const ran of ranLists(cmd, inside)) {
-        const found = firstInList(ran.list, ran.ctx, depth, check, feeds || piped);
-        if (found) return found;
+        if (
+          walkInList(ran.list, ran.ctx, depth, check, feeds || piped, out, firstOnly) &&
+          firstOnly
+        ) {
+          return true;
+        }
       }
       const scripts = [
         ...scriptsOf(cmd, here, depth, feed),
@@ -68,20 +103,27 @@ export function firstInList(
         const into = feeds || piped || script.feeds === true;
         const there = scriptContext(script, cmd, inside);
         for (const inner of readings(script, there)) {
-          const found = firstInList(inner, there, depth + 1, check, into);
-          if (found) return found;
+          if (walkInList(inner, there, depth + 1, check, into, out, firstOnly) && firstOnly) {
+            return true;
+          }
         }
       }
       for (const one of withKept(cmd)) {
         const found = check(one, here, feeds || piped);
-        if (found) return found;
+        if (found) {
+          out.push(found);
+          if (firstOnly) return true;
+        }
       }
     }
     heres = locationsThrough(cmd, heres);
     // A location past the limit isn't checked, so it may be CodeDen's home: every level asks.
-    if (heres.length > MAX_LOCATIONS) return TOO_MANY_LOCATIONS;
+    if (heres.length > MAX_LOCATIONS) {
+      out.push(TOO_MANY_LOCATIONS);
+      return true;
+    }
   }
-  return undefined;
+  return false;
 }
 
 /** The pipe the command at `i` reads: the command at its `head`, and whether others sit between. */

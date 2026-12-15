@@ -18,7 +18,7 @@ import { downloadWrites } from "./downloads";
 import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { externalAction } from "./external-actions";
-import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
+import { allInList, feedOf, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit, discardsWork } from "./git";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
@@ -119,18 +119,20 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
     // What every level asks about, looked for across the whole command first: CodeDen's own home
     // and credentials (and a command run there), an agent CLI's login, then a write of an agent's
     // own allow-list.
-    // Checked in order, as before: a verdict Full does not allow ends the search here, so
-    // the common dangerous command costs one walk, not four.
-    const checks: RiskAssessment[] = [];
-    const home = firstInList(list, ctx, 0, codedenCommand);
-    if (home) checks.push(home);
+    // Every verdict, not the first (#70 review): a Full-allows home read early in the line
+    // must not hide a credential access later in it. Checked in order, as before: a verdict
+    // Full does not allow ends the search here, so the common dangerous command costs one
+    // walk over the home checks, not four.
+    const homeChecks = allInList(list, ctx, 0, codedenCommand);
+    const checks: RiskAssessment[] = [...homeChecks];
+    const home = homeChecks.length > 0 ? mostSevere(homeChecks) : undefined;
     if (!home || allowsAtFull(home)) {
       for (const check of [
-        firstInList(list, ctx, 0, (cmd, here) => codedenFolderRisk(cmd, here)),
-        firstInList(list, ctx, 0, (cmd, here) => providerLoginCommand(cmd, here)),
-        firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here)),
+        (cmd: SimpleCommand, here: RiskContext) => codedenFolderRisk(cmd, here),
+        (cmd: SimpleCommand, here: RiskContext) => providerLoginCommand(cmd, here),
+        (cmd: SimpleCommand, here: RiskContext) => agentPermissionsCommand(cmd, here),
       ]) {
-        if (check) checks.push(check);
+        checks.push(...allInList(list, ctx, 0, check));
       }
     }
     const always = checks.length > 0 ? mostSevere(checks) : undefined;

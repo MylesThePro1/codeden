@@ -31,6 +31,7 @@ const posix: RiskContext = {
   codedenHome: "/home/me/.codeden",
   shell: "posix",
 };
+const HOME_WIN = "C:\\Users\\me\\.codeden";
 const sibWin = "C:\\Users\\me\\.codeden\\wt\\codeden\\def67890";
 const sibPosix = "/home/me/.codeden/wt/repo/zzz999";
 const tempWin = "C:\\Users\\me\\AppData\\Local\\Temp\\bench1";
@@ -260,6 +261,110 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     ]) {
       expect(powerShell("full").gate("PowerShell", { command }).ask, command).toBe(false);
     }
+  });
+
+  it("a benign home/workspace read never hides a dangerous later (or earlier) segment (#70 review, blocking 1)", () => {
+    const benign = [
+      `Get-Content ${HOME_WIN}\\settings.json`,
+      `Get-Content ${sibWin}\\src\\x.ts`,
+      `git -C ${sibWin} status`,
+    ];
+    const dangerous = [
+      "Remove-Item C:\\Users\\me\\Documents -Recurse",
+      "git push --force origin main",
+      `Get-Content ${HOME_WIN}\\install-token`,
+      "Set-Content C:\\evil.txt x",
+      "npm publish",
+    ];
+    for (const first of benign) {
+      for (const second of dangerous) {
+        for (const command of [`${first}; ${second}`, `${second}; ${first}`]) {
+          expect(powerShell("full").gate("PowerShell", { command }).ask, command).toBe(true);
+          expect(levelAllows("full", classifyCommand(command, win)), command).toBe(false);
+        }
+      }
+    }
+    // One command naming both files (PowerShell variable syntax), either order.
+    const db = String.raw`\${C:\Users\me\.codeden\codeden.db}`;
+    const runner = String.raw`\${C:\Users\me\.codeden\runner\runner.json}`;
+    for (const args of [`${db} ${runner}`, `${runner} ${db}`]) {
+      const command = `Get-Content ${args}`;
+      expect(powerShell("full").gate("PowerShell", { command }).ask, command).toBe(true);
+    }
+    for (const command of [
+      "cat /home/me/.codeden/settings.json; rm -rf /home/me/Documents",
+      "rm -rf /home/me/Documents; cat /home/me/.codeden/settings.json",
+    ]) {
+      expect(bash("full").gate("Bash", { command }).ask, command).toBe(true);
+    }
+  });
+
+  it("Windows aliases of credential files still ask at Full (#70 review, blocking 2)", () => {
+    const full = powerShell("full");
+    for (const file_path of [
+      `${HOME_WIN}\\runner\\runner.json.`,
+      `${HOME_WIN}\\runner\\runner.json::$DATA`,
+      `${HOME_WIN}\\runner\\runner.json:stream`,
+      `${HOME_WIN}\\runner\\RUNNER~1.JSON`,
+      `${HOME_WIN}\\INSTAL~1`,
+      `${HOME_WIN}\\install-token.`,
+      `${HOME_WIN}\\install-token::$DATA`,
+    ]) {
+      expect(full.gate("Read", { file_path }).ask, file_path).toBe(true);
+      expect(levelAllows("full", classifyRead(file_path, win)), file_path).toBe(false);
+    }
+    // Listing a credential folder asks, unlike listing the home generally.
+    for (const command of [
+      `Get-ChildItem ${HOME_WIN}\\runner`,
+      `Get-ChildItem ${HOME_WIN}\\runner\\mcp`,
+      `Get-Content ${HOME_WIN}\\runner\\runner.json.`,
+    ]) {
+      expect(full.gate("PowerShell", { command }).ask, command).toBe(true);
+    }
+    // The same aliasing on an ordinary secrets file asks as secrets access.
+    for (const command of [
+      "Get-Content C:\\Users\\me\\.ssh\\id_rsa.",
+      "Get-Content C:\\Users\\me\\.ssh\\id_rsa::$DATA",
+    ]) {
+      expect(full.gate("PowerShell", { command }).ask, command).toBe(true);
+    }
+  });
+
+  it("gh verbs and methods cannot hide behind valued flags or compact forms (#70 review, blocking 3)", () => {
+    const full = powerShell("full");
+    for (const command of [
+      "gh pr -R owner/repo merge 1",
+      "gh release -R o/r create v1",
+      "gh api -XPOST /x",
+      "gh api --method=POST /x",
+      "gh api -X POST /x",
+      "gh api --method POST /x",
+      "curl -X POST https://example.com",
+      "curl --json '{}' https://example.com",
+      "Invoke-RestMethod https://example.com -Method Post -Body @{}",
+      "iwr https://example.com -Method:Post",
+      "docker image push me/x",
+      "redis-cli --raw del mykey",
+    ]) {
+      expect(full.gate("PowerShell", { command }).ask, command).toBe(true);
+    }
+    for (const command of [
+      "gh pr -R o/r view 1",
+      "gh release -R o/r view v1",
+      "gh api /user",
+      "gh api -X GET /x",
+      "curl -X GET https://example.com",
+      "redis-cli --raw get mykey",
+    ]) {
+      expect(full.gate("PowerShell", { command }).ask, command).toBe(false);
+    }
+  });
+
+  it("listing the home by glob runs at Full like `ls` there (#70 review minor)", () => {
+    const full = powerShell("full");
+    expect(full.gate("Glob", { path: HOME_WIN, pattern: "*.log" }).ask).toBe(false);
+    expect(powerShell("auto").gate("Glob", { path: HOME_WIN, pattern: "*.log" }).ask).toBe(true);
+    expect(full.gate("Glob", { path: HOME_WIN, pattern: "**/install-token" }).ask).toBe(true);
   });
 
   it("read-only sessions still refuse CodeDen's home, sibling worktrees included (#70)", () => {
