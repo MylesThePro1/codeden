@@ -218,6 +218,15 @@ export function ProviderSettings() {
             onCheckedChange={(v) => update({ providers: { autoSwitchOnLimit: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Switch back up when a higher model is healthy again"
+          help="A model that hit its usage limit or stayed unavailable is benched, then checked with a cheap probe (never a real turn) once its cooldown expires — growing longer each time it still fails. When a higher model in the list answers again, CodeDen moves the session back up to it between turns, after at least five minutes on the current model, and says why in the chat. A model that may train is still never chosen for a project that blocks it. Off: no probing and no switching back up this way; a role still returns once a usage limit resets."
+        >
+          <Switch
+            checked={settings.providers.autoHealthSwitch}
+            onCheckedChange={(v) => update({ providers: { autoHealthSwitch: v } })}
+          />
+        </SettingRow>
       </SettingsSection>
       <ModelVisibilitySettings />
       <CustomModelSettings />

@@ -91,6 +91,12 @@ export type StoredStartMeta = SessionStartMeta & {
    * notice per model, kept across restarts (`RoleLimitSwitch.noticeRemoved`).
    */
   noticedRemovedModels?: string[];
+  /**
+   * When this session landed on its current provider+model by an automatic switch (#80
+   * health, or a limit/endpoint switch): the minimum dwell before it may switch back up
+   * starts here. Absent: stamped on first sight, so a restart restarts the dwell.
+   */
+  modelSince?: string;
   /** A fork's workspace plan (§9): prepared before any start until the worktree exists. */
   forkStart?: ForkStart | null;
   /**
