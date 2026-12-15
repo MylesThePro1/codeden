@@ -55,6 +55,8 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `--append-system-prompt` is sent on every start and resume and survives compaction.
   systemPrompt: true,
+  // The utility model makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];

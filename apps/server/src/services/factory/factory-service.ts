@@ -20,6 +20,7 @@ import {
   type FactoryLoopState,
   type FactoryModelScores,
   type FactoryPlanRoundRequest,
+  type FactoryProofResponse,
   type FactoryReleaseRequest,
   type FactoryReproductionReport,
   type FactoryRetryMode,
@@ -80,6 +81,7 @@ import { PrFiles } from "./overlap";
 import { reportReproduction, submitAnalysis } from "./pipeline";
 import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
+import { buildProof } from "./proof";
 import { ProviderBackoffStore } from "./provider-backoffs";
 import { revertsOnResume } from "./revert";
 import { buildModelScores, buildScorecard } from "./scorecard";
@@ -360,6 +362,11 @@ export class FactoryService {
 
   status(projectId: string): Promise<FactoryStatus> {
     return buildStatus(this.ctx, projectId);
+  }
+
+  /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live state. */
+  proof(): FactoryProofResponse {
+    return buildProof(this.data, this.deps.projects.list());
   }
 
   vision(projectId: string): VisionResponse {

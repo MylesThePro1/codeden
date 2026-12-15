@@ -90,6 +90,10 @@ export interface OrchestrationDeps {
   timezone?: () => string;
   /** Ids of the providers ready for new work (installed, signed in), for a role's fallback. */
   readyProviders?: () => Promise<string[]>;
+  /** The global per-model health registry (#80); without it, no probing or switching up. */
+  modelHealth?: import("./model-health").ModelHealth;
+  /** A cheap health probe of one target (#80), wired from the runner in `container.ts`. */
+  healthProbe?: (target: import("./role-fallback").ModelTarget) => Promise<boolean>;
   /** The factory loop of a project, for the status digest (null outside the factory modes). */
   factoryLoop?: (projectId: string) => ProjectStatus["factory"];
   options?: OrchestrationOptions;
@@ -136,6 +140,8 @@ export class OrchestrationService {
       ...deps,
       roles: this.roles,
       ready: deps.readyProviders,
+      health: deps.modelHealth,
+      probe: deps.healthProbe,
       timezone: () => this.timezone(),
     });
     this.notices = new NoticeStore(deps.db, deps.store);
@@ -229,6 +235,7 @@ export class OrchestrationService {
     });
     this.delivery.rearm();
     this.reminders.start();
+    this.limits.startHealth();
   }
 
   stop(): void {

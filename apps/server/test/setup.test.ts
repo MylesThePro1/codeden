@@ -58,8 +58,12 @@ describe("detection parsers", () => {
           { id: "zai", name: "Z.AI", connections: [] },
         ]),
       ),
-    ).toEqual({ providers: ["Anthropic", "Google"], authMethod: "api key, environment" });
-    expect(parseOpenCodeAuth("[]")).toEqual({ providers: [], authMethod: null });
+    ).toEqual({
+      providers: ["Anthropic", "Google"],
+      providerIds: ["anthropic", "google"],
+      authMethod: "api key, environment",
+    });
+    expect(parseOpenCodeAuth("[]")).toEqual({ providers: [], providerIds: [], authMethod: null });
     expect(parseOpenCodeAuth("not json")).toBeNull();
   });
 
