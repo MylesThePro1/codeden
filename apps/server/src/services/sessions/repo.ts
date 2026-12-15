@@ -33,6 +33,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToInbox, rowToItemRecord, rowToSession, rowToTurn } from "../../db/rows";
 import { automationRuns, checkpoints, inboxItems, items, sessions, turns } from "../../db/schema";
@@ -213,7 +214,10 @@ export class SessionRepo {
 
   setStartMeta(id: string, change: (meta: StoredStartMeta | null) => StoredStartMeta): void {
     const meta = change(this.find(id)?.startMeta ?? null);
-    this.db.update(sessions).set({ startMeta: meta }).where(eq(sessions.id, id)).run();
+    // Not an event-log write, so it retries the one statement itself on contention.
+    retryOnDatabaseBusy(() =>
+      this.db.update(sessions).set({ startMeta: meta }).where(eq(sessions.id, id)).run(),
+    );
   }
 
   /** Public view of the start metadata. */

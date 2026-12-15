@@ -1,5 +1,6 @@
 import type { GithubIssue, GithubPr, Session } from "@codeden/contracts";
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
 import { githubIssues, githubPrs, githubSyncState, sessions } from "../../db/schema";
@@ -101,11 +102,13 @@ export class GithubStore {
 
   saveSyncState(projectId: string, state: SyncState): void {
     const row = { projectId, ...state, updatedAt: new Date().toISOString() };
-    this.db
-      .insert(githubSyncState)
-      .values(row)
-      .onConflictDoUpdate({ target: githubSyncState.projectId, set: row })
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .insert(githubSyncState)
+        .values(row)
+        .onConflictDoUpdate({ target: githubSyncState.projectId, set: row })
+        .run(),
+    );
   }
 
   private sessionsByIssue(projectId: string): Map<number, string[]> {

@@ -1,5 +1,6 @@
 import type { AutomationProjectSettings } from "@codeden/contracts";
 import { and, eq } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { automationProjects, automationSchedules } from "../../db/schema-automations";
 
@@ -64,14 +65,16 @@ export class ScheduleStore {
       ...patch,
       updatedAt: now,
     };
-    this.db
-      .insert(automationSchedules)
-      .values(row)
-      .onConflictDoUpdate({
-        target: [automationSchedules.automationId, automationSchedules.projectId],
-        set: row,
-      })
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .insert(automationSchedules)
+        .values(row)
+        .onConflictDoUpdate({
+          target: [automationSchedules.automationId, automationSchedules.projectId],
+          set: row,
+        })
+        .run(),
+    );
     const visible = (r: ScheduleRow | undefined) => VISIBLE.map((k) => r?.[k] ?? null);
     const before = visible(current);
     if (visible(row).some((v, i) => v !== before[i])) this.onChange?.({ automationId, projectId });
@@ -79,22 +82,26 @@ export class ScheduleStore {
   }
 
   removeAutomation(automationId: string): void {
-    this.db
-      .delete(automationSchedules)
-      .where(eq(automationSchedules.automationId, automationId))
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .delete(automationSchedules)
+        .where(eq(automationSchedules.automationId, automationId))
+        .run(),
+    );
   }
 
   remove(automationId: string, projectId: string): void {
-    this.db
-      .delete(automationSchedules)
-      .where(
-        and(
-          eq(automationSchedules.automationId, automationId),
-          eq(automationSchedules.projectId, projectId),
-        ),
-      )
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .delete(automationSchedules)
+        .where(
+          and(
+            eq(automationSchedules.automationId, automationId),
+            eq(automationSchedules.projectId, projectId),
+          ),
+        )
+        .run(),
+    );
   }
 
   projectSettings(projectId: string): AutomationProjectSettings {
@@ -108,11 +115,13 @@ export class ScheduleStore {
 
   setProjectEnabled(projectId: string, enabled: boolean): AutomationProjectSettings {
     const row = { projectId, enabled, updatedAt: new Date().toISOString() };
-    this.db
-      .insert(automationProjects)
-      .values(row)
-      .onConflictDoUpdate({ target: automationProjects.projectId, set: row })
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .insert(automationProjects)
+        .values(row)
+        .onConflictDoUpdate({ target: automationProjects.projectId, set: row })
+        .run(),
+    );
     this.onChange?.({ automationId: null, projectId });
     return row;
   }

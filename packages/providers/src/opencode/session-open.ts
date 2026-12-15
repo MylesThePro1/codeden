@@ -3,6 +3,7 @@ import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
 import { type OpenCodeClient, OpenCodeHttpError, seg } from "./client";
 import { modelId, modelRef, openCodeVariant, SESSION_PERMISSIONS } from "./config";
+import { retryOnDatabaseContention } from "./database";
 import { effortsOf } from "./models";
 import type { OcModel, OcModelRef, OcSession } from "./protocol";
 
@@ -128,9 +129,20 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
   let notice: string | undefined;
   if (resumeId) {
     try {
-      session = (await client.get<{ data: OcSession }>(`/api/session/${seg(resumeId)}`)).data;
-      await client.patch(`/api/session/${seg(resumeId)}`, { permissions: SESSION_PERMISSIONS });
-      if (ref) await client.post(`/api/session/${seg(resumeId)}/model`, { model: ref });
+      // Each write OpenCode refused on its busy shared database is retried (#16); a 404 still
+      // means the session is gone, so the catch below keeps its meaning.
+      session = (
+        await retryOnDatabaseContention(() =>
+          client.get<{ data: OcSession }>(`/api/session/${seg(resumeId)}`),
+        )
+      ).data;
+      await retryOnDatabaseContention(() =>
+        client.patch(`/api/session/${seg(resumeId)}`, { permissions: SESSION_PERMISSIONS }),
+      );
+      if (ref)
+        await retryOnDatabaseContention(() =>
+          client.post(`/api/session/${seg(resumeId)}/model`, { model: ref }),
+        );
     } catch (error) {
       if (!(error instanceof OpenCodeHttpError) || error.status !== 404) throw error;
       session = undefined;
@@ -138,11 +150,13 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
     }
   }
   session ??= (
-    await client.post<{ data: OcSession }>("/api/session", {
-      location: { directory: opts.directory },
-      permissions: SESSION_PERMISSIONS,
-      ...(ref ? { model: ref } : {}),
-    })
+    await retryOnDatabaseContention(() =>
+      client.post<{ data: OcSession }>("/api/session", {
+        location: { directory: opts.directory },
+        permissions: SESSION_PERMISSIONS,
+        ...(ref ? { model: ref } : {}),
+      }),
+    )
   ).data;
   opts.adopt(session.id);
   await archive(client, session.id);
@@ -169,7 +183,9 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
  */
 async function archive(client: OpenCodeClient, id: string): Promise<void> {
   try {
-    await client.patch(`/api/session/${seg(id)}`, { archived: true });
+    await retryOnDatabaseContention(() =>
+      client.patch(`/api/session/${seg(id)}`, { archived: true }),
+    );
   } catch {
     // Best effort: the session works the same unarchived.
   }
@@ -191,10 +207,12 @@ export async function mcpServerNames(client: OpenCodeClient): Promise<string[]> 
 /** CodeDen's role prompt as a session instruction; false when OpenCode refused it. */
 async function setInstructions(client: OpenCodeClient, id: string, text: string): Promise<boolean> {
   try {
-    await client.request(
-      "PUT",
-      `/api/experimental/session/${seg(id)}/instructions/entries/${INSTRUCTIONS_KEY}`,
-      { value: text },
+    await retryOnDatabaseContention(() =>
+      client.request(
+        "PUT",
+        `/api/experimental/session/${seg(id)}/instructions/entries/${INSTRUCTIONS_KEY}`,
+        { value: text },
+      ),
     );
     return true;
   } catch {

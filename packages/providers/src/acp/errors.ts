@@ -8,6 +8,9 @@ const LIMIT =
   /usage limit|rate limit|quota|too many requests|limit reached|exceeded|out of (credits|requests)/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar|try again/i;
+// An agent's own store being held by another of its processes: it clears on its own (#16).
+const BUSY =
+  /failed to execute statement|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i;
 
 /** How a turn on an ACP agent ended. */
 export type AcpTurnOutcome =
@@ -36,6 +39,7 @@ export function classifyAcpError(error: unknown): ErrorKind {
   if (AUTH.test(text)) return "auth";
   if (CONTEXT.test(text)) return "context_full";
   if (LIMIT.test(text)) return "usage_limit";
+  if (BUSY.test(text)) return "transient";
   if (TRANSIENT.test(text)) return "transient";
   return "fatal";
 }
