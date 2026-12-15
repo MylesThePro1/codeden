@@ -6,14 +6,11 @@ import {
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
-<<<<<<< HEAD
   type IncomeGoal,
   IncomeGoal as IncomeGoalSchema,
   incomeGoalProgress,
-=======
   type ProjectGroup,
   type ProjectGroupStatus,
->>>>>>> origin/main
   type ProjectStatus,
   type SendOnceBatch,
   type SendOnceBatchesResponse,
