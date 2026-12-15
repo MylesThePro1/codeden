@@ -52,6 +52,13 @@ export function reduceAgentEvent(
         // The MCP servers' live state, replaced whole (`capabilities.mcpStatus`).
         ...(event.mcpServers !== undefined ? { mcpServers: event.mcpServers } : {}),
       }));
+      // A provider may report its model only after the first turn started (Claude's default):
+      // that running turn is the one it ran on, never an older completed one.
+      if (event.model !== undefined) {
+        for (const turn of d.runningTurns(sessionId)) {
+          if (!turn.model) d.putTurn({ ...turn, model: event.model });
+        }
+      }
       break;
     case "thread.started":
       onThreadStarted(d, sessionId, event, ts);

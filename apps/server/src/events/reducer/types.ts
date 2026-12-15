@@ -20,6 +20,8 @@ export interface ProjectionReader {
   getSession(sessionId: string): SessionRecord | undefined;
   getThread(sessionId: string, threadId: string): Thread | undefined;
   getTurn(sessionId: string, turnId: string): TurnRecord | undefined;
+  /** Turns of the session still running (a provider may report its model after `turn.started`). */
+  runningTurns(sessionId: string): TurnRecord[];
   getItem(sessionId: string, itemId: string): ItemRecord | undefined;
   /** Position for the next item appended to a thread. */
   nextItemPosition(sessionId: string, threadId: string): number;

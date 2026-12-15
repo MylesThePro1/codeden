@@ -37,6 +37,15 @@ export class DbProjectionReader implements ProjectionReader {
     return row ? rowToTurnRecord(row) : undefined;
   }
 
+  runningTurns(sessionId: string): TurnRecord[] {
+    return this.tx
+      .select()
+      .from(turns)
+      .where(and(eq(turns.sessionId, sessionId), eq(turns.status, "running")))
+      .all()
+      .map(rowToTurnRecord);
+  }
+
   getItem(sessionId: string, itemId: string): ItemRecord | undefined {
     const row = this.tx
       .select()

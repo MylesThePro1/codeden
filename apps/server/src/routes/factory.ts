@@ -26,6 +26,7 @@ import { Hono } from "hono";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage } from "../services/errors";
 import { resolveModelList, withCustomModels } from "../services/providers/model-choice";
+import { projectEffectiveProviders } from "../services/providers/project-models";
 import { jsonBody, queryOf } from "./validate";
 
 /**
@@ -66,7 +67,19 @@ export function projectFactoryRoutes(s: AppServices) {
       // (yet) can't be judged and is left as it is.
       const tuning = req.tuning;
       if (tuning && (tuning.builderModels || tuning.reviewerModels)) {
-        const loaded = withCustomModels(s.runner.providers(), s.settings.get().models.custom);
+        let loaded = withCustomModels(s.runner.providers(), s.settings.get().models.custom);
+        try {
+          loaded = withCustomModels(
+            await projectEffectiveProviders(
+              s.runner,
+              s.projects.get(c.req.param("id")),
+              s.runner.providers(),
+            ),
+            s.settings.get().models.custom,
+          );
+        } catch {
+          // No such project (setMode will refuse it): the global catalog judges.
+        }
         if (loaded.length > 0) {
           try {
             if (tuning.builderModels)

@@ -41,6 +41,7 @@ function env(
     clock?: () => number;
     role?: Role;
     ready?: string[];
+    stopFails?: boolean;
   } = {},
 ) {
   let current = session({ role: opts.role ?? "pm" });
@@ -52,6 +53,7 @@ function env(
   const timers: { fn: () => void; ms: number }[] = [];
   const fallBack = vi.fn(async () => undefined);
   const handoff = vi.fn(async () => ({ sessionId: "s2" }));
+  const stop = vi.fn(async () => current);
   const role = opts.role ?? "pm";
   const switcher = new RoleLimitSwitch({
     store: { append: (events: typeof appended) => void appended.push(...events) } as never,
@@ -100,7 +102,11 @@ function env(
       },
       adoptQueued: (id: string, messages: unknown) => void queued.push({ id, messages }),
       handoff,
-      stopKeepingQueue: async () => [],
+      stopKeepingQueue: async () => {
+        if (opts.stopFails) throw new Error("runner would not stop it");
+        return [];
+      },
+      stop,
       restoreQueued: () => {},
     } as never,
     ready: async () => opts.ready ?? ["opencode", "codex"],
@@ -123,6 +129,10 @@ function env(
     handoff,
     meta: () => meta,
     session: () => current,
+    stop,
+    setSession: (patch: Partial<Session>) => {
+      current = { ...current, ...patch } as Session;
+    },
   };
 }
 
@@ -284,6 +294,66 @@ describe("RoleLimitSwitch", () => {
       to: "codex",
       toModel: "gpt",
     });
+  });
+
+  it("does not re-queue a dead-endpoint retry after the session was stopped", async () => {
+    const e = env({ settings: ["b"] });
+    e.switcher.sending(session(), input, "user");
+    e.switcher.onEvents([failed("endpoint_unavailable")]);
+    await e.switcher.idle();
+    expect(e.timers).toHaveLength(1);
+    e.setSession({ status: "stopped" });
+    e.timers[0]?.fn();
+    await settle();
+    expect(e.queued).toEqual([]);
+  });
+
+  it("retries the current model again once its back-off expires (single-model list)", async () => {
+    let clock = now;
+    const e = env({
+      clock: () => clock,
+      settings: [],
+      providers: [provider("opencode", [{ id: "a" }])],
+    });
+    e.switcher.sending(session(), input, "user");
+    e.switcher.onEvents([failed()]);
+    await e.switcher.idle();
+    expect(e.timers).toHaveLength(1);
+    clock = now + 60_001;
+    e.timers[0]?.fn();
+    await settle();
+    await e.switcher.idle();
+    expect(e.updates).toEqual([{ id: "s1", req: { model: "a", effort: null } }]);
+    expect(e.queued).toEqual([{ id: "s1", messages: [{ input, from: "user" }] }]);
+  });
+
+  it("stops the successor and keeps the source when retiring it after a handoff fails", async () => {
+    const s = session({ role: "agent", projectId: "p1" });
+    const e = env({
+      role: "agent",
+      stopFails: true,
+      providers: [provider("opencode", [{ id: "a" }]), provider("codex", [{ id: "gpt" }])],
+    });
+    e.switcher.sending(s, input, "user");
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      e.switcher.onEvents([failed("endpoint_unavailable")]);
+      await e.switcher.idle();
+      if (attempt <= 2) {
+        e.timers.at(-1)?.fn();
+        e.switcher.onEvents([
+          {
+            type: "agent.turn.started",
+            sessionId: "s1",
+            payload: { threadId: "t1", turnId: `u${attempt}` },
+          } as unknown as RawEventEnvelope,
+        ]);
+      }
+    }
+    await e.switcher.idle();
+    expect(e.handoff).toHaveBeenCalledOnce();
+    expect(e.stop).toHaveBeenCalledWith("s2");
+    expect(e.session().archivedAt).toBeFalsy();
+    expect(e.queued.map((q) => (q as { id: string }).id)).not.toContain("s2");
   });
 
   it("never switches on a transient failure (no retry storm on a passing error)", async () => {

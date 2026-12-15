@@ -9,7 +9,7 @@ const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
  * e.g. `server_error: Upstream request failed: Endpoint is unavailable.` from a free model.
  * Retrying the same endpoint forever never works: it is per model, not whole provider (#2, #39).
  */
-const ENDPOINT_DOWN = /endpoint (?:is )?unavailable|upstream request failed/i;
+const ENDPOINT_DOWN = /endpoint (?:is )?unavailable/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /** OpenCode's error type when it has no usable model for the session. */

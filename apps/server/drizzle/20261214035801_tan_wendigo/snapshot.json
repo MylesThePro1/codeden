@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "b9cf03c3-bddd-42df-a44f-26d125564564",
   "prevIds": [
-    "e60abad7-0718-4078-97fe-296880a0644a"
+    "e530779b-f155-4f39-9324-8e7215b97ec7"
   ],
   "ddl": [
     {
@@ -4272,6 +4272,16 @@
       ],
       "nameExplicit": false,
       "entityType": "pks"
+    },
+    {
+      "table": "inbox_items",
+      "name": "decision",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     },
     {
       "table": "item_search_backfill",

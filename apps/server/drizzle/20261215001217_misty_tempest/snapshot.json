@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "6a43d45c-e00c-4bd3-99ad-1283697d779f",
   "prevIds": [
-    "193a5da9-c69b-4888-b04a-b5dd1f83b299"
+    "a372c73a-2e3d-4aad-b6d2-5e50278ea6a1"
   ],
   "ddl": [
     {
@@ -4304,6 +4304,16 @@
       "entityType": "pks"
     },
     {
+      "table": "inbox_items",
+      "name": "decision",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "factory_items",
       "name": "factory_items_pk",
       "columns": [
@@ -4329,6 +4339,36 @@
       ],
       "nameExplicit": false,
       "entityType": "pks"
+    },
+    {
+      "table": "turns",
+      "name": "provider",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "turns",
+      "name": "model",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "turns",
+      "name": "effort",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     },
     {
       "table": "github_sync_state",

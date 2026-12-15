@@ -4299,6 +4299,16 @@
       "entityType": "pks"
     },
     {
+      "table": "inbox_items",
+      "name": "decision",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "item_search",
       "name": "item_search_pk",
       "columns": [

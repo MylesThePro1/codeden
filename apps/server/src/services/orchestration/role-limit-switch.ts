@@ -50,7 +50,7 @@ export interface RoleLimitSwitchDeps {
    */
   sessions: Pick<
     SessionService,
-    "update" | "adoptQueued" | "handoff" | "stopKeepingQueue" | "restoreQueued"
+    "update" | "adoptQueued" | "handoff" | "stopKeepingQueue" | "restoreQueued" | "stop"
   >;
   /**
    * Ids of the providers that can run new work now (installed and signed in). Without it, or
@@ -145,6 +145,14 @@ export class RoleLimitSwitch {
   onEvents(events: RawEventEnvelope[]): void {
     for (const e of events) {
       if (!e.sessionId) continue;
+      if (e.type === "session.updated") {
+        const { session } = e.payload as { session: Session };
+        // `failed` is the state the failed turn itself leaves a role in: only a stop (or an
+        // archive) invalidates a pending endpoint retry.
+        if (session.archivedAt || ["stopped", "completed"].includes(session.status))
+          this.clearEndpoint(e.sessionId);
+        continue;
+      }
       if (e.type === "agent.turn.started") {
         const event = e.payload as AgentEventOf<"turn.started">;
         const root = this.deps.repo.find(e.sessionId)?.session.rootThreadId;
@@ -264,6 +272,13 @@ export class RoleLimitSwitch {
     this.cancelEndpointTimer(session.id);
     const timer = this.setTimer(() => {
       this.endpointTimers.delete(session.id);
+      // Stopped or archived while waiting: the retry must not put the message back in a
+      // queue a later turn would flush.
+      const current = this.deps.repo.find(session.id)?.session;
+      if (!current || current.archivedAt || ["stopped", "completed"].includes(current.status)) {
+        this.clearEndpoint(session.id);
+        return;
+      }
       const first = this.lastSent.get(session.id);
       if (first) {
         this.endpointRetryFiring.add(session.id);
@@ -443,7 +458,12 @@ export class RoleLimitSwitch {
     try {
       queued = await this.deps.sessions.stopKeepingQueue(session.id);
     } catch (error) {
+      // The source kept its queue (stopKeepingQueue restored it): the transfer failed, so
+      // stop the successor and report no move instead of archiving the source and stranding
+      // its messages.
       this.deps.log?.(`provider switch: stopping ${session.id}: ${errorMessage(error)}`);
+      await this.deps.sessions.stop(created).catch(() => undefined);
+      return false;
     }
     this.deps.repo.update(session.id, (s) =>
       s.archivedAt
@@ -525,7 +545,9 @@ export class RoleLimitSwitch {
       now,
       readOnly: role,
       blockTrainingModels: this.blocksTraining(session),
-      exclude: current,
+      // The immediate switch never stays on the model that just failed; this retry runs at
+      // a reset, so once every back-off has expired the current model may be tried again.
+      exclude: earliestLimit(limited, now) ? current : undefined,
     });
     if (!next) {
       // Still nothing: wait for the next limit to reset (then it waits for the role's next

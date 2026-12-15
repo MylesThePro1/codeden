@@ -47,6 +47,13 @@ describe("the reducer leaves passing failures of agent sessions to auto-retry", 
   it("keeps the session idle with no inbox item for transient failures and usage limits", () => {
     expect(fail("agent", transient)).toEqual({ status: "idle", inbox: [] });
     expect(fail("agent", usage("2026-11-10T20:00:00.000Z"))).toEqual({ status: "idle", inbox: [] });
+    expect(
+      fail("agent", {
+        message: "server_error: Upstream request failed: Endpoint is unavailable.",
+        kind: "endpoint_unavailable",
+        retryable: true,
+      }),
+    ).toEqual({ status: "idle", inbox: [] });
   });
 
   it("fails everything else, and role sessions, at once", () => {
@@ -114,6 +121,28 @@ describe("planRetry", () => {
     expect(planRetry({ ...session, status: "stopped" }, failed, opts).action).toBe("none");
     expect(planRetry({ ...session, role: "orchestrator" }, failed, opts).action).toBe("none");
     expect(planRetry(session, [turn("u2", at, { message: "boom" })], opts).action).toBe("none");
+  });
+
+  it("leaves a dead endpoint to the switcher, but finalizes it when switching is off or after a restart", () => {
+    const endpoint: ErrorInfo = {
+      message: "server_error: Upstream request failed: Endpoint is unavailable.",
+      kind: "endpoint_unavailable",
+      retryable: true,
+    };
+    const failed = [turn("u2", at, endpoint)];
+    // While automatic switching is on, its bounded retry owns the recovery.
+    expect(planRetry(session, failed, opts).action).toBe("none");
+    expect(planRetry(session, failed, { ...opts, autoSwitch: true }).action).toBe("none");
+    // Off: the session fails as any other, with the usual run_failed item (give_up).
+    expect(planRetry(session, failed, { ...opts, autoSwitch: false })).toMatchObject({
+      action: "give_up",
+      exhausted: false,
+    });
+    // After a restart its pending recovery is gone: finalize instead of stranding it idle.
+    expect(planRetry(session, failed, { ...opts, endpointRestart: true })).toMatchObject({
+      action: "give_up",
+      exhausted: false,
+    });
   });
 
   it("fails as before when switched off", () => {

@@ -17,6 +17,7 @@ import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage, forbidden } from "../services/errors";
 import { resolveModelList, withCustomModels } from "../services/providers/model-choice";
+import { projectEffectiveProviders } from "../services/providers/project-models";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
@@ -150,9 +151,9 @@ export function createApi(ctx: ApiContext) {
         // (yet) is left as it is: it can't be judged.
         const custom: Record<string, { id: string; label?: string }[]> = {};
         for (const [id, entries] of Object.entries(s.settings.get().models.custom))
-          custom[id] = entries as { id: string; label?: string }[];
+          if (Array.isArray(entries)) custom[id] = entries as { id: string; label?: string }[];
         for (const [id, entries] of Object.entries(patch.models?.custom ?? {}))
-          if (entries) custom[id] = entries as { id: string; label?: string }[];
+          if (Array.isArray(entries)) custom[id] = entries as { id: string; label?: string }[];
         const loaded = withCustomModels(s.runner.providers(), custom);
         if (patch.providers && loaded.length > 0) {
           const resolve = <T extends { provider: string; model: string }>(entries: T[]): T[] => {
@@ -168,12 +169,33 @@ export function createApi(ctx: ApiContext) {
           }
           const projectModels = patch.providers.projectModels;
           if (projectModels && typeof projectModels === "object") {
-            for (const lists of Object.values(projectModels)) {
+            for (const [projectId, lists] of Object.entries(projectModels)) {
               if (!lists || typeof lists !== "object") continue;
+              // A project's own models (e.g. in its `opencode.json`) judge its list: the
+              // global catalog would refuse a model that only exists there.
+              let catalog = loaded;
+              try {
+                const project = s.projects.get(projectId);
+                catalog = withCustomModels(
+                  await projectEffectiveProviders(s.runner, project, s.runner.providers()),
+                  custom,
+                );
+              } catch {
+                // No such project (or no runner): the global catalog judges, as before.
+              }
+              const resolveProject = <T extends { provider: string; model: string }>(
+                entries: T[],
+              ): T[] => {
+                try {
+                  return resolveModelList(catalog, entries);
+                } catch (error) {
+                  throw badRequest(errorMessage(error), "unknown_model");
+                }
+              };
               for (const role of ["orchestrator", "pm", "agent"] as const) {
                 const models = (lists as Record<string, unknown>)[role];
                 if (Array.isArray(models))
-                  (lists as Record<string, unknown>)[role] = resolve(
+                  (lists as Record<string, unknown>)[role] = resolveProject(
                     models as { provider: string; model: string }[],
                   );
               }

@@ -231,7 +231,17 @@ function pickModel(
   const models = ctx.sessions.models(provider);
   // A preferred model the provider no longer lists (free models come and go) is skipped,
   // like any removed model; one it lists under an alias still resolves through `findModel`.
-  const listed = !preferred || models.length === 0 || findModel({ models }, preferred);
+  // Absence from the global list proves nothing for a custom id the user added, or for a
+  // provider whose models are per-project (its project list is read in the worktree).
+  const custom = preferred
+    ? (ctx.settings.get().models.custom[provider] ?? []).some((m) => m.id === preferred)
+    : false;
+  const listed =
+    !preferred ||
+    models.length === 0 ||
+    findModel({ models }, preferred) ||
+    custom ||
+    info?.capabilities.projectModels === true;
   const order = [
     ...(preferred && listed ? [preferred] : []),
     ...models.filter((m) => m.isDefault).map((m) => m.id),

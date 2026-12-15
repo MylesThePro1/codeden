@@ -79,6 +79,12 @@ export class MemoryProjection implements ProjectionReader {
   getTurn(sessionId: string, turnId: string): TurnRecord | undefined {
     return this.turns.get(k(sessionId, turnId));
   }
+
+  runningTurns(sessionId: string): TurnRecord[] {
+    return [...this.turns.values()].filter(
+      (t) => t.sessionId === sessionId && t.status === "running",
+    );
+  }
   getItem(sessionId: string, itemId: string): ItemRecord | undefined {
     return this.items.get(k(sessionId, itemId));
   }
