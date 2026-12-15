@@ -20,6 +20,10 @@ import {
   type SessionGithubResponse,
   type TriageIssueRequest,
   type TriageIssueResult,
+  type WorkQueueChecks,
+  type WorkQueueEntry,
+  type WorkQueueQuery,
+  type WorkQueueResponse,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
@@ -48,7 +52,8 @@ import {
   refreshPr,
 } from "./pull-requests";
 import { PrReviewInbox } from "./review-inbox";
-import { GithubStore, type IssueStateFilter } from "./store";
+import { EMPTY_CHECKS, rowToIssue, rowToPr } from "./rows";
+import { GithubStore, type IssueStateFilter, type WorkQueueCursor } from "./store";
 import { GithubSync } from "./sync";
 import {
   decidedIssues,
@@ -438,6 +443,90 @@ export class GithubService {
     };
   }
 
+  /**
+   * The all-projects work queue: open issues and PRs (red CI included, filterable) from every
+   * GitHub project in one list, most recently updated first, a page at a time. Reads only the
+   * projections — each table is asked for at most `limit + 1` rows after the cursor and the two
+   * streams merge in memory, so the cost of a page is a page, however many projects there are.
+   */
+  async workQueue(query: WorkQueueQuery): Promise<WorkQueueResponse> {
+    const scoped = this.deps.projects
+      .list()
+      .filter((p) => p.kind === "github" && (!query.projectId || p.id === query.projectId));
+    const byId = new Map(scoped.map((p) => [p.id, p] as const));
+    const ids = [...byId.keys()];
+    const after = query.cursor ? parseQueueCursor(query.cursor) : null;
+    const wantIssues = query.kind === "all" || query.kind === "issue";
+    const wantPrs = query.kind !== "issue";
+
+    const issueRows = wantIssues ? this.data.queueIssues(ids, after, query.limit + 1) : [];
+    const prRows = wantPrs
+      ? this.data.queuePrs(ids, after, query.limit + 1, query.kind === "failing_checks")
+      : [];
+    const issueSessions = wantIssues
+      ? this.data.sessionsByIssueAcross(ids)
+      : new Map<string, string[]>();
+
+    const entries: WorkQueueEntry[] = [];
+    for (const row of issueRows) {
+      const project = byId.get(row.projectId);
+      if (project?.kind !== "github") continue;
+      const issue = rowToIssue(row, issueSessions.get(`${row.projectId}:${row.number}`) ?? []);
+      entries.push({
+        kind: "issue",
+        projectId: issue.projectId,
+        projectName: project.name,
+        repo: `${project.github.owner}/${project.github.repo}`,
+        number: issue.number,
+        title: issue.title,
+        url: issue.url,
+        author: issue.author,
+        updatedAt: issue.updatedAt,
+        labels: issue.labels,
+        comments: issue.comments,
+        createdAt: issue.createdAt,
+        sessionIds: issue.sessionIds,
+      });
+    }
+    for (const row of prRows) {
+      const project = byId.get(row.projectId);
+      if (project?.kind !== "github") continue;
+      const pr = rowToPr(row);
+      entries.push({
+        kind: "pr",
+        projectId: pr.projectId,
+        projectName: project.name,
+        repo: `${project.github.owner}/${project.github.repo}`,
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author,
+        updatedAt: pr.updatedAt,
+        id: pr.id,
+        state: pr.state === "draft" ? "draft" : "open",
+        headBranch: pr.headBranch,
+        baseBranch: pr.baseBranch,
+        checks: slimChecks(pr.checks),
+        reviewDecision: pr.reviewDecision,
+        sessionId: pr.sessionId,
+      });
+    }
+    entries.sort(
+      (a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        b.projectId.localeCompare(a.projectId) ||
+        b.number - a.number,
+    );
+    const page = entries.slice(0, query.limit);
+    const last = page.at(-1);
+    return {
+      connection: await this.connection(),
+      entries: page,
+      nextCursor: entries.length > query.limit && last ? queueCursorOf(last) : null,
+      counts: { ...this.data.queueCounts(ids), projects: ids.length },
+    };
+  }
+
   /** Sync a project now; errors surface (not connected, rate limited). */
   async syncNow(projectId: string): Promise<void> {
     this.githubRepo(projectId);
@@ -485,6 +574,36 @@ export class GithubService {
     const { runner, runners, repo, git } = this.deps;
     return { ...this.issueDeps(), runner, runners, repo, git };
   }
+}
+
+/** A PR's checks without the per-check list, for a queue entry. */
+function slimChecks(checks: GithubPr["checks"]): WorkQueueChecks {
+  const { state, total, passed, failed, pending } = checks ?? EMPTY_CHECKS;
+  return { state, total, passed, failed, pending };
+}
+
+/** The cursor after `entry`: its place in the queue order (ids break updated-at ties). */
+function queueCursorOf(entry: WorkQueueEntry): string {
+  return `${entry.updatedAt}|${entry.number}|${entry.projectId}`;
+}
+
+function parseQueueCursor(cursor: string): WorkQueueCursor {
+  const first = cursor.indexOf("|");
+  const second = first >= 0 ? cursor.indexOf("|", first + 1) : -1;
+  const at = cursor.slice(0, first);
+  const number = Number(cursor.slice(first + 1, second));
+  const projectId = second >= 0 ? cursor.slice(second + 1) : "";
+  if (
+    first < 1 ||
+    second < 0 ||
+    !projectId ||
+    !Number.isInteger(number) ||
+    number <= 0 ||
+    Number.isNaN(Date.parse(at))
+  ) {
+    throw badRequest("Invalid cursor", "invalid_cursor");
+  }
+  return { at, projectId, number };
 }
 
 function localConnection(): GithubConnection {

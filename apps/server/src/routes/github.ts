@@ -5,6 +5,7 @@ import {
   GithubListQuery,
   MergePrRequest,
   TriageIssueRequest,
+  WorkQueueQuery,
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
@@ -85,7 +86,14 @@ export function sessionGithubRoutes(s: AppServices) {
   );
 }
 
-/** `/api/github/connection`: whether GitHub is reachable (never returns the token). */
+/**
+ * `/api/github/connection`: whether GitHub is reachable (never returns the token).
+ * `/api/github/work-queue`: open issues and PRs from every project in one paged list.
+ */
 export function githubRoutes(s: AppServices) {
-  return new Hono().get("/connection", async (c) => c.json(await s.github.connection()));
+  return new Hono()
+    .get("/connection", async (c) => c.json(await s.github.connection()))
+    .get("/work-queue", queryOf(WorkQueueQuery), async (c) =>
+      c.json(await s.github.workQueue(c.req.valid("query"))),
+    );
 }

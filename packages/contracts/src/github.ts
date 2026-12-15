@@ -408,3 +408,119 @@ export const SessionGithubResponse = z.object({
   pr: GithubPr.nullable(),
 });
 export type SessionGithubResponse = z.infer<typeof SessionGithubResponse>;
+
+// ---------------------------------------------------------------- work queue
+
+/**
+ * The all-projects work queue (`GET /api/github/work-queue`): open issues, open PRs and PRs
+ * whose checks are failing (red CI), from every GitHub project in the one list, most recently
+ * updated first. A read model over the `github_issues` / `github_prs` projections (no GitHub
+ * calls), bounded: at most `limit` entries a page, continued with `nextCursor`. Entries are
+ * slim on purpose — no issue bodies, PR reviews or commits — so a page stays a page.
+ */
+
+/** Entries per work-queue page when `limit` is omitted. */
+export const WORK_QUEUE_DEFAULT_LIMIT = 50;
+/** Most entries one work-queue page returns; page with `cursor` for more. */
+export const WORK_QUEUE_MAX_LIMIT = 100;
+
+/**
+ * Which queue entries a query returns. `failing_checks` is the red-CI view: open PRs whose
+ * head-commit checks failed (`checks.state` is `failure`).
+ */
+export const WorkQueueKind = z.enum(["all", "issue", "pr", "failing_checks"]);
+export type WorkQueueKind = z.infer<typeof WorkQueueKind>;
+
+/** `GET /api/github/work-queue` query. */
+export const WorkQueueQuery = z.object({
+  /** Which entries to return; `all` mixes issues and PRs in one list. */
+  kind: WorkQueueKind.default("all"),
+  /** Only this project (by default every GitHub project). */
+  projectId: Id.optional(),
+  /**
+   * Continue after the previous page: its `nextCursor`. Opaque to clients.
+   */
+  cursor: z.string().min(1).max(200).optional(),
+  /** Most entries to return. */
+  limit: z.coerce.number().int().min(1).max(WORK_QUEUE_MAX_LIMIT).default(WORK_QUEUE_DEFAULT_LIMIT),
+});
+export type WorkQueueQuery = z.infer<typeof WorkQueueQuery>;
+export type WorkQueueQueryInit = z.input<typeof WorkQueueQuery>;
+
+/** A PR's checks roll-up without the per-check list (the PR page has those). */
+export const WorkQueueChecks = z.object({
+  state: ChecksState,
+  total: z.int().nonnegative(),
+  passed: z.int().nonnegative(),
+  failed: z.int().nonnegative(),
+  pending: z.int().nonnegative(),
+});
+export type WorkQueueChecks = z.infer<typeof WorkQueueChecks>;
+
+const WorkQueueEntryBase = {
+  projectId: Id,
+  /** The project's name, so an entry reads without resolving `projectId` client-side. */
+  projectName: z.string(),
+  /** `owner/repo` of the project. */
+  repo: z.string().min(1),
+  number: z.int().positive(),
+  title: z.string(),
+  url: z.url(),
+  author: z.string().nullable(),
+  updatedAt: Timestamp,
+};
+
+/** One open issue in the queue. */
+export const WorkQueueIssueEntry = z.object({
+  ...WorkQueueEntryBase,
+  kind: z.literal("issue"),
+  labels: z.array(z.string()),
+  comments: z.int().nonnegative(),
+  createdAt: Timestamp.nullable(),
+  /** CodeDen sessions working on this issue. */
+  sessionIds: z.array(Id),
+});
+export type WorkQueueIssueEntry = z.infer<typeof WorkQueueIssueEntry>;
+
+/** One open (or draft) PR in the queue; red CI is `checks.state: "failure"`. */
+export const WorkQueuePrEntry = z.object({
+  ...WorkQueueEntryBase,
+  kind: z.literal("pr"),
+  /** `<projectId>:<number>`, the id used by `/api/prs/:id`. */
+  id: z.string().min(1),
+  state: z.enum(["draft", "open"]),
+  headBranch: z.string(),
+  baseBranch: z.string(),
+  checks: WorkQueueChecks,
+  reviewDecision: ReviewDecision,
+  /** The CodeDen session that owns the PR, if any. */
+  sessionId: Id.nullable(),
+});
+export type WorkQueuePrEntry = z.infer<typeof WorkQueuePrEntry>;
+
+/** One entry of the all-projects work queue. */
+export const WorkQueueEntry = z.discriminatedUnion("kind", [WorkQueueIssueEntry, WorkQueuePrEntry]);
+export type WorkQueueEntry = z.infer<typeof WorkQueueEntry>;
+
+/**
+ * Open-work counts in the query's scope (every GitHub project, or the one `projectId`): the
+ * tab counts of the queue page. `failingChecks` is a subset of `prs`.
+ */
+export const WorkQueueCounts = z.object({
+  issues: z.int().nonnegative(),
+  prs: z.int().nonnegative(),
+  failingChecks: z.int().nonnegative(),
+  /** GitHub projects in scope. */
+  projects: z.int().nonnegative(),
+});
+export type WorkQueueCounts = z.infer<typeof WorkQueueCounts>;
+
+/** `GET /api/github/work-queue` response: newest updated first. */
+export const WorkQueueResponse = z.object({
+  connection: GithubConnection,
+  entries: z.array(WorkQueueEntry),
+  /** Pass as `cursor` for the next page; null when this was the last one. */
+  nextCursor: z.string().nullable(),
+  counts: WorkQueueCounts,
+});
+export type WorkQueueResponse = z.infer<typeof WorkQueueResponse>;

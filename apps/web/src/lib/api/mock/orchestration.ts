@@ -17,6 +17,7 @@ import {
   type SendOnceResult,
   type Session,
   type StartSessionResponse,
+  type WorkQueueEntry,
   type WorkSummary,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
@@ -528,6 +529,103 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     },
     github: {
       connection: () => delay(connection),
+      async workQueue(q = {}) {
+        const kind = q.kind ?? "all";
+        const limit = typeof q.limit === "number" ? q.limit : 50;
+        const byId = new Map(
+          world.snapshot.projects
+            .filter((p) => p.kind === "github" && (!q.projectId || p.id === q.projectId))
+            .map((p) => [p.id, p] as const),
+        );
+        const openIssues = mockIssues.filter((i) => i.state === "open" && byId.has(i.projectId));
+        const openPrs = mockPrs.filter(
+          (p) => (p.state === "open" || p.state === "draft") && byId.has(p.projectId),
+        );
+        const entries: WorkQueueEntry[] = [];
+        if (kind === "all" || kind === "issue") {
+          for (const issue of openIssues) {
+            const project = byId.get(issue.projectId);
+            if (project?.kind !== "github") continue;
+            entries.push({
+              kind: "issue",
+              projectId: issue.projectId,
+              projectName: project.name,
+              repo: `${project.github.owner}/${project.github.repo}`,
+              number: issue.number,
+              title: issue.title,
+              url: issue.url,
+              author: issue.author,
+              updatedAt: issue.updatedAt,
+              labels: issue.labels,
+              comments: issue.comments,
+              createdAt: issue.createdAt,
+              sessionIds: issue.sessionIds,
+            });
+          }
+        }
+        if (kind !== "issue") {
+          for (const pr of openPrs) {
+            if (kind === "failing_checks" && pr.checks.state !== "failure") continue;
+            const project = byId.get(pr.projectId);
+            if (project?.kind !== "github") continue;
+            const { state, total, passed, failed, pending } = pr.checks;
+            entries.push({
+              kind: "pr",
+              projectId: pr.projectId,
+              projectName: project.name,
+              repo: `${project.github.owner}/${project.github.repo}`,
+              number: pr.number,
+              title: pr.title,
+              url: pr.url,
+              author: pr.author,
+              updatedAt: pr.updatedAt,
+              id: pr.id,
+              state: pr.state === "draft" ? "draft" : "open",
+              headBranch: pr.headBranch,
+              baseBranch: pr.baseBranch,
+              checks: { state, total, passed, failed, pending },
+              reviewDecision: pr.reviewDecision,
+              sessionId: pr.sessionId,
+            });
+          }
+        }
+        entries.sort(
+          (a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt) ||
+            b.projectId.localeCompare(a.projectId) ||
+            b.number - a.number,
+        );
+        let rest = entries;
+        if (q.cursor) {
+          const [at = "", num = "0", pid = ""] = q.cursor.split("|", 3) as [
+            string?,
+            string?,
+            string?,
+          ];
+          rest = entries.filter(
+            (e) =>
+              e.updatedAt < at ||
+              (e.updatedAt === at && e.projectId < pid) ||
+              (e.updatedAt === at && e.projectId === pid && e.number < Number(num)),
+          );
+        }
+        const page = rest.slice(0, limit);
+        const last = page.at(-1);
+        return delay({
+          connection,
+          entries: page,
+          nextCursor:
+            rest.length > limit && last
+              ? `${last.updatedAt}|${last.number}|${last.projectId}`
+              : null,
+          counts: {
+            issues: openIssues.length,
+            prs: openPrs.length,
+            failingChecks: openPrs.filter((p) => p.checks.state === "failure").length,
+            projects: byId.size,
+          },
+        });
+      },
       issues: (projectId) =>
         delay({
           connection,
