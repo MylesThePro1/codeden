@@ -1,8 +1,9 @@
-import type { RiskAssessment } from "./assessment";
+import { type RiskAssessment, worktreeRisk } from "./assessment";
 import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  inWorktrees,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
@@ -46,25 +47,28 @@ export function codedenCommand(
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);
   // A command that only reads may read CodeDen's home at Full (#50); one that writes there
-  // asks at every level. Its output feeding another command does not count as only reading.
+  // asks at every level — except ordinary work in another worktree under `<home>/wt/`, which
+  // Full runs like the session's own workspace (`worktreeRisk`). Its output feeding another
+  // command does not count as only reading.
   const reading = !feeds && programDenial(bin, args) === undefined;
-  const homeRisk = (reason: string, reads: boolean, target: string): RiskAssessment =>
-    reads && !isSecretPath(target) && !looksCredential(target, ctx)
-      ? {
-          risky: true,
-          action: "outside_worktree",
-          reason,
-          codeden: true,
-          fullAllows: true,
-        }
-      : credentialsRisk(reason);
+  const homeRisk = (reason: string, reads: boolean, target: string): RiskAssessment => {
+    const ordinary = !isSecretPath(target) && !looksCredential(target, ctx);
+    if (reads && ordinary) {
+      return { risky: true, action: "outside_worktree", reason, codeden: true, fullAllows: true };
+    }
+    if (!reads && ordinary && inWorktrees(target, ctx)) {
+      return worktreeRisk(reason.replace("CodeDen's own home", "another worktree"));
+    }
+    return credentialsRisk(reason);
+  };
   for (const target of cmd.writes) {
-    const access = DISCARD.test(target) ? undefined : codedenAccess(target, ctx);
-    if (access) return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
+    if (DISCARD.test(target)) continue;
+    const access = codedenAccess(target, ctx);
+    if (access) return homeRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`, false, target);
   }
   for (const word of cmd.input ?? []) {
     const access = codedenAccess(word, ctx);
-    if (access) return credentialsRisk(`Passes ${CODEDEN_WHAT[access]}: ${word}`);
+    if (access) return homeRisk(`Passes ${CODEDEN_WHAT[access]}: ${word}`, false, word);
   }
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.codeden\codeden.db}`).
   for (const item of cmd.reads ?? []) {

@@ -1,6 +1,12 @@
-import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { type RiskAssessment, risky, SAFE, worktreeRisk } from "./assessment";
 import { CODEDEN_WHAT } from "./codeden-command";
-import { codedenAccess, credentialsRisk, forReading, looksCredential } from "./codeden-home";
+import {
+  codedenAccess,
+  credentialsRisk,
+  forReading,
+  inWorktrees,
+  looksCredential,
+} from "./codeden-home";
 import { binName, DISCARD } from "./command-words";
 import { inlineScripts, scriptFlag } from "./inline-scripts";
 import { isTempRoot, isUnknownDir, isWritable, type PathContext, resolveAgainst } from "./paths";
@@ -52,6 +58,11 @@ export function runsInRisk(
       codeden: true,
       fullAllows: true,
     };
+  }
+  // Ordinary work in another worktree under `<home>/wt/` runs at Full (#50): dev commands
+  // there (`pnpm test`, `git clean`) ask at Auto, like a write outside the own worktree.
+  if (access && inWorktrees(dir, ctx) && !looksCredential(dir, ctx)) {
+    return worktreeRisk(`Runs in ${dir}, in another worktree`);
   }
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);
   if (reads || isWritable(dir, ctx) || isTempRoot(dir, ctx)) return undefined;

@@ -7,7 +7,7 @@ import { classifyCommand, type RiskContext } from "../src/policy/risk";
  * `%CD%` stand for that folder at the start of a path, so a `cd` there is no unknown folder and
  * `$(pwd)/../x` is beside the worktree. And a name of three or more dots (Go's `./...`) is a file
  * or folder in the worktree, not a climb out of it: worktrees live in CodeDen's home, where a path
- * outside them asks at every level.
+ * outside them asks at Auto — and, outside `<home>/wt/`, at every level (#50).
  */
 
 const posix: RiskContext = {
@@ -40,6 +40,10 @@ const neverAsks = (commands: string[], ctx: RiskContext) => {
 };
 const asksAtBoth = (commands: string[], ctx: RiskContext) => {
   for (const command of commands) expect(levels(command, ctx), command).toBe("auto/full");
+};
+/** Beside the worktree but still under `<home>/wt/`: workspace since #50 (Auto asks, Full runs). */
+const asksAtAutoOnly = (commands: string[], ctx: RiskContext) => {
+  for (const command of commands) expect(levels(command, ctx), command).toBe("auto/-");
 };
 
 describe("where the shell is (#663)", () => {
@@ -88,9 +92,10 @@ describe("where the shell is (#663)", () => {
       ['Set-Content -Path "$PWD\\out.txt" -Value x', "Remove-Item -Recurse $PWD\\dist"],
       ps,
     );
-    // Beside the worktree is in CodeDen's home: every level asks, with or without the folder named.
+    // Beside the worktree is another worktree under `<home>/wt/`: workspace since #50, with
+    // or without the folder named.
     for (const ctx of [posix, gitBash]) {
-      asksAtBoth(
+      asksAtAutoOnly(
         [
           'rm -rf "$(pwd)/../x"',
           'cp a "$(pwd)/../x"',
@@ -102,7 +107,7 @@ describe("where the shell is (#663)", () => {
         ctx,
       );
     }
-    asksAtBoth(['Remove-Item -Recurse "$PWD\\..\\x"'], ps);
+    asksAtAutoOnly(['Remove-Item -Recurse "$PWD\\..\\x"'], ps);
   });
 
   it("is only known when followed by a separator, in the shell's own forms", () => {
@@ -119,10 +124,11 @@ describe("where the shell is (#663)", () => {
         'cd "$(pwd)x" && make clean',
         'rm -rf "$pwd/etc"',
         'rm -rf "$(pwd)\\x"',
-        'mkdir -p "..$(pwd)"',
       ],
       posix,
     );
+    // `..$(pwd)` climbs to the project folder under `wt/` and descends there: workspace (#50).
+    asksAtAutoOnly(['mkdir -p "..$(pwd)"'], posix);
     asksAtBoth(
       ['Remove-Item -Recurse "$PWD..\\x"', 'Set-Location "$PWD..\\x"; git clean -fdx'],
       ps,
@@ -188,12 +194,11 @@ describe("names of three or more dots (#663)", () => {
 
   it("still leave the worktree with `..`, and with other names starting with `..`", () => {
     for (const ctx of [posix, gitBash]) {
-      asksAtBoth(["rm -rf ../x", "rm -rf ..x", "mkdir -p ..$HOME"], ctx);
-      // #50: reading the folders around the worktree runs at Full, asks at Auto.
-      for (const command of ["ls ..", "cat ../other/x"]) {
-        expect(levels(command, ctx), command).toBe("auto/-");
-      }
+      // Beside the worktree under `<home>/wt/` is workspace since #50: Auto asks, Full runs
+      // (writes and reads alike); a variable glued to `..` is only known when it runs.
+      asksAtAutoOnly(["rm -rf ../x", "rm -rf ..x", "ls ..", "cat ../other/x"], ctx);
+      asksAtBoth(["mkdir -p ..$HOME"], ctx);
     }
-    expect(classifyCommand("go test ../...", posix)).toMatchObject({ codeden: true });
+    expect(classifyCommand("go test ../...", posix)).toMatchObject({ fullAllows: true });
   });
 });

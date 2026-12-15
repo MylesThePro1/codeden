@@ -1,11 +1,12 @@
 import { agentPermissionsWrite } from "./agent-permissions";
-import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { type RiskAssessment, risky, SAFE, worktreeRisk } from "./assessment";
 import type { FunctionTable } from "./blocks";
 import { CODEDEN_WHAT } from "./codeden-command";
 import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  inWorktrees,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
@@ -64,7 +65,19 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
     return risky("outside_worktree", `Writes ${target}, outside the worktree`);
   }
   const access = codedenAccess(target, ctx);
-  if (access) return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
+  if (access) {
+    // Ordinary work in another worktree under `<home>/wt/` runs at Full (#50); a secrets
+    // file or credential-looking name there keeps the every-level verdict.
+    if (
+      access === "home" &&
+      inWorktrees(target, ctx) &&
+      !isSecretPath(target) &&
+      !looksCredential(target, ctx)
+    ) {
+      return worktreeRisk(`Writes ${target}, in another worktree`);
+    }
+    return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
+  }
   const permissions = agentPermissionsWrite(target, ctx);
   if (permissions) return permissions;
   if (!isWritable(target, ctx))
@@ -122,8 +135,21 @@ export function classifyGlob(
   if (alts.some((alt) => touchesCodedenCredentials(alt, { ...ctx, dir }))) {
     return credentialsRisk(`Lists CodeDen's own credential files: ${pattern}`);
   }
-  const reaches = alts.some((alt) => touchesCodedenHome(alt, forReading({ ...ctx, dir })));
-  return reaches ? credentialsRisk(`Lists CodeDen's own home: ${pattern}`) : SAFE;
+  const reading = forReading({ ...ctx, dir });
+  const reaching = alts.filter((alt) => touchesCodedenHome(alt, reading));
+  if (reaching.length === 0) return SAFE;
+  // Listing only another worktree under `<home>/wt/` is a read Full allows (#50), refused
+  // for read-only sessions like the home reads in `classifyRead`.
+  if (reaching.every((alt) => inWorktrees(alt, reading) && !looksCredential(alt, reading))) {
+    return {
+      risky: true,
+      action: "outside_worktree",
+      reason: `Lists another worktree: ${pattern}`,
+      codeden: true,
+      fullAllows: true,
+    };
+  }
+  return credentialsRisk(`Lists CodeDen's own home: ${pattern}`);
 }
 
 /** Classify a web fetch. Only flagged when the context has an allowlist of hosts. */

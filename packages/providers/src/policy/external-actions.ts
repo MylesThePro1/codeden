@@ -73,6 +73,22 @@ const GH_WRITES: Record<string, readonly string[]> = {
   pr: ["create", "merge", "close", "reopen", "edit", "comment", "review", "ready"],
 };
 
+/** Sign-ins: starting a login flow hands a CLI the user's credentials (#50). */
+const SIGN_INS: Record<string, readonly string[]> = {
+  docker: ["login"],
+  podman: ["login"],
+  npm: ["login", "adduser"],
+  pnpm: ["login"],
+  cargo: ["login"],
+  az: ["login"],
+};
+
+/** Two-word sign-ins (`gh auth login`, `gcloud auth login`): the words after the group. */
+const SIGN_IN_GROUPS: Record<string, readonly string[]> = {
+  gh: ["login", "refresh", "switch"],
+  gcloud: ["login"],
+};
+
 /** Programs that run a database command, and the statements that destroy data. */
 const DATABASES = new Set([
   "psql",
@@ -150,7 +166,8 @@ export function externalAction(bin: string, args: string[]): RiskAssessment | un
   const lower = args.map((a) => a.toLowerCase());
   const sub = subcommand(lower);
   const publishes = PUBLISHES[bin];
-  if (publishes?.includes(sub)) {
+  // A dry run publishes nothing (`npm publish --dry-run`).
+  if (publishes?.includes(sub) && !lower.includes("--dry-run")) {
     return gated(`${bin} ${sub} publishes, which can't be undone`);
   }
   if (bin === "dotnet" && lower[0] === "nuget" && lower[1] === "push") {
@@ -165,6 +182,16 @@ export function externalAction(bin: string, args: string[]): RiskAssessment | un
   const deploys = DEPLOYS[bin];
   if (deploys?.includes(sub)) {
     return gated(`${bin} ${sub} changes a live system`);
+  }
+  const signIns = SIGN_INS[bin];
+  if (signIns?.includes(sub)) {
+    return gated(`${bin} ${sub} signs in, which hands over the user's credentials`);
+  }
+  const authAt = lower.indexOf("auth");
+  if (authAt >= 0 && SIGN_IN_GROUPS[bin]?.includes(lower[authAt + 1] ?? "")) {
+    return gated(
+      `${bin} auth ${lower[authAt + 1]} signs in, which hands over the user's credentials`,
+    );
   }
   if (bin === "gh") {
     const group = lower.find((a) => Object.hasOwn(GH_WRITES, a)) ?? "";

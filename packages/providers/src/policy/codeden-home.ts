@@ -5,7 +5,15 @@ import {
 } from "@codeden/contracts";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
-import { isInside, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
+import {
+  isInside,
+  isWin,
+  type PathContext,
+  pathApi,
+  providerPath,
+  resolveAgainst,
+  samePath,
+} from "./paths";
 import {
   WILDCARD,
   wildcardMatchesNumbered,
@@ -241,6 +249,32 @@ export function looksCredential(target: string, ctx: PathContext): boolean {
   return /(?:^|[._-])(?:token|secret|credential|auth|password|passwd|key|private)(?:[._-]|$)/i.test(
     base,
   );
+}
+
+/** The worktrees folder in CodeDen's home (`homePaths.worktrees` on the server). */
+const WORKTREES_DIR = "wt";
+
+/**
+ * True when `target` (or the folder before its first wildcard, which holds every path it
+ * matches) is inside `<home>/wt`, where every session's worktree lives (`wt/<project>/<id>`).
+ * Those worktrees are the wider local workspace (#50): ordinary reads there run at Full
+ * (`fullAllows` on the verdict), and ordinary work — writes, edits, deletes and dev commands
+ * — runs at Full too (`worktreeRisk` in `./assessment`). The home itself, a pattern from above
+ * it (`<home>/**`), and anything else in the home (the database, settings, logs, another
+ * session's artifacts) are not in it, and credential files are judged before this is
+ * consulted. None without a home.
+ */
+export function inWorktrees(target: string, ctx: PathContext): boolean {
+  const home = ctx.codedenHome;
+  if (!home || !target.trim()) return false;
+  // A PowerShell drive that isn't the filesystem (`HKCU:\…`, or a relative name after a `cd`
+  // there) names registry items, not files under `wt/` — even though relative paths would
+  // resolve against the worktree folder the shell came from.
+  const provider = providerPath(target, ctx);
+  if (provider) return provider.path !== undefined ? inWorktrees(provider.path, ctx) : false;
+  const root = pathApi(ctx).join(pathApi(ctx).resolve(home), WORKTREES_DIR);
+  const abs = resolvePattern(target, ctx);
+  return isInside(fixedFolder(abs, ctx) ?? abs, root, ctx);
 }
 
 /**

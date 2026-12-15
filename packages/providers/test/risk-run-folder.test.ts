@@ -283,9 +283,17 @@ describe("commands run outside the worktree (#614)", () => {
   it("judges a folder like the provider's working directory does (workdirRisk)", () => {
     const home = "/home/me/.codeden";
     const ctx: RiskContext = { ...posix, codedenHome: home };
-    // CodeDen's home may be caught by another check first, with its own reason.
+    // CodeDen's home (and another worktree) may be caught by another check first, with its
+    // own reason.
     const verdict = (r: ReturnType<typeof classifyCommand>) =>
-      r.risky ? { action: r.action, codeden: r.codeden, reason: r.codeden ? "" : r.reason } : r;
+      r.risky
+        ? {
+            action: r.action,
+            codeden: r.codeden,
+            fullAllows: r.fullAllows,
+            reason: r.codeden || r.fullAllows ? "" : r.reason,
+          }
+        : r;
     for (const dir of ["/other", "/tmp", "/tmp/x", "/work/repo/src", home, `${home}/wt/p/b`]) {
       const asProvider = verdict(workdirRisk(["make clean"], dir, ctx));
       expect(verdict(classifyCommand(`cd ${dir} && make clean`, ctx)), dir).toEqual(asProvider);
@@ -348,14 +356,22 @@ describe("CodeDen's own home", () => {
   it("asks at every level for a command run there, outside the session's own worktree", () => {
     for (const cmd of [
       "cd ~/.codeden && git init",
-      `cd ${home}/wt/p/other && git reset --hard`,
-      "cd .. && git clean -fdx",
-      `git -C ${home}/wt/p/other clean -fdx`,
       // An ordinary risk earlier in the command doesn't hide it.
       "cat .env; cd ~/.codeden && npm init -y",
     ]) {
       const risk = classifyCommand(cmd, own);
       expect(risk, cmd).toMatchObject({ risky: true, codeden: true });
+      expect(levelAllows("full", risk), cmd).toBe(false);
+    }
+    // Discarding work in another worktree still asks at Full (#50/#70); ordinary work there
+    // runs (`full-autonomy-workspace.test.ts`).
+    for (const cmd of [
+      `cd ${home}/wt/p/other && git reset --hard`,
+      "cd .. && git clean -fdx",
+      `git -C ${home}/wt/p/other clean -fdx`,
+    ]) {
+      const risk = classifyCommand(cmd, own);
+      expect(risk, cmd).toMatchObject({ risky: true, action: "git_destructive" });
       expect(levelAllows("full", risk), cmd).toBe(false);
     }
   });

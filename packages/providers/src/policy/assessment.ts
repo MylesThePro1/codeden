@@ -23,7 +23,10 @@ export type RiskAssessment =
       /**
        * A read of CodeDen's own home or another session's worktree (#50): Full runs it without
        * asking, Auto and below still ask, and read-only sessions still refuse it (`codeden`).
-       * Ranked below every other risk, so it never hides one.
+       * Ordinary work (writes, edits, deletes, dev commands) in another session's worktree
+       * under `<home>/wt/` carries it without `codeden` (`worktreeRisk`): Full runs it, Auto
+       * asks, and it is never a read-only refusal of the home. Ranked below every other risk,
+       * so it never hides one.
        */
       fullAllows?: true;
     };
@@ -35,6 +38,21 @@ export const risky = (action: ApprovalAction, reason: string): RiskAssessment =>
   action,
   reason,
 });
+
+/**
+ * Ordinary work in another session's worktree under `<home>/wt/` (#50): Full runs it, Auto
+ * asks. Never set for a secrets file, a credential-looking name, or anything outside `wt/`.
+ */
+export const worktreeRisk = (reason: string): RiskAssessment => ({
+  risky: true,
+  action: "outside_worktree",
+  reason,
+  fullAllows: true,
+});
+
+/** True for a verdict Full allows (`fullAllows`): a home read, or sibling-worktree work. */
+export const allowsAtFull = (risk: RiskAssessment): boolean =>
+  risk.risky && risk.fullAllows === true;
 
 /** True for a verdict on CodeDen's own credential files. */
 export const touchesCodeden = (risk: RiskAssessment): boolean =>

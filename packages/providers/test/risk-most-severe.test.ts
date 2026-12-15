@@ -204,13 +204,15 @@ describe("a risk Full allows doesn't hide a later one it asks about (#627)", () 
     expect(asksAtFull("git push --force & type .env", cmd)).toBe(true);
   });
 
-  it("puts what every level asks about before a write outside the worktree", () => {
+  it("puts a write outside the worktree before a home read Full allows (#50)", () => {
     const home: RiskContext = { ...posix, codedenHome: "/home/me/.codeden" };
     for (const command of [
       "rm -rf /home/me/projects; cat /home/me/.codeden/install.json",
       "cat /home/me/.codeden/install.json; rm -rf /home/me/projects",
     ]) {
-      expect(classifyCommand(command, home), command).toMatchObject({ codeden: true });
+      const risk = classifyCommand(command, home);
+      expect(risk, command).toMatchObject({ risky: true, action: "outside_worktree" });
+      expect(levelAllows("full", risk), command).toBe(false);
     }
   });
 
