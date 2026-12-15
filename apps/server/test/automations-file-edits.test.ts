@@ -91,6 +91,7 @@ describe("automation files changed while on (#389)", () => {
       visionPath: ".codeden/VISION.md",
       factoryLimits: FactoryLimits.parse({}),
       killSwitch: false,
+      blockTrainingModels: true,
       timezone: "UTC",
       createdAt: now,
       updatedAt: now,

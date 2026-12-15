@@ -117,6 +117,11 @@ export class FactorySessions {
     return this.list(projectId).filter((s) => s.id !== except && isActiveSession(s)).length;
   }
 
+  /** A project's agent sessions still in the sidebar, newest first. */
+  agents(projectId: string): Session[] {
+    return this.deps.repo.list({ projectId, role: "agent" }).filter((s) => !s.archivedAt);
+  }
+
   placement(project: import("@codeden/contracts").Project, provider: string, trusted: boolean) {
     return this.deps.placement?.(project, provider, trusted) ?? { warm: false };
   }

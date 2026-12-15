@@ -6,6 +6,7 @@ import {
   PROVIDER_SWITCH_CODE,
   type ProviderId,
   type ProviderSwitchData,
+  projectBlocksTraining,
   type QueuedMessage,
   type RawEventEnvelope,
   type Session,
@@ -278,6 +279,16 @@ export class RoleLimitSwitch {
     this.endpointTimers.delete(sessionId);
   }
 
+  /** Whether the session's project blocks models that may train (#10); a missing project does not. */
+  private blocksTraining(session: Session): boolean {
+    if (!session.projectId) return false;
+    try {
+      return projectBlocksTraining(this.deps.projects.get(session.projectId));
+    } catch {
+      return false;
+    }
+  }
+
   /** The ordered targets a role may run on: its default, its list, then its project's default. */
   private chain(session: Session): ModelTarget[] {
     const settings = this.deps.settings.get().providers;
@@ -342,6 +353,7 @@ export class RoleLimitSwitch {
       limited: fallback.limited,
       now,
       readOnly: role,
+      blockTrainingModels: this.blocksTraining(session),
       exclude: current,
     });
     if (!next) {
@@ -512,6 +524,7 @@ export class RoleLimitSwitch {
       limited,
       now,
       readOnly: role,
+      blockTrainingModels: this.blocksTraining(session),
       exclude: current,
     });
     if (!next) {

@@ -1,5 +1,12 @@
-import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contracts";
+import {
+  type FactoryItem,
+  type FactoryLoop,
+  type Project,
+  projectBlocksTraining,
+  type Session,
+} from "@codeden/contracts";
 import { findModel, highestEffort } from "../providers/model-choice";
+import { modelAllowed } from "../providers/model-data-policy";
 import { turnOf } from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
@@ -64,6 +71,21 @@ function chooseReviewer(
 ): ReviewerChoice | ReviewerWait {
   const skipped = skippedProviders(item, ctx.now());
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
+  let project: Project | null = null;
+  try {
+    project = ctx.projects.get(item.projectId);
+  } catch {
+    project = null;
+  }
+  const blocks = project !== null && projectBlocksTraining(project);
+  // A provider with no allowed model left cannot review in a blocking project (#10): the
+  // review waits instead of starting on a model that may train.
+  const hasAllowedModel = (provider: string) =>
+    !blocks ||
+    modelAllowed(project, ctx.sessions.provider(provider), null) ||
+    ctx.sessions
+      .models(provider)
+      .some((m) => modelAllowed(project, ctx.sessions.provider(provider), m.id));
   return pickReviewer({
     author: {
       provider: item.builderProvider ?? builder?.provider ?? null,
@@ -72,14 +94,21 @@ function chooseReviewer(
     tuning: loop.tuning,
     available: ctx.sessions
       .providers(item.projectId)
-      .filter((p) => !skipped.some((s) => s.provider === p)),
+      .filter((p) => !skipped.some((s) => s.provider === p))
+      .filter(hasAllowedModel),
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
     turn: turnOf(item.id),
     effortOf: (provider, model) => highestEffort(findModel(ctx.sessions.provider(provider), model)),
     usableModels: (provider) => {
       const models = ctx.sessions.models(provider);
       if (models.length === 0) return ctx.sessions.modelUnavailable(provider, null) ? [] : [null];
-      return models.map((m) => m.id).filter((id) => !ctx.sessions.modelUnavailable(provider, id));
+      return models
+        .map((m) => m.id)
+        .filter(
+          (id) =>
+            !ctx.sessions.modelUnavailable(provider, id) &&
+            modelAllowed(project, ctx.sessions.provider(provider), id),
+        );
     },
     name: (id) => ctx.sessions.displayName(id),
   });

@@ -15,6 +15,7 @@ import type {
   SessionOptions,
   UserInput,
 } from "@codeden/contracts";
+import { withDataPolicy } from "./data-policy";
 import type { UtilityModel } from "./utility";
 
 /**
@@ -168,13 +169,13 @@ export async function withFork(
   return { ...opts, resumeToken };
 }
 
-/** Static description of an adapter, as sent in the runner handshake. */
+/** Static description of an adapter, as sent in the runner handshake. Models carry their data-use label (#10). */
 export function providerInfo(adapter: ProviderAdapter): ProviderInfo {
   return {
     id: adapter.id,
     displayName: adapter.displayName,
     capabilities: adapter.capabilities(),
-    models: adapter.models(),
+    models: withDataPolicy(adapter.id, adapter.models()),
   };
 }
 

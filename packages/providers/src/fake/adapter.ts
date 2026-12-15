@@ -4,6 +4,7 @@ import type {
   ProviderStatus,
   SessionOptions,
 } from "@codeden/contracts";
+import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import {
   type ForkConversationOptions,
   type ProviderAdapter,
@@ -88,8 +89,19 @@ export class FakeProvider implements ProviderAdapter {
 
   models(): ModelInfo[] {
     return [
-      { id: "fake-1", label: "Fake 1", efforts: [], isDefault: true },
-      { id: "fake-2", label: "Fake 2", efforts: [] },
+      {
+        id: "fake-1",
+        label: "Fake 1",
+        efforts: [],
+        isDefault: true,
+        dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+      },
+      {
+        id: "fake-2",
+        label: "Fake 2",
+        efforts: [],
+        dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+      },
     ];
   }
 

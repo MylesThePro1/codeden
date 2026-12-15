@@ -1,4 +1,9 @@
-import type { ModelInfo, ProviderInfo, ReasoningEffort } from "@codeden/contracts";
+import {
+  type ModelInfo,
+  type ProviderInfo,
+  type ReasoningEffort,
+  UNKNOWN_MODEL_DATA_POLICY,
+} from "@codeden/contracts";
 
 /**
  * Model names as people type them, matched against what the runner reports. A bare name
@@ -29,6 +34,8 @@ export function withCustomModels(
         id: m.id,
         label: m.label ?? m.id,
         efforts: p.models.find((x) => x.isDefault)?.efforts ?? p.models[0]?.efforts ?? [],
+        // A custom id's data use is unstated (#10): unknown, never guessed.
+        dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
       }));
     return added.length ? { ...p, models: [...p.models, ...added] } : p;
   });

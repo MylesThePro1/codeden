@@ -5,6 +5,7 @@ import type {
   ModelInfo as SdkModelInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
+import { modelDataPolicy } from "../data-policy";
 import type { ResolvedCommand } from "../util/exec";
 import { claudeEnv, executableOptions } from "./options";
 import type { ClaudeSdkModule } from "./sdk";
@@ -27,6 +28,7 @@ export function toModelInfos(models: readonly SdkModelInfo[]): ModelInfo[] {
       ? { speeds: [{ id: "standard" as const }, { id: "fast" as const }] }
       : {}),
     ...(i === 0 ? { isDefault: true } : {}),
+    dataPolicy: modelDataPolicy("claude", m.value, m.resolvedModel),
   }));
 }
 

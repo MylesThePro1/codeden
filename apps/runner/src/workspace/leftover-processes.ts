@@ -85,9 +85,11 @@ export async function stopWithLeftovers(
     const before = own && span ? await table().catch(() => undefined) : undefined;
     await stop();
     if (!own || cwd === undefined) return;
-    // One table read serves both cleanups: once it is read, a stop from now on can't cut off
-    // anything it shows.
-    const after = before ? await table().catch(() => undefined) : undefined;
+    // One table read serves both cleanups, on every platform when the session's own worktree
+    // is stopping: once it is read, a stop from now on can't cut off anything it shows. On
+    // Linux and macOS there is no before-table or cut-off set, so build-daemon ownership
+    // comes from `seen` alone.
+    const after = await table().catch(() => undefined);
     if (span) openStops.delete(span);
     const cutFor = (rows: readonly ProcessRow[]): ReadonlySet<number> =>
       before && span && !span.overlapped
@@ -104,6 +106,9 @@ export async function stopWithLeftovers(
     });
     // Build daemons outlive the agent that started them and live outside the worktree (a
     // Gradle or Kotlin daemon in the user's home), so the folder rules never see them.
+    // Ownership is `seen` plus whatever this stop cut off; on Windows an overlapping stop
+    // leaves the cut-off set empty, so build-daemon cleanup is skipped then, since whose
+    // agent started a daemon can't be told apart.
     if (after)
       await stopBuildDaemons({
         cwd,

@@ -87,7 +87,10 @@ export class StorageService {
     if (!s.projectId || !s.worktreePath) return state("blocked", "External checkout");
     try {
       if (!inventoryPath(this.meter.home, path)) return state("blocked", "Outside CodeDen storage");
-      if (measure) Object.assign(row, await this.meter.size(path));
+      if (measure) {
+        Object.assign(row, await this.meter.size(path));
+        row.pending = this.meter.unknownSize(path) || undefined;
+      }
       if (held) return state("active", held);
       const users = repo.inFolder(path).map((a) => a.id);
       const runner = runnerForSession(this.deps, s.id);
@@ -170,6 +173,21 @@ export class StorageService {
     }
     const extra = await this.deps.sandboxes?.inventory?.().catch(() => null);
     unknown.push(...(extra?.unknown ?? []));
+    const trash = join(home, "wt", ".trash");
+    const artifacts = join(home, "artifacts");
+    const backups = join(home, "box-backups");
+    const [trashSize, artifactSize, backupSize] = await Promise.all([
+      this.meter.size(trash),
+      this.meter.size(artifacts),
+      this.meter.size(backups),
+    ]);
+    const measuredPaths = [
+      ...rows.filter((r) => r.backend === "local" && r.state !== "saved").map((r) => r.path),
+      trash,
+      artifacts,
+      backups,
+    ];
+    const measuring = measuredPaths.some((p) => this.meter.pendingSize(p));
     return {
       rows,
       recentReleases: all
@@ -195,9 +213,10 @@ export class StorageService {
         (s) => s.size,
         () => 0,
       ),
-      trashBytes: (await this.meter.size(join(home, "wt", ".trash"))).bytes,
-      artifactBytes: (await this.meter.size(join(home, "artifacts"))).bytes,
-      backupBytes: (await this.meter.size(join(home, "box-backups"))).bytes,
+      trashBytes: trashSize.bytes,
+      artifactBytes: artifactSize.bytes,
+      backupBytes: backupSize.bytes,
+      measuring,
       boxes: extra?.boxes,
       accounts: this.deps.sandboxes?.accounts?.list(this.deps.repo, extra?.live),
       usage: extra?.usage ?? [],

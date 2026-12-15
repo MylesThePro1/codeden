@@ -1,4 +1,9 @@
-import type { CustomModel, ModelInfo, ProviderInfo } from "@codeden/contracts";
+import {
+  type CustomModel,
+  type ModelInfo,
+  type ProviderInfo,
+  UNKNOWN_MODEL_DATA_POLICY,
+} from "@codeden/contracts";
 import { resolveModel } from "./logic";
 
 /** Custom model ids by provider id (`settings.models.custom`). */
@@ -60,6 +65,8 @@ export function withCustomModels(
           id: c.id,
           label: c.label ?? c.id,
           description: CUSTOM_DESCRIPTION,
+          // A custom id's data use is unstated (#10): unknown, never guessed.
+          dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
           ...efforts,
           efforts: [...efforts.efforts],
         })),

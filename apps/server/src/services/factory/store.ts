@@ -111,6 +111,7 @@ export class FactoryStore {
         fastMergeHold: null,
         tuning: FactoryTuning.parse({}),
         drain: null,
+        resumeAfterRestart: false,
         failedSessionsSweptAt: null,
         holds: [],
         budgetReset: null,
@@ -513,6 +514,8 @@ export function upgradeLoop(loop: FactoryLoop): FactoryLoop {
     tuning: { ...TUNING_DEFAULTS, ...withReviewRounds(loop.tuning ?? {}) },
     // Loops saved before drains existed have none.
     drain: loop.drain ? { ...loop.drain, deadline: loop.drain.deadline ?? null } : null,
+    // Loops saved before safe restart (#18) never resume by themselves.
+    resumeAfterRestart: loop.resumeAfterRestart ?? false,
     // Loops saved before the sweep of failed sessions (#411) haven't run it.
     failedSessionsSweptAt: loop.failedSessionsSweptAt ?? null,
     // Loops saved before holds (#593) have none.

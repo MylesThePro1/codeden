@@ -45,6 +45,14 @@ export async function retryRunFailed(deps: InboxRetryDeps, id: string): Promise<
       "user",
     );
   } catch (error) {
+    // The runner still hosts (or is opening) that session: Retry waits for it, and never
+    // starts a second one.
+    if (error instanceof ServiceError && error.code === "session_exists") {
+      throw conflict(
+        "The session is still starting. Retry again once it settles: it is the same session, never a second one.",
+        "session_exists",
+      );
+    }
     const message = errorMessage(error);
     // A provider that refused to open the session reported it already: its crash updated the item.
     const current = deps.inbox.find(id);

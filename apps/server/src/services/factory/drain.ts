@@ -124,6 +124,7 @@ export function drainStatus(
     inFlight: inFlight.length,
     total: itemIds.length,
     deadline: loop.drain.deadline,
+    resumeAfterRestart: loop.resumeAfterRestart,
   };
 }
 
@@ -193,11 +194,15 @@ function finishDrain(
   const n = items.length;
   const title = `Factory stopped after finishing ${n} item${n === 1 ? "" : "s"}`;
   const limits = project.factoryLimits;
+  const restart = loop.resumeAfterRestart;
   const body = [
-    `${project.name}: the factory finished the work it had in flight and stopped. It takes on no new work until you resume it.`,
+    `${project.name}: the factory finished the work it had in flight and stopped. It takes on no new work until you resume it.` +
+      (restart
+        ? " You chose Finish and pause: it resumes by itself when CodeDen next starts."
+        : ""),
     ...(n > 0 ? ["", ...items.map((i) => `- ${itemLine(i, limits)}`)] : []),
   ].join("\n");
-  announce(ctx, project, drain, { title, body, failure: false });
+  announce(ctx, project, drain, { title, body, failure: false, restart });
   ctx.log?.(`factory: ${project.id}: drained (${n} items), stopped`);
   return stoppedLoop(loop);
 }
@@ -220,7 +225,7 @@ async function drainTimedOut(
     "Still in flight:",
     ...inFlight.map((i) => `- ${i.title}${i.pr ? ` (#${i.pr.number})` : ""}`),
   ].join("\n");
-  announce(ctx, project, drain, { title, body, failure: true });
+  announce(ctx, project, drain, { title, body, failure: true, restart: loop.resumeAfterRestart });
   ctx.log?.(`factory: ${project.id}: drain time limit reached, stopped`);
   return stoppedLoop(loop);
 }
@@ -230,7 +235,7 @@ function announce(
   ctx: FactoryContext,
   project: Project,
   drain: FactoryDrain,
-  opts: { title: string; body: string; failure: boolean },
+  opts: { title: string; body: string; failure: boolean; restart?: boolean },
 ): void {
   raiseInbox(ctx, {
     id: drainInboxId(project.id),
@@ -247,7 +252,11 @@ function announce(
     target: "pm",
     event: "stopped",
     title: opts.title,
-    text: `${opts.body}\n\nThe user resumes it (Release kill switch).`,
+    text: `${opts.body}\n\n${
+      opts.restart
+        ? "It resumes by itself when CodeDen next starts (Finish and pause); Release kill switch or Stop now cancels that."
+        : "The user resumes it (Release kill switch)."
+    }`,
     itemIds: drain.itemIds,
     wake: false,
   });

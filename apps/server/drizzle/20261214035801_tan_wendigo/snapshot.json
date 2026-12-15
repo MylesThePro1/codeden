@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "902aafab-1306-4073-87c3-ffb42d30c9a2",
+  "id": "b9cf03c3-bddd-42df-a44f-26d125564564",
   "prevIds": [
     "e60abad7-0718-4078-97fe-296880a0644a"
   ],
@@ -1346,6 +1346,16 @@
     },
     {
       "table": "projects",
+      "name": "block_training_models",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "true",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "projects",
       "name": "execution_backend",
       "type": "text",
       "notNull": true,
@@ -2077,36 +2087,6 @@
     {
       "table": "turns",
       "name": "kind",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "turns",
-      "name": "provider",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "turns",
-      "name": "model",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "turns",
-      "name": "effort",
       "type": "text",
       "notNull": false,
       "autoincrement": false,

@@ -1,4 +1,4 @@
-import { type ModelInfo, ReasoningEffort } from "@codeden/contracts";
+import { type ModelInfo, ReasoningEffort, UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import { findOption, modelsOf, optionValues } from "../acp/config";
 import type { AcpSessionSetup } from "../acp/protocol";
 import { DEFAULT_MODEL_ID } from "../util/model";
@@ -26,6 +26,7 @@ export function antigravityModelInfos(
       description: "Use Antigravity CLI's configured model",
       efforts: [],
       isDefault: true,
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     },
   ];
   const seen = new Set([DEFAULT_MODEL_ID]);
@@ -40,6 +41,7 @@ export function antigravityModelInfos(
         m.id === reported?.current
           ? efforts
           : (previous.find((item) => item.id === m.id)?.efforts ?? []),
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     });
   }
   return models;

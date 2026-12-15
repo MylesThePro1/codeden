@@ -122,6 +122,8 @@ export function toServiceError(error: unknown): ServiceError {
     code === "unsupported" ||
     code === "no_turn" ||
     code === "turn_running" ||
+    // A second open of a session the runner hosts or is opening.
+    code === "session_exists" ||
     code === "compacting" ||
     code === "dialog_open" ||
     code === "no_dialog" ||

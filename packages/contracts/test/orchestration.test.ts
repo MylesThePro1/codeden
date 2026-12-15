@@ -9,11 +9,15 @@ import {
   NoticeBatchData,
   Overview,
   PROVIDER_SWITCH_CODE,
+  PreviewSendOnceRequest,
   ProjectStatus,
   ProviderCapabilities,
   ProviderSwitchData,
   RoleMessageRequest,
   RunnerCommand,
+  SendOncePreview,
+  SendOnceRequest,
+  SendOnceResult,
   Session,
   SessionOptions,
   Settings,
@@ -401,5 +405,57 @@ describe("session archive and worktree cleanup (§9)", () => {
     const s = Settings.parse({});
     expect(s.worktrees).toMatchObject({ cleanup: true, afterDays: 1 });
     expect(() => Settings.parse({ worktrees: { afterDays: 0 } })).toThrow();
+  });
+
+  it("round-trips send-once (control page) preview/send/result contracts", () => {
+    const previewReq = PreviewSendOnceRequest.parse({
+      text: "do A for project one; do B for project two",
+    });
+    expect(previewReq.text).toBeTruthy();
+    const preview = SendOncePreview.parse({
+      id: "so1",
+      originalText: "do A for project one; do B for project two",
+      createdAt: ts,
+      parts: [
+        {
+          projectId: "p1",
+          projectName: "Project One",
+          text: "do A",
+          title: "Part A",
+          assigned: true,
+          reason: null,
+        },
+        {
+          projectId: null,
+          projectName: null,
+          text: "do something unclear",
+          title: null,
+          assigned: false,
+          reason: "Could not assign to a project",
+        },
+      ],
+    });
+    expect(preview.parts).toHaveLength(2);
+    expect(preview.parts[1]?.assigned).toBe(false);
+    const sendReq = SendOnceRequest.parse({
+      previewId: "so1",
+      parts: [{ projectId: "p1", projectName: "Project One", text: "do A (edited)" }],
+    });
+    expect(sendReq.parts[0]?.text).toContain("edited");
+    const result = SendOnceResult.parse({
+      previewId: "so1",
+      items: [
+        {
+          projectId: "p1",
+          projectName: "Project One",
+          sessionId: "s1",
+          status: "started",
+          link: null,
+          error: null,
+        },
+      ],
+      unassigned: [{ text: "do something unclear", reason: "Could not assign to a project" }],
+    });
+    expect(result.items[0]?.status).toBe("started");
   });
 });

@@ -13,6 +13,7 @@ import type { FactoryPr, MainSince } from "./github-port";
 import { waitsForMain } from "./inherited-ci";
 import { autoMerge, githubRefused, type MergeFailed, prDecidedOutside } from "./merge";
 import { markStuck } from "./outcomes";
+import { clearFailures } from "./policy";
 import {
   baseBranchOf,
   QUEUE_UPDATED,
@@ -182,8 +183,10 @@ export async function act(
     return nothing;
   }
   if (pr.ref.state === "merged" || pr.ref.state === "closed") {
-    prDecidedOutside(ctx, item, pr.ref);
-    return nothing;
+    return {
+      did: "nothing",
+      loop: prDecidedOutside(ctx, item, pr.ref) ? clearFailures(loop) : loop,
+    };
   }
   const sha = pr.headSha;
   if (sha && sha !== trackedHead(item)) ctx.recheckSoon?.(project.id);

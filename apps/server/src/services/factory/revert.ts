@@ -9,6 +9,7 @@ import { withVerdictHead } from "./approval";
 import { baseBranchOf, type FactoryContext, factoryNotice } from "./context";
 import type { FactoryPr } from "./github-port";
 import { failItem } from "./outcomes";
+import { clearFailures } from "./policy";
 import { revertedPrompt } from "./prompts-revert";
 import { isReReviewRecord } from "./rereview";
 import { regressionInboxId, regressionPausePrefix } from "./revert-blocked";
@@ -190,9 +191,9 @@ export function revertLanded(
     itemIds: [revert.id, ...(original ? [original.id] : [])],
     wake: false,
   });
-  if (!paused) return loop;
+  if (!paused) return clearFailures(loop);
   ctx.log?.(`factory: resuming ${project.id}: revert ${revertPr} merged and ${branch} is green`);
-  return { ...loop, state: "idle", pausedReason: null };
+  return { ...clearFailures(loop), state: "idle", pausedReason: null };
 }
 
 /**
@@ -272,7 +273,7 @@ export async function resumeWhenGreen(
     wake: false,
   });
   ctx.log?.(`factory: resuming ${project.id}: ${branch} is green with no revert on its way`);
-  return { ...loop, state: "idle", pausedReason: null };
+  return { ...clearFailures(loop), state: "idle", pausedReason: null };
 }
 
 /**

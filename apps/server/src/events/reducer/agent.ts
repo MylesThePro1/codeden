@@ -154,15 +154,20 @@ function onTurnEnded(
     forkPoint: event.forkPoint ?? null,
   });
 
-  // Requests left open by the turn can no longer be answered.
+  // Requests left open by the turn can no longer be answered. When the root turn ends,
+  // that is every approval and provider question in the session, including ones raised
+  // inside a subagent thread (#29); a child turn ending leaves other turns' requests
+  // alone, since their turns may still be running.
+  const root = isRootThread(d, sessionId, event.threadId);
   for (const record of d.openRequestItems(sessionId)) {
-    if (record.turnId !== event.turnId || !isRequestItem(record.item)) continue;
+    if (!isRequestItem(record.item)) continue;
     // CodeDen `ask_user` questions outlive the turn; late answers arrive as messages.
     if (record.item.kind === "user_question" && record.item.deferred) continue;
+    if (record.turnId !== event.turnId && !root) continue;
     putItem(d, sessionId, record.threadId, record.turnId, cancelRequest(record.item), ts);
   }
 
-  if (!isRootThread(d, sessionId, event.threadId)) return;
+  if (!root) return;
   if (event.type === "turn.completed") {
     setStatus(d, sessionId, "idle", ts);
     const session = d.getSession(sessionId)?.session;
@@ -201,6 +206,23 @@ function cancelRequest(item: RequestItem): Item {
   return { ...item, status: "cancelled" };
 }
 
+/**
+ * Whether an open request can never be answered: its session ended (completed or stopped:
+ * every request, deferred questions included), or its turn ended (approvals and provider
+ * questions; a deferred `ask_user` question outlives its turn until the session ends).
+ * A turn the projection has not seen yet is not proof either way and stays answerable.
+ */
+function cannotBeAnswered(
+  d: Draft,
+  session: Session,
+  record: ItemRecord & { item: RequestItem },
+): boolean {
+  if (TERMINAL.has(session.status)) return true;
+  if (record.item.kind === "user_question" && record.item.deferred) return false;
+  const turn = d.getTurn(session.id, record.turnId);
+  return turn !== undefined && turn.status !== "running";
+}
+
 function putItem(
   d: Draft,
   sessionId: string,
@@ -237,6 +259,13 @@ function syncRequest(d: Draft, record: ItemRecord & { item: RequestItem }, ts: s
   // A deferred `ask_user` question can outlive its turn: it only blocks a running turn.
   const turnRunning = d.getTurn(session.id, record.turnId)?.status === "running";
   if (item.status === "in_progress") {
+    // A request whose turn has ended, or whose session already ended, can never be
+    // answered (its broker request is gone with the turn): cancel it instead of opening
+    // a dead prompt nobody can clear without a restart (#29).
+    if (cannotBeAnswered(d, session, record)) {
+      putItem(d, session.id, record.threadId, record.turnId, cancelRequest(item), ts);
+      return;
+    }
     if (!existing) d.putInbox(inboxForRequest(session, record, ts));
     if (turnRunning || !(item.kind === "user_question" && item.deferred)) {
       setStatus(d, session.id, "waiting", ts);

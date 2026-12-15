@@ -2,6 +2,7 @@ import {
   type FactoryItem,
   type FactoryItemSource,
   type FactoryLimits,
+  type FactoryLoop,
   type ProtectedAreas,
   ROOT_VISION_FILE,
 } from "@codeden/contracts";
@@ -89,6 +90,11 @@ export function mayMerge(mergesToday: number, limits: FactoryLimits): boolean {
 /** The loop pauses after this many failed merge checks or reverts in a row. */
 export function shouldPause(consecutiveFailures: number, limits: FactoryLimits): boolean {
   return consecutiveFailures >= limits.pauseAfterConsecutiveFailures;
+}
+
+/** A successful merge (by the factory or a person) ends the failure streak that pauses the loop. */
+export function clearFailures(loop: FactoryLoop): FactoryLoop {
+  return loop.consecutiveFailures > 0 ? { ...loop, consecutiveFailures: 0 } : loop;
 }
 
 const UI_FILE = /\.(tsx|jsx|vue|svelte|astro|css|scss|sass|less|html)$/i;

@@ -85,7 +85,8 @@ export function SessionRow({ session }: { session: Session }) {
             className={childRow}
             title={[
               title,
-              statusLabel[session.status],
+              // Why a queued session waits (a draining runner, a limit, a sign-in).
+              session.workspace?.waiting?.reason ?? statusLabel[session.status],
               session.progress?.text,
               ageShort(session.updatedAt),
             ]
