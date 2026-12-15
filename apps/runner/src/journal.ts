@@ -10,6 +10,37 @@ import {
 import { join } from "node:path";
 import { type RunnerEvent, RunnerEventMessage } from "@codeden/contracts";
 
+/**
+ * Transient file contention: another process (antivirus, indexer) briefly holds a journal file
+ * on Windows. The journal is the only writer by lock, so these clear on their own; retrying
+ * keeps a momentary lock from throwing into the session pump, which would drop the session.
+ * `appendFileSync` opens the file per append, so open-time failures retry here too; a partial
+ * write followed by a retry could duplicate a line's bytes, which load tolerates (the torn
+ * line is skipped and the file rewritten) - accepted over losing the event to a crash.
+ */
+const TRANSIENT_FS = new Set(["EBUSY", "EPERM", "EACCES", "ENFILE", "EMFILE"]);
+const FS_RETRY_DELAYS_MS: readonly number[] = [10, 30, 90, 250];
+const LOCK = new Int32Array(new SharedArrayBuffer(4));
+
+function retryTransientFs<T>(work: () => T): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return work();
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      if (
+        attempt >= FS_RETRY_DELAYS_MS.length ||
+        typeof code !== "string" ||
+        !TRANSIENT_FS.has(code)
+      ) {
+        throw error;
+      }
+      const base = FS_RETRY_DELAYS_MS[attempt] ?? 0;
+      Atomics.wait(LOCK, 0, 0, base + Math.floor(Math.random() * base * 0.5));
+    }
+  }
+}
+
 interface JournalState {
   runnerId: string;
   /** Highest seq ever assigned. */
@@ -112,7 +143,7 @@ export class Journal {
       event,
     };
     const line = `${JSON.stringify(msg)}\n`;
-    if (!this.handedOver) appendFileSync(this.file, line);
+    if (!this.handedOver) retryTransientFs(() => appendFileSync(this.file, line));
     const bytes = Buffer.byteLength(line);
     this.entries.push({ msg, bytes });
     this.fileBytes += bytes;
@@ -197,20 +228,25 @@ export class Journal {
 
   /** Rewrite the file without its acked events. Callers write the state first. */
   private compact(): void {
-    const live = this.entries.slice(this.head);
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, live.map((e) => `${JSON.stringify(e.msg)}\n`).join(""));
-    renameSync(tmp, this.file);
-    this.entries = live;
-    this.head = 0;
-    this.fileBytes -= this.ackedBytes;
-    this.ackedBytes = 0;
+    // Entries only change after the rename, so retrying the rewrite is safe.
+    retryTransientFs(() => {
+      const live = this.entries.slice(this.head);
+      const tmp = `${this.file}.tmp`;
+      writeFileSync(tmp, live.map((e) => `${JSON.stringify(e.msg)}\n`).join(""));
+      renameSync(tmp, this.file);
+      this.entries = live;
+      this.head = 0;
+      this.fileBytes -= this.ackedBytes;
+      this.ackedBytes = 0;
+    });
   }
 
   private writeState(state: JournalState): void {
-    const tmp = `${this.stateFile}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-    renameSync(tmp, this.stateFile);
+    retryTransientFs(() => {
+      const tmp = `${this.stateFile}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+      renameSync(tmp, this.stateFile);
+    });
   }
 
   private loadState(): JournalState {

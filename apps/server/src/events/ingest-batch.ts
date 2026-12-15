@@ -96,21 +96,34 @@ export function ingestRunnerEvents(
   if (fresh.length === 0) return result;
   const now = new Date().toISOString();
   // A pty whose exit is stored earlier in this batch owns nothing after it, as when each event
-  // is stored on its own (the guard forgets it only once the batch commits).
-  const exited = new Set<string>();
+  // is stored on its own (the guard forgets it only once the batch commits). Precomputed from
+  // the batch alone, so it is the same on every attempt.
   const { ownsPty } = source;
-  const ownsLivePty = ownsPty && ((ptyId: string) => !exited.has(ptyId) && ownsPty(ptyId));
+  const exitedBefore: ReadonlySet<string>[] = [];
+  let exited = new Set<string>();
+  for (const msg of fresh) {
+    exitedBefore.push(exited);
+    if (msg.event.kind === "pty.exited" && !exited.has(msg.event.ptyId)) {
+      exited = new Set(exited).add(msg.event.ptyId);
+    }
+  }
+  // Each build records its outcome by index (the same value on every attempt), never by
+  // appending: the transaction retries whole on database contention, and a rollback does not
+  // undo appends made here, which would duplicate entries or refuse a rolled-back pty exit.
+  const refusedByIndex = new Map<number, string>();
   result.events = store.appendSteps(
-    fresh.map((msg) => (reader) => {
+    fresh.map((msg, i) => (reader) => {
+      const before = exitedBefore[i] ?? new Set<string>();
+      const ownsLivePty = ownsPty
+        ? (ptyId: string) => !before.has(ptyId) && ownsPty(ptyId)
+        : undefined;
       const reason = source.untrusted
         ? untrustedEventRefusal(reader, msg.event, runnerId, ownsLivePty)
         : null;
       if (reason) {
-        result.refused.push({ msg, reason });
+        refusedByIndex.set(i, reason);
         return [];
       }
-      if (msg.event.kind === "pty.exited") exited.add(msg.event.ptyId);
-      result.stored.push(msg);
       return runnerEventToNewEvents(reader, msg, runnerId, source.recordId);
     }),
     (tx) => {
@@ -123,5 +136,12 @@ export function ingestRunnerEvents(
         .run();
     },
   );
+  for (let i = 0; i < fresh.length; i++) {
+    const msg = fresh[i];
+    if (!msg) continue;
+    const reason = refusedByIndex.get(i);
+    if (reason) result.refused.push({ msg, reason });
+    else result.stored.push(msg);
+  }
   return result;
 }

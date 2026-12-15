@@ -240,7 +240,11 @@ export class OpenCodeSession implements ProviderSession {
     if (!turnId || !server) return;
     this.broker.cancelAll();
     try {
-      await server.client.post(`/api/session/${seg(this.sessionId())}/interrupt`);
+      // An interrupt is idempotent, so a busy-database refusal is retried (#16); without it
+      // the turn keeps running on OpenCode's side after CodeDen ended it locally.
+      await retryOnDatabaseContention(() =>
+        server.client.post(`/api/session/${seg(this.sessionId())}/interrupt`),
+      );
     } catch {
       // Server gone or the turn already over; the timeout below closes the turn.
     }

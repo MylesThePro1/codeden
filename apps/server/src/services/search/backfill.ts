@@ -1,6 +1,7 @@
 import type { StatementSync } from "node:sqlite";
 import type { Item } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { itemSearchBackfill } from "../../db/schema-search";
 import type { Tx } from "../../events/projection-db";
@@ -74,17 +75,20 @@ export class SearchBackfill {
   /** Index the next batch in one transaction. Returns how many items it read; 0 when done. */
   step(): number {
     const s = this.statements();
-    return this.db.transaction((tx) => {
-      const batch = s.read.all(resumePoint(tx), this.opts.batchSize ?? BACKFILL_BATCH);
-      const last = batch.at(-1) as StoredItem | undefined;
-      if (!last) return 0;
-      for (const row of batch) this.index(tx, s, row as unknown as StoredItem);
-      tx.insert(itemSearchBackfill)
-        .values({ id: 1, afterRowid: last.rowid })
-        .onConflictDoUpdate({ target: itemSearchBackfill.id, set: { afterRowid: last.rowid } })
-        .run();
-      return batch.length;
-    });
+    // The whole batch transaction retries on contention (it is idempotent from the resume point).
+    return retryOnDatabaseBusy(() =>
+      this.db.transaction((tx) => {
+        const batch = s.read.all(resumePoint(tx), this.opts.batchSize ?? BACKFILL_BATCH);
+        const last = batch.at(-1) as StoredItem | undefined;
+        if (!last) return 0;
+        for (const row of batch) this.index(tx, s, row as unknown as StoredItem);
+        tx.insert(itemSearchBackfill)
+          .values({ id: 1, afterRowid: last.rowid })
+          .onConflictDoUpdate({ target: itemSearchBackfill.id, set: { afterRowid: last.rowid } })
+          .run();
+        return batch.length;
+      }),
+    );
   }
 
   /** Read every batch, yielding to the event loop between them, and log the progress. */
