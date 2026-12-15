@@ -68,6 +68,12 @@ export type StoredStartMeta = SessionStartMeta & {
   pending?: PendingStart | null;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;
   /**
+   * Per-PR watch state for the opt-in PR watch (`PrWatchService`, #93): notice keys already
+   * recorded (so a restart never re-wakes a transition), whether the watch stopped (PR
+   * merged or closed), and whether a conflict is currently open.
+   */
+  prWatch?: Record<string, { keys: string[]; stopped?: boolean; conflictOpen?: boolean }>;
+  /**
    * Whether the turn this role session's last accepted delivery started carries the user's
    * request (false while a delivery is in flight), so a turn that outlives a server restart
    * keeps it. Absent: never recorded, treated as not the user's.
