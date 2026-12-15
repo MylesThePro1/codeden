@@ -46,6 +46,8 @@ The **Control** page (in the sidebar) sends one instruction to several projects 
 
 Sending starts one agent session per assigned part in its project and returns the session ids, so every part is tracked work with its own link. The Control page keeps the batch in one place and follows each part's status (queued, working, needs you, done, failed) until it is done. Batches are stored in CodeDen's event log, so a restart or a reload keeps them; the preview itself is a draft until it is sent.
 
+Below it, **Model scores** shows factory work accepted, sent back and failed per provider and model across every project, builders and reviewers separate, over a selectable 7, 30 or 90 day window. See [the scorecard](software-factory.md#the-scorecard).
+
 ## Income goal
 
 The **Control** page also shows progress toward a number you set, such as monthly income. You set the goal amount, its period (weekly, monthly, quarterly or yearly) and currency, and paste the current value from your source whenever it changes, naming that source (for example "Manual entry" or a payout account). There is no live connection: CodeDen never looks the figure up, scrapes it or fills it in, so the number on the page is only ever the one you pasted, stamped with when you pasted it. A pasted figure stays current for one period; after that it is stale and the page reads **unknown** (naming the source and when it was pasted) until you paste a fresh one. A goal with no figure yet also reads as unknown — never as zero and never as on-goal; a pasted zero, by contrast, reads as a known 0%.
