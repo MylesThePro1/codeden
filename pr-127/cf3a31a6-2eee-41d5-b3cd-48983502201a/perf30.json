@@ -1,0 +1,59 @@
+{
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "cores": 12,
+    "memoryBytes": 34128322560
+  },
+  "sessions": [
+    {
+      "sessions": 30,
+      "startMs": 116215.6,
+      "firstListMs": 397.5,
+      "sessionMs": {
+        "median": 14751.9,
+        "p95": 20380.7
+      },
+      "memory": {
+        "rss": 199.5,
+        "heapUsed": 87.3,
+        "external": 6.7
+      },
+      "cpuPercent": 42.3,
+      "listMs": {
+        "median": 6.5,
+        "p95": 19.5
+      },
+      "detailMs": {
+        "median": 3,
+        "p95": 8.6
+      }
+    }
+  ],
+  "storage": {
+    "workspaces": 150,
+    "files": 6000,
+    "bytes": {
+      "cold": 6144000,
+      "restart": 6144000,
+      "changed": 6146048
+    },
+    "cold": {
+      "ms": 6873.886500000022,
+      "maxLagMs": 145.1149999999907
+    },
+    "restart": {
+      "ms": 539.6334999999963,
+      "maxLagMs": 136.6305000000866
+    },
+    "changed": {
+      "ms": 676.3203000000212,
+      "maxLagMs": 60.00500000000466
+    },
+    "invalidate": {
+      "ms": 951.5792000000365,
+      "maxLagMs": 44.84470000001602
+    }
+  }
+}
