@@ -144,6 +144,13 @@ export function modelMayTrain(model: Pick<ModelInfo, "dataPolicy"> | null | unde
   return model?.dataPolicy?.training === "may-train";
 }
 
+/** Why `model` cannot run right now (#61), or undefined when it is usable/unknown. */
+export function modelUnavailable(
+  model: Pick<ModelInfo, "unavailable"> | null | undefined,
+): ModelInfo["unavailable"] {
+  return model?.unavailable;
+}
+
 /**
  * Whether a project blocks models that may train (#10). Repository visibility is not stored, so
  * this fails closed: on by default, and absent (an older payload) counts as on. A public
@@ -177,6 +184,20 @@ export const ModelInfo = z.object({
    * payloads from before it existed still parse.
    */
   dataPolicy: ModelDataPolicy.prefault(UNKNOWN_MODEL_DATA_POLICY),
+  /**
+   * Why this model cannot run right now, when the provider knows: its sub-provider (the
+   * `<providerID>/` prefix of an OpenCode model, #61) has no connected credential, env or
+   * config entry. Absent: the model is usable (or its state is unknown). The picker marks
+   * it unavailable and factory choice skips it, while other sub-providers' models run.
+   */
+  unavailable: z
+    .object({
+      /** Short reason, e.g. "openai is not connected in OpenCode". */
+      reason: z.string(),
+      /** The command that connects it, e.g. `opencode auth login`. */
+      fixCommand: z.string().optional(),
+    })
+    .optional(),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;
 
@@ -255,6 +276,20 @@ export const ProviderStatus = z.object({
   loginExpiresAt: Timestamp.nullable(),
   /** False when the installed version is outside the adapter's tested range. */
   supported: z.boolean(),
+  /**
+   * Sub-providers with a usable credential, env entry or config entry (#61): for OpenCode
+   * the provider ids (`anthropic`, `openai`, …) its models run under. Absent or empty when
+   * the provider has no sub-providers or none is connected. Models under other
+   * sub-providers cannot run.
+   */
+  connectedSubProviders: z.array(z.string()).optional(),
+  /**
+   * Opaque fingerprint of the current signed-in credential(s) (#63), never a secret (ids
+   * hashed, or a provider token that rotates on sign-in). Changes when the user signs in
+   * again for the same integration even when method/account/expiry look the same, so the
+   * server can end a sign-in back-off on a fresh detection.
+   */
+  loginFingerprint: z.string().optional(),
   issues: z.array(ProviderIssue).default([]),
   /** Copies that were found but do not run, skipped in favour of a working one (if any). */
   broken: z.array(BrokenExecutable).optional(),

@@ -224,6 +224,9 @@ export async function checkOpenCode({
     account: auth.providers.join(", "),
     state: "ok",
     message: `Connected: ${auth.providers.join(", ")}`,
+    // Only these sub-providers' models can run (#61); models under any other
+    // sub-provider are marked unavailable in the picker until it is connected.
+    detail: `Connected sub-providers: ${auth.providerIds.join(", ")}. Models under other sub-providers need \`opencode auth login\` first.`,
   };
 }
 

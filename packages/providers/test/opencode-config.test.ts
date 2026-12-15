@@ -214,7 +214,7 @@ describe("OpenCode models", () => {
         },
         { id: "gpt-5.5", providerID: "openai" },
       ],
-      [{ id: "openai", name: "OpenAI" }],
+      [{ id: "openai", name: "OpenAI" }, { id: "anthropic" }],
       { id: "claude-opus-5-5", providerID: "anthropic" },
     );
     expect(list).toEqual([
