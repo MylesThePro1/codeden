@@ -261,6 +261,7 @@ Opt-in proxies next to the browser's speech APIs (which stay the default). Keys 
 | `POST /api/projects/:id/factory/tick` | -> `FactoryStatus` (run the regular check now: "Check now"; providers backed off after a sign-in failure are tried again) |
 | `POST /api/projects/:id/factory/scout` | -> `FactoryStatus` (dark factory: start a scout round now, skipping the interval and `minBacklog`; `409 scout_unavailable` with the reason, as `scout.runNowBlockedBy`) |
 | `POST /api/projects/:id/factory/digest` | -> `FactoryDigest` (today's digest now) |
+| `GET /api/control/daily-summary` | -> `DailyControlSummary` (today across all projects: went live, stuck with its reason, needs an answer; read-only, per-project digests unchanged) |
 | `POST /api/projects/:id/factory/admit` | `FactoryAdmitRequest` -> `FactoryItemResponse` |
 | `POST /api/projects/:id/factory/set-type` | `FactorySetTypeRequest` -> `FactoryItemResponse` |
 | `POST /api/projects/:id/factory/items/:itemId/retry` | `FactoryRetryOptions` (`{ mode?: "rereview" \| "rebuild" }`) -> `FactoryItemResponse`; 409 `no_open_pr` |

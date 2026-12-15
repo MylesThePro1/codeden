@@ -7,6 +7,7 @@ import {
   type FactoryItem,
   type FactoryLimits,
   type FactoryLoop,
+  type FactoryNeedKind,
   factoryNeed,
   factoryNeedLabel,
   HELD_FOLLOW_UP_DAYS,
@@ -106,13 +107,15 @@ export function needsYouItems(ctx: FactoryContext, projectId: string): DigestNee
       attempts: item.attempts,
       prNumber: open?.number ?? null,
     });
-    return [{ item, need }];
+    return [{ item, kind, need }];
   });
 }
 
 /** An item that waits on a person, and what it needs. */
 export interface DigestNeed {
   item: FactoryItem;
+  /** What a person has to do (`factoryNeed`); kept so callers can tell stuck work from an answer owed. */
+  kind: FactoryNeedKind;
   need: string;
 }
 

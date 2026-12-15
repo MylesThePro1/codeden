@@ -15,6 +15,7 @@ export * from "./browser-api";
 export * from "./checks";
 export * from "./common";
 export * from "./content-security";
+export * from "./control";
 export * from "./desktop";
 export * from "./entities/artifact";
 export * from "./entities/automation";
