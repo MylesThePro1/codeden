@@ -106,6 +106,78 @@ export function GeneralSettings() {
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Auto-compact at"
+          help="After a turn, compact a session when its context reaches this share of its window."
+          hint="Provider default: the provider compacts at its own limit, and factory scout rounds compact at 60,000 tokens or half the window, whichever is smaller. A share here replaces that rule wherever CodeDen decides when to compact, and shows as a marker on a session's context meter. The compaction is a turn of its own, so its cost shows in usage like any other."
+        >
+          <Segmented<string>
+            value={
+              settings.sessions.autoCompact.thresholdPercent == null
+                ? "off"
+                : String(settings.sessions.autoCompact.thresholdPercent)
+            }
+            onChange={(v) =>
+              update({
+                sessions: {
+                  autoCompact: { thresholdPercent: v === "off" ? null : Number(v) },
+                },
+              })
+            }
+            options={[
+              { value: "off", label: "Provider default" },
+              { value: "50", label: "50%" },
+              { value: "60", label: "60%" },
+              { value: "70", label: "70%" },
+              { value: "80", label: "80%" },
+              { value: "90", label: "90%" },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Compact while idle"
+          help="Also compact a session after it sits idle, instead of waiting for its next turn."
+          hint="Off by default: a summary nobody returns to still costs tokens, and the cost lands in usage like any turn. With a threshold above, an idle session compacts only once it is over it; without one, any idle session with a reported context qualifies. A message on its way always takes over."
+        >
+          <Switch
+            checked={settings.sessions.autoCompact.idleMinutes != null}
+            onCheckedChange={(v) =>
+              update({
+                sessions: {
+                  autoCompact: {
+                    idleMinutes: v ? (settings.sessions.autoCompact.idleMinutes ?? 60) : null,
+                  },
+                },
+              })
+            }
+          />
+        </SettingRow>
+        <SettingRow label="Idle for" help="How long a session sits idle before it is compacted.">
+          <Segmented<string>
+            value={String(settings.sessions.autoCompact.idleMinutes ?? 60)}
+            onChange={(v) => update({ sessions: { autoCompact: { idleMinutes: Number(v) } } })}
+            options={[
+              {
+                value: "15",
+                label: "15m",
+                disabled: settings.sessions.autoCompact.idleMinutes == null,
+                title: "Turn on “Compact while idle” first",
+              },
+              {
+                value: "60",
+                label: "1h",
+                disabled: settings.sessions.autoCompact.idleMinutes == null,
+                title: "Turn on “Compact while idle” first",
+              },
+              {
+                value: "240",
+                label: "4h",
+                disabled: settings.sessions.autoCompact.idleMinutes == null,
+                title: "Turn on “Compact while idle” first",
+              },
+            ]}
+          />
+        </SettingRow>
       </SettingsSection>
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />

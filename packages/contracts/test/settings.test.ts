@@ -154,10 +154,45 @@ describe("speechExcerpt", () => {
 
 describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
-    expect(defaultSettings().sessions).toEqual({ prFeedback: true, autoRetry: true });
+    expect(defaultSettings().sessions).toEqual({
+      prFeedback: true,
+      autoRetry: true,
+      autoCompact: { thresholdPercent: null, idleMinutes: null },
+    });
     expect(Settings.parse({ worktrees: { cleanup: false } }).sessions.prFeedback).toBe(true);
     // Saved before automatic retries existed.
     expect(Settings.parse({ sessions: { prFeedback: false } }).sessions.autoRetry).toBe(true);
+    // Saved before auto-compaction existed: provider default, idle compaction off.
+    expect(Settings.parse({ sessions: {} }).sessions.autoCompact).toEqual({
+      thresholdPercent: null,
+      idleMinutes: null,
+    });
+  });
+
+  it("round-trips the auto-compact threshold and idle minutes", () => {
+    const parsed = Settings.parse({
+      sessions: { autoCompact: { thresholdPercent: 70, idleMinutes: 60 } },
+    });
+    expect(parsed.sessions.autoCompact).toEqual({ thresholdPercent: 70, idleMinutes: 60 });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    // Turning one part back off leaves the other as it was.
+    expect(
+      Settings.parse({ sessions: { autoCompact: { thresholdPercent: null, idleMinutes: 15 } } })
+        .sessions.autoCompact,
+    ).toEqual({ thresholdPercent: null, idleMinutes: 15 });
+  });
+
+  it("rejects a threshold or idle wait outside its range", () => {
+    for (const thresholdPercent of [0, 101, 70.5, "70"]) {
+      expect(Settings.safeParse({ sessions: { autoCompact: { thresholdPercent } } }).success).toBe(
+        false,
+      );
+    }
+    for (const idleMinutes of [0, 1441, 1.5, "60"]) {
+      expect(Settings.safeParse({ sessions: { autoCompact: { idleMinutes } } }).success).toBe(
+        false,
+      );
+    }
   });
 
   it("round-trips the switch", () => {

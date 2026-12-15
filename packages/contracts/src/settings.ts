@@ -349,6 +349,30 @@ export const Settings = z.object({
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.
        */
       autoRetry: z.boolean().default(true),
+      /**
+       * Compact a session by itself when its context grows too large (#90, §7.1 Compaction): the
+       * compaction is an ordinary turn of its own, so its cost lands in the usage ledger like any
+       * other. Both parts are off until the user sets them, so nothing changes for sessions whose
+       * settings predate this.
+       */
+      autoCompact: z
+        .object({
+          /**
+           * After a turn, compact when the context the provider last reported is at least this
+           * share of its window (a percent, 1–100). Null (default): the provider's own
+           * compaction, and CodeDen compacts only where it already did (a factory's scout rounds
+           * keep their existing rule). Set: this share replaces that rule wherever CodeDen
+           * decides when to compact.
+           */
+          thresholdPercent: z.int().min(1).max(100).nullable().default(null),
+          /**
+           * Also compact a session that has sat idle this long (minutes) — at or over the
+           * threshold above, or at any reported size when no threshold is set. Null (default):
+           * never compact an idle session by itself; an unused summary still costs tokens.
+           */
+          idleMinutes: z.int().min(1).max(1440).nullable().default(null),
+        })
+        .prefault({}),
     })
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
