@@ -389,4 +389,22 @@ describe("release notes", () => {
     expect(none.body).toBeNull();
     expect(none.url).toContain("/releases/tag/v0.9.0");
   });
+
+  it("reads this fork's releases and changelog by default, never the official ones", async () => {
+    const urls: string[] = [];
+    const scripted = (async (url: string) => {
+      urls.push(String(url));
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof globalThis.fetch;
+    const notes = await fetchReleaseNotes("0.13.2-mine.2", {}, scripted);
+    expect(notes).toEqual({
+      version: "0.13.2-mine.2",
+      body: null,
+      url: "https://github.com/MylesThePro1/codeden/releases/tag/v0.13.2-mine.2",
+    });
+    expect(urls).toEqual([
+      "https://api.github.com/repos/MylesThePro1/codeden/releases/tags/v0.13.2-mine.2",
+      "https://raw.githubusercontent.com/MylesThePro1/codeden/main/CHANGELOG.md",
+    ]);
+  });
 });

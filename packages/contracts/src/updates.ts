@@ -151,7 +151,15 @@ export function isNewerVersion(a: string, b: string): boolean {
   return compareVersions(a, b) > 0;
 }
 
-/** Compare two `x.y.z[-pre]` versions: negative when `a < b`, 0 when equal, positive when newer. */
+/**
+ * Compare two `x.y.z[-pre]` versions: negative when `a < b`, 0 when equal, positive when newer.
+ *
+ * Fork builds (`x.y.z-mine.N`) order around the plain release of the same base as
+ * `mine.1 < x.y.z < mine.2 < mine.3 …`: mine.1 was cut from that plain release, so it stays
+ * below it (the official build remains a way back from the first fork build), while later
+ * fork builds supersede it and are never offered the official build of their base as an
+ * update. Every other prerelease keeps plain semver order (a release beats a prerelease).
+ */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
     const trimmed = v.trim().replace(/^v/, "");
@@ -167,9 +175,20 @@ export function compareVersions(a: string, b: string): number {
     if (d !== 0) return d;
   }
   if (x.pre === y.pre) return 0;
+  const xm = mineBuild(x.pre);
+  const ym = mineBuild(y.pre);
+  if (xm !== null && ym !== null) return xm - ym;
+  if (xm !== null && !y.pre) return xm >= 2 ? 1 : -1;
+  if (ym !== null && !x.pre) return ym >= 2 ? -1 : 1;
   if (!x.pre) return 1; // release beats prerelease
   if (!y.pre) return -1;
   return comparePrerelease(x.pre, y.pre);
+}
+
+/** The `N` of a fork build prerelease (`mine.N`), or null for any other prerelease. */
+function mineBuild(pre: string): number | null {
+  const match = /^mine\.(\d+)$/.exec(pre);
+  return match ? Number(match[1]) : null;
 }
 
 /** Dot-separated prerelease identifiers: numeric ones compare as numbers and sort first. */

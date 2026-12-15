@@ -52,16 +52,21 @@ describe("desktop update feed", () => {
 describe("fork build versions", () => {
   it("marks builds clearly and the updater orders them correctly", async () => {
     const { buildVersion, DEFAULT_BUILD_SUFFIX } = await versionHelpers();
-    expect(DEFAULT_BUILD_SUFFIX).toBe("mine.1");
-    expect(buildVersion("0.13.2")).toBe("0.13.2-mine.1");
+    expect(DEFAULT_BUILD_SUFFIX).toBe("mine.2");
+    expect(buildVersion("0.13.2")).toBe("0.13.2-mine.2");
     expect(buildVersion("0.13.2", "mine.2")).toBe("0.13.2-mine.2");
     expect(buildVersion("0.13.2", "-mine.3")).toBe("0.13.2-mine.3");
     expect(buildVersion("0.13.2", "")).toBe("0.13.2");
     expect(compareVersions("0.13.2-mine.2", "0.13.2-mine.1")).toBeGreaterThan(0);
     expect(compareVersions("0.13.2-mine.10", "0.13.2-mine.9")).toBeGreaterThan(0);
     expect(compareVersions("0.13.3-mine.1", "0.13.2-mine.9")).toBeGreaterThan(0);
-    // The official release is newer than a mine build of the same base: a tested way back.
+    // The official release is newer than the first mine build of the same base: a tested
+    // way back. Later mine builds supersede that base release, and equal/ahead shows nothing.
     expect(isNewerVersion("0.13.2", "0.13.2-mine.1")).toBe(true);
     expect(isNewerVersion("0.13.2-mine.1", "0.13.2")).toBe(false);
+    expect(isNewerVersion("0.13.2-mine.2", "0.13.2")).toBe(true);
+    expect(isNewerVersion("0.13.2", "0.13.2-mine.2")).toBe(false);
+    expect(isNewerVersion("0.13.2-mine.2", "0.13.2-mine.2")).toBe(false);
+    expect(isNewerVersion("0.13.2-mine.2", "0.13.2-mine.1")).toBe(true);
   });
 });

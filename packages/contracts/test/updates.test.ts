@@ -69,6 +69,25 @@ describe("update check", () => {
     expect(isNewerVersion("0.1.1-test", "0.1.0")).toBe(true);
   });
 
+  it("orders fork mine builds around the plain release of the same base", () => {
+    // mine.1 was cut from the plain release of its base, so the plain release stays newer
+    // than it (the way back); later fork builds supersede that base release.
+    expect(compareVersions("0.13.2-mine.2", "0.13.2")).toBeGreaterThan(0);
+    expect(isNewerVersion("0.13.2-mine.2", "0.13.2")).toBe(true);
+    expect(isNewerVersion("0.13.2", "0.13.2-mine.1")).toBe(true);
+    expect(isNewerVersion("0.13.2-mine.1", "0.13.2")).toBe(false);
+    expect(compareVersions("0.13.2-mine.1", "0.13.2")).toBeLessThan(0);
+    // Between fork builds the mine number decides; equal or ahead is not an update.
+    expect(isNewerVersion("0.13.2-mine.2", "0.13.2-mine.1")).toBe(true);
+    expect(isNewerVersion("0.13.2-mine.1", "0.13.2-mine.1")).toBe(false);
+    expect(isNewerVersion("0.13.2-mine.1", "0.13.2-mine.2")).toBe(false);
+    expect(compareVersions("0.13.2-mine.10", "0.13.2-mine.9")).toBeGreaterThan(0);
+    // A newer base still wins over an older-base fork build, plain or mine.
+    expect(isNewerVersion("0.13.3-mine.1", "0.13.2-mine.9")).toBe(true);
+    expect(isNewerVersion("0.13.3", "0.13.2-mine.9")).toBe(true);
+    expect(isNewerVersion("0.13.2-mine.9", "0.13.3")).toBe(false);
+  });
+
   it("orders prerelease identifiers like semver", () => {
     expect(compareVersions("1.0.0-beta.2", "1.0.0-beta.10")).toBeLessThan(0);
     expect(compareVersions("1.0.0-alpha", "1.0.0-alpha.1")).toBeLessThan(0);
