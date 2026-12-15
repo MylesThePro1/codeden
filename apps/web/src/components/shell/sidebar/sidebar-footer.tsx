@@ -55,11 +55,13 @@ function ProviderStatus({ count }: { count: number }) {
       ? "Reconnecting…"
       : socket !== "open"
         ? "Connecting…"
-        : runner && runner.state !== "connected"
-          ? `Runner ${runner.state}`
-          : data
-            ? `${ready.length}/${enabled.length} ready`
-            : `${enabled.length} enabled`;
+        : runner?.state === "draining"
+          ? "Runner draining for restart…"
+          : runner && runner.state !== "connected"
+            ? `Runner ${runner.state}`
+            : data
+              ? `${ready.length}/${enabled.length} ready`
+              : `${enabled.length} enabled`;
   return (
     <Link
       to="/settings/$section"
