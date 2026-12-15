@@ -11,6 +11,8 @@ export function runnerStatusText(
   socket: string,
   runner: RunnerConnectionStatus | null,
 ): { tone: RunnerStatusTone; label: string; detail: string } | null {
+  if (socket === "closed")
+    return { tone: "failed", label: "Reconnecting…", detail: "Reconnecting…" };
   if (socket !== "open") return { tone: "failed", label: "Connecting…", detail: "Connecting…" };
   if (!runner) return { tone: "waiting", label: "Runner unknown", detail: "Runner unknown" };
   const note = runner.lastError ? `\n${runner.lastError}` : "";

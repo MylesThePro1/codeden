@@ -119,6 +119,23 @@ describe("RealtimeSocket", () => {
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
+  it("keeps a successor socket's greeting timer when the old socket finally closes", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    const unsubscribe = socket.subscribe(0, () => {});
+    const first = FakeSocket.instances[0];
+    if (!first) throw new Error("no socket");
+    first.open();
+    unsubscribe();
+    socket.subscribe(0, () => {});
+    const second = FakeSocket.instances[1];
+    if (!second) throw new Error("no second socket");
+    second.open();
+    // The replaced socket's late close must not cancel the current socket's greeting timer.
+    first.drop();
+    vi.advanceTimersByTime(10_001);
+    expect(second.readyState).toBe(3);
+  });
+
   it("unwatches when the last listener leaves", () => {
     const socket = new RealtimeSocket("ws://x/ws");
     socket.subscribe(0, () => {});
