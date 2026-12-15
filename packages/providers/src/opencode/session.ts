@@ -34,6 +34,8 @@ export interface OpenCodeSessionConfig {
   contextWindow?: (model: string | undefined) => number | undefined;
   interruptTimeoutMs?: number;
   startTimeoutMs?: number;
+  /** The longer limit a slow start waits with after `startTimeoutMs` (0 turns the retry off). */
+  startRetryTimeoutMs?: number;
 }
 
 /**
@@ -286,6 +288,9 @@ export class OpenCodeSession implements ProviderSession {
       }),
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
+      ...(this.config.startRetryTimeoutMs !== undefined
+        ? { startRetryTimeoutMs: this.config.startRetryTimeoutMs }
+        : {}),
     });
     try {
       if (this.closed) throw new ProviderSessionError("closed", "Session is closed");

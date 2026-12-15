@@ -56,6 +56,12 @@ export const BoxAccount = z.object({
 export type BoxAccount = z.infer<typeof BoxAccount>;
 /** Public fallback instructions only. */
 const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
+/**
+ * What a start is doing now, shown while the session starts: waiting for a free agent slot or a
+ * runner, making the workspace, running its setup commands, or opening the agent.
+ */
+export const StartPhase = z.enum(["waiting", "workspace", "setup", "agent"]);
+export type StartPhase = z.infer<typeof StartPhase>;
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   /** Timeout is per sign-in attempt, independent of runner age. */
@@ -75,6 +81,16 @@ export const WorkspaceState = z.object({
   dormant: z.boolean().optional(),
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
+  /**
+   * What the current start is doing, so the UI shows the real step instead of a generic
+   * spinner. Kept on the session event, so it changes live; cleared once the start ends.
+   */
+  startPhase: StartPhase.optional(),
+  /**
+   * When the current start last made progress (a phase changed, setup output came, the agent
+   * process answered). A start with none for ten minutes explains itself and offers Retry.
+   */
+  startProgressAt: z.iso.datetime().optional(),
   /** Admission refused before a provider received the request. */
   waiting: z
     .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })

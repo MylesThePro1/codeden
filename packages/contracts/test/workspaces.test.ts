@@ -74,6 +74,8 @@ describe("workspace lifecycle", () => {
       },
       releasing: true,
       backend: "local",
+      startPhase: "workspace",
+      startProgressAt: "2026-12-13T12:00:05Z",
       recovery: {
         head: "1".repeat(40),
         tree: "2".repeat(40),
