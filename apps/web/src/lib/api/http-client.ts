@@ -6,6 +6,7 @@ import {
   CliUpdateStatus,
   CompactSessionResponse,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DisconnectGithubResponse,
   DismissInboxResponse,
@@ -212,6 +213,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
+    dailyControlSummary: () => get("/control/daily-summary", (v) => DailyControlSummary.parse(v)),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),

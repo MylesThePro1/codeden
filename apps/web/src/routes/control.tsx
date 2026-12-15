@@ -1,13 +1,22 @@
 import { Send } from "lucide-react";
+import { DailySummary } from "@/components/control/daily-summary";
 import { SendOncePanel } from "@/components/orchestration/send-once";
 import { PageHeader } from "./page-header";
 
-/** The Control page: one instruction split across projects, sent and tracked in one place. */
+/**
+ * The Control page (#18): today's summary across every project in plain words (#33), then
+ * one instruction split across projects, sent and tracked in one place.
+ */
 export function ControlPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader icon={<Send />} title="Control" meta="Send once across projects" />
+      <PageHeader
+        icon={<Send />}
+        title="Control"
+        meta="Today across your projects, and send once"
+      />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+        <DailySummary />
         <SendOncePanel />
       </div>
     </div>

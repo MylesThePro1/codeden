@@ -12,6 +12,7 @@ import type {
   ConflictRecord,
   CreateProjectRequest,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -283,6 +284,11 @@ export interface CodeDenClient {
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
+  /**
+   * Today's Control summary (#33): per project what went live, what is stuck and why, and
+   * what needs an answer from the owner, in plain words across all projects.
+   */
+  dailyControlSummary(): Promise<DailyControlSummary>;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;
