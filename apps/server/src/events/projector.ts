@@ -1,6 +1,13 @@
-import type { EventEnvelope, NewEvent } from "@codeden/contracts";
-import { eq } from "drizzle-orm";
-import { automationToRow, inboxToRow, projectToRow, runToRow, sessionToRow } from "../db/rows";
+import type { EventEnvelope, NewEvent, Session } from "@codeden/contracts";
+import { and, eq } from "drizzle-orm";
+import {
+  automationToRow,
+  inboxToRow,
+  projectToRow,
+  rowToInbox,
+  runToRow,
+  sessionToRow,
+} from "../db/rows";
 import {
   artifacts,
   automationRuns,
@@ -20,11 +27,35 @@ import { indexUnfinishedItems } from "../services/search/index-writer";
 import { applyUsageReport } from "../services/usage/ledger";
 import { applyMutations, DbProjectionReader, derivedEvents, type Tx } from "./projection-db";
 import { reduceAgentEvent } from "./reducer/agent";
+import { closeInbox } from "./reducer/items";
 import { applyRunnerProjection } from "./runner-projection";
 import { applyWorkbenchProjection } from "./workbench-projection";
 
 export type { Tx } from "./projection-db";
 export { applyDelta } from "./reducer/items";
+
+const FINISHED = new Set<Session["status"]>(["completed", "stopped", "failed"]);
+
+function dismissApprovalsForFinishedSession(tx: Tx, session: Session, ts: string): NewEvent[] {
+  if (!FINISHED.has(session.status)) return [];
+  const rows = tx
+    .select()
+    .from(inboxItems)
+    .where(and(eq(inboxItems.sessionId, session.id), eq(inboxItems.status, "open")))
+    .all();
+  const out: NewEvent[] = [];
+  for (const row of rows) {
+    if (row.kind !== "approval" && row.kind !== "question") continue;
+    const item = closeInbox(rowToInbox(row), "dismissed", { reason: "session_ended" }, ts);
+    const next = inboxToRow(item);
+    tx.insert(inboxItems)
+      .values(next)
+      .onConflictDoUpdate({ target: inboxItems.id, set: next })
+      .run();
+    out.push({ type: "inbox.updated", sessionId: item.sessionId, payload: { item } });
+  }
+  return out;
+}
 
 /**
  * Update projections for one stored event, inside the append transaction (§6), so
@@ -65,7 +96,7 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "session.updated": {
       const row = sessionToRow(e.payload.session);
       tx.insert(sessions).values(row).onConflictDoUpdate({ target: sessions.id, set: row }).run();
-      return [];
+      return dismissApprovalsForFinishedSession(tx, e.payload.session, e.ts);
     }
     case "inbox.created":
     case "inbox.updated": {

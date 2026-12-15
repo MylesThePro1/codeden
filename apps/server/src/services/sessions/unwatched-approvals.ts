@@ -9,6 +9,8 @@ import type { SessionRepo } from "./repo";
 /** How long an unwatched session's approval waits for the user before it is denied. */
 export const UNWATCHED_APPROVAL_WAIT_MS = 30 * 60_000;
 
+const FINISHED = new Set<Session["status"]>(["completed", "stopped", "failed"]);
+
 /** The denial an unwatched session gets when nobody answered in time. */
 export function noAnswerDenial(waitMs: number): string {
   const minutes = Math.max(1, Math.round(waitMs / 60_000));
@@ -95,9 +97,13 @@ export class UnwatchedApprovals {
   private track(item: InboxItem): void {
     const { sessionId, requestId } = item;
     if (item.status !== "open" || !sessionId || !requestId || this.timers.has(item.id)) return;
-    if (item.kind === "question" && !this.isMcpForm(item)) return;
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session) return;
+    if (FINISHED.has(session.status)) {
+      this.deps.inbox.close(item, "dismissed", { reason: "session_ended" });
+      return;
+    }
+    if (item.kind === "question" && !this.isMcpForm(item)) return;
     if (unattendedSession(this.deps, sessionId)) {
       void this.close(item, UNATTENDED_APPROVAL);
       return;

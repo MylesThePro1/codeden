@@ -116,3 +116,44 @@ describe("stopping a session that already finished (#116)", () => {
     expect(tokens.verify(token)).toBeDefined();
   });
 });
+
+describe("pending approvals do not outlive a finished session", () => {
+  const approval = (sessionId: string) => ({
+    id: `inbox-approval-${sessionId}`,
+    kind: "approval" as const,
+    status: "open" as const,
+    priority: "high" as const,
+    notify: "needs_you" as const,
+    title: "Run command",
+    body: null,
+    projectId: "p1",
+    sessionId,
+    threadId: "t1",
+    itemId: "item-1",
+    requestId: "req-1",
+    issue: null,
+    pr: null,
+    automationRunId: null,
+    createdAt: "2026-11-11T09:00:00.000Z",
+    updatedAt: "2026-11-11T09:00:00.000Z",
+    resolvedAt: null,
+    resolution: null,
+  });
+
+  it("dismisses a pending approval when a session is stopped", async () => {
+    const session = env.addSession({ status: "running" });
+    env.inbox.put(approval(session.id));
+    await sessions.stop(session.id);
+    expect(env.inbox.find(approval(session.id).id)?.status).toBe("dismissed");
+  });
+
+  it.each(["completed", "failed"] as const)(
+    "dismisses a pending approval when a session ends as %s",
+    (status) => {
+      const session = env.addSession({ status: "running" });
+      env.inbox.put(approval(session.id));
+      env.repo.update(session.id, (s) => ({ ...s, status, endedAt }));
+      expect(env.inbox.find(approval(session.id).id)?.status).toBe("dismissed");
+    },
+  );
+});
