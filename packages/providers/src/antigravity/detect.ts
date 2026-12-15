@@ -1,6 +1,11 @@
 import type { ProviderIssue, ProviderStatus } from "@codeden/contracts";
 import { agentEnv } from "../util/agent-env";
-import { brokenInstallMessage, type DetectExeOptions, lookupForDetect } from "../util/detect-exe";
+import {
+  brokenInstallMessage,
+  type DetectExeOptions,
+  lookupForDetect,
+  unverifiedMessage,
+} from "../util/detect-exe";
 import { type ResolvedCommand, type RunResult, runCommand } from "../util/exec";
 import { compareVersions } from "../util/version";
 import type { AntigravityProbe } from "./probe";
@@ -73,6 +78,20 @@ export async function detectAntigravity(
   const broken = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   const exe = lookup.command;
   if (!exe) {
+    // Found on disk but its check timed out: present, with the real failure (#123).
+    if (lookup.unverified?.length) {
+      issues.push({
+        code: "detect_failed",
+        message: unverifiedMessage("Antigravity CLI", lookup.unverified),
+      });
+      return {
+        ...status,
+        ...broken,
+        installed: true,
+        executablePath: lookup.unverified[0]?.path ?? null,
+        issues,
+      };
+    }
     issues.push(
       lookup.broken.length > 0
         ? {

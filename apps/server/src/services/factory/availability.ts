@@ -16,6 +16,9 @@ import {
  * service window is `limited` until a reset still ahead, or a factory session on it failed
  * because of the provider. Detection is cached and refreshed in the background every few
  * minutes; a tick never waits for it, and a provider not detected yet counts as available.
+ * A detection that could not verify a copy it found is not an absence: it stays available
+ * for a person's Retry to surface the real error, and a provider serving sessions now is
+ * installed however a fresh detection fails (#123).
  *
  * After such a failure the provider is backed off, and the back-off survives a restart
  * (`provider_backoffs`). A usage limit lasts until its reset, a CLI too old or a failed start a
@@ -57,6 +60,12 @@ export type RateLimitReading = Pick<
 
 export interface ProviderAvailabilityDeps {
   runner: RunnerPort;
+  /**
+   * Whether the provider is serving sessions right now (#123): live session state. A provider
+   * running sessions is installed however a fresh detection fails, so it is consulted before
+   * any absence verdict.
+   */
+  serving?: (provider: string) => boolean;
   /** Latest rate-limit window of every provider (`UsageService.rateLimitWindows`). */
   rateLimits?: () => RateLimitReading[];
   now: () => Date;
@@ -438,8 +447,18 @@ export class ProviderAvailability {
       unavailable: { reason, until },
       issue: found,
     });
-    if (status && !status.installed) {
-      return because("not installed", issue("not_installed", "broken_install"));
+    if (status && !status.installed && !this.deps.serving?.(provider)) {
+      // Absence only when detection found no copy at all. A copy that exists but does not run
+      // is "installed but broken" (its issue says why), never "not installed" (#123).
+      const found = issue("not_installed", "broken_install");
+      return because(
+        found?.code === "broken_install"
+          ? "installed but broken"
+          : found?.code === "not_installed"
+            ? "not installed"
+            : "not ready",
+        found,
+      );
     }
     const tooOld = status?.issues.find((i) => i.code === "version_unsupported" && i.minVersion);
     if (tooOld) {

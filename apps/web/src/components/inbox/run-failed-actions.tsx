@@ -1,6 +1,6 @@
-import { type InboxItem, inboxAttempts } from "@codeden/contracts";
+import { type InboxItem, inboxAttempts, isActiveSession } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRightLeft, RotateCcw } from "lucide-react";
+import { ArrowRightLeft, RefreshCw, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import {
   type Availability,
@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { ApiRequestError } from "@/lib/api/http";
-import { useSession, useSetupStatus, useSnapshotData } from "@/lib/queries";
+import { useRecheckSetup, useSession, useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { useUiStore } from "@/stores/ui";
 
 /** Why Retry would only fail again, from the session's provider's setup check; null when it can run. */
@@ -29,7 +29,8 @@ function retryBlocked(
 /**
  * A failed run's answer (§11.1): Retry runs its session again on its provider, unless that
  * provider can't run now (not installed, too old, signed out): then Retry is off, the line says
- * why and what fixes it, and the work can continue on another provider (hand-off). A retry that
+ * why and what fixes it, the work can continue on another provider (hand-off), and Check now
+ * re-runs detection (#123). A provider serving sessions is never refused as absent. A retry that
  * fails says why ("Retry failed"), and the server counts it on the same item.
  */
 export function RunFailedActions({
@@ -45,11 +46,24 @@ export function RunFailedActions({
   // By id: a run's session may be archived and out of the snapshot (§6).
   const session = useSession(item.sessionId ?? undefined) ?? null;
   const providers = useSnapshotData((s) => s.runner.providers, []);
+  const sessions = useSnapshotData((s) => s.sessions, []);
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
+  const recheck = useRecheckSetup();
   const name = providers.find((p) => p.id === session?.provider)?.displayName ?? session?.provider;
+  // Live serving state wins over a setup check's absence verdict (#123): a provider with
+  // sessions live on the runner — working, waiting or between turns — is installed here,
+  // however the server process's own lookup or check just concluded.
+  const serving = session
+    ? sessions.some(
+        (s) =>
+          s.provider === session.provider &&
+          !s.archivedAt &&
+          (isActiveSession(s) || s.status === "idle" || s.status === "interrupted"),
+      )
+    : false;
   const blocked = retryBlocked(
     name ?? "Its provider",
-    session ? providerAvailability(session.provider, checks) : null,
+    session ? providerAvailability(session.provider, checks, { serving }) : null,
   );
   const handOff = () =>
     session && useUiStore.getState().setHandoff({ sessionId: session.id, provider: null });
@@ -80,6 +94,16 @@ export function RunFailedActions({
       {blocked && session && (
         <Button size="sm" variant="outline" onClick={handOff}>
           <ArrowRightLeft /> Continue on another provider
+        </Button>
+      )}
+      {blocked && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => recheck.mutate()}
+          disabled={recheck.isPending}
+        >
+          <RefreshCw /> {recheck.isPending ? "Checking…" : "Check now"}
         </Button>
       )}
       {dismissButton}
