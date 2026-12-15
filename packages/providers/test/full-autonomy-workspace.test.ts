@@ -301,6 +301,11 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     for (const command of [
       "cat /home/me/.codeden/settings.json; rm -rf /home/me/Documents",
       "rm -rf /home/me/Documents; cat /home/me/.codeden/settings.json",
+      // The reviewer's exact credential-hiding cases, both orders, nested and multi-arg.
+      "cat /home/me/.codeden/codeden.db; cat /home/me/.codeden/runner/runner.json",
+      "cat /home/me/.codeden/runner/runner.json; cat /home/me/.codeden/codeden.db",
+      "cat /home/me/.codeden/settings.json /home/me/.codeden/install-token",
+      "bash -c 'cat /home/me/.codeden/codeden.db; cat /home/me/.codeden/runner/runner.json'",
     ]) {
       expect(bash("full").gate("Bash", { command }).ask, command).toBe(true);
     }
@@ -328,6 +333,15 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     ]) {
       expect(full.gate("PowerShell", { command }).ask, command).toBe(true);
     }
+    // The same aliases through a shell read ask too, not only through the Read tool.
+    for (const command of [
+      `Get-Content ${HOME_WIN}\\runner\\runner.json.`,
+      `Get-Content ${HOME_WIN}\\runner\\runner.json::$DATA`,
+      `Get-Content ${HOME_WIN}\\runner\\RUNNER~1.JSON`,
+      `Get-Content ${HOME_WIN}\\INSTAL~1`,
+    ]) {
+      expect(full.gate("PowerShell", { command }).ask, command).toBe(true);
+    }
     // The same aliasing on an ordinary secrets file asks as secrets access.
     for (const command of [
       "Get-Content C:\\Users\\me\\.ssh\\id_rsa.",
@@ -341,7 +355,10 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     const full = powerShell("full");
     for (const command of [
       "gh pr -R owner/repo merge 1",
+      "gh pr -R o/r merge",
       "gh release -R o/r create v1",
+      "gh release -R o/r create",
+      "gh -R o/r pr merge 1",
       "gh api -XPOST /x",
       "gh api --method=POST /x",
       "gh api -X POST /x",
