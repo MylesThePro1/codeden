@@ -14,6 +14,9 @@ import { type RunnerEvent, RunnerEventMessage } from "@codeden/contracts";
  * Transient file contention: another process (antivirus, indexer) briefly holds a journal file
  * on Windows. The journal is the only writer by lock, so these clear on their own; retrying
  * keeps a momentary lock from throwing into the session pump, which would drop the session.
+ * `appendFileSync` opens the file per append, so open-time failures retry here too; a partial
+ * write followed by a retry could duplicate a line's bytes, which load tolerates (the torn
+ * line is skipped and the file rewritten) - accepted over losing the event to a crash.
  */
 const TRANSIENT_FS = new Set(["EBUSY", "EPERM", "EACCES", "ENFILE", "EMFILE"]);
 const FS_RETRY_DELAYS_MS: readonly number[] = [10, 30, 90, 250];

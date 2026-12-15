@@ -67,12 +67,15 @@ export class OpenCodeUtilityModel implements UtilityModel {
         : request.prompt;
       // A generation OpenCode refused on its busy shared database generated nothing, so the
       // same request is retried (#16).
-      const res = await retryOnDatabaseContention(() =>
-        server.client.post<{ data?: { text?: string } }>(
-          "/api/experimental/generate/text",
-          { prompt, ...(model ? { model } : {}) },
-          signal,
-        ),
+      const res = await retryOnDatabaseContention(
+        () =>
+          server.client.post<{ data?: { text?: string } }>(
+            "/api/experimental/generate/text",
+            { prompt, ...(model ? { model } : {}) },
+            signal,
+          ),
+        undefined,
+        signal,
       );
       return (res?.data?.text ?? "").trim();
     } catch (error) {
