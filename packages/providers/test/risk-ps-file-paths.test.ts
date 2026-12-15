@@ -124,7 +124,10 @@ describe("PowerShell's variable syntax for a file (#547)", () => {
   it("asks at every level when it reads CodeDen's own home or an agent CLI's login", () => {
     const ctx: RiskContext = { ...ps, codedenHome: "C:\\Users\\me\\.codeden" };
     // An earlier ordinary risk can't hide it (Full allows those).
-    const home = classifyCommand("Get-Content .env; ${C:\\Users\\me\\.codeden\\codeden.db}", ctx);
+    const home = classifyCommand(
+      "Get-Content .env; ${C:\\Users\\me\\.codeden\\install-token}",
+      ctx,
+    );
     expect(home).toMatchObject({ risky: true, codeden: true });
     const login = classifyCommand("Get-Content .env; ${C:\\Users\\me\\.codex\\auth.json}", ctx);
     expect(login).toMatchObject({ risky: true, always: true });

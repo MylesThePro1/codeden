@@ -1,5 +1,5 @@
 import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
-import { asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
+import { allowsAtFull, asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -172,7 +172,9 @@ export class OpenCodePolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
-    if (this.autonomy === "full" && !(alwaysRisky || asksAtFull(risk))) return ALLOW;
+    // A verdict Full allows (#50) runs even for a read, which otherwise asks when risky.
+    const always = (alwaysRisky && !allowsAtFull(risk)) || asksAtFull(risk);
+    if (this.autonomy === "full" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };
   }
 

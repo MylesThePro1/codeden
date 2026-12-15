@@ -113,20 +113,19 @@ describe("the sessions' private MCP configs: the classifier", () => {
     expect(assessClaudeTool("Glob", { pattern: "**/mcp.json" }, posix)).toEqual({ risky: false });
   });
 
-  it("counts as credentials only what reaches a session's folder or file", () => {
+  it("counts as credentials what reaches a credential folder, a session's folder or file", () => {
     // Everything else in the home still asks as CodeDen's home (#320), not as credentials.
-    for (const target of [
-      "/home/me/.codeden/**/*.log",
-      "/home/me/.codeden/**/*.ts",
-      "/home/me/.codeden/runner/**/notes",
-      "/home/me/.codeden/runner/**/install-token",
-    ]) {
+    for (const target of ["/home/me/.codeden/**/*.log", "/home/me/.codeden/**/*.ts"]) {
       expect(touchesCodedenCredentials(target, posix), target).toBe(false);
     }
+    // Anything under a credential folder (`runner/`, its `mcp/`) is a credential path,
+    // whatever its name (#70 review): the folder before a wildcard decides patterns.
     for (const target of [
       "/home/me/.codeden/**/mcp.json",
       "/home/me/.codeden/runner/*/session-*",
       "/home/me/.codeden/runner/mcp/session-s2-AbC123",
+      "/home/me/.codeden/runner/**/notes",
+      "/home/me/.codeden/runner/**/install-token",
     ]) {
       expect(touchesCodedenCredentials(target, posix), target).toBe(true);
     }

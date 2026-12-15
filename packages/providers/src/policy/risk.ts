@@ -1,6 +1,13 @@
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
-import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
+import {
+  allowsAtFull,
+  asksAtEveryLevel,
+  mostSevere,
+  type RiskAssessment,
+  risky,
+  SAFE,
+} from "./assessment";
 import { listOnlyReads, locationsThrough, ranLists, withFunctions } from "./blocks";
 import { codedenCommand, pathsOf } from "./codeden-command";
 import { binName, DISCARD, unwrap } from "./command-words";
@@ -11,14 +18,21 @@ import { downloadWrites } from "./downloads";
 import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { externalAction } from "./external-actions";
-import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
-import { classifyGit } from "./git";
+import { allInList, feedOf, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
+import { classifyGit, discardsWork } from "./git";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
 import { itemWrites } from "./item-writes";
 import { MAX_LOCATIONS, moveTo } from "./locations";
-import { isInside, isSecretPath, resolveAgainst } from "./paths";
+import {
+  isInside,
+  isSecretPath,
+  isTempRoot,
+  isUnknownDir,
+  isWritable,
+  resolveAgainst,
+} from "./paths";
 import { powershellRunsCode } from "./powershell-reads";
 import { projectConfigCommand } from "./project-config";
 import { providerLoginCommand } from "./provider-logins";
@@ -35,7 +49,7 @@ import {
 import { programDenial } from "./read-only";
 import { registryChange, registryExports } from "./registry";
 import { pipesDownloadIntoInterpreter } from "./remote-scripts";
-import { codedenFolderRisk, folderRisk } from "./run-folder";
+import { codedenFolderRisk, folderRisk, runFolders } from "./run-folder";
 import { crontabChange } from "./schedules";
 import { secretArgument, toolOutputs } from "./secrets";
 import type { SimpleCommand } from "./shell";
@@ -105,12 +119,32 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
     // What every level asks about, looked for across the whole command first: CodeDen's own home
     // and credentials (and a command run there), an agent CLI's login, then a write of an agent's
     // own allow-list.
-    const always =
-      firstInList(list, ctx, 0, codedenCommand) ??
-      firstInList(list, ctx, 0, (cmd, here) => codedenFolderRisk(cmd, here)) ??
-      firstInList(list, ctx, 0, (cmd, here) => providerLoginCommand(cmd, here)) ??
-      firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here));
-    found.push(always ?? classifyList(list, ctx, 0));
+    // Every verdict, not the first (#70 review): a Full-allows home read early in the line
+    // must not hide a credential access later in it. Checked in order, as before: a verdict
+    // Full does not allow ends the search here, so the common dangerous command costs one
+    // walk over the home checks, not four.
+    const homeChecks = allInList(list, ctx, 0, codedenCommand);
+    const checks: RiskAssessment[] = [...homeChecks];
+    const home = homeChecks.length > 0 ? mostSevere(homeChecks) : undefined;
+    if (!home || allowsAtFull(home)) {
+      for (const check of [
+        (cmd: SimpleCommand, here: RiskContext) => codedenFolderRisk(cmd, here),
+        (cmd: SimpleCommand, here: RiskContext) => providerLoginCommand(cmd, here),
+        (cmd: SimpleCommand, here: RiskContext) => agentPermissionsCommand(cmd, here),
+      ]) {
+        checks.push(...allInList(list, ctx, 0, check));
+      }
+    }
+    const always = checks.length > 0 ? mostSevere(checks) : undefined;
+    // A verdict Full allows (#50: a home read, or sibling-worktree work) never ends the
+    // search: the command is also judged on its own, so a force push, a secrets read or a
+    // publish elsewhere in it still asks at Full.
+    if (always && !allowsAtFull(always)) {
+      found.push(always);
+    } else {
+      if (always) found.push(always);
+      found.push(classifyList(list, ctx, 0));
+    }
   }
   return mostSevere(found);
 }
@@ -195,14 +229,21 @@ function classifySimple(
   at: Placement,
 ): RiskAssessment {
   const verdict = classifyActions(cmd, ctx, depth, at);
-  if (verdict.risky && (verdict.action === "outside_worktree" || asksAtEveryLevel(verdict))) {
+  // A verdict Full allows (#50) is not the end of the search: the folder it runs in may
+  // still be one Full asks about, and a destructive verdict outranks it.
+  if (
+    verdict.risky &&
+    !allowsAtFull(verdict) &&
+    (verdict.action === "outside_worktree" || asksAtEveryLevel(verdict))
+  ) {
     return verdict;
   }
   const { tokens, assigns } = unwrap(cmd.words);
   const scripts =
     depth < MAX_DEPTH ? inlineScripts(binName(tokens[0]), tokens.slice(1), cmd, at.source) : [];
   const gitVars = assigns.some((a) => /^GIT_(?:DIR|WORK_TREE)=/.test(a));
-  return (scripts.length > 0 && !gitVars ? undefined : folderRisk(cmd, ctx)) ?? verdict;
+  const folder = scripts.length > 0 && !gitVars ? undefined : folderRisk(cmd, ctx);
+  return folder ? mostSevere([folder, verdict]) : verdict;
 }
 
 /**
@@ -279,6 +320,19 @@ function classifyActions(
     });
     // `git checkout <ref> -- .codeden/project.json` writes CodeDen's project config.
     found.push(verdict.risky ? verdict : (projectConfigCommand(cmd, ctx) ?? SAFE));
+    // Discarding uncommitted work (`reset --hard`, `clean`, …) in another folder — another
+    // session's worktree included — asks at Full, unlike in the session's own (#50/#70).
+    if (
+      !verdict.risky &&
+      discardsWork(args) &&
+      runFolders(cmd, ctx).some(
+        (dir) => isUnknownDir(dir) || !(isWritable(dir, ctx) || isTempRoot(dir, ctx)),
+      )
+    ) {
+      found.push(
+        risky("git_destructive", "Discards uncommitted work outside the session's own worktree"),
+      );
+    }
     for (const target of gitWrites(args)) found.push(write(target, here));
     return mostSevere([...found, ...late]);
   }

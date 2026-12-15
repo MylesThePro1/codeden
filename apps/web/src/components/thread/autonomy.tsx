@@ -34,7 +34,7 @@ export const AUTONOMY: Record<
   full: {
     label: "Full",
     short: "Full",
-    description: "Never asks.",
+    description: "Works in the local workspace without asking; dangerous actions still ask.",
     icon: ShieldOff,
     tone: "text-status-waiting",
   },

@@ -1,6 +1,14 @@
-import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { type RiskAssessment, risky, SAFE, worktreeRisk } from "./assessment";
+import { inWorktrees, looksCredential } from "./codeden-home";
 import { binName, unwrap } from "./command-words";
-import { isWin, isWritable, type PathContext, providerPath, SHELL_DRIVES } from "./paths";
+import {
+  isSecretPath,
+  isWin,
+  isWritable,
+  type PathContext,
+  providerPath,
+  SHELL_DRIVES,
+} from "./paths";
 import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
 import { type ShellDialect, type SimpleCommand, wordPaths } from "./shell";
 import { UNRESOLVED, unresolvedTarget } from "./variables";
@@ -85,13 +93,13 @@ export function classifyDelete(
   if (!own) return SAFE;
   for (const target of own) {
     const where = outside(target, ctx, cmd);
-    if (where !== undefined) return risky("outside_worktree", `Deletes ${target}${where}`);
+    if (where !== undefined) return deleteRisk(`Deletes ${target}`, target, where, ctx);
   }
   if (!source) return SAFE;
   for (const target of listedPaths(source, ctx)) {
     const where = outside(target, ctx, source);
     if (where !== undefined) {
-      return risky("outside_worktree", `Deletes what a pipe lists from ${target}${where}`);
+      return deleteRisk(`Deletes what a pipe lists from ${target}`, target, where, ctx);
     }
   }
   return SAFE;
@@ -103,6 +111,27 @@ export function classifyDelete(
  * when it runs (`./variables`). Undefined when it may delete it. `*` empties the current
  * directory: fine in the worktree or a folder in temp.
  */
+/**
+ * The verdict for a delete outside the writable roots: in another worktree under
+ * `<home>/wt/` (and not a secrets file or credential-looking name) it runs at Full (#50),
+ * anywhere else outside. `inWorktrees` itself refuses non-filesystem drives, whose items
+ * are not files there.
+ */
+function deleteRisk(
+  phrase: string,
+  target: string,
+  where: string,
+  ctx: PathContext,
+): RiskAssessment {
+  const pointed = target === "*" ? "." : target;
+  return where === ", outside the worktree" &&
+    inWorktrees(pointed, ctx) &&
+    !isSecretPath(pointed) &&
+    !looksCredential(pointed, ctx)
+    ? worktreeRisk(`${phrase}, in another worktree`)
+    : risky("outside_worktree", `${phrase}${where}`);
+}
+
 function outside(target: string, ctx: PathContext, cmd?: SimpleCommand): string | undefined {
   if (cmd && unresolvedTarget(cmd, target, ctx)) return `, ${UNRESOLVED}`;
   const provider = providerPath(target, ctx);
@@ -161,12 +190,12 @@ function searchDelete(
   for (const root of search.roots.length > 0 ? search.roots : ["."]) {
     const where = outside(root, ctx, cmd);
     if (where !== undefined) {
-      return risky("outside_worktree", `Deletes what ${bin} finds in ${root}${where}`);
+      return deleteRisk(`Deletes what ${bin} finds in ${root}`, root, where, ctx);
     }
   }
   for (const target of named) {
     const where = outside(target, ctx, cmd);
-    if (where !== undefined) return risky("outside_worktree", `Deletes ${target}${where}`);
+    if (where !== undefined) return deleteRisk(`Deletes ${target}`, target, where, ctx);
   }
   return SAFE;
 }

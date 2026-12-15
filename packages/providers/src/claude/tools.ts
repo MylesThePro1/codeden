@@ -1,6 +1,6 @@
 import type { ApprovalAction, FileChange, ItemStatus, ToolCallItem } from "@codeden/contracts";
 import { mostSevere, SAFE } from "../policy/assessment";
-import { credentialsRisk } from "../policy/codeden-home";
+import { credentialsRisk, inWorktrees, looksCredential } from "../policy/codeden-home";
 import { searchReaches, searchReachesHome } from "../policy/codeden-search";
 import {
   classifyCommand,
@@ -238,10 +238,22 @@ export function assessClaudeTool(name: string, input: Input, ctx: RiskContext): 
     const roots = target ? [target] : [];
     const root = searchReaches(roots, filter ? [filter] : [], ctx);
     const below = root ? undefined : searchReachesHome(roots, ctx);
+    // A Grep that only reaches another worktree under `<home>/wt/` is a read Full allows
+    // (#50), like the target's own read verdict beside it.
+    const homeRead = (from: string): RiskAssessment =>
+      inWorktrees(from, ctx) && !looksCredential(from, ctx)
+        ? {
+            risky: true,
+            action: "outside_worktree",
+            reason: `Reaches another worktree from ${from}`,
+            codeden: true,
+            fullAllows: true,
+          }
+        : credentialsRisk(`Reaches CodeDen's own home from ${from}`);
     return mostSevere([
       target ? classifyRead(target, ctx) : SAFE,
       root ? credentialsRisk(`Reaches CodeDen's own credentials from ${root}`) : SAFE,
-      below ? credentialsRisk(`Reaches CodeDen's own home from ${below}`) : SAFE,
+      below ? homeRead(below) : SAFE,
     ]);
   }
   if (name === "Glob") return classifyGlob(str(input, "pattern") ?? "", str(input, "path"), ctx);
