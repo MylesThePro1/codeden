@@ -29,6 +29,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { GithubServicePort } from "./orchestration/github-port";
+import { IncomeGoalService } from "./orchestration/income-goal";
 import {
   type OrchestrationOptions,
   OrchestrationService,
@@ -196,6 +197,8 @@ export interface AppServices {
   agentConfig: AgentConfigService;
   /** Orchestrator and PM sessions, digests, notices, conflicts (§8). */
   orchestration: OrchestrationService;
+  /** The Control page income goal (#37): the owner's target and pasted figure. Owner-only. */
+  incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
@@ -451,6 +454,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.orchestration,
     log: opts.log,
   });
+  const incomeGoal = new IncomeGoalService({
+    settings: opts.settings,
+    publish: (settings) =>
+      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
+  });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
@@ -639,6 +647,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     github,
     orchestration,
+    incomeGoal,
     automations,
     userHome,
     questions,

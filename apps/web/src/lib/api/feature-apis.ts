@@ -35,6 +35,7 @@ import type {
   ImageEnginesResponse,
   ImageTestRequest,
   ImageTestResponse,
+  IncomeGoalProgress,
   LoadedAgentConfig,
   LocalSttStatus,
   McpServerDiffRequest,
@@ -60,6 +61,7 @@ import type {
   SendOnceResult,
   Session,
   SessionGithubResponse,
+  SetIncomeGoalRequest,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
@@ -69,6 +71,7 @@ import type {
   TriageIssueRequest,
   TriageIssueResult,
   TtsRequest,
+  UpdateIncomeFigureRequest,
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
@@ -247,6 +250,16 @@ export interface OrchestrationApi {
   sendOnceBatches(): Promise<SendOnceBatchesResponse>;
   /** One sent batch with its parts' live statuses, for following it until done. */
   sendOnceBatch(batchId: string): Promise<SendOnceBatch>;
+  /** Control page income goal (#37): progress judged now; a missing/stale figure is unknown. */
+  incomeGoal(): Promise<IncomeGoalProgress>;
+  /** Set the goal amount, period and currency. Owner-only: no agent tool reaches this. */
+  setIncomeGoal(req: SetIncomeGoalRequest): Promise<IncomeGoalProgress>;
+  /** Paste the source's current value (or clear it with null), stamped by the server. */
+  updateIncomeFigure(req: UpdateIncomeFigureRequest): Promise<IncomeGoalProgress>;
+  /** Forget the pasted figure: progress goes back to unknown, never to zero. */
+  clearIncomeFigure(): Promise<IncomeGoalProgress>;
+  /** Forget the goal and its figure. */
+  clearIncomeGoal(): Promise<IncomeGoalProgress>;
 }
 
 // ------------------------------------------------------------------ GitHub (§9)
