@@ -7,6 +7,13 @@ import type { FigureStatus } from "./figure-look";
 import type { FigureFrame } from "./frames";
 import { bindInput } from "./input";
 import { BAY_CRATE } from "./props";
+import {
+  FULL_QUALITY,
+  type FloorQuality,
+  nextQuality,
+  type QualityState,
+  tierQuality,
+} from "./quality";
 import { pickBox, pickFigure, rayAt, type ScreenPoint, screenAnchor } from "./screen";
 import { FloorWorld, type WorldContent } from "./world";
 
@@ -14,9 +21,10 @@ import { FloorWorld, type WorldContent } from "./world";
  * Floor mode's stage (#420, #476): one WebGL renderer for the world (the Workshop, the Lookout,
  * the crew), its camera and input. It draws continuously only while something animates: at
  * most 30 frames a second for the crew's idle loops, every display frame while the camera moves,
- * and on demand once nothing does (reduced motion, a stopped factory). Never while the tab is
- * hidden or the canvas is off screen. The pixel ratio is capped at 2. Throws when WebGL can't
- * start; calls `onLost` when the context is lost and doesn't come back.
+ * and on demand once nothing does (reduced motion, a stopped factory). When frames run slow (a
+ * busy computer) it steps its idle rate and pixel ratio down, and back up after a calm stretch.
+ * Never while the tab is hidden or the canvas is off screen. The pixel ratio is capped at 2.
+ * Throws when WebGL can't start; calls `onLost` when the context is lost and doesn't come back.
  */
 
 export type StageContent = WorldContent;
@@ -47,8 +55,6 @@ export interface StageEvents {
 const MAX_DPR = 2;
 /** How long a lost context may take to come back before the view gives up on it. */
 const RESTORE_MS = 3000;
-/** Idle loops draw at most this often. */
-export const IDLE_FPS = 30;
 
 export class FloorStage {
   private readonly renderer: WebGLRenderer;
@@ -79,6 +85,10 @@ export class FloorStage {
   private lastShadow = 0;
   /** The scene changed (data, focus, size): redraw the shadows with the next frame. */
   private shadowsDirty = true;
+  private qualityState: QualityState = FULL_QUALITY;
+  /** Smoothed cost of a frame in ms (draw time plus how late it was), for the quality steps. */
+  private load = 0;
+  private loadSamples = 0;
 
   /**
    * Draws into a canvas of its own inside `host` (decorative: hidden from assistive tech), so
@@ -223,14 +233,31 @@ export class FloorStage {
   }
 
   /**
-   * Draw calls and triangles of the last frame, frames drawn, and the main thread's time per
-   * frame in milliseconds, averaged since the last call (the dev stats overlay).
+   * Draw calls and triangles of the last frame, frames drawn, the main thread's time per frame
+   * in milliseconds averaged since the last call, and the quality it settled on (the dev stats
+   * overlay).
    */
-  stats(): { calls: number; triangles: number; drawn: number; ms: number } {
+  stats(): {
+    calls: number;
+    triangles: number;
+    drawn: number;
+    ms: number;
+    fps: number;
+    tier: number;
+    loadMs: number;
+  } {
     const r = this.renderer.info.render;
     const ms = this.timed.frames ? this.timed.ms / this.timed.frames : 0;
     this.timed = { ms: 0, frames: 0 };
-    return { calls: r.calls, triangles: r.triangles, drawn: this.drawn, ms };
+    return {
+      calls: r.calls,
+      triangles: r.triangles,
+      drawn: this.drawn,
+      ms,
+      fps: this.quality.fps,
+      tier: this.qualityState.tier,
+      loadMs: this.load,
+    };
   }
 
   setPreview(image: HTMLImageElement | null, mode?: string, title?: string) {
@@ -258,6 +285,11 @@ export class FloorStage {
     return performance.now() / 1000;
   }
 
+  /** The idle rate and pixel share the floor draws at now. */
+  private get quality(): FloorQuality {
+    return tierQuality(this.qualityState.tier);
+  }
+
   /** Asks for a frame now (the data, camera, size or theme changed). */
   readonly invalidate = (): void => {
     this.dirty = true;
@@ -278,7 +310,7 @@ export class FloorStage {
       return;
     }
     if (this.timer || !this.world.animating(this.clock(), this.reducedMotion)) return;
-    const wait = Math.max(0, 1000 / IDLE_FPS - (performance.now() - this.lastDrawn) - 4);
+    const wait = Math.max(0, 1000 / this.quality.fps - (performance.now() - this.lastDrawn) - 4);
     this.timer = window.setTimeout(() => {
       this.timer = 0;
       if (!this.raf && this.canDraw()) this.raf = requestAnimationFrame(this.frame);
@@ -287,28 +319,63 @@ export class FloorStage {
 
   private readonly frame = (now: number): void => {
     this.raf = 0;
-    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 1 / 60;
+    const elapsed = this.last ? now - this.last : 0;
+    const dt = this.last ? Math.min(0.1, elapsed / 1000) : 1 / 60;
     this.last = now;
     this.rig.step(dt);
-    this.draw();
+    const cost = this.draw();
+    this.adapt(cost, elapsed);
     this.dirty = false;
     this.lastDrawn = performance.now();
     if (!this.rig.moving && !this.world.animating(this.clock(), this.reducedMotion)) this.last = 0;
     this.schedule();
   };
 
-  private draw(): void {
+  /**
+   * Steps the idle rate and pixel ratio down when frames run slow (a busy computer), and back
+   * up after a long calm stretch. The cost includes how late the frame was for the current cap,
+   * so a starved main thread counts even when drawing itself is cheap. Camera motion draws
+   * every display frame anyway, so it never changes the tier.
+   */
+  private adapt(costMs: number, elapsedMs: number): void {
+    if (!elapsedMs || this.rig.moving) return;
+    const late = Math.max(0, elapsedMs - 1000 / this.quality.fps);
+    const sample = costMs + late;
+    this.load = this.load ? this.load * 0.9 + sample * 0.1 : sample;
+    if (++this.loadSamples < 3) return;
+    const next = nextQuality(this.qualityState, this.load, elapsedMs);
+    if (next.tier === this.qualityState.tier) this.qualityState = next;
+    else this.applyQuality(next);
+  }
+
+  private applyQuality(state: QualityState): void {
+    this.qualityState = state;
+    this.load = 0;
+    this.loadSamples = 0;
+    this.renderer.setPixelRatio(this.pixelRatio());
+    this.renderer.setSize(this.viewport.width, this.viewport.height, false);
+    this.invalidate();
+  }
+
+  /** The device pixel ratio to draw at, capped at 2 and lowered with the quality tier. */
+  private pixelRatio(): number {
+    return Math.min(MAX_DPR, Math.max(0.5, (window.devicePixelRatio || 1) * this.quality.dpr));
+  }
+
+  private draw(): number {
     const start = performance.now();
     this.drawFrame();
-    this.timed.ms += performance.now() - start;
+    const ms = performance.now() - start;
+    this.timed.ms += ms;
     this.timed.frames += 1;
+    return ms;
   }
 
   private drawFrame(): void {
     const t = this.clock();
     if (this.content) this.world.draw(t, this.reducedMotion, this.selected);
     const now = performance.now();
-    if (this.shadowsDirty || now - this.lastShadow >= 1000 / IDLE_FPS - 4) {
+    if (this.shadowsDirty || now - this.lastShadow >= 1000 / this.quality.fps - 4) {
       this.renderer.shadowMap.needsUpdate = true;
       this.lastShadow = now;
       this.shadowsDirty = false;
@@ -337,7 +404,7 @@ export class FloorStage {
     const w = Math.max(1, this.host.clientWidth);
     const h = Math.max(1, this.host.clientHeight);
     this.viewport = { width: w, height: h };
-    this.renderer.setPixelRatio(Math.min(MAX_DPR, window.devicePixelRatio || 1));
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(w, h, false);
     this.rig.setViewport(w, h);
     if (this.framing) this.rig.fit(false);
@@ -345,6 +412,11 @@ export class FloorStage {
   }
 
   private readonly visibility = (): void => {
+    // A hidden tab draws nothing: start the next visible frame and its samples fresh.
+    this.last = 0;
+    this.load = 0;
+    this.loadSamples = 0;
+    this.qualityState = { ...this.qualityState, slowFor: 0, fastFor: 0 };
     this.schedule();
   };
 
