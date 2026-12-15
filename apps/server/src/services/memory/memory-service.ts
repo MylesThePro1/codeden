@@ -21,7 +21,13 @@ import { conflict, errorMessage, notFound } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { findModel } from "../providers/model-choice";
-import { modelAllowed, modelDataPolicy, modelDisplayName } from "../providers/model-data-policy";
+import {
+  mayTrainAllowedLogLine,
+  mayTrainAllowedRecord,
+  modelAllowed,
+  modelDataPolicy,
+  modelDisplayName,
+} from "../providers/model-data-policy";
 import type { RunnerPort } from "../runner-port";
 import { handoffTranscript } from "../sessions/handoff-brief";
 import type { SessionRepo } from "../sessions/repo";
@@ -39,13 +45,14 @@ import { UTILITY_PREFERENCE } from "../utility";
  * producing model are the cost record (`inputChars`/`outputChars` per flush, hard-capped by
  * `Settings.memoryFlush`).
  *
- * Data policy (#10, #45) is a hard gate consulted at flush time, for the actual model chosen,
- * against the project's current `blockTrainingModels`, using the same gate as everywhere else
- * (`modelAllowed`: a model known to may train is blocked — `unknown` is not, as landed in #45;
- * #81's toggle, when it lands, changes that policy in one place): a blocked model is never
- * sent a private project's transcript while the block is on — the next allowed candidate is
- * tried instead, and when none is allowed the skip is shown in the inbox. Promotion
- * (`approve`) sends nothing anywhere, so it needs no model call and no gate.
+ * Data policy (#10, #45, #81) is a hard gate consulted at flush time, for the actual model
+ * chosen, against the project's current `blockTrainingModels`, using the same gate as
+ * everywhere else (`modelAllowed`: a model known to may train is blocked — `unknown` is not,
+ * as landed in #45; a project whose owner opted in via #81 "Allow open/free models on private
+ * projects" (`blockTrainingModels: false`) may use one, and the run is audit-logged): a
+ * blocked model is never sent a private project's transcript while the block is on — the next
+ * allowed candidate is tried instead, and when none is allowed the skip is shown in the inbox.
+ * Promotion (`approve`) sends nothing anywhere, so it needs no model call and no gate.
  *
  * The flush is also limit-aware: a candidate whose provider has less than
  * `minRemainingLimitPercent` of a rate-limit window left is deferred, never spent ahead of
@@ -187,7 +194,7 @@ export class MemoryService {
           session,
           "blocked",
           "Memory flush skipped: the utility model may train on what it is sent",
-          `${names} may train on what they are sent, and ${project.name} blocks models that may train, so the transcript was not sent and nothing was staged. Choose another utility model in Settings, or allow may-train models for this project in Settings → General → “Block models that may train”.`,
+          `${names} may train on what they are sent, and ${project.name} blocks models that may train, so the transcript was not sent and nothing was staged. Choose another utility model in Settings, or allow open/free models for this project in Settings → General → Model data use (“Allow open/free models on private projects”).`,
         );
       } else if (deferred.length > 0) {
         this.notice(
@@ -277,6 +284,15 @@ export class MemoryService {
           payload: { entry },
         })),
       );
+      // A may-train model ran only because the project opted in (#81): audit-log it, as a
+      // session start on such a model is logged (identifiers only, never transcript text).
+      const allowed = mayTrainAllowedRecord(
+        project,
+        candidate.provider,
+        candidate.providerId,
+        modelId,
+      );
+      if (allowed) this.log(mayTrainAllowedLogLine(allowed, session.id));
       const autoApproved = entries.filter((e) => e.state === "durable");
       const staged = entries.filter((e) => e.state === "staged");
       this.log(

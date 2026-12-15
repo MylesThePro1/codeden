@@ -95,6 +95,8 @@ export interface MemoryEnv {
   providers: ProviderInfo[];
   /** Rate-limit windows the flush's limit-aware deferral reads (tests replace the list). */
   rateLimits: RateLimitWindow[];
+  /** Memory-service log lines, in order (the #81 opt-in audit lands here). */
+  logs: string[];
   /** Every utility one-shot the memory service asked for, in order. */
   oneShotCalls: OneShotCall[];
   /** What the utility model answers next (tests replace it; throwing fails the flush). */
@@ -144,6 +146,7 @@ export function createMemoryEnv(): MemoryEnv {
     launcher: undefined as unknown as SessionLauncher,
     providers: [fakeInfo()],
     rateLimits: [],
+    logs: [],
     oneShotCalls,
     oneShotReply: () => "",
     calls,
@@ -271,6 +274,7 @@ export function createMemoryEnv(): MemoryEnv {
       available: () => out.providers.map((p) => p.id),
     },
     rateLimitWindows: () => out.rateLimits,
+    log: (message: string) => out.logs.push(message),
   });
   out.memory = memory;
 

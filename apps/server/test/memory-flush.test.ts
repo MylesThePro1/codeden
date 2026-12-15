@@ -170,6 +170,10 @@ describe("pre-compaction memory flush (#84)", () => {
       const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
       expect(staged.length).toBeGreaterThan(0);
       expect(staged[0]?.dataPolicy.training).toBe("may-train");
+      // …and the opted-in may-train run is audit-logged (#81), identifiers only.
+      expect(env.logs.some((l) => l.includes("may-train model allowed by project opt-in"))).toBe(
+        true,
+      );
     } finally {
       await env.close();
     }
