@@ -220,16 +220,23 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     }
   });
 
-  it("home reads run at Full (#70) while credential files and destructive writes ask", () => {
+  it("only worktree reads run at Full; the database, settings and logs keep asking (#70 review narrowing)", () => {
     for (const command of [
       `Get-Content C:\\Users\\me\\.codeden\\codeden.db`,
+      `Get-Content C:\\Users\\me\\.codeden\\settings.json`,
       `Get-Content C:\\Users\\me\\.codeden\\logs\\x.log`,
     ]) {
-      expect(powerShell("full").gate("PowerShell", { command }).ask, command).toBe(false);
+      expect(powerShell("full").gate("PowerShell", { command }).ask, command).toBe(true);
       expect(powerShell("auto").gate("PowerShell", { command }).ask, command).toBe(true);
     }
     expect(
       powerShell("full").gate("Read", { file_path: "C:\\Users\\me\\.codeden\\codeden.db" }).ask,
+    ).toBe(true);
+    // A worktree read beside them still runs at Full.
+    expect(
+      powerShell("full").gate("PowerShell", {
+        command: `Get-Content ${sibWin}\\src\\x.ts`,
+      }).ask,
     ).toBe(false);
   });
 
@@ -360,11 +367,12 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     }
   });
 
-  it("listing the home by glob runs at Full like `ls` there (#70 review minor)", () => {
+  it("globbing worktrees runs at Full; globbing the rest of the home keeps asking (#70 review)", () => {
     const full = powerShell("full");
-    expect(full.gate("Glob", { path: HOME_WIN, pattern: "*.log" }).ask).toBe(false);
+    expect(full.gate("Glob", { path: HOME_WIN, pattern: "*.log" }).ask).toBe(true);
     expect(powerShell("auto").gate("Glob", { path: HOME_WIN, pattern: "*.log" }).ask).toBe(true);
     expect(full.gate("Glob", { path: HOME_WIN, pattern: "**/install-token" }).ask).toBe(true);
+    expect(full.gate("Glob", { path: sibWin, pattern: "**/*.ts" }).ask).toBe(false);
   });
 
   it("read-only sessions still refuse CodeDen's home, sibling worktrees included (#70)", () => {

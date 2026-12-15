@@ -21,12 +21,12 @@ export type RiskAssessment =
        */
       always?: true;
       /**
-       * A read of CodeDen's own home or another session's worktree (#50): Full runs it without
-       * asking, Auto and below still ask, and read-only sessions still refuse it (`codeden`).
-       * Ordinary work (writes, edits, deletes, dev commands) in another session's worktree
-       * under `<home>/wt/` carries it without `codeden` (`worktreeRisk`): Full runs it, Auto
-       * asks, and it is never a read-only refusal of the home. Ranked below every other risk,
-       * so it never hides one.
+       * A read in another session's worktree under `<home>/wt/` (#50, narrowed on #70 review:
+       * the rest of CodeDen's home keeps asking): Full runs it without asking, Auto and below
+       * still ask, and read-only sessions still refuse it (`codeden`). Ordinary work (writes,
+       * edits, deletes, dev commands) in another session's worktree under `<home>/wt/` carries
+       * it without `codeden` (`worktreeRisk`): Full runs it, Auto asks, and it is never a
+       * read-only refusal of the home. Ranked below every other risk, so it never hides one.
        */
       fullAllows?: true;
     };

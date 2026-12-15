@@ -94,15 +94,18 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
  * the agent CLIs' logins (or a folder holding them), ask at every level.
  */
 export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
-  const access = codedenAccess(target, forReading(ctx));
+  const homeCtx = forReading(ctx);
+  const access = codedenAccess(target, homeCtx);
   if (access === "credentials") {
     return credentialsRisk(`Reads ${CODEDEN_WHAT.credentials}: ${target}`);
   }
   if (access === "home") {
-    // Full may read CodeDen's home and other sessions' worktrees (#50); Auto still asks, and
-    // read-only sessions refuse it like any access to CodeDen's home. A secret-looking name
-    // stays a credentials read.
-    if (isSecretPath(target) || looksCredential(target, ctx)) {
+    // Full may read project/worktree files in other sessions' worktrees under `<home>/wt/`
+    // (#50, narrowed on #70 review); the rest of the home — its database, settings and logs
+    // included — still asks at every level. Auto still asks for worktree reads, and
+    // read-only sessions refuse them like any access to CodeDen's home. A secret-looking
+    // name stays a credentials read.
+    if (isSecretPath(target) || looksCredential(target, ctx) || !inWorktrees(target, homeCtx)) {
       return credentialsRisk(`Reads ${CODEDEN_WHAT.home}: ${target}`);
     }
     return {
@@ -138,21 +141,21 @@ export function classifyGlob(
   const reading = forReading({ ...ctx, dir });
   const reaching = alts.filter((alt) => touchesCodedenHome(alt, reading));
   if (reaching.length === 0) return SAFE;
-  // Listing the home is a read Full allows like `ls` there (#50, #70 review), refused for
-  // read-only sessions like the home reads in `classifyRead`; a credential-looking name or
-  // a credential file keeps the every-level verdict (checked above for the files).
+  // Listing only another worktree under `<home>/wt/` is a read Full allows (#50, narrowed
+  // on #70 review: the rest of the home keeps asking), refused for read-only sessions like
+  // the home reads in `classifyRead`.
   if (
     reaching.every(
-      (alt) => !looksCredential(alt, reading) && !touchesCodedenCredentials(alt, reading),
+      (alt) =>
+        inWorktrees(alt, reading) &&
+        !looksCredential(alt, reading) &&
+        !touchesCodedenCredentials(alt, reading),
     )
   ) {
-    const wtOnly = reaching.every((alt) => inWorktrees(alt, reading));
     return {
       risky: true,
       action: "outside_worktree",
-      reason: wtOnly
-        ? `Lists another worktree: ${pattern}`
-        : `Lists CodeDen's own home: ${pattern}`,
+      reason: `Lists another worktree: ${pattern}`,
       codeden: true,
       fullAllows: true,
     };

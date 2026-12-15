@@ -48,9 +48,10 @@ export function runsInRisk(
   if (access === "credentials") {
     return credentialsRisk(`Runs in a folder holding ${CODEDEN_WHAT.credentials}: ${dir}`);
   }
-  if (access === "home" && reads && !looksCredential(dir, ctx)) {
-    // A read of CodeDen's home or another session's worktree: Full runs it (#50), Auto asks,
-    // and read-only sessions refuse it.
+  if (access === "home" && reads && !looksCredential(dir, ctx) && inWorktrees(dir, ctx)) {
+    // A read in another session's worktree under `<home>/wt/`: Full runs it (#50, narrowed
+    // on #70 review — the rest of the home keeps asking), Auto asks, and read-only sessions
+    // refuse it.
     return {
       risky: true,
       action: "outside_worktree",

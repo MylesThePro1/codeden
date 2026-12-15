@@ -198,7 +198,7 @@ describe("CodeDen's whole home: the classifier (#320)", () => {
 });
 
 describe("CodeDen's whole home: every level (#320)", () => {
-  it("Claude asks under Auto, reads the home at Full, and refuses at Read-only", () => {
+  it("Claude asks under Auto and Full for the home, reads worktrees at Full, and refuses at Read-only", () => {
     const auto = new ClaudePolicy("auto", posix);
     for (const command of POSIX_READS) {
       expect(auto.gate("Bash", { command }), `auto: ${command}`).toMatchObject({ ask: true });
@@ -209,15 +209,18 @@ describe("CodeDen's whole home: every level (#320)", () => {
     expect(
       auto.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
     ).toMatchObject({ ask: true });
-    // #50: Full reads CodeDen's home and other sessions' worktrees, but not its credentials.
+    // #50 (narrowed on #70 review): Full reads other sessions' worktrees under `wt/`, but
+    // the database, settings and the home itself keep asking at Full.
     const full = new ClaudePolicy("full", posix);
+    expect(
+      full.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
+    ).toMatchObject({ ask: false });
     for (const command of [
       "cat ~/.codeden/codeden.db",
       "cat ~/.codeden/settings.json",
       "ls ~/.codeden",
-      "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts",
     ]) {
-      expect(full.gate("Bash", { command }), `full: ${command}`).toMatchObject({ ask: false });
+      expect(full.gate("Bash", { command }), `full: ${command}`).toMatchObject({ ask: true });
     }
     for (const command of [
       "cat ~/.codeden/runner/runner.json",
@@ -227,7 +230,7 @@ describe("CodeDen's whole home: every level (#320)", () => {
       expect(full.gate("Bash", { command }), `full: ${command}`).toMatchObject({ ask: true });
     }
     expect(full.gate("Read", { file_path: "/home/me/.codeden/codeden.db" })).toMatchObject({
-      ask: false,
+      ask: true,
     });
     expect(full.gate("Read", { file_path: "/home/me/.codeden/runner/runner.json" })).toMatchObject({
       ask: true,

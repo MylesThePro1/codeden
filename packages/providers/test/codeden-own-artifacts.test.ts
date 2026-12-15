@@ -224,12 +224,11 @@ describe("a session's own artifacts: every level (#338)", () => {
       const p = new ClaudePolicy(level, posix);
       expect(p.gate("Read", { file_path: own }), level).toMatchObject({ ask: false });
       expect(p.gate("Bash", { command: `cat ${own}` }), level).toMatchObject({ ask: false });
-      // #50: Full reads the rest of CodeDen's home too; Auto still asks.
-      expect(p.gate("Read", { file_path: other }), level).toMatchObject({
-        ask: level === "auto",
-      });
+      // Other sessions' artifacts still ask at every level (#50 narrowed on #70 review:
+      // only worktree paths under `wt/` run at Full).
+      expect(p.gate("Read", { file_path: other }), level).toMatchObject({ ask: true });
       expect(p.gate("Bash", { command: "ls ~/.codeden/artifacts" }), level).toMatchObject({
-        ask: level === "auto",
+        ask: true,
       });
       expect(p.gate("Write", { file_path: own, content: "x" }), level).toMatchObject({
         ask: true,

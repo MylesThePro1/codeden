@@ -117,17 +117,27 @@ describe("CodeDen's own credential files: the classifier", () => {
         risky: false,
       });
     }
-    // The rest of the home asks too, as the home (#320).
+    // The rest of the home asks too, as the home (#320); a listing inside the runner folder
+    // asks as its credential files (#70 review).
     for (const input of [
       { path: "/home/me/.codeden", pattern: "logs/*.log" },
       { path: "/home/me/.codeden", pattern: "**/*.log" },
-      { path: "/home/me/.codeden/runner", pattern: "**/install-token" },
     ]) {
       expect(assessClaudeTool("Glob", input, posix), JSON.stringify(input)).toMatchObject({
         codeden: true,
         reason: expect.stringMatching(/CodeDen's own home/),
       });
     }
+    expect(
+      assessClaudeTool(
+        "Glob",
+        { path: "/home/me/.codeden/runner", pattern: "**/install-token" },
+        posix,
+      ),
+    ).toMatchObject({
+      codeden: true,
+      reason: expect.stringMatching(/own credential files/),
+    });
   });
 
   it("classifyRead and classifyWrite flag them (Codex and OpenCode paths)", () => {

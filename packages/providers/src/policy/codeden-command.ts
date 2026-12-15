@@ -47,17 +47,20 @@ export function codedenCommand(
   const { tokens } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);
-  // A command that only reads may read CodeDen's home at Full (#50); one that writes there
-  // asks at every level — except ordinary work in another worktree under `<home>/wt/`, which
-  // Full runs like the session's own workspace (`worktreeRisk`). Its output feeding another
-  // command does not count as only reading.
+  // A command that only reads may read another worktree under `<home>/wt/` at Full (#50,
+  // narrowed on #70 review: the rest of the home keeps asking); one that writes there asks
+  // at every level — except ordinary work in another worktree, which Full runs like the
+  // session's own workspace (`worktreeRisk`). Its output feeding another command does not
+  // count as only reading.
   const reading = !feeds && programDenial(bin, args) === undefined;
   const homeRisk = (reason: string, reads: boolean, target: string): RiskAssessment => {
     // A credential folder's listing (`ls <home>/runner`) asks like a credentials access,
     // not a home read (#70 review minor); listing the home itself still runs at Full.
     const ordinary =
       !isSecretPath(target) && !looksCredential(target, ctx) && !inCredentialFolder(target, ctx);
-    if (reads && ordinary) {
+    // Only a worktree read runs at Full (#50, narrowed on #70 review): the database,
+    // settings and logs keep asking at every level, like any other home access.
+    if (reads && ordinary && inWorktrees(target, ctx)) {
       return { risky: true, action: "outside_worktree", reason, codeden: true, fullAllows: true };
     }
     if (!reads && ordinary && inWorktrees(target, ctx)) {

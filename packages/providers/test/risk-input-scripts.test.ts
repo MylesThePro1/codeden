@@ -74,8 +74,8 @@ describe("scripts read on the input", () => {
       ". <(echo 'rm -rf /other')",
       "sh < <(echo 'rm -rf /other')",
     ]);
-    // #50: reading CodeDen's home (not its credentials) runs at Full, asks at Auto.
-    asksAtAuto(["echo 'cat /home/me/.codeden/install.json' | sh"]);
+    // Reading CodeDen's home outside `wt/` asks at every level (#70 review narrowing).
+    asksAtBoth(["echo 'cat /home/me/.codeden/install.json' | sh"]);
     asksAtBoth(["echo 'Remove-Item C:\\other -Recurse' | pwsh -Command -"], ps);
   });
 

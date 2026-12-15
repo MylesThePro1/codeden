@@ -215,14 +215,19 @@ export function touchesCodedenCredentials(target: string, ctx: PathContext): boo
   if (!ctx.codedenHome || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
   // Win32 aliases of a credential file are the file: `runner.json.`, `runner.json::$DATA`,
-  // `RUNNER~1.JSO`, `INSTAL~1` (#70 review). Other files in those folders keep the home
-  // verdict they had (#320); listing the folder itself asks via `inCredentialFolder`.
+  // `RUNNER~1.JSO`, `INSTAL~1` (#70 review), and anything under a credential folder is a
+  // credential path whatever its name (below).
   const aliased = winAliases(abs, ctx);
   const guarded = guardedPaths(ctx);
   if (guarded.some((p) => samePath(p, aliased, ctx))) return true;
   if (codedenCredentialFiles(ctx).some((file) => matchesShortName(aliased, file, ctx))) {
     return true;
   }
+  // Everything under a credential folder (`<home>/runner`, its `mcp`) is a credential path,
+  // whatever its name (#70 review): the folder before any wildcard decides patterns, as a
+  // literal path decides files. Other home folders keep their name/pattern matching (#320).
+  const fixed = fixedFolder(abs, ctx) ?? aliased;
+  if (credentialFolders(ctx).some((folder) => isInside(fixed, folder, ctx))) return true;
   const folders = codedenSecretFolders(ctx);
   if (folders.some((folder) => isInside(abs, folder, ctx))) return true;
   const pattern = agentPattern(abs, ctx);
