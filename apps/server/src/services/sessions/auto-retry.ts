@@ -57,6 +57,9 @@ export function planRetry(
   // "Continue where you left off" after a compaction would re-run the finished task before it.
   if (turn.kind === "compact") return { action: "none" };
   const error = turn.error;
+  // A dead endpoint is handled by the model switcher: retrying it here would loop on the
+  // same model past its budget (§8.1, #39).
+  if (error.kind === "endpoint_unavailable") return { action: "none" };
   if (!awaitsRetryDecision(session, error)) return { action: "none" };
   let attempt = 0;
   for (const t of rootTurns) {

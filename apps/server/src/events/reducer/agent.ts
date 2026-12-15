@@ -58,6 +58,9 @@ export function reduceAgentEvent(
       break;
     case "turn.started": {
       const existing = d.getTurn(sessionId, event.turnId);
+      // Which model ran this turn: the session's provider, model and effort as it starts (a
+      // switch at a usage limit changes them between turns, never within one).
+      const ran = d.getSession(sessionId)?.session;
       d.putTurn({
         ...(existing ?? { usage: null, error: null }),
         id: event.turnId,
@@ -68,6 +71,9 @@ export function reduceAgentEvent(
         completedAt: null,
         forkPoint: null,
         kind: event.kind ?? existing?.kind ?? null,
+        provider: ran?.provider ?? existing?.provider ?? null,
+        model: ran?.model ?? existing?.model ?? null,
+        effort: ran?.effort ?? existing?.effort ?? null,
       });
       if (isRootThread(d, sessionId, event.threadId)) setStatus(d, sessionId, "running", ts);
       break;

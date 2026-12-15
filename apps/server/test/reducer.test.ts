@@ -149,6 +149,35 @@ describe("threads and turns", () => {
     p.apply("s1", { type: "session.updated", resumeToken: "r-1", model: "m", title: "Hi" });
     expect(p.session()).toMatchObject({ resumeToken: "r-1", model: "m", title: "Hi" });
   });
+
+  it("stamps the provider, full model id and effort that ran each turn", () => {
+    p.addSession({
+      ...p.session(),
+      provider: "opencode",
+      model: "opencode-go/muse-ember-1.1-free",
+      effort: "high",
+    });
+    p.apply("s1", { type: "turn.started", threadId: T, turnId: "u-model-1" });
+    expect(p.turn("u-model-1")).toMatchObject({
+      provider: "opencode",
+      model: "opencode-go/muse-ember-1.1-free",
+      effort: "high",
+    });
+    // A switch between turns changes the next turn, not the one already recorded.
+    // The server writes model and effort on the session itself when a switch happens.
+    p.addSession({
+      ...p.session(),
+      model: "opencode-go/subq-savant-1.4-free",
+      effort: null,
+    });
+    p.apply("s1", { type: "turn.started", threadId: T, turnId: "u-model-2" });
+    expect(p.turn("u-model-1")?.model).toBe("opencode-go/muse-ember-1.1-free");
+    expect(p.turn("u-model-2")).toMatchObject({
+      provider: "opencode",
+      model: "opencode-go/subq-savant-1.4-free",
+      effort: null,
+    });
+  });
 });
 
 describe("items", () => {

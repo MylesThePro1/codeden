@@ -70,6 +70,11 @@ export interface ProviderAvailabilityDeps {
 export interface ProviderCause extends Unavailable {
   /** Its login needs the user (error kind `auth`): backed off until the login changes. */
   signin?: boolean;
+  /**
+   * The one model the failure backs off (a usage limit); absent or null: the whole provider
+   * (a sign-in failure, a CLI too old), covering every model.
+   */
+  model?: string | null;
 }
 
 /** Why a provider can't take new work, with the detection issue that explains it. */
@@ -227,7 +232,8 @@ export class ProviderAvailability {
     model?: string | null,
   ): void {
     const now = this.deps.now();
-    const key = backoffKey({ provider, model });
+    // A sign-in failure is the provider's, never one model's, whatever the caller passed.
+    const key = backoffKey({ provider, model: signin ? null : model });
     this.changedAt.set(provider, now.getTime());
     if (signin) {
       this.setFailure(key, {

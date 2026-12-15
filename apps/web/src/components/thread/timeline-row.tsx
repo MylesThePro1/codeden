@@ -2,6 +2,7 @@ import { CircleCheck, CircleSlash, OctagonX } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { useTurnCostText } from "@/components/usage/session-cost";
 import { clockTime, duration, plural } from "@/lib/format";
+import { useSnapshotData } from "@/lib/queries";
 import { checkRunOf } from "@/lib/transcript/checks";
 import { type TimelineRow as Row, sameRow } from "@/lib/transcript/timeline";
 import { ApprovalCard } from "./cards/approval-card";
@@ -48,7 +49,20 @@ function TurnFooter({
 }) {
   const { turn } = row;
   const cost = useTurnCostText(sessionId, turn.id);
+  const providers = useSnapshotData((s) => s.runner.providers, []);
+  // Which model ran this turn (its full `<providerID>/<modelID>` id in the title).
+  const provider = providers.find((p) => p.id === turn.provider);
+  const modelName = turn.model
+    ? `${provider?.displayName ?? turn.provider ?? ""} · ${provider?.models.find((m) => m.id === turn.model)?.label ?? turn.model}`
+    : null;
+  const modelTitle = [
+    turn.provider && turn.model ? `${turn.provider}/${turn.model}` : null,
+    turn.effort ? `effort ${turn.effort}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const parts: string[] = [];
+  if (modelName) parts.push(modelName);
   if (row.durationMs !== null && row.durationMs > 0)
     parts.push(`Worked for ${duration(row.durationMs)}`);
   if (row.filesChanged > 0) parts.push(`${plural(row.filesChanged, "file")} changed`);
@@ -62,14 +76,16 @@ function TurnFooter({
         <span className="flex items-center gap-1 text-status-failed">
           <OctagonX className="size-3" />
           {turn.kind === "compact" ? "Compaction failed" : "Turn failed"}
+          {modelName && <span title={modelTitle || undefined}> · {modelName}</span>}
           {turn.error ? ` · ${turn.error.message}` : ""}
         </span>
       ) : turn.status === "interrupted" ? (
         <span className="flex items-center gap-1">
           <CircleSlash className="size-3" /> Interrupted
+          {modelName && <span title={modelTitle || undefined}> · {modelName}</span>}
         </span>
       ) : (
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5" title={modelTitle || undefined}>
           <CircleCheck className="size-3.5 text-status-done motion-safe:animate-check-pop" />
           {parts.join(" · ") || "Done"}
         </span>

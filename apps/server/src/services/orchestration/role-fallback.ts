@@ -201,11 +201,19 @@ export const roleName = (role: "orchestrator" | "pm") => (role === "pm" ? "PM" :
  */
 export function switchText(
   data: ProviderSwitchData,
-  names: { from: string; to: string; home?: string },
+  names: { from: string; to: string; home?: string; fromFull?: string; toFull?: string },
   tz: string,
 ): string {
   const until = data.retryAt ? ` (until ${localDateTime(new Date(data.retryAt), tz)})` : "";
   switch (data.reason) {
+    case "endpoint_retry": {
+      const wait = data.retryAt ? ` at ${localDateTime(new Date(data.retryAt), tz)}` : "";
+      return `${names.fromFull ?? names.from}'s endpoint is unavailable (${data.attempt} of ${data.maxAttempts} retries). Retrying it${wait}; CodeDen switches to another configured model if it stays down.`;
+    }
+    case "endpoint_unavailable":
+      return data.to
+        ? `Switched from ${names.fromFull ?? names.from} to ${names.toFull ?? names.to}: the first model's endpoint stayed unavailable after ${data.maxAttempts ?? 0} retries${until}.`
+        : `${names.fromFull ?? names.from}'s endpoint stayed unavailable after ${data.maxAttempts ?? 0} retries${until}. No other configured model or provider could take over.`;
     case "usage_limit":
       return `Switched from ${names.from} to ${names.to}: ${names.from} hit its usage limit${until}.`;
     case "limit_reset":

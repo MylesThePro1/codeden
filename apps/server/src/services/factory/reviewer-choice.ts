@@ -93,8 +93,12 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
     wanted = tuning.reviewerProvider;
     if (available.includes(wanted)) {
       const targets = [
-        { provider: wanted, model: tuning.reviewerModel },
-        ...tuning.reviewerModels.map((m) => ({ provider: m.provider as string, model: m.model })),
+        { provider: wanted, model: tuning.reviewerModel, listed: false },
+        ...tuning.reviewerModels.map((m) => ({
+          provider: m.provider as string,
+          model: m.model,
+          listed: true,
+        })),
       ];
       const turn = targets.length > 1 ? (input.turn ?? 0) % targets.length : 0;
       for (const target of [...targets.slice(turn), ...targets.slice(0, turn)]) {
@@ -110,8 +114,11 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
           wait: false,
           provider: target.provider,
           model,
-          effort:
-            model === target.model
+          // A list entry runs at the highest level its model supports; the primary keeps
+          // the effort the settings asked for on its own model.
+          effort: target.listed
+            ? (input.effortOf?.(target.provider, model) ?? null)
+            : model === target.model
               ? tuning.reviewerEffort
               : (input.effortOf?.(target.provider, model) ?? null),
           speed: model === target.model ? tuning.reviewerSpeed : undefined,

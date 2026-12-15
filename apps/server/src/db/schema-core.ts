@@ -13,6 +13,7 @@ import type {
   McpServerState,
   ProjectRemoteWarning,
   QueueSender,
+  ReasoningEffort,
   SessionChecks,
   SessionResult,
   StartedBy,
@@ -188,6 +189,10 @@ export const turns = sqliteTable(
     forkPoint: text("fork_point"),
     /** What the turn was for (`TurnKind`, from its `turn.started`); null: `work`. */
     kind: text("kind").$type<TurnKind>(),
+    /** The provider, model and effort that ran the turn (the session's at `turn.started`). */
+    provider: text("provider"),
+    model: text("model"),
+    effort: text("effort").$type<ReasoningEffort>(),
   },
   (t) => [
     primaryKey({ columns: [t.sessionId, t.id] }),

@@ -106,12 +106,7 @@ export async function advanceBuilding(
     if (s.status === "failed") {
       const cause = providerFailure(ctx.repo, ctx.inbox, s);
       if (cause && providerWide(cause))
-        ctx.sessions.providerFailed(
-          s.provider,
-          cause,
-          undefined,
-          cause.signin ? undefined : (s.model ?? undefined),
-        );
+        ctx.sessions.providerFailed(s.provider, cause, undefined, cause.model ?? undefined);
       if (revert) return revertStartFailed(ctx, project, loop, item, revertSessionFailure(ctx, s));
       return failItem(ctx, loop, item, BUILDER_FAILED_REASON, infra);
     }

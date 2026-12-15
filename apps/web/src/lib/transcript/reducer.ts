@@ -5,6 +5,7 @@ import {
   type Item,
   type ItemDelta,
   OUTPUT_PREVIEW_CHARS,
+  type ReasoningEffort,
   type SessionSnapshot,
   type TurnKind,
   type TurnStatus,
@@ -22,6 +23,10 @@ export interface TurnState {
   forkPoint?: string | null;
   /** `compact` for a compaction ("Compact now"); absent or null: a work turn. */
   kind?: TurnKind | null;
+  /** The provider, model and effort that ran the turn (see `Turn` in the contracts). */
+  provider?: string | null;
+  model?: string | null;
+  effort?: ReasoningEffort | null;
 }
 
 export interface ThreadState {
@@ -56,6 +61,9 @@ export interface TranscriptState {
   usage: Usage | null;
   title: string | null;
   model: string | null;
+  /** The session's provider and effort now, stamped on each new turn as it starts. */
+  provider: string | null;
+  effort: ReasoningEffort | null;
   /**
    * Root-thread turns before the earliest loaded one, still only on the server: a long session
    * opens at its latest turns and loads earlier ones on demand (0 when it is all here).
@@ -74,6 +82,8 @@ export function emptyTranscript(sessionId: string): TranscriptState {
     usage: null,
     title: null,
     model: null,
+    provider: null,
+    effort: null,
     earlierTurns: 0,
   };
 }
@@ -85,6 +95,8 @@ export function transcriptFromSnapshot(snap: SessionSnapshot): TranscriptState {
   state.rootThreadId = snap.session.rootThreadId;
   state.title = snap.session.title;
   state.model = snap.session.model;
+  state.provider = snap.session.provider;
+  state.effort = snap.session.effort;
   state.earlierTurns = snap.earlierTurns;
   for (const t of snap.threads) {
     state.threads[t.id] = {
@@ -229,6 +241,9 @@ export function applyAgentEvent(
         completedAt: null,
         error: null,
         kind: event.kind ?? null,
+        provider: state.provider,
+        model: state.model,
+        effort: state.effort,
       };
       if (!state.rootThreadId) state.rootThreadId = event.threadId;
       break;
@@ -252,6 +267,9 @@ export function applyAgentEvent(
         error: event.type === "turn.failed" ? event.error : (turn?.error ?? null),
         forkPoint: event.forkPoint ?? null,
         kind: turn?.kind ?? null,
+        provider: turn?.provider ?? null,
+        model: turn?.model ?? null,
+        effort: turn?.effort ?? null,
       };
       break;
     }

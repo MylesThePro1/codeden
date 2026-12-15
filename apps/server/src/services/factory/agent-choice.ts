@@ -148,12 +148,14 @@ export function chooseAgent(
       model: wanted.model,
       effort: wanted.effort ?? null,
       speed: wanted.speed,
+      listed: false,
     },
     ...(wanted.models ?? []).map((m) => ({
       provider: m.provider as string,
       model: m.model as string | null,
       effort: null as ReasoningEffort | null,
       speed: undefined as ModelSpeed | null | undefined,
+      listed: true,
     })),
   ];
   const turn = targets.length > 1 ? (wanted.turn ?? 0) % targets.length : 0;
@@ -167,10 +169,11 @@ export function chooseAgent(
       provider: target.provider,
       model,
       speed: model === target.model ? target.speed : undefined,
-      // A list entry runs at the highest level its model supports; the primary keeps what
-      // the settings asked (or the model's own default).
-      effort:
-        model === target.model
+      // A list entry runs at the highest level its model supports, whichever model it
+      // lands on; the primary keeps what the settings asked (or the model's own default).
+      effort: target.listed
+        ? highestEffort(findModel(ctx.sessions.provider(target.provider), model))
+        : model === target.model
           ? target.effort
           : highestEffort(findModel(ctx.sessions.provider(target.provider), model)),
     };
@@ -226,8 +229,11 @@ function pickModel(
 ): string | null | "none" {
   const info = ctx.sessions.provider(provider);
   const models = ctx.sessions.models(provider);
+  // A preferred model the provider no longer lists (free models come and go) is skipped,
+  // like any removed model; one it lists under an alias still resolves through `findModel`.
+  const listed = !preferred || models.length === 0 || findModel({ models }, preferred);
   const order = [
-    ...(preferred ? [preferred] : []),
+    ...(preferred && listed ? [preferred] : []),
     ...models.filter((m) => m.isDefault).map((m) => m.id),
     ...models.map((m) => m.id),
   ];

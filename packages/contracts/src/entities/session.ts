@@ -219,6 +219,15 @@ export const Turn = z.object({
   forkPoint: z.string().nullable().optional(),
   /** What the turn was for (`kind` on its `turn.started`). Absent or null: `work`. */
   kind: TurnKind.nullable().optional(),
+  /**
+   * The provider, model and effort that ran this turn (the session's settings when the turn
+   * started, stamped by the server's reducer): the session shows which model ran each turn,
+   * across the switches a usage limit causes. Absent or null on turns recorded before they
+   * were kept.
+   */
+  provider: ProviderId.nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: ReasoningEffort.nullable().optional(),
 });
 export type Turn = z.infer<typeof Turn>;
 
