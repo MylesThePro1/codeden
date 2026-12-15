@@ -131,7 +131,12 @@ function ProofEntryCard({
               {CHECK_LABEL[c.name]} failed{c.detail ? `: ${c.detail}` : ""}
             </p>
           ))}
-          {groups.notChecked.length > 0 && (
+          {entry.checks.length === 0 ? (
+            <p className="mt-1.5 text-xs text-muted-foreground" data-testid="proof-not-checked">
+              <span className="font-medium text-status-waiting">Not checked:</span> no merge checks
+              were recorded for this work.
+            </p>
+          ) : groups.notChecked.length > 0 ? (
             <div className="mt-1.5" data-testid="proof-not-checked">
               <p className="text-2xs font-medium text-status-waiting">Not checked</p>
               <ul className="mt-0.5 space-y-0.5">
@@ -146,7 +151,7 @@ function ProofEntryCard({
                 ))}
               </ul>
             </div>
-          )}
+          ) : null}
           {shots.length > 0 ? (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {shots.map((s) => (
