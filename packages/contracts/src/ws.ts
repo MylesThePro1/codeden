@@ -29,6 +29,11 @@ export const RunnerConnectionStatus = z.object({
   version: z.string().nullable(),
   providers: z.array(ProviderInfo),
   lastError: z.string().nullable(),
+  /**
+   * False while a connected runner has left a ping unanswered for a while (it may still
+   * recover); the server lets the connection go if it stays silent. Absent: no reason to doubt it.
+   */
+  responsive: z.boolean().optional(),
 });
 export type RunnerConnectionStatus = z.infer<typeof RunnerConnectionStatus>;
 

@@ -151,6 +151,16 @@ describe("RunnerClient with a runner that stopped answering", () => {
     await expect(c.request(DRAIN, 10_000)).resolves.toBeDefined();
   });
 
+  it("warns that a connected runner stopped answering before letting it go", async () => {
+    const c = connect({ pingEveryMs: 50, silentAfterMs: 5_000 }, false);
+    await c.start();
+    runner.answer("silent");
+    await waitUntil(() => c.status.state === "connected" && c.status.responsive === false);
+    runner.answer("normal");
+    await waitUntil(() => c.status.responsive !== false);
+    expect(c.status.state).toBe("connected");
+  });
+
   it("asks a runner whose commands all time out to restart, then connects again", async () => {
     const c = connect({ stuckAfterMs: 200, stuckTimeouts: 2, silentAfterMs: 60_000 }, true);
     await c.start();

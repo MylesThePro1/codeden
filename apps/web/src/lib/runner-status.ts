@@ -16,6 +16,13 @@ export function runnerStatusText(
   const note = runner.lastError ? `\n${runner.lastError}` : "";
   switch (runner.state) {
     case "connected":
+      if (runner.responsive === false) {
+        return {
+          tone: "failed",
+          label: "Runner unresponsive",
+          detail: `The runner is connected but has not answered the server recently.${note}`,
+        };
+      }
       return null;
     case "starting":
       return {
