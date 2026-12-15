@@ -86,6 +86,39 @@ describe("RealtimeSocket", () => {
     ]);
   });
 
+  it("closes a socket the server accepts but never greets, so it reconnects", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    const states: string[] = [];
+    socket.onState((s) => states.push(s));
+    socket.subscribe(0, () => {});
+    const ws = FakeSocket.instances[0];
+    if (!ws) throw new Error("no socket");
+    ws.open();
+    // No `hello` within the greeting window: the socket is closed (a real one then fires
+    // onclose) instead of sitting in "connecting" for ever.
+    vi.advanceTimersByTime(10_001);
+    expect(ws.readyState).toBe(3);
+    ws.drop();
+    vi.advanceTimersByTime(600);
+    expect(FakeSocket.instances[1]).toBeDefined();
+    expect(states).not.toContain("open");
+  });
+
+  it("does not close a socket that greets in time", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    const states: string[] = [];
+    socket.onState((s) => states.push(s));
+    socket.subscribe(0, () => {});
+    const ws = FakeSocket.instances[0];
+    if (!ws) throw new Error("no socket");
+    ws.open();
+    ws.push({ type: "hello", protocolVersion: 1, serverVersion: "test", seq: 0 });
+    expect(states).toContain("open");
+    vi.advanceTimersByTime(20_000);
+    expect(ws.readyState).toBe(1);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
   it("unwatches when the last listener leaves", () => {
     const socket = new RealtimeSocket("ws://x/ws");
     socket.subscribe(0, () => {});

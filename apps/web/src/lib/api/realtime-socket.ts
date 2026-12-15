@@ -3,6 +3,13 @@ import type { TranscriptWatchMessage } from "./client";
 
 export type ConnectionState = "connecting" | "open" | "closed";
 
+/**
+ * How long a socket may sit open without the server's `hello` before it is closed and retried.
+ * The server greets on open, so anything longer means the greeting was lost or the peer is not
+ * this server; without the timeout the UI waits in "connecting" for ever.
+ */
+export const REALTIME_HELLO_TIMEOUT_MS = 10_000;
+
 interface Subscription {
   seq: number;
   listener: (msg: UiServerMessage) => void;
@@ -26,6 +33,7 @@ export class RealtimeSocket {
   private state: ConnectionState = "closed";
   private delay = 500;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private helloTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly url: string) {}
 
@@ -97,9 +105,15 @@ export class RealtimeSocket {
       for (const [sessionId, w] of this.watches) {
         this.send({ type: "watch_session", sessionId, fromSeq: w.seq });
       }
+      clearTimeout(this.helloTimer);
+      this.helloTimer = setTimeout(() => {
+        // Never greeted: close so `onclose` reconnects with backoff instead of waiting for ever.
+        if (this.ws === ws) ws.close();
+      }, REALTIME_HELLO_TIMEOUT_MS);
     };
     ws.onmessage = (event) => this.onMessage(event.data);
     ws.onclose = () => {
+      clearTimeout(this.helloTimer);
       if (this.ws !== ws) return;
       this.ws = undefined;
       this.setState("closed");
@@ -121,6 +135,7 @@ export class RealtimeSocket {
     const msg = parsed.data;
     switch (msg.type) {
       case "hello":
+        clearTimeout(this.helloTimer);
         this.setState("open");
         break;
       case "events": {
@@ -159,6 +174,7 @@ export class RealtimeSocket {
     if (this.subscription || this.watches.size > 0) return;
     const ws = this.ws;
     this.ws = undefined;
+    clearTimeout(this.helloTimer);
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     ws?.close();

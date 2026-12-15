@@ -66,4 +66,35 @@ describe("realtime runner status", () => {
     expect(cached?.sessions).toBe(snapshot.sessions);
     expect(useConnectionStore.getState().runner).toEqual(runner);
   });
+
+  it("retries the snapshot reload after a resync instead of staying closed", async () => {
+    const snapshot = await createMockClient().getSnapshot();
+    let calls = 0;
+    let subscribes = 0;
+    let push: (msg: UiServerMessage) => void = () => {};
+    const client = {
+      getSnapshot: async () => {
+        calls++;
+        // The reload a resync asks for fails once (the server is mid-restart); the retry works.
+        if (calls === 2) throw new Error("server restarting");
+        return snapshot;
+      },
+      subscribe: (_fromSeq: number, onMessage: (msg: UiServerMessage) => void) => {
+        subscribes++;
+        push = onMessage;
+        return () => {};
+      },
+      onConnectionChange: () => () => {},
+    } as unknown as CodeDenClient;
+    const queryClient = new QueryClient();
+    stop = startRealtime(client, queryClient);
+    await expect.poll(() => subscribes).toBe(1);
+
+    push({ type: "resync", reason: "server_restarted", seq: snapshot.seq });
+
+    // The failed reload is retried (after the usual pause) and resubscribes, rather than
+    // leaving the store "closed" while the socket itself is fine.
+    await expect.poll(() => subscribes, { timeout: 6_000, interval: 100 }).toBe(2);
+    expect(calls).toBeGreaterThanOrEqual(3);
+  });
 });

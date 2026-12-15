@@ -222,7 +222,8 @@ export class ProviderAvailability {
    * A factory session failed because of its provider or model: skip it for new work until
    * `until` (a usage limit's reset), a fixed while when that isn't known, or, for a sign-in
    * failure, until its login changes (see the class). With `model`, only that model is
-   * skipped: another model of the provider can still take work.
+   * skipped (a sub-provider name, as a sign-in failure carries, skips every model under it):
+   * another model of the provider can still take work.
    */
   markFailed(
     provider: string,
@@ -232,8 +233,10 @@ export class ProviderAvailability {
     model?: string | null,
   ): void {
     const now = this.deps.now();
-    // A sign-in failure is the provider's, never one model's, whatever the caller passed.
-    const key = backoffKey({ provider, model: signin ? null : model });
+    // A sign-in failure with no model (or one naming no sub-provider) is the provider's;
+    // with a sub-provider model (`openai`, from `providerFailure`) it is that sub-provider's
+    // alone, so other sub-providers' models on the same provider keep working.
+    const key = backoffKey({ provider, model });
     this.changedAt.set(provider, now.getTime());
     if (signin) {
       this.setFailure(key, {
@@ -355,12 +358,22 @@ export class ProviderAvailability {
     };
   }
 
-  /** The back-off that applies to a target: its model's first, else the provider's own. */
+  /**
+   * The back-off that applies to a target: its model's first, then the sub-provider a slash
+   * model names (`openai/gpt-…` → `openai`: one credential serves every model under it), else
+   * the provider's own.
+   */
   private failureFor(
     provider: string,
     model: string | null | undefined,
   ): { key: string; backoff: ProviderBackoff } | null {
-    for (const key of [backoffKey({ provider, model }), provider]) {
+    const sub = model?.includes("/") ? model.slice(0, model.indexOf("/")) : undefined;
+    const keys = [
+      backoffKey({ provider, model }),
+      ...(sub ? [backoffKey({ provider, model: sub })] : []),
+      provider,
+    ];
+    for (const key of keys) {
       const backoff = this.failures.get(key);
       if (backoff) return { key, backoff };
     }
