@@ -29,9 +29,10 @@ const { values } = parseArgs({
 });
 const archs = values.arch?.length ? values.arch : [process.arch];
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-// Fork builds are marked apart from the official ones (0.13.2-mine.1): the updater compares
-// versions as semver, so a newer mine build wins and an official release still counts as newer
-// than a mine build of the same base, which keeps a way back. CODEDEN_BUILD_SUFFIX overrides it.
+// Fork builds are marked apart from the official ones (0.13.2-mine.2). Version order is
+// mine.1 < plain release of the same base < mine.2+, so the first fork build keeps the
+// official release as a way back but later fork builds are never offered it as an update.
+// CODEDEN_BUILD_SUFFIX overrides the suffix.
 const version = buildVersion(pkg.version, process.env.CODEDEN_BUILD_SUFFIX);
 const require = createRequire(join(root, "package.json"));
 const electronVersion = JSON.parse(

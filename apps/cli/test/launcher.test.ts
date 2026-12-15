@@ -131,7 +131,17 @@ describe("launcher (§16)", () => {
   });
 
   it("compares versions like the contracts", () => {
-    const samples = ["0.1.0", "0.1.1-test", "0.1.1", "0.2.0-beta.2", "0.2.0-beta.10", "1.0.0"];
+    const samples = [
+      "0.1.0",
+      "0.1.1-test",
+      "0.1.1",
+      "0.2.0-beta.2",
+      "0.2.0-beta.10",
+      "1.0.0",
+      "0.13.2-mine.1",
+      "0.13.2",
+      "0.13.2-mine.2",
+    ];
     for (const a of samples) {
       for (const b of samples) {
         expect(Math.sign(compareCore(a, b))).toBe(Math.sign(compareVersions(a, b)));

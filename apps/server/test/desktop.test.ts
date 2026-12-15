@@ -99,6 +99,7 @@ describe("desktop-managed updates", () => {
       canRestart: true,
       canRollback: false,
       installed: [],
+      command: "https://github.com/MylesThePro1/codeden/releases/latest",
     });
     expect(seen.length).toBeGreaterThan(0);
   });
