@@ -58,6 +58,7 @@ import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
+import { PrWatchService } from "./sessions/pr-watch";
 import { QuestionBroker } from "./sessions/questions";
 import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
@@ -219,6 +220,8 @@ export interface AppServices {
   generatedImages: GeneratedImages;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
+  /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
+  prWatch: PrWatchService;
   /** Continues agent sessions after transient failures and usage limits. */
   autoRetry: AutoRetry;
   /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
@@ -646,6 +649,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       store: opts.store,
       repo: sessionRepo,
       settings: () => opts.settings.get(),
+      send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      trustedAuthors,
+      log: opts.log,
+    }),
+    prWatch: new PrWatchService({
+      store: opts.store,
+      repo: sessionRepo,
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       trustedAuthors,
       log: opts.log,

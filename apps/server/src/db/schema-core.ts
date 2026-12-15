@@ -118,6 +118,8 @@ export const sessions = sqliteTable(
     speed: text("speed"),
     autonomy: text("autonomy").notNull(),
     planMode: integer("plan_mode", { mode: "boolean" }).notNull().default(false),
+    /** The opt-in per-session PR watch (`Session.prWatch`, #93); off unless the user turned it on. */
+    prWatch: integer("pr_watch", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */
     checks: json<SessionChecks>("checks"),
     status: text("status").notNull(),

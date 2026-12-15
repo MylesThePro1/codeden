@@ -1,20 +1,26 @@
 import type { Session, Snapshot, UpdateSessionRequest } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { Eye } from "lucide-react";
 import { useRef } from "react";
 import { toast } from "sonner";
 import { AUTONOMY, supportsReadOnly } from "@/components/thread/autonomy";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useClient } from "@/lib/api";
 import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { NOT_A_REPO_ACTION_REASON, useHandoffBlocked } from "@/lib/session-actions";
+import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui";
 import { ChecksToggle } from "./checks-toggle";
 import { PickerFooterAction } from "./model-picker/footer";
 import { roleSwitchHint } from "./model-picker/logic";
 import { ModelPicker } from "./model-picker/model-picker";
+import { TRIGGER_CLASS } from "./model-picker/trigger";
 import { AutonomyPicker, PlanToggle } from "./pickers";
 
 function changeSummary(patch: UpdateSessionRequest): string {
+  if (patch.prWatch !== undefined) return patch.prWatch ? "PR watch on" : "PR watch off";
   if (patch.planMode !== undefined) return patch.planMode ? "Plan mode on" : "Plan mode off";
   if (patch.untilChecksPass === false) return "Keep going until checks pass: off";
   if (patch.untilChecksPass !== undefined || patch.checkRounds !== undefined) {
@@ -37,6 +43,7 @@ export function appliesFrom(
   running: boolean,
   liveAutonomy: boolean,
 ): string | undefined {
+  if (patch.prWatch !== undefined) return "Applies from the next pull-request change.";
   if (!running) return undefined;
   if (patch.untilChecksPass !== undefined || patch.checkRounds !== undefined) {
     return "Applies when this turn ends.";
@@ -44,6 +51,36 @@ export function appliesFrom(
   const live = patch.autonomy !== undefined || patch.planMode !== undefined;
   if (live && liveAutonomy) return "Applies from the next tool call.";
   return "Applies from the next turn.";
+}
+
+/**
+ * The opt-in pull-request watch (#93): while on, a checks, review or conflict change on the
+ * session's PR wakes the session with a notice (never a merge, comment or push), until the
+ * PR merges or closes. It replaces the usual PR feedback messages for this session.
+ */
+function PrWatchToggle({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn(TRIGGER_CLASS, value && "bg-primary/10 text-primary hover:text-primary")}
+          aria-label="PR watch"
+          aria-pressed={value}
+          onClick={() => onChange(!value)}
+        >
+          <Eye className="size-3.5" />
+          {value && "PR watch"}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">
+        {value
+          ? "PR watch is on: changes to this session's pull request (checks, reviews, conflicts) wake the session with a notice. Nothing is merged, pushed or commented for you."
+          : "Watch this session's pull request: wake the session with a notice when its checks, reviews or conflicts change, until it merges or closes."}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 /**
@@ -60,6 +97,8 @@ export function SessionOptions({ session, running }: { session: Session; running
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const providers = useSnapshotData((s) => s.runner.providers, []);
+  const projects = useSnapshotData((s) => s.projects, []);
+  const githubProject = projects.find((p) => p.id === session.projectId)?.kind === "github";
   const providerInfo = providers.find((p) => p.id === session.provider);
   const liveAutonomy = providerInfo?.capabilities.liveAutonomy ?? false;
   const setHandoff = useUiStore((s) => s.setHandoff);
@@ -164,6 +203,9 @@ export function SessionOptions({ session, running }: { session: Session; running
             }
           />
         )}
+      {session.role === "agent" && githubProject && (
+        <PrWatchToggle value={session.prWatch ?? false} onChange={(prWatch) => save({ prWatch })} />
+      )}
     </>
   );
 }
