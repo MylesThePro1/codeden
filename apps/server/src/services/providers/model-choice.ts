@@ -48,6 +48,19 @@ export function findModel(
   );
 }
 
+/**
+ * The listed model a bare id is the tail of (`Worker` for OpenCode's `9router/Worker`), or null:
+ * the id itself is listed, the provider lists no such model, or it lists none yet. A bare id sent
+ * to such a provider fails its start, so a caller that would start on it says so instead.
+ */
+export function modelNeedingProvider(
+  provider: Pick<ProviderInfo, "models"> | undefined,
+  model: string | null,
+): string | null {
+  if (!provider || !model || provider.models.some((m) => m.id === model)) return null;
+  return provider.models.find((m) => m.id.endsWith(`/${model}`))?.id ?? null;
+}
+
 /** The highest reasoning effort a model supports, or null when it supports none. */
 export function highestEffort(model: ModelInfo | undefined): ReasoningEffort | null {
   if (!model?.efforts.length) return null;

@@ -1,5 +1,8 @@
 import type { FactoryTuning, ModelSpeed, ReasoningEffort } from "@codeden/contracts";
-import { earliestUntil, type Unavailable, unavailableText, untilText } from "./availability";
+import { type Unavailable, unavailableText } from "./availability";
+
+/** Where the reviewer's provider and model are set (the waiting notes point at it). */
+const REVIEWER_SETTING = "Settings → Factory → Agents (Reviewer provider/model)";
 
 /**
  * Which provider and model run a review (§10.1, Review). Pure: the caller passes the providers
@@ -85,8 +88,14 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
   const { author, tuning, available } = input;
   const name = input.name ?? ((id: string) => id);
   if (available.length === 0) {
-    const until = earliestUntil(input.unavailable);
-    return { wait: true, note: `Waiting: no review provider available${untilText(until)}` };
+    // Name why each loaded provider can't run (and where to change the reviewer), not just that
+    // none can: a configured provider the runner doesn't offer left no trace in this note (#58).
+    const why = input.unavailable.map((u) => unavailableText(name(u.provider), u)).join("; ");
+    const detail = why ? `: ${why}` : ": the runner hasn't reported any providers yet";
+    return {
+      wait: true,
+      note: `Waiting: no review provider available${detail}. Re-checked every tick; change it in ${REVIEWER_SETTING} if that is wrong.`,
+    };
   }
   let wanted: string;
   if (tuning.reviewerProvider !== "auto") {
@@ -155,8 +164,12 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
     }
     wanted = blocked.provider;
   }
+  // A chosen provider absent from `unavailable` too is one the runner doesn't offer at all;
+  // one that is offered but reached here has no usable model left.
   const why = input.unavailable.find((u) => u.provider === wanted) ?? {
-    reason: "not available",
+    reason: available.includes(wanted)
+      ? "at its usage limit on every model"
+      : "not offered by the runner",
     until: null,
   };
   return fallback(input, unavailableText(name(wanted), why), name);
@@ -169,7 +182,11 @@ function fallback(
 ): ReviewerChoice | ReviewerWait {
   const { author, available } = input;
   const mode = input.tuning.reviewerFallback;
-  if (mode === "wait") return { wait: true, note: `Waiting: ${reason}` };
+  if (mode === "wait")
+    return {
+      wait: true,
+      note: `Waiting: ${reason}. Re-checked every tick; change it in ${REVIEWER_SETTING} if that is wrong.`,
+    };
   if (mode === "builder" && author.provider && available.includes(author.provider)) {
     return {
       wait: false,

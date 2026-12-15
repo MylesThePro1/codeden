@@ -5,7 +5,7 @@ import {
   projectBlocksTraining,
   type Session,
 } from "@codeden/contracts";
-import { findModel, highestEffort } from "../providers/model-choice";
+import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
 import { turnOf } from "./agent-choice";
 import { withAskedHead } from "./approval";
@@ -86,16 +86,35 @@ function chooseReviewer(
     ctx.sessions
       .models(provider)
       .some((m) => modelAllowed(project, ctx.sessions.provider(provider), m.id));
+  const available = ctx.sessions
+    .providers(item.projectId)
+    .filter((p) => !skipped.some((s) => s.provider === p))
+    .filter(hasAllowedModel);
+  // A configured reviewer model that is only the tail of a listed id (`Worker` for
+  // `9router/Worker`) fails the provider's start: wait, saying what it needs (#58).
+  const reviewerProvider = loop.tuning.reviewerProvider;
+  if (
+    reviewerProvider !== "auto" &&
+    loop.tuning.reviewerModel &&
+    available.includes(reviewerProvider)
+  ) {
+    const full = modelNeedingProvider(
+      ctx.sessions.provider(reviewerProvider),
+      loop.tuning.reviewerModel,
+    );
+    if (full)
+      return {
+        wait: true,
+        note: `Waiting: no review provider available: model "${loop.tuning.reviewerModel}" needs its provider — use "${full}". Change it in Settings → Factory → Agents (Reviewer provider/model).`,
+      };
+  }
   return pickReviewer({
     author: {
       provider: item.builderProvider ?? builder?.provider ?? null,
       model: builder?.model ?? null,
     },
     tuning: loop.tuning,
-    available: ctx.sessions
-      .providers(item.projectId)
-      .filter((p) => !skipped.some((s) => s.provider === p))
-      .filter(hasAllowedModel),
+    available,
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
     turn: turnOf(item.id),
     effortOf: (provider, model) => highestEffort(findModel(ctx.sessions.provider(provider), model)),

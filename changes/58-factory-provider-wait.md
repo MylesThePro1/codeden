@@ -1,0 +1,5 @@
+---
+section: fixed
+---
+
+- **Factory work no longer waits forever on "no build provider available" while a provider is configured.** A builder or reviewer provider the runner doesn't offer yet (still loading, or never installed there) was started on anyway and failed every tick without ever falling back to a provider that could run; now the item waits, re-checked every tick, and starts by itself once the provider appears, or on another available provider meanwhile. The waiting note names the configured provider and model, why each loaded provider can't run (not signed in, at its usage limit until when, turned off), and where to change it (**Settings → Factory → Agents**: Builder, docs builder, scout or Reviewer provider/model). A configured model named without its provider (`Worker` instead of `9router/Worker`) is now reported as needing its provider, with the full id to use, instead of failing every start. Waits for a shared turn slot still show their own reason and are never reported as a provider problem.
