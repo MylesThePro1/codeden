@@ -22,9 +22,13 @@ import { ScheduledRun } from "./work";
  * 5. If the server cannot serve the gap, it sends `resync`; the client reloads the snapshot.
  */
 
-/** Runner connection state as seen by the server. */
+/**
+ * Runner connection state as seen by the server. `draining` is a planned restart, not a
+ * failure: the runner is still connected but finishing its turns and about to exit so a
+ * current one replaces it (#66).
+ */
 export const RunnerConnectionStatus = z.object({
-  state: z.enum(["disabled", "starting", "connected", "disconnected", "incompatible"]),
+  state: z.enum(["disabled", "starting", "connected", "draining", "disconnected", "incompatible"]),
   runnerId: z.string().nullable(),
   version: z.string().nullable(),
   providers: z.array(ProviderInfo),

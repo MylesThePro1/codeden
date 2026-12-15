@@ -136,7 +136,16 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     const current = readLock(lockFile);
     return !current || current.token === token;
   };
-  const journal = new Journal(dir, { owned: ownsHome });
+  let attached: ServerConnection | undefined;
+  let stopped = false;
+  const journal = new Journal(dir, {
+    owned: ownsHome,
+    onAppendError: (error) => {
+      stopped = true;
+      log(`journal: append failed, stopping runner for recovery: ${error.message}`);
+      setImmediate(() => void finish());
+    },
+  });
   // Claude Code support is installed on demand into `<home>/deps` in the published package.
   configureClaudeSdk({
     depsDir: join(opts.home, "deps"),
@@ -161,7 +170,6 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   });
 
   const connections = new Set<ServerConnection>();
-  let attached: ServerConnection | undefined;
   let draining = false;
   let drainExit: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
@@ -172,7 +180,6 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const mcpLink = new LinkMcpUpstream({ channel: () => attached });
   let port = 0;
 
-  let stopped = false;
   /** Another runner took over this home, and its journal with it. */
   let superseded = false;
   const journalEvent = (event: RunnerEvent) => {
@@ -184,8 +191,13 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       handOver();
       return;
     }
-    const msg = journal.append(event);
-    attached?.deliver(msg);
+    try {
+      const msg = journal.append(event);
+      attached?.deliver(msg);
+    } catch (error) {
+      // onAppendError has already scheduled recovery. Let it close the running sessions.
+      if (!stopped) throw error;
+    }
   };
   // Every durable event goes through the batcher: streamed deltas wait briefly to be merged,
   // and any other event journals the batches it follows first, so order is kept.

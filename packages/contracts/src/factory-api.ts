@@ -323,6 +323,11 @@ export const FactoryItem = z.object({
   revertOf: Id.nullable(),
   /** When the PM was asked to triage it. */
   triageRequestedAt: Timestamp.nullable(),
+  /**
+   * When the work is due, if it carries a deadline (#31): from a `Due:` line in its issue, or set
+   * by the owner. Null (the default, and on items saved before it existed) means no due date.
+   */
+  dueAt: Timestamp.nullable().default(null),
   /** Timestamps of nudges sent to the builder or reviewer (keyed by purpose). */
   nudges: z.record(z.string(), Timestamp).default({}),
   /**
@@ -366,6 +371,29 @@ export const FactoryItem = z.object({
   finishedAt: Timestamp.nullable(),
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
+
+/** How far before its due date (#31) work starts counting as due soon: 24 hours. */
+export const DUE_SOON_MS = 24 * 60 * 60 * 1000;
+
+/** Where a due date stands at a moment: overdue, due within {@link DUE_SOON_MS}, or scheduled. */
+export type FactoryDueState = "overdue" | "due_soon" | "scheduled";
+
+/**
+ * The state of `dueAt` at `now` (#31): null when it carries no due date (or an unreadable one),
+ * `overdue` once `now` is past it, `due_soon` when it falls within the next 24 hours, and
+ * `scheduled` after that.
+ */
+export function dueState(
+  dueAt: string | null | undefined,
+  now: Date | string | number = new Date(),
+): FactoryDueState | null {
+  if (!dueAt) return null;
+  const due = Date.parse(dueAt);
+  const at = now instanceof Date ? now.getTime() : typeof now === "number" ? now : Date.parse(now);
+  if (Number.isNaN(due) || Number.isNaN(at)) return null;
+  if (at > due) return "overdue";
+  return due - at <= DUE_SOON_MS ? "due_soon" : "scheduled";
+}
 
 /** Size limit defaults before 0.4.4, upgraded to the current defaults when a loop is read. */
 export const LEGACY_SIZE_LIMITS = { maxChangedLines: 800, maxChangedFiles: 40 } as const;
@@ -995,6 +1023,8 @@ export const FactoryWorkItem = z.object({
   failureKind: FactoryFailureKind.nullable().default(null),
   /** When it entered its current pipeline step; null when unknown (use `updatedAt`). */
   stepSince: Timestamp.nullable().default(null),
+  /** When the work is due (#31); null when it carries no due date. */
+  dueAt: Timestamp.nullable().default(null),
   mergedAt: Timestamp.nullable().default(null),
   finishedAt: Timestamp.nullable().default(null),
   /**
@@ -1222,6 +1252,13 @@ export type FactorySpotCheckResponse = z.infer<typeof FactorySpotCheckResponse>;
  * `factory_allow_large_change`: the PM lets an item that failed only the size check merge
  * after all, because the work can't be split. The item goes back to verifying.
  */
+/**
+ * `POST /api/projects/:id/factory/items/:itemId/due` (#31): the owner sets or clears a work
+ * item's due date. `dueAt: null` clears it.
+ */
+export const FactoryDueRequest = z.object({ dueAt: Timestamp.nullable() });
+export type FactoryDueRequest = z.infer<typeof FactoryDueRequest>;
+
 export const FactoryAllowLargeChangeRequest = z.object({
   itemId: Id,
   reason: z.string().trim().min(1).max(500),

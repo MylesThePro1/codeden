@@ -7,6 +7,7 @@ import {
   type FactoryDecisionRequest,
   type FactoryDigest,
   type FactoryDismissRequest,
+  type FactoryDueRequest,
   type FactoryFileIssueRequest,
   type FactoryFinding,
   type FactoryHoldBy,
@@ -18,7 +19,9 @@ import {
   type FactoryLesson,
   type FactoryLoop,
   type FactoryLoopState,
+  type FactoryModelScores,
   type FactoryPlanRoundRequest,
+  type FactoryProofResponse,
   type FactoryReleaseRequest,
   type FactoryReproductionReport,
   type FactoryRetryMode,
@@ -62,6 +65,7 @@ import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { assertCanEnter, haltProject } from "./controls";
+import { setDue } from "./deadlines";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
 import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
@@ -79,9 +83,10 @@ import { PrFiles } from "./overlap";
 import { reportReproduction, submitAnalysis } from "./pipeline";
 import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
+import { buildProof } from "./proof";
 import { ProviderBackoffStore } from "./provider-backoffs";
 import { revertsOnResume } from "./revert";
-import { buildScorecard } from "./scorecard";
+import { buildModelScores, buildScorecard } from "./scorecard";
 import { runScoutNow } from "./scout";
 import { fileIssue, planRound, reportFindings } from "./scout-reports";
 import {
@@ -359,6 +364,11 @@ export class FactoryService {
 
   status(projectId: string): Promise<FactoryStatus> {
     return buildStatus(this.ctx, projectId);
+  }
+
+  /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live state. */
+  proof(): FactoryProofResponse {
+    return buildProof(this.data, this.deps.projects.list());
   }
 
   vision(projectId: string): VisionResponse {
@@ -699,6 +709,15 @@ export class FactoryService {
     return buildScorecard(this.ctx, projectId, days);
   }
 
+  /**
+   * The Control page's model scores (#35, `scorecard.ts`): accepted, sent back and failed per
+   * provider and model across every project, builder and reviewer separate, over the work
+   * that finished in the last `days`.
+   */
+  modelScores(days: ScorecardDays): FactoryModelScores {
+    return buildModelScores(this.ctx, days);
+  }
+
   /** Time per step (`step-times.ts`): where the project's factory time went over `range`. */
   stepTimes(projectId: string, range: StepTimeRange): FactoryStepTimes {
     this.deps.projects.get(projectId);
@@ -865,6 +884,15 @@ export class FactoryService {
    * Approve a feature's spec that waits for approval, or ask for changes to it; the loop sends the
    * decision to the builder (`spec-approval.ts`).
    */
+  /** The owner sets or clears an item's due date (#31); clearing also clears its due warning. */
+  async setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem> {
+    const item = await this.serialize(projectId, "set due date", () =>
+      setDue(this.ctx, projectId, itemId, req),
+    );
+    this.soon(projectId);
+    return item;
+  }
+
   async decideSpec(
     projectId: string,
     itemId: string,

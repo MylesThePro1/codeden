@@ -472,6 +472,7 @@ const ITEM_DEFAULTS = {
   lessonsNote: null,
   stop: null,
   agentReview: null,
+  dueAt: null,
 } satisfies Partial<FactoryItem>;
 
 /** An item as read from the projection, with the fields newer versions added. */

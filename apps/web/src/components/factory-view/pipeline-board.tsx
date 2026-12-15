@@ -292,7 +292,7 @@ function NeedsYou({
         </span>
         <FactoryGuideLink
           section={GUIDE_ANCHOR.needsYou}
-          className="ml-auto shrink-0 font-normal whitespace-nowrap"
+          className="ml-auto inline-flex shrink-0 items-center font-normal whitespace-nowrap pointer-coarse:min-h-11"
         >
           Why is this here?
         </FactoryGuideLink>

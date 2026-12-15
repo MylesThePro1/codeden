@@ -1,4 +1,5 @@
 import type { ProviderInfo, ReasoningEffort } from "@codeden/contracts";
+import { modelEligibleForProject } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
@@ -9,7 +10,7 @@ import {
   useState,
 } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useSetupStatus } from "@/lib/queries";
+import { useSetupStatus, useSnapshot } from "@/lib/queries";
 import { matchesCombo, shortcut } from "@/lib/shortcuts";
 import { isCustom, withCustomModels } from "./custom";
 import { EffortColumn, focusEffort } from "./effort-column";
@@ -24,6 +25,7 @@ import {
   type HandoffState,
   type ModelChoice,
   type ModelRow,
+  modelAvailability,
   modelName,
   openProviderTabs,
   type PickerTab,
@@ -137,6 +139,14 @@ export function ModelPicker({
   const { providers: listed, warnings } = useProjectProviders(projectId, offered);
   const { custom } = useCustomModels();
   const providers = withCustomModels(listed, custom);
+  // A may-train model is blocked in a project that has not opted in to open/free models
+  // (#81): shown with its badge, but not pickable. Fail closed while the project is unknown;
+  // a choice with no project (the orchestrator's) has nothing to protect and is not blocked.
+  const snapshotProjects = useSnapshot().data?.projects;
+  const pickerProject =
+    projectId != null ? (snapshotProjects?.find((p) => p.id === projectId) ?? null) : null;
+  const isBlocked = (row: ModelRow) =>
+    projectId != null && !modelEligibleForProject(pickerProject, row.model);
   const tabs = providerTabs(providers, checks, lockedProvider, {
     favorites: true,
     ...(handoff ? { handoff: { blocked: handoff.blocked, lasting: handoff.lasting } } : {}),
@@ -260,6 +270,7 @@ export function ModelPicker({
   };
 
   const pick = (row: ModelRow) => {
+    if (isBlocked(row)) return;
     setHighlight(row.key);
     const current = shown ?? { provider: row.provider.id, model: null, effort: null };
     const next = chooseModel(current, row.provider, row.model);
@@ -277,6 +288,7 @@ export function ModelPicker({
   };
 
   const pickEffort = (level: ReasoningEffort) => {
+    if (candidate && isBlocked(candidate)) return;
     if (previewChoice) commit({ ...previewChoice, effort: level });
     setOpen(false);
   };
@@ -324,7 +336,10 @@ export function ModelPicker({
           speed={offerSpeed ? shown?.speed : null}
           levels={offerEffort ? levels : []}
           placeholder={placeholder}
-          ready={!provider || providerAvailability(provider.id, checks).ready}
+          ready={
+            !provider ||
+            (providerAvailability(provider.id, checks).ready && modelAvailability(model).ready)
+          }
         />
       </PopoverTrigger>
       <PopoverContent
@@ -392,6 +407,7 @@ export function ModelPicker({
                       row.model.id,
                     )
                   }
+                  isBlocked={isBlocked}
                   hiddenToggle={
                     !searching && tab?.kind === "provider"
                       ? {

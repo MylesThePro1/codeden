@@ -23,10 +23,17 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import {
+  HEALTH_DWELL_MS,
+  HEALTH_MAX_PROBES_PER_TICK,
+  HEALTH_PROBE_INTERVAL_MS,
+  type ModelHealth,
+} from "./model-health";
+import {
   afterLimit,
   earliestLimit,
   type ModelTarget,
   pickTarget,
+  type RoleFallback,
   roleName,
   sameTarget,
   switchText,
@@ -37,7 +44,10 @@ import type { ReplaceReason, RoleSessions } from "./role-sessions";
 
 export interface RoleLimitSwitchDeps {
   store: Pick<EventStore, "append">;
-  repo: Pick<SessionRepo, "find" | "setStartMeta" | "update" | "rootItems">;
+  repo: Pick<
+    SessionRepo,
+    "find" | "setStartMeta" | "update" | "rootItems" | "list" | "rootTurnIds"
+  >;
   roles: Pick<RoleSessions, "fallBack">;
   inbox: Pick<InboxService, "put" | "list" | "close">;
   projects: Pick<ProjectService, "get">;
@@ -57,6 +67,16 @@ export interface RoleLimitSwitchDeps {
    * when it fails, every loaded provider counts as ready.
    */
   ready?: () => Promise<string[]>;
+  /**
+   * The global per-model health registry (#80). Without it this switcher behaves exactly as
+   * before #80: per-session limits only, and a role back up when its limit resets.
+   */
+  health?: ModelHealth;
+  /**
+   * A cheap health probe of one target (never a real turn): resolves true only when the model
+   * answered. Wired in `container.ts` from the provider's `healthProbe` capability.
+   */
+  probe?: (target: ModelTarget) => Promise<boolean>;
   /** The user's IANA timezone, for the reset time in the notice. */
   timezone: () => string;
   now?: () => number;
@@ -130,6 +150,9 @@ export class RoleLimitSwitch {
   private readonly endpointTimers = new Map<string, unknown>();
   /** The turn that a retry sent, so its start doesn't erase the attempt count. */
   private readonly endpointRetryFiring = new Set<string>();
+  /** The probe loop's timer (#80) and the targets with a probe in flight (single-flight). */
+  private probeTimer: unknown = null;
+  private readonly probing = new Set<string>();
   private work: Promise<void> = Promise.resolve();
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
@@ -178,10 +201,24 @@ export class RoleLimitSwitch {
         // The model worked: forget the endpoint failures that led to the retries. A
         // subagent's turn says nothing about the root turn's model.
         const completed = e.payload as AgentEventOf<"turn.completed">;
-        const root = this.deps.repo.find(e.sessionId)?.session.rootThreadId;
+        const found = this.deps.repo.find(e.sessionId);
+        const root = found?.session.rootThreadId;
         if (!root || root === completed.threadId) {
           this.clearEndpoint(e.sessionId);
           this.endpointRetryFiring.delete(e.sessionId);
+          // The model that ran this turn works (#80): its failure streak ends here, not at
+          // a probe. Then this turn boundary is the moment for a deferred switch back up.
+          if (found) {
+            this.deps.health?.recordSuccess({
+              provider: found.session.provider,
+              model: found.session.model,
+            });
+            const at = { threadId: completed.threadId, turnId: completed.turnId };
+            const sessionId = e.sessionId;
+            this.work = this.work
+              .then(() => this.maybeSwitchUp(sessionId, at))
+              .catch((error) => this.deps.log?.(`model health switch-up: ${errorMessage(error)}`));
+          }
         }
       } else if (e.type === "agent.turn.failed") {
         const event = e.payload as AgentEventOf<"turn.failed">;
@@ -210,6 +247,13 @@ export class RoleLimitSwitch {
         if (kind === "endpoint_unavailable") {
           const attempt = (this.endpointAttempts.get(session.id) ?? 0) + 1;
           this.endpointAttempts.set(session.id, attempt);
+          // Suspect, not yet benched (#80): only the failure that switches benches it. A
+          // transient or auth failure never reaches here, and a turn-limit wait (#3) is
+          // not a failed turn at all, so neither is ever read as ill health.
+          this.deps.health?.recordFailure(
+            { provider: session.provider, model: session.model },
+            { bench: false, reason: "endpoint unavailable" },
+          );
           if (attempt <= ENDPOINT_RETRIES) {
             this.retryEndpoint(
               session,
@@ -247,6 +291,76 @@ export class RoleLimitSwitch {
     this.waiting.clear();
     for (const timer of this.endpointTimers.values()) this.clearTimer(timer);
     this.endpointTimers.clear();
+    if (this.probeTimer !== null) this.clearTimer(this.probeTimer);
+    this.probeTimer = null;
+  }
+
+  /**
+   * Start the health probe loop (#80): wakes every `HEALTH_PROBE_INTERVAL_MS`, probes due
+   * benched models single-flight (at most `HEALTH_MAX_PROBES_PER_TICK`), and after a probe
+   * answers, switches idle sessions back up at a turn boundary. No-op without a health
+   * registry and probe, or while `autoHealthSwitch` is off.
+   */
+  startHealth(): void {
+    this.ensureProbeTimer();
+  }
+
+  /** Whether health probing and switching-up are on (registry, probe and the setting). */
+  private healthEnabled(): boolean {
+    return (
+      !!this.deps.health &&
+      !!this.deps.probe &&
+      this.deps.settings.get().providers.autoHealthSwitch !== false
+    );
+  }
+
+  private ensureProbeTimer(): void {
+    if (!this.healthEnabled() || this.probeTimer !== null) return;
+    this.probeTimer = this.setTimer(() => void this.healthTick(), HEALTH_PROBE_INTERVAL_MS);
+  }
+
+  /** One probe round: due benches only, bounded, then back-up evaluation for the recovered. */
+  private healthTick(): void {
+    this.probeTimer = null;
+    if (!this.healthEnabled()) return;
+    this.probeTimer = this.setTimer(() => void this.healthTick(), HEALTH_PROBE_INTERVAL_MS);
+    const health = this.deps.health as ModelHealth;
+    const probe = this.deps.probe as NonNullable<RoleLimitSwitchDeps["probe"]>;
+    const now = this.deps.now?.() ?? Date.now();
+    const due = health
+      .dueForProbe(now)
+      .filter((record) => !this.probing.has(targetKey(record)))
+      .slice(0, HEALTH_MAX_PROBES_PER_TICK);
+    if (due.length === 0) return;
+    this.work = this.work
+      .then(async () => {
+        let recovered = false;
+        for (const record of due) {
+          const target: ModelTarget = { provider: record.provider, model: record.model };
+          const key = targetKey(target);
+          if (this.probing.has(key)) continue;
+          this.probing.add(key);
+          let ok = false;
+          try {
+            ok = await probe(target);
+          } catch {
+            ok = false;
+          } finally {
+            this.probing.delete(key);
+          }
+          health.recordProbe(target, ok);
+          recovered ||= ok;
+        }
+        if (recovered) await this.evaluateAllUp();
+      })
+      .catch((error) => this.deps.log?.(`model health probe: ${errorMessage(error)}`));
+  }
+
+  /** After probes recovered a model, offer every idle session its switch back up. */
+  private async evaluateAllUp(): Promise<void> {
+    for (const session of this.deps.repo.list?.({}) ?? []) {
+      await this.maybeSwitchUp(session.id);
+    }
   }
 
   /** Cancel a dead-endpoint retry: a turn is under way again or the model was switched. */
@@ -364,6 +478,14 @@ export class RoleLimitSwitch {
     const current: ModelTarget = { provider: session.provider, model: session.model };
     const earlier = found.startMeta?.fallback ?? null;
     const fallback = afterLimit(earlier, current, hit.retryAt, now);
+    // Bench the failed target globally (#80): other sessions skip it too, and the probe loop
+    // will tell us when it answers again. The per-session limited map above still applies.
+    this.deps.health?.recordFailure(current, {
+      bench: true,
+      retryAt: hit.retryAt,
+      reason: hit.endpoint ? "endpoint unavailable" : "usage limit",
+    });
+    this.ensureProbeTimer();
     this.noticeRemoved(session, hit.at);
     const providers = this.deps.runner.providers();
     const role = session.role !== "agent";
@@ -376,6 +498,9 @@ export class RoleLimitSwitch {
       readOnly: role,
       blockTrainingModels: this.blocksTraining(session),
       exclude: current,
+      benched: this.healthEnabled()
+        ? (t) => (this.deps.health as ModelHealth).isBenched(t, now)
+        : undefined,
     });
     if (!next) {
       this.allLimited(session, current, fallback, hit);
@@ -392,6 +517,7 @@ export class RoleLimitSwitch {
       this.deps.repo.setStartMeta(session.id, (meta) => ({
         ...(meta ?? EMPTY_META),
         fallback,
+        modelSince: new Date(now).toISOString(),
       }));
       const data: ProviderSwitchData = {
         reason: hit.endpoint ? "endpoint_unavailable" : "usage_limit",
@@ -424,10 +550,144 @@ export class RoleLimitSwitch {
         fallback,
         first,
       });
-      if (created) this.lastSent.delete(sessionId);
+      if (created) {
+        this.lastSent.delete(sessionId);
+        this.stampModelSince(created.id, now);
+      }
     } finally {
       this.hits.delete(sessionId);
     }
+  }
+
+  /**
+   * Switch a session back up (#80): when a higher model in its ordered chain answered a health
+   * probe, the session has dwelt on its current model long enough, and every hard gate still
+   * passes (data policy, per-model limits, read-only, ready, not benched, never the current
+   * target), move at this turn boundary — in place on the same provider, by the role replace
+   * step for a role, by handoff for an agent. Only a probe-recovered target qualifies, so a
+   * session a person started low is never moved up on a guess. Never while a turn runs.
+   */
+  private async maybeSwitchUp(sessionId: string, at?: TurnRef): Promise<void> {
+    if (!this.healthEnabled()) return;
+    const health = this.deps.health as ModelHealth;
+    const found = this.deps.repo.find(sessionId);
+    const session = found?.session;
+    if (!session || session.archivedAt || isFactorySession(session)) return;
+    if (session.status !== "idle" && session.status !== "failed") return;
+    const now = this.deps.now?.() ?? Date.now();
+    const since = found.startMeta?.modelSince ? Date.parse(found.startMeta.modelSince) : NaN;
+    if (!Number.isFinite(since)) {
+      // First sight (or a restart before stamps existed): the dwell starts now.
+      this.stampModelSince(session.id, now);
+      return;
+    }
+    if (now - since < HEALTH_DWELL_MS) return;
+    const current: ModelTarget = { provider: session.provider, model: session.model };
+    const chain = this.chain(session);
+    const index = chain.findIndex((t) => sameTarget(t, current));
+    const higher = (index >= 0 ? chain.slice(0, index) : chain).filter((t) => {
+      const record = health.get(t);
+      return record?.lastProbeOk === true && !health.isBenched(t, now);
+    });
+    if (higher.length === 0) return;
+    // A probe answering is stronger than the placeholder limit an endpoint failure left in
+    // the per-session map (an hour with no reset known): drop exactly these targets' entries.
+    const limited: Record<string, string> = { ...(found.startMeta?.fallback?.limited ?? {}) };
+    for (const t of higher) delete limited[targetKey(t)];
+    const providers = this.deps.runner.providers();
+    const role = session.role !== "agent";
+    const next = pickTarget({
+      preferred: higher,
+      providers,
+      ready: await this.readyProviders(),
+      limited,
+      now,
+      readOnly: role,
+      blockTrainingModels: this.blocksTraining(session),
+      exclude: current,
+      benched: (t) => health.isBenched(t, now),
+      strictPreferred: true,
+    });
+    if (!next) return;
+    const effort = effortFor(
+      providers.find((p) => p.id === next.provider),
+      next.model,
+      next.effort,
+    );
+    const earlier = found.startMeta?.fallback ?? null;
+    const backHome =
+      earlier !== null &&
+      earlier.home === next.provider &&
+      (earlier.homeModel ?? null) === (next.model ?? null);
+    const fallback: RoleFallback = backHome
+      ? { home: earlier.home, homeModel: earlier.homeModel ?? null, until: null, limited }
+      : earlier
+        ? { ...earlier, limited }
+        : { home: current.provider, homeModel: current.model, until: null, limited };
+    const probeAt = health.get(next)?.lastProbeAt ?? null;
+    const turn = at ?? this.latestTurnRef(session);
+    const data: ProviderSwitchData = {
+      reason: "health_recovered",
+      from: current.provider,
+      fromModel: current.model,
+      to: next.provider,
+      toModel: next.model,
+      retryAt: probeAt,
+    };
+    const message = this.text(data);
+    // A message waiting for every limit/bench to clear rides along to the recovered model.
+    const waiting = this.waiting.get(session.id);
+    this.cancelWaiting(session.id);
+    if (next.provider === session.provider) {
+      await this.deps.sessions.update(session.id, { model: next.model, effort });
+      this.deps.repo.setStartMeta(session.id, (meta) => ({
+        ...(meta ?? EMPTY_META),
+        fallback: backHome ? null : fallback,
+        modelSince: new Date(now).toISOString(),
+      }));
+      if (turn) this.notice(session.id, turn, data, message);
+      if (waiting?.first) this.deps.sessions.adoptQueued(session.id, [waiting.first]);
+      return;
+    }
+    if (!role) {
+      if (waiting?.first) this.lastSent.set(session.id, waiting.first);
+      const moved = await this.handOff(session, next, effort, fallback, {
+        at: turn,
+        retryAt: probeAt,
+        health: true,
+      });
+      if (!moved && waiting?.first) this.deps.sessions.adoptQueued(session.id, [waiting.first]);
+      return;
+    }
+    const created = await this.deps.roles.fallBack(session, {
+      provider: next.provider,
+      model: next.model,
+      effort,
+      fallback,
+      first: waiting?.first,
+      why: "health",
+    });
+    if (created) {
+      this.stampModelSince(created.id, now);
+      this.lastSent.delete(session.id);
+    } else if (waiting?.first) {
+      this.deps.sessions.adoptQueued(session.id, [waiting.first]);
+    }
+  }
+
+  /** The session's latest root turn, for a switch-up notice when no turn just ended. */
+  private latestTurnRef(session: Session): TurnRef | undefined {
+    if (!session.rootThreadId) return undefined;
+    const turnId = this.deps.repo.rootTurnIds?.(session).at(-1);
+    return turnId ? { threadId: session.rootThreadId, turnId } : undefined;
+  }
+
+  /** Record when a session landed on its current model (the switch-up dwell starts here). */
+  private stampModelSince(sessionId: string, now: number): void {
+    this.deps.repo.setStartMeta(sessionId, (meta) => ({
+      ...(meta ?? EMPTY_META),
+      modelSince: new Date(now).toISOString(),
+    }));
   }
 
   /**
@@ -443,7 +703,7 @@ export class RoleLimitSwitch {
     next: ModelTarget,
     effort: ReturnType<typeof effortFor>,
     fallback: ReturnType<typeof afterLimit>,
-    hit: { at?: TurnRef; retryAt: string | null; endpoint?: boolean },
+    hit: { at?: TurnRef; retryAt: string | null; endpoint?: boolean; health?: boolean },
   ): Promise<boolean> {
     const first = this.lastSent.get(session.id);
     const from: ModelTarget = { provider: session.provider, model: session.model };
@@ -453,7 +713,9 @@ export class RoleLimitSwitch {
         provider: next.provider as ProviderId,
         model: next.model,
         effort,
-        note: `CodeDen moved this session from ${from.provider}/${from.model ?? ""} to ${next.provider}/${next.model ?? ""} because the first model ${hit.endpoint ? "kept returning an unavailable endpoint" : "hit its usage limit"}. The message that failed there is sent again after this brief: carry on with it.`,
+        note: hit.health
+          ? `CodeDen moved this session from ${from.provider}/${from.model ?? ""} back up to ${next.provider}/${next.model ?? ""} because that model answered a health probe again after being benched for failing. Carry on with the work.`
+          : `CodeDen moved this session from ${from.provider}/${from.model ?? ""} to ${next.provider}/${next.model ?? ""} because the first model ${hit.endpoint ? "kept returning an unavailable endpoint" : "hit its usage limit"}. The message that failed there is sent again after this brief: carry on with it.`,
       });
       created = res.sessionId;
     } catch (error) {
@@ -485,9 +747,14 @@ export class RoleLimitSwitch {
     this.deps.repo.setStartMeta(created, (meta) => ({
       ...(meta ?? EMPTY_META),
       fallback,
+      modelSince: new Date(this.deps.now?.() ?? Date.now()).toISOString(),
     }));
     const data: ProviderSwitchData = {
-      reason: hit.endpoint ? "endpoint_unavailable" : "usage_limit",
+      reason: hit.health
+        ? "health_recovered"
+        : hit.endpoint
+          ? "endpoint_unavailable"
+          : "usage_limit",
       from: from.provider,
       fromModel: from.model,
       to: next.provider,
@@ -566,6 +833,9 @@ export class RoleLimitSwitch {
       // The immediate switch never stays on the model that just failed; this retry runs at
       // a reset, so once every back-off has expired the current model may be tried again.
       exclude: earliestLimit(limited, now) ? current : undefined,
+      benched: this.healthEnabled()
+        ? (t) => (this.deps.health as ModelHealth).isBenched(t, now)
+        : undefined,
     });
     if (!next) {
       // Still nothing: wait for the next limit to reset. With none ahead (no provider is
@@ -584,6 +854,7 @@ export class RoleLimitSwitch {
     );
     if (next.provider === session.provider) {
       await this.deps.sessions.update(session.id, { model: next.model, effort });
+      this.stampModelSince(sessionId, now);
       if (entry.first) this.deps.sessions.adoptQueued(sessionId, [entry.first]);
       return;
     }
@@ -617,6 +888,7 @@ export class RoleLimitSwitch {
       this.hits.delete(sessionId);
     }
     if (!created && entry.first) this.deps.sessions.adoptQueued(sessionId, [entry.first]);
+    if (created) this.stampModelSince(created.id, now);
   }
 
   private cancelWaiting(sessionId: string): void {
@@ -673,17 +945,27 @@ export class RoleLimitSwitch {
    * same session (`from.id === to.id`).
    */
   moved(from: Session, to: Session, why: ReplaceReason): void {
-    if (why !== "limit" && why !== "reset") return;
+    if (why !== "limit" && why !== "reset" && why !== "health") return;
     if (sameTarget(from, to)) return;
     const hit = this.hits.get(from.id);
+    const probeAt =
+      why === "health"
+        ? (this.deps.health?.get({ provider: to.provider, model: to.model })?.lastProbeAt ?? null)
+        : null;
     const data: ProviderSwitchData = {
       reason:
-        why === "limit" ? (hit?.endpoint ? "endpoint_unavailable" : "usage_limit") : "limit_reset",
+        why === "health"
+          ? "health_recovered"
+          : why === "limit"
+            ? hit?.endpoint
+              ? "endpoint_unavailable"
+              : "usage_limit"
+            : "limit_reset",
       from: from.provider,
       fromModel: from.model,
       to: to.provider,
       toModel: to.model,
-      retryAt: why === "limit" ? (hit?.retryAt ?? null) : null,
+      retryAt: why === "limit" ? (hit?.retryAt ?? null) : probeAt,
       ...(why === "limit" && hit?.endpoint
         ? { attempt: ENDPOINT_RETRIES, maxAttempts: ENDPOINT_RETRIES }
         : {}),
