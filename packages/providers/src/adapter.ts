@@ -15,6 +15,7 @@ import type {
   SessionOptions,
   UserInput,
 } from "@codeden/contracts";
+import { withDataPolicy } from "./data-policy";
 import type { UtilityModel } from "./utility";
 
 /**
@@ -174,7 +175,7 @@ export function providerInfo(adapter: ProviderAdapter): ProviderInfo {
     id: adapter.id,
     displayName: adapter.displayName,
     capabilities: adapter.capabilities(),
-    models: adapter.models(),
+    models: withDataPolicy(adapter.id, adapter.models()),
   };
 }
 

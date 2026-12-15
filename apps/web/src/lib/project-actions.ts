@@ -86,6 +86,24 @@ export function useProjectActions() {
           return false;
         }
       },
+      /** Keep models that may train on inputs away from this project (§9). */
+      setBlockTrainingModels: async (project: Project, blockTrainingModels: boolean) => {
+        const set = (value: boolean) =>
+          setProjects((list) =>
+            list.map((p) => (p.id === project.id ? { ...p, blockTrainingModels: value } : p)),
+          );
+        set(blockTrainingModels);
+        try {
+          await client.updateProject(project.id, { blockTrainingModels });
+          return true;
+        } catch (error) {
+          set(project.blockTrainingModels);
+          toast.error(`Couldn't change ${project.name}'s model privacy`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
       setAgentCiEnv: async (project: Project, agentCiEnv: boolean) => {
         const set = (value: boolean) =>
           setProjects((list) =>

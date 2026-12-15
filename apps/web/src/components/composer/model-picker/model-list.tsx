@@ -1,3 +1,4 @@
+import { type ModelInfo, unknownModelDataPolicy } from "@codeden/contracts";
 import { Command as CommandPrimitive } from "cmdk";
 import { ArrowRight, Check, Eye, EyeOff, Search, Star, TriangleAlert } from "lucide-react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
@@ -62,6 +63,47 @@ export function ConfigNotice({ warnings }: { warnings: readonly string[] }) {
         </p>
       ))}
     </div>
+  );
+}
+
+/**
+ * A model's training label, with retention, source and date in its tooltip: whether a model
+ * may train on what it is sent decides what a project is willing to send it (§9).
+ */
+export function DataPolicyBadge({ model }: { model: ModelInfo }) {
+  const { training, retention, source, checkedAt } = model.dataPolicy ?? unknownModelDataPolicy();
+  const label =
+    training === "may-train" ? "May train" : training === "no-train" ? "No training" : "Unknown";
+  const title = [
+    training === "may-train"
+      ? "May train on what it is sent"
+      : training === "no-train"
+        ? "Does not train on what it is sent"
+        : "Training: not stated",
+    retention === "kept"
+      ? "Keeps what it is sent"
+      : retention === "not-kept"
+        ? "Does not keep what it is sent"
+        : "Retention: not stated",
+    source ? `Source: ${source}` : null,
+    checkedAt ? `Checked: ${checkedAt}` : null,
+  ]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
+  return (
+    <span
+      title={title}
+      className={cn(
+        "shrink-0 rounded border px-1 text-3xs",
+        training === "may-train"
+          ? "border-status-waiting/40 text-status-waiting"
+          : training === "no-train"
+            ? "border-border text-muted-foreground"
+            : "border-dashed border-border text-muted-foreground",
+      )}
+    >
+      {label}
+    </span>
   );
 }
 
@@ -147,6 +189,7 @@ function Row({
             Default
           </span>
         )}
+        <DataPolicyBadge model={model} />
         {custom && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Custom

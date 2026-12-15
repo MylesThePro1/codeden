@@ -4,6 +4,7 @@ import {
   type ItemOf,
   type ItemRecord,
   type ListSessionsQuery,
+  type ModelInfo,
   type NewEvent,
   type Session,
   SessionStartMeta,
@@ -108,6 +109,11 @@ export type StoredStartMeta = SessionStartMeta & {
    * resume of it is answered.
    */
   startUnanswered?: UnansweredStart | null;
+  /**
+   * The model's training label when the session last chose it (`ModelDataPolicy.training`): a
+   * later change to `may-train` warns before the next send instead of happening silently.
+   */
+  modelTraining?: ModelInfo["dataPolicy"]["training"];
 };
 
 /**

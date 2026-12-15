@@ -15,6 +15,7 @@ import {
 import { errorMessage, ServiceError } from "../errors";
 import { supportedSpeed } from "../providers/model-speed";
 import type { RunnerPort } from "../runner-port";
+import { trainingBlocked } from "../sessions/model-policy";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { type AgentChoice, supportedEffort } from "./agent-choice";
@@ -118,6 +119,19 @@ export class FactorySessions {
 
   placement(project: import("@codeden/contracts").Project, provider: string, trusted: boolean) {
     return this.deps.placement?.(project, provider, trusted) ?? { warm: false };
+  }
+
+  /**
+   * Whether a project keeps a provider's model away because it may train on what it is sent
+   * (§9). `modelId` null: the provider's default model, which is what a fallback runs.
+   */
+  modelBlocked(
+    project: import("@codeden/contracts").Project,
+    providerId: string,
+    modelId: string | null = null,
+  ): boolean {
+    const provider = this.deps.runner.providers().find((p) => p.id === providerId);
+    return trainingBlocked(project, provider, modelId);
   }
   /** Providers the runner offers (the Fake provider only when nothing else is there). */
   registered(): string[] {

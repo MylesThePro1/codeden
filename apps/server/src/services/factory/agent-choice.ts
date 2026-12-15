@@ -117,12 +117,19 @@ export function chooseAgent(
     id,
     ...ctx.sessions.placement(project, id, trustedBuilder),
   }));
-  const available = slots.filter((s) => !s.reason).map((s) => s.id);
-  if (providers.length && !available.length)
+  const offered = slots.filter((s) => !s.reason).map((s) => s.id);
+  if (providers.length && !offered.length)
     return { waiting: `Waiting for ${what} capacity. ${slots[0]?.reason}` };
+  // A project that blocks training models never starts them on one that may train.
+  const available = offered.filter((id) => !ctx.sessions.modelBlocked(project, id));
+  if (offered.length && !available.length) {
+    return {
+      waiting: `Waiting: every ${what} provider available may train on what it is sent, and this project blocks that. Allow one in the project's settings, or wait for another.`,
+    };
+  }
   const blocked = ctx.sessions.unavailable(project.id);
   const chosen = wanted.provider !== "auto";
-  const warm = slots.find((s) => s.warm && !s.reason);
+  const warm = slots.find((s) => s.warm && !s.reason && available.includes(s.id));
   if (!chosen && warm) return { provider: warm.id, model: null, effort: null };
   if (blocked.length === 0 && providers.length === available.length) {
     return {

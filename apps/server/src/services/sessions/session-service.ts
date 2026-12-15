@@ -8,6 +8,8 @@ import type {
   HandoffSessionRequest,
   HandoffSessionResponse,
   JsonValue,
+  ModelInfo,
+  Project,
   ProviderInfo,
   QueuedMessage,
   QueueSender,
@@ -25,7 +27,7 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@codeden/contracts";
-import { isActiveSession } from "@codeden/contracts";
+import { isActiveSession, modelMayTrain, projectBlocksTraining } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -55,6 +57,7 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
+import { modelFor, trainingBlocked, trainingBlockedMessage } from "./model-policy";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
@@ -169,11 +172,116 @@ export class SessionService {
     if (req.model !== undefined || req.speed !== undefined) {
       const session = this.deps.repo.get(id);
       const model = req.model === undefined ? session.model : req.model;
-      if (req.speed) assertSpeed(this.provider(session.provider, id), model, req.speed);
+      const provider = this.provider(session.provider, id);
+      const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+      if (trainingBlocked(project, provider, model)) {
+        throw badRequest(trainingBlockedMessage(project!, provider!, model), "model_may_train");
+      }
+      if (req.speed) assertSpeed(provider, model, req.speed);
       // Changing models never carries a paid tier over implicitly.
       else if (model !== session.model && session.speed) req = { ...req, speed: null };
     }
-    return updateSession(this.deps.repo, this.runnerOf(id), id, req);
+    const updated = await updateSession(this.deps.repo, this.runnerOf(id), id, req);
+    if (req.model !== undefined) {
+      this.recordModelTraining(updated);
+      this.resolveTrainingNotice(id);
+    }
+    return updated;
+  }
+
+  /** Remember the training label of the model a session now runs, for the "newly" warning. */
+  private recordModelTraining(session: Session): void {
+    const training = modelFor(
+      this.provider(session.provider, session.id),
+      session.model,
+    )?.dataPolicy.training;
+    this.deps.repo.setStartMeta(session.id, (m) => ({
+      ...(m ?? fallbackMeta()),
+      modelTraining: training,
+    }));
+  }
+
+  /** The inbox id of a session's "this model may train" warning (one per session). */
+  private trainingNoticeId(sessionId: string): string {
+    return `inbox:model-training:${sessionId}`;
+  }
+
+  /** Close the warning once the session moved to an allowed model. */
+  private resolveTrainingNotice(sessionId: string): void {
+    const item = this.deps.inbox.find(this.trainingNoticeId(sessionId));
+    if (item?.status !== "open") return;
+    this.deps.inbox.close(item, "resolved", {
+      by: "codeden",
+      note: "The session moved to another model.",
+    });
+  }
+
+  /**
+   * Warn before a blocked model gets the next send, and refuse it: nothing reaches the provider.
+   * The warning says when the model newly started training (its label changed since it was
+   * chosen), so a silent policy change never sends a project's code anyway.
+   */
+  private assertSendModelAllowed(session: Session): void {
+    const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    if (!project || !projectBlocksTraining(project)) return;
+    const provider = this.provider(session.provider, session.id);
+    const model = modelFor(provider, session.model);
+    if (!provider || !model || !modelMayTrain(model)) return;
+    const seen = this.deps.repo.find(session.id)?.startMeta?.modelTraining;
+    const newly = seen !== "may-train";
+    this.warnModelTraining(session, project, provider, model, newly);
+    throw conflict(
+      `${model.label} on ${provider.displayName} ${newly ? "now " : ""}may train on what it is sent, and ${project.name} blocks models that may. Pick another model, or turn off "Block models that may train" in the project's settings.`,
+      "model_may_train",
+    );
+  }
+
+  /** Put (or refresh) the session's warning in the inbox. */
+  private warnModelTraining(
+    session: Session,
+    project: Pick<Project, "id" | "name">,
+    provider: ProviderInfo,
+    model: ModelInfo,
+    newly: boolean,
+  ): void {
+    const now = new Date().toISOString();
+    const id = this.trainingNoticeId(session.id);
+    const existing = this.deps.inbox.find(id);
+    this.deps.inbox.put({
+      id,
+      kind: "message",
+      status: "open",
+      priority: "high",
+      notify: "needs_you",
+      title: `${model.label} may train on what it is sent`,
+      body: `${newly ? "This model newly started training on inputs" : "This model may train on inputs"}, and ${project.name} blocks models that may, so nothing was sent to ${provider.displayName}. Pick another model, or turn off "Block models that may train" in the project's settings.`,
+      projectId: project.id,
+      sessionId: session.id,
+      threadId: null,
+      itemId: null,
+      requestId: null,
+      issue: null,
+      pr: null,
+      automationRunId: null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      resolvedAt: null,
+      resolution: null,
+    });
+  }
+
+  /**
+   * Refuse a fork, handoff or review that would open on a blocked model: the provider would get
+   * the conversation or the brief as the session opens, before any send guard runs.
+   */
+  private assertSessionModelAllowed(session: Session): void {
+    const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    const provider = this.provider(session.provider);
+    if (!trainingBlocked(project, provider, session.model)) return;
+    throw badRequest(
+      trainingBlockedMessage(project!, provider!, session.model),
+      "model_may_train",
+    );
   }
 
   /**
@@ -270,6 +378,8 @@ export class SessionService {
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
       }),
+      // The label it was chosen under: a later change to may-train warns before sending.
+      modelTraining: modelFor(this.provider(session.provider), session.model)?.dataPolicy.training,
     };
     repo.create(session, meta);
     if (queued) {
@@ -288,6 +398,7 @@ export class SessionService {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
     const plan = await planFork({ repo, projects, runner: this.runnerOf(id) }, id, req);
+    this.assertSessionModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
     return { sessionId: plan.session.id };
@@ -303,6 +414,7 @@ export class SessionService {
     const { repo, projects, utility } = this.deps;
     await this.sourceProjectChecked(id);
     const plan = await planHandoff({ repo, projects, runner: this.runnerOf(id), utility }, id, req);
+    this.assertSessionModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
     return { sessionId: plan.session.id };
@@ -318,6 +430,7 @@ export class SessionService {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
     const plan = await planReview({ repo, projects, runner: this.runnerOf(id) }, id, req);
+    this.assertSessionModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
     return { sessionId: plan.session.id };
@@ -675,6 +788,7 @@ export class SessionService {
         "Another task is using this checkout. Wait for it to finish or fork it.",
         "workspace_busy",
       );
+    this.assertSendModelAllowed(session);
     this.delivering.add(session.id);
     try {
       // A new message takes over from a check run; the loop's own message comes after its run.
@@ -857,12 +971,17 @@ export class SessionService {
     return runner.providers().find((p) => p.id === id);
   }
 
-  /** A new session's provider. One turned off in Settings → Providers is never chosen. */
-  private resolveProvider(req: StartSessionRequest, projectDefault: string | null): string {
+  /**
+   * A new session's provider. One turned off in Settings → Providers is never chosen, and a
+   * project that blocks training models passes over a provider whose model may train (§9).
+   */
+  private resolveProvider(req: StartSessionRequest, project: Project | null): string {
     const loaded = this.deps.runner.providers().map((p) => p.id);
     const { disabled } = this.deps.settings.get().providers;
     const connected =
       this.deps.settings.get().worktrees.remoteOnly === "off" && this.deps.runner.isConnected();
+    // The model this choice would run: the one asked for, else the provider's default.
+    const blocked = (id: string) => trainingBlocked(project, this.provider(id), req.model ?? null);
     if (req.provider && req.provider !== "auto") {
       if (disabled.includes(req.provider)) {
         throw badRequest(
@@ -878,14 +997,23 @@ export class SessionService {
       }
       return req.provider;
     }
-    const configured = this.configuredProvider(req.role, projectDefault);
-    if (configured) return configured;
+    const configured = this.configuredProvider(
+      req.role,
+      project ? projectDefaultProvider(project) : null,
+    );
+    if (configured && !blocked(configured)) return configured;
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
-    const auto = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).find(
-      (id) => !disabled.includes(id),
-    );
+    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER);
+    const auto = order.find((id) => !disabled.includes(id) && !blocked(id));
     if (auto) return auto;
+    const usable = order.filter((id) => !disabled.includes(id));
+    if (usable.length > 0 && usable.every(blocked)) {
+      throw badRequest(
+        `Every provider available may train on what it is sent, and ${project?.name ?? "this project"} blocks models that may. Wait for one that doesn't, or turn off "Block models that may train" in the project's settings.`,
+        "model_may_train",
+      );
+    }
     throw badRequest(
       "Every provider is turned off in Settings → Providers. Turn one on to start a session.",
       "provider_disabled",
@@ -917,7 +1045,7 @@ export class SessionService {
   ): Session {
     const settings = this.deps.settings.get();
     const now = new Date().toISOString();
-    const provider = this.resolveProvider(req, project ? projectDefaultProvider(project) : null);
+    const provider = this.resolveProvider(req, project);
     const preset: RoleDefaults =
       req.role === "agent" &&
       project?.defaultProvider === provider &&
@@ -930,6 +1058,13 @@ export class SessionService {
           }
         : settings.providers[req.role];
     const defaults = roleModelDefaults(preset, provider, this.provider(provider));
+    const chosenModel = req.model ?? defaults.model;
+    if (trainingBlocked(project, this.provider(provider), chosenModel)) {
+      throw badRequest(
+        trainingBlockedMessage(project!, this.provider(provider)!, chosenModel),
+        "model_may_train",
+      );
+    }
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));

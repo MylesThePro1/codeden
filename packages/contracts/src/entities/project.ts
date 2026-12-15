@@ -72,6 +72,14 @@ const projectBase = {
    */
   agentCiEnv: z.boolean().default(true),
   /**
+   * Keep models that may train on what they are sent (`ModelDataPolicy.training`) away from this
+   * project (§9): starting, switching or automatically falling back onto one is refused, and a
+   * session whose model newly starts training warns before its next send. On by default, so a
+   * private project is protected without anyone turning it on; a public project can turn it off.
+   * Defaults to true so events written before the setting existed still parse.
+   */
+  blockTrainingModels: z.boolean().default(true),
+  /**
    * Where the project's new agent sessions run (`docs/remote-runners.md` §5): `local` worktrees
    * (the default) or, experimentally, a Docker container per session. Only GitHub projects can
    * use `docker`. Defaults to `local` so events written before the setting existed still parse.
@@ -121,6 +129,16 @@ export const Project = z.discriminatedUnion("kind", [
 ]);
 export type Project = z.infer<typeof Project>;
 export type ProjectKind = Project["kind"];
+
+/**
+ * Whether a project keeps models that may train away from its code: its own setting, on by
+ * default. A session without a project (the orchestrator) is not blocked by a project.
+ */
+export function projectBlocksTraining(
+  project: Pick<Project, "blockTrainingModels"> | null | undefined,
+): boolean {
+  return project?.blockTrainingModels ?? true;
+}
 
 type Orderable = Pick<Project, "id" | "name" | "pinned" | "sortOrder">;
 

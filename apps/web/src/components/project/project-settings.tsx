@@ -4,6 +4,7 @@ import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { Segmented, SettingRow, SettingsSection } from "@/components/settings/settings-ui";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
+import { Switch } from "@/components/ui/switch";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { useProjectActions } from "@/lib/project-actions";
 import { useSnapshotData } from "@/lib/queries";
@@ -21,7 +22,7 @@ const SETTINGS_DEFAULT = "default";
 export function ProjectSettings({ project }: { project: Project }) {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const globalAutonomy = useSnapshotData<AutonomyLevel>((s) => s.settings.autonomy.default, "auto");
-  const { setSessionDefaults } = useProjectActions();
+  const { setSessionDefaults, setBlockTrainingModels } = useProjectActions();
   const level = project.autonomy ?? globalAutonomy;
   const inherits = project.defaultProvider === null;
   const toSettings = (
@@ -110,6 +111,16 @@ export function ProjectSettings({ project }: { project: Project }) {
         <SessionsKeepingLevel projectId={project.id} level={level} />
       </SettingRow>
       <ProjectTokenSaverRow project={project} />
+      <SettingRow
+        label="Block models that may train"
+        help="Keeps models whose provider may train on what it is sent away from this project: they can't be started, switched to, or picked automatically. On by default, so private code stays private. A model whose policy newly changes to may-train warns before anything is sent."
+      >
+        <Switch
+          aria-label={`Block models that may train on ${project.name}`}
+          checked={project.blockTrainingModels}
+          onCheckedChange={(on) => void setBlockTrainingModels(project, on)}
+        />
+      </SettingRow>
     </SettingsSection>
   );
 }

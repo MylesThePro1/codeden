@@ -71,9 +71,15 @@ export function pickFallback(opts: {
   ready: ReadonlySet<string> | null;
   limited: Record<string, string>;
   now: number;
+  /**
+   * Providers the project keeps away because their model may train on what it is sent (§9):
+   * never moved onto. Null or absent: nothing is blocked.
+   */
+  blocked?: ((providerId: string) => boolean) | null;
 }): string | null {
   const loaded = new Map(opts.providers.map((p) => [p.id, p]));
   const usable = (id: string) => {
+    if (opts.blocked?.(id)) return false;
     const until = opts.limited[id];
     if (until && Date.parse(until) > opts.now) return false;
     return loaded.get(id)?.capabilities.readOnly === true && (opts.ready?.has(id) ?? true);

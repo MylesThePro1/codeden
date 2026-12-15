@@ -107,6 +107,40 @@ export const ProviderCapabilities = z.object({
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
+/**
+ * Whether a model may train on what it is sent (§7.1): `may-train`, `no-train`, or `unknown`
+ * when the provider's terms don't say. Unknown is shown as unknown, never as no.
+ */
+export const ModelTraining = z.enum(["may-train", "no-train", "unknown"]);
+export type ModelTraining = z.infer<typeof ModelTraining>;
+
+/** Whether a model keeps what it is sent: `kept`, `not-kept`, or `unknown`. */
+export const ModelRetention = z.enum(["kept", "not-kept", "unknown"]);
+export type ModelRetention = z.infer<typeof ModelRetention>;
+
+/**
+ * A model's data policy, as far as it is known: whether it may train on inputs, whether it keeps
+ * them, where that came from (`source`, the vendor's own page) and when it was checked. Every
+ * field defaults to unknown, so a model nothing is known about is honestly unknown.
+ */
+export const ModelDataPolicy = z.object({
+  training: ModelTraining.default("unknown"),
+  retention: ModelRetention.default("unknown"),
+  source: z.url().nullable().default(null),
+  checkedAt: z.iso.date().nullable().default(null),
+});
+export type ModelDataPolicy = z.infer<typeof ModelDataPolicy>;
+
+/** The policy of a model nothing is known about. */
+export function unknownModelDataPolicy(): ModelDataPolicy {
+  return { training: "unknown", retention: "unknown", source: null, checkedAt: null };
+}
+
+/** Whether a model may train on what it is sent. Unknown is not a yes. */
+export function modelMayTrain(model: { dataPolicy?: ModelDataPolicy }): boolean {
+  return model.dataPolicy?.training === "may-train";
+}
+
 /** A model a provider offers. */
 export const ModelInfo = z.object({
   id: z.string(),
@@ -124,6 +158,13 @@ export const ModelInfo = z.object({
   defaultEffort: ReasoningEffort.optional(),
   isDefault: z.boolean().optional(),
   contextWindow: z.int().positive().optional(),
+  /**
+   * Whether this model may train on what it is sent, and whether it keeps it (`ModelDataPolicy`).
+   * Optional so a provider's raw list can leave it out; the runner fills it in for every model it
+   * reports (`withDataPolicy`), and absent means unknown. A project that blocks training models
+   * never starts or moves work onto one that may train.
+   */
+  dataPolicy: ModelDataPolicy.optional(),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;
 

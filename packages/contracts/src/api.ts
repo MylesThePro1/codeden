@@ -109,6 +109,11 @@ export const UpdateProjectRequest = z.object({
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
   /**
+   * Keep models that may train on what they are sent away from this project
+   * (`Project.blockTrainingModels`, §9).
+   */
+  blockTrainingModels: z.boolean().optional(),
+  /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
    * isn't on GitHub and while Docker isn't available, with the reason.
    */

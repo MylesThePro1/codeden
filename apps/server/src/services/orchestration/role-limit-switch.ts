@@ -16,6 +16,7 @@ import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
+import { trainingBlocked } from "../sessions/model-policy";
 import type { SessionRepo } from "../sessions/repo";
 import { afterLimit, pickFallback, roleName, switchText } from "./role-fallback";
 import type { ReplaceReason, RoleSessions } from "./role-sessions";
@@ -114,16 +115,19 @@ export class RoleLimitSwitch {
     const fallback = afterLimit(earlier, session.provider, retryAt, now);
     const settings = this.deps.settings.get().providers;
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    const providers = this.deps.runner.providers();
     const to = pickFallback({
       preferred: [
         settings[session.role].provider,
         project && projectDefaultProvider(project),
         settings.agent.provider,
       ],
-      providers: this.deps.runner.providers(),
+      providers,
       ready: await this.readyProviders(),
       limited: fallback.limited,
       now,
+      // A project that blocks training models is never moved onto one that may train.
+      blocked: (id) => trainingBlocked(project, providers.find((p) => p.id === id), null),
     });
     const at = { threadId: event.threadId, turnId: event.turnId };
     if (!to) {
