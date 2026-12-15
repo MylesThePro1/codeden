@@ -71,6 +71,8 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
   const conn = useConnectionStore.getState;
   let unsubscribe: (() => void) | undefined;
   let stopped = false;
+  /** A snapshot reload is running (or retrying): a second resync must not start another. */
+  let reloading = false;
   conn().setSocket("connecting");
   const offState = client.onConnectionChange((state) => conn().setSocket(state));
 
@@ -121,10 +123,15 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
         case "events":
           for (const e of msg.events) apply(e);
           break;
-        case "resync":
-          // The server can't replay the gap: reload everything and resubscribe.
+        case "resync": {
+          // The server can't replay the gap: reload everything and resubscribe. A failed
+          // reload (the server is mid-restart) retries through the same loop as the first
+          // load instead of leaving the store "closed" while the socket itself is fine.
+          if (reloading) break;
+          reloading = true;
           void load()
             .then((snap) => {
+              reloading = false;
               if (stopped) return;
               conn().setSeq(snap.seq);
               void queryClient.invalidateQueries({
@@ -132,8 +139,12 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
               });
               connect(snap.seq);
             })
-            .catch(() => conn().setSocket("closed"));
+            .catch(() => {
+              reloading = false;
+              if (!stopped) void loadAndConnect();
+            });
           break;
+        }
         default:
           break;
       }
@@ -143,6 +154,7 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
   // The first snapshot is what the app renders: a failed or slow one is retried with backoff
   // (and bounded), so the shell never waits on it forever (#27).
   const loadAndConnect = async (): Promise<void> => {
+    reloading = true;
     for (;;) {
       try {
         const snap = await load();
@@ -150,6 +162,7 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
         conn().setAuth("ok");
         conn().setSeq(snap.seq);
         conn().setRunner(snap.runner, snap.runners);
+        reloading = false;
         connect(snap.seq);
         return;
       } catch {
