@@ -20,7 +20,7 @@ import {
 } from "@codeden/contracts";
 import type { FactoryApi } from "../factory-api";
 import { demoHeldFollowUps, withoutHeld } from "./factory-follow-ups";
-import { demoScorecard } from "./factory-scorecard";
+import { demoModelScores, demoScorecard } from "./factory-scorecard";
 import {
   assertSpecVersion,
   isRevised,
@@ -464,6 +464,13 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       ),
     scorecard: (id, days) =>
       delay(demoScorecard(id, days, isFactoryMode(project(id)?.autonomyMode ?? "assisted"))),
+    modelScores: (days) =>
+      delay(
+        demoModelScores(
+          days,
+          world.snapshot.projects.find((p) => isFactoryMode(p.autonomyMode))?.id ?? null,
+        ),
+      ),
     stepTimes: (id, range) =>
       delay(demoStepTimes(id, range, isFactoryMode(project(id)?.autonomyMode ?? "assisted"))),
     itemStepTimes: (id, itemId) => {

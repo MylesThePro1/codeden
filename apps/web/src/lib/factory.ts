@@ -17,6 +17,7 @@ export const factoryKeys = {
   vision: (projectId: string) => ["factory", "vision", projectId] as const,
   scorecard: (projectId: string, days: ScorecardDays) =>
     ["factory", "scorecard", projectId, days] as const,
+  modelScores: (days: ScorecardDays) => ["factory", "model-scores", days] as const,
   stepTimes: (projectId: string, range: StepTimeRange) =>
     ["factory", "step-times", projectId, range] as const,
   itemStepTimes: (projectId: string, itemId: string) =>
@@ -26,6 +27,7 @@ export const factoryKeys = {
 /** The on-demand reports, refetched together on factory events (`refreshReports`). */
 const REPORT_KEYS = [
   ["factory", "scorecard"],
+  ["factory", "model-scores"],
   ["factory", "step-times"],
   ["factory", "item-step-times"],
 ] as const;
@@ -138,6 +140,20 @@ export function useFactoryScorecard(projectId: string, days: ScorecardDays, enab
   return useQuery({
     queryKey: factoryKeys.scorecard(projectId, days),
     queryFn: () => client.factory.scorecard(projectId, days),
+    enabled,
+  });
+}
+
+/**
+ * The Control page's model scores (#35): accepted, sent back and failed per provider and
+ * model across every project, fetched while the panel is open and refetched on factory
+ * events like the scorecard. Not polled: it covers finished work.
+ */
+export function useFactoryModelScores(days: ScorecardDays, enabled = true) {
+  const client = useClient();
+  return useQuery({
+    queryKey: factoryKeys.modelScores(days),
+    queryFn: () => client.factory.modelScores(days),
     enabled,
   });
 }

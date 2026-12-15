@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  FactoryModelScores,
   FactoryScorecard,
   FactoryScorecardQuery,
   type FactoryScorecardRow,
@@ -62,6 +63,52 @@ describe("factory scorecard (#361)", () => {
         builders: [{ ...row, spotProblems: -1 }],
         reviewers: [],
         pairs: [],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("round-trips cross-project model scores, including a no-data row (#35)", () => {
+    const scores: FactoryModelScores = {
+      days: 30,
+      since: ts,
+      finished: 5,
+      builders: [
+        {
+          agent: { provider: "codex", model: "gpt-5.5" },
+          finished: 5,
+          accepted: 3,
+          sentBack: 1,
+          failed: 1,
+          reviseRounds: 2,
+          projectIds: ["p1", "p2"],
+        },
+        {
+          agent: { provider: "opencode", model: "glm-5" },
+          finished: 0,
+          accepted: 0,
+          sentBack: 0,
+          failed: 0,
+          reviseRounds: 0,
+          projectIds: ["p3"],
+        },
+      ],
+      reviewers: [
+        {
+          agent: null,
+          finished: 1,
+          accepted: 1,
+          sentBack: 0,
+          failed: 0,
+          reviseRounds: 0,
+          projectIds: ["p1"],
+        },
+      ],
+    };
+    expect(FactoryModelScores.parse(JSON.parse(JSON.stringify(scores)))).toEqual(scores);
+    expect(
+      FactoryModelScores.safeParse({
+        ...scores,
+        builders: [{ ...scores.builders[0], accepted: -1 }],
       }).success,
     ).toBe(false);
   });

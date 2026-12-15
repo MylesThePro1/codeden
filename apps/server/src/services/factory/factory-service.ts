@@ -18,6 +18,7 @@ import {
   type FactoryLesson,
   type FactoryLoop,
   type FactoryLoopState,
+  type FactoryModelScores,
   type FactoryPlanRoundRequest,
   type FactoryReleaseRequest,
   type FactoryReproductionReport,
@@ -81,7 +82,7 @@ import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
 import { ProviderBackoffStore } from "./provider-backoffs";
 import { revertsOnResume } from "./revert";
-import { buildScorecard } from "./scorecard";
+import { buildModelScores, buildScorecard } from "./scorecard";
 import { runScoutNow } from "./scout";
 import { fileIssue, planRound, reportFindings } from "./scout-reports";
 import {
@@ -697,6 +698,15 @@ export class FactoryService {
    */
   scorecard(projectId: string, days: ScorecardDays): Promise<FactoryScorecard> {
     return buildScorecard(this.ctx, projectId, days);
+  }
+
+  /**
+   * The Control page's model scores (#35, `scorecard.ts`): accepted, sent back and failed per
+   * provider and model across every project, builder and reviewer separate, over the work
+   * that finished in the last `days`.
+   */
+  modelScores(days: ScorecardDays): FactoryModelScores {
+    return buildModelScores(this.ctx, days);
   }
 
   /** Time per step (`step-times.ts`): where the project's factory time went over `range`. */

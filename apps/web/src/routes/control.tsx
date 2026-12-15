@@ -1,4 +1,5 @@
 import { Send } from "lucide-react";
+import { ModelScoresPanel } from "@/components/orchestration/model-scores-panel";
 import { SendOncePanel } from "@/components/orchestration/send-once";
 import { PageHeader } from "./page-header";
 
@@ -9,6 +10,7 @@ export function ControlPage() {
       <PageHeader icon={<Send />} title="Control" meta="Send once across projects" />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <SendOncePanel />
+        <ModelScoresPanel />
       </div>
     </div>
   );
