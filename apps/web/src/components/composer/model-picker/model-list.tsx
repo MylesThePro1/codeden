@@ -154,6 +154,7 @@ function Row({
   favorite,
   hidden,
   custom,
+  blocked,
   onPick,
   onToggleFavorite,
   onToggleHidden,
@@ -164,23 +165,28 @@ function Row({
   favorite: boolean;
   hidden: boolean;
   custom: boolean;
+  /** Blocked for this project by its data-use opt-in (#81): shown, but not pickable. */
+  blocked?: boolean;
   onPick: (row: ModelRow) => void;
   onToggleFavorite?: (row: ModelRow) => void;
   onToggleHidden?: (row: ModelRow) => void;
 }) {
   const { model, provider } = row;
   const unavailable = modelAvailability(model);
+  const blockedNote = blocked
+    ? " Blocked for this project: it may train on what it is sent (allow open/free models in Settings → General → Model data use to use it)."
+    : "";
   return (
     <CommandPrimitive.Item
       value={row.key}
       onSelect={() => onPick(row)}
-      title={
+      title={`${
         !unavailable.ready
           ? `${model.label}: ${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\`` : ""}`
           : model.description
             ? `${model.label}: ${model.description}`
             : model.label
-      }
+      }${blockedNote}`}
       data-checked={selected}
       data-hidden={hidden || undefined}
       data-unavailable={!unavailable.ready || undefined}
@@ -191,7 +197,7 @@ function Row({
         <span
           className={cn(
             "wrap-anywhere font-medium",
-            (hidden || !unavailable.ready) && "text-muted-foreground",
+            (hidden || blocked || !unavailable.ready) && "text-muted-foreground",
           )}
         >
           {model.label}
@@ -211,6 +217,11 @@ function Row({
           </span>
         )}
         <DataPolicyBadge model={model} />
+        {blocked && (
+          <span className="shrink-0 rounded border border-status-waiting/50 px-1 text-3xs font-medium text-status-waiting">
+            Blocked
+          </span>
+        )}
         {custom && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Custom
@@ -287,6 +298,7 @@ export function ModelList({
   isFavorite,
   isHidden,
   isCustom,
+  isBlocked,
   hiddenToggle,
   onPick,
   onToggleFavorite,
@@ -311,6 +323,8 @@ export function ModelList({
   isHidden?: (row: ModelRow) => boolean;
   /** A model id the user added, not one the provider lists. */
   isCustom?: (row: ModelRow) => boolean;
+  /** Blocked for this project by its data-use opt-in (#81): marked, and `onPick` refuses it. */
+  isBlocked?: (row: ModelRow) => boolean;
   /** A trailing row that reveals (or hides again) the tab's hidden models. */
   hiddenToggle?: { count: number; shown: boolean; onToggle: () => void };
   onPick: (row: ModelRow) => void;
@@ -380,6 +394,7 @@ export function ModelList({
               favorite={isFavorite?.(row) ?? false}
               hidden={isHidden?.(row) ?? false}
               custom={isCustom?.(row) ?? false}
+              blocked={isBlocked?.(row) ?? false}
               onPick={onPick}
               onToggleFavorite={onToggleFavorite}
               onToggleHidden={onToggleHidden}
