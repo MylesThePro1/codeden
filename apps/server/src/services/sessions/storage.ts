@@ -64,6 +64,7 @@ export class StorageService {
       reason: "Within retention window",
       login: s.status === "queued" ? s.workspace?.waiting?.login : undefined,
       bytes: 0,
+      bytesPending: false,
       singleLinkBytes: 0,
       recovery: s.workspace?.recovery,
       dueAt: policy.cleanup ? new Date(Date.parse(s.updatedAt) + due).toISOString() : null,
@@ -87,7 +88,12 @@ export class StorageService {
     if (!s.projectId || !s.worktreePath) return state("blocked", "External checkout");
     try {
       if (!inventoryPath(this.meter.home, path)) return state("blocked", "Outside CodeDen storage");
-      if (measure) Object.assign(row, await this.meter.size(path));
+      if (measure) {
+        const sized = this.meter.peek(path);
+        row.bytes = sized.size.bytes;
+        row.singleLinkBytes = sized.size.singleLinkBytes;
+        row.bytesPending = sized.pending;
+      }
       if (held) return state("active", held);
       const users = repo.inFolder(path).map((a) => a.id);
       const runner = runnerForSession(this.deps, s.id);
@@ -170,6 +176,9 @@ export class StorageService {
     }
     const extra = await this.deps.sandboxes?.inventory?.().catch(() => null);
     unknown.push(...(extra?.unknown ?? []));
+    const trash = this.meter.peek(join(home, "wt", ".trash"));
+    const artifacts = this.meter.peek(join(home, "artifacts"));
+    const backups = this.meter.peek(join(home, "box-backups"));
     return {
       rows,
       recentReleases: all
@@ -195,9 +204,9 @@ export class StorageService {
         (s) => s.size,
         () => 0,
       ),
-      trashBytes: (await this.meter.size(join(home, "wt", ".trash"))).bytes,
-      artifactBytes: (await this.meter.size(join(home, "artifacts"))).bytes,
-      backupBytes: (await this.meter.size(join(home, "box-backups"))).bytes,
+      trashBytes: trash.size.bytes,
+      artifactBytes: artifacts.size.bytes,
+      backupBytes: backups.size.bytes,
       boxes: extra?.boxes,
       accounts: this.deps.sandboxes?.accounts?.list(this.deps.repo, extra?.live),
       usage: extra?.usage ?? [],

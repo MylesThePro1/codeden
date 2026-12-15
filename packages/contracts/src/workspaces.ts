@@ -105,6 +105,8 @@ export const StorageRow = z.object({
   reason: z.string(),
   login: BoxLogin.optional(),
   bytes: z.number().nonnegative(),
+  /** True while the directory size has not been measured yet (show as pending). */
+  bytesPending: z.boolean().optional(),
   singleLinkBytes: z.number().nonnegative(),
   recovery: RecoveryPoint.optional(),
   dueAt: z.string().nullable(),

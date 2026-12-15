@@ -63,6 +63,7 @@ export function StorageSettings() {
     queryFn: () => client.storage(),
     retry: false,
     refetchOnWindowFocus: false,
+    refetchInterval: (q) => (q.state.data?.rows.some((r) => r.bytesPending) ? 2000 : false),
   });
   const [filter, setFilter] = useState("live");
   const [sort, setSort] = useState("size");
@@ -74,6 +75,7 @@ export function StorageSettings() {
   const { data } = query;
   const all = data?.rows ?? [];
   const total = all.reduce((n, s) => n + s.bytes, 0);
+  const pendingSizes = all.some((s) => s.bytesPending);
   const pct = Math.round((total / (policy.budgetGiB * units)) * 100);
   const name = (s: StorageRow) => projects.find((p) => p.id === s.projectId)?.name ?? "Other";
   const group = (s: StorageRow) => `${name(s)} · ${s.backend}`;
@@ -130,7 +132,9 @@ export function StorageSettings() {
           <div className="flex items-center gap-2 text-sm">
             <HardDrive size={16} />
             <strong>
-              {data ? `${bytes(total)} of ${policy.budgetGiB} GiB` : "Measuring storage…"}
+              {data
+                ? `${bytes(total)} of ${policy.budgetGiB} GiB${pendingSizes ? " (measuring…)" : ""}`
+                : "Measuring storage…"}
             </strong>
             <span className="ml-auto text-xs text-muted-foreground">
               {data && `${bytes(data.freeBytes)} free`}
@@ -352,7 +356,13 @@ function Workspace({
           {r.title}
         </Link>
         <span className="shrink-0 font-mono">
-          {r.state === "saved" ? "Saved" : r.backend === "local" ? bytes(r.bytes) : r.backend}
+          {r.state === "saved"
+            ? "Saved"
+            : r.backend === "local"
+              ? r.bytesPending
+                ? "Measuring…"
+                : bytes(r.bytes)
+              : r.backend}
         </span>
       </div>
       <div className="break-all text-muted-foreground">
