@@ -230,6 +230,7 @@ describe("factory policy (§10.1)", () => {
     const ctx = {
       sessions: {
         providers: () => ["opencode"],
+        registered: () => ["opencode"],
         placement: () => ({}),
         unavailable: () => [],
         models: () => global,
