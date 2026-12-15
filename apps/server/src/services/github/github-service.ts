@@ -50,7 +50,13 @@ import {
 import { PrReviewInbox } from "./review-inbox";
 import { GithubStore, type IssueStateFilter } from "./store";
 import { GithubSync } from "./sync";
-import { resolveClosedTriage, syncedIssues, triagedIssues } from "./triage-inbox";
+import {
+  decidedIssues,
+  resolveClosedDecisions,
+  resolveClosedTriage,
+  syncedIssues,
+  triagedIssues,
+} from "./triage-inbox";
 
 export interface GithubServiceDeps extends RunnerDeps {
   db: Db;
@@ -133,10 +139,14 @@ export class GithubService {
       setImmediate(() => {
         if (prs) this.inboxSafely("review inbox", () => this.reviewInbox.onEvents(events));
         this.inboxSafely("triage inbox", () => resolveClosedTriage(this.deps.inbox, closed));
+        this.inboxSafely("decision inbox", () => resolveClosedDecisions(this.deps.inbox, closed));
       });
     });
     this.inboxSafely("triage inbox", () =>
       resolveClosedTriage(this.deps.inbox, triagedIssues(this.deps.inbox, this.data)),
+    );
+    this.inboxSafely("decision inbox", () =>
+      resolveClosedDecisions(this.deps.inbox, decidedIssues(this.deps.inbox, this.data)),
     );
     if (opts.sync !== false) this.sync.start();
   }

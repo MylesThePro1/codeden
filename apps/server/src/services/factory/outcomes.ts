@@ -75,7 +75,9 @@ export function escalate(
   item: FactoryItem,
   checks: FactoryItem["checks"],
 ): FactoryLoop {
-  const why = checks.find((c) => c.escalate)?.detail ?? "Needs a human";
+  const check = checks.find((c) => c.escalate);
+  const why = check?.detail ?? "Needs a human";
+  const owner = check?.name === "owner_comment";
   const current = ctx.store.updateItem(item.id, (i) => ({
     ...i,
     stage: "escalated",
@@ -85,10 +87,17 @@ export function escalate(
     finishedAt: ctx.now().toISOString(),
   }));
   const keep = "Until then the factory keeps the pull request free of merge conflicts.";
+  const what = owner
+    ? "The owner commented after the head commit, so the factory waits for them"
+    : "The factory never merges changes to protected areas";
   if (isDarkFactory(ctx, item.projectId)) {
     recordStuckDecision(ctx, current, {
-      question: `Merge pull request #${item.pr?.number ?? "?"} (${item.title}), which touches a protected area?`,
-      decision: "Left for you: the factory never merges changes to protected areas",
+      question: owner
+        ? `Merge pull request #${item.pr?.number ?? "?"} (${item.title}), which the owner commented on after its head?`
+        : `Merge pull request #${item.pr?.number ?? "?"} (${item.title}), which touches a protected area?`,
+      decision: owner
+        ? "Left for you: wait for the owner, or merge it yourself"
+        : "Left for you: the factory never merges changes to protected areas",
       why: `${why}. ${keep}`,
     });
   } else {
@@ -102,7 +111,7 @@ export function escalate(
       issue: item.issue,
       pr: item.pr,
       title: `Factory PR needs you: ${item.title}`,
-      body: `${why}. The factory never merges changes to protected areas; review and merge it yourself or close it. ${keep}`,
+      body: `${why}. ${what}; review and merge it yourself or close it. ${keep}`,
     });
   }
   factoryNotice(ctx, {
