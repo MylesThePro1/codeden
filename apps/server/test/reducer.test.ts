@@ -145,6 +145,21 @@ describe("threads and turns", () => {
     expect(p.session().status).toBe("stopped");
   });
 
+  it("fills a running turn's model when the provider reports it after turn.started", () => {
+    p.addSession({ ...p.session(), model: null });
+    p.apply("s1", { type: "turn.started", threadId: T, turnId: "u-late-model" });
+    expect(p.turn("u-late-model")?.model).toBeNull();
+    p.apply("s1", { type: "session.updated", model: "claude-opus-5-5" });
+    expect(p.turn("u-late-model")?.model).toBe("claude-opus-5-5");
+    expect(p.turn("u-late-model")?.effort).toBeNull();
+    p.apply("s1", { type: "session.updated", effort: "high" });
+    expect(p.turn("u-late-model")?.effort).toBe("high");
+    // A completed turn is never rewritten by a later report.
+    p.apply("s1", { type: "turn.completed", threadId: T, turnId: "u-late-model" });
+    p.apply("s1", { type: "session.updated", model: "claude-sonnet-5", effort: "low" });
+    expect(p.turn("u-late-model")).toMatchObject({ model: "claude-opus-5-5", effort: "high" });
+  });
+
   it("applies session.updated metadata", () => {
     p.apply("s1", { type: "session.updated", resumeToken: "r-1", model: "m", title: "Hi" });
     expect(p.session()).toMatchObject({ resumeToken: "r-1", model: "m", title: "Hi" });

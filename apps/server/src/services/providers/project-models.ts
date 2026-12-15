@@ -1,4 +1,4 @@
-import type { Project, ProjectModelsResponse } from "@codeden/contracts";
+import type { Project, ProjectModelsResponse, ProviderInfo } from "@codeden/contracts";
 import { ServiceError } from "../errors";
 import { type RunnerPort, toServiceError } from "../runner-port";
 
@@ -42,4 +42,27 @@ export async function projectProviderModels(
   } catch (error) {
     throw toServiceError(error);
   }
+}
+
+/**
+ * `providers` with each project-dependent provider's list replaced by what it reports for
+ * `project` (a model only in the project's `opencode.json` counts; the global list would
+ * wrongly refuse it). A provider whose project list can't be read keeps the list it has.
+ */
+export async function projectEffectiveProviders(
+  runner: RunnerPort,
+  project: Project,
+  providers: readonly ProviderInfo[],
+): Promise<ProviderInfo[]> {
+  return Promise.all(
+    providers.map(async (p) => {
+      if (!p.capabilities.projectModels || !runner.isConnected()) return p;
+      try {
+        const res = await projectProviderModels(runner, project, p.id, false);
+        return { ...p, models: res.models };
+      } catch {
+        return p;
+      }
+    }),
+  );
 }

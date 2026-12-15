@@ -7,7 +7,7 @@ import {
   SetAutonomyModeRequest,
 } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
-import { supportedEffort } from "../src/services/factory/agent-choice";
+import { chooseAgent, supportedEffort } from "../src/services/factory/agent-choice";
 import { CONFLICTS_DETAIL, evaluateChecks, notAuthorFixable } from "../src/services/factory/checks";
 import type { FactoryPr } from "../src/services/factory/github-port";
 import { matchesGlob } from "../src/services/factory/globs";
@@ -211,6 +211,35 @@ describe("factory policy (§10.1)", () => {
       wait: true,
       note: "Waiting: no review provider available",
     });
+  });
+
+  it("keeps a custom or project-defined builder model the global catalog doesn't list", () => {
+    const global = [{ id: "global-1", label: "Global 1", efforts: [], isDefault: true }];
+    const ctx = {
+      sessions: {
+        providers: () => ["opencode"],
+        placement: () => ({}),
+        unavailable: () => [],
+        models: () => global,
+        modelUnavailable: () => null,
+        provider: () => ({ id: "opencode", models: global, capabilities: {} }),
+      },
+      settings: {
+        get: () => ({
+          providers: { agent: { provider: "auto" } },
+          models: { custom: { opencode: [{ id: "vendor/custom" }] } },
+        }),
+      },
+    } as never;
+    const project = { id: "p1" } as never;
+    // A custom id the user added is tried, not silently replaced by the default.
+    expect(
+      chooseAgent(ctx, project, { provider: "opencode", model: "vendor/custom" }, "builder"),
+    ).toMatchObject({ provider: "opencode", model: "vendor/custom" });
+    // A truly removed model of a global-catalog provider is still skipped.
+    expect(
+      chooseAgent(ctx, project, { provider: "opencode", model: "gone" }, "builder"),
+    ).toMatchObject({ provider: "opencode", model: "global-1" });
   });
 
   it("starts a chosen effort only on a model that offers it (#693)", () => {

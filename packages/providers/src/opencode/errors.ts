@@ -9,7 +9,7 @@ const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
  * e.g. `server_error: Upstream request failed: Endpoint is unavailable.` from a free model.
  * Retrying the same endpoint forever never works: it is per model, not whole provider (#2, #39).
  */
-const ENDPOINT_DOWN = /endpoint (?:is )?unavailable|upstream request failed/i;
+const ENDPOINT_DOWN = /endpoint (?:is )?unavailable/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /** OpenCode's error type when it has no usable model for the session. */
@@ -37,14 +37,16 @@ export function classifyOpenCodeError(
     return { kind: "auth" };
   }
   if (CONTEXT.test(text)) return { kind: "context_full" };
-  if (ENDPOINT_DOWN.test(text)) return { kind: "endpoint_unavailable" };
   const retryAt =
     typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
       ? new Date(now + error.retryAfterMs).toISOString()
       : undefined;
+  // Quota wording wins over endpoint wording: a 429 waits for its reset on this model
+  // instead of walking the list onto other models.
   if (status === 429 && QUOTA.test(text)) {
     return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
   }
+  if (ENDPOINT_DOWN.test(text)) return { kind: "endpoint_unavailable" };
   // The shared database being busy (many sessions, a migration race): it clears on its own,
   // so the server's automatic retry continues this same session (#16).
   if (isDatabaseContention(text)) return { kind: "transient" };

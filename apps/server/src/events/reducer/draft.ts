@@ -30,6 +30,14 @@ export class Draft implements ProjectionReader {
     return this.turns.get(key(sessionId, turnId)) ?? this.base.getTurn(sessionId, turnId);
   }
 
+  runningTurns(sessionId: string): TurnRecord[] {
+    const byId = new Map(this.base.runningTurns(sessionId).map((t) => [t.id, t]));
+    for (const turn of this.turns.values()) {
+      if (turn.sessionId === sessionId) byId.set(turn.id, turn);
+    }
+    return [...byId.values()].filter((t) => t.status === "running");
+  }
+
   getItem(sessionId: string, itemId: string): ItemRecord | undefined {
     return this.items.get(key(sessionId, itemId)) ?? this.base.getItem(sessionId, itemId);
   }

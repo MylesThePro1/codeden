@@ -23,7 +23,10 @@ export function withCustomModels(
 ): ProviderInfo[] {
   if (!custom) return [...providers];
   return providers.map((p) => {
-    const extra = custom[p.id] ?? [];
+    // Only a list is custom models; anything else is the settings schema's to reject (400),
+    // not a crash here (a PATCH body isn't validated before this runs).
+    const raw = custom[p.id];
+    const extra = Array.isArray(raw) ? raw : [];
     if (extra.length === 0) return p;
     const listed = new Set(
       p.models.flatMap((m) => [m.id, ...(m.resolvedId ? [m.resolvedId] : [])]),

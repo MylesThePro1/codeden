@@ -527,6 +527,9 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // A model picked but not yet applied runs this compaction (it runs on the loaded
+    // provider session, not through the next message's pending-config step).
+    await applyPendingConfig(this.deps.repo, this.runnerOf(id), session);
     this.delivering.add(id);
     try {
       await startCompaction(

@@ -80,6 +80,17 @@ export async function advanceBuilding(
       ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
     return loop;
   }
+  // Idle after a turn that failed on its provider model (a dead endpoint leaves the session
+  // idle, #39): back that model off and fail the item as infrastructure, so the retry starts
+  // on the next model — a nudge would just run the same dead model again.
+  if (s.status === "idle") {
+    const cause = providerFailure(ctx.repo, ctx.inbox, s);
+    if (cause && providerWide(cause)) {
+      ctx.sessions.providerFailed(s.provider, cause, undefined, cause.model ?? undefined);
+      if (revert) return revertStartFailed(ctx, project, loop, item, revertSessionFailure(ctx, s));
+      return failItem(ctx, loop, item, BUILDER_FAILED_REASON, infra);
+    }
+  }
   const fixAt = item.attempts > 0 ? item.nudges[`fix_${item.attempts}`] : undefined;
   // After a fix request, wait until the builder has taken a turn since.
   if (fixAt && Date.parse(s.updatedAt) <= Date.parse(fixAt) && s.status === "idle") return loop;

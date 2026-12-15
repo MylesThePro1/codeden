@@ -211,7 +211,7 @@ export function ProviderSettings() {
         })}
         <SettingRow
           label="Switch model or provider automatically when one is limited"
-          help="When a model hits its usage limit or its endpoint is unavailable, CodeDen retries it at most twice with a visible notice, then moves the role or agent session to the next model in its list (and to another provider when the list runs out), sends your message again and says which full model id it left and joined in the chat and inbox. They move back once a limit has reset. Off: the turn fails and waits for you."
+          help="When a model hits its usage limit or its endpoint is unavailable, CodeDen retries it at most twice with a visible notice, then moves the role or agent session to the next model in its list (and to another provider when the list runs out), sends your message again and says which full model id it left and joined in the chat (and, for the orchestrator and PMs, in the inbox). The orchestrator and PMs move back once a limit has reset; agent sessions stay on the model they moved to. Off: the turn fails and waits for you."
         >
           <Switch
             checked={settings.providers.autoSwitchOnLimit}

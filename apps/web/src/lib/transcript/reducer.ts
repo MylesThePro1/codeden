@@ -220,6 +220,15 @@ export function applyAgentEvent(
     case "session.updated":
       if (event.title !== undefined) state.title = event.title;
       if (event.model !== undefined) state.model = event.model;
+      if (event.effort !== undefined) state.effort = event.effort;
+      // A model reported after its turn started belongs to that running turn (as the
+      // server stamps it), never to older completed turns.
+      if (event.model !== undefined) {
+        for (const turn of Object.values(state.turns)) {
+          if (turn.status === "running" && !turn.model)
+            state.turns[turn.id] = { ...turn, model: event.model };
+        }
+      }
       break;
     case "thread.started": {
       const t = touchThread(event.thread.id);

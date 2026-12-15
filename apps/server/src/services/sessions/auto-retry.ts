@@ -35,6 +35,13 @@ export interface PlanOptions {
   enabled: boolean;
   delaysMs: readonly number[];
   usageMarginMs: number;
+  /**
+   * "Switch automatically when a limit is hit" (`autoSwitchOnLimit`): a dead endpoint is the
+   * switcher's to recover, so it is left alone only while switching is on.
+   */
+  autoSwitch?: boolean;
+  /** Evaluating after a server restart: a pending endpoint recovery was lost with the timers. */
+  endpointRestart?: boolean;
 }
 
 /**
@@ -57,9 +64,6 @@ export function planRetry(
   // "Continue where you left off" after a compaction would re-run the finished task before it.
   if (turn.kind === "compact") return { action: "none" };
   const error = turn.error;
-  // A dead endpoint is handled by the model switcher: retrying it here would loop on the
-  // same model past its budget (§8.1, #39).
-  if (error.kind === "endpoint_unavailable") return { action: "none" };
   if (!awaitsRetryDecision(session, error)) return { action: "none" };
   let attempt = 0;
   for (const t of rootTurns) {
@@ -75,6 +79,13 @@ export function planRetry(
     exhausted,
   });
   if (!opts.enabled) return giveUp(false);
+  // A dead endpoint is handled by the model switcher: retrying it here would loop on the
+  // same model past its budget (§8.1, #39). It is finalized as a failure only when nobody
+  // will recover it: switching is off, or a server restart lost the pending recovery.
+  if (error.kind === "endpoint_unavailable") {
+    if (opts.endpointRestart || opts.autoSwitch === false) return giveUp(false);
+    return { action: "none" };
+  }
   if (attempt > opts.delaysMs.length) return giveUp(true);
   const endedAt = Date.parse(turn.completedAt ?? turn.startedAt);
   if (error.kind === "usage_limit") {
@@ -146,7 +157,7 @@ export class AutoRetry {
     setImmediate(() => {
       if (this.stopped) return;
       for (const session of this.deps.repo.list({ role: "agent", status: ["idle"] })) {
-        this.evaluate(session.id);
+        this.evaluate(session.id, true);
       }
     });
   }
@@ -182,9 +193,9 @@ export class AutoRetry {
   }
 
   /** Decide about a session's last root turn now: schedule, give up, or nothing. */
-  evaluate(sessionId: string): void {
+  evaluate(sessionId: string, restart = false): void {
     try {
-      const decision = this.decide(sessionId);
+      const decision = this.decide(sessionId, restart);
       if (decision.action === "retry") this.schedule(sessionId, decision);
       else if (decision.action === "give_up") this.giveUp(sessionId, decision);
     } catch (error) {
@@ -192,7 +203,7 @@ export class AutoRetry {
     }
   }
 
-  private decide(sessionId: string): RetryDecision {
+  private decide(sessionId: string, restart = false): RetryDecision {
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session?.rootThreadId) return { action: "none" };
     const rootTurns = this.deps.db
@@ -207,6 +218,8 @@ export class AutoRetry {
       enabled: this.deps.settings().sessions.autoRetry,
       delaysMs: this.deps.delaysMs ?? RETRY_DELAYS_MS,
       usageMarginMs: this.deps.usageMarginMs ?? USAGE_LIMIT_MARGIN_MS,
+      autoSwitch: this.deps.settings().providers.autoSwitchOnLimit,
+      endpointRestart: restart,
     });
   }
 

@@ -238,8 +238,54 @@ describe("api routes", () => {
       });
       expect(unknown.status).toBe(400);
       expect(unknown.json()).toMatchObject({ error: { code: "unknown_model" } });
+      // A malformed custom-models value is the settings schema's 400, not a 500 here.
+      const malformed = await call("PATCH", "/settings", { models: { custom: { opencode: {} } } });
+      expect(malformed.status).toBe(400);
+      expect(malformed.json()).toMatchObject({ error: { code: "invalid_settings" } });
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it("saves a project list against the project's own model catalog", async () => {
+    const folder = join(home, "user", "work", "projcat");
+    mkdirSync(folder, { recursive: true });
+    const project = (
+      (await call("POST", "/projects", { source: { type: "local", path: folder } })).json() as {
+        project: { id: string };
+      }
+    ).project;
+    const providers = [
+      {
+        id: "opencode",
+        displayName: "OpenCode",
+        capabilities: { projectModels: true },
+        models: [{ id: "opencode-go/muse-ember-1.1-free", label: "Muse Ember 1.1", efforts: [] }],
+      },
+    ];
+    const spies = [
+      vi.spyOn(server.services.runner, "providers").mockReturnValue(providers as never),
+      vi.spyOn(server.services.runner, "isConnected").mockReturnValue(true),
+      vi.spyOn(server.services.runner, "request").mockResolvedValue({
+        models: [{ id: "9router/Worker", label: "Worker", efforts: [], dataPolicy: {} }],
+        warnings: [],
+      } as never),
+    ];
+    try {
+      const res = await call("PATCH", "/settings", {
+        providers: {
+          projectModels: {
+            [project.id]: { pm: [{ provider: "opencode", model: "Worker" }] },
+          },
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(
+        (res.json() as { providers: { projectModels: Record<string, { pm: unknown[] }> } })
+          .providers.projectModels[project.id]?.pm,
+      ).toEqual([{ provider: "opencode", model: "9router/Worker", effort: null }]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   });
 
