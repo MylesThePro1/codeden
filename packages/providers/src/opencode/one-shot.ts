@@ -3,6 +3,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
 import { modelRef } from "./config";
+import { retryOnDatabaseContention } from "./database";
 import { cheapUtilityModel } from "./models";
 import { type CatalogPolling, type OcCatalog, readProviderCatalog } from "./ready";
 import { OpenCodeServer } from "./server";
@@ -64,10 +65,14 @@ export class OpenCodeUtilityModel implements UtilityModel {
       const prompt = request.system
         ? `${request.system.trim()}\n\n---\n\n${request.prompt}`
         : request.prompt;
-      const res = await server.client.post<{ data?: { text?: string } }>(
-        "/api/experimental/generate/text",
-        { prompt, ...(model ? { model } : {}) },
-        signal,
+      // A generation OpenCode refused on its busy shared database generated nothing, so the
+      // same request is retried (#16).
+      const res = await retryOnDatabaseContention(() =>
+        server.client.post<{ data?: { text?: string } }>(
+          "/api/experimental/generate/text",
+          { prompt, ...(model ? { model } : {}) },
+          signal,
+        ),
       );
       return (res?.data?.text ?? "").trim();
     } catch (error) {
@@ -91,7 +96,10 @@ export class OpenCodeUtilityModel implements UtilityModel {
     this.starting ??= (async () => {
       const exe = this.resolveExecutable();
       if (!exe) throw new Error("OpenCode is not installed");
-      const server = await OpenCodeServer.start(exe, { cwd: tmpdir() });
+      // Servers started together can race the shared database's migration (#16).
+      const server = await retryOnDatabaseContention(() =>
+        OpenCodeServer.start(exe, { cwd: tmpdir() }),
+      );
       this.server = server;
       return server;
     })().finally(() => {

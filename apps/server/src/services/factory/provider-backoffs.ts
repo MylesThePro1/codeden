@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { providerBackoffs } from "../../db/schema";
 
@@ -50,25 +51,29 @@ export class ProviderBackoffStore {
   put(target: BackoffTarget, backoff: ProviderBackoff): void {
     const provider = target.provider;
     const model = target.model ?? "";
-    this.db
-      .insert(providerBackoffs)
-      .values({ provider, model, ...backoff })
-      .onConflictDoUpdate({
-        target: [providerBackoffs.provider, providerBackoffs.model],
-        set: backoff,
-      })
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .insert(providerBackoffs)
+        .values({ provider, model, ...backoff })
+        .onConflictDoUpdate({
+          target: [providerBackoffs.provider, providerBackoffs.model],
+          set: backoff,
+        })
+        .run(),
+    );
   }
 
   remove(target: BackoffTarget): void {
-    this.db
-      .delete(providerBackoffs)
-      .where(
-        and(
-          eq(providerBackoffs.provider, target.provider),
-          eq(providerBackoffs.model, target.model ?? ""),
-        ),
-      )
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .delete(providerBackoffs)
+        .where(
+          and(
+            eq(providerBackoffs.provider, target.provider),
+            eq(providerBackoffs.model, target.model ?? ""),
+          ),
+        )
+        .run(),
+    );
   }
 }
