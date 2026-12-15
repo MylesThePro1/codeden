@@ -226,6 +226,12 @@ const SCRIPTS = {
     });
     say(sid, msg, "Delegated.", 1);
   },
+  async background(sid, msg) {
+    const shell = id("shl");
+    emit("shell.created", { info: { id: shell, command: "sleep 1" } });
+    setTimeout(() => emit("shell.exited", { id: shell, exit: 0 }), 800);
+    say(sid, msg, "Started in the background.", 1);
+  },
   async slow(sid, msg) {
     emit("session.text.started", { sessionID: sid, assistantMessageID: msg, ordinal: 0 });
     const run = running.get(sid);

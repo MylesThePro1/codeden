@@ -122,6 +122,26 @@ const completed = (events: AgentEvent[], kind: string) =>
       e.type === "item.completed" && e.item.kind === kind,
   );
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait until `check()` holds, or fail after the deadline (real timers). */
+async function waitFor(check: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for the condition");
+    await sleep(25);
+  }
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "codeden-opencode-"));
   process.env.FAKE_OPENCODE_LOG = logFile();
@@ -656,6 +676,68 @@ describe("OpenCode session", () => {
     ).toMatchObject({
       item: { code: "resume_failed" },
     });
+  });
+
+  it("closes an idle server and reopens it for the next message", async () => {
+    const a = new OpenCodeAdapter({
+      executable: fakeOpenCode,
+      noGuardPlugin: true,
+      catalog,
+      idleTimeoutMs: 300,
+    });
+    const { session, reader } = await open({}, a);
+    await reader.turn("hello");
+    const token = session.resumeToken();
+    const pid = logged()
+      .filter((r) => r.kind === "start")
+      .at(-1)?.pid as number;
+    const starts = logged().filter((r) => r.kind === "start").length;
+    // No turn is running: after the idle timeout the server process is gone.
+    await waitFor(() => !alive(pid), 3000);
+    // The next message reopens the server and resumes the same conversation.
+    const events = await reader.turn("hello");
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(session.resumeToken()).toBe(token);
+    expect(logged().filter((r) => r.kind === "start")).toHaveLength(starts + 1);
+  });
+
+  it("keeps the server during a turn, then closes it once idle", async () => {
+    const a = new OpenCodeAdapter({
+      executable: fakeOpenCode,
+      noGuardPlugin: true,
+      catalog,
+      idleTimeoutMs: 150,
+    });
+    const { session, reader } = await open({}, a);
+    await session.send({ text: "slow", attachments: [] });
+    await reader.until((e) => e.type === "item.delta");
+    const pid = logged()
+      .filter((r) => r.kind === "start")
+      .at(-1)?.pid as number;
+    // Several idle timeouts pass while the turn runs: the server stays.
+    await sleep(450);
+    expect(alive(pid)).toBe(true);
+    await session.interrupt();
+    await reader.until(isRootEnd);
+    await waitFor(() => !alive(pid), 3000);
+  });
+
+  it("keeps the server while a background shell runs past its turn", async () => {
+    const a = new OpenCodeAdapter({
+      executable: fakeOpenCode,
+      noGuardPlugin: true,
+      catalog,
+      idleTimeoutMs: 150,
+    });
+    const { reader } = await open({}, a);
+    // The turn ends at once; the shell it started keeps running for 800 ms.
+    await reader.turn("background");
+    const pid = logged()
+      .filter((r) => r.kind === "start")
+      .at(-1)?.pid as number;
+    await sleep(450);
+    expect(alive(pid)).toBe(true);
+    await waitFor(() => !alive(pid), 3000);
   });
 
   it("stops the server on close (stdin closes, the process exits)", async () => {

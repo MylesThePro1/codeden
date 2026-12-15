@@ -73,6 +73,8 @@ export interface OpenCodeAdapterOptions {
    * probes and the utility model; tests with a fake server shorten the settle window.
    */
   catalog?: CatalogPolling;
+  /** How long an idle `opencode serve` stays open (tests shorten it). */
+  idleTimeoutMs?: number;
 }
 
 /** OpenCode through a private `opencode serve` per session, over its v2 HTTP API (§7.2). */
@@ -171,6 +173,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const id = model ?? list.find((m) => m.isDefault)?.id;
         return list.find((m) => m.id === id)?.contextWindow;
       },
+      ...(this.options.idleTimeoutMs ? { idleTimeoutMs: this.options.idleTimeoutMs } : {}),
     });
     try {
       await session.start();
