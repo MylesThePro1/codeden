@@ -28,6 +28,7 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { ModelHealth } from "./orchestration/model-health";
 import { ModelHealthStore } from "./orchestration/model-health-store";
@@ -181,6 +182,8 @@ export interface AppServices {
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
+  /** Staged/durable project memory and its pre-compaction flush (#84). */
+  memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
@@ -287,6 +290,19 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
+  // The memory flush (#84): utility one-shots through the home runner (the shared OpenCode
+  // server included), its model gated at flush time; settings/providers read fresh per flush.
+  const memory = new MemoryService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    settings: () => opts.settings.get(),
+    providers: () => opts.runner.providers(),
+    oneShot: runnerMemoryOneShot(opts.runner),
+    inbox,
+    log: opts.log,
+  });
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
@@ -321,6 +337,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    projectMemory: (projectId) => memory.memoryNote(projectId),
     startSlots,
     log: opts.log,
   });
@@ -345,6 +362,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     questions,
     tokens: mcpTokens,
     utility,
+    memory,
     sandboxes,
     projectChecks: redetector,
     log: opts.log,
@@ -575,6 +593,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     inbox,
+    memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,
       repo: sessionRepo,

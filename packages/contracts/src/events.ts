@@ -21,6 +21,7 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
+import { MemoryEntry } from "./memory";
 import { ConflictRecord, Notice } from "./orchestration";
 import { ProjectGroup } from "./project-groups";
 import { PtyId } from "./runner/commands";
@@ -90,6 +91,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("session.updated", z.object({ session: Session })),
   globalEvent("inbox.created", z.object({ item: InboxItem })),
   globalEvent("inbox.updated", z.object({ item: InboxItem })),
+  /** A staged/durable/rejected memory entry (#84), upserted into its projection. */
+  globalEvent("memory.entry", z.object({ entry: MemoryEntry })),
   globalEvent("automation.saved", z.object({ automation: Automation })),
   globalEvent("automation.deleted", z.object({ automationId: Id })),
   globalEvent("automation_run.updated", z.object({ run: AutomationRun })),

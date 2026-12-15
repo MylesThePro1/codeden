@@ -1,0 +1,279 @@
+import { describe, expect, it } from "vitest";
+import {
+  createMemoryEnv,
+  fakeInfo,
+  fakeProviderInfo,
+  type MemoryEnv,
+  until,
+} from "./support/memory-env";
+
+/**
+ * Pre-compaction memory flush (#84): compacting a long session distils durable knowledge into
+ * staged entries (visible, editable, not yet memory), approval promotes them to per-project
+ * durable memory a new session recalls, and the data-policy gate is consulted at flush time
+ * for the model actually chosen. The utility model is the scripted one-shot port.
+ */
+
+const DISTILLED = [
+  "- decision: Builds always run with pnpm, never npm (npm would rewrite the lockfile).",
+  "- fact: The loader version is pinned in gradle.properties.",
+  "- open_thread: The Gradle daemon still leaks memory on CI.",
+  "- file_pointer: Build incantations live in docs/build.md.",
+].join("\n");
+
+function longSession(env: MemoryEnv): string {
+  const id = env.newSession();
+  env.runTurn(id, "Set up the build. We decided builds must use pnpm, never npm.", "Done.");
+  env.runTurn(id, "Pin the loader version in gradle.properties.", "Pinned it.");
+  env.runTurn(id, "The Gradle daemon leaks memory on CI; track that.", "Noted.");
+  return id;
+}
+
+const mayTrainInfo = () =>
+  fakeProviderInfo("opencode", [
+    {
+      id: "free-mt",
+      label: "Free MT",
+      efforts: [],
+      isDefault: true,
+      dataPolicy: {
+        training: "may-train",
+        retention: "unknown",
+        source: "https://example.com/data-use",
+        checkedAt: "2026-12-13",
+      },
+    },
+  ]);
+
+const noTrainInfo = () =>
+  fakeProviderInfo("claude", [
+    {
+      id: "opus",
+      label: "Opus",
+      efforts: [],
+      isDefault: true,
+      dataPolicy: {
+        training: "no-train",
+        retention: "unknown",
+        source: "https://www.anthropic.com/legal/commercial-terms",
+        checkedAt: "2026-12-13",
+      },
+    },
+  ]);
+
+describe("pre-compaction memory flush (#84)", () => {
+  it("flushes before compaction into staged entries, then a new session recalls approved memory", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () => DISTILLED;
+
+      const before = env.repo.get(session);
+      expect(before.status).toBe("idle");
+      await env.sessions.compact(session);
+
+      // The compaction itself ran (its turn completed) and the flush happened before it:
+      // exactly one utility call, on the chosen model, carrying the transcript.
+      await until(() => env.repo.get(session).status === "idle");
+      expect(env.calls.some((c) => c.name === "session.compact")).toBe(true);
+      expect(env.oneShotCalls).toHaveLength(1);
+      expect(env.oneShotCalls[0]).toMatchObject({ providerId: "fake", model: "fake-1" });
+      expect(env.oneShotCalls[0]?.prompt).toContain("pnpm");
+
+      // Staged, visible, inspectable — and not durable memory yet.
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      expect(staged.map((e) => e.kind)).toEqual([
+        "decision",
+        "fact",
+        "open_thread",
+        "file_pointer",
+      ]);
+      expect(staged[0]).toMatchObject({
+        providerId: "fake",
+        modelId: "fake-1",
+        state: "staged",
+        sourceSessionId: session,
+      });
+      expect(staged[0]?.sourceTurnIds.length).toBeGreaterThan(0);
+      expect(staged[0]?.inputChars).toBeGreaterThan(0);
+      expect(staged[0]?.outputChars).toBeGreaterThan(0);
+      expect(env.memory.durableForProject(env.env.githubProject.id)).toEqual([]);
+      const notice = env.env.inbox
+        .list({ projectId: env.env.githubProject.id })
+        .find((i) => /memory/i.test(i.title));
+      expect(notice?.body).toContain("pnpm");
+
+      // Editable while staged; distillation promotes an approved entry to durable memory and
+      // a rejected one never becomes memory.
+      const [first, , , fourth] = staged;
+      if (!first || !fourth) throw new Error("expected staged entries to edit and reject");
+      const edited = env.memory.update(first.id, {
+        text: "Builds always run with pnpm (edited after review).",
+      });
+      expect(edited.text).toContain("edited after review");
+      const durable = env.memory.approve(edited.id);
+      expect(durable.state).toBe("durable");
+      const rejected = env.memory.reject(fourth.id);
+      expect(rejected.state).toBe("rejected");
+      expect(env.memory.durableForProject(env.env.githubProject.id).map((e) => e.id)).toEqual([
+        edited.id,
+      ]);
+      // Only staged entries can be edited or decided again.
+      expect(() => env.memory.update(edited.id, { text: "too late" })).toThrow();
+      expect(() => env.memory.approve(rejected.id)).toThrow();
+
+      // A NEW session in the same project recalls the durable fact (launcher system prompt),
+      // and another project of the same install does not get it.
+      const fresh = env.newSession();
+      const options = env.launcher.sessionOptions(env.repo.get(fresh));
+      expect(options.systemPrompt).toContain("edited after review");
+      expect(options.systemPrompt).not.toContain("docs/build.md");
+      expect(env.memory.memoryNote(env.env.localProject.id)).toBeNull();
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("never sends a private transcript to a may-train model while the project blocks it", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.providers = [fakeInfo(), mayTrainInfo()];
+      env.setUtilityModel("opencode", "free-mt");
+      env.oneShotReply = () => DISTILLED;
+      // The project blocks training models (the env default); consulted now, at flush time.
+      expect(env.projects.get(env.env.githubProject.id).blockTrainingModels).toBe(true);
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+
+      // No call reached the may-train model — indeed no call at all, there being no other
+      // candidate — the skip is visible, nothing is staged, and compaction still ran.
+      expect(env.oneShotCalls).toEqual([]);
+      expect(env.memory.list({ projectId: env.env.githubProject.id })).toEqual([]);
+      const notice = env.env.inbox
+        .list({ projectId: env.env.githubProject.id })
+        .find((i) => /may train/i.test(i.title));
+      expect(notice).toBeDefined();
+      expect(env.calls.some((c) => c.name === "session.compact")).toBe(true);
+
+      // The gate is read at flush time, not snapshotted: once the owner allows training
+      // models for this project, the same flush may use the model (and records its label).
+      env.setBlockTrainingModels(false);
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      expect(env.oneShotCalls).toHaveLength(1);
+      expect(env.oneShotCalls[0]).toMatchObject({ providerId: "opencode", model: "free-mt" });
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      expect(staged.length).toBeGreaterThan(0);
+      expect(staged[0]?.dataPolicy.training).toBe("may-train");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("falls back to an allowed model instead of the blocked may-train choice", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.providers = [fakeInfo(), mayTrainInfo(), noTrainInfo()];
+      env.setUtilityModel("opencode", "free-mt");
+      env.oneShotReply = () => DISTILLED;
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+
+      expect(env.oneShotCalls.map((c) => `${c.providerId}/${c.model}`)).toEqual(["claude/opus"]);
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      expect(staged[0]).toMatchObject({ providerId: "claude", modelId: "opus" });
+      expect(staged[0]?.dataPolicy.training).toBe("no-train");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("does not re-stage entries a later compaction distils again", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () => DISTILLED;
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      expect(
+        env.memory.list({ projectId: env.env.githubProject.id, state: "staged" }),
+      ).toHaveLength(4);
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      expect(
+        env.memory.list({ projectId: env.env.githubProject.id, state: "staged" }),
+      ).toHaveLength(4);
+      expect(env.memory.list({ projectId: env.env.githubProject.id })).toHaveLength(4);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("leaves compaction working when the flush fails", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () => {
+        throw new Error("utility model unavailable");
+      };
+
+      // The flush is additive: compact answers and its turn completes as usual.
+      await expect(env.sessions.compact(session)).resolves.toEqual({ status: "compacting" });
+      await until(() => env.repo.get(session).status === "idle");
+      expect(env.calls.some((c) => c.name === "session.compact")).toBe(true);
+      expect(env.memory.list({ projectId: env.env.githubProject.id })).toEqual([]);
+      const notice = env.env.inbox
+        .list({ projectId: env.env.githubProject.id })
+        .find((i) => /memory flush/i.test(i.title));
+      expect(notice?.body).toContain("utility model unavailable");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("caps what a flush sends and stages, and stays off until enabled", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () => DISTILLED;
+
+      // Default off: compaction alone stages nothing and calls no model.
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      expect(env.oneShotCalls).toEqual([]);
+      expect(env.memory.list({ projectId: env.env.githubProject.id })).toEqual([]);
+
+      const many = Array.from({ length: 20 }, (_, i) => `- fact: ${i} ${"x".repeat(200)}`).join(
+        "\n",
+      );
+      env.oneShotReply = () => many;
+      env.settings.update({
+        memoryFlush: { enabled: true, maxEntriesPerFlush: 3, maxEntryChars: 50 },
+      });
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      expect(staged).toHaveLength(3);
+      expect(staged.every((e) => e.text.length <= 50)).toBe(true);
+      expect(staged[0]?.inputChars).toBeLessThanOrEqual(24_000);
+    } finally {
+      await env.close();
+    }
+  });
+});

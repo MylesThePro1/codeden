@@ -124,7 +124,8 @@ export function runnerOneShot(runner: RunnerPort): OneShotPort {
   };
 }
 
-const PREFERENCE = ["claude", "codex", "opencode"];
+/** Utility providers in preference order (§7.4); the memory flush resolves its model the same way. */
+export const UTILITY_PREFERENCE = ["claude", "codex", "opencode"];
 const TIMEOUT_MS = 60_000;
 /** Read-aloud waits on the summary, so it gets less time than the other jobs. */
 const SPEECH_TIMEOUT_MS = 30_000;
@@ -292,7 +293,7 @@ export class ProviderUtilityService implements UtilityService {
       .available()
       .filter((id) => !providers.disabled.includes(id));
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
-    const order = [chosen, ...PREFERENCE].filter(
+    const order = [chosen, ...UTILITY_PREFERENCE].filter(
       (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
     );
     if (order.length === 0) {

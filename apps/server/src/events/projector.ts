@@ -1,11 +1,19 @@
 import type { EventEnvelope, NewEvent } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
-import { automationToRow, inboxToRow, projectToRow, runToRow, sessionToRow } from "../db/rows";
+import {
+  automationToRow,
+  inboxToRow,
+  memoryToRow,
+  projectToRow,
+  runToRow,
+  sessionToRow,
+} from "../db/rows";
 import {
   artifacts,
   automationRuns,
   automations,
   inboxItems,
+  memoryEntries,
   projects,
   sessions,
 } from "../db/schema";
@@ -65,6 +73,14 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "session.updated": {
       const row = sessionToRow(e.payload.session);
       tx.insert(sessions).values(row).onConflictDoUpdate({ target: sessions.id, set: row }).run();
+      return [];
+    }
+    case "memory.entry": {
+      const row = memoryToRow(e.payload.entry);
+      tx.insert(memoryEntries)
+        .values(row)
+        .onConflictDoUpdate({ target: memoryEntries.id, set: row })
+        .run();
       return [];
     }
     case "inbox.created":
