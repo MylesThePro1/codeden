@@ -113,8 +113,10 @@ export class RealtimeSocket {
     };
     ws.onmessage = (event) => this.onMessage(event.data);
     ws.onclose = () => {
-      clearTimeout(this.helloTimer);
+      // Only the current socket's close clears its greeting timer (a replaced socket's
+      // close must not cancel its successor's).
       if (this.ws !== ws) return;
+      clearTimeout(this.helloTimer);
       this.ws = undefined;
       this.setState("closed");
       if (!this.subscription && this.watches.size === 0) return;
