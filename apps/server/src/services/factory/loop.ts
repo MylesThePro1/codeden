@@ -12,6 +12,7 @@ import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
 import { closedIssueOf, settleClosedIssues } from "./closed-issues";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
+import { settleDueWarnings, warnDueSoon } from "./deadlines";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
 import { itemHeld, settleHolds } from "./hold";
@@ -143,6 +144,9 @@ export async function runTick(
   settleSpecInbox(ctx, projectId);
   // The one "N merges to spot-check" item follows the merges set aside and the checks recorded.
   settleSpotCheckInbox(ctx, project);
+  // Due warnings of finished or cleared work are resolved here (also while paused, where the
+  // in-flight work above may have finished); raising new ones waits until the loop is moving.
+  settleDueWarnings(ctx, projectId);
   // A drain whose work is all done stops the loop here (also while paused).
   if (loop.drain) {
     loop = await advanceDrain(ctx, project, loop);
@@ -177,6 +181,10 @@ export async function runTick(
   if (project.autonomyMode === "dark_factory" && !drained) {
     loop = await advanceScout(ctx, project, loop);
   }
+  // The loop is moving (draining counts: its work in flight carries on): warn once per item and
+  // due date as a deadline comes within 24 hours, including work taken in this tick. A paused
+  // loop never reaches this.
+  warnDueSoon(ctx, project);
   const next = { ...loop, state: deriveState(ctx, projectId, loop) };
   watchBacklog(ctx, project, next);
   return save(ctx, next, now);
@@ -248,7 +256,10 @@ async function assignAgents(
     .items(project.id, ["backlog"])
     // A held item stays parked until its issue is released (`hold.ts`).
     .filter((i) => i.source !== "revert" && (!only || only.has(i.id)) && !itemHeld(ctx, i));
-  const queue = scheduleOrder(queued.sort(queueOrder), openPrFiles(ctx, project));
+  const queue = scheduleOrder(
+    queued.sort((a, b) => queueOrder(a, b, ctx.now())),
+    openPrFiles(ctx, project),
+  );
   const vision = visionOf(project).text;
   const index = issueIndex(ctx, project.id);
   let full = false;

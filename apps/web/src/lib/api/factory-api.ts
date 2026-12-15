@@ -2,6 +2,7 @@ import {
   type FactoryAdmitRequest,
   FactoryDigest,
   type FactoryDismissRequest,
+  type FactoryDueRequest,
   type FactoryFileFollowUpRequest,
   type FactoryItem,
   FactoryItemResponse,
@@ -119,6 +120,8 @@ export interface FactoryApi {
     itemId: string,
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem>;
+  /** Set or clear an item's due date (#31): `dueAt: null` clears it (and its due warning). */
+  setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem>;
   /**
    * Forget one of the lessons the factory's reviewers recorded: it leaves the briefs and is never
    * learned again. 404 `lesson_not_found`.
@@ -198,6 +201,7 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     dismiss: (id, itemId, req = {}) =>
       post(`${p(id)}/factory/items/${enc(itemId)}/dismiss`, req, item),
     decideSpec: (id, itemId, req) => post(`${p(id)}/factory/items/${enc(itemId)}/spec`, req, item),
+    setDue: (id, itemId, req) => post(`${p(id)}/factory/items/${enc(itemId)}/due`, req, item),
     forgetLesson: (id, lessonId) =>
       call(
         "DELETE",

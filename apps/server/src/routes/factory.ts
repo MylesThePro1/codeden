@@ -1,6 +1,7 @@
 import {
   FactoryAdmitRequest,
   FactoryDismissRequest,
+  FactoryDueRequest,
   FactoryFileFollowUpRequest,
   type FactoryItemResponse,
   type FactoryItemStepTimes,
@@ -49,6 +50,7 @@ import { jsonBody, queryOf } from "./validate";
  * `items/:itemId/spot-check` records a person's spot-check of a merge (409
  * `spot_check_not_pending` unless one waits); `spot-check/file-issue` files the follow-up issue of
  * a problem recorded without one (409 `spot_check_not_problem` or `spot_check_issue_filed`).
+ * `items/:itemId/due` sets or clears an item's due date (#31): `{ dueAt }`, null to clear.
  */
 export function projectFactoryRoutes(s: AppServices) {
   const f = s.factory;
@@ -153,6 +155,11 @@ export function projectFactoryRoutes(s: AppServices) {
     .post("/:id/factory/items/:itemId/dismiss", jsonBody(FactoryDismissRequest), async (c) => {
       const id = c.req.param("id");
       const item = f.dismiss(id, c.req.param("itemId"), c.req.valid("json"), "user");
+      return c.json<FactoryItemResponse>(await f.itemResponse(id, item));
+    })
+    .post("/:id/factory/items/:itemId/due", jsonBody(FactoryDueRequest), async (c) => {
+      const id = c.req.param("id");
+      const item = await f.setDue(id, c.req.param("itemId"), c.req.valid("json"));
       return c.json<FactoryItemResponse>(await f.itemResponse(id, item));
     })
     .post("/:id/factory/items/:itemId/spec", jsonBody(FactorySpecDecisionRequest), async (c) => {

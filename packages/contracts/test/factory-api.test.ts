@@ -102,6 +102,7 @@ const item: FactoryItem = {
   mergePath: null,
   revertOf: null,
   triageRequestedAt: ts,
+  dueAt: null,
   nudges: { verifying: ts },
   largeChange: null,
   sessionsArchivedAt: null,
