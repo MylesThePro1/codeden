@@ -9,7 +9,7 @@ import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
+import { CHECK_MAX_TIMEOUT_SEC, MinecraftSmokeConfig, ProjectConfigFile } from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -300,15 +300,23 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   ...BrowserFormCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
-   * report how it ended, with the end of its combined output. One check runs per session at a
-   * time; `check.cancel` and `session.stop` kill it. Fails with `cwd_missing` when the folder is
-   * gone and `check_running` when the session already runs one.
+   * report how it ended, with the end of its combined output: either `command`, a shell line,
+   * or `minecraft`, a smoke check that boots a server and stops it cleanly (#104). One check
+   * runs per session at a time; `check.cancel` and `session.stop` kill it. Fails with
+   * `cwd_missing` when the folder is gone and `check_running` when the session already runs one.
    */
   z.object({
     name: z.literal("check.run"),
     sessionId: Id,
     cwd: z.string().min(1),
-    command: z.string().min(1),
+    /** Shell command to run. Absent for a Minecraft smoke check (exactly one of the two). */
+    command: z.string().min(1).optional(),
+    /**
+     * A Minecraft smoke check (#104): boot the server argv without a shell, wait for its ready
+     * text, send the stop command to its stdin and pass only on a clean exit; its process tree
+     * is killed on stop timeout, `timeoutMs` or `check.cancel`. Absent for a shell command.
+     */
+    minecraft: MinecraftSmokeConfig.optional(),
     /** Kill the command's process tree after this long. */
     timeoutMs: z
       .int()

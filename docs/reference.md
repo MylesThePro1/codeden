@@ -49,6 +49,8 @@ A minimal `.codeden/project.json`:
 
 With `checks`, sessions can **keep going until checks pass**: after each turn CodeDen runs them in the session's worktree and sends failures back to the agent, up to a round cap.
 
+A check can also be a **Minecraft smoke check** — `{ "minecraft": { "command": ["java", "-jar", "server/paper.jar", "nogui"], "cwd": "server" }, "timeoutSec": 600 }` (only `command` is required; `cwd`, `readyText` (default `Done (`), `stopCommand` (default `stop`), `stopTimeoutSec` (default 30) and `logFile` (default `logs/codeden-minecraft-smoke.log`) are optional). CodeDen boots the server, waits for the ready text, sends the stop command and passes only on a clean exit; any other ending kills the server's whole process tree, so no Java is left running. The full server log lands in `logFile` under the session folder, ready to attach to the pull request as evidence. Accept the server's EULA in its folder first.
+
 ## CLI reference
 
 ```

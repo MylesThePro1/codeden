@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   CHECK_RUN_NOTICE,
   CheckRunData,
+  checkLabel,
   checksOf,
   checkTimeoutMs,
   Item,
+  isMinecraftCheck,
+  MinecraftSmokeConfig,
   ProjectChecksResponse,
   ProjectConfigFile,
   RunnerCommand,
@@ -43,6 +46,80 @@ describe("project checks contracts", () => {
     for (const bad of [0, 21, 1.5]) {
       expect(ProjectConfigFile.safeParse({ maxConcurrentBuilds: bad }).success).toBe(false);
     }
+  });
+
+  it("reads a Minecraft smoke check from .codeden/project.json with its defaults (#104)", () => {
+    const config = roundTrip(ProjectConfigFile, {
+      checks: [
+        "pnpm test",
+        {
+          minecraft: { command: ["java", "-jar", "server/paper.jar", "nogui"], cwd: "server" },
+          timeoutSec: 300,
+        },
+      ],
+    });
+    const checks = checksOf(config);
+    expect(checks[0] && isMinecraftCheck(checks[0])).toBe(false);
+    expect(checks[1]).toEqual({
+      minecraft: {
+        command: ["java", "-jar", "server/paper.jar", "nogui"],
+        cwd: "server",
+        readyText: "Done (",
+        stopCommand: "stop",
+        stopTimeoutSec: 30,
+        logFile: "logs/codeden-minecraft-smoke.log",
+      },
+      timeoutSec: 300,
+    });
+    expect(checks[1] && isMinecraftCheck(checks[1])).toBe(true);
+    expect(checks[1] && checkLabel(checks[1])).toBe(
+      "minecraft smoke: java -jar server/paper.jar nogui",
+    );
+    expect(checks[1] && checkTimeoutMs(checks[1])).toBe(300_000);
+    expect(checks[0] && checkLabel(checks[0])).toBe("pnpm test");
+  });
+
+  it("rejects a malformed Minecraft smoke check", () => {
+    const bad = (minecraft: unknown) =>
+      ProjectConfigFile.safeParse({ checks: [{ minecraft }] }).success;
+    expect(bad({ command: [] })).toBe(false);
+    expect(bad({ command: ["java"], stopTimeoutSec: 0 })).toBe(false);
+    expect(bad({ command: ["java"], stopTimeoutSec: 301 })).toBe(false);
+    expect(bad({ command: ["java"], readyText: "" })).toBe(false);
+    expect(bad({ command: ["java"], logFile: "../evil.log" })).toBe(false);
+    expect(bad({ command: ["java"], logFile: "C:\\evil.log" })).toBe(false);
+    expect(bad({ command: ["java"], cwd: ".." })).toBe(false);
+    expect(bad({ command: ["java"], cwd: "/etc" })).toBe(false);
+    expect(bad("java -jar paper.jar")).toBe(false);
+    expect(MinecraftSmokeConfig.parse({ command: ["java"] })).toMatchObject({
+      readyText: "Done (",
+      stopCommand: "stop",
+      stopTimeoutSec: 30,
+      logFile: "logs/codeden-minecraft-smoke.log",
+    });
+  });
+
+  it("carries a frozen Minecraft smoke check on the session and over the runner protocol", () => {
+    const checks = {
+      commands: [
+        {
+          minecraft: MinecraftSmokeConfig.parse({
+            command: ["java", "-jar", "paper.jar", "nogui"],
+          }),
+        },
+      ],
+      untilPass: true,
+      maxRounds: 3,
+    };
+    expect(roundTrip(Session, { ...sampleSession, checks }).checks).toEqual(checks);
+    const run = {
+      name: "check.run" as const,
+      sessionId: "s1",
+      cwd: "/wt/s1",
+      minecraft: checks.commands[0]?.minecraft,
+      timeoutMs: 600_000,
+    };
+    expect(roundTrip(RunnerCommand, run)).toEqual(run);
   });
 
   it("carries the frozen checks and the loop setting on the session", () => {

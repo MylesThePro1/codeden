@@ -20,17 +20,106 @@ export const CHECK_MAX_TIMEOUT_SEC = 3600;
 export const MAX_PROJECT_CHECKS = 20;
 
 /**
- * One of a project's checks (§9 Project checks): a command such as `pnpm typecheck` or
- * `pnpm test` that passes when it exits 0. CodeDen runs it in a session's working directory
- * after each turn when the session keeps going until checks pass.
+ * A shell-command check (§9 Project checks): a command such as `pnpm typecheck` or `pnpm test`
+ * that passes when it exits 0. CodeDen runs it in a session's working directory after each
+ * turn when the session keeps going until checks pass.
  */
-export const ProjectCheck = z.object({
+export const CommandCheck = z.object({
   /** Shell command, run in the session's working directory. */
   command: z.string().trim().min(1).max(2000),
   /** Kill the command after this many seconds. Default `CHECK_DEFAULT_TIMEOUT_SEC`. */
   timeoutSec: z.int().min(1).max(CHECK_MAX_TIMEOUT_SEC).optional(),
 });
+export type CommandCheck = z.infer<typeof CommandCheck>;
+
+/** Seconds a Minecraft server may take to stop after the stop command before it is killed. */
+export const MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC = 30;
+/** Longest a Minecraft server may take to stop after the stop command. */
+export const MINECRAFT_STOP_TIMEOUT_MAX_SEC = 300;
+/** Text a Minecraft server prints once it has started (Paper, Fabric and Forge all print it). */
+export const MINECRAFT_READY_DEFAULT = "Done (";
+/** Where a Minecraft smoke check writes its full log, under the session's folder. */
+export const MINECRAFT_SMOKE_LOG_DEFAULT = "logs/codeden-minecraft-smoke.log";
+
+/** A relative path that stays inside the folder it is resolved against (no `..`, no root). */
+function isInsideRelative(path: string): boolean {
+  if (path.startsWith("/") || path.startsWith("\\") || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    return false;
+  }
+  return !path.split(/[\\/]/).includes("..");
+}
+
+const insideRelative = (what: string) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine(isInsideRelative, `${what} must be relative and stay inside the project`);
+
+/**
+ * A Minecraft smoke check (§9 Project checks, #104): boot a Paper or mod server, wait until it
+ * reports ready, ask it to stop on its stdin and pass only when it exits cleanly. The runner
+ * owns the process: on stop timeout, check timeout or cancellation it kills the whole process
+ * tree, so no Java is left running. The server's combined output is written to `logFile` under
+ * the session's folder, ready to attach as evidence.
+ */
+export const MinecraftSmokeConfig = z.object({
+  /**
+   * The server's argv, run without a shell in `cwd` (or the session's folder): typically
+   * `["java", "-Xmx2G", "-jar", "paper.jar", "nogui"]`. Paths in it are relative to `cwd`.
+   */
+  command: z.array(z.string().trim().min(1).max(1000)).min(1).max(64),
+  /** Server folder relative to the session's folder; the argv's paths are relative to it. */
+  cwd: insideRelative("cwd").optional(),
+  /** Output text that means the server is ready. Default `MINECRAFT_READY_DEFAULT`. */
+  readyText: z.string().trim().min(1).max(500).default(MINECRAFT_READY_DEFAULT),
+  /** Line sent to the server's stdin once it is ready. Default `"stop"`. */
+  stopCommand: z.string().trim().min(1).max(500).default("stop"),
+  /**
+   * Seconds to wait for the server to exit after the stop command before killing its process
+   * tree (and failing the check). Default `MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC`.
+   */
+  stopTimeoutSec: z
+    .int()
+    .min(1)
+    .max(MINECRAFT_STOP_TIMEOUT_MAX_SEC)
+    .default(MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC),
+  /**
+   * Log file relative to the session's folder: the server's full combined output, written as it
+   * runs, so it can be filed as evidence. Default `MINECRAFT_SMOKE_LOG_DEFAULT`.
+   */
+  logFile: insideRelative("logFile").default(MINECRAFT_SMOKE_LOG_DEFAULT),
+});
+export type MinecraftSmokeConfig = z.infer<typeof MinecraftSmokeConfig>;
+
+/** A Minecraft smoke check: boot a server, wait for ready, stop it cleanly (see above). */
+export const MinecraftCheck = z.object({
+  /** The smoke check's shape: server argv, ready text, stop handling and log file. */
+  minecraft: MinecraftSmokeConfig,
+  /** Kill the server after this many seconds. Default `CHECK_DEFAULT_TIMEOUT_SEC`. */
+  timeoutSec: z.int().min(1).max(CHECK_MAX_TIMEOUT_SEC).optional(),
+});
+export type MinecraftCheck = z.infer<typeof MinecraftCheck>;
+
+/** One of a project's checks: a shell command, or a Minecraft smoke check. */
+export const ProjectCheck = z.union([CommandCheck, MinecraftCheck]);
 export type ProjectCheck = z.infer<typeof ProjectCheck>;
+
+/** Whether a check is a Minecraft smoke check rather than a shell command. */
+export function isMinecraftCheck(check: ProjectCheck): check is MinecraftCheck {
+  return "minecraft" in check;
+}
+
+/**
+ * What a check is called on its card, in Session details and in the message to the agent: the
+ * command itself, or the smoke check's argv under a `minecraft smoke:` prefix.
+ */
+export function checkLabel(check: ProjectCheck): string {
+  return isMinecraftCheck(check)
+    ? `minecraft smoke: ${check.minecraft.command.join(" ")}`
+    : check.command;
+}
 
 /**
  * `.codeden/project.json` at a repository root (§9). Read by the runner after a worktree
@@ -89,7 +178,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`setup\`: an array of shell commands run in order in every new worktree, e.g. \`["pnpm install"]\`.
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
-- \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
+- \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "command": ["java", "-jar", "server/paper.jar", "nogui"], "cwd": "server" }, "timeoutSec": 600 }\`: CodeDen boots the server (no shell), waits for its \`readyText\` (default "Done ("), sends \`stopCommand\` (default "stop") to its stdin and passes only when it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s); otherwise the server's process tree is killed, never left running. Its full log goes to \`logFile\` (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`) under the session folder. Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
