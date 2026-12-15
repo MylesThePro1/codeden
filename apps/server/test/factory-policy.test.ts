@@ -192,7 +192,7 @@ describe("factory policy (§10.1)", () => {
     });
     expect(pick({ reviewerFallback: "wait" })).toEqual({
       wait: true,
-      note: "Waiting: codex is at its usage limit",
+      note: "Waiting: codex is at its usage limit. Re-checked every tick; change it in Settings → Factory → Agents (Reviewer provider/model) if that is wrong.",
     });
     expect(
       pick({ reviewerProvider: "codex", reviewerFallback: "any" }, ["claude", "opencode"]),
@@ -206,10 +206,22 @@ describe("factory policy (§10.1)", () => {
       note: null,
     });
     expect(pick(chosen, ["claude"])).toMatchObject({ provider: "claude", effort: null });
-    // Nothing available: wait until the earliest reset.
+    // Nothing available: wait, naming why each loaded provider can't run (#58).
     expect(pick({}, [])).toMatchObject({
       wait: true,
-      note: "Waiting: no review provider available",
+      note: "Waiting: no review provider available: codex is at its usage limit. Re-checked every tick; change it in Settings → Factory → Agents (Reviewer provider/model) if that is wrong.",
+    });
+    // Nothing reported at all (the runner still loading): say so, and that it re-checks.
+    expect(
+      pickReviewer({
+        author: { provider: "claude", model: null },
+        tuning: FactoryTuning.parse({}),
+        available: [],
+        unavailable: [],
+      }),
+    ).toMatchObject({
+      wait: true,
+      note: expect.stringContaining("the runner hasn't reported any providers yet"),
     });
   });
 

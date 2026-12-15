@@ -9,9 +9,9 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
-import { findModel, highestEffort } from "../providers/model-choice";
+import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
-import { earliestUntil, untilText } from "./availability";
+import { type Unavailable, unavailableText } from "./availability";
 import type { FactoryContext } from "./context";
 
 /**
@@ -115,12 +115,53 @@ export function scoutAgent(
   return { wanted, choice: chooseAgent(ctx, project, wanted, "scout") };
 }
 
+/** The factory setting that names this work's provider and model (the waiting notes point at it). */
+function settingHint(what: string): string {
+  const role = what === "scout" ? "Scout" : "Builder";
+  return `Settings → Factory → Agents (${role} provider/model)`;
+}
+
+/**
+ * Why no provider can take new work, naming the configured provider/model, the loaded ones and
+ * the setting that fixes it: a configured provider the runner doesn't offer reads the same as one
+ * backed off, and a bare "no provider available" sent people looking in the wrong place (#58).
+ * `blocked` is why each loaded provider can't run; an empty registry is the runner still loading
+ * (or away), which the next tick re-checks, so the wait is never permanent.
+ */
+function noProviderWaiting(
+  ctx: FactoryContext,
+  wanted: AgentWanted,
+  what: string,
+  blocked: readonly ({ provider: string } & Unavailable)[],
+  registered: readonly string[],
+): string {
+  const hint = settingHint(what);
+  const head = `Waiting: no ${what} provider available`;
+  if (wanted.provider !== "auto" && !registered.includes(wanted.provider)) {
+    const name = ctx.sessions.displayName(wanted.provider);
+    const model = wanted.model ? ` with model "${wanted.model}"` : "";
+    const loaded = registered.length
+      ? ` Loaded providers: ${registered.map((id) => ctx.sessions.displayName(id)).join(", ")}.`
+      : " The runner hasn't reported any providers yet.";
+    return `${head}: ${name}${model} is not offered by the runner.${loaded} Re-checked every tick; if it stays missing, change it in ${hint}.`;
+  }
+  if (blocked.length) {
+    const why = blocked
+      .map((b) => unavailableText(ctx.sessions.displayName(b.provider), b))
+      .join("; ");
+    return `${head}: ${why}. Re-checked every tick; change it in ${hint} if that is wrong.`;
+  }
+  return `${head}: the runner hasn't reported any providers yet. Re-checked every tick; if none appears, install or sign in to one in Settings → Providers.`;
+}
+
 /**
  * The provider and model to start on: the wanted ones (with the wanted effort) when that provider
- * is available; otherwise another available provider (the project's, then the agent default, then
- * any), with its default model and effort. `auto` stays `auto` while every provider is available.
- * Nothing available: it waits ("Waiting: no build provider available until …", `what` naming
- * the work).
+ * is available (offered by the runner, not backed off); otherwise another available provider
+ * (the project's, then the agent default, then any), with its default model and effort. `auto`
+ * stays `auto` while every provider is available. Nothing available: it waits, naming the
+ * configured provider/model, why each loaded one can't run and the setting to change (`what`
+ * naming the work); the loop re-checks every tick, so a provider that loads or signs in is
+ * picked up without anything external changing.
  */
 export function chooseAgent(
   ctx: FactoryContext,
@@ -138,7 +179,17 @@ export function chooseAgent(
   if (providers.length && !available.length)
     return { waiting: `Waiting for ${what} capacity. ${slots[0]?.reason}` };
   const blocked = ctx.sessions.unavailable(project.id);
+  const registered = ctx.sessions.registered();
   const chosen = wanted.provider !== "auto";
+  // A configured model that is only the tail of a listed id (`Worker` for `9router/Worker`)
+  // fails the provider's start every tick: say what it needs instead of starting on it (#58).
+  if (chosen && wanted.model && available.includes(wanted.provider)) {
+    const full = modelNeedingProvider(ctx.sessions.provider(wanted.provider), wanted.model);
+    if (full)
+      return {
+        waiting: `Waiting: no ${what} provider available: model "${wanted.model}" needs its provider — use "${full}". Change it in ${settingHint(what)}.`,
+      };
+  }
   // The configured models, in order (the primary first): the first target that can run now.
   // Limits are tracked per model, so a limited model gives way to the next of its provider.
   // With a list, sessions take turns starting on a different entry (a stable number per item).
@@ -181,7 +232,12 @@ export function chooseAgent(
   const warm = slots.find((s) => s.warm && !s.reason);
   if (!chosen && warm && modelAllowed(project, ctx.sessions.provider(warm.id), null))
     return { provider: warm.id, model: null, effort: null };
+  // A provider the runner doesn't offer must not read as available: starting on it fails every
+  // tick and never reaches the fallback below, deadlocking the queue (#58). With nothing offered
+  // yet, the wait below re-checks next tick instead.
+  const offered = chosen ? registered.includes(wanted.provider) : registered.length > 0;
   if (
+    offered &&
     blocked.length === 0 &&
     providers.length === available.length &&
     wantedModel !== "none" &&
@@ -195,9 +251,7 @@ export function chooseAgent(
     };
   }
   if (available.length === 0) {
-    return {
-      waiting: `Waiting: no ${what} provider available${untilText(earliestUntil(blocked))}`,
-    };
+    return { waiting: noProviderWaiting(ctx, wanted, what, blocked, registered) };
   }
   const roleDefault = ctx.settings.get().providers.agent.provider;
   const order = [wanted.provider, project.defaultProvider, roleDefault, ...available];
@@ -212,7 +266,13 @@ export function chooseAgent(
       effort: id === wanted.provider && model === wanted.model ? (wanted.effort ?? null) : null,
     };
   }
-  return { waiting: `Waiting: every model of ${what} providers is at its limit` };
+  const configured =
+    chosen && wanted.model
+      ? ` (including the configured model "${wanted.model}" on ${ctx.sessions.displayName(wanted.provider)})`
+      : "";
+  return {
+    waiting: `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`,
+  };
 }
 
 /**

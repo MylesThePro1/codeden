@@ -1,6 +1,6 @@
 import type { ProviderInfo } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
-import { resolveModel } from "../src/services/providers/model-choice";
+import { modelNeedingProvider, resolveModel } from "../src/services/providers/model-choice";
 
 const provider = (id: string, models: { id: string; label?: string; resolvedId?: string }[]) =>
   ({
@@ -57,6 +57,16 @@ describe("resolveModel", () => {
       expect(out.message).toContain("Unknown model");
       expect(out.suggestions[0]?.model).toBe("subq/subq-savant-1.4-free");
     }
+  });
+
+  it("names the listed id a bare tail belongs to, and nothing for a listed or unknown id", () => {
+    const oc = providers[0] as ProviderInfo;
+    expect(modelNeedingProvider(oc, "subq-savant-1.4-free")).toBe("subq/subq-savant-1.4-free");
+    expect(modelNeedingProvider(oc, "subq/subq-savant-1.4-free")).toBeNull();
+    expect(modelNeedingProvider(oc, "nope")).toBeNull();
+    expect(modelNeedingProvider(oc, null)).toBeNull();
+    expect(modelNeedingProvider(undefined, "subq-savant-1.4-free")).toBeNull();
+    expect(modelNeedingProvider(provider("codex", []), "gpt-6.1-sol")).toBeNull();
   });
 
   it("refuses a name two models share, naming them by provider", () => {
