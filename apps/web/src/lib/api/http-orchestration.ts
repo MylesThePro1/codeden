@@ -1,6 +1,9 @@
 import {
   ArchiveSessionResponse,
   ConflictRecord,
+  CrossProjectChangePreview,
+  CrossProjectChangeResult,
+  DeleteProjectGroupResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
@@ -13,6 +16,9 @@ import {
   MergePrResponse,
   Notice,
   Overview,
+  ProjectGroup,
+  ProjectGroupStatus,
+  ProjectGroupsResponse,
   ProjectStatus,
   ResolveConflictResponse,
   RoleMessageResponse,
@@ -75,7 +81,7 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
       get("/orchestration/orchestrator/send-once", (v) => SendOnceBatchesResponse.parse(v)),
     sendOnceBatch: (batchId) =>
       get(`/orchestration/orchestrator/send-once/${enc(batchId)}`, (v) => SendOnceBatch.parse(v)),
-    incomeGoal: () =>
+<    incomeGoal: () =>
       get("/orchestration/orchestrator/income-goal", (v) => IncomeGoalProgress.parse(v)),
     setIncomeGoal: (req) =>
       http.call("PUT", "/orchestration/orchestrator/income-goal", req, (v) =>
@@ -92,6 +98,45 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
     clearIncomeGoal: () =>
       http.call("DELETE", "/orchestration/orchestrator/income-goal", undefined, (v) =>
         IncomeGoalProgress.parse(v),
+      ),
+    projectGroups: () =>
+      get("/orchestration/project-groups", (v) => ProjectGroupsResponse.parse(v)),
+    createProjectGroup: (request) =>
+      post("/orchestration/project-groups", request, (v) => ProjectGroup.parse(v)),
+    renameProjectGroup: (groupId, name) =>
+      http.call("PATCH", `/orchestration/project-groups/${enc(groupId)}`, { name }, (v) =>
+        ProjectGroup.parse(v),
+      ),
+    deleteProjectGroup: (groupId) =>
+      http.call("DELETE", `/orchestration/project-groups/${enc(groupId)}`, undefined, (v) =>
+        DeleteProjectGroupResponse.parse(v),
+      ),
+    addProjectToGroup: (groupId, projectId) =>
+      post(`/orchestration/project-groups/${enc(groupId)}/projects`, { projectId }, (v) =>
+        ProjectGroup.parse(v),
+      ),
+    removeProjectFromGroup: (groupId, projectId) =>
+      http.call(
+        "DELETE",
+        `/orchestration/project-groups/${enc(groupId)}/projects/${enc(projectId)}`,
+        undefined,
+        (v) => ProjectGroup.parse(v),
+      ),
+    projectGroupStatus: (groupId) =>
+      get(`/orchestration/project-groups/${enc(groupId)}/status`, (v) =>
+        ProjectGroupStatus.parse(v),
+      ),
+    previewCrossProjectChange: (groupId, brief) =>
+      post(
+        `/orchestration/project-groups/${enc(groupId)}/cross-project-change/preview`,
+        { brief },
+        (v) => CrossProjectChangePreview.parse(v),
+      ),
+    sendCrossProjectChange: (groupId, previewId, parts) =>
+      post(
+        `/orchestration/project-groups/${enc(groupId)}/cross-project-change`,
+        { previewId, parts },
+        (v) => CrossProjectChangeResult.parse(v),
       ),
   };
 }

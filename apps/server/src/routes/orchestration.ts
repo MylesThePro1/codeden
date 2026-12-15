@@ -1,6 +1,10 @@
 import {
+  AddProjectToGroupRequest,
+  CreateProjectGroupRequest,
+  CrossProjectChangeRequest,
   ListConflictsQuery,
   ListNoticesQuery,
+  PreviewCrossProjectChangeRequest,
   PreviewSendOnceRequest,
   ResolveConflictRequest,
   RoleMessageRequest,
@@ -11,6 +15,7 @@ import {
   StartFreshRoleRequest,
   type StartFreshRoleResponse,
   UpdateIncomeFigureRequest,
+  UpdateProjectGroupRequest,
   UpdateSendOncePreviewRequest,
 } from "@codeden/contracts";
 import { Hono } from "hono";
@@ -84,6 +89,42 @@ export function orchestrationRoutes(s: AppServices) {
       )
       .delete("/orchestrator/income-goal/figure", (c) => c.json(s.incomeGoal.clearFigure()))
       .delete("/orchestrator/income-goal", (c) => c.json(s.incomeGoal.clearGoal()))
+      // Project groups (#34): the owner's organisation only — see ProjectGroupsService.
+      .get("/project-groups", (c) => c.json({ groups: o.groups.list() }))
+      .post("/project-groups", jsonBody(CreateProjectGroupRequest), async (c) => {
+        const { name, projectIds } = c.req.valid("json");
+        return c.json(o.groups.create(name, projectIds), 201);
+      })
+      .get("/project-groups/:groupId", (c) => c.json(o.groups.get(c.req.param("groupId"))))
+      .patch("/project-groups/:groupId", jsonBody(UpdateProjectGroupRequest), async (c) =>
+        c.json(o.groups.rename(c.req.param("groupId"), c.req.valid("json").name)),
+      )
+      .delete("/project-groups/:groupId", (c) =>
+        c.json(o.groups.deleteGroup(c.req.param("groupId"))),
+      )
+      .post("/project-groups/:groupId/projects", jsonBody(AddProjectToGroupRequest), async (c) =>
+        c.json(o.groups.addProject(c.req.param("groupId"), c.req.valid("json").projectId)),
+      )
+      .delete("/project-groups/:groupId/projects/:projectId", (c) =>
+        c.json(o.groups.removeProject(c.req.param("groupId"), c.req.param("projectId"))),
+      )
+      .get("/project-groups/:groupId/status", (c) =>
+        c.json(o.groups.status(c.req.param("groupId"))),
+      )
+      .post(
+        "/project-groups/:groupId/cross-project-change/preview",
+        jsonBody(PreviewCrossProjectChangeRequest),
+        async (c) =>
+          c.json(o.groups.previewCrossProject(c.req.param("groupId"), c.req.valid("json").brief)),
+      )
+      .post(
+        "/project-groups/:groupId/cross-project-change",
+        jsonBody(CrossProjectChangeRequest),
+        async (c) => {
+          const { previewId, parts } = c.req.valid("json");
+          return c.json(await o.groups.sendCrossProject(c.req.param("groupId"), previewId, parts));
+        },
+      )
       .get("/projects/:projectId/pm", (c) => c.json(pmSession(c.req.param("projectId"))))
       .post("/projects/:projectId/pm", async (c) => {
         const projectId = c.req.param("projectId");
