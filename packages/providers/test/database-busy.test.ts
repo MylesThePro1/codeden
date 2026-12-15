@@ -13,6 +13,8 @@ describe("busy-database classification outside OpenCode", () => {
     expect(classifyAcpError(new Error(BUSY_TEXT))).toBe("transient");
     expect(classifyAcpError(new Error("Storage is in use by another process"))).toBe("transient");
     expect(classifyAcpError(new Error("something entirely different"))).toBe("fatal");
+    // The bare prefix without a contention cause is not busy.
+    expect(classifyAcpError(new Error("Failed to execute statement"))).toBe("fatal");
   });
 
   it("reads as transient for Claude Code results", () => {

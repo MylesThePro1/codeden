@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isDatabaseBusy, retryOnDatabaseBusy } from "../src/db/busy";
 import { type Database, openDatabase } from "../src/db/client";
 import { events, sessions } from "../src/db/schema";
+import { lastAckedSeq } from "../src/events/ingest";
+import { ingestRunnerEvents } from "../src/events/ingest-batch";
 import { EventStore } from "../src/events/store";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
@@ -115,6 +117,31 @@ setTimeout(() => {
     expect(stored.length).toBeGreaterThan(0);
     expect(database.db.select().from(events).all()).toHaveLength(stored.length);
     expect(database.db.select().from(sessions).where(eq(sessions.id, "s1")).all()).toHaveLength(1);
+  });
+
+  it("stores a retried batch's pty.exited exactly once and refuses its duplicate once", async () => {
+    database.client.exec("PRAGMA busy_timeout = 0;");
+    await lockDatabase(300);
+
+    const source = { untrusted: true, ownsPty: (id: string) => id === "pty1" };
+    const exited = (seq: number) => ({
+      type: "event" as const,
+      seq,
+      ts: "2026-11-07T10:00:00.000Z",
+      event: { kind: "pty.exited" as const, ptyId: "pty1", exitCode: 0 },
+    });
+    // The first attempt's builds record the exit, then its first insert finds the database
+    // locked and the whole transaction rolls back; a retry must not refuse the exit it
+    // rolled back, nor duplicate the stored/refused lists.
+    const result = ingestRunnerEvents(database.db, store, "r1", [exited(1), exited(2)], source);
+
+    expect(result.stored.map((m) => m.seq)).toEqual([1]);
+    expect(result.refused.map((r) => r.msg.seq)).toEqual([2]);
+    expect(result.events.filter((e) => e.type === "pty.exited")).toHaveLength(1);
+    expect(
+      database.db.select().from(events).where(eq(events.type, "pty.exited")).all(),
+    ).toHaveLength(1);
+    expect(lastAckedSeq(database.db, "r1")).toBe(2);
   });
 
   it("surfaces a non-busy failure as it is, with nothing stored", () => {

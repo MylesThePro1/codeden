@@ -70,9 +70,10 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (subtype === "error_max_turns" || subtype === "error_max_budget_usd") return "fatal";
   if (reason && FATAL_REASONS.has(reason)) return "fatal";
   if (error && TRANSIENT_ERRORS.has(error)) return "transient";
-  // Its own store held by another process clears on its own (#16).
+  // Its own store held by another process clears on its own (#16). The bare "Failed to
+  // execute statement" prefix alone is not enough - it needs the contention cause.
   if (
-    /failed to execute statement|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i.test(
+    /failed to execute statement.*(locked|busy|in use|already exists)|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i.test(
       text,
     )
   ) {

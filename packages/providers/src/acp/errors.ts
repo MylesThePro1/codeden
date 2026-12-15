@@ -9,8 +9,9 @@ const LIMIT =
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar|try again/i;
 // An agent's own store being held by another of its processes: it clears on its own (#16).
+// The bare "Failed to execute statement" prefix alone is not enough - it needs the cause.
 const BUSY =
-  /failed to execute statement|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i;
+  /failed to execute statement.*(locked|busy|in use|already exists)|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i;
 
 /** How a turn on an ACP agent ended. */
 export type AcpTurnOutcome =

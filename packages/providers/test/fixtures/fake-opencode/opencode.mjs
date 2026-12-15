@@ -423,7 +423,10 @@ const server = createServer((req, res) => {
       // A shared database busy with another server's write: the request never ran (#16).
       if (databaseBusyOnce) {
         databaseBusyOnce = false;
-        return send(res, 500, { _tag: "StorageError", message: "Failed to execute statement" });
+        return send(res, 500, {
+          _tag: "StorageError",
+          message: "Failed to execute statement (cause: database is locked)",
+        });
       }
       const unknown = (body.skills ?? []).find((s) => !SKILLS.some((k) => k.id === s.id));
       if (unknown) return send(res, 400, { _tag: "InvalidRequestError", message: `Skill not found: ${unknown.id}`, field: "skills" });
