@@ -10,6 +10,7 @@ import { classifyDelete, listedPaths } from "./deletes";
 import { downloadWrites } from "./downloads";
 import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
+import { externalAction } from "./external-actions";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit } from "./git";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
@@ -292,6 +293,9 @@ function classifyActions(
   const registry = registryChange(bin, args, tokens);
   if (registry) found.push(registry);
   found.push(crontabChange(bin, args) ?? SAFE);
+  // Publishing, deploying, messaging and destroying data ask even at Full. A credentials read
+  // found below keeps its own, more precise reason (and asks at Full too).
+  const external = externalAction(bin, args);
 
   const copies = copyWrites(bin, args, ctx);
   const outputs = [...toolOutputs(bin, args), ...registryExports(bin, args)];
@@ -334,5 +338,9 @@ function classifyActions(
   }
   // CodeDen's project config: `sed -i`, `git checkout --` and inline code reach it too.
   found.push(projectConfigCommand(cmd, ctx) ?? SAFE);
-  return mostSevere([...found, ...late]);
+  const all = [...found, ...late];
+  if (external && !all.some((risk) => risk.risky && risk.action === "secrets")) {
+    all.push(external);
+  }
+  return mostSevere(all);
 }

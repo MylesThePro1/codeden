@@ -1,6 +1,6 @@
 import { type RiskAssessment, risky, SAFE } from "./assessment";
 import { CODEDEN_WHAT } from "./codeden-command";
-import { codedenAccess, credentialsRisk, forReading } from "./codeden-home";
+import { codedenAccess, credentialsRisk, forReading, looksCredential } from "./codeden-home";
 import { binName, DISCARD } from "./command-words";
 import { inlineScripts, scriptFlag } from "./inline-scripts";
 import { isTempRoot, isUnknownDir, isWritable, type PathContext, resolveAgainst } from "./paths";
@@ -41,6 +41,17 @@ export function runsInRisk(
   const access = codedenAccess(dir, reads ? forReading(ctx) : ctx);
   if (access === "credentials") {
     return credentialsRisk(`Runs in a folder holding ${CODEDEN_WHAT.credentials}: ${dir}`);
+  }
+  if (access === "home" && reads && !looksCredential(dir, ctx)) {
+    // A read of CodeDen's home or another session's worktree: Full runs it (#50), Auto asks,
+    // and read-only sessions refuse it.
+    return {
+      risky: true,
+      action: "outside_worktree",
+      reason: `Runs in ${CODEDEN_WHAT.home}: ${dir}`,
+      codeden: true,
+      fullAllows: true,
+    };
   }
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);
   if (reads || isWritable(dir, ctx) || isTempRoot(dir, ctx)) return undefined;

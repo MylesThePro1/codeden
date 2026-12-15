@@ -233,6 +233,17 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
 }
 
 /**
+ * A name in CodeDen's home that may hold a credential even when it isn't one of the guarded
+ * files (`token`, `secrets.json`): such a read still asks at every level (#50).
+ */
+export function looksCredential(target: string, ctx: PathContext): boolean {
+  const base = pathApi(ctx).basename(target.trim().replace(/^["']|["']$/g, ""));
+  return /(?:^|[._-])(?:token|secret|credential|auth|password|passwd|key|private)(?:[._-]|$)/i.test(
+    base,
+  );
+}
+
+/**
  * What `target` touches of CodeDen's home: one of its credential files (or a folder holding
  * one), anything else in it, or nothing.
  */

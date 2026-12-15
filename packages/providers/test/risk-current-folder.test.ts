@@ -188,7 +188,11 @@ describe("names of three or more dots (#663)", () => {
 
   it("still leave the worktree with `..`, and with other names starting with `..`", () => {
     for (const ctx of [posix, gitBash]) {
-      asksAtBoth(["rm -rf ../x", "ls ..", "rm -rf ..x", "mkdir -p ..$HOME", "cat ../other/x"], ctx);
+      asksAtBoth(["rm -rf ../x", "rm -rf ..x", "mkdir -p ..$HOME"], ctx);
+      // #50: reading the folders around the worktree runs at Full, asks at Auto.
+      for (const command of ["ls ..", "cat ../other/x"]) {
+        expect(levels(command, ctx), command).toBe("auto/-");
+      }
     }
     expect(classifyCommand("go test ../...", posix)).toMatchObject({ codeden: true });
   });

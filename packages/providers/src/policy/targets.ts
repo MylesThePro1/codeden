@@ -6,6 +6,7 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
 } from "./codeden-home";
@@ -81,7 +82,24 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
  */
 export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
   const access = codedenAccess(target, forReading(ctx));
-  if (access) return credentialsRisk(`Reads ${CODEDEN_WHAT[access]}: ${target}`);
+  if (access === "credentials") {
+    return credentialsRisk(`Reads ${CODEDEN_WHAT.credentials}: ${target}`);
+  }
+  if (access === "home") {
+    // Full may read CodeDen's home and other sessions' worktrees (#50); Auto still asks, and
+    // read-only sessions refuse it like any access to CodeDen's home. A secret-looking name
+    // stays a credentials read.
+    if (isSecretPath(target) || looksCredential(target, ctx)) {
+      return credentialsRisk(`Reads ${CODEDEN_WHAT.home}: ${target}`);
+    }
+    return {
+      risky: true,
+      action: "outside_worktree",
+      reason: `Reads ${CODEDEN_WHAT.home}: ${target}`,
+      codeden: true,
+      fullAllows: true,
+    };
+  }
   if (touchesProviderLogin(target, ctx)) return loginRisk(`Reads an agent CLI's login: ${target}`);
   if (isSecretPath(target)) return risky("secrets", `Reads the secrets file ${target}`);
   return SAFE;

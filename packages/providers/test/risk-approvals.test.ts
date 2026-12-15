@@ -149,9 +149,12 @@ describe("today's approvals", () => {
     ).toBe(false);
   });
 
-  it("gh pr view > /tmp/pr7.md && sed -i …: asked (outside the worktree), now allowed (temp)", () => {
-    const command =
-      'gh pr view 7 --json body -q .body > /tmp/pr7.md && sed -i \'s/through the transition column/through the transcript column/\' /tmp/pr7.md && grep -c "transition column" /tmp/pr7.md; gh pr edit 7 --body-file /tmp/pr7.md >/dev/null && gh pr view 7 --json body -q .body | grep -n "inherited" ';
-    expect(verdict(command, { ...worktree("921a6a4d"), shell: "posix" })).toBeNull();
+  it("gh pr view > /tmp/pr7.md && sed -i …: the temp writes run, the gh edit asks", () => {
+    const ctx = { ...worktree("921a6a4d"), shell: "posix" as const };
+    const temp =
+      "gh pr view 7 --json body -q .body > /tmp/pr7.md && sed -i 's/through the transition column/through the transcript column/' /tmp/pr7.md && grep -c \"transition column\" /tmp/pr7.md";
+    expect(verdict(temp, ctx)).toBeNull();
+    // Editing the pull request is an external action, which Full asks about too (#50).
+    expect(verdict("gh pr edit 7 --body-file /tmp/pr7.md", ctx)).toMatch(/^other:/);
   });
 });
