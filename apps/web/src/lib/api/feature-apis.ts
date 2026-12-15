@@ -19,6 +19,10 @@ import type {
   BrowserTabsResponse,
   BrowserViewportSize,
   CreateGithubIssueRequest,
+  CreateProjectGroupRequest,
+  CrossProjectChangePreview,
+  CrossProjectChangeResult,
+  DeleteProjectGroupResponse,
   DevServersResponse,
   GithubConnection,
   GithubIssue,
@@ -48,6 +52,9 @@ import type {
   MergePrResponse,
   Notice,
   Overview,
+  ProjectGroup,
+  ProjectGroupStatus,
+  ProjectGroupsResponse,
   ProjectStatus,
   RoleMessageResponse,
   SecretKey,
@@ -247,6 +254,25 @@ export interface OrchestrationApi {
   sendOnceBatches(): Promise<SendOnceBatchesResponse>;
   /** One sent batch with its parts' live statuses, for following it until done. */
   sendOnceBatch(batchId: string): Promise<SendOnceBatch>;
+  /** Project groups (#34): the owner's organisation of related projects. */
+  projectGroups(): Promise<ProjectGroupsResponse>;
+  createProjectGroup(request: CreateProjectGroupRequest): Promise<ProjectGroup>;
+  renameProjectGroup(groupId: string, name: string): Promise<ProjectGroup>;
+  deleteProjectGroup(groupId: string): Promise<DeleteProjectGroupResponse>;
+  /** Add a project to a group; adding one already in it changes nothing. */
+  addProjectToGroup(groupId: string, projectId: string): Promise<ProjectGroup>;
+  /** Remove a project from a group; deletes no work, sessions or history in it. */
+  removeProjectFromGroup(groupId: string, projectId: string): Promise<ProjectGroup>;
+  /** The group's projects together, each with its status and needs-you count. */
+  projectGroupStatus(groupId: string): Promise<ProjectGroupStatus>;
+  /** Plan a cross-project change from a group: one brief in, one part per project out. */
+  previewCrossProjectChange(groupId: string, brief: string): Promise<CrossProjectChangePreview>;
+  /** Send the planned parts; each part is tracked like a Send once part until done. */
+  sendCrossProjectChange(
+    groupId: string,
+    previewId: string,
+    parts: SendOncePart[],
+  ): Promise<CrossProjectChangeResult>;
 }
 
 // ------------------------------------------------------------------ GitHub (§9)

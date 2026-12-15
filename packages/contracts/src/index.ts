@@ -51,6 +51,7 @@ export * from "./network";
 export * from "./orchestration";
 export * from "./orchestration-api";
 export * from "./project-config";
+export * from "./project-groups";
 export * from "./projects-api";
 export * from "./provider";
 export * from "./provider-history";

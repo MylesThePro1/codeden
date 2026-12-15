@@ -181,6 +181,41 @@ export class SendOnceService {
       id: `so_${randomUUID()}`,
       originalText: trimmed,
       parts: splitInstruction(trimmed, this.activeProjects()),
+      groupId: null,
+      createdAt: new Date().toISOString(),
+    };
+    this.previews.set(preview.id, preview);
+    return preview;
+  }
+
+  /**
+   * A preview planned from a project group (#34): the brief goes to each project as its own
+   * part, in the order given — no splitting by mention. Sent through {@link send}, so its batch
+   * carries the group and is tracked like any Send once batch.
+   */
+  previewForProjects(
+    text: string,
+    projects: { id: string; name: string }[],
+    groupId: string,
+  ): SendOncePreview {
+    const trimmed = text.trim();
+    if (!trimmed) throw badRequest("Write a brief for the cross-project change", "empty_brief");
+    if (!projects.length) {
+      throw badRequest("This group has no active projects to send to", "group_has_no_projects");
+    }
+    const preview: SendOncePreview = {
+      id: `so_${randomUUID()}`,
+      originalText: trimmed,
+      parts: projects.map((project) => ({
+        id: `sop_${randomUUID()}`,
+        projectId: project.id,
+        projectName: project.name,
+        text: trimmed,
+        title: titleOf(trimmed),
+        assigned: true,
+        reason: null,
+      })),
+      groupId,
       createdAt: new Date().toISOString(),
     };
     this.previews.set(preview.id, preview);
@@ -215,11 +250,15 @@ export class SendOnceService {
 
   /**
    * Send the edited preview: start one agent session per assigned part and record the batch.
-   * A part that cannot start reports why and does not stop the others.
+   * A part that cannot start reports why and does not stop the others. `groupId`, when given
+   * (a cross-project change, #34), must be the group the preview was planned from.
    */
-  async send(previewId: string, parts: SendOncePart[]): Promise<SendOnceResult> {
+  async send(previewId: string, parts: SendOncePart[], groupId?: string): Promise<SendOnceResult> {
     const preview = this.previews.get(previewId);
     if (!preview) throw notFound("Preview not found", "preview_not_found");
+    if (groupId !== undefined && preview.groupId !== groupId) {
+      throw badRequest("This preview was not planned from that group", "preview_not_for_group");
+    }
     if (!parts.length) throw badRequest("Keep at least one part", "no_parts");
     // Claim the preview before the first await, so a second send of it finds nothing to send.
     this.previews.delete(previewId);
@@ -245,6 +284,8 @@ export class SendOnceService {
     const batch: SendOnceBatch = {
       id: `sob_${randomUUID()}`,
       originalText: preview.originalText,
+      // A cross-project change keeps its group (#34); a plain Send once batch has none.
+      ...(preview.groupId ? { groupId: preview.groupId } : {}),
       createdAt: new Date().toISOString(),
       items,
       unassigned,
@@ -329,6 +370,16 @@ export class SendOnceService {
     const row = this.deps.db.select().from(sendOnceBatches).where(eq(sendOnceBatches.id, id)).get();
     if (!row) throw notFound("Batch not found", "batch_not_found");
     return this.refresh(row.batch);
+  }
+
+  /** The batches sent from one project group (#34), newest first, statuses refreshed. */
+  listForGroup(groupId: string, limit = 5): SendOnceBatch[] {
+    const rows = this.deps.db.select().from(sendOnceBatches).all();
+    return rows
+      .filter((r) => r.batch.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit)
+      .map((r) => this.refresh(r.batch));
   }
 
   /** Recent batches, newest first, with statuses refreshed from their sessions. */
