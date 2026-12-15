@@ -18,6 +18,7 @@ import { classifyInstall } from "./installs";
 import { itemWrites } from "./item-writes";
 import { MAX_LOCATIONS, moveTo } from "./locations";
 import { isInside, isSecretPath, resolveAgainst } from "./paths";
+import { powershellRunsCode } from "./powershell-reads";
 import { projectConfigCommand } from "./project-config";
 import { providerLoginCommand } from "./provider-logins";
 import { dotnetWrites } from "./ps-dotnet";
@@ -81,6 +82,11 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
   // Every part is weighed, and the most severe verdict returned (#627): a risk Full allows (a
   // downloaded script, a force push) must not hide a later write outside the worktree.
   const found: RiskAssessment[] = [];
+  // The call operator runs what a variable or expression names (`& $cmd`, `. $profile`), also
+  // inside a block. The lexer ends the command at `&`, so the parsed words no longer show it.
+  if (/(?:^|[;|&{(\r\n])\s*[&.]\s+\$/.test(command)) {
+    found.push(risky("other", "Runs a command that is only known when it runs"));
+  }
   if (
     /\b(iex|invoke-expression)\b[^|]*\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/i.test(
       command,
@@ -218,6 +224,10 @@ function classifyActions(
   if (cmd.unparsed && programDenial(bin, args) !== undefined) {
     found.push(risky("other", "Runs a block that never closes, so what it runs can't be read"));
   }
+  // PowerShell code run from a block, a member name or an expression asks wherever it runs:
+  // the other checks see the commands it spells out, not the ones it builds.
+  const powershell = powershellRunsCode(cmd);
+  if (powershell) found.push(risky("other", powershell));
 
   // Inline scripts (`bash -c "…"`, `eval "…"`), the commands of cmd's `for` loop, what
   // Start-Process starts, a script read on the input and what another tool runs (`./ran-scripts`).

@@ -413,9 +413,9 @@ describe("CodeDen's own credential files: every level", () => {
         });
       }
     }
-    // Under Full an ordinary secrets read still runs.
-    expect(new ClaudePolicy("full", posix).gate("Read", { file_path: ".env" }).ask).toBe(false);
-    expect(new ClaudePolicy("full", posix).gate("Bash", { command: "cat .env" }).ask).toBe(false);
+    // Under Full an ordinary secrets read asks too: secrets are in the dangerous set (#17).
+    expect(new ClaudePolicy("full", posix).gate("Read", { file_path: ".env" }).ask).toBe(true);
+    expect(new ClaudePolicy("full", posix).gate("Bash", { command: "cat .env" }).ask).toBe(true);
   });
 
   it("Claude refuses them at Read-only and for the orchestrator and PMs", () => {
@@ -513,8 +513,9 @@ describe("CodeDen's own credential files: every level", () => {
       expect(new OpenCodePolicy("full", posix).decide(outside("/home/me/other/*"))).toEqual({
         kind: "allow",
       });
-      expect(new OpenCodePolicy("full", posix).decide(shell("cat .env"))).toEqual({
-        kind: "allow",
+      expect(new OpenCodePolicy("full", posix).decide(shell("cat .env"))).toMatchObject({
+        kind: "ask",
+        action: "secrets",
       });
     });
 
@@ -575,6 +576,6 @@ describe("CodeDen's own credential files: every level", () => {
         level,
       ).toBe(false);
     }
-    expect(levelAllows("full", commandRisk(["cat .env"], posix))).toBe(true);
+    expect(levelAllows("full", commandRisk(["cat .env"], posix))).toBe(false);
   });
 });

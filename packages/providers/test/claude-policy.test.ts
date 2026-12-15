@@ -73,9 +73,12 @@ describe("ClaudePolicy", () => {
     expect(new ClaudePolicy("full", ctx).gate("Write", { file_path: "/tmp/.env" }).ask).toBe(true);
   });
 
-  it("full asks only for writes outside the worktree (temp counts as inside, but not its secrets)", () => {
+  it("full asks only for the dangerous set and writes outside the worktree", () => {
     const p = new ClaudePolicy("full", ctx);
-    expect(p.gate("Bash", { command: "git push --force" }).ask).toBe(false);
+    expect(p.gate("Bash", { command: "git push --force" })).toMatchObject({
+      ask: true,
+      action: "git_destructive",
+    });
     expect(p.gate("Bash", { command: "npm i -g x" }).ask).toBe(false);
     expect(p.gate("Write", { file_path: "/etc/x" })).toMatchObject({
       ask: true,
@@ -83,8 +86,8 @@ describe("ClaudePolicy", () => {
     });
     expect(p.gate("Write", { file_path: "/tmp/x/probe.ts" }).ask).toBe(false);
     expect(p.gate("Bash", { command: "pnpm build > /tmp/build.log" }).ask).toBe(false);
-    // Inside the worktree nothing asks, secrets included (§11.2).
-    expect(p.gate("Read", { file_path: ".env" }).ask).toBe(false);
+    // Reading a secret asks at Full too; writing one in the worktree is ordinary work.
+    expect(p.gate("Read", { file_path: ".env" })).toMatchObject({ ask: true, action: "secrets" });
     expect(p.gate("Write", { file_path: ".env" }).ask).toBe(false);
     // A secrets file in temp is still outside the worktree.
     expect(p.gate("Write", { file_path: "/tmp/.env" })).toMatchObject({
@@ -140,14 +143,16 @@ describe("ClaudePolicy", () => {
   it("switches level for the next call and keeps allow_session decisions", () => {
     const p = new ClaudePolicy("auto", ctx);
     const outside = { command: "cp build/app /usr/local/bin/app" };
+    const install = { command: "npm i -g x" };
     const push = { command: "git push --force" };
-    expect(p.gate("Bash", push).ask).toBe(true);
+    expect(p.gate("Bash", install).ask).toBe(true);
     p.allowForSession("Bash", { command: "pnpm test" });
 
     p.setAutonomy("full");
     expect(p.level).toBe("full");
-    expect(p.gate("Bash", push).ask).toBe(false);
-    expect(p.needsUser("Bash", push).ask).toBe(false);
+    expect(p.gate("Bash", install).ask).toBe(false);
+    expect(p.needsUser("Bash", install).ask).toBe(false);
+    expect(p.gate("Bash", push)).toMatchObject({ ask: true, action: "git_destructive" });
     expect(p.gate("Bash", outside)).toMatchObject({ ask: true, action: "outside_worktree" });
 
     p.setAutonomy("supervised");
