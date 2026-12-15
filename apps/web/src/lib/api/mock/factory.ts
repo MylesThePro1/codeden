@@ -15,6 +15,7 @@ import {
   isFactoryMode,
   lessonKey,
   parseVision,
+  proofDelivery,
   type ReviewVerdict,
   type SpecApproval,
 } from "@codeden/contracts";
@@ -441,6 +442,41 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       output: "",
     }),
     item: (id, itemId) => delay({ item: item(id, itemId), cost: find(id, itemId).cost }),
+    proof: () =>
+      delay({
+        entries: world.snapshot.projects
+          .filter((p) => isFactoryMode(p.autonomyMode))
+          .flatMap((p) => {
+            const s = status(p.id);
+            return [...s.recent, ...s.inProgress.filter((w) => w.stage === "watching")].map((w) => {
+              const full = item(p.id, w.id);
+              return {
+                projectId: p.id,
+                projectName: p.name,
+                itemId: w.id,
+                title: w.title,
+                stage: w.stage,
+                delivery: proofDelivery(full),
+                note: w.note,
+                reason: w.reason,
+                issue: w.issue,
+                pr: w.pr,
+                checks: full.checks,
+                verdict: full.review?.verdict ?? null,
+                sessionIds: full.sessionIds,
+                mergedAt: w.mergedAt,
+                finishedAt: w.finishedAt,
+                updatedAt: w.updatedAt,
+              };
+            });
+          })
+          .sort((a, b) =>
+            (b.finishedAt ?? b.mergedAt ?? b.updatedAt).localeCompare(
+              a.finishedAt ?? a.mergedAt ?? a.updatedAt,
+            ),
+          )
+          .slice(0, 30),
+      }),
     screenshots: (id) =>
       delay(
         id === "p-storefront"

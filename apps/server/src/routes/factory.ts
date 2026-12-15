@@ -6,6 +6,7 @@ import {
   type FactoryItemStepTimes,
   type FactoryLessonResponse,
   FactoryPreview,
+  FactoryProofResponse,
   FactoryRetryOptions,
   type FactoryScorecard,
   FactoryScorecardQuery,
@@ -197,16 +198,21 @@ export function projectFactoryRoutes(s: AppServices) {
 }
 
 /**
- * `/api/factory`: the global kill switch (Stop now only: 400 `drain_per_project` for a drain)
- * and **Finish and pause** for every factory project at once (safe restart, #18).
+ * `/api/factory`: the global kill switch (Stop now only: 400 `drain_per_project` for a drain),
+ * **Finish and pause** for every factory project at once (safe restart, #18), and the Control
+ * page's proof (finished work with its checks, #30).
  */
 export function factoryRoutes(s: AppServices) {
-  return new Hono()
-    .post("/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
-      const { on, mode, resumeAfterRestart } = c.req.valid("json");
-      return c.json(await s.factory.setGlobalKillSwitch(on, mode, resumeAfterRestart));
-    })
-    .post("/finish-and-pause", async (c) =>
-      c.json(FinishAndPauseResponse.parse(await s.factory.finishAndPause())),
-    );
+  return (
+    new Hono()
+      .post("/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
+        const { on, mode, resumeAfterRestart } = c.req.valid("json");
+        return c.json(await s.factory.setGlobalKillSwitch(on, mode, resumeAfterRestart));
+      })
+      .post("/finish-and-pause", async (c) =>
+        c.json(FinishAndPauseResponse.parse(await s.factory.finishAndPause())),
+      )
+      // Proof (#30): finished work across projects with its recorded checks and merged-vs-live.
+      .get("/proof", (c) => c.json(FactoryProofResponse.parse(s.factory.proof())))
+  );
 }
