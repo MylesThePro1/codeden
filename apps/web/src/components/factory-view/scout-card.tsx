@@ -33,7 +33,7 @@ export function ScoutCard({ scout, projectId }: { scout: ScoutStatus; projectId:
           <Link
             to="/sessions/$sessionId"
             params={{ sessionId: scout.sessionId }}
-            className="text-[12px] font-medium hover:underline"
+            className="inline-flex items-center text-[12px] font-medium hover:underline pointer-coarse:min-h-11"
           >
             Scout
           </Link>
@@ -56,7 +56,7 @@ export function ScoutCard({ scout, projectId }: { scout: ScoutStatus; projectId:
               <Link
                 to="/sessions/$sessionId"
                 params={{ sessionId: l.sessionId }}
-                className="flex items-center gap-1 rounded-full border border-border bg-surface px-1.5 text-[10px] leading-4 hover:border-primary/50"
+                className="flex items-center gap-1 rounded-full border border-border bg-surface px-1.5 text-[10px] leading-4 hover:border-primary/50 pointer-coarse:min-h-11 pointer-coarse:px-2.5"
                 title={
                   l.reported
                     ? "Reported its findings"
@@ -81,7 +81,11 @@ export function ScoutCard({ scout, projectId }: { scout: ScoutStatus; projectId:
           ))}
         </ul>
       )}
-      <HeldFollowUps projectId={projectId} held={scout.heldFollowUps} className="mt-1 block" />
+      <HeldFollowUps
+        projectId={projectId}
+        held={scout.heldFollowUps}
+        className="mt-1 inline-flex items-center pointer-coarse:min-h-11"
+      />
     </div>
   );
 }
