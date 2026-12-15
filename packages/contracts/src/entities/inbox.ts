@@ -56,6 +56,37 @@ export type InboxItemStatus = z.infer<typeof InboxItemStatus>;
 export const InboxNotify = z.enum(["needs_you", "failure", "factory", "automation"]);
 export type InboxNotify = z.infer<typeof InboxNotify>;
 
+/**
+ * A factory decision's question, answerable from the inbox: what it would have asked, what it
+ * recommends, and up to three short answers to pick from (`options` 0-3).
+ */
+export const InboxDecision = z.object({
+  question: z.string().min(1),
+  recommendation: z.string(),
+  options: z.array(z.string()).max(3).default([]),
+});
+export type InboxDecision = z.infer<typeof InboxDecision>;
+
+/**
+ * The key two factory questions are the same under: case, spacing and trailing punctuation
+ * ignored. Repeats from several projects merge by it, and a project never asks one twice.
+ */
+export function normalizeInboxQuestion(question: string): string {
+  return question
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\s.?!:;,…]+$/u, "");
+}
+
+/** Whether an inbox item is a factory decision (raised by `factory_record_decision`). */
+export function isFactoryDecision(
+  item: Pick<InboxItem, "kind" | "decision">,
+): item is Pick<InboxItem, "kind" | "decision"> & { decision: InboxDecision } {
+  return item.kind === "message" && item.decision !== null && item.decision !== undefined;
+}
+
 /** One thing waiting on the user. Links to its session, issue and PR and is answerable in place. */
 export const InboxItem = z.object({
   id: Id,
@@ -76,6 +107,11 @@ export const InboxItem = z.object({
   issue: GitHubIssueRef.nullable(),
   pr: GitHubPrRef.nullable(),
   automationRunId: Id.nullable(),
+  /**
+   * The structured question of a factory decision (`InboxDecision`), answerable in place;
+   * absent or null on every other item.
+   */
+  decision: InboxDecision.nullable().optional(),
   /**
    * How many times it happened; absent means once (`inboxAttempts`). A session has one
    * `run_failed` item: a later failure of the same session (a failed Retry, another crash)

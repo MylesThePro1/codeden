@@ -107,6 +107,7 @@ export const MergeCheckName = z.enum([
   "tests",
   "test_results",
   "review",
+  "owner_comment",
   "security",
   "ui_evidence",
   "size",
@@ -748,6 +749,8 @@ export const FactoryDecisionRequest = z.object({
   /** Why, grounded in the vision. */
   reasoning: z.string().min(1).max(4_000),
   needsHuman: z.boolean().default(false),
+  /** Up to three short answers the user can pick from in the inbox. */
+  options: z.array(z.string().min(1).max(80)).max(3).default([]),
 });
 export type FactoryDecisionRequest = z.infer<typeof FactoryDecisionRequest>;
 
