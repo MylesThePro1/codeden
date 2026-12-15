@@ -180,6 +180,9 @@ export class PrFeedbackService {
       if (feedback.length === 0) continue;
       const found = pr.sessionId ? this.deps.repo.find(pr.sessionId) : undefined;
       if (!found || !receivesPrFeedback(found.session)) continue;
+      // An opted-in PR watch (#93) supersedes this: it notices the same transitions (and
+      // more) as a batched notice instead of telling the agent to fix them.
+      if (found.session.prWatch) continue;
       for (const item of feedback) await this.deliver(found.session, pr, item);
     }
   }

@@ -481,6 +481,12 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
+    // The mock carries no cross-project day state: a quiet day, said plainly.
+    async dailyControlSummary() {
+      const now = new Date();
+      const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      return { day, generatedAt: now.toISOString(), projects: [] };
+    },
 
     async updateSettings(patch: SettingsPatch) {
       const settings = Settings.parse(deepMerge(world.snapshot.settings, patch));

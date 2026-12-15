@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "72cba232-e91c-427f-9323-c0fc325b7db3",
+  "id": "6184b62e-b820-4b6a-90e0-e95e6c8a8584",
   "prevIds": [
-    "8c046ca0-d01c-4e4b-bbfd-7c47b9a5cdf7"
+    "5d101ff6-4175-4fd3-8861-8c615ee645da"
   ],
   "ddl": [
     {
@@ -1689,6 +1689,16 @@
     {
       "table": "sessions",
       "name": "plan_mode",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
+      "name": "pr_watch",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
