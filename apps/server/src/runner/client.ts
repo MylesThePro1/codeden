@@ -226,12 +226,18 @@ export class RunnerClient {
     this.stopped = false;
     this.abort = new AbortController();
     await this.connectLoop();
-    if (this.current.state !== "connected") throw this.unavailable("was stopped while connecting");
+    // A draining runner completed its handshake too (#66): it is being replaced, and the
+    // reconnect loop is already on it.
+    if (this.current.state !== "connected" && this.current.state !== "draining") {
+      throw this.unavailable("was stopped while connecting");
+    }
   }
 
-  /** Resolve when connected (immediately if already). */
+  /** Resolve when connected (immediately if already; a draining runner answers too, #66). */
   waitForConnection(): Promise<void> {
-    if (this.current.state === "connected") return Promise.resolve();
+    if (this.current.state === "connected" || this.current.state === "draining") {
+      return Promise.resolve();
+    }
     return new Promise((resolve) => this.connectedWaiters.push(resolve));
   }
 
@@ -241,7 +247,10 @@ export class RunnerClient {
     timeoutMs = 30_000,
   ): Promise<RunnerCommandResult<N>> {
     const transport = this.transport;
-    if (!transport || this.current.state !== "connected") {
+    // A draining runner is still connected (#66): it answers (or refuses new work itself,
+    // which the launcher queues, #27), so its commands go out; only a runner that is away
+    // fails here, naming the drain while one is planned.
+    if (!transport || (this.current.state !== "connected" && this.current.state !== "draining")) {
       throw this.unavailable("is not connected");
     }
     const id = randomUUID();
@@ -288,7 +297,7 @@ export class RunnerClient {
   /** Ask the runner process to exit, then disconnect. */
   async shutdownRunner(timeoutMs = 10_000): Promise<void> {
     const pid = this.runnerPid;
-    if (this.current.state === "connected") {
+    if (this.current.state === "connected" || this.current.state === "draining") {
       await this.request({ name: "runner.shutdown" }, 5_000).catch(() => undefined);
     }
     await this.stop();
@@ -462,7 +471,7 @@ export class RunnerClient {
     if (transport && this.dropped.has(transport) && reason === undefined) return;
     // A transport a newer one replaced changes nothing (`stop` clears it before closing).
     if (this.transport !== undefined && this.transport !== transport) return;
-    const wasConnected = this.current.state === "connected";
+    const wasConnected = this.current.state === "connected" || this.current.state === "draining";
     this.transport = undefined;
     this.stopWatchdog();
     if (wasConnected && this.runnerId) {
@@ -564,8 +573,12 @@ export class RunnerClient {
         },
       },
     ]);
+    // Draining from the first moment (#66): the runner says so in `welcome`, or this server
+    // is about to ask it to drain for a version-mismatch restart (`afterHandshake`).
+    const draining =
+      msg.draining || (msg.runnerVersion !== CODEDEN_VERSION && this.opts.launch !== null);
     this.setStatus({
-      state: "connected",
+      state: draining ? "draining" : "connected",
       runnerId: msg.runnerId,
       version: msg.runnerVersion,
       providers: msg.providers,
@@ -645,6 +658,7 @@ export class RunnerClient {
     }
     for (const msg of result.stored) {
       if (msg.event.kind === "pty.exited") guard?.ptyExited(msg.event.ptyId);
+      if (msg.event.kind === "runner.draining") this.noteDraining();
     }
     this.lastAckedSeq = Math.max(this.lastAckedSeq, result.ackSeq);
     this.send({ type: "ack", seq: result.ackSeq });
@@ -668,6 +682,7 @@ export class RunnerClient {
         } else if (msg.event.kind === "pty.exited") {
           guard?.ptyExited(msg.event.ptyId);
         }
+        if (!refused && msg.event.kind === "runner.draining") this.noteDraining();
       } catch (error) {
         // Not acked: the runner keeps it journaled and redelivers it after a reconnect.
         this.opts.log?.(`runner: failed to store event ${msg.seq}: ${String(error)}`);
@@ -827,12 +842,22 @@ export class RunnerClient {
     }
   }
 
+  /** The runner announced its drain (`runner.draining` event): show it as draining (#66). */
+  private noteDraining(): void {
+    if (this.current.state !== "connected") return;
+    this.setStatus({ ...this.current, state: "draining" });
+  }
+
   /**
    * `runner_unavailable`: "Runner is not connected" for the home runner, "Runner rn-1 (docker,
-   * runner r-1) is not connected" for another one.
+   * runner r-1) is not connected" for another one. While the runner is draining for a planned
+   * restart the error names the drain instead (#66): "Runner is draining for a restart".
    */
   private unavailable(what: string): RunnerCommandError {
     const name = this.opts.describe?.() ?? "Runner";
+    if (this.current.state === "draining") {
+      return new RunnerCommandError("draining", `${name} is draining for a restart`);
+    }
     return new RunnerCommandError("runner_unavailable", `${name} ${what}`);
   }
 
