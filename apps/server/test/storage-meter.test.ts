@@ -100,6 +100,20 @@ test("skips unchanged subdirectories by mtime during re-measure", async () => {
   expect((await meter.measurePath(root)).bytes).toBe(7);
 });
 
+test("a deep change under an unchanged root is measured after a restart", async () => {
+  const root = join(home, "wt", "project", "a");
+  const deep = join(root, "src", "mod");
+  mkdirSync(deep, { recursive: true });
+  writeFileSync(join(deep, "file.ts"), "x".repeat(100));
+  const first = new StorageMeter(home);
+  expect(await first.refresh()).toBe(100);
+
+  writeFileSync(join(deep, "added.ts"), "y".repeat(15_000));
+  utimesSync(deep, new Date(), new Date());
+  const second = new StorageMeter(home);
+  expect(await second.refresh()).toBe(15_100);
+});
+
 test("a restart reuses the saved root sizes and skips unchanged workspaces", async () => {
   const root = join(home, "wt", "project", "a");
   writeFileSync(join(root, "file.ts"), "hello");
