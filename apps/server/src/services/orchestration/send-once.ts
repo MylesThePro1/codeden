@@ -47,6 +47,9 @@ export function partDone(status: SendOncePartStatus): boolean {
   return SETTLED.has(status) || status === "idle" || status === "conflict";
 }
 
+/** Part statuses that are not a tracked session of their own; reads keep what the send recorded. */
+const NOT_TRACKED: ReadonlySet<SendOncePartStatus> = new Set(["conflict", "skipped", "unassigned"]);
+
 const MAX_TITLE = 80;
 
 function titleOf(text: string): string {
@@ -218,6 +221,8 @@ export class SendOnceService {
     const preview = this.previews.get(previewId);
     if (!preview) throw notFound("Preview not found", "preview_not_found");
     if (!parts.length) throw badRequest("Keep at least one part", "no_parts");
+    // Claim the preview before the first await, so a second send of it finds nothing to send.
+    this.previews.delete(previewId);
     const projects = new Map(this.activeProjects().map((p) => [p.id, p]));
     const items: SendOnceResultItem[] = [];
     const unassigned: SendOnceUnassigned[] = [];
@@ -245,7 +250,6 @@ export class SendOnceService {
       unassigned,
     };
     this.deps.store.append([{ sessionId: null, type: "send_once.sent", payload: { batch } }]);
-    this.previews.delete(previewId);
     return { previewId, batchId: batch.id, items, unassigned };
   }
 
@@ -338,7 +342,9 @@ export class SendOnceService {
     return {
       ...batch,
       items: batch.items.map((item) => {
-        if (!item.sessionId) return item;
+        // Not a session of its own: a conflict points at other work (link only), a skipped
+        // part never started. Their status is what the send recorded, not the other session's.
+        if (!item.sessionId || NOT_TRACKED.has(item.status)) return item;
         const session: Session | undefined = this.deps.repo.find(item.sessionId)?.session;
         if (!session) {
           return {
