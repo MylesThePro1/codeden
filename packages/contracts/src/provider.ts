@@ -107,6 +107,54 @@ export const ProviderCapabilities = z.object({
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
+/**
+ * Whether a model may be trained on what is sent to it (#10). `unknown` is honest: no source
+ * CodeDen trusts has stated a policy, so none is invented.
+ */
+export const ModelTraining = z.enum(["may-train", "no-train", "unknown"]);
+export type ModelTraining = z.infer<typeof ModelTraining>;
+
+/** Whether a model keeps what is sent to it (#10); `unknown` when unstated. */
+export const ModelRetention = z.enum(["kept", "not-kept", "unknown"]);
+export type ModelRetention = z.infer<typeof ModelRetention>;
+
+/**
+ * A model's data-use label (#10): training and retention, with the source that states them and
+ * the date they were last checked (a `YYYY-MM-DD` string, null when no source is known). Every
+ * field defaults to unknown/null, so a model with no catalogued policy still carries a label.
+ */
+export const ModelDataPolicy = z.object({
+  training: ModelTraining.default("unknown"),
+  retention: ModelRetention.default("unknown"),
+  source: z.string().nullable().default(null),
+  checkedAt: z.string().nullable().default(null),
+});
+export type ModelDataPolicy = z.infer<typeof ModelDataPolicy>;
+
+/** The label of a model whose policy nobody has checked. */
+export const UNKNOWN_MODEL_DATA_POLICY: ModelDataPolicy = {
+  training: "unknown",
+  retention: "unknown",
+  source: null,
+  checkedAt: null,
+};
+
+/** Whether `model` is known to may train on what it is sent (absent/unknown: not known to). */
+export function modelMayTrain(model: Pick<ModelInfo, "dataPolicy"> | null | undefined): boolean {
+  return model?.dataPolicy?.training === "may-train";
+}
+
+/**
+ * Whether a project blocks models that may train (#10). Repository visibility is not stored, so
+ * this fails closed: on by default, and absent (an older payload) counts as on. A public
+ * project's owner turns it off in project settings.
+ */
+export function projectBlocksTraining(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+): boolean {
+  return project?.blockTrainingModels !== false;
+}
+
 /** A model a provider offers. */
 export const ModelInfo = z.object({
   id: z.string(),
@@ -124,6 +172,11 @@ export const ModelInfo = z.object({
   defaultEffort: ReasoningEffort.optional(),
   isDefault: z.boolean().optional(),
   contextWindow: z.int().positive().optional(),
+  /**
+   * The model's data-use label (#10), prefaulted to unknown so every model carries one and
+   * payloads from before it existed still parse.
+   */
+  dataPolicy: ModelDataPolicy.prefault(UNKNOWN_MODEL_DATA_POLICY),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;
 

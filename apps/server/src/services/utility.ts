@@ -164,6 +164,11 @@ export class ProviderUtilityService implements UtilityService {
     private readonly deps: {
       settings: () => Settings;
       oneShot: OneShotPort;
+      /**
+       * The machine is busy (every start slot taken, more waiting): optional side jobs such as
+       * titles and follow-up suggestions are skipped rather than competing with agents (#5).
+       */
+      busy?: () => boolean;
       /** Utility failures: always visible (the server log), since they change what users get. */
       warn?: (message: string) => void;
       /** The clock (tests move it); `Date.now` by default. */
@@ -209,6 +214,7 @@ export class ProviderUtilityService implements UtilityService {
 
   async sessionTitle(ctx: TurnContext): Promise<string | null> {
     if (!this.deps.settings().utilityModel.jobs.sessionTitles) return null;
+    if (this.deps.busy?.()) return null;
     const source = ctx.firstMessage ?? ctx.finalMessage;
     if (!source) return null;
     const out = await this.run(
@@ -225,6 +231,7 @@ export class ProviderUtilityService implements UtilityService {
 
   async suggestFollowups(ctx: TurnContext): Promise<FollowupSuggestion[] | null> {
     if (!this.deps.settings().utilityModel.jobs.followups || !ctx.finalMessage) return null;
+    if (this.deps.busy?.()) return null;
     const files = ctx.changedFiles?.length ? `\nFiles changed: ${ctx.changedFiles.join(", ")}` : "";
     const out = await this.run(
       "follow-ups",

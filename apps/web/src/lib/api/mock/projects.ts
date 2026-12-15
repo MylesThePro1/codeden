@@ -85,6 +85,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         visionPath: ".codeden/VISION.md",
         factoryLimits: defaultFactoryLimits,
         killSwitch: false,
+        blockTrainingModels: true,
         timezone: null,
         agentCiEnv: true,
         execution: { backend: "local" },

@@ -12,6 +12,7 @@ import {
   GitBranch,
   GitFork,
   HardDrive,
+  Loader2,
   Maximize2,
   MoreHorizontal,
   PanelRight,
@@ -45,6 +46,7 @@ import { statusLabel, statusTone } from "@/lib/format";
 import { useProject, useSession } from "@/lib/queries";
 import { MARKDOWN_HINT, useSessionActions } from "@/lib/session-actions";
 import { hasRightPanel } from "@/lib/session-workspace";
+import { startStepText } from "@/lib/start-step";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
@@ -197,6 +199,19 @@ export const ThreadHeader = memo(function ThreadHeader({
       </div>
 
       <div className="ml-1 hidden min-w-0 shrink items-center gap-1.5 overflow-hidden @[36rem]:flex">
+        {session.workspace?.starting && !session.workspace.waiting && (
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1.5 truncate text-xs",
+              session.workspace.starting.stalled ? "text-status-failed" : "text-muted-foreground",
+            )}
+            title={startStepText(session.workspace.starting)}
+            data-testid="start-step"
+          >
+            <Loader2 className="size-3 shrink-0 animate-spin" />
+            <span className="truncate">{startStepText(session.workspace.starting)}</span>
+          </span>
+        )}
         {session.workspace?.waiting && (
           <Link
             to="/settings/$section"

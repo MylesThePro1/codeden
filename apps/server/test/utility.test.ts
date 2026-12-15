@@ -7,7 +7,10 @@ import {
 } from "../src/services/utility";
 
 /** A utility service over one provider whose jobs fail while `failing` says so. */
-function setup(failing: (call: number) => boolean = () => false) {
+function setup(
+  failing: (call: number) => boolean = () => false,
+  busy: () => boolean = () => false,
+) {
   let calls = 0;
   let at = 1_000_000;
   const warnings: string[] = [];
@@ -21,6 +24,7 @@ function setup(failing: (call: number) => boolean = () => false) {
       },
       available: () => ["opencode"],
     },
+    busy,
     warn: (message) => warnings.push(message),
     now: () => at,
   });
@@ -52,5 +56,17 @@ describe("ProviderUtilityService", () => {
     for (let i = 0; i < 5; i++) await env.service.complete("job", "s", "p");
     expect(env.calls()).toBe(5);
     expect(env.warnings.filter((w) => w.includes("pausing"))).toHaveLength(0);
+  });
+
+  it("skips titles and follow-up suggestions while the machine is busy", async () => {
+    let busy = true;
+    const env = setup(undefined, () => busy);
+    const ctx = { firstMessage: "hello", finalMessage: "done" } as never;
+    expect(await env.service.sessionTitle(ctx)).toBeNull();
+    expect(await env.service.suggestFollowups(ctx)).toBeNull();
+    expect(env.calls()).toBe(0);
+    // Free again: the side jobs run.
+    busy = false;
+    expect(await env.service.sessionTitle(ctx)).toBe("answer");
   });
 });

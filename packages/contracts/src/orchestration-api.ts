@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { StartSessionRequest, StartSessionResponse } from "./api";
 import { CheckRounds } from "./checks";
-import { AutonomyLevel, Id, ModelSpeed, ReasoningEffort } from "./common";
+import { AutonomyLevel, Id, ModelSpeed, ReasoningEffort, Timestamp } from "./common";
 import { InboxItemStatus } from "./entities/inbox";
 import { Session } from "./entities/session";
 import { UnpushedWork } from "./execution";
@@ -166,3 +166,59 @@ export const ArchiveSessionResponse = z.object({
   worktree: WorktreeCleanupOutcome,
 });
 export type ArchiveSessionResponse = z.infer<typeof ArchiveSessionResponse>;
+
+/** ── Send once (control page): split a multi-project instruction, preview, then send. ── */
+
+export const SendOncePreviewPart = z.object({
+  projectId: Id.nullable(),
+  projectName: z.string().nullable(),
+  text: z.string(),
+  title: z.string().nullable().optional(),
+  assigned: z.boolean(),
+  reason: z.string().nullable().optional(),
+});
+export type SendOncePreviewPart = z.infer<typeof SendOncePreviewPart>;
+
+export const SendOncePreview = z.object({
+  id: Id,
+  originalText: z.string(),
+  parts: z.array(SendOncePreviewPart),
+  createdAt: Timestamp,
+});
+export type SendOncePreview = z.infer<typeof SendOncePreview>;
+
+export const PreviewSendOnceRequest = z.object({
+  text: z.string().min(1),
+});
+export type PreviewSendOnceRequest = z.infer<typeof PreviewSendOnceRequest>;
+
+export const SendOncePart = z.object({
+  projectId: Id.nullable(),
+  projectName: z.string().nullable().optional(),
+  text: z.string().min(1),
+  title: z.string().nullable().optional(),
+});
+export type SendOncePart = z.infer<typeof SendOncePart>;
+
+export const SendOnceRequest = z.object({
+  previewId: Id,
+  parts: z.array(SendOncePart),
+});
+export type SendOnceRequest = z.infer<typeof SendOnceRequest>;
+
+export const SendOnceResultItem = z.object({
+  projectId: Id.nullable(),
+  projectName: z.string().nullable().optional(),
+  sessionId: Id.nullable().optional(),
+  status: z.enum(["started", "conflict", "failed", "skipped"]),
+  error: z.string().nullable().optional(),
+  link: z.string().nullable().optional(),
+});
+export type SendOnceResultItem = z.infer<typeof SendOnceResultItem>;
+
+export const SendOnceResult = z.object({
+  previewId: Id,
+  items: z.array(SendOnceResultItem),
+  unassigned: z.array(z.object({ text: z.string(), reason: z.string().nullable().optional() })),
+});
+export type SendOnceResult = z.infer<typeof SendOnceResult>;

@@ -1,7 +1,6 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { rename, stat, statfs, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { setImmediate } from "node:timers/promises";
+import { readdirSync, readFileSync } from "node:fs";
+import { lstat, readdir, rename, statfs, writeFile } from "node:fs/promises";
+import { join, sep } from "node:path";
 import type { Settings } from "@codeden/contracts";
 
 export const GiB = 1024 ** 3;
@@ -9,61 +8,108 @@ const REFRESH_MS = 300_000;
 /** Rest at least this many times as long as the last scan took, so a slow disk isn't always scanning. */
 const REST_FACTOR = 10;
 /**
- * A workspace whose root directory still has the same mtime and size is reused for at most this
- * long: a file changed deep inside doesn't touch the root, so the snapshot can't be trusted forever.
+ * A saved tree is trusted for at most this long: a file changed deep inside doesn't touch a
+ * directory's mtime, so a snapshot can't be trusted forever.
  */
-const SKIP_MAX_AGE_MS = 24 * 3600_000;
+const SNAPSHOT_MAX_AGE_MS = 24 * 3600_000;
 const SNAPSHOT_VERSION = 1;
 type Size = { bytes: number; singleLinkBytes: number };
-interface Saved extends Size {
-  path: string;
-  mtimeMs: number;
-  size: number;
-  /** When this path was really walked (a skipped scan doesn't refresh it). */
-  at: number;
-}
+type DirEntry = { mtimeMs: number; bytes: number; singleLinkBytes: number; children: string[] };
+type CacheEntry = { size: Size; at: number };
+/** A measured root and the mtime its tree had, saved so a restart can skip it. */
+type SavedRoot = { path: string; size: Size; at: number; mtimeMs: number | null };
 interface SnapshotFile {
   version: number;
-  entries: Saved[];
+  at: number;
+  roots: SavedRoot[];
 }
+
+const zero: Size = { bytes: 0, singleLinkBytes: 0 };
+
 export async function free(home: string) {
   const fs = await statfs(home);
   return fs.bavail * fs.bsize;
 }
-/**
- * Bytes under `root`, never following links (including pnpm junctions), yielding to the event
- * loop every 8 ms so a big workspace doesn't hold the server.
- */
-async function measure(root: string): Promise<Size> {
+
+async function dirMtime(path: string) {
+  try {
+    const s = await lstat(path);
+    return s.isDirectory() && !s.isSymbolicLink() ? s.mtimeMs : -1;
+  } catch {
+    return -1;
+  }
+}
+
+/** Bound concurrent fs work. */
+function limiter(max: number) {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= max) await new Promise<void>((resolve) => queue.push(resolve));
+    active++;
+    try {
+      return await fn();
+    } finally {
+      active--;
+      queue.shift()?.();
+    }
+  };
+}
+
+const limit = limiter(16);
+
+/** Bound each slice of directory work. Never follow links, including pnpm junctions. */
+async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size> {
+  const rootMtime = await dirMtime(root);
+  if (rootMtime < 0) return zero;
+  const seen = new Set<string>();
   let bytes = 0;
   let singleLinkBytes = 0;
   const stack = [root];
-  let batch = performance.now();
   while (stack.length) {
     const dir = stack.pop() as string;
-    try {
-      const info = lstatSync(dir);
-      if (info.isSymbolicLink() || !info.isDirectory()) continue;
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (performance.now() - batch > 8) {
-          await setImmediate();
-          batch = performance.now();
-        }
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) stack.push(path);
-        else if (entry.isFile()) {
-          const s = lstatSync(path, { throwIfNoEntry: false });
-          if (!s?.isFile()) continue;
-          bytes += s.size;
-          if (s.nlink === 1) singleLinkBytes += s.size;
-        }
-      }
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    const mtimeMs = dir === root ? rootMtime : await limit(() => dirMtime(dir));
+    if (mtimeMs < 0) continue;
+    const cached = dirs.get(dir);
+    if (cached && cached.mtimeMs === mtimeMs) {
+      bytes += cached.bytes;
+      singleLinkBytes += cached.singleLinkBytes;
+      for (const child of cached.children) if (!seen.has(child)) stack.push(child);
+      continue;
     }
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await limit(() => readdir(dir, { withFileTypes: true }));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw e;
+    }
+    let dirBytes = 0;
+    let dirSingle = 0;
+    const children: string[] = [];
+    for (const entry of entries) {
+      const file = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.isSymbolicLink()) continue;
+        children.push(file);
+        if (!seen.has(file)) stack.push(file);
+      } else if (entry.isFile()) {
+        if (entry.isSymbolicLink()) continue;
+        const s = await limit(() => lstat(file).catch(() => null));
+        if (!s?.isFile() || s.isSymbolicLink()) continue;
+        dirBytes += s.size;
+        if (s.nlink === 1) dirSingle += s.size;
+      }
+    }
+    dirs.set(dir, { mtimeMs, bytes: dirBytes, singleLinkBytes: dirSingle, children });
+    bytes += dirBytes;
+    singleLinkBytes += dirSingle;
   }
   return { bytes, singleLinkBytes };
 }
+
 export function children(dir: string) {
   try {
     return readdirSync(dir, { withFileTypes: true })
@@ -79,63 +125,58 @@ export function inventory(home: string) {
     .filter((dir) => dir !== join(base, ".trash"))
     .flatMap(children);
 }
-const key = (path: string) =>
-  process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
 export class StorageMeter {
-  private cache = new Map<string, { size: Promise<Size>; at: number }>();
-  private snapshot = new Map<string, Saved>();
-  private serial = Promise.resolve();
+  private cache = new Map<string, CacheEntry>();
+  private dirs = new Map<string, DirEntry>();
+  private pending = new Map<string, Promise<Size>>();
   private total = 0;
-  /** The roots `total` is the sum of (the workspaces and box backups of the last scan). */
-  private counted = new Set<string>();
   private nextRefresh = 0;
   private refreshing?: Promise<number>;
+  private readonly walk: (path: string) => Promise<Size>;
+  private readonly snapshotPath: string;
   private dirty = false;
   private saving?: Promise<void>;
-  private readonly snapshotPath: string;
   constructor(
     readonly home: string,
-    private readonly sizeOf: (path: string) => Promise<Size> = measure,
-    snapshotPath = join(home, "storage-meter.json"),
+    sizeOf?: (path: string) => Promise<Size>,
   ) {
-    this.snapshotPath = snapshotPath;
-    this.snapshot = this.load();
-    this.recount();
+    this.walk = sizeOf ?? ((path) => measure(path, this.dirs));
+    this.snapshotPath = join(home, "storage-meter.json");
+    this.restore();
   }
   /** Measure `path` again on the next refresh. It doesn't bring that refresh forward (see `blocked`). */
   invalidate(path: string) {
-    const k = key(path);
-    this.cache.delete(k);
-    const saved = this.snapshot.get(k);
-    if (!saved) return;
-    if (this.counted.delete(k)) this.total = Math.max(0, this.total - saved.bytes);
-    this.snapshot.delete(k);
+    this.cache.delete(path);
+    const prefix = path.endsWith(sep) ? path : path + sep;
+    for (const key of this.dirs.keys()) {
+      if (key === path || key.startsWith(prefix)) this.dirs.delete(key);
+    }
     void this.persist();
   }
+  /** Last known size for `path`. Schedules a background measurement when stale or missing. */
   size(path: string) {
-    const k = key(path);
-    const cached = this.cache.get(k);
-    if (cached && Date.now() - cached.at < REFRESH_MS) return cached.size;
-    const saved = this.snapshot.get(k);
-    if (saved && Date.now() - saved.at < REFRESH_MS) {
-      const size = Promise.resolve<Size>(saved);
-      this.cache.set(k, { size, at: saved.at });
-      return size;
+    const cached = this.cache.get(path);
+    if (cached && Date.now() - cached.at < REFRESH_MS) return Promise.resolve(cached.size);
+    if (cached) {
+      void this.enqueue(path).catch(() => undefined);
+      return Promise.resolve(cached.size);
     }
-    const size = this.serial
-      .then(() => this.sizeOf(path))
-      .then(async (measured) => {
-        await this.remember(k, path, measured);
-        return measured;
-      });
-    this.serial = size.then(
-      () => {},
-      () => {
-        this.cache.delete(k);
-      },
-    );
-    this.cache.set(k, { size, at: Date.now() });
-    return size;
+    void this.enqueue(path).catch(() => undefined);
+    return Promise.resolve(zero);
+  }
+  /** Await a fresh measurement of `path`. */
+  measurePath(path: string) {
+    return this.enqueue(path);
+  }
+  /** No measured size is known yet. */
+  unknownSize(path: string) {
+    return !this.cache.has(path);
+  }
+  /** A measurement is in flight or stale. */
+  pendingSize(path: string) {
+    if (this.pending.has(path)) return true;
+    const cached = this.cache.get(path);
+    return !cached || Date.now() - cached.at >= REFRESH_MS;
   }
   refresh(): Promise<number> {
     if (!this.refreshing) {
@@ -150,85 +191,59 @@ export class StorageMeter {
   }
   private async scan() {
     const dirs = [...inventory(this.home), join(this.home, "box-backups")];
-    const sizes = await Promise.all(dirs.map((dir) => this.sizeUnchanged(dir)));
-    this.counted = new Set(dirs.map(key));
-    this.total = sizes.reduce((n, s) => n + s.bytes, 0);
-    // Workspaces that are gone no longer belong in the snapshot; the trash and the other
-    // measured folders stay, they are just not part of the total.
-    const base = `${key(join(this.home, "wt"))}${process.platform === "win32" ? "\\" : "/"}`;
-    const trash = key(join(this.home, "wt", ".trash"));
-    for (const k of this.snapshot.keys())
-      if (k.startsWith(base) && !this.counted.has(k) && k !== trash) this.snapshot.delete(k);
+    this.total = (await Promise.all(dirs.map((dir) => this.measurePath(dir)))).reduce(
+      (n, s) => n + s.bytes,
+      0,
+    );
+    for (const path of this.cache.keys()) if (!dirs.includes(path)) this.cache.delete(path);
     await this.persist();
     return this.total;
   }
-  /**
-   * The saved size of `dir` when its root directory is exactly as it was, else a real walk. A
-   * workspace that never changed is the common case, and the whole point: a scan costs a stat
-   * per unchanged workspace instead of reading everything under it again.
-   */
-  private async sizeUnchanged(dir: string): Promise<Size> {
-    const k = key(dir);
-    const saved = this.snapshot.get(k);
-    if (!saved) return this.size(dir);
-    const info = await stat(dir, { throwIfNoEntry: false });
-    if (!info) {
-      this.cache.delete(k);
-      this.snapshot.delete(k);
-      return { bytes: 0, singleLinkBytes: 0 };
-    }
-    if (
-      info.isDirectory() &&
-      info.mtimeMs === saved.mtimeMs &&
-      info.size === saved.size &&
-      Date.now() - saved.at < SKIP_MAX_AGE_MS
-    )
-      return saved;
-    // Changed: drop both the saved size and any fresh cached one, so this is a real walk.
-    this.cache.delete(k);
-    this.snapshot.delete(k);
-    return this.size(dir);
+  private enqueue(path: string) {
+    const running = this.pending.get(path);
+    if (running) return running;
+    const job = this.walk(path)
+      .then((size) => {
+        this.cache.set(path, { size, at: Date.now() });
+        void this.persist();
+        return size;
+      })
+      .finally(() => {
+        if (this.pending.get(path) === job) this.pending.delete(path);
+      });
+    this.pending.set(path, job);
+    return job;
   }
-  /** Saves what a walk found, with the root's mtime and size, so the next scan can skip it. */
-  private async remember(k: string, path: string, measured: Size) {
-    const info = await stat(path, { throwIfNoEntry: false }).catch(() => undefined);
-    if (!info?.isDirectory()) {
-      this.snapshot.delete(k);
+  /**
+   * Loads the last run's root sizes, so a restart answers at once and its first scan costs a
+   * stat per unchanged workspace instead of reading everything under it again.
+   */
+  private restore() {
+    let saved: SnapshotFile;
+    try {
+      saved = JSON.parse(readFileSync(this.snapshotPath, "utf8")) as SnapshotFile;
+    } catch {
       return;
     }
-    this.snapshot.set(k, {
-      path,
-      bytes: measured.bytes,
-      singleLinkBytes: measured.singleLinkBytes,
-      mtimeMs: info.mtimeMs,
-      size: info.size,
-      at: Date.now(),
-    });
-    void this.persist();
-  }
-  /** The total from the saved snapshot, so a restarted server answers before its first scan. */
-  private recount() {
-    const dirs = [...inventory(this.home), join(this.home, "box-backups")];
-    this.counted = new Set(dirs.map(key));
-    this.total = dirs.reduce((n, dir) => n + (this.snapshot.get(key(dir))?.bytes ?? 0), 0);
-  }
-  private load(): Map<string, Saved> {
-    try {
-      const parsed = JSON.parse(readFileSync(this.snapshotPath, "utf8")) as SnapshotFile;
-      if (parsed.version !== SNAPSHOT_VERSION || !Array.isArray(parsed.entries)) return new Map();
-      const out = new Map<string, Saved>();
-      for (const e of parsed.entries) {
-        const valid = [e?.bytes, e?.singleLinkBytes, e?.mtimeMs, e?.size, e?.at].every((n) =>
-          Number.isFinite(n),
-        );
-        if (typeof e?.path === "string" && valid) out.set(key(e.path), e);
-      }
-      return out;
-    } catch {
-      return new Map();
+    if (saved.version !== SNAPSHOT_VERSION || !Array.isArray(saved.roots)) return;
+    const fresh = Number.isFinite(saved.at) && Date.now() - saved.at < SNAPSHOT_MAX_AGE_MS;
+    for (const root of saved.roots) {
+      if (typeof root?.path !== "string" || !Number.isFinite(root.at)) continue;
+      if (!Number.isFinite(root.size?.bytes) || !Number.isFinite(root.size?.singleLinkBytes))
+        continue;
+      this.cache.set(root.path, { size: root.size, at: root.at });
+      // The saved mtime is what proves a workspace unchanged; without it the root is only a
+      // last-known answer and the next scan walks it.
+      if (fresh && Number.isFinite(root.mtimeMs))
+        this.dirs.set(root.path, {
+          mtimeMs: root.mtimeMs as number,
+          bytes: root.size.bytes,
+          singleLinkBytes: root.size.singleLinkBytes,
+          children: [],
+        });
     }
   }
-  /** Writes the snapshot (best effort: without it the next start just scans again). */
+  /** Writes the root sizes (best effort: without the file the next start just scans again). */
   private persist(): Promise<void> {
     this.dirty = true;
     if (!this.saving) {
@@ -242,16 +257,19 @@ export class StorageMeter {
   private async flush() {
     while (this.dirty) {
       this.dirty = false;
+      const roots: SavedRoot[] = [...this.cache].map(([path, entry]) => ({
+        path,
+        size: entry.size,
+        at: entry.at,
+        mtimeMs: this.dirs.get(path)?.mtimeMs ?? null,
+      }));
       const file = `${this.snapshotPath}.tmp`;
       try {
-        const body: SnapshotFile = {
-          version: SNAPSHOT_VERSION,
-          entries: [...this.snapshot.values()],
-        };
+        const body: SnapshotFile = { version: SNAPSHOT_VERSION, at: Date.now(), roots };
         await writeFile(file, JSON.stringify(body));
         await rename(file, this.snapshotPath);
       } catch {
-        /* A missing or unwritable home is not worth failing a scan over. */
+        /* An unwritable home is not worth failing a scan over. */
       }
     }
   }

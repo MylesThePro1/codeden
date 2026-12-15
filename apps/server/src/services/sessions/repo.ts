@@ -34,8 +34,8 @@ import {
   sql,
 } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { rowToItemRecord, rowToSession, rowToTurn } from "../../db/rows";
-import { automationRuns, checkpoints, items, sessions, turns } from "../../db/schema";
+import { rowToInbox, rowToItemRecord, rowToSession, rowToTurn } from "../../db/rows";
+import { automationRuns, checkpoints, inboxItems, items, sessions, turns } from "../../db/schema";
 import { turnsOldestFirst } from "../../db/turn-order";
 import type { EventStore } from "../../events/store";
 import { notFound } from "../errors";
@@ -54,6 +54,8 @@ export type FileEditCall = Extract<ToolCallItem, { toolKind: "file_edit" }>;
 export interface PendingStart {
   input?: UserInput;
   workspace: WorkspaceRequest;
+  /** Starts tried while the runner was draining or away, for the retry backoff (#27). */
+  attempts?: number;
 }
 
 /**
@@ -333,6 +335,17 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  /** Sessions a start may be opening (starting, or queued behind work), oldest first. */
+  starting(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(inArray(sessions.status, ["starting", "queued"]))
+      .orderBy(asc(sessions.createdAt))
+      .all()
+      .map(rowToSession);
+  }
+
   /** Whether another session is running (or waiting on) a turn: the machine is busy. */
   busy(exceptId?: string): boolean {
     const row = this.db
@@ -460,6 +473,110 @@ export class SessionRepo {
     ];
     if (events.length > 0) this.store.append(events);
     return events.length;
+  }
+
+  /**
+   * Cancel a session's open requests that can no longer be answered because the session
+   * ended (completed, failed or stopped, #29): approvals and provider questions always,
+   * deferred `ask_user` questions only when `includeDeferred` — a failed session's deferred
+   * question can still be answered (the answer arrives as a message and revives it), while
+   * a completed or stopped session's process is gone. Nothing is approved: each request
+   * ends cancelled, and the reducer dismisses its inbox item. Returns how many were cancelled.
+   */
+  cancelOpenRequests(sessionId: string, includeDeferred: boolean): number {
+    const requests = this.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          eq(items.sessionId, sessionId),
+          inArray(items.kind, ["approval_request", "user_question"]),
+          eq(items.status, "in_progress"),
+        ),
+      )
+      .all()
+      .map(rowToItemRecord)
+      .filter((r) => !(r.item.kind === "user_question" && r.item.deferred) || includeDeferred);
+    if (requests.length === 0) return 0;
+    this.store.append(
+      requests.map((r) =>
+        agentEventToNewEvent(sessionId, {
+          type: "item.completed",
+          threadId: r.threadId,
+          turnId: r.turnId,
+          item: { ...r.item, status: "cancelled" } as Item,
+        }),
+      ),
+    );
+    return requests.length;
+  }
+
+  /**
+   * Expire every open request of an ended session (completed, failed or stopped), including
+   * an inbox item left open behind a request that is already closed: the sweep a restart
+   * runs so approvals orphaned before they expired on session end (#29) clear on their own.
+   * A failed session's deferred `ask_user` question stays answerable, as in
+   * `cancelOpenRequests`. Returns how many requests and inbox items were closed.
+   */
+  expireEndedSessionRequests(): number {
+    const ended = new Map(
+      this.db
+        .select({ id: sessions.id, status: sessions.status })
+        .from(sessions)
+        .where(inArray(sessions.status, ["completed", "failed", "stopped"]))
+        .all()
+        .map((s): [string, string] => [s.id, s.status]),
+    );
+    if (ended.size === 0) return 0;
+    let closed = 0;
+    const open = this.db
+      .select({ sessionId: items.sessionId })
+      .from(items)
+      .where(
+        and(
+          inArray(items.kind, ["approval_request", "user_question"]),
+          eq(items.status, "in_progress"),
+        ),
+      )
+      .all();
+    for (const sessionId of new Set(open.map((r) => r.sessionId))) {
+      const status = ended.get(sessionId);
+      if (!status) continue;
+      closed += this.cancelOpenRequests(sessionId, status !== "failed");
+    }
+    const now = new Date().toISOString();
+    const orphans = this.db
+      .select()
+      .from(inboxItems)
+      .where(and(eq(inboxItems.status, "open"), inArray(inboxItems.kind, ["approval", "question"])))
+      .all()
+      .map(rowToInbox)
+      .filter((i) => i.sessionId !== null && ended.has(i.sessionId))
+      .filter((i) => {
+        // A failed session's deferred question is still answerable; leave its item alone.
+        if (ended.get(i.sessionId as string) !== "failed" || !i.itemId) return true;
+        const mirrored = this.item(i.sessionId as string, i.itemId)?.item;
+        return !(mirrored?.kind === "user_question" && mirrored.deferred);
+      });
+    if (orphans.length > 0) {
+      this.store.append(
+        orphans.map((item) => ({
+          type: "inbox.updated" as const,
+          sessionId: item.sessionId,
+          payload: {
+            item: {
+              ...item,
+              status: "dismissed" as const,
+              resolution: { status: "cancelled", reason: "session ended" },
+              resolvedAt: now,
+              updatedAt: now,
+            },
+          },
+        })),
+      );
+      closed += orphans.length;
+    }
+    return closed;
   }
 
   item(sessionId: string, itemId: string): ItemRecord | undefined {

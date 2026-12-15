@@ -1,6 +1,7 @@
 import type { ProviderInfo, ProviderSwitchData, ReasoningEffort } from "@codeden/contracts";
 import { localDateTime } from "../automations/cron";
 import { findModel } from "../providers/model-choice";
+import { modelTrainingOf } from "../providers/model-data-policy";
 import { autoOrder } from "../sessions/provider-order";
 
 /**
@@ -137,6 +138,11 @@ export function pickTarget(opts: {
   limited: Record<string, string>;
   now: number;
   readOnly?: boolean;
+  /**
+   * The session's project blocks models that may train (#10): such a target is never picked,
+   * and when none else is left the caller waits (the existing no-fallback path).
+   */
+  blockTrainingModels?: boolean;
   /** The target that just failed: never picked in this round. */
   exclude?: ModelTarget | null;
 }): ModelTarget | null {
@@ -145,6 +151,8 @@ export function pickTarget(opts: {
     const provider = loaded.get(target.provider);
     if (!provider) return null;
     if (opts.readOnly && provider.capabilities.readOnly !== true) return null;
+    if (opts.blockTrainingModels && modelTrainingOf(provider, target.model) === "may-train")
+      return null;
     if (opts.ready && !opts.ready.has(target.provider)) return null;
     if (limitedUntil(opts.limited, target, opts.now)) return null;
     if (opts.exclude && sameTarget(opts.exclude, target)) return null;

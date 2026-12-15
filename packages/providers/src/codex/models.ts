@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
 import { ReasoningEffort as ReasoningEffortSchema } from "@codeden/contracts";
+import { modelDataPolicy } from "../data-policy";
 import type { ResolvedCommand } from "../util/exec";
 import { startAppServer } from "./process";
 import type { Model, ModelListResponse } from "./protocol/v2";
@@ -37,6 +38,7 @@ export function modelInfoFromCodex(m: Model): ModelInfo {
     ...(speeds.length > 1 ? { speeds } : {}),
     ...(defaultEffort.success ? { defaultEffort: defaultEffort.data } : {}),
     ...(m.isDefault ? { isDefault: true } : {}),
+    dataPolicy: modelDataPolicy("codex", m.model),
   };
 }
 

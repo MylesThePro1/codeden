@@ -1,9 +1,12 @@
-import type {
-  RunnerCommandName,
-  RunnerCommandOf,
-  Session,
-  SessionStatus,
-  UserInput,
+import {
+  type AgentEvent,
+  agentEventToNewEvent,
+  type Item,
+  type RunnerCommandName,
+  type RunnerCommandOf,
+  type Session,
+  type SessionStatus,
+  type UserInput,
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpTokenStore } from "../src/mcp/tokens";
@@ -105,6 +108,78 @@ describe("stopping a session that already finished (#116)", () => {
     const result = await sessions.stop(session.id);
     expect(result.status).toBe("stopped");
     expect(tokens.verify(token)).toBeUndefined();
+  });
+
+  const approvalItem: Item = {
+    id: "a1",
+    kind: "approval_request",
+    status: "in_progress",
+    requestId: "r1",
+    action: "command",
+    title: "Run a command",
+    command: "ls",
+    options: ["allow_once", "deny"],
+  };
+  const deferredItem: Item = {
+    id: "q1",
+    kind: "user_question",
+    status: "in_progress",
+    requestId: "ask-1",
+    deferred: true,
+    questions: [
+      { id: "q", question: "Which one?", options: [], multiSelect: false, allowFreeText: true },
+    ],
+  };
+
+  /** A session waiting on an approval and a deferred question, in an open inbox. */
+  const waitingWithRequests = () => {
+    const session = env.addSession({ status: "idle" });
+    const events: AgentEvent[] = [
+      { type: "thread.started", thread: { id: "root" } },
+      { type: "turn.started", threadId: "root", turnId: "u1" },
+      { type: "item.started", threadId: "root", turnId: "u1", item: approvalItem },
+      { type: "item.started", threadId: "root", turnId: "u1", item: deferredItem },
+    ];
+    env.store.append(events.map((e) => agentEventToNewEvent(session.id, e)));
+    expect(env.repo.get(session.id).status).toBe("waiting");
+    expect(env.inbox.list({ sessionId: session.id })).toHaveLength(2);
+    return session;
+  };
+
+  const settle = async () => {
+    // The lifecycle expires requests on a following tick, after the store notification.
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  it.each(["completed", "failed", "stopped"] as const)(
+    "expires a %s session's pending approval in the inbox and the transcript (#29)",
+    async (status) => {
+      const session = waitingWithRequests();
+      env.repo.update(session.id, (s) => ({ ...s, status, endedAt }));
+      await settle();
+
+      expect(env.repo.item(session.id, "a1")?.item.status).toBe("cancelled");
+      expect(env.inbox.find(`inbox:${session.id}:a1`)?.status).toBe("dismissed");
+      if (status === "failed") {
+        // A deferred ask_user question stays answerable: its answer revives the session.
+        expect(env.repo.item(session.id, "q1")?.item.status).toBe("in_progress");
+        expect(env.inbox.list({ sessionId: session.id }).map((i) => i.id)).toEqual([
+          `inbox:${session.id}:q1`,
+        ]);
+      } else {
+        expect(env.repo.item(session.id, "q1")?.item.status).toBe("cancelled");
+        expect(env.inbox.list({ sessionId: session.id })).toEqual([]);
+      }
+    },
+  );
+
+  it("stopping a waiting session cancels its approval everywhere (#29)", async () => {
+    const session = waitingWithRequests();
+    const result = await sessions.stop(session.id);
+    expect(result.status).toBe("stopped");
+    expect(env.repo.item(session.id, "a1")?.item.status).toBe("cancelled");
+    expect(env.repo.item(session.id, "q1")?.item.status).toBe("cancelled");
+    expect(env.inbox.list({ sessionId: session.id })).toEqual([]);
   });
 
   it("keeps the token of a session whose turn failed but that nobody stopped", () => {

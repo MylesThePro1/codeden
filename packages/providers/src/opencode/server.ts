@@ -11,6 +11,12 @@ export { mergeConfig } from "./project-config";
 
 /** How long `opencode serve` may take to print its URL. It usually takes 200-400 ms. */
 export const OPENCODE_START_TIMEOUT_MS = 20_000;
+/**
+ * How much longer the start waits after the first limit ran out, once. An overloaded machine
+ * can take a minute to start the server, and a start that is merely slow must not fail the
+ * session: the same process is given more time, never a second one.
+ */
+export const OPENCODE_START_RETRY_TIMEOUT_MS = 60_000;
 
 export interface OpenCodeServerOptions {
   /** The server's working directory (sessions still name their own directory). */
@@ -27,6 +33,8 @@ export interface OpenCodeServerOptions {
   /** Aborting stops the server at any point, including start-up. */
   signal?: AbortSignal;
   startTimeoutMs?: number;
+  /** One longer wait after `startTimeoutMs` ran out (0 turns it off). */
+  startRetryTimeoutMs?: number;
   /** Timeout of each HTTP request (prompts return as soon as they are queued). */
   requestTimeoutMs?: number;
 }
@@ -79,6 +87,7 @@ export class OpenCodeServer {
       const url = await readUrl(
         child,
         opts.startTimeoutMs ?? OPENCODE_START_TIMEOUT_MS,
+        opts.startRetryTimeoutMs ?? OPENCODE_START_RETRY_TIMEOUT_MS,
         opts.signal,
       );
       const server = new OpenCodeServer(
@@ -147,9 +156,21 @@ function stop(child: ChildProcess): Promise<void> {
   return exited;
 }
 
-function readUrl(child: ChildProcess, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+/**
+ * Wait for the server's URL line, giving up after `timeoutMs` and then, once, after
+ * `retryTimeoutMs` more on the same process: a slow start gets a longer limit instead of
+ * failing the session, while a server that never answers still fails after both.
+ */
+function readUrl(
+  child: ChildProcess,
+  timeoutMs: number,
+  retryTimeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     let stderr = "";
+    let timer: NodeJS.Timeout | undefined;
+    let retried = retryTimeoutMs <= 0;
     const lines = child.stdout ? createInterface({ input: child.stdout }) : undefined;
     const done = (error?: Error, url?: string) => {
       clearTimeout(timer);
@@ -159,10 +180,21 @@ function readUrl(child: ChildProcess, timeoutMs: number, signal?: AbortSignal): 
       else resolve(url as string);
     };
     const onAbort = () => done(new Error("Aborted while starting OpenCode"));
-    const timer = setTimeout(
-      () => done(new Error(`opencode serve did not start within ${timeoutMs}ms${tail(stderr)}`)),
-      timeoutMs,
-    );
+    const wait = (ms: number) => {
+      timer = setTimeout(() => {
+        if (!retried) {
+          retried = true;
+          wait(retryTimeoutMs);
+          return;
+        }
+        done(
+          new Error(
+            `opencode serve did not start within ${timeoutMs}ms, then ${retryTimeoutMs}ms more${tail(stderr)}`,
+          ),
+        );
+      }, ms);
+    };
+    wait(timeoutMs);
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) onAbort();
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {

@@ -27,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
 
@@ -68,7 +69,11 @@ function toastResult(res: KillSwitchResponse, global: boolean, mode: KillSwitchM
   if (res.draining) {
     const n = res.inFlight;
     toast.success("Finishing current work", {
-      description: `${n} item${n === 1 ? "" : "s"} in flight; the factory stops once ${n === 1 ? "it finishes" : "they finish"}.`,
+      description:
+        `${n} item${n === 1 ? "" : "s"} in flight; the factory stops once ${n === 1 ? "it finishes" : "they finish"}.` +
+        (res.resumeAfterRestart
+          ? " It then resumes by itself when CodeDen next starts; its queue is saved."
+          : ""),
     });
   } else if (res.on && mode === "drain") {
     toast.warning("Factory stopped", { description: "Nothing was in flight." });
@@ -112,11 +117,19 @@ export function KillSwitchButton({
   const global = scope === "global";
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [limit, setLimit] = useState<string>("none");
+  /** Safe restart (#18): resume by itself when CodeDen next starts, instead of staying stopped. */
+  const [restart, setRestart] = useState(false);
   const kill = useMutation({
-    mutationFn: (req: { on: boolean; mode?: KillSwitchMode; drainLimitMin?: number | null }) =>
+    mutationFn: (req: {
+      on: boolean;
+      mode?: KillSwitchMode;
+      drainLimitMin?: number | null;
+      resumeAfterRestart?: boolean;
+    }) =>
       client.factory.killSwitch(scope, req.on, {
         mode: req.mode,
         drainLimitMin: req.drainLimitMin,
+        resumeAfterRestart: req.resumeAfterRestart,
       }),
     onSuccess: (res, req) => {
       void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
@@ -136,10 +149,19 @@ export function KillSwitchButton({
   const act = (which: Confirm) => {
     if (which === "release") kill.mutate({ on: false });
     else if (which === "now") kill.mutate({ on: true, mode: "now" });
-    else kill.mutate({ on: true, mode: "drain", drainLimitMin: limit === "none" ? null : +limit });
+    else
+      kill.mutate({
+        on: true,
+        mode: "drain",
+        drainLimitMin: limit === "none" ? null : +limit,
+        resumeAfterRestart: restart,
+      });
   };
   const ask = (which: Confirm) => {
-    if (which === "drain") setLimit("none");
+    if (which === "drain") {
+      setLimit("none");
+      setRestart(false);
+    }
     setConfirm(which);
   };
 
@@ -243,6 +265,20 @@ export function KillSwitchButton({
             </AlertDialogHeader>
             {confirm === "drain" && (
               <div className="flex items-center justify-between gap-3 text-[13px]">
+                <span id="drain-restart-hint">
+                  Finish and pause: resume by itself when CodeDen next starts (e.g. after a PC
+                  restart); the queue is saved
+                </span>
+                <Switch
+                  checked={restart}
+                  onCheckedChange={setRestart}
+                  aria-label="Resume after a restart"
+                  aria-describedby="drain-restart-hint"
+                />
+              </div>
+            )}
+            {confirm === "drain" && (
+              <div className="flex items-center justify-between gap-3 text-[13px]">
                 <span className="text-muted-foreground" id="drain-limit-hint">
                   If work is still in flight after this long, stop it all at once
                 </span>
@@ -279,6 +315,69 @@ export function KillSwitchButton({
             </AlertDialogFooter>
           </AlertDialogContent>
         )}
+      </AlertDialog>
+    </>
+  );
+}
+
+/**
+ * **Finish and pause** for every factory project at once (safe restart, #18; Settings →
+ * General, beside the global kill switch): each project finishes the work in flight, saves its
+ * queue and resumes by itself when CodeDen next starts, e.g. after a PC restart.
+ */
+export function FinishAndPauseButton({ size = "sm" }: { size?: "sm" | "xs" }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const pause = useMutation({
+    mutationFn: () => client.factory.finishAndPause(),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
+      const skipped = res.projects.filter((p) => p.note).length;
+      if (res.projects.length === 0) {
+        toast.success("Nothing to finish and pause", {
+          description: "No project is in a factory mode.",
+        });
+      } else {
+        toast.success("Finishing current work in every factory", {
+          description:
+            `${res.projects.length} project${res.projects.length === 1 ? "" : "s"}: ` +
+            `${res.inFlight} item${res.inFlight === 1 ? "" : "s"} in flight finishing, ` +
+            `${res.queued} queued saved. Each resumes by itself when CodeDen next starts.` +
+            (skipped > 0 ? ` ${skipped} could not start finishing (see the factory panel).` : ""),
+        });
+      }
+    },
+    onError: (e) => toast.error("Couldn't finish and pause", { description: e.message }),
+  });
+  return (
+    <>
+      <Button
+        size={size}
+        variant="outline"
+        disabled={pause.isPending}
+        onClick={() => setConfirm(true)}
+        data-testid="finish-and-pause"
+      >
+        <Power /> Finish and pause
+      </Button>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Finish current work in every factory, then pause?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Every factory project takes on no new work: the work in flight carries on until it
+              merges, fails or needs you, with the usual checks; then it stops by itself. Queued
+              items stay queued. When CodeDen next starts (e.g. after a PC restart) each factory
+              resumes by itself and picks its queue up again. Releasing a kill switch or stopping
+              now cancels that for that project.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => pause.mutate()}>Finish and pause</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
       </AlertDialog>
     </>
   );

@@ -82,11 +82,11 @@ describe("utility hooks after a turn", () => {
     expect(calls).toEqual({ title: 1, suggest: 0 });
   });
 
-  it("skips suggestions while another session runs a turn", async () => {
+  it("skips titles and suggestions while another session runs a turn", async () => {
     start(watched(true));
     env.addSession({ status: "running" });
     const session = env.addSession({ status: "idle", rootThreadId: "thread-root" });
     await completedTurn(session);
-    expect(calls).toEqual({ title: 1, suggest: 0 });
+    expect(calls).toEqual({ title: 0, suggest: 0 });
   });
 });

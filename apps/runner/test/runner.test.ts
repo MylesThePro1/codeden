@@ -9,6 +9,7 @@ import {
   type RunnerToServerMessage,
   RunnerToServerMessage as RunnerToServerSchema,
   type ServerToRunnerMessage,
+  UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
 import {
   FakeProvider,
@@ -209,7 +210,12 @@ describe("runner", () => {
   });
 
   it("pushes provider model changes to the attached server", async () => {
-    const model = (id: string): ModelInfo => ({ id, label: id, efforts: ["low", "high"] });
+    const model = (id: string): ModelInfo => ({
+      id,
+      label: id,
+      efforts: ["low", "high"],
+      dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+    });
     const catalog = new ModelCatalog([model("default")]);
     const lists = [[model("found-at-start")], [model("found-on-detect")]];
     let releaseStart: () => void = () => {};

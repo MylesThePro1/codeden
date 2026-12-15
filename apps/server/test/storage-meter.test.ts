@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { Settings } from "@codeden/contracts";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { GiB, StorageMeter } from "../src/services/sessions/storage-meter";
@@ -10,7 +10,6 @@ let home: string;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "codeden-meter-"));
-  mkdirSync(join(home, "box-backups"));
   for (const name of ["a", "b"]) mkdirSync(join(home, "wt", "project", name), { recursive: true });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -44,71 +43,78 @@ test("the budget still refuses new workspaces once it is measured as used up", a
   expect(await meter.blocked(policy)).toBe("Workspace storage budget reached");
 });
 
-test("an unchanged workspace is not walked again", async () => {
-  writeFileSync(join(home, "wt", "project", "a", "file.ts"), "x");
-  let walks = 0;
+test("returns last known size immediately and measures in background", async () => {
+  let calls = 0;
+  let finish = () => {};
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const dir = join(home, "wt", "project", "a");
   const meter = new StorageMeter(home, async () => {
-    walks++;
-    return { bytes: 1, singleLinkBytes: 0 };
+    calls++;
+    await gate;
+    return { bytes: 42, singleLinkBytes: 7 };
   });
-  await meter.refresh();
-  const first = walks;
-  await meter.refresh();
-  expect(walks).toBe(first);
+  expect(await meter.size(dir)).toEqual({ bytes: 0, singleLinkBytes: 0 });
+  expect(meter.unknownSize(dir)).toBe(true);
+  expect(meter.pendingSize(dir)).toBe(true);
+  expect(await meter.size(dir)).toEqual({ bytes: 0, singleLinkBytes: 0 });
+  expect(calls).toBe(1);
+  finish();
+  expect(await meter.measurePath(dir)).toEqual({ bytes: 42, singleLinkBytes: 7 });
+  expect(meter.unknownSize(dir)).toBe(false);
+  expect(meter.pendingSize(dir)).toBe(false);
+  expect(await meter.size(dir)).toEqual({ bytes: 42, singleLinkBytes: 7 });
 });
 
-test("a changed workspace is walked again, the others are not", async () => {
-  const meter = new StorageMeter(home, async () => ({ bytes: 1, singleLinkBytes: 0 }));
-  await meter.refresh();
-  const changed = join(home, "wt", "project", "a");
-  writeFileSync(join(changed, "new.ts"), "x");
-  utimesSync(changed, new Date(), new Date());
-  const paths: string[] = [];
-  const restarted = new StorageMeter(home, async (path) => {
-    paths.push(basename(path));
-    return { bytes: 2, singleLinkBytes: 0 };
-  });
-  expect(await restarted.refresh()).toBe(4);
-  expect(paths).toContain("a");
-  expect(paths).not.toContain("b");
+test("re-measures a changed directory and keeps sizes correct", async () => {
+  const root = join(home, "wt", "project", "a");
+  writeFileSync(join(root, "src.txt"), "hi");
+  const meter = new StorageMeter(home);
+  expect((await meter.measurePath(root)).bytes).toBe(2);
+
+  writeFileSync(join(root, "src.txt"), "hello!");
+  meter.invalidate(root);
+  expect((await meter.measurePath(root)).bytes).toBe(6);
 });
 
-test("the total follows added and removed workspaces", async () => {
-  const meter = new StorageMeter(home, async (path) => ({
-    bytes: { a: 10, b: 20, c: 30 }[basename(path)] ?? 0,
-    singleLinkBytes: 0,
-  }));
-  expect(await meter.refresh()).toBe(30);
-  mkdirSync(join(home, "wt", "project", "c"));
-  expect(await meter.refresh()).toBe(60);
-  rmSync(join(home, "wt", "project", "a"), { recursive: true, force: true });
-  expect(await meter.refresh()).toBe(50);
+test("skips unchanged subdirectories by mtime during re-measure", async () => {
+  const root = join(home, "wt", "project", "a");
+  const sub = join(root, "node_modules", "pkg");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, "index.js"), "aaaaa");
+  writeFileSync(join(root, "src.txt"), "hi");
+  const meter = new StorageMeter(home);
+  expect((await meter.measurePath(root)).bytes).toBe(7);
+
+  // Root changes; unchanged subdir is reused from dir cache.
+  writeFileSync(join(root, "other.txt"), "hey");
+  expect((await meter.measurePath(root)).bytes).toBe(10);
+  const dirs = (meter as unknown as { dirs: Map<string, { bytes: number }> }).dirs;
+  expect(dirs.get(sub)?.bytes).toBe(5);
+
+  // Changed subdir mtime forces that directory to be re-measured.
+  writeFileSync(join(sub, "index.js"), "aa");
+  const next = new Date(Date.now() + 5000);
+  utimesSync(sub, next, next);
+  expect((await meter.measurePath(root)).bytes).toBe(7);
 });
 
-test("invalidating one workspace walks only that one", async () => {
-  const paths: string[] = [];
-  const meter = new StorageMeter(home, async (path) => {
-    paths.push(basename(path));
-    return { bytes: 1, singleLinkBytes: 0 };
-  });
-  await meter.refresh();
-  paths.length = 0;
-  meter.invalidate(join(home, "wt", "project", "a"));
-  await meter.refresh();
-  expect(paths).toEqual(["a"]);
-});
-
-test("a restart reuses the saved snapshot", async () => {
-  mkdirSync(join(home, "wt", "project", "a", "sub"), { recursive: true });
-  writeFileSync(join(home, "wt", "project", "a", "sub", "file.ts"), "hello");
+test("a restart reuses the saved root sizes and skips unchanged workspaces", async () => {
+  const root = join(home, "wt", "project", "a");
+  writeFileSync(join(root, "file.ts"), "hello");
   const first = new StorageMeter(home);
-  const total = await first.refresh();
-  expect(total).toBeGreaterThan(0);
+  expect(await first.refresh()).toBe(5);
+
   let walks = 0;
   const second = new StorageMeter(home, async () => {
     walks++;
     return { bytes: 0, singleLinkBytes: 0 };
   });
-  expect(await second.refresh()).toBe(total);
+  // Answers from the snapshot at once, without walking.
+  expect(await second.size(root)).toEqual({ bytes: 5, singleLinkBytes: 5 });
   expect(walks).toBe(0);
+  expect(second.pendingSize(root)).toBe(false);
+  const dirs = (second as unknown as { dirs: Map<string, unknown> }).dirs;
+  expect(dirs.has(root)).toBe(true);
 });

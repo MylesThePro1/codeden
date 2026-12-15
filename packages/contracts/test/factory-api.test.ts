@@ -15,6 +15,7 @@ import {
   FactoryStatus,
   FactoryTuning,
   FactoryTuningPatch,
+  FinishAndPauseResponse,
   HELD_FOLLOW_UP_DAYS,
   HELD_FOLLOW_UPS_MAX,
   HeldFollowUp,
@@ -430,13 +431,18 @@ describe("factory API contracts (§10.1)", () => {
 
   it("round-trips the kill switch's modes and a loop's drain (#286)", () => {
     // Clients from before the modes send only `on`: that stops now, as it always did.
-    expect(KillSwitchRequest.parse({ on: true })).toEqual({ on: true, mode: "now" });
+    expect(KillSwitchRequest.parse({ on: true })).toEqual({
+      on: true,
+      mode: "now",
+      resumeAfterRestart: false,
+    });
     const drain = KillSwitchRequest.parse({ on: true, mode: "drain", drainLimitMin: 60 });
     expect(KillSwitchRequest.parse(JSON.parse(JSON.stringify(drain)))).toEqual(drain);
     expect(KillSwitchRequest.parse({ on: true, mode: "drain", drainLimitMin: null })).toEqual({
       on: true,
       mode: "drain",
       drainLimitMin: null,
+      resumeAfterRestart: false,
     });
     expect(KillSwitchRequest.safeParse({ on: true, mode: "later" }).success).toBe(false);
     expect(KillSwitchRequest.safeParse({ on: true, mode: "drain", drainLimitMin: 0 }).success).toBe(
@@ -455,6 +461,8 @@ describe("factory API contracts (§10.1)", () => {
       stoppedSessions: ["s1"],
       draining: false,
       inFlight: 0,
+      resumeAfterRestart: false,
+      queued: 0,
     });
     const res = KillSwitchResponse.parse({
       on: false,
@@ -486,6 +494,50 @@ describe("factory API contracts (§10.1)", () => {
     expect(FactoryLoop.parse(JSON.parse(JSON.stringify(draining)))).toEqual(draining);
     expect(drainText(1)).toBe("Draining: 1 item in flight");
     expect(drainText(2)).toBe("Draining: 2 items in flight");
+  });
+
+  it("round-trips safe restart: finish and pause resumes after a restart (#18)", () => {
+    const req = KillSwitchRequest.parse({
+      on: true,
+      mode: "drain",
+      resumeAfterRestart: true,
+    });
+    expect(KillSwitchRequest.parse(JSON.parse(JSON.stringify(req)))).toEqual(req);
+    expect(req.resumeAfterRestart).toBe(true);
+    const res = KillSwitchResponse.parse({
+      on: false,
+      stoppedSessions: [],
+      draining: true,
+      inFlight: 2,
+      resumeAfterRestart: true,
+      queued: 3,
+    });
+    expect(KillSwitchResponse.parse(JSON.parse(JSON.stringify(res)))).toEqual(res);
+    // A loop saved before safe restart never resumes by itself; a marked one keeps its mark.
+    const base = {
+      projectId: "p1",
+      state: "stopped",
+      pausedReason: null,
+      consecutiveFailures: 0,
+      day: "2026-12-13",
+      mergesToday: 0,
+      lastDigestDay: null,
+      enabledAt: ts,
+      lastTickAt: null,
+      updatedAt: ts,
+    };
+    expect(FactoryLoop.parse(base).resumeAfterRestart).toBe(false);
+    const marked = FactoryLoop.parse({ ...base, resumeAfterRestart: true });
+    expect(FactoryLoop.parse(JSON.parse(JSON.stringify(marked)))).toEqual(marked);
+    const pause = FinishAndPauseResponse.parse({
+      projects: [
+        { projectId: "p1", draining: true, inFlight: 2, queued: 3, note: null },
+        { projectId: "p2", draining: false, inFlight: 0, queued: 1, note: "global kill switch" },
+      ],
+      inFlight: 2,
+      queued: 4,
+    });
+    expect(FinishAndPauseResponse.parse(JSON.parse(JSON.stringify(pause)))).toEqual(pause);
   });
 
   it("round-trips when the loop swept failed sessions left from before (#411)", () => {
@@ -756,6 +808,17 @@ describe("factory API contracts (§10.1)", () => {
       lastTickAt: null,
     });
     expect(status.tuning.requireCi).toBe(true);
+    // A status from before the session breakdown reads as factory-only; a counted one round-trips.
+    expect(status.factorySessions).toBe(0);
+    expect(status.openPrs).toBe(0);
+    const counted = FactoryStatus.parse({
+      ...status,
+      activeSessions: 3,
+      factorySessions: 1,
+      openPrs: 4,
+    });
+    expect(FactoryStatus.parse(JSON.parse(JSON.stringify(counted)))).toEqual(counted);
+    expect(FactoryStatus.safeParse({ ...status, factorySessions: -1 }).success).toBe(false);
     // A status from before budget resets reads as not reset; a reset one round-trips.
     expect(status.budgetResetAt).toBeNull();
     const reset = FactoryStatus.parse({ ...status, budgetResetAt: ts });
