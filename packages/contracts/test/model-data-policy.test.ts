@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   ModelInfo,
+  modelEligibleForProject,
   modelMayTrain,
   Project,
+  projectAllowsOpenModelsOnPrivate,
   projectBlocksTraining,
   SessionStartMeta,
   UpdateProjectRequest,
@@ -86,6 +88,37 @@ describe("model data-use policy (#10)", () => {
     expect(UpdateProjectRequest.safeParse({ blockTrainingModels: "no" }).success).toBe(false);
   });
 
+  // #81: the opt-in is the same setting read the other way — only an explicit `false` turns
+  // it on, so unset/null stays off (the #10 fail-closed default).
+  it("allows open/free models only on an explicit opt-in (#81)", () => {
+    expect(projectAllowsOpenModelsOnPrivate({ blockTrainingModels: false })).toBe(true);
+    expect(projectAllowsOpenModelsOnPrivate({ blockTrainingModels: true })).toBe(false);
+    expect(projectAllowsOpenModelsOnPrivate({})).toBe(false);
+    expect(projectAllowsOpenModelsOnPrivate(null)).toBe(false);
+    expect(projectAllowsOpenModelsOnPrivate(undefined)).toBe(false);
+  });
+
+  it("makes a may-train model eligible only where the project opted in (#81)", () => {
+    const mayTrain = ModelInfo.parse({
+      id: "free",
+      label: "Free",
+      efforts: [],
+      dataPolicy: { training: "may-train" },
+    });
+    const safe = ModelInfo.parse({
+      id: "safe",
+      label: "Safe",
+      efforts: [],
+      dataPolicy: { training: "no-train" },
+    });
+    expect(modelEligibleForProject({ blockTrainingModels: true }, mayTrain)).toBe(false);
+    expect(modelEligibleForProject({}, mayTrain)).toBe(false);
+    expect(modelEligibleForProject(null, mayTrain)).toBe(false);
+    expect(modelEligibleForProject({ blockTrainingModels: false }, mayTrain)).toBe(true);
+    expect(modelEligibleForProject({ blockTrainingModels: true }, safe)).toBe(true);
+    expect(modelEligibleForProject({ blockTrainingModels: true }, undefined)).toBe(true);
+  });
+
   it("records the training label a session started with, absent on older starts", () => {
     const base = {
       workspaceMode: "worktree",
@@ -98,5 +131,28 @@ describe("model data-use policy (#10)", () => {
       modelTraining: "unknown",
     });
     expect(SessionStartMeta.safeParse({ ...base, modelTraining: "sometimes" }).success).toBe(false);
+  });
+
+  it("round-trips the may-train opt-in audit record on a session (#81)", () => {
+    const base = {
+      workspaceMode: "worktree",
+      workspaceFallback: null,
+      forced: null,
+      queuedBehind: [],
+    };
+    expect(SessionStartMeta.parse(base).mayTrainAllowed).toBeUndefined();
+    const record = {
+      projectId: "p1",
+      projectName: "widgets",
+      provider: "fake",
+      model: "free-model",
+      at: "2026-12-14T10:00:00.000Z",
+    };
+    expect(roundTrip(SessionStartMeta, { ...base, mayTrainAllowed: record })).toMatchObject({
+      mayTrainAllowed: record,
+    });
+    expect(
+      SessionStartMeta.safeParse({ ...base, mayTrainAllowed: { ...record, model: 3 } }).success,
+    ).toBe(false);
   });
 });

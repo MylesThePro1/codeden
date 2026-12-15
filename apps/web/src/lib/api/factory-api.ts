@@ -10,6 +10,7 @@ import {
   type FactoryLesson,
   FactoryLessonResponse,
   FactoryLoop,
+  FactoryModelScores,
   FactoryPreview,
   FactoryProofResponse,
   type FactoryRetryOptions,
@@ -53,6 +54,11 @@ export interface FactoryApi {
    * and reviewer (provider and model) over the work that finished in the last `days`.
    */
   scorecard(projectId: string, days: ScorecardDays): Promise<FactoryScorecard>;
+  /**
+   * The Control page's model scores (#35): accepted, sent back and failed per provider and
+   * model across every project, builder and reviewer separate, over the last `days`.
+   */
+  modelScores(days: ScorecardDays): Promise<FactoryModelScores>;
   /** Time per step of each pipeline (elapsed and agent time) over the last 7 or 30 days or all time. */
   stepTimes(projectId: string, range: StepTimeRange): Promise<FactoryStepTimes>;
   /** Where one item's time went, step by step, all time. */
@@ -176,6 +182,8 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     proof: () => get("/factory/proof", (v) => FactoryProofResponse.parse(v)),
     scorecard: (id, days) =>
       get(`${p(id)}/factory/scorecard?days=${days}`, (v) => FactoryScorecard.parse(v)),
+    modelScores: (days) =>
+      get(`/factory/model-scores?days=${days}`, (v) => FactoryModelScores.parse(v)),
     stepTimes: (id, range) =>
       get(`${p(id)}/factory/step-times?range=${range}`, (v) => FactoryStepTimes.parse(v)),
     itemStepTimes: (id, itemId) =>

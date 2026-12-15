@@ -110,7 +110,8 @@ function PartRow({ item }: { item: SendOnceResultItem }) {
   );
 }
 
-function BatchCard({ batch }: { batch: SendOnceBatch }) {
+/** One sent batch with its parts; also used by project groups' cross-project changes (#34). */
+export function BatchCard({ batch }: { batch: SendOnceBatch }) {
   return (
     <div className="rounded-xl border border-border bg-card/40">
       <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">

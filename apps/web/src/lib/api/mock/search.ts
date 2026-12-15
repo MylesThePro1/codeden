@@ -32,6 +32,7 @@ export function mockSearch(
   }
   const sessions = world.snapshot.sessions.filter(
     (s) =>
+      (!req.sessionId || s.id === req.sessionId) &&
       (!req.projectId || s.projectId === req.projectId) &&
       (!req.role || s.role === req.role) &&
       (req.includeArchived !== false || !s.archivedAt),

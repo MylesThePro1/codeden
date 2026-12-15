@@ -1,19 +1,25 @@
+import type { Session } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useClient } from "@/lib/api";
+import { useSnapshotData } from "@/lib/queries";
+import { canSearchTranscripts } from "@/lib/search";
+import { rankThreadCandidates, threadAttachBlockFor, threadSourceLink } from "@/lib/thread-attach";
 import type { Suggestion } from "./suggestion-menu";
 import { detectTrigger, rankCommands, type Trigger } from "./trigger";
 
 /**
- * Where `@` and `/` suggestions come from: a session (its worktree, its provider's commands),
- * or a project and the provider a New session draft would start with (none when no provider is
- * ready: no `/` entries).
+ * Where `@`, `@thread` and `/` suggestions come from: a session (its worktree, its provider's
+ * commands, other threads to attach), or a project and the provider a New session draft would
+ * start with (none when no provider is ready: no `/` entries).
  */
 export type SuggestionSource =
   | { kind: "session"; sessionId: string }
   | { kind: "project"; projectId: string; provider: string | null };
 
-/** Suggestions for the active `@` or `/` trigger at the caret. */
+const THREAD_SUGGESTION_LIMIT = 8;
+
+/** Suggestions for the active `@`, `@thread` or `/` trigger at the caret. */
 export function useSuggestions(source: SuggestionSource, text: string, caret: number) {
   const client = useClient();
   const trigger: Trigger | null = useMemo(() => detectTrigger(text, caret), [text, caret]);
@@ -21,6 +27,8 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
   const [active, setActive] = useState(0);
   const sourceKey =
     source.kind === "session" ? [source.sessionId] : ["project", source.projectId, source.provider];
+  const snapshotSessions = useSnapshotData((s) => s.sessions, []);
+  const projects = useSnapshotData((s) => s.projects, []);
 
   const mentions = useQuery({
     queryKey: ["mentions", ...sourceKey, trigger?.kind === "mention" ? trigger.query : null],
@@ -45,6 +53,30 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
     staleTime: 60_000,
   });
 
+  // `@thread <words>`: sessions whose title matches, plus sessions a transcript search finds
+  // the words in (the FTS rails), most recent first. Picking one fetches its bounded excerpt.
+  const threadQuery = trigger?.kind === "thread" ? trigger.query : "";
+  const threadHits = useQuery({
+    queryKey: ["thread-attach", "search", threadQuery],
+    queryFn: () => client.searchTranscripts({ q: threadQuery, limit: 20 }),
+    enabled: trigger?.kind === "thread" && canSearchTranscripts(threadQuery),
+    staleTime: 10_000,
+  });
+  const hitIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const h of threadHits.data?.hits ?? []) {
+      if (!ids.includes(h.sessionId)) ids.push(h.sessionId);
+    }
+    return ids;
+  }, [threadHits.data]);
+  const missingHitIds = hitIds.filter((id) => !snapshotSessions.some((s) => s.id === id));
+  const fetchedHitSessions = useQuery({
+    queryKey: ["thread-attach", "sessions", missingHitIds.join(",")],
+    queryFn: () => client.getSessions(missingHitIds),
+    enabled: trigger?.kind === "thread" && missingHitIds.length > 0,
+    staleTime: 30_000,
+  });
+
   const items: Suggestion[] = useMemo(() => {
     if (!trigger) return [];
     if (trigger.kind === "mention") {
@@ -55,6 +87,27 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
         insert: `@${m.path}`,
       }));
     }
+    if (trigger.kind === "thread") {
+      const excludeId = source.kind === "session" ? source.sessionId : undefined;
+      const recent = [...snapshotSessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const byTitle = rankThreadCandidates(recent, trigger.query, excludeId);
+      const byId = new Map<string, Session>(recent.map((s) => [s.id, s]));
+      for (const s of fetchedHitSessions.data ?? []) byId.set(s.id, s);
+      const ordered: Session[] = [...byTitle];
+      for (const id of hitIds) {
+        const s = byId.get(id);
+        if (s && s.id !== excludeId && !ordered.some((x) => x.id === s.id)) ordered.push(s);
+      }
+      const projectName = new Map(projects.map((p) => [p.id, p.name]));
+      return ordered.slice(0, THREAD_SUGGESTION_LIMIT).map((s) => ({
+        id: s.id,
+        label: s.title ?? s.purpose,
+        description: s.projectId ? projectName.get(s.projectId) : undefined,
+        icon: "thread" as const,
+        insert: threadSourceLink(s.id),
+        resolveInsert: async () => threadAttachBlockFor(await client.getSessionSnapshot(s.id), s),
+      }));
+    }
     return rankCommands(commands.data ?? [], trigger.query).map((c) => ({
       id: c.name,
       label: `/${c.name}`,
@@ -62,22 +115,40 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
       icon: c.kind === "skill" ? ("skill" as const) : ("command" as const),
       insert: `/${c.name}`,
     }));
-  }, [trigger, mentions.data, commands.data]);
+  }, [
+    trigger,
+    mentions.data,
+    commands.data,
+    snapshotSessions,
+    projects,
+    hitIds,
+    fetchedHitSessions.data,
+    source,
+    client,
+  ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset selection when the query changes.
   useEffect(() => setActive(0), [trigger?.kind, trigger?.query]);
 
   const open = Boolean(trigger) && dismissedAt !== trigger?.start;
-  const query = trigger?.kind === "mention" ? mentions : commands;
+  const loading =
+    trigger?.kind === "thread"
+      ? canSearchTranscripts(threadQuery) && threadHits.isPending
+      : Boolean(trigger) && (trigger?.kind === "mention" ? mentions : commands).isPending;
   return {
     trigger,
     items,
     open,
     /** The active trigger's results have not arrived yet. */
-    loading: Boolean(trigger) && query.isPending,
+    loading,
     active,
     setActive,
     dismiss: () => setDismissedAt(trigger?.start ?? null),
-    title: trigger?.kind === "mention" ? "Files" : "Commands & skills",
+    title:
+      trigger?.kind === "mention"
+        ? "Files"
+        : trigger?.kind === "thread"
+          ? "Threads"
+          : "Commands & skills",
   };
 }
