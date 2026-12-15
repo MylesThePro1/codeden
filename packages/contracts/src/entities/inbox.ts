@@ -56,6 +56,18 @@ export type InboxItemStatus = z.infer<typeof InboxItemStatus>;
 export const InboxNotify = z.enum(["needs_you", "failure", "factory", "automation"]);
 export type InboxNotify = z.infer<typeof InboxNotify>;
 
+/**
+ * A factory question in the inbox (`factory_record_decision`, §10.1): the question in one
+ * sentence, the factory's recommendation and the short answers it offers as buttons (at most
+ * three). Answering sends the answer to the session that raised it and settles the note.
+ */
+export const InboxDecision = z.object({
+  question: z.string(),
+  recommendation: z.string(),
+  options: z.array(z.string()).max(3).default([]),
+});
+export type InboxDecision = z.infer<typeof InboxDecision>;
+
 /** One thing waiting on the user. Links to its session, issue and PR and is answerable in place. */
 export const InboxItem = z.object({
   id: Id,
@@ -66,6 +78,8 @@ export const InboxItem = z.object({
   notify: InboxNotify.default("needs_you"),
   title: z.string(),
   body: z.string().nullable(),
+  /** The factory question this note carries, when it is one; absent on every other item. */
+  decision: InboxDecision.nullable().optional(),
   projectId: Id.nullable(),
   sessionId: Id.nullable(),
   threadId: Id.nullable(),

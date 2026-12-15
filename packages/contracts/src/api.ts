@@ -532,6 +532,38 @@ export type ResolveInboxRequest = z.infer<typeof ResolveInboxRequest>;
 export const RetryInboxResponse = z.object({ item: InboxItem });
 export type RetryInboxResponse = z.infer<typeof RetryInboxResponse>;
 
+/** Most factory decisions one answer request covers. */
+export const INBOX_ANSWERS_MAX = 20;
+
+/**
+ * `POST /api/inbox/answers`: answer several factory decisions at once (the inbox's merged
+ * question card answers every repeat with one click). Each answer is sent to the session that
+ * raised the note as a user message, and the note settles with it; a note without a session is
+ * only settled. Only items carrying an `InboxDecision` are accepted.
+ */
+export const AnswerInboxRequest = z.object({
+  answers: z
+    .array(z.object({ id: Id, answer: z.string().min(1).max(2_000) }))
+    .min(1)
+    .max(INBOX_ANSWERS_MAX),
+});
+export type AnswerInboxRequest = z.infer<typeof AnswerInboxRequest>;
+
+/** What happened to one answer: `error` says why it wasn't delivered or settled. */
+export const AnswerInboxResult = z.object({
+  id: Id,
+  ok: z.boolean(),
+  error: z.string().optional(),
+});
+export type AnswerInboxResult = z.infer<typeof AnswerInboxResult>;
+
+/** `POST /api/inbox/answers`: how many answers went through, and each one's outcome. */
+export const AnswerInboxResponse = z.object({
+  answered: z.int().nonnegative(),
+  results: z.array(AnswerInboxResult),
+});
+export type AnswerInboxResponse = z.infer<typeof AnswerInboxResponse>;
+
 /** Most items one bulk dismiss or restore covers (ids sent, or open items a filter matches). */
 export const INBOX_BULK_MAX = 1000;
 

@@ -137,6 +137,8 @@ export function raiseInbox(
     sessionId?: string | null;
     issue?: GitHubIssueRef | null;
     pr?: GitHubPrRef | null;
+    /** The structured factory question, when it is one (`factory_record_decision`). */
+    decision?: InboxItem["decision"];
     /** When what it asks about changed (its `updatedAt`); now by default. */
     at?: string;
   },
@@ -156,6 +158,7 @@ export function raiseInbox(
     notify: item.notify,
     title: item.title,
     body: item.body,
+    decision: item.decision ?? null,
     projectId: item.projectId,
     sessionId: item.sessionId ?? null,
     threadId: null,

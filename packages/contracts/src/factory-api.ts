@@ -734,6 +734,8 @@ export const FactoryDecisionRequest = z.object({
   decision: z.string().min(1).max(2_000),
   /** Why, grounded in the vision. */
   reasoning: z.string().min(1).max(4_000),
+  /** Short answers the inbox offers as buttons (at most three); the recommendation is always one. */
+  options: z.array(z.string().min(1).max(80)).max(3).default([]),
   needsHuman: z.boolean().default(false),
 });
 export type FactoryDecisionRequest = z.infer<typeof FactoryDecisionRequest>;

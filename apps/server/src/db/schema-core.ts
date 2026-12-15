@@ -7,6 +7,7 @@ import type {
   GitHubIssueRef,
   GitHubPrRef,
   GitHubRepo,
+  InboxDecision,
   Item,
   JsonValue,
   McpServerState,
@@ -217,6 +218,8 @@ export const inboxItems = sqliteTable(
     notify: text("notify").notNull().default("needs_you"),
     title: text("title").notNull(),
     body: text("body"),
+    /** A factory question's structured payload (`InboxItem.decision`); null on every other item. */
+    decision: json<InboxDecision>("decision"),
     projectId: text("project_id"),
     sessionId: text("session_id"),
     threadId: text("thread_id"),
