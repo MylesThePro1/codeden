@@ -15,6 +15,7 @@ import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { seg } from "./client";
 import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
 import { mcpName, openCodeConfig, toPromptBody } from "./config";
+import { retryOnDatabaseContention } from "./database";
 import type { TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
@@ -39,6 +40,8 @@ export interface OpenCodeSessionConfig {
   startTimeoutMs?: number;
   /** How long the server is kept after the last turn (tests shorten it); `0` keeps it. */
   idleTimeoutMs?: number;
+  /** Waits before retrying a step that hit the shared database's contention (tests shorten it). */
+  databaseRetryDelaysMs?: readonly number[];
 }
 
 /**
@@ -191,7 +194,10 @@ export class OpenCodeSession implements ProviderSession {
     try {
       const server = await this.ensureServer();
       this.mapper.pendingTurnId = turnId;
-      await server.client.post(`/api/session/${seg(this.sessionId())}/compact`, {});
+      await retryOnDatabaseContention(
+        () => server.client.post(`/api/session/${seg(this.sessionId())}/compact`, {}),
+        this.config.databaseRetryDelaysMs,
+      );
       this.mapper.beginTurn(turnId);
       this.flushNotice();
     } catch (error) {
@@ -216,9 +222,14 @@ export class OpenCodeSession implements ProviderSession {
     if (!turnId || !server || server.exited) {
       throw new ProviderSessionError("no_turn", "No turn is running");
     }
-    await server.client.post(
-      `/api/session/${seg(this.sessionId())}/prompt`,
-      toPromptBody(input, "steer"),
+    // OpenCode refused a busy shared database before queueing: retrying queues it once (#16).
+    await retryOnDatabaseContention(
+      () =>
+        server.client.post(
+          `/api/session/${seg(this.sessionId())}/prompt`,
+          toPromptBody(input, "steer"),
+        ),
+      this.config.databaseRetryDelaysMs,
     );
     this.events.push(userMessageEvent(this.mapper.rootThreadId, turnId, input));
   }
@@ -267,10 +278,18 @@ export class OpenCodeSession implements ProviderSession {
     route: OpenCodeRoute,
   ): Promise<TurnOutcome | undefined> {
     const path = `/api/session/${seg(this.sessionId())}`;
-    if (route.type === "command") return runCommand(server.client, path, route, input);
+    const delays = this.config.databaseRetryDelaysMs;
+    if (route.type === "command") {
+      return retryOnDatabaseContention(() => runCommand(server.client, path, route, input), delays);
+    }
     const body = toPromptBody(this.withInstructions(input));
     const moved = body.text.length - input.text.length;
-    await server.client.post(`${path}/prompt`, withSkill(body, route, moved));
+    // A queued prompt is not repeated: only a request OpenCode refused (the shared database
+    // was busy, so nothing ran) is retried, with the same body, in this same session (#16).
+    await retryOnDatabaseContention(
+      () => server.client.post(`${path}/prompt`, withSkill(body, route, moved)),
+      delays,
+    );
     return undefined;
   }
 
@@ -282,7 +301,12 @@ export class OpenCodeSession implements ProviderSession {
 
   private ensureServer(): Promise<OpenCodeServer> {
     if (this.server && !this.server.exited) return Promise.resolve(this.server);
-    this.starting ??= this.boot().finally(() => {
+    // Servers started together can race OpenCode's schema migration on its shared database;
+    // the loser retries after a short wait, when the winner's migration is recorded (#16).
+    this.starting ??= retryOnDatabaseContention(
+      () => this.boot(),
+      this.config.databaseRetryDelaysMs,
+    ).finally(() => {
       this.starting = undefined;
     });
     return this.starting;
@@ -370,7 +394,10 @@ export class OpenCodeSession implements ProviderSession {
   private async applyModelChange(server: OpenCodeServer): Promise<void> {
     const ref = await this.models.takeChange(server.client);
     if (!ref) return;
-    await server.client.post(`/api/session/${seg(this.sessionId())}/model`, { model: ref });
+    await retryOnDatabaseContention(
+      () => server.client.post(`/api/session/${seg(this.sessionId())}/model`, { model: ref }),
+      this.config.databaseRetryDelaysMs,
+    );
   }
 
   /** MCP servers the session can see, so their tools render as MCP calls. */

@@ -81,6 +81,8 @@ export interface OpenCodeAdapterOptions {
    * message reopens it (tests shorten it); `0` keeps servers for the session's whole life.
    */
   idleTimeoutMs?: number;
+  /** Waits before retrying a step that hit the shared OpenCode database's contention (#16). */
+  databaseRetryDelaysMs?: readonly number[];
 }
 
 /** OpenCode through a private `opencode serve` per session, over its v2 HTTP API (§7.2). */
@@ -186,6 +188,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const id = model ?? list.find((m) => m.isDefault)?.id;
         return list.find((m) => m.id === id)?.contextWindow;
       },
+      ...(this.options.databaseRetryDelaysMs
+        ? { databaseRetryDelaysMs: this.options.databaseRetryDelaysMs }
+        : {}),
     });
     try {
       await session.start();

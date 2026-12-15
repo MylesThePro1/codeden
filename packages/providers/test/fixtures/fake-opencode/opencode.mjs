@@ -4,7 +4,9 @@
 // persist to FAKE_OPENCODE_STATE so a new process can resume them.
 // FAKE_OPENCODE_MODE: "no-providers" (nothing configured), "models-error" (`/api/model` 500),
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "no-archive" (PATCH
-// rejects `archived`, like an OpenCode without archiving).
+// rejects `archived`, like an OpenCode without archiving), "database-busy-once" (the first
+// prompt is refused like a busy shared database, then works), "database-busy-at-start" (the
+// first server started against this state exits like one that lost the migration race).
 // FAKE_OPENCODE_MODELS_DELAY_MS: the provider and model lists stay empty that long after start,
 // like a real OpenCode still loading them; generate/text fails an unknown model as it does.
 // FAKE_OPENCODE_URL_DELAY_MS: the URL line is printed that late, like a server on a busy machine.
@@ -33,6 +35,16 @@ if (args[0] !== "serve") {
   process.exit(2);
 }
 
+// A server that lost the race for OpenCode's shared database exits at start-up; the next one
+// finds the migration recorded and starts normally (#16).
+if (mode === "database-busy-at-start" && stateFile && !existsSync(`${stateFile}.database-busy`)) {
+  writeFileSync(`${stateFile}.database-busy`, "1");
+  process.stderr.write(
+    "Failed to execute statement (cause: SQLiteError: table `account_state` already exists)\n",
+  );
+  process.exit(1);
+}
+
 const password = process.env.OPENCODE_PASSWORD;
 let config = {};
 try {
@@ -50,6 +62,7 @@ log({
 
 const sessions = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
 const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(sessions));
+let databaseBusyOnce = mode === "database-busy-once";
 const clients = new Set();
 const waiters = new Map(); // permission/form id -> resolve(reply)
 const running = new Map(); // session id -> { interrupted, steers: [] }
@@ -271,6 +284,11 @@ const SCRIPTS = {
     setTimeout(() => process.exit(3), 30);
     await sleep(1000);
   },
+  async busy() {
+    throw Object.assign(new Error("busy"), {
+      opencode: { type: "unknown", message: "Storage is in use by another process" },
+    });
+  },
 };
 
 async function execute(sid, text) {
@@ -402,6 +420,11 @@ const server = createServer((req, res) => {
     if ((p = m(/^\/api\/session\/([^/]+)\/prompt$/))) {
       const sid = decodeURIComponent(p[1]);
       if (!sessions[sid]) return send(res, 404, { message: "Session not found" });
+      // A shared database busy with another server's write: the request never ran (#16).
+      if (databaseBusyOnce) {
+        databaseBusyOnce = false;
+        return send(res, 500, { _tag: "StorageError", message: "Failed to execute statement" });
+      }
       const unknown = (body.skills ?? []).find((s) => !SKILLS.some((k) => k.id === s.id));
       if (unknown) return send(res, 400, { _tag: "InvalidRequestError", message: `Skill not found: ${unknown.id}`, field: "skills" });
       const run = running.get(sid);
