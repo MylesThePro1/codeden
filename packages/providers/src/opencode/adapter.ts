@@ -61,6 +61,8 @@ const capabilities: ProviderCapabilities = {
   readOnly: true,
   compact: true,
   projectModels: true,
+  // The shared utility server makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
 };
 
 export interface OpenCodeAdapterOptions {

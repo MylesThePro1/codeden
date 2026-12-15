@@ -405,6 +405,26 @@ describe("session archive and worktree cleanup (§9)", () => {
     expect(() => ProviderSwitchData.parse({ ...moved, reason: "other" })).toThrow();
   });
 
+  it("health switching (#80) defaults on, round-trips off, and its notice parses", () => {
+    expect(Settings.parse({}).providers.autoHealthSwitch).toBe(true);
+    const off = Settings.parse({ providers: { autoHealthSwitch: false } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(off))).providers.autoHealthSwitch).toBe(false);
+    // A settings file from before the health setting existed keeps health on.
+    expect(Settings.parse({ providers: { autoSwitchOnLimit: false } }).providers).toMatchObject({
+      autoSwitchOnLimit: false,
+      autoHealthSwitch: true,
+    });
+    const recovered = {
+      reason: "health_recovered",
+      from: "opencode",
+      fromModel: "opencode/b",
+      to: "opencode",
+      toModel: "opencode/a",
+      retryAt: ts,
+    };
+    expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(recovered)))).toEqual(recovered);
+  });
+
   it("defaults worktree cleanup on, after one day", () => {
     const s = Settings.parse({});
     expect(s.worktrees).toMatchObject({ cleanup: true, afterDays: 1 });

@@ -104,6 +104,16 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /**
+   * How a benched model can be health-probed again without a real turn (#80):
+   * - `one-shot`: a minimal tool-less request through the provider's utility model
+   *   (`provider.oneShot`), which reaches the model's endpoint (OpenCode shares one server).
+   * - `catalog`: no model request at all; the provider merely still lists the model and is
+   *   detected installed and signed in. Weaker evidence, used only where that is all there is.
+   * False or absent: CodeDen cannot honestly tell the model recovered, so it stays benched
+   * (re-probed only as its cooldown grows) and no session switches back up to it on health.
+   */
+  healthProbe: z.enum(["one-shot", "catalog"]).optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
