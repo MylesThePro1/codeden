@@ -60,6 +60,7 @@ import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
 import { StorageMeter } from "./sessions/storage-meter";
+import { TurnLimit } from "./sessions/turn-limit";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
@@ -161,6 +162,8 @@ export interface AppServices {
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
   sessions: SessionService;
+  /** The shared cap on agent turns across every project. */
+  turnLimit: TurnLimit;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -241,6 +244,12 @@ export function createServices(opts: ServicesOptions): AppServices {
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
   const outbox = new Outbox(opts.db, opts.store);
+  const turnLimit = new TurnLimit({
+    repo: sessionRepo,
+    outbox,
+    settings: opts.settings,
+    log: opts.log,
+  });
   const mcpTokens = new McpTokenStore(opts.db);
   const questions = new QuestionBroker({
     db: opts.db,
@@ -314,6 +323,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     tokens: mcpTokens,
     utility,
     sandboxes,
+    turnLimit,
     projectChecks: redetector,
   });
   const checksLoop = new ChecksLoop({
@@ -497,6 +507,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     redetector,
     sessionRepo,
     sessions,
+    turnLimit,
     queue,
     lifecycle,
     recovery: new SessionRecovery({

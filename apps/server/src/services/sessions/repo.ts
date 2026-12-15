@@ -333,6 +333,25 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  /**
+   * Agent sessions in a turn now (running, or waiting on the user inside it), oldest first:
+   * what the shared turn limit counts.
+   */
+  activeAgentTurns(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.role, "agent"),
+          inArray(sessions.status, ["running", "waiting"]),
+        ),
+      )
+      .orderBy(asc(sessions.createdAt))
+      .all()
+      .map(rowToSession);
+  }
+
   /** Whether another session is running (or waiting on) a turn: the machine is busy. */
   busy(exceptId?: string): boolean {
     const row = this.db

@@ -105,6 +105,31 @@ export function GeneralSettings() {
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Turns at once"
+          help="The most agent turns running across all projects. More wait in line, oldest first."
+          hint="Follow-ups, review rounds and queued messages need a slot too. Orchestrator and project manager turns never count. Automatic sizes the cap from free memory and processor cores; pick a number to set it yourself."
+        >
+          <select
+            className="h-8 rounded-lg border bg-background px-2 text-xs"
+            aria-label="Turns at once"
+            value={String(settings.sessions.maxActiveTurns)}
+            onChange={(e) =>
+              update({
+                sessions: {
+                  maxActiveTurns: e.target.value === "auto" ? "auto" : Number(e.target.value),
+                },
+              })
+            }
+          >
+            <option value="auto">Automatic</option>
+            {fixedTurnOptions(settings.sessions.maxActiveTurns).map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
       </SettingsSection>
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
@@ -132,6 +157,14 @@ export function GeneralSettings() {
       </SettingsSection>
     </>
   );
+}
+
+/** The fixed choices offered, plus the saved one when it isn't among them. */
+const TURN_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+function fixedTurnOptions(current: number | "auto"): number[] {
+  const options = [...TURN_OPTIONS];
+  if (typeof current === "number" && !options.includes(current)) options.push(current);
+  return options.sort((a, b) => a - b);
 }
 
 const roles: { role: Role; label: string; help: string }[] = [

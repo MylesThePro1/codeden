@@ -154,7 +154,11 @@ describe("speechExcerpt", () => {
 
 describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
-    expect(defaultSettings().sessions).toEqual({ prFeedback: true, autoRetry: true });
+    expect(defaultSettings().sessions).toEqual({
+      maxActiveTurns: "auto",
+      prFeedback: true,
+      autoRetry: true,
+    });
     expect(Settings.parse({ worktrees: { cleanup: false } }).sessions.prFeedback).toBe(true);
     // Saved before automatic retries existed.
     expect(Settings.parse({ sessions: { prFeedback: false } }).sessions.autoRetry).toBe(true);
@@ -165,5 +169,20 @@ describe("Settings.sessions", () => {
     expect(Settings.parse(JSON.parse(JSON.stringify(off)))).toEqual(off);
     expect(off.sessions.prFeedback).toBe(false);
     expect(Settings.safeParse({ sessions: { prFeedback: "yes" } }).success).toBe(false);
+  });
+
+  it("sizes turns automatically by default, or takes a whole number of them", () => {
+    // Older settings files have no value and get Automatic.
+    expect(Settings.parse({ sessions: { prFeedback: false } }).sessions.maxActiveTurns).toBe(
+      "auto",
+    );
+    for (const maxActiveTurns of ["auto", 1, 8] as const) {
+      const parsed = Settings.parse({ sessions: { maxActiveTurns } });
+      expect(parsed.sessions.maxActiveTurns).toBe(maxActiveTurns);
+      expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    }
+    for (const bad of [0, -1, 1.5, 101, "many", null]) {
+      expect(Settings.safeParse({ sessions: { maxActiveTurns: bad } }).success).toBe(false);
+    }
   });
 });

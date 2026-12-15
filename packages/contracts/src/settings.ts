@@ -339,6 +339,13 @@ export const Settings = z.object({
   sessions: z
     .object({
       /**
+       * The most agent turns running at once across every project, or `auto` to size it from
+       * this computer: free memory after a reserve for the OS and CodeDen, and processor cores.
+       * Orchestrator and project manager turns never count. Follow-ups, review rounds and
+       * queued messages need a slot too; the rest waits in line, oldest first.
+       */
+      maxActiveTurns: z.union([z.int().min(1).max(100), z.literal("auto")]).default("auto"),
+      /**
        * Tell the session that owns a pull request when its checks fail, a reviewer requests
        * changes or it gets merge conflicts (once per head commit, at most a few rounds per PR).
        */

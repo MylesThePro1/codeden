@@ -77,7 +77,16 @@ export const WorkspaceState = z.object({
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
   /** Admission refused before a provider received the request. */
   waiting: z
-    .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })
+    .object({
+      retryAt: z.string(),
+      reason: z.string(),
+      login: BoxLogin.optional(),
+      /**
+       * The turn waits for one of the shared turn slots (`Settings.sessions.maxActiveTurns`):
+       * its place in line and the cap it waits under.
+       */
+      turnSlot: z.object({ place: z.int().positive(), limit: z.int().positive() }).optional(),
+    })
     .optional(),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;

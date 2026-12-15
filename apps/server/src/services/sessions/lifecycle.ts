@@ -59,7 +59,10 @@ export class SessionLifecycle {
   private admissionTimer?: NodeJS.Timeout;
   start(): void {
     this.admissionTimer = setInterval(() => {
-      if (this.deps.repo.queued().some((s) => s.workspace?.waiting)) this.scheduleDrain();
+      const waiting =
+        this.deps.repo.queued().some((s) => s.workspace?.waiting) ||
+        this.deps.sessions.sessionsWithQueuedMessages().length > 0;
+      if (waiting) this.scheduleDrain();
     }, 30000);
     this.admissionTimer.unref?.();
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
@@ -71,20 +74,49 @@ export class SessionLifecycle {
     this.unsubscribe?.();
   }
 
-  /** Start every queued session that no longer conflicts with earlier work. */
+  /**
+   * Start every queued session that no longer conflicts with earlier work, and deliver
+   * waiting messages, oldest work first: both share the turn line of the session limit.
+   */
   drainQueue(): void {
     const queued = this.deps.repo.queued();
-    queued.forEach((session, index) => {
-      if (session.workspace?.paused || this.deps.repo.moving(session.id)) return;
-      if (session.workspace?.waiting && Date.parse(session.workspace.waiting.retryAt) > Date.now())
-        return;
-      const later = new Set(queued.slice(index + 1).map((s) => s.id));
-      const others = this.deps.repo
-        .activeWork(session.projectId)
-        .filter((w) => w.id !== session.id && !later.has(w.id));
-      const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
-      if (blockers.length === 0) this.deps.sessions.startQueued(session);
-    });
+    const index = new Map(queued.map((s, i) => [s.id, i]));
+    const candidates = new Map<string, { kind: "start" | "message"; session: Session; since: string }>();
+    for (const session of queued) {
+      candidates.set(session.id, { kind: "start", session, since: session.createdAt });
+    }
+    for (const id of this.deps.sessions.sessionsWithQueuedMessages()) {
+      if (candidates.has(id)) continue;
+      const session = this.deps.repo.find(id)?.session;
+      const since = this.deps.sessions.nextQueuedAt(id);
+      if (!session || !since) continue;
+      candidates.set(id, { kind: "message", session, since });
+    }
+    const order = [...candidates.values()].sort(
+      (a, b) => a.since.localeCompare(b.since) || a.session.id.localeCompare(b.session.id),
+    );
+    for (const candidate of order) {
+      if (candidate.kind === "message") {
+        void this.deps.sessions
+          .flushOutbox(candidate.session.id)
+          .catch((error: unknown) => this.deps.log?.(`queue: ${errorMessage(error)}`));
+        continue;
+      }
+      this.drainSession(candidate.session, queued, index.get(candidate.session.id) ?? 0);
+    }
+  }
+
+  /** Start one queued session once no earlier work conflicts with it. */
+  private drainSession(session: Session, queued: Session[], at: number): void {
+    if (session.workspace?.paused || this.deps.repo.moving(session.id)) return;
+    if (session.workspace?.waiting && Date.parse(session.workspace.waiting.retryAt) > Date.now())
+      return;
+    const later = new Set(queued.slice(at + 1).map((s) => s.id));
+    const others = this.deps.repo
+      .activeWork(session.projectId)
+      .filter((w) => w.id !== session.id && !later.has(w.id));
+    const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
+    if (blockers.length === 0) this.deps.sessions.startQueued(session);
   }
 
   private onEvents(events: RawEventEnvelope[]): void {
@@ -112,6 +144,9 @@ export class SessionLifecycle {
         const sessionId = e.sessionId;
         const event = e.payload as AgentEventOf<"turn.completed">;
         setImmediate(() => void this.afterTurn(sessionId, event));
+      } else if (e.type === "settings.updated") {
+        // A raised cap (or a switch to automatic) lets waiting turns start now.
+        this.scheduleDrain();
       }
     }
     if (sessionsChanged) this.scheduleDrain();
