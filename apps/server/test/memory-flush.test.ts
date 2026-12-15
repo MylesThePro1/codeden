@@ -196,6 +196,98 @@ describe("pre-compaction memory flush (#84)", () => {
     }
   });
 
+  it("defers the flush while the utility provider is low on its remaining limit", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.providers = [fakeInfo(), noTrainInfo()];
+      env.setUtilityModel("claude", "opus");
+      env.oneShotReply = () => DISTILLED;
+      const now = new Date().toISOString();
+      env.rateLimits = [
+        {
+          provider: "claude",
+          windowId: "weekly",
+          label: "Weekly",
+          status: "warning",
+          usedPercent: 97,
+          usedPercentAt: now,
+          resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+          observedAt: now,
+          stale: false,
+        },
+      ];
+
+      // 3% left of the default 10% floor: nothing is sent, the deferral is visible, and the
+      // compaction still runs — distillation never spends scarce limit budget (#84 addendum).
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      expect(env.oneShotCalls).toEqual([]);
+      expect(env.memory.list({ projectId: env.env.githubProject.id })).toEqual([]);
+      const notice = env.env.inbox
+        .list({ projectId: env.env.githubProject.id })
+        .find((i) => /deferred/i.test(i.title));
+      expect(notice?.body).toContain("3% left");
+      expect(env.calls.some((c) => c.name === "session.compact")).toBe(true);
+
+      // Consulted again at the next flush: with the window back above the floor it runs.
+      env.rateLimits = env.rateLimits.map((w) => ({
+        ...w,
+        usedPercent: 20,
+        status: "ok" as const,
+      }));
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      expect(env.oneShotCalls.map((c) => `${c.providerId}/${c.model}`)).toEqual(["claude/opus"]);
+      expect(
+        env.memory.list({ projectId: env.env.githubProject.id, state: "staged" }),
+      ).toHaveLength(4);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("auto-approves only low-risk kinds when autoApprove is on, and they stay retractable", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.settings.update({ memoryFlush: { enabled: true, autoApprove: true } });
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () => DISTILLED;
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+
+      // Facts and file pointers are durable at once (still inbox-visible); decisions and open
+      // threads always wait staged for a person.
+      expect(env.memory.durableForProject(env.env.githubProject.id).map((e) => e.kind)).toEqual([
+        "fact",
+        "file_pointer",
+      ]);
+      expect(
+        env.memory
+          .list({ projectId: env.env.githubProject.id, state: "staged" })
+          .map((e) => e.kind),
+      ).toEqual(["decision", "open_thread"]);
+      const notice = env.env.inbox
+        .list({ projectId: env.env.githubProject.id })
+        .find((i) => /auto-approved/i.test(i.title));
+      expect(notice).toBeDefined();
+
+      // An auto-approved entry that turns out wrong can be retracted; a staged decision cannot
+      // be edited once decided, as before.
+      const fact = env.memory.durableForProject(env.env.githubProject.id)[0];
+      if (!fact) throw new Error("expected an auto-approved fact");
+      env.memory.reject(fact.id);
+      expect(env.memory.durableForProject(env.env.githubProject.id).map((e) => e.kind)).toEqual([
+        "file_pointer",
+      ]);
+    } finally {
+      await env.close();
+    }
+  });
+
   it("does not re-stage entries a later compaction distils again", async () => {
     const env = createMemoryEnv();
     try {

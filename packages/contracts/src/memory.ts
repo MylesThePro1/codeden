@@ -71,6 +71,21 @@ export type UpdateMemoryEntryRequest = z.infer<typeof UpdateMemoryEntryRequest>;
  */
 export const MemoryFlushSettings = z.object({
   enabled: z.boolean().default(false),
+  /**
+   * Promote some flushed entries straight to durable memory without a review step. Off by
+   * default, and worth turning on only when manual approvals become the fatigue the flush was
+   * meant to remove: even then only low-risk kinds (`fact`, `file_pointer`) auto-approve —
+   * `decision` and `open_thread` entries always wait staged for a person. Auto-approved
+   * entries are still shown in the inbox and can be rejected (retracted) there; nothing
+   * auto-acts invisibly.
+   */
+  autoApprove: z.boolean().default(false),
+  /**
+   * A flush is deferred (not sent) while its utility provider has less than this share of a
+   * rate-limit window left, so distillation never spends scarce limit budget ahead of real
+   * work: the next compaction after the window resets flushes instead. 0 turns the deferral off.
+   */
+  minRemainingLimitPercent: z.int().min(0).max(100).default(10),
   maxTranscriptChars: z.int().min(1_000).max(24_000).default(24_000),
   maxEntriesPerFlush: z.int().min(1).max(20).default(8),
   maxEntryChars: z.int().min(50).max(2_000).default(500),

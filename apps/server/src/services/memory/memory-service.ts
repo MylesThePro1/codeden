@@ -6,6 +6,7 @@ import {
   type ModelDataPolicy,
   type Project,
   type ProviderInfo,
+  type RateLimitWindow,
   redactAndCount,
   type Session,
   type Settings,
@@ -39,10 +40,18 @@ import { UTILITY_PREFERENCE } from "../utility";
  * `Settings.memoryFlush`).
  *
  * Data policy (#10, #45) is a hard gate consulted at flush time, for the actual model chosen,
- * against the project's current `blockTrainingModels`: a model known to may train is never
+ * against the project's current `blockTrainingModels`, using the same gate as everywhere else
+ * (`modelAllowed`: a model known to may train is blocked — `unknown` is not, as landed in #45;
+ * #81's toggle, when it lands, changes that policy in one place): a blocked model is never
  * sent a private project's transcript while the block is on — the next allowed candidate is
  * tried instead, and when none is allowed the skip is shown in the inbox. Promotion
  * (`approve`) sends nothing anywhere, so it needs no model call and no gate.
+ *
+ * The flush is also limit-aware: a candidate whose provider has less than
+ * `minRemainingLimitPercent` of a rate-limit window left is deferred, never spent ahead of
+ * real work, and the deferral is noticed like a block. And with `autoApprove` on (off by
+ * default), only low-risk kinds (`fact`, `file_pointer`) promote straight to durable — still
+ * inbox-visible and retractable — while decisions and open threads always wait staged.
  */
 
 /** A one-shot utility call, as the memory flush makes it (the runner's `provider.oneShot`). */
@@ -104,6 +113,11 @@ export interface MemoryServiceDeps {
   /** The home runner's providers, read fresh at flush time. */
   providers: () => ProviderInfo[];
   oneShot: MemoryOneShotPort;
+  /**
+   * The latest rate-limit windows (`UsageService.rateLimitWindows`), read at flush time for
+   * the limit-aware deferral; absent means no window is known, so nothing is deferred.
+   */
+  rateLimitWindows?: () => RateLimitWindow[];
   /** Staged batches and flush refusals/failures are shown in the inbox (§11.1). */
   inbox?: Pick<InboxService, "put">;
   log?: (message: string) => void;
@@ -162,16 +176,25 @@ export class MemoryService {
     const cap = settings.memoryFlush.maxTranscriptChars;
     const sent = transcript.length > cap ? transcript.slice(0, cap) : transcript;
 
-    const { candidates, blocked } = this.resolveCandidates(project, settings);
+    const { candidates, blocked, deferred } = this.resolveCandidates(project, settings);
     if (candidates.length === 0) {
       const names = blocked.map((b) => b).join(", ");
-      this.log(`${session.id} skipped; no allowed utility model (${names || "none available"})`);
+      this.log(
+        `${session.id} skipped; no allowed utility model (${names || deferred.join(", ") || "none available"})`,
+      );
       if (blocked.length > 0) {
         this.notice(
           session,
           "blocked",
           "Memory flush skipped: the utility model may train on what it is sent",
           `${names} may train on what they are sent, and ${project.name} blocks models that may train, so the transcript was not sent and nothing was staged. Choose another utility model in Settings, or allow may-train models for this project in Settings → General → “Block models that may train”.`,
+        );
+      } else if (deferred.length > 0) {
+        this.notice(
+          session,
+          "deferred",
+          "Memory flush deferred: the utility model is low on its remaining limit",
+          `${deferred.join(", ")} — less than the ${settings.memoryFlush.minRemainingLimitPercent}% remaining the flush requires, so no limit budget was spent on distillation and nothing was staged. The compaction ran anyway; a later compaction flushes once the window has reset.`,
         );
       }
       return;
@@ -223,14 +246,18 @@ export class MemoryService {
         ? candidate.dataPolicy
         : modelDataPolicy(candidate.provider, modelId);
       const now = Date.now();
+      // With autoApprove on, only low-risk kinds (facts, file pointers) promote straight to
+      // durable; decisions and open threads always wait staged for a person (#84 addendum).
+      const autoApprove = settings.memoryFlush.autoApprove;
       const entries: MemoryEntry[] = fresh.map((p, i) => {
         const ts = new Date(now + i).toISOString();
+        const auto = autoApprove && (p.kind === "fact" || p.kind === "file_pointer");
         return {
           id: `memory-${randomUUID()}`,
           projectId: project.id,
           kind: p.kind,
           text: p.text,
-          state: "staged",
+          state: auto ? "durable" : "staged",
           sourceSessionId: session.id,
           sourceTurnIds: this.deps.repo.rootTurnIds(session).slice(-SOURCE_TURNS),
           providerId: candidate.providerId,
@@ -240,7 +267,7 @@ export class MemoryService {
           outputChars: answer.text.length,
           createdAt: ts,
           updatedAt: ts,
-          decidedAt: null,
+          decidedAt: auto ? ts : null,
         };
       });
       this.deps.store.append(
@@ -250,16 +277,28 @@ export class MemoryService {
           payload: { entry },
         })),
       );
+      const autoApproved = entries.filter((e) => e.state === "durable");
+      const staged = entries.filter((e) => e.state === "staged");
       this.log(
-        `staged ${entries.length} ${entries.length === 1 ? "entry" : "entries"} for ${project.name} (${candidate.providerId}/${modelId ?? "utility default"}, ${sent.length} input chars)`,
+        `staged ${staged.length} and auto-approved ${autoApproved.length} entries for ${project.name} (${candidate.providerId}/${modelId ?? "utility default"}, ${sent.length} input chars)`,
       );
-      this.notice(
-        session,
-        "staged",
-        `${entries.length} memory ${entries.length === 1 ? "entry" : "entries"} staged for review`,
-        `${entries.map((e) => `- [${e.kind}] ${e.text}`).join("\n")}\n\nStaged only: approve an entry (GET /api/memory, POST /api/memory/:id/approve) to make it durable project memory.`,
-        entries[0]?.id,
+      const lines = entries.map(
+        (e) => `- [${e.state === "durable" ? "auto-approved: " : ""}${e.kind}] ${e.text}`,
       );
+      const footer = [
+        autoApproved.length
+          ? "Auto-approved entries (facts and file pointers, while autoApprove is on) are durable now; reject one to retract it."
+          : "Staged only: approve an entry (GET /api/memory, POST /api/memory/:id/approve) to make it durable project memory.",
+        staged.length && autoApproved.length
+          ? "The rest are staged only: approve them the same way when you have reviewed them."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const title = autoApproved.length
+        ? `${autoApproved.length} auto-approved, ${staged.length} staged for review`
+        : `${entries.length} memory ${entries.length === 1 ? "entry" : "entries"} staged for review`;
+      this.notice(session, "staged", title, `${lines.join("\n")}\n\n${footer}`, entries[0]?.id);
       return;
     }
     // Every allowed candidate failed: surface it (the caller still compacts as before).
@@ -281,7 +320,7 @@ export class MemoryService {
   private resolveCandidates(
     project: Project,
     settings: Settings,
-  ): { candidates: FlushCandidate[]; blocked: string[] } {
+  ): { candidates: FlushCandidate[]; blocked: string[]; deferred: string[] } {
     const { utilityModel } = settings;
     const disabled = new Set(settings.providers.disabled);
     const available = new Set(this.deps.oneShot.available());
@@ -291,16 +330,28 @@ export class MemoryService {
         !!id && available.has(id) && !disabled.has(id) && all.indexOf(id) === i,
     );
     const listed = new Map(this.deps.providers().map((p) => [p.id, p]));
+    const windows = this.deps.rateLimitWindows?.() ?? [];
+    const minRemaining = settings.memoryFlush.minRemainingLimitPercent;
     const candidates: FlushCandidate[] = [];
     const blocked: string[] = [];
+    const deferred: string[] = [];
     for (const providerId of order) {
       const provider = listed.get(providerId);
       if (!provider) continue;
       const chosenModel = providerId === chosen ? utilityModel.model : null;
       const modelId = chosenModel ?? findModel(provider, null)?.id ?? null;
+      // The data-policy gate first (#10): a blocked model is never called, whatever its limit.
       if (!modelAllowed(project, provider, modelId)) {
         blocked.push(modelDisplayName(provider, modelId));
         continue;
+      }
+      // Then the limit-aware deferral: scarce window budget is for real work, not distillation.
+      if (minRemaining > 0) {
+        const remaining = lowestRemainingPercent(windows, providerId);
+        if (remaining !== null && remaining < minRemaining) {
+          deferred.push(`${modelDisplayName(provider, modelId)} (${Math.round(remaining)}% left)`);
+          continue;
+        }
       }
       candidates.push({
         providerId,
@@ -309,13 +360,13 @@ export class MemoryService {
         dataPolicy: modelDataPolicy(provider, modelId),
       });
     }
-    return { candidates, blocked };
+    return { candidates, blocked, deferred };
   }
 
   /** One inbox notice per flush outcome class and session (a later flush updates it in place). */
   private notice(
     session: Session,
-    kind: "staged" | "blocked" | "failed",
+    kind: "staged" | "blocked" | "deferred" | "failed",
     title: string,
     body: string,
     entryId?: string,
@@ -388,9 +439,19 @@ export class MemoryService {
     return this.decide(id, "durable");
   }
 
-  /** Drop a staged entry; it never becomes memory. */
+  /**
+   * Drop a staged entry (it never becomes memory), or retract a durable one — the undo for an
+   * auto-approved entry that turns out wrong. An already-rejected entry is refused.
+   */
   reject(id: string): MemoryEntry {
-    return this.decide(id, "rejected");
+    const entry = this.get(id);
+    if (entry.state === "rejected") {
+      throw conflict("This memory entry is already rejected.", "memory_not_staged");
+    }
+    const now = new Date().toISOString();
+    const next: MemoryEntry = { ...entry, state: "rejected", decidedAt: now, updatedAt: now };
+    this.save(next);
+    return next;
   }
 
   /** A project's durable memory, oldest first (what its new sessions recall). */
@@ -486,6 +547,23 @@ export function parseFlushAnswer(
     out.push({ kind, text: cleaned });
   }
   return out;
+}
+
+/**
+ * The least remaining share of any current window of `providerId` (0-100), or null when no
+ * window has a usable reading. A window reported `limited` with no percentage counts as 0
+ * left; a stale reading (its window has reset since) counts for nothing.
+ */
+function lowestRemainingPercent(windows: RateLimitWindow[], providerId: string): number | null {
+  let lowest: number | null = null;
+  for (const w of windows) {
+    if (w.provider !== providerId || w.stale) continue;
+    const remaining =
+      w.usedPercent !== null ? 100 - w.usedPercent : w.status === "limited" ? 0 : null;
+    if (remaining === null) continue;
+    lowest = lowest === null ? remaining : Math.min(lowest, remaining);
+  }
+  return lowest;
 }
 
 function normalizeKind(raw: string): MemoryEntryKind {

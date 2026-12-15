@@ -300,6 +300,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: () => opts.settings.get(),
     providers: () => opts.runner.providers(),
     oneShot: runnerMemoryOneShot(opts.runner),
+    // `usage` is created below; the flush only reads it when a compaction runs, by then it exists.
+    rateLimitWindows: () => usage.rateLimitWindows(),
     inbox,
     log: opts.log,
   });

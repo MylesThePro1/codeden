@@ -78,6 +78,8 @@ describe("memory entries (#84)", () => {
   it("defaults the flush off with hard caps, so older settings files parse unchanged", () => {
     expect(defaultSettings().memoryFlush).toEqual({
       enabled: false,
+      autoApprove: false,
+      minRemainingLimitPercent: 10,
       maxTranscriptChars: 24_000,
       maxEntriesPerFlush: 8,
       maxEntryChars: 500,
@@ -94,5 +96,9 @@ describe("memory entries (#84)", () => {
       false,
     );
     expect(Settings.safeParse({ memoryFlush: { maxEntriesPerFlush: 0 } }).success).toBe(false);
+    expect(Settings.safeParse({ memoryFlush: { minRemainingLimitPercent: 101 } }).success).toBe(
+      false,
+    );
+    expect(Settings.safeParse({ memoryFlush: { autoApprove: "yes" } }).success).toBe(false);
   });
 });

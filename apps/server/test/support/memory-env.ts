@@ -3,6 +3,7 @@ import {
   type AgentEvent,
   agentEventToNewEvent,
   type ProviderInfo,
+  type RateLimitWindow,
   type RunnerCommandName,
   type RunnerCommandOf,
   type TurnKind,
@@ -92,6 +93,8 @@ export interface MemoryEnv {
   launcher: SessionLauncher;
   /** Providers the scripted runner lists (tests replace the list). */
   providers: ProviderInfo[];
+  /** Rate-limit windows the flush's limit-aware deferral reads (tests replace the list). */
+  rateLimits: RateLimitWindow[];
   /** Every utility one-shot the memory service asked for, in order. */
   oneShotCalls: OneShotCall[];
   /** What the utility model answers next (tests replace it; throwing fails the flush). */
@@ -140,6 +143,7 @@ export function createMemoryEnv(): MemoryEnv {
     memory: undefined as unknown as MemoryService,
     launcher: undefined as unknown as SessionLauncher,
     providers: [fakeInfo()],
+    rateLimits: [],
     oneShotCalls,
     oneShotReply: () => "",
     calls,
@@ -266,6 +270,7 @@ export function createMemoryEnv(): MemoryEnv {
       },
       available: () => out.providers.map((p) => p.id),
     },
+    rateLimitWindows: () => out.rateLimits,
   });
   out.memory = memory;
 
