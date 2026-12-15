@@ -38,11 +38,14 @@ function signinText(session: Session, message: string): Pick<InboxItem, "title" 
   const name = NAMES[session.provider] ?? session.provider;
   const command = providerLoginCommand(session.provider);
   const model = session.model ? ` (${session.model})` : "";
+  // A slash model ("openai/gpt-…") names the sub-provider whose login failed; only its models
+  // are skipped, not the whole provider's (see `providerFailure`'s sub-provider scope).
+  const sub = session.model?.includes("/") ? session.model.split("/")[0] : undefined;
   return {
     title: `${name} isn't signed in${model}${command ? `: run \`${command}\`` : ""}`,
     body: [
       `A factory session on ${name} failed to sign in: ${message}.`,
-      `New factory work skips ${name} until its login changes; after signing in, press Check now on the factory panel to use it again at once.`,
+      `New factory work skips ${sub ? `${sub} models on ${name}` : name} until its login changes; after signing in, press Check now on the factory panel to use it again at once.`,
     ].join(" "),
   };
 }

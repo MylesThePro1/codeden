@@ -30,8 +30,14 @@ const NOT_SIGNED_IN: ProviderCause = { reason: "not signed in", until: null, sig
 /**
  * Which model a failure backs off (`ProviderCause.model`): a usage limit is that model's
  * alone (the session's model then), so another model of the provider can still take work.
- * A sign-in failure or a CLI too old is the whole provider's: no model.
+ * A sign-in failure is scoped to the sub-provider a slash model names (`openai/gpt-…` needs
+ * OpenAI's login; `anthropic/…` models on the same provider keep working) and is the whole
+ * provider's when the model names none (a CLI's own login), as a CLI too old is.
  */
+function subProviderOf(model: string | null): string | null {
+  const sub = model?.split("/")[0];
+  return sub && model?.includes("/") ? sub : null;
+}
 
 /** Whether the failure keeps all new factory work off the provider, not just the item's reviews. */
 export function providerWide(cause: Unavailable): boolean {
@@ -55,7 +61,7 @@ export function providerFailure(
   if (!last) {
     if (s.status !== "failed") return null;
     if (s.startError?.kind === "setup") return { reason: TOO_OLD, until: null };
-    if (s.startError?.kind === "auth") return NOT_SIGNED_IN;
+    if (s.startError?.kind === "auth") return { ...NOT_SIGNED_IN, model: subProviderOf(s.model) };
     if (unansweredStartAt(repo, s)) return null;
     const notStarted = s.startError || inbox.find(`inbox:${s.id}:start`);
     return notStarted ? { reason: FAILING_TO_START, until: null } : null;
@@ -69,7 +75,7 @@ export function providerFailure(
       model: s.model ?? null,
     };
   }
-  if (turn.error.kind === "auth") return NOT_SIGNED_IN;
+  if (turn.error.kind === "auth") return { ...NOT_SIGNED_IN, model: subProviderOf(s.model) };
   // A dead model endpoint (§7.3, #39) is that model's, not the provider's: back it off by
   // model so the factory's builder/reviewer lists move to the next one.
   if (turn.error.kind === "endpoint_unavailable")
