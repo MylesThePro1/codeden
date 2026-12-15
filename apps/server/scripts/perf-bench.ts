@@ -17,7 +17,9 @@
  * issue's "measure first, drop what doesn't help" rule is applied with.
  *
  * Not part of `pnpm test`: it starts real processes and takes minutes. CPU cores and total memory
- * are printed so the numbers are read in context; the data set is the same on every run.
+ * are printed so the numbers are read in context; the data set is the same on every run. The
+ * memory and CPU figures cover the server (in this process) and not the runner, which runs as a
+ * child process, and one run is one sample on a shared machine: repeat it when comparing.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -145,6 +147,7 @@ async function runSessions(count: number): Promise<SessionResult> {
 interface StorageResult {
   workspaces: number;
   files: number;
+  bytes: { cold: number; restart: number; changed: number };
   cold: Timed;
   restart: Timed;
   changed: Timed;
@@ -167,17 +170,41 @@ async function runStorage(): Promise<StorageResult | null> {
         }
       }
     }
-    const cold = await timed(() => new StorageMeter(home).refresh());
+    let coldBytes = 0;
+    let restartBytes = 0;
+    let changedBytes = 0;
+    const cold = await timed(async () => {
+      coldBytes = await new StorageMeter(home).refresh();
+    });
     // A restart: a fresh meter, as the server has after a restart.
-    const restart = await timed(() => new StorageMeter(home).refresh());
-    // One workspace changed (a new file changes its directory's mtime).
-    writeFileSync(join(home, "wt", "project", "ws-0", "src", "mod-0", "new.ts"), "x".repeat(2048));
-    const changed = await timed(() => new StorageMeter(home).refresh());
+    const restart = await timed(async () => {
+      restartBytes = await new StorageMeter(home).refresh();
+    });
+    if (restartBytes !== coldBytes)
+      throw new Error(`restart reported ${restartBytes} bytes, expected ${coldBytes}`);
+    // One workspace changed deep inside: a new file changes its directory's mtime, not the root's.
+    const added = "x".repeat(2048);
+    writeFileSync(join(home, "wt", "project", "ws-0", "src", "mod-0", "new.ts"), added);
+    const changed = await timed(async () => {
+      changedBytes = await new StorageMeter(home).refresh();
+    });
+    if (changedBytes !== coldBytes + added.length)
+      throw new Error(
+        `restart after a change reported ${changedBytes} bytes, expected ${coldBytes + added.length}`,
+      );
     const meter = new StorageMeter(home);
     await meter.refresh();
     meter.invalidate(join(home, "wt", "project", "ws-1"));
     const invalidate = await timed(() => meter.refresh());
-    return { workspaces: WORKSPACES, files, cold, restart, changed, invalidate };
+    return {
+      workspaces: WORKSPACES,
+      files,
+      bytes: { cold: coldBytes, restart: restartBytes, changed: changedBytes },
+      cold,
+      restart,
+      changed,
+      invalidate,
+    };
   } finally {
     if (flag("keep")) console.log(`kept ${home}`);
     else rmSync(home, { recursive: true, force: true });
@@ -225,6 +252,9 @@ if (flag("json")) {
   if (storage) {
     console.log("");
     console.log(`storage: ${storage.workspaces} workspaces, ${storage.files} files`);
+    console.log(
+      `  bytes: cold ${storage.bytes.cold}, restart ${storage.bytes.restart}, changed ${storage.bytes.changed}`,
+    );
     const line = (label: string, t: Timed) =>
       console.log(
         `  ${label.padEnd(22)} ${`${round(t.ms)} ms`.padEnd(10)} max event-loop lag ${round(t.maxLagMs)} ms`,
