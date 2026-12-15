@@ -78,6 +78,11 @@ export class RunnerWatchdog {
     this.waitingSince ??= this.now();
   }
 
+  /** How long the oldest unanswered ping has been waiting, or null when the runner answered. */
+  waitingForMs(): number | null {
+    return this.waitingSince === null ? null : this.now() - this.waitingSince;
+  }
+
   /** The periodic check, before the next ping: "silent" once a ping went unanswered too long. */
   check(): WatchdogVerdict | null {
     const now = this.now();

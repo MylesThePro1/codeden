@@ -356,7 +356,12 @@ export class RunnerClient {
       onMessage: (raw) => {
         // A connection let go for not answering: whatever it still brings is too late.
         if (transport && this.dropped.has(transport)) return;
-        if (transport && transport === this.transport) this.watchdog?.heard();
+        if (transport && transport === this.transport) {
+          this.watchdog?.heard();
+          if (this.current.responsive === false) {
+            this.setStatus({ ...this.current, responsive: true });
+          }
+        }
         try {
           const msg = RunnerToServerMessage.parse(raw);
           if (msg.type === "welcome") {
@@ -736,6 +741,16 @@ export class RunnerClient {
     this.heartbeat = setInterval(() => {
       if (this.transport !== transport) return this.stopWatchdog();
       if (watchdog.check() === "silent") return this.unresponsive(transport, "silent");
+      // A ping left unanswered for two rounds: say so while there is still time to recover,
+      // instead of only after the connection is let go.
+      const waiting = watchdog.waitingForMs();
+      if (waiting !== null && waiting >= 2 * settings.pingEveryMs) {
+        if (this.current.responsive !== false) {
+          this.setStatus({ ...this.current, responsive: false });
+        }
+      } else if (this.current.responsive === false) {
+        this.setStatus({ ...this.current, responsive: true });
+      }
       watchdog.pinged();
       this.send({ type: "ping", id: randomUUID() });
     }, settings.pingEveryMs);
