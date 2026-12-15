@@ -382,6 +382,26 @@ export class SessionRepo {
     return (row?.n ?? 0) > 0;
   }
 
+  /**
+   * Whether `provider` is serving sessions now (#123): a non-terminal, unarchived session on it
+   * (working, waiting, or between turns on a runner). Live evidence the provider runs here,
+   * whatever a fresh binary lookup or probe concludes.
+   */
+  servingProvider(provider: string): boolean {
+    const row = this.db
+      .select({ n: count() })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.provider, provider),
+          isNull(sessions.archivedAt),
+          inArray(sessions.status, [...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]),
+        ),
+      )
+      .get();
+    return (row?.n ?? 0) > 0;
+  }
+
   /** Running or queued work in a project: sessions and automation runs (§8.4). */
   activeWork(projectId: string | null): WorkSummary[] {
     const sessionRows = this.db
