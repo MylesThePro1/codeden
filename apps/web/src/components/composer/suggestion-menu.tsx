@@ -1,4 +1,4 @@
-import { File, Folder, Sparkles, SquareSlash } from "lucide-react";
+import { File, Folder, MessagesSquare, Sparkles, SquareSlash } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import type { Trigger } from "./trigger";
@@ -7,14 +7,22 @@ export interface Suggestion {
   id: string;
   label: string;
   description?: string;
-  icon: "file" | "dir" | "command" | "skill";
+  icon: "file" | "dir" | "command" | "skill" | "thread";
   /** Text inserted in place of the trigger. */
   insert: string;
+  /** Builds the inserted text when it needs a fetch first (an `@thread` excerpt). */
+  resolveInsert?: () => Promise<string>;
 }
 
-const icons = { file: File, dir: Folder, command: SquareSlash, skill: Sparkles };
+const icons = {
+  file: File,
+  dir: Folder,
+  command: SquareSlash,
+  skill: Sparkles,
+  thread: MessagesSquare,
+};
 /** What a screen reader hears after an option's label. */
-const kinds = { file: "file", dir: "folder", command: "command", skill: "skill" };
+const kinds = { file: "file", dir: "folder", command: "command", skill: "skill", thread: "thread" };
 
 /**
  * The DOM id of an option in the list `listId`, which the composer box names as its active
@@ -41,7 +49,8 @@ export function suggestionStatus(
   if (!open || loading) return "";
   const results = count === 0 ? "No matches" : count === 1 ? "1 result" : `${count} results`;
   if (!trigger?.query) return results;
-  return `${results} for ${trigger.kind === "command" ? "/" : "@"}${trigger.query}`;
+  const prefix = trigger.kind === "command" ? "/" : trigger.kind === "thread" ? "@thread " : "@";
+  return `${results} for ${prefix}${trigger.query}`;
 }
 
 /**

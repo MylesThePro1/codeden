@@ -33,7 +33,7 @@ import { VoiceButton } from "./voice-button";
 export const composerPlaceholders: Record<Session["role"], string> = {
   orchestrator: "Ask the orchestrator to start a project, triage issues or check on work…",
   pm: "Message the project manager…",
-  agent: "Message the agent — @ to mention files, / for commands and skills",
+  agent: "Message the agent — @ to mention files, @thread to attach a session, / for commands",
 };
 
 /** A draft can be sent with text, attachments or both. */

@@ -30,6 +30,8 @@ export const TranscriptSearchQuery = z.object({
   q: z.string().trim().min(1).max(200),
   /** Only sessions of this project. */
   projectId: Id.optional(),
+  /** Only this session (the in-session prompt jump). */
+  sessionId: Id.optional(),
   /** Only sessions with this role (§8.1). */
   role: Role.optional(),
   /** Whether matches in archived sessions are included (they are by default). */
