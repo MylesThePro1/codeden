@@ -1,4 +1,5 @@
 import type { ErrorInfo, ErrorKind } from "@codeden/contracts";
+import { isAccessDenied } from "../util/access-denied";
 import { str, unixToIso } from "../util/text";
 
 type Raw = Record<string, unknown>;
@@ -61,7 +62,10 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (reason === "prompt_too_long" || /prompt is too long|context (window|length)/i.test(text)) {
     return "context_full";
   }
-  if ((error && AUTH_ERRORS.has(error)) || status === 401 || status === 403) return "auth";
+  if (error && AUTH_ERRORS.has(error)) return "auth";
+  // A 403 denying access to the model is not a missing sign-in (#62, shared with OpenCode).
+  if (isAccessDenied(status, text)) return "fatal";
+  if (status === 401) return "auth";
   if (reason && LIMIT_REASONS.has(reason)) return "usage_limit";
   if (error === "rate_limit" || status === 429) {
     // A rejected usage window is a usage limit; otherwise it is short-lived throttling.

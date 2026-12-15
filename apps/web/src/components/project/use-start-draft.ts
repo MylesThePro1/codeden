@@ -20,6 +20,7 @@ import {
   type ResolvedDraft,
 } from "@/lib/new-session";
 import { snapshotKey } from "@/lib/queries";
+import { checkThreadAttachGate } from "@/lib/thread-attach";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useNewSessionStore } from "@/stores/new-session";
 import type { ConflictOutcome } from "./conflict-card";
@@ -89,8 +90,19 @@ export function useStartDraft(
     return { ...buildStartRequest(projectId, draftInput(now), resolved, workKey), useSubscription };
   };
 
+  // The #45 gate for `@thread` blocks in the draft, consulted for the project and the
+  // provider/model this draft would start with, before anything is sent (#91).
+  const attachRefusal = (text: string) =>
+    checkThreadAttachGate(client, text, {
+      projectId,
+      providerId: resolved.provider?.id,
+      modelId: resolved.model,
+    });
+
   const start = useMutation({
     mutationFn: async (input: UserInputInit) => {
+      const refusal = await attachRefusal(input.text);
+      if (refusal) throw new Error(refusal);
       // Sent again while the card is up: the server closes the conflict this replaces.
       const replaced = conflict && isPersisted(conflict.record) ? conflict.record.id : undefined;
       const request = {
@@ -156,6 +168,10 @@ export function useStartDraft(
     const request = skip
       ? conflict.request
       : { ...currentRequest(), workKey: record.request.workKey };
+    if (!skip && request.input) {
+      const refusal = await attachRefusal(request.input.text);
+      if (refusal) throw new Error(refusal);
+    }
     decidedInput.current = request.input;
     if (!isPersisted(record)) return client.startSession({ ...request, conflict: decision });
     const replacement = decision.resolution === "skip" ? {} : { start: request };

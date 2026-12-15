@@ -258,24 +258,30 @@ export function KillSwitchButton({
       {controls}
       <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         {confirm && (
-          <AlertDialogContent>
+          <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <AlertDialogHeader>
               <AlertDialogTitle>{COPY[confirm].title(global)}</AlertDialogTitle>
               <AlertDialogDescription>{COPY[confirm].body(global)}</AlertDialogDescription>
             </AlertDialogHeader>
             {confirm === "drain" && (
-              <div className="flex items-center justify-between gap-3 text-[13px]">
+              // The whole row is the switch's label, so its text is the tap target too, not
+              // just the 32 px track: on a phone tapping the words must toggle it.
+              <label
+                htmlFor="drain-restart-switch"
+                className="flex cursor-pointer items-center justify-between gap-3 text-[13px] pointer-coarse:min-h-11"
+              >
                 <span id="drain-restart-hint">
                   Finish and pause: resume by itself when CodeDen next starts (e.g. after a PC
                   restart); the queue is saved
                 </span>
                 <Switch
+                  id="drain-restart-switch"
                   checked={restart}
                   onCheckedChange={setRestart}
                   aria-label="Resume after a restart"
                   aria-describedby="drain-restart-hint"
                 />
-              </div>
+              </label>
             )}
             {confirm === "drain" && (
               <div className="flex items-center justify-between gap-3 text-[13px]">
@@ -362,7 +368,7 @@ export function FinishAndPauseButton({ size = "sm" }: { size?: "sm" | "xs" }) {
         <Power /> Finish and pause
       </Button>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>Finish current work in every factory, then pause?</AlertDialogTitle>
             <AlertDialogDescription>

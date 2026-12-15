@@ -1,7 +1,7 @@
 /** Composer `@` mention and `/` command detection. Pure, so it's easy to test. */
 
 export interface Trigger {
-  kind: "mention" | "command";
+  kind: "mention" | "command" | "thread";
   /** Text typed after the trigger character. */
   query: string;
   /** Index of the trigger character in the text. */
@@ -10,12 +10,18 @@ export interface Trigger {
 
 /**
  * Find an active trigger ending at the caret:
+ * - `@thread <query>` anywhere after whitespace or at the start (attach another session);
  * - `@query` anywhere after whitespace or at the start;
  * - `/query` only at the very start of the message (commands and skills, including plugin
  *   ones such as `/plugin:command`).
  */
 export function detectTrigger(text: string, caret: number): Trigger | null {
   const before = text.slice(0, caret);
+  const thread = /(^|\s)@thread[ \t]+([^\n]*)$/.exec(before);
+  if (thread) {
+    const query = thread[2] ?? "";
+    return { kind: "thread", query, start: caret - query.length - 1 - "thread".length - 1 };
+  }
   const mention = /(^|\s)@([\w./\\-]*)$/.exec(before);
   if (mention) {
     const query = mention[2] ?? "";

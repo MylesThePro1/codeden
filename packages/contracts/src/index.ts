@@ -33,6 +33,7 @@ export * from "./factory-lessons";
 export * from "./factory-needs-you";
 export * from "./factory-pipeline";
 export * from "./factory-preview";
+export * from "./factory-proof";
 export * from "./factory-prs";
 export * from "./factory-retry";
 export * from "./factory-reviews";

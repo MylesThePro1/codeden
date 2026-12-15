@@ -151,6 +151,15 @@ export const Settings = z.object({
        */
       autoSwitchOnLimit: z.boolean().default(true),
       /**
+       * Automatic model health checks (#80): a model that failed (usage limit or unavailable
+       * endpoint) is benched, probed cheaply once its cooldown expires, and a working higher
+       * model in the role's ordered list takes the session back at a turn boundary, after a
+       * minimum dwell on the current model. Off: no probing and no switching back up this way
+       * (the down-switch above still applies, and a role still returns once a usage limit
+       * resets). Health never overrides the data policy, per-model limits or read-only gates.
+       */
+      autoHealthSwitch: z.boolean().default(true),
+      /**
        * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
        * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
        * them, and starting a session on one is refused. Sessions already on one keep working.

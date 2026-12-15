@@ -1,3 +1,4 @@
+import { isAccessDenied, isCredentialFailure } from "../util/access-denied";
 import type { ImageEngineId } from "./types";
 
 export type ImageErrorCode =
@@ -7,6 +8,8 @@ export type ImageErrorCode =
   | "invalid_request"
   /** The API rejected the credentials. */
   | "auth"
+  /** The credentials were accepted but this key/model access is denied (403, #62). */
+  | "forbidden"
   /** Rate or usage limit hit; `retryAfter` says when, if known. */
   | "rate_limited"
   /** The provider refused the prompt or image on safety grounds. */
@@ -43,9 +46,11 @@ export class ImageGenerationError extends Error {
 
 /** Map an HTTP status from an image API to an error code. */
 export function codeForHttpStatus(status: number, body: string): ImageErrorCode {
-  if (status === 401 || status === 403) return "auth";
-  if (status === 429) return "rate_limited";
   if (status === 400 && /safety|policy|moderation|blocked/i.test(body)) return "content_policy";
+  // A 403 denying access is not a rejected credential (#62, shared distinction).
+  if (isAccessDenied(status, body)) return "forbidden";
+  if (isCredentialFailure(status, body)) return "auth";
+  if (status === 429) return "rate_limited";
   if (status >= 400 && status < 500) return "invalid_request";
   return "provider_error";
 }

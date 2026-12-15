@@ -81,6 +81,8 @@ export function expiresWithin(iso: string | null, days: number, now = Date.now()
 export interface OpenCodeAuth {
   /** Integrations with a connection, by display name (`Anthropic`, `OpenAI`). */
   providers: string[];
+  /** The same integrations by id (`anthropic`, `openai`): the sub-providers whose models can run (#61). */
+  providerIds: string[];
   /** How they are connected: `api key`, `oauth`, `environment` (or a mix, comma-separated). */
   authMethod: string | null;
 }
@@ -96,11 +98,13 @@ export function parseOpenCodeAuth(stdout: string): OpenCodeAuth | null {
     const raw = JSON.parse(stdout) as unknown;
     if (!Array.isArray(raw)) return null;
     const providers: string[] = [];
+    const providerIds: string[] = [];
     const methods = new Set<string>();
     for (const entry of raw as Array<Record<string, unknown>>) {
       const connections = Array.isArray(entry?.connections) ? entry.connections : [];
       if (!connections.length) continue;
       providers.push(String(entry.name ?? entry.id ?? "unknown"));
+      providerIds.push(String(entry.id ?? entry.name ?? "unknown"));
       for (const c of connections as Array<Record<string, unknown>>) {
         const type = String(c?.type ?? "").toLowerCase();
         methods.add(
@@ -108,7 +112,11 @@ export function parseOpenCodeAuth(stdout: string): OpenCodeAuth | null {
         );
       }
     }
-    return { providers, authMethod: methods.size ? [...methods].sort().join(", ") : null };
+    return {
+      providers,
+      providerIds,
+      authMethod: methods.size ? [...methods].sort().join(", ") : null,
+    };
   } catch {
     return null;
   }

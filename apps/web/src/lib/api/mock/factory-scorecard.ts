@@ -1,4 +1,6 @@
 import type {
+  FactoryModelScoreRow,
+  FactoryModelScores,
   FactoryScorecard,
   FactoryScorecardRow,
   ScorecardAgent,
@@ -116,6 +118,40 @@ function sumBy(
       costPerMergeUsd: r.merged > 0 ? Math.round((r.costUsd / r.merged) * 100) / 100 : null,
     }))
     .sort((a, b) => b.finished - a.finished || b.merged - a.merged);
+}
+
+function toModelRow(
+  r: FactoryScorecardRow,
+  agent: ScorecardAgent | null,
+  projectId: string,
+): FactoryModelScoreRow {
+  return {
+    agent,
+    finished: r.finished,
+    accepted: r.firstPass,
+    sentBack: r.merged - r.firstPass,
+    failed: r.failed,
+    reviseRounds: r.reviseRounds,
+    projectIds: r.finished > 0 ? [projectId] : [],
+  };
+}
+
+/** The demo cross-project model scores (#35), from the demo scorecard's pairs. */
+export function demoModelScores(days: ScorecardDays, projectId: string | null): FactoryModelScores {
+  const pairs = projectId ? PAIRS.map((p) => pairRow(p, days)).filter((r) => r.finished > 0) : [];
+  const builders = sumBy(pairs, (r) => ({ builder: r.builder, reviewer: null })).map((r) =>
+    toModelRow(r, r.builder, projectId ?? ""),
+  );
+  const reviewers = sumBy(pairs, (r) => ({ builder: null, reviewer: r.reviewer })).map((r) =>
+    toModelRow(r, r.reviewer, projectId ?? ""),
+  );
+  return {
+    days,
+    since: new Date(Date.now() - days * 24 * HOUR).toISOString(),
+    finished: pairs.reduce((n, r) => n + r.finished, 0),
+    builders,
+    reviewers,
+  };
 }
 
 /** The demo scorecard; empty outside a factory mode. */

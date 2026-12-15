@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Check, CircleDot, ExternalLink, GitPullRequest } from "lucide-react";
 import type { ReactNode } from "react";
 import { SectionLabel } from "@/components/common/bits";
+import { DueDateEditor } from "@/components/factory/due-date";
 import { capText } from "@/components/factory/item-cost";
 import { CheckRow, CostValue, SessionLink } from "@/components/factory/item-parts";
 import { PR_STATE_LABEL, STAGE_LABEL, stepLabel } from "@/components/factory/meta";
@@ -154,6 +155,7 @@ function Body({ projectId, card }: { projectId: string; card: ViewCard }) {
           <CostValue cost={cost} />
         </Fact>
         {cap && <Fact label="Spend cap">{cap}</Fact>}
+        <DueDateEditor projectId={projectId} item={item} />
         <Fact label="In this step">{ago(card.since)}</Fact>
       </section>
       <section>

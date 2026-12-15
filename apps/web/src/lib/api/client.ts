@@ -104,6 +104,8 @@ export type TranscriptWatchMessage =
 export interface TranscriptSearchRequest {
   q: string;
   projectId?: string;
+  /** Only this session (the in-session prompt jump). */
+  sessionId?: string;
   /** Only sessions with this role. */
   role?: Role;
   /** False leaves out archived sessions (they are included by default). */
