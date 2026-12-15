@@ -24,6 +24,7 @@ import {
   type HandoffState,
   type ModelChoice,
   type ModelRow,
+  modelAvailability,
   modelName,
   openProviderTabs,
   type PickerTab,
@@ -324,7 +325,10 @@ export function ModelPicker({
           speed={offerSpeed ? shown?.speed : null}
           levels={offerEffort ? levels : []}
           placeholder={placeholder}
-          ready={!provider || providerAvailability(provider.id, checks).ready}
+          ready={
+            !provider ||
+            (providerAvailability(provider.id, checks).ready && modelAvailability(model).ready)
+          }
         />
       </PopoverTrigger>
       <PopoverContent

@@ -214,6 +214,24 @@ export function providerAvailability(
   return { ready: false, reason, detail: check.message, command: check.fix?.command ?? null };
 }
 
+/**
+ * Whether one model can run now (#61): the provider's own per-model block (its
+ * sub-provider is not connected), with the command that connects it. A model with no
+ * block is ready — detection lagging must not hide a usable model.
+ */
+export function modelAvailability(
+  model: Pick<ModelInfo, "unavailable"> | null | undefined,
+): Availability {
+  const unavailable = model?.unavailable;
+  if (!unavailable) return READY;
+  return {
+    ready: false,
+    reason: unavailable.reason,
+    detail: null,
+    command: unavailable.fixCommand ?? null,
+  };
+}
+
 /** "Not signed in" → "not signed in", to follow a colon or sit in brackets. */
 export const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 

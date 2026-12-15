@@ -4,7 +4,7 @@ import { ArrowRight, Check, Eye, EyeOff, Search, Star, TriangleAlert } from "luc
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { ProviderMark } from "@/components/common/bits";
 import { cn } from "@/lib/utils";
-import type { Availability, ModelRow } from "./logic";
+import { type Availability, type ModelRow, modelAvailability } from "./logic";
 
 /**
  * Shown above the models of a provider that isn't set up on this machine. The models stay
@@ -169,21 +169,42 @@ function Row({
   onToggleHidden?: (row: ModelRow) => void;
 }) {
   const { model, provider } = row;
+  const unavailable = modelAvailability(model);
   return (
     <CommandPrimitive.Item
       value={row.key}
       onSelect={() => onPick(row)}
-      title={model.description ? `${model.label}: ${model.description}` : model.label}
+      title={
+        !unavailable.ready
+          ? `${model.label}: ${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\`` : ""}`
+          : model.description
+            ? `${model.label}: ${model.description}`
+            : model.label
+      }
       data-checked={selected}
       data-hidden={hidden || undefined}
+      data-unavailable={!unavailable.ready || undefined}
       className="group flex min-h-10 py-2 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
     >
       <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-        <span className={cn("wrap-anywhere font-medium", hidden && "text-muted-foreground")}>
+        <span
+          className={cn(
+            "wrap-anywhere font-medium",
+            (hidden || !unavailable.ready) && "text-muted-foreground",
+          )}
+        >
           {model.label}
           <span className="sr-only">, {provider.displayName}</span>
         </span>
+        {!unavailable.ready && (
+          <span
+            title={`${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\` first` : ""}`}
+            className="shrink-0 rounded border border-status-waiting/50 px-1 text-3xs font-medium text-status-waiting"
+          >
+            unavailable
+          </span>
+        )}
         {model.isDefault && provider.models.length > 1 && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Default
