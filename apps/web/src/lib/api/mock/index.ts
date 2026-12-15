@@ -238,6 +238,25 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
         deleted: [],
         summarizeMode,
       };
+    async limitedAction(sessionId, action) {
+      const session = world.session(sessionId);
+      if (!session?.limited) {
+        throw new ApiRequestError(409, "not_limited", "This session is not limited.");
+      }
+      if (action === "stop") {
+        world.updateSession(sessionId, { status: "stopped", limited: null });
+      } else if (action === "resume_now") {
+        world.updateSession(sessionId, { limited: null });
+      } else {
+        world.updateSession(sessionId, {
+          limited: {
+            ...session.limited,
+            choice: action,
+            snoozedUntil: action === "snooze" ? session.limited.resetsAt : null,
+          },
+        });
+      }
+      return world.session(sessionId) ?? session;
     },
     async rewindPreview(sessionId, turnId) {
       if (!world.snapshot.sessions.some((s) => s.id === sessionId)) {

@@ -1,6 +1,7 @@
 import {
   agentEventToNewEvent,
   type ErrorInfo,
+  isFactorySession,
   type RawEventEnvelope,
   type Session,
   type Settings,
@@ -16,6 +17,7 @@ import type { TurnRecord } from "../../events/reducer/types";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { LimitedCause, LimitedEntryInfo } from "./limited";
 import type { SessionRepo } from "./repo";
 
 /** Waits before the 1st, 2nd and 3rd automatic retry after a transient failure. */
@@ -126,6 +128,12 @@ export interface AutoRetryDeps {
   settings: () => Settings;
   /** Send a message from CodeDen to an idle session. */
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
+  /**
+   * A non-factory session that gave up becomes Limited instead of failing (#89). Wired to
+   * `SessionLimited` in the container; without it (unit tests) the session fails as before,
+   * and factory sessions always fail as before (the factory owns them).
+   */
+  enterLimited?: (sessionId: string, entry: LimitedEntryInfo) => void;
   now?: () => number;
   delaysMs?: readonly number[];
   usageMarginMs?: number;
@@ -138,8 +146,9 @@ export interface AutoRetryDeps {
  * this service then continues it with a `codeden` message after a backoff (transient: 20 s,
  * 90 s, 5 min, at most three in a row) or a minute after a usage limit resets, and says so in
  * the transcript. A user message or Stop cancels a pending retry. When the retries run out, or
- * `sessions.autoRetry` is off, the session fails as it always did: `failed` with a `run_failed`
- * inbox item (and the PM notices that come from it). Pending retries are derived from the turns
+ * `sessions.autoRetry` is off, a non-factory session becomes Limited (`./limited`, #89) instead
+ * of failing; a factory session fails as it always did: `failed` with a `run_failed` inbox item
+ * (and the PM notices that come from it). Pending retries are derived from the turns
  * and sessions tables, so a server restart picks them up again. Orchestrator and PM sessions
  * are never retried here.
  */
@@ -267,11 +276,33 @@ export class AutoRetry {
     }
   }
 
-  /** Fail the session the usual way, with the `run_failed` item the reducer would have raised. */
+  /**
+   * Give up on the session. A non-factory session becomes Limited (#89) instead of failing:
+   * stays idle with the reason and reset when known, and the user chooses what happens next.
+   * A factory session fails the usual way, with the `run_failed` item the reducer would have
+   * raised (the factory owns its sessions' recovery).
+   */
   private giveUp(sessionId: string, decision: Extract<RetryDecision, { action: "give_up" }>): void {
     const pending = this.timers.get(sessionId);
     if (pending) clearTimeout(pending.timer);
     this.timers.delete(sessionId);
+    const existing = this.deps.repo.find(sessionId)?.session;
+    if (existing?.status === "idle" && !isFactorySession(existing) && this.deps.enterLimited) {
+      const cause: LimitedCause = decision.exhausted
+        ? "exhausted"
+        : !this.deps.settings().sessions.autoRetry
+          ? "disabled"
+          : decision.error.kind === "usage_limit"
+            ? "no_reset"
+            : "endpoint";
+      this.deps.enterLimited(sessionId, {
+        turnId: decision.turn.id,
+        error: decision.error,
+        cause,
+        retries: Math.max(0, decision.attempt - 1),
+      });
+      return;
+    }
     if (decision.exhausted) {
       this.notice(sessionId, decision.turn, {
         message: `Stopped retrying after ${decision.attempt - 1} automatic ${decision.attempt === 2 ? "retry" : "retries"}.`,

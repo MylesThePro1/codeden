@@ -156,6 +156,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/sessions/${enc(id)}/rewind-preview?turnId=${enc(turnId)}`, (v) =>
         RewindPreviewResponse.parse(v),
       ),
+    limitedAction: (id, action) =>
+      post(`/sessions/${enc(id)}/limited`, { action }, (v) => Session.parse(v)),
     async respond(id, requestId, response) {
       await post(`/sessions/${enc(id)}/respond`, { requestId, response });
     },

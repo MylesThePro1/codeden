@@ -61,7 +61,7 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { flagAllowList, isAllowListNotice } from "./allow-lists";
-import { ProviderAvailability, type ProviderRunnable } from "./availability";
+import { ProviderAvailability, type ProviderRunnable, type Unavailable } from "./availability";
 import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
@@ -175,6 +175,7 @@ export class FactoryService {
   private interval: NodeJS.Timeout | undefined;
   private resumeTimer: NodeJS.Timeout | undefined;
   private unsubscribe: (() => void) | undefined;
+  private readonly factorySessions: FactorySessions;
 
   constructor(private readonly deps: FactoryServiceDeps) {
     this.data = new FactoryStore(deps.db, deps.store);
@@ -183,38 +184,39 @@ export class FactoryService {
       archive: deps.archiveSession,
       log: deps.log,
     });
+    this.factorySessions = new FactorySessions({
+      placement: deps.placement,
+      remoteReady: (id, projectId) => {
+        const required = deps.settings.get().worktrees.remoteOnly;
+        const backend =
+          required === "off"
+            ? projectId
+              ? deps.projects.get(projectId).execution?.backend
+              : "local"
+            : required;
+        if (!backend || backend === "local") return undefined;
+        const capabilities = deps.runner.providers().find((p) => p.id === id)?.capabilities;
+        return !!capabilities?.credentialFree || !!remoteEnv(id, capabilities);
+      },
+      sessions: deps.sessions,
+      repo: deps.repo,
+      runner: deps.runner,
+      availability: new ProviderAvailability({
+        runner: deps.runner,
+        // Live serving state overrides a fresh detection's absence verdict (#123).
+        serving: (provider) => deps.repo.servingProvider(provider),
+        rateLimits: () => deps.usage.rateLimitWindows?.() ?? [],
+        now: deps.options?.now ?? (() => new Date()),
+        backoffs: new ProviderBackoffStore(deps.db),
+        log: deps.log,
+      }),
+      disabled: () => deps.settings.get().providers.disabled,
+      log: deps.log,
+    });
     this.ctx = {
       store: this.data,
       github: deps.github,
-      sessions: new FactorySessions({
-        placement: deps.placement,
-        remoteReady: (id, projectId) => {
-          const required = deps.settings.get().worktrees.remoteOnly;
-          const backend =
-            required === "off"
-              ? projectId
-                ? deps.projects.get(projectId).execution?.backend
-                : "local"
-              : required;
-          if (!backend || backend === "local") return undefined;
-          const capabilities = deps.runner.providers().find((p) => p.id === id)?.capabilities;
-          return !!capabilities?.credentialFree || !!remoteEnv(id, capabilities);
-        },
-        sessions: deps.sessions,
-        repo: deps.repo,
-        runner: deps.runner,
-        availability: new ProviderAvailability({
-          runner: deps.runner,
-          // Live serving state overrides a fresh detection's absence verdict (#123).
-          serving: (provider) => deps.repo.servingProvider(provider),
-          rateLimits: () => deps.usage.rateLimitWindows?.() ?? [],
-          now: deps.options?.now ?? (() => new Date()),
-          backoffs: new ProviderBackoffStore(deps.db),
-          log: deps.log,
-        }),
-        disabled: () => deps.settings.get().providers.disabled,
-        log: deps.log,
-      }),
+      sessions: this.factorySessions,
       projects: deps.projects,
       repo: deps.repo,
       usage: deps.usage,
@@ -240,6 +242,11 @@ export class FactoryService {
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
       log: deps.log,
     };
+  }
+
+  /** Why `model` of `provider` can't take new work now (the limited state's resume gate, #89). */
+  modelUnavailable(provider: string, model: string | null): Unavailable | null {
+    return this.factorySessions.modelUnavailable(provider, model);
   }
 
   start(): void {

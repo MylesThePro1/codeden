@@ -66,6 +66,7 @@ import { planFork } from "./fork";
 import { planHandoff } from "./handoff";
 import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
+import { isSnoozed } from "./limited";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
@@ -95,6 +96,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   utility?: Pick<UtilityService, "handoffSummary">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
+  /**
+   * The user's own message ended a session's limited state (#89): `SessionLimited` clears the
+   * state and says so in the transcript. Without it the service just clears the field.
+   */
+  onLimitedTakeover?: (sessionId: string) => void;
   /** Refuses starts a project's sandboxes can't host (`docs/remote-runners.md` §8). */
   sandboxes?: Pick<SandboxService, "assertStartable" | "wants"> &
     Partial<Pick<SandboxService, "assertPlacement" | "power" | "recordFor" | "identityFor">>;
@@ -497,12 +503,21 @@ export class SessionService {
     req: SendMessageRequest,
     from: QueueSender = "user",
   ): Promise<SendMessageResponse> {
-    const session = this.deps.repo.get(id);
+    let session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status) || session.workspace?.waiting?.login)
       return this.enqueue(id, req.input, from);
+    if (session.limited) {
+      // Limited (#89): a snoozed session, and any sender but the user, waits in the queue —
+      // nothing is sent into the limited world. The user's own message ends the state.
+      if (isSnoozed(session.limited, Date.now()) || from !== "user")
+        return this.enqueue(id, req.input, from);
+      if (this.deps.onLimitedTakeover) this.deps.onLimitedTakeover(id);
+      else this.deps.repo.update(id, (s) => (s.limited ? { ...s, limited: null } : s));
+      session = this.deps.repo.get(id);
+    }
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);
@@ -792,6 +807,8 @@ export class SessionService {
     const next = this.deps.outbox.peek(id);
     if (!next) return;
     const session = this.deps.repo.get(id);
+    // Limited (#89): queued messages wait until a resume (or the user's message) clears it.
+    if (session.limited) return;
     if (session.workspace?.waiting?.login) return;
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
