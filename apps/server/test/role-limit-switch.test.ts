@@ -41,6 +41,7 @@ function env(
     clock?: () => number;
     role?: Role;
     ready?: string[];
+    readyFn?: () => string[];
     stopFails?: boolean;
   } = {},
 ) {
@@ -48,6 +49,7 @@ function env(
   let meta: StoredStartMeta | null = null;
   const appended: Array<{ item?: { data?: Record<string, unknown> } }> = [];
   const inbox: unknown[] = [];
+  const closed: unknown[] = [];
   const updates: { id: string; req: unknown }[] = [];
   const queued: unknown[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
@@ -70,7 +72,19 @@ function env(
       rootItems: () => [],
     } as never,
     roles: { fallBack } as never,
-    inbox: { put: (item: unknown) => void inbox.push(item) } as never,
+    inbox: {
+      put: (item: unknown) => void inbox.push(item),
+      list: () => [
+        {
+          id: "inbox:s1:failed",
+          kind: "run_failed",
+          status: "open",
+          sessionId: "s1",
+        },
+      ],
+      close: (item: { id: string }, status: string, resolution: unknown) =>
+        closed.push({ id: item.id, status, resolution }),
+    } as never,
     projects: { get: () => undefined } as never,
     settings: {
       get: () =>
@@ -109,7 +123,7 @@ function env(
       stop,
       restoreQueued: () => {},
     } as never,
-    ready: async () => opts.ready ?? ["opencode", "codex"],
+    ready: async () => opts.readyFn?.() ?? opts.ready ?? ["opencode", "codex"],
     timezone: () => "UTC",
     now: opts.clock ?? (() => now),
     setTimer: (fn, ms) => {
@@ -122,6 +136,7 @@ function env(
     switcher,
     appended,
     inbox,
+    closed,
     updates,
     queued,
     timers,
@@ -253,7 +268,7 @@ describe("RoleLimitSwitch", () => {
       fromModel: "a",
       to: "opencode",
       toModel: "b",
-      attempt: 3,
+      attempt: 2,
       maxAttempts: 2,
     });
   });
@@ -286,6 +301,14 @@ describe("RoleLimitSwitch", () => {
       expect.objectContaining({ provider: "codex", model: "gpt" }),
     );
     expect(e.session().archivedAt).toBeTruthy();
+    // The archived source's failed run is dismissed, so its Retry can't revive it.
+    expect(e.closed).toEqual([
+      {
+        id: "inbox:s1:failed",
+        status: "dismissed",
+        resolution: { reason: "moved to another provider" },
+      },
+    ]);
     expect(e.queued.at(-1)).toEqual({ id: "s2", messages: [{ input, from: "user" }] });
     expect(notices(e).at(-1)).toMatchObject({
       reason: "endpoint_unavailable",
@@ -294,6 +317,47 @@ describe("RoleLimitSwitch", () => {
       to: "codex",
       toModel: "gpt",
     });
+  });
+
+  it("keeps the endpoint reason when the waiting retry later hands the agent off", async () => {
+    const s = session({ role: "agent", projectId: "p1" });
+    let readyList = ["opencode"];
+    const e = env({
+      role: "agent",
+      readyFn: () => readyList,
+      providers: [provider("opencode", [{ id: "a" }]), provider("codex", [{ id: "gpt" }])],
+    });
+    e.switcher.sending(s, input, "user");
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      e.switcher.onEvents([failed("endpoint_unavailable")]);
+      await e.switcher.idle();
+      if (attempt <= 2) {
+        e.timers.at(-1)?.fn();
+        e.switcher.onEvents([
+          {
+            type: "agent.turn.started",
+            sessionId: "s1",
+            payload: { threadId: "t1", turnId: `u${attempt}` },
+          } as unknown as RawEventEnvelope,
+        ]);
+      }
+    }
+    // Codex wasn't ready: the work waits, with the endpoint reason kept.
+    expect(e.handoff).not.toHaveBeenCalled();
+    readyList = ["opencode", "codex"];
+    e.timers.at(-1)?.fn();
+    await settle();
+    await e.switcher.idle();
+    expect(e.handoff).toHaveBeenCalledOnce();
+    expect(e.handoff).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({
+        provider: "codex",
+        model: "gpt",
+        note: expect.stringContaining("unavailable endpoint"),
+      }),
+    );
+    expect(notices(e).at(-1)).toMatchObject({ reason: "endpoint_unavailable", to: "codex" });
   });
 
   it("does not re-queue a dead-endpoint retry after the session was stopped", async () => {

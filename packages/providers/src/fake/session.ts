@@ -88,7 +88,11 @@ export class FakeSession implements ProviderSession {
     this.lastConfig = { ...this.lastConfig, ...change };
     if (change.model !== undefined) {
       this.model = change.model ?? "fake-1";
-      this.events.push({ type: "session.updated", model: this.model });
+      this.events.push({
+        type: "session.updated",
+        model: this.model,
+        ...(change.effort !== undefined && change.effort !== null ? { effort: change.effort } : {}),
+      });
     }
   }
 

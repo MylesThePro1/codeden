@@ -37,14 +37,16 @@ export function classifyOpenCodeError(
     return { kind: "auth" };
   }
   if (CONTEXT.test(text)) return { kind: "context_full" };
-  if (ENDPOINT_DOWN.test(text)) return { kind: "endpoint_unavailable" };
   const retryAt =
     typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
       ? new Date(now + error.retryAfterMs).toISOString()
       : undefined;
+  // Quota wording wins over endpoint wording: a 429 waits for its reset on this model
+  // instead of walking the list onto other models.
   if (status === 429 && QUOTA.test(text)) {
     return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
   }
+  if (ENDPOINT_DOWN.test(text)) return { kind: "endpoint_unavailable" };
   // The shared database being busy (many sessions, a migration race): it clears on its own,
   // so the server's automatic retry continues this same session (#16).
   if (isDatabaseContention(text)) return { kind: "transient" };

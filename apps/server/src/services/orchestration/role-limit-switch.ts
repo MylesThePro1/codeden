@@ -39,7 +39,7 @@ export interface RoleLimitSwitchDeps {
   store: Pick<EventStore, "append">;
   repo: Pick<SessionRepo, "find" | "setStartMeta" | "update" | "rootItems">;
   roles: Pick<RoleSessions, "fallBack">;
-  inbox: Pick<InboxService, "put">;
+  inbox: Pick<InboxService, "put" | "list" | "close">;
   projects: Pick<ProjectService, "get">;
   settings: Pick<SettingsStore, "get">;
   /** The home runner: only a provider it loaded can take a role over. */
@@ -116,7 +116,13 @@ export class RoleLimitSwitch {
   /** Messages waiting for every model's limit to reset, by session. */
   private readonly waiting = new Map<
     string,
-    { timer: unknown; first: Sent | undefined; at: string | null }
+    {
+      timer: unknown;
+      first: Sent | undefined;
+      at: string | null;
+      endpoint?: boolean;
+      turn?: TurnRef;
+    }
   >();
   /** Consecutive dead-endpoint failures per session, reset when a turn works or we switch. */
   private readonly endpointAttempts = new Map<string, number>();
@@ -394,7 +400,7 @@ export class RoleLimitSwitch {
         to: next.provider,
         toModel: next.model,
         retryAt: hit.retryAt,
-        ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES } : {}),
+        ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES, maxAttempts: ENDPOINT_RETRIES } : {}),
       };
       this.notice(sessionId, hit.at, data, this.text(data));
       if (first) this.deps.sessions.adoptQueued(sessionId, [first]);
@@ -470,6 +476,12 @@ export class RoleLimitSwitch {
         ? s
         : { ...s, archivedAt: new Date(this.deps.now?.() ?? Date.now()).toISOString() },
     );
+    // Its open failed runs are dismissed: their Retry would message the archived source
+    // next to the session that took the work over (as `RoleSessions.retire` does).
+    for (const item of this.deps.inbox.list({ sessionId: session.id })) {
+      if (item.kind !== "run_failed" || item.status !== "open") continue;
+      this.deps.inbox.close(item, "dismissed", { reason: "moved to another provider" });
+    }
     this.deps.repo.setStartMeta(created, (meta) => ({
       ...(meta ?? EMPTY_META),
       fallback,
@@ -481,7 +493,7 @@ export class RoleLimitSwitch {
       to: next.provider,
       toModel: next.model,
       retryAt: hit.retryAt,
-      ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES } : {}),
+      ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES, maxAttempts: ENDPOINT_RETRIES } : {}),
     };
     const message = this.text(data);
     if (hit.at) this.notice(session.id, hit.at, data, message);
@@ -511,7 +523,7 @@ export class RoleLimitSwitch {
       to: null,
       toModel: null,
       retryAt: at ?? hit.retryAt,
-      ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES } : {}),
+      ...(hit.endpoint ? { attempt: ENDPOINT_RETRIES, maxAttempts: ENDPOINT_RETRIES } : {}),
     };
     this.notice(session.id, hit.at, data, this.text(data));
     // Kept on the session, so the wait at the reset knows every limit still ahead.
@@ -521,7 +533,13 @@ export class RoleLimitSwitch {
     if (!at) return;
     const ms = Math.max(0, Date.parse(at) - now);
     const timer = this.setTimer(() => void this.retry(session.id), ms);
-    this.waiting.set(session.id, { timer, first, at });
+    this.waiting.set(session.id, {
+      timer,
+      first,
+      at,
+      endpoint: hit.endpoint,
+      turn: hit.at,
+    });
   }
 
   /** A limit reset: try the waiting message again, or wait for the next limit. */
@@ -550,15 +568,13 @@ export class RoleLimitSwitch {
       exclude: earliestLimit(limited, now) ? current : undefined,
     });
     if (!next) {
-      // Still nothing: wait for the next limit to reset (then it waits for the role's next
-      // message instead of asking in a loop).
+      // Still nothing: wait for the next limit to reset. With none ahead (no provider is
+      // ready right now), check again shortly instead of dropping the waiting message: a
+      // new message from the user cancels this wait (`sending`).
       const at = earliestLimit(limited, now);
-      if (!at) return;
-      const timer = this.setTimer(
-        () => void this.retry(sessionId),
-        Math.max(0, Date.parse(at) - now),
-      );
-      this.waiting.set(sessionId, { ...entry, timer, at });
+      const ms = at ? Math.max(0, Date.parse(at) - now) : 60_000;
+      const timer = this.setTimer(() => void this.retry(sessionId), ms);
+      this.waiting.set(sessionId, { ...entry, timer, at: at ?? entry.at });
       return;
     }
     const effort = effortFor(
@@ -577,16 +593,29 @@ export class RoleLimitSwitch {
     if (!role) {
       // The waiting message is the one to send again on the handed-off session.
       if (entry.first) this.lastSent.set(sessionId, entry.first);
-      await this.handOff(session, next, effort, plan, { retryAt: entry.at });
+      await this.handOff(session, next, effort, plan, {
+        retryAt: entry.at,
+        endpoint: entry.endpoint,
+        at: entry.turn,
+      });
       return;
     }
-    const created = await this.deps.roles.fallBack(session, {
-      provider: next.provider,
-      model: next.model,
-      effort,
-      fallback: plan,
-      first: entry.first,
-    });
+    // Preserve why the work waited, so the move's notice names the dead endpoint (not a
+    // usage limit) when the role is replaced below (`moved` reads this hit).
+    if (entry.turn)
+      this.hits.set(sessionId, { retryAt: entry.at, at: entry.turn, endpoint: entry.endpoint });
+    let created: Session | undefined;
+    try {
+      created = await this.deps.roles.fallBack(session, {
+        provider: next.provider,
+        model: next.model,
+        effort,
+        fallback: plan,
+        first: entry.first,
+      });
+    } finally {
+      this.hits.delete(sessionId);
+    }
     if (!created && entry.first) this.deps.sessions.adoptQueued(sessionId, [entry.first]);
   }
 
@@ -656,7 +685,7 @@ export class RoleLimitSwitch {
       toModel: to.model,
       retryAt: why === "limit" ? (hit?.retryAt ?? null) : null,
       ...(why === "limit" && hit?.endpoint
-        ? { attempt: ENDPOINT_RETRIES + 1, maxAttempts: ENDPOINT_RETRIES }
+        ? { attempt: ENDPOINT_RETRIES, maxAttempts: ENDPOINT_RETRIES }
         : {}),
     };
     const fallback = this.deps.repo.find(from.id)?.startMeta?.fallback;

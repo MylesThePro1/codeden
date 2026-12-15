@@ -391,7 +391,7 @@ describe("session archive and worktree cleanup (§9)", () => {
       to: "opencode",
       toModel: "opencode-go/subq-savant-1.4-free",
       retryAt: null,
-      attempt: 3,
+      attempt: 2,
       maxAttempts: 2,
     };
     expect(ProviderSwitchData.parse(JSON.parse(JSON.stringify(endpoint)))).toEqual(endpoint);

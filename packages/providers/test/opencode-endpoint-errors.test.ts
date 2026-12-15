@@ -35,6 +35,18 @@ describe("OpenCode endpoint-unavailable errors", () => {
         message: "Request failed: 429 quota exceeded",
       }),
     ).toMatchObject({ kind: "usage_limit" });
+    // Endpoint wording on a quota error still waits for the reset (usage_limit first).
+    expect(
+      classifyOpenCodeError(
+        {
+          type: "server_error",
+          message: "Upstream request failed: Endpoint is unavailable, quota exceeded",
+          status: 429,
+          retryAfterMs: 60_000,
+        },
+        Date.parse("2026-12-13T12:00:00.000Z"),
+      ),
+    ).toEqual({ kind: "usage_limit", retryAt: "2026-12-13T12:01:00.000Z" });
     // A generic upstream failure that is really a quota error keeps its reset time.
     expect(
       classifyOpenCodeError(

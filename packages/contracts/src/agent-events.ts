@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ErrorInfo, Id } from "./common";
+import { ErrorInfo, Id, ReasoningEffort } from "./common";
 import { Item, ItemDelta } from "./items";
 import { McpServerState } from "./mcp-status";
 import { ProviderCommand } from "./slash-commands";
@@ -54,6 +54,8 @@ export const SessionUpdatedEvent = z.object({
   type: z.literal("session.updated"),
   resumeToken: z.string().optional(),
   model: z.string().optional(),
+  /** The effort the provider session now runs at, when it reports a change. */
+  effort: ReasoningEffort.optional(),
   title: z.string().optional(),
   /** The agent entered or left plan mode on its own, e.g. it left once its plan was approved. */
   planMode: z.boolean().optional(),
