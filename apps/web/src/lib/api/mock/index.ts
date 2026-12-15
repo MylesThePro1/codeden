@@ -450,6 +450,34 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       return client.resolveInbox(itemId, { status: "resolved", note: "retry" });
     },
     ...mockInboxBulkApi(world),
+    async answerInbox(answers) {
+      const results = [];
+      for (const { id, answer } of answers) {
+        const item = world.snapshot.inbox.find((i) => i.id === id);
+        if (item?.kind !== "message" || !item.decision) {
+          results.push({ id, ok: false, error: "Not a factory decision" });
+          continue;
+        }
+        if (item.sessionId && world.snapshot.sessions.some((s) => s.id === item.sessionId))
+          await client.sendMessage(item.sessionId, { text: answer, attachments: [] }, "queue");
+        const now = new Date().toISOString();
+        world.emitDomain({
+          type: "inbox.updated",
+          sessionId: null,
+          payload: {
+            item: {
+              ...item,
+              status: "resolved" as const,
+              resolution: { by: "user", answer },
+              resolvedAt: now,
+              updatedAt: now,
+            },
+          },
+        });
+        results.push({ id, ok: true });
+      }
+      return { results };
+    },
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
