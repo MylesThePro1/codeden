@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "582417fd-005f-4008-8a2b-6fd1192d9444",
+  "id": "03b04448-4dfa-4468-bf72-e910bba3b443",
   "prevIds": [
-    "8c046ca0-d01c-4e4b-bbfd-7c47b9a5cdf7"
+    "6184b62e-b820-4b6a-90e0-e95e6c8a8584"
   ],
   "ddl": [
     {
@@ -120,6 +120,10 @@
     },
     {
       "name": "notices",
+      "entityType": "tables"
+    },
+    {
+      "name": "project_groups",
       "entityType": "tables"
     },
     {
@@ -1689,6 +1693,16 @@
     {
       "table": "sessions",
       "name": "plan_mode",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
+      "name": "pr_watch",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -3337,6 +3351,56 @@
       "entityType": "columns"
     },
     {
+      "table": "project_groups",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "group",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "send_once_batches",
       "name": "id",
       "type": "text",
@@ -4339,6 +4403,20 @@
       "entityType": "indexes"
     },
     {
+      "table": "project_groups",
+      "name": "project_groups_created",
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "send_once_batches",
       "name": "send_once_batches_created",
       "columns": [
@@ -4700,6 +4778,15 @@
     {
       "table": "notices",
       "name": "notices_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "project_groups",
+      "name": "project_groups_pk",
       "columns": [
         "id"
       ],
