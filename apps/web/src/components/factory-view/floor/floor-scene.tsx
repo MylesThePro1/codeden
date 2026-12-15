@@ -31,8 +31,9 @@ import { useWorkshop } from "./use-workshop";
 const TERMINAL_W = 340;
 
 /**
- * The dev-only stats overlay (#476): frames drawn per second, draw calls and triangles of the
- * last frame. Only in development builds, with `?stats` in the URL; production never runs it.
+ * The dev-only stats overlay (#476, #8): frames drawn per second, the idle rate cap and average
+ * frame time the adaptive quality chose, draw calls and triangles of the last frame. Only in
+ * development builds, with `?stats` in the URL; production never runs it.
  */
 function useStageStats(stage: RefObject<FloorStage | null>): string | null {
   const on = import.meta.env.DEV && new URLSearchParams(window.location.search).has("stats");
@@ -49,7 +50,7 @@ function useStageStats(stage: RefObject<FloorStage | null>): string | null {
       drawn = s.drawn;
       at = now;
       setText(
-        `${fps.toFixed(0)} fps · ${s.ms.toFixed(1)} ms/frame · ${s.calls} calls · ${(s.triangles / 1000).toFixed(0)}k tris`,
+        `${fps.toFixed(0)} fps (cap ${s.cap}) · ${s.ms.toFixed(1)} ms/frame · ${s.calls} calls · ${(s.triangles / 1000).toFixed(0)}k tris`,
       );
     }, 1000);
     return () => window.clearInterval(timer);

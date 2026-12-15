@@ -99,3 +99,22 @@ test("skips unchanged subdirectories by mtime during re-measure", async () => {
   utimesSync(sub, next, next);
   expect((await meter.measurePath(root)).bytes).toBe(7);
 });
+
+test("a restart reuses the saved root sizes and skips unchanged workspaces", async () => {
+  const root = join(home, "wt", "project", "a");
+  writeFileSync(join(root, "file.ts"), "hello");
+  const first = new StorageMeter(home);
+  expect(await first.refresh()).toBe(5);
+
+  let walks = 0;
+  const second = new StorageMeter(home, async () => {
+    walks++;
+    return { bytes: 0, singleLinkBytes: 0 };
+  });
+  // Answers from the snapshot at once, without walking.
+  expect(await second.size(root)).toEqual({ bytes: 5, singleLinkBytes: 5 });
+  expect(walks).toBe(0);
+  expect(second.pendingSize(root)).toBe(false);
+  const dirs = (second as unknown as { dirs: Map<string, unknown> }).dirs;
+  expect(dirs.has(root)).toBe(true);
+});
