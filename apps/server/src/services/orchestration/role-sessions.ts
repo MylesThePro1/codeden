@@ -27,7 +27,7 @@ export type OrchestrationRole = "orchestrator" | "pm";
  * Why a role's session is replaced: its provider setting moved, a person started fresh, its
  * provider hit its usage limit (`limit`), or that limit has reset and the role goes back.
  */
-export type ReplaceReason = "moved" | "fresh" | "limit" | "reset";
+export type ReplaceReason = "moved" | "fresh" | "limit" | "reset" | "health";
 
 /** A fallback after a usage limit: the target that takes over, and the message to send again. */
 export interface FallbackPlan {
@@ -36,6 +36,8 @@ export interface FallbackPlan {
   model?: string | null;
   effort?: ReasoningEffort | null;
   fallback: RoleFallback;
+  /** Why the session is replaced; default `limit`. A health switch back up passes `health`. */
+  why?: ReplaceReason;
   /** The message of the turn that failed, sent first on the new session. */
   first?: Pick<QueuedMessage, "input" | "from">;
 }
@@ -367,7 +369,7 @@ export class RoleSessions {
     if (this.changing.has(key) || current?.id !== session.id) return undefined;
     if (isActiveSession(current) || this.deps.sessions.isDelivering(current.id)) return undefined;
     return this.exclusive(key, () =>
-      this.replace(current, role, session.projectId, true, { why: "limit", ...plan }),
+      this.replace(current, role, session.projectId, true, { ...plan, why: plan.why ?? "limit" }),
     );
   }
 

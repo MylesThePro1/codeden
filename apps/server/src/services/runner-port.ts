@@ -15,6 +15,8 @@ import { ServiceError } from "./errors";
  */
 export interface RunnerPort {
   isConnected(): boolean;
+  /** True while the runner is draining for a planned restart (#66); absent on fakes. */
+  isDraining?(): boolean;
   runnerId(): string | null;
   providers(): ProviderInfo[];
   /** Agent-facing MCP proxy URL on the runner (§4.4), once configured. */
@@ -90,9 +92,20 @@ export function runnerForSession(deps: RunnerDeps, sessionId: string): RunnerPor
   return deps.runners ? deps.runners.forSession(sessionId) : deps.runner;
 }
 
-/** The error for a runner that is not connected, naming it when it isn't the home runner. */
+/**
+ * The error for a runner that is not connected, naming it when it isn't the home runner.
+ * A runner draining for a planned restart names the drain instead (#66), so a restart is
+ * not shown as a runner that died.
+ */
 export function runnerUnavailable(runner: RunnerPort): ServiceError {
   const name = runner.describe?.();
+  if (runner.isDraining?.()) {
+    return new ServiceError(
+      503,
+      "runner_unavailable",
+      name ? `${name} is draining for a restart` : "The runner is draining for a restart",
+    );
+  }
   return new ServiceError(
     503,
     "runner_unavailable",
@@ -114,7 +127,9 @@ export function toServiceError(error: unknown): ServiceError {
   if (error instanceof ServiceError) return error;
   const code = runnerErrorCode(error) ?? "runner_error";
   const message = error instanceof Error ? error.message : String(error);
-  if (code === "runner_unavailable") return new ServiceError(503, code, message);
+  if (code === "runner_unavailable" || code === "draining") {
+    return new ServiceError(503, code, message);
+  }
   // An answer that doesn't fit its question (a form's number field): the card shows why.
   if (code === "invalid_answer") return new ServiceError(400, code, message);
   if (
@@ -159,7 +174,7 @@ export async function refreshProviderModels(
   providerId: string,
 ): Promise<RefreshModelsResponse> {
   if (!runner.isConnected()) {
-    throw new ServiceError(503, "runner_unavailable", "The runner is not connected");
+    throw runnerUnavailable(runner);
   }
   if (!runner.providers().some((p) => p.id === providerId)) {
     throw new ServiceError(404, "unknown_provider", `No provider "${providerId}" is loaded`);
@@ -189,6 +204,7 @@ export function runnerPort(
     ...(describe ? { describe } : {}),
     ...(remote ? { remote } : {}),
     isConnected: () => get()?.status.state === "connected",
+    isDraining: () => get()?.status.state === "draining",
     runnerId: () => get()?.status.runnerId ?? null,
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,

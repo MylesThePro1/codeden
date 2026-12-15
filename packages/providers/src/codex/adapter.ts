@@ -63,6 +63,8 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `developerInstructions` goes with `thread/start` and `thread/resume` alike.
   systemPrompt: true,
+  // The utility model makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
 };
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";

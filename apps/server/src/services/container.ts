@@ -30,6 +30,8 @@ import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
+import { ModelHealth } from "./orchestration/model-health";
+import { ModelHealthStore } from "./orchestration/model-health-store";
 import {
   type OrchestrationOptions,
   OrchestrationService,
@@ -40,6 +42,7 @@ import { FactoryPreviews } from "./preview/preview";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
+import { findModel } from "./providers/model-choice";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -433,6 +436,37 @@ export function createServices(opts: ServicesOptions): AppServices {
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
   });
+  // Model health (#80): one registry for the whole server, persisted in `model_health`.
+  // The probe honours `capabilities.healthProbe`: a minimal one-shot request (OpenCode's
+  // shares its one utility server) or, where that is all there is, the provider's catalog.
+  // A provider with neither is never declared recovered on a guess.
+  const modelHealth = new ModelHealth({ store: new ModelHealthStore(opts.db) });
+  const healthOneShot = runnerOneShot(opts.runner);
+  const healthProbe = async (target: {
+    provider: string;
+    model: string | null;
+  }): Promise<boolean> => {
+    const provider = opts.runner.providers().find((p) => p.id === target.provider);
+    if (!provider) return false;
+    if (provider.capabilities.healthProbe === "one-shot") {
+      try {
+        const text = await healthOneShot.oneShot(target.provider, {
+          prompt: "Reply with OK.",
+          model: target.model ?? undefined,
+          timeoutMs: 15_000,
+        });
+        return text.trim().length > 0;
+      } catch {
+        return false;
+      }
+    }
+    if (provider.capabilities.healthProbe === "catalog") {
+      return target.model
+        ? findModel(provider, target.model) !== undefined
+        : provider.models.length > 0;
+    }
+    return false;
+  };
   const orchestration = new OrchestrationService({
     db: opts.db,
     store: opts.store,
@@ -450,6 +484,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The factory is created below; a role's fallback and the digest ask it when needed.
     readyProviders: async () =>
       (await factory.providerChoices()).flatMap((c) => (c.runnable ? [c.id] : [])),
+    modelHealth,
+    healthProbe,
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     options: opts.orchestration,
     log: opts.log,

@@ -1,5 +1,14 @@
 import type { OcEvent } from "./protocol";
 
+/**
+ * Whether a failure means the server never answered at all (its process may still be alive
+ * but wedged, #64): a fetch rejection or timeout, reported as status 0. An HTTP error
+ * status — a model-level 4xx included — is an answer, so the server stays.
+ */
+export function isOpenCodeTransportFailure(error: unknown): boolean {
+  return error instanceof OpenCodeHttpError && error.status === 0;
+}
+
 /** An error response from the OpenCode server (or a request that never got one). */
 export class OpenCodeHttpError extends Error {
   constructor(

@@ -5,7 +5,11 @@ import { runners } from "../db/schema";
 import type { Tx } from "./projection-db";
 
 type RunnerEvent = EventOf<
-  "runner.registered" | "runner.deleted" | "runner.connected" | "runner.disconnected"
+  | "runner.registered"
+  | "runner.deleted"
+  | "runner.connected"
+  | "runner.disconnected"
+  | "runner.draining"
 >;
 type RunnerRow = typeof runners.$inferSelect;
 
@@ -35,6 +39,14 @@ export function applyRunnerProjection(tx: Tx, e: RunnerEvent): void {
     case "runner.disconnected":
       tx.update(runners)
         .set({ state: "disconnected", lastSeenAt: e.ts, lastError: e.payload.reason })
+        .where(eq(runners.id, e.payload.id ?? HOME_RUNNER_ID))
+        .run();
+      return;
+    case "runner.draining":
+      // A planned restart, not a failure: the record says draining until the disconnect
+      // (or the replacement's connect) overwrites it (#66).
+      tx.update(runners)
+        .set({ state: "draining", lastSeenAt: e.ts })
         .where(eq(runners.id, e.payload.id ?? HOME_RUNNER_ID))
         .run();
       return;
