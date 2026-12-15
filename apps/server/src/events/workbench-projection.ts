@@ -16,7 +16,7 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
   switch (e.type) {
     case "session.setup": {
       const row = tx
-        .select({ startMeta: sessions.startMeta })
+        .select({ startMeta: sessions.startMeta, workspace: sessions.workspace })
         .from(sessions)
         .where(eq(sessions.id, e.payload.sessionId))
         .get();
@@ -28,7 +28,25 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
         queuedBehind: [],
       };
       const startMeta = { ...meta, setup: mergeSetupStep(meta.setup ?? [], e.payload.step) };
-      tx.update(sessions).set({ startMeta }).where(eq(sessions.id, e.payload.sessionId)).run();
+      // The start's step follows setup while it runs, so the session shows the command it is
+      // on (and each output flush counts as progress for the stuck-start check).
+      const running = e.payload.step.status === "running";
+      const current = row.workspace?.startStep;
+      const startStep = running
+        ? {
+            step: "setup" as const,
+            detail: e.payload.step.command,
+            since: new Date().toISOString(),
+          }
+        : current?.step === "setup"
+          ? undefined
+          : current;
+      const workspace =
+        running || current?.step === "setup" ? { ...row.workspace, startStep } : row.workspace;
+      tx.update(sessions)
+        .set({ startMeta, ...(workspace === row.workspace ? {} : { workspace }) })
+        .where(eq(sessions.id, e.payload.sessionId))
+        .run();
       return;
     }
     case "checkpoint.created": {

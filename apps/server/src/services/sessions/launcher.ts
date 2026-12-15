@@ -36,6 +36,8 @@ import { ownBranch } from "./own-branch";
 import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
+import { StartGate } from "./start-gate";
+import { clearStartStep, setStartStep, stuckStart, stuckStartMessage } from "./start-progress";
 import { tokenSaverNote } from "./token-saver";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
 
@@ -71,6 +73,11 @@ export interface LauncherDeps extends RunnerDeps {
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /**
+   * Slots for opening agents (`start-gate.ts`): a few at once, shared by every session. The
+   * service makes one when absent; tests pass a smaller one.
+   */
+  startGate?: StartGate;
 }
 
 /**
@@ -93,7 +100,11 @@ export interface LaunchOptions {
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
-const START_TIMEOUT_MS = 60_000;
+/**
+ * How long `session.start` may take. It covers a provider's own start, which retries a slow
+ * one once (`OpenCodeServer.start`: 20 s, then 60 s), so it must outlast both.
+ */
+const START_TIMEOUT_MS = 3 * 60_000;
 /**
  * `session.start` refusals after which no provider process of the session runs on the runner:
  * it was neither hosted nor being opened (those answer `session_exists`), and this open failed.
@@ -107,7 +118,13 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
  * instead of throwing, since starts run in the background.
  */
 export class SessionLauncher {
-  constructor(private readonly deps: LauncherDeps) {}
+  private readonly startGate: StartGate;
+  /** Checks for stuck starts, started with the first start and unref'd. */
+  private watchdog?: NodeJS.Timeout;
+
+  constructor(private readonly deps: LauncherDeps) {
+    this.startGate = deps.startGate ?? new StartGate();
+  }
 
   /**
    * Start a new session in the background: failures mark it failed (see `start`). A start the
@@ -179,6 +196,13 @@ export class SessionLauncher {
    * and forgets it, so the next message starts over in a new one rather than anywhere else.
    */
   private async start(sessionId: string, opts: LaunchOptions): Promise<void> {
+    this.watchStarts();
+    // An explicit start takes back an earlier explanation (a stuck start's); a sign-in wait stays.
+    this.deps.repo.update(sessionId, (s) =>
+      s.workspace?.waiting && !s.workspace.waiting.login
+        ? { ...s, workspace: { ...s.workspace, waiting: undefined } }
+        : s,
+    );
     this.keepWorkspaceStart(sessionId, opts);
     const session = this.deps.repo.get(sessionId);
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
@@ -196,6 +220,7 @@ export class SessionLauncher {
       return;
     }
     const home = this.deps.runner.providers().find((p) => p.id === session.provider);
+    setStartStep(this.deps.repo, sessionId, "workspace", project?.name ?? null);
     const runnerId = await sandboxes.place(session, project, home);
     this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId }));
     const backend = runnerForSession(this.deps, sessionId).remote?.().backend;
@@ -238,6 +263,7 @@ export class SessionLauncher {
         ...s,
         workspace: { ...s.workspace, loginSince: undefined },
       }));
+    setStartStep(repo, sessionId, "workspace", project?.name ?? null);
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
     if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
     const owner =
@@ -297,7 +323,12 @@ export class SessionLauncher {
       resumeToken: s.resumeToken ?? result.resumeToken,
       runnerId: runner.runnerId() ?? s.runnerId,
       status: s.status === "starting" ? (input ? "running" : "idle") : s.status,
+      workspace:
+        s.workspace?.waiting && !s.workspace.waiting.login
+          ? { ...s.workspace, waiting: undefined }
+          : s.workspace,
     }));
+    clearStartStep(repo, sessionId);
   }
 
   /**
@@ -440,11 +471,47 @@ export class SessionLauncher {
     this.deps.log?.(`session ${sessionId}: ${message}`);
     const found = this.deps.repo.find(sessionId);
     if (!found) return;
+    clearStartStep(this.deps.repo, sessionId);
     const session = this.deps.repo.update(sessionId, (s) =>
       s.status === "stopped" ? s : { ...s, status: "failed" },
     );
     if (runnerErrorCode(error) === "open_failed") return;
     this.deps.inbox.raiseRunFailed(session, key, message);
+  }
+
+  /**
+   * Fail starts that made no progress for 10 minutes (`start-progress.ts`): the session says
+   * why, the inbox offers Retry, and Retry continues this session (never a second one). Called
+   * while the server runs; tests call it directly with their own clock.
+   */
+  checkStuckStarts(now = Date.now()): void {
+    // A resume in progress is `running` (its message set that), so both statuses can be stuck.
+    for (const session of this.deps.repo.list({ status: ["starting", "running"] })) {
+      const step = stuckStart(session, now);
+      if (!step) continue;
+      const message = stuckStartMessage(step);
+      this.deps.repo.update(session.id, (s) => ({
+        ...s,
+        workspace: {
+          ...s.workspace,
+          startStep: undefined,
+          waiting: { reason: message, retryAt: new Date(now).toISOString() },
+        },
+      }));
+      this.fail(session.id, "start-stuck", new Error(message));
+    }
+  }
+
+  private watchStarts(): void {
+    if (this.watchdog) return;
+    this.watchdog = setInterval(() => {
+      try {
+        this.checkStuckStarts();
+      } catch (error) {
+        this.deps.log?.(`stuck starts: ${errorMessage(error)}`);
+      }
+    }, 30_000);
+    this.watchdog.unref?.();
   }
 
   private async credentials(runner: RunnerPort, session: Session) {
@@ -491,44 +558,58 @@ export class SessionLauncher {
     input: UserInput | undefined,
     supplied?: Record<string, string>,
   ) {
-    const env = supplied ?? (await this.credentials(runner, session));
-    const token = runner.mcpProxyUrl()
-      ? this.deps.tokens.mint({
-          role: session.role,
-          sessionId: session.id,
-          projectId: session.projectId,
-        })
-      : null;
-    this.markVendorHistory(runner, session);
-    session = this.repairModel(runner, session);
-    const turnsBefore = this.deps.repo.turnCount(session.id);
+    const { repo } = this.deps;
+    // A few agents open at once (start-gate.ts); the step says so while this one waits.
+    setStartStep(repo, session.id, "slot", "A few agents open at once");
+    const release = await this.startGate.acquire();
     try {
-      const result = await runner.request(
-        {
-          name: "session.start",
-          sessionId: session.id,
-          providerId: session.provider,
-          options: {
-            ...this.sessionOptions(session, token),
-            ...(env ? { env } : {}),
-          },
-          input,
-        },
-        START_TIMEOUT_MS,
-      );
-      if (token) this.deps.tokens.revokeSession(session.id, token);
-      setUnanswered(this.deps.repo, session.id, null);
-      return result;
-    } catch (error) {
-      const code = runnerErrorCode(error);
-      if (token && code === "session_exists") this.deps.tokens.revoke(token);
-      if (token && NOTHING_RUNS.has(code ?? "")) this.deps.tokens.revokeSession(session.id);
-      if (unansweredCode(error) && this.deps.repo.turnCount(session.id) > turnsBefore) {
-        this.deps.log?.(`session ${session.id}: ${errorMessage(error)}, but its turn started`);
-        setUnanswered(this.deps.repo, session.id, null);
+      const current = repo.find(session.id)?.session;
+      // Stopped, or failed by the stuck-start check, while it waited: nothing to open.
+      if (!current || current.status === "stopped" || current.status === "failed")
         return { resumeToken: null };
+      setStartStep(repo, session.id, "agent", session.provider);
+      const env = supplied ?? (await this.credentials(runner, session));
+      const token = runner.mcpProxyUrl()
+        ? this.deps.tokens.mint({
+            role: session.role,
+            sessionId: session.id,
+            projectId: session.projectId,
+          })
+        : null;
+      this.markVendorHistory(runner, session);
+      session = this.repairModel(runner, session);
+      const turnsBefore = repo.turnCount(session.id);
+      try {
+        const result = await runner.request(
+          {
+            name: "session.start",
+            sessionId: session.id,
+            providerId: session.provider,
+            options: {
+              ...this.sessionOptions(session, token),
+              ...(env ? { env } : {}),
+            },
+            input,
+          },
+          START_TIMEOUT_MS,
+        );
+        if (token) this.deps.tokens.revokeSession(session.id, token);
+        setUnanswered(repo, session.id, null);
+        return result;
+      } catch (error) {
+        const code = runnerErrorCode(error);
+        if (token && code === "session_exists") this.deps.tokens.revoke(token);
+        if (token && NOTHING_RUNS.has(code ?? "")) this.deps.tokens.revokeSession(session.id);
+        if (unansweredCode(error) && repo.turnCount(session.id) > turnsBefore) {
+          this.deps.log?.(`session ${session.id}: ${errorMessage(error)}, but its turn started`);
+          setUnanswered(repo, session.id, null);
+          return { resumeToken: null };
+        }
+        throw error;
       }
-      throw error;
+    } finally {
+      release();
+      clearStartStep(repo, session.id);
     }
   }
 

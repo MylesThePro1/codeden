@@ -14,6 +14,7 @@ const args = process.argv.slice(2);
 const mode = process.env.FAKE_OPENCODE_MODE ?? "";
 const startedAt = Date.now();
 const modelsDelayMs = Number(process.env.FAKE_OPENCODE_MODELS_DELAY_MS ?? 0);
+const startDelayMs = Number(process.env.FAKE_OPENCODE_START_DELAY_MS ?? 0);
 const modelsLoaded = () => Date.now() - startedAt >= modelsDelayMs;
 const logFile = process.env.FAKE_OPENCODE_LOG;
 const stateFile = process.env.FAKE_OPENCODE_STATE;
@@ -426,7 +427,9 @@ const server = createServer((req, res) => {
 
 if (mode !== "hang") {
   server.listen(0, "127.0.0.1", () => {
-    process.stdout.write(`${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`);
+    const line = `${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`;
+    if (startDelayMs > 0) setTimeout(() => process.stdout.write(line), startDelayMs);
+    else process.stdout.write(line);
   });
 }
 process.stdin.on("data", () => {});

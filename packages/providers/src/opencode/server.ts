@@ -1,6 +1,5 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createInterface } from "node:readline";
 import { agentEnv } from "../util/agent-env";
 import { killTree, type ResolvedCommand, spawnResolved } from "../util/exec";
 import { OpenCodeClient } from "./client";
@@ -11,6 +10,14 @@ export { mergeConfig } from "./project-config";
 
 /** How long `opencode serve` may take to print its URL. It usually takes 200-400 ms. */
 export const OPENCODE_START_TIMEOUT_MS = 20_000;
+/**
+ * The one retry after a first start timeout: a busy computer can take several times as long
+ * to print the URL, and that is no failure of the session. At least 1 s, so a short limit set
+ * by a caller (tests) still gives the server a real second chance.
+ */
+export function slowStartTimeout(timeoutMs: number): number {
+  return Math.max(timeoutMs * 3, 1_000);
+}
 
 export interface OpenCodeServerOptions {
   /** The server's working directory (sessions still name their own directory). */
@@ -27,6 +34,8 @@ export interface OpenCodeServerOptions {
   /** Aborting stops the server at any point, including start-up. */
   signal?: AbortSignal;
   startTimeoutMs?: number;
+  /** The retry after `startTimeoutMs` runs out (default `slowStartTimeout`). */
+  slowStartTimeoutMs?: number;
   /** Timeout of each HTTP request (prompts return as soon as they are queued). */
   requestTimeoutMs?: number;
 }
@@ -76,9 +85,11 @@ export class OpenCodeServer {
     );
     child.stdin?.on("error", () => {});
     try {
+      const timeoutMs = opts.startTimeoutMs ?? OPENCODE_START_TIMEOUT_MS;
       const url = await readUrl(
         child,
-        opts.startTimeoutMs ?? OPENCODE_START_TIMEOUT_MS,
+        timeoutMs,
+        opts.slowStartTimeoutMs ?? slowStartTimeout(timeoutMs),
         opts.signal,
       );
       const server = new OpenCodeServer(
@@ -147,45 +158,86 @@ function stop(child: ChildProcess): Promise<void> {
   return exited;
 }
 
-function readUrl(child: ChildProcess, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+function readUrl(
+  child: ChildProcess,
+  timeoutMs: number,
+  retryTimeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     let stderr = "";
-    const lines = child.stdout ? createInterface({ input: child.stdout }) : undefined;
-    const done = (error?: Error, url?: string) => {
+    let buffer = "";
+    let attempts = 0;
+    let timer: NodeJS.Timeout;
+    const cleanup = () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      lines?.removeAllListeners("line");
+      child.stdout?.off("data", onData);
+      child.stderr?.off("data", onStderr);
+      child.off("error", onError);
+      child.off("exit", onExit);
+    };
+    const done = (error?: Error, url?: string) => {
+      cleanup();
       if (error) reject(error);
       else resolve(url as string);
     };
     const onAbort = () => done(new Error("Aborted while starting OpenCode"));
-    const timer = setTimeout(
-      () => done(new Error(`opencode serve did not start within ${timeoutMs}ms${tail(stderr)}`)),
-      timeoutMs,
-    );
-    signal?.addEventListener("abort", onAbort, { once: true });
-    if (signal?.aborted) onAbort();
-    child.stderr?.setEncoding("utf8").on("data", (d: string) => {
+    const onStderr = (d: string) => {
       stderr = (stderr + d).slice(-2000);
-    });
-    child.once("error", (error) => done(new Error(`Could not start opencode: ${error.message}`)));
-    child.once("exit", (code) =>
+    };
+    const onError = (error: Error) => done(new Error(`Could not start opencode: ${error.message}`));
+    const onExit = (code: number | null) =>
       done(
         new Error(
           `opencode serve exited during start-up (code ${code ?? "unknown"})${tail(stderr)}`,
         ),
-      ),
-    );
-    lines?.on("line", (line) => {
-      try {
-        const url = (JSON.parse(line) as { url?: unknown }).url;
-        if (typeof url === "string" && /^http:\/\/127\.0\.0\.1:\d+$/.test(url.replace(/\/$/, ""))) {
-          done(undefined, url.replace(/\/$/, ""));
+      );
+    const onData = (chunk: string) => {
+      buffer += chunk;
+      for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        try {
+          const url = (JSON.parse(line) as { url?: unknown }).url;
+          if (
+            typeof url === "string" &&
+            /^http:\/\/127\.0\.0\.1:\d+$/.test(url.replace(/\/$/, ""))
+          ) {
+            done(undefined, url.replace(/\/$/, ""));
+            return;
+          }
+        } catch {
+          // Not the URL line; keep waiting.
         }
-      } catch {
-        // Not the URL line; keep waiting.
       }
-    });
+    };
+    // The first limit, then one retry with the longer one: a busy computer is no failure.
+    const arm = () => {
+      const limit = attempts === 0 ? timeoutMs : retryTimeoutMs;
+      attempts++;
+      timer = setTimeout(() => {
+        if (attempts === 1) {
+          arm();
+          return;
+        }
+        done(
+          new Error(
+            `opencode serve did not start within ${timeoutMs}ms, then ${retryTimeoutMs}ms${tail(stderr)}`,
+          ),
+        );
+      }, limit);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    child.stdout?.setEncoding("utf8").on("data", onData);
+    child.stderr?.setEncoding("utf8").on("data", onStderr);
+    child.once("error", onError);
+    child.once("exit", onExit);
+    arm();
   });
 }
 

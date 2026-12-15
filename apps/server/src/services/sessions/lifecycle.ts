@@ -120,6 +120,8 @@ export class SessionLifecycle {
   /** Name an untitled session after its first user message (§7.4). Never throws. */
   private async titleFromFirstMessage(sessionId: string, text: string): Promise<void> {
     if (this.titling.has(sessionId)) return;
+    // A title is optional work: while the computer is busy with another session, skip it.
+    if (this.deps.repo.busy(sessionId)) return;
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session || session.title) return;
     this.titling.add(sessionId);
@@ -190,6 +192,7 @@ export class SessionLifecycle {
       if (
         !session.title &&
         !this.titling.has(sessionId) &&
+        !this.deps.repo.busy(sessionId) &&
         settings.utilityModel.jobs.sessionTitles
       ) {
         const title = await this.deps.utility.sessionTitle(ctx);

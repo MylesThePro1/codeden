@@ -56,6 +56,24 @@ export const BoxAccount = z.object({
 export type BoxAccount = z.infer<typeof BoxAccount>;
 /** Public fallback instructions only. */
 const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
+/**
+ * What a session's start is doing, shown while it starts.
+ * - `slot`: waiting for an agent slot (only a few agents open at once);
+ * - `workspace`: making the workspace;
+ * - `setup`: running its setup commands;
+ * - `agent`: opening the provider's agent.
+ */
+export const StartStep = z.object({
+  step: z.enum(["slot", "workspace", "setup", "agent"]),
+  /** A short line about it: the setup command, the workspace, or what it waits for. */
+  detail: z.string().nullable(),
+  /**
+   * When this step began. A step unchanged for long means the start is stuck: it explains
+   * itself and offers Retry (retrying continues the same session).
+   */
+  since: z.iso.datetime(),
+});
+export type StartStep = z.infer<typeof StartStep>;
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   /** Timeout is per sign-in attempt, independent of runner age. */
@@ -75,6 +93,8 @@ export const WorkspaceState = z.object({
   dormant: z.boolean().optional(),
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
+  /** The step a start is at while the session starts; cleared once it opens or fails. */
+  startStep: StartStep.optional(),
   /** Admission refused before a provider received the request. */
   waiting: z
     .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })

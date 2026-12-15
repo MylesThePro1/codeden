@@ -1,6 +1,7 @@
-import { type Session, UserInput, type UserInputInit } from "@codeden/contracts";
+import { type Session, type StartStep, UserInput, type UserInputInit } from "@codeden/contracts";
 import { Loader2 } from "lucide-react";
 import { useMemo } from "react";
+import { startStepNote } from "@/lib/start-step";
 import { UserMessage } from "./messages";
 
 /**
@@ -11,14 +12,17 @@ import { UserMessage } from "./messages";
 export function FirstMessage({
   input,
   status,
+  startStep,
 }: {
   input: UserInputInit;
   /** The session's status: a note says what it waits for while it is starting or queued. */
   status: Session["status"];
+  /** The real step of a start in progress (`start-progress.ts` on the server). */
+  startStep?: StartStep | null;
 }) {
   const note =
-    status === "starting"
-      ? "Starting the session…"
+    status === "starting" || status === "created"
+      ? (startStepNote(startStep) ?? "Starting the session…")
       : status === "queued"
         ? "Queued behind running work…"
         : null;

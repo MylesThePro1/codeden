@@ -72,6 +72,11 @@ describe("workspace lifecycle", () => {
         reason: "Sign in",
         login: { name: "codeden-task", command: "codex login --device-auth" },
       },
+      startStep: {
+        step: "setup" as const,
+        detail: "pnpm install",
+        since: "2026-12-13T12:00:00Z",
+      },
       releasing: true,
       backend: "local",
       recovery: {

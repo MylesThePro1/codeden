@@ -125,7 +125,11 @@ export function ThreadView({
           earlier={earlier}
         />
       ) : firstMessage ? (
-        <FirstMessage input={firstMessage} status={session.status} />
+        <FirstMessage
+          input={firstMessage}
+          status={session.status}
+          startStep={session.workspace?.startStep}
+        />
       ) : isLoading || !transcript || !threadId ? (
         <div className="flex-1">
           <TranscriptSkeleton />

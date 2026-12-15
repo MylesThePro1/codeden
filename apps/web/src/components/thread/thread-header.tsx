@@ -45,6 +45,7 @@ import { statusLabel, statusTone } from "@/lib/format";
 import { useProject, useSession } from "@/lib/queries";
 import { MARKDOWN_HINT, useSessionActions } from "@/lib/session-actions";
 import { hasRightPanel } from "@/lib/session-workspace";
+import { startStepNote } from "@/lib/start-step";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
@@ -197,6 +198,15 @@ export const ThreadHeader = memo(function ThreadHeader({
       </div>
 
       <div className="ml-1 hidden min-w-0 shrink items-center gap-1.5 overflow-hidden @[36rem]:flex">
+        {session.status === "starting" && session.workspace?.startStep && (
+          <span
+            className="truncate text-xs text-muted-foreground"
+            title={startStepNote(session.workspace.startStep) ?? undefined}
+            data-testid="start-step"
+          >
+            {startStepNote(session.workspace.startStep)}
+          </span>
+        )}
         {session.workspace?.waiting && (
           <Link
             to="/settings/$section"

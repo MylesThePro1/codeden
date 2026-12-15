@@ -333,7 +333,7 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
-  /** Whether another session is running (or waiting on) a turn: the machine is busy. */
+  /** Whether another session is starting, running or waiting on a turn: the machine is busy. */
   busy(exceptId?: string): boolean {
     const row = this.db
       .select({ n: count() })
@@ -341,7 +341,7 @@ export class SessionRepo {
       .where(
         and(
           exceptId ? ne(sessions.id, exceptId) : undefined,
-          inArray(sessions.status, ["running", "waiting"]),
+          inArray(sessions.status, ["starting", "running", "waiting"]),
         ),
       )
       .get();
