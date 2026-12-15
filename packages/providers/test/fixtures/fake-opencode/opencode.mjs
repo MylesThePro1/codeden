@@ -5,6 +5,8 @@
 // FAKE_OPENCODE_MODE: "no-providers" (nothing configured), "models-error" (`/api/model` 500),
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "no-archive" (PATCH
 // rejects `archived`, like an OpenCode without archiving).
+// FAKE_OPENCODE_START_DELAY_MS: print the URL that many ms late, like a server starting on a
+// loaded machine.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -411,7 +413,11 @@ const server = createServer((req, res) => {
 
 if (mode !== "hang") {
   server.listen(0, "127.0.0.1", () => {
-    process.stdout.write(`${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`);
+    const announce = () =>
+      process.stdout.write(`${JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` })}\n`);
+    const startDelayMs = Number(process.env.FAKE_OPENCODE_START_DELAY_MS ?? 0);
+    if (startDelayMs > 0) setTimeout(announce, startDelayMs);
+    else announce();
   });
 }
 process.stdin.on("data", () => {});
