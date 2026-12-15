@@ -109,6 +109,12 @@ export const UpdateSessionRequest = z
      */
     planMode: z.boolean().optional(),
     /**
+     * The opt-in pull-request watch (#93): while on, a change to the session's PR (checks,
+     * review, conflict, merge or close) wakes the session with a notice only. Any action the
+     * agent then takes still needs its usual approvals.
+     */
+    prWatch: z.boolean().optional(),
+    /**
      * Keep going until checks pass (§9 Project checks), from the next turn's end. Only for a
      * session with frozen checks (`Session.checks`); the commands themselves never change.
      */
@@ -124,6 +130,7 @@ export const UpdateSessionRequest = z
       r.speed !== undefined ||
       r.autonomy !== undefined ||
       r.planMode !== undefined ||
+      r.prWatch !== undefined ||
       r.untilChecksPass !== undefined ||
       r.checkRounds !== undefined ||
       r.title !== undefined,

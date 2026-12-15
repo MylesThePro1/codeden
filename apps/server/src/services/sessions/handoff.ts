@@ -200,6 +200,8 @@ export function handoffPlan(
     ),
     autonomy: source.autonomy,
     planMode: source.planMode ?? false,
+    // The handoff continues the source's work and PR, so its watch setting carries over (#93).
+    prWatch: source.prWatch ?? false,
     // Read again from the project's own folder, never the source's worktree (§9 Project checks).
     checks: freezeChecks(project.path, "agent", {
       untilPass: source.checks?.untilPass,

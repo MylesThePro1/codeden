@@ -193,6 +193,12 @@ export const StartSessionRequest = z.object({
    */
   planMode: z.boolean().optional(),
   /**
+   * Watch the session's pull request (#93): a notice wakes the session when its checks,
+   * review or conflict state changes, and when it merges or closes. Notice only: the watch
+   * never merges, comments or pushes. Agent sessions the user started only.
+   */
+  prWatch: z.boolean().optional(),
+  /**
    * Keep going until checks pass (§9 Project checks): after each turn CodeDen runs the project's
    * checks and sends failures back to the agent. Agent sessions in a project with checks only;
    * ignored otherwise. The checks themselves come from the project, never from the request.
