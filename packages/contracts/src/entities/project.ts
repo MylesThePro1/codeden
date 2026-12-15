@@ -74,8 +74,9 @@ const projectBase = {
   /**
    * Block models known to may train on what they are sent (#10). On by default: repository
    * visibility is not stored, so this fails closed — every project is treated as private until
-   * its owner turns it off (a public project's owner would). Defaults to true so events and rows
-   * written before it existed still parse.
+   * its owner turns it off (a public project's owner would). Turning it off is also the #81
+   * opt-in "Allow open/free models on private projects" for this project. Defaults to true so
+   * events and rows written before it existed still parse.
    */
   blockTrainingModels: z.boolean().default(true),
   /**

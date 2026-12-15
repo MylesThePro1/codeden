@@ -339,6 +339,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    log: opts.log,
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,

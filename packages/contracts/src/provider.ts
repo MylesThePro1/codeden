@@ -172,6 +172,32 @@ export function projectBlocksTraining(
   return project?.blockTrainingModels !== false;
 }
 
+/**
+ * Whether a project's owner has explicitly opted in to open/free (may-train) models on it
+ * (#81, "Allow open/free models on private projects"). This is the same setting as
+ * {@link projectBlocksTraining}, read the other way: only an explicit `false` counts, so unset
+ * (an older payload, a project nobody configured) stays off — the #10 fail-closed default.
+ * Automatic paths (factory, failover/health promotion) read it through this gate.
+ */
+export function projectAllowsOpenModelsOnPrivate(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+): boolean {
+  return project?.blockTrainingModels === false;
+}
+
+/**
+ * Whether `model` may run in `project` (#10/#81): a may-train model only where the project
+ * blocks nothing (its owner explicitly allowed it); unknown/no-train always may. The pure
+ * counterpart of the server's per-provider check, for callers that already hold the model
+ * (the model picker).
+ */
+export function modelEligibleForProject(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+  model: Pick<ModelInfo, "dataPolicy"> | null | undefined,
+): boolean {
+  return !projectBlocksTraining(project) || !modelMayTrain(model);
+}
+
 /** A model a provider offers. */
 export const ModelInfo = z.object({
   id: z.string(),
