@@ -13,6 +13,7 @@ import {
 import type { ReactNode } from "react";
 import { SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
+import { DueDateEditor } from "@/components/factory/due-date";
 import { FollowUps } from "@/components/factory/follow-ups";
 import { capText } from "@/components/factory/item-cost";
 import {
@@ -269,6 +270,7 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
               <span className="text-muted-foreground"> · {item.trust}</span>
             </Fact>
             {item.score !== null && <Fact label="Priority">{item.score.toFixed(2)}</Fact>}
+            <DueDateEditor projectId={projectId} item={item} />
             <Fact label="Work key">
               <code className="font-mono text-2xs">{item.workKey}</code>
             </Fact>

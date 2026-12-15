@@ -170,6 +170,7 @@ function work(w: FixtureWorkItem, limits?: Pick<FactoryLimits, "itemBudget">): F
         ? "Ready to merge: every check passed (auto-merge is off)"
         : null),
     failureKind: w.failureKind ?? null,
+    dueAt: w.dueAt ?? null,
     // Owned while open, in the stages the factory keeps its PRs.
     ownedPr:
       OWNING.includes(w.stage) && (w.pr?.state === "open" || w.pr?.state === "draft") ? w.pr : null,
@@ -801,6 +802,20 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       if (filedFollowUps.has(key)) throw new Error("Already filed");
       dismissedFollowUps.add(key);
       world.factory.set(id, withoutHeld(status(id), itemId, index));
+      return delay(item(id, itemId));
+    },
+    async setDue(id, itemId, req) {
+      const s = status(id);
+      const withDue = (list: FactoryWorkItem[]) =>
+        list.map((w) => (w.id === itemId ? { ...w, dueAt: req.dueAt } : w));
+      world.factory.set(id, {
+        ...s,
+        backlog: withDue(s.backlog),
+        inProgress: withDue(s.inProgress),
+        recent: withDue(s.recent),
+        viewRecent: withDue(s.viewRecent),
+        ignored: withDue(s.ignored),
+      });
       return delay(item(id, itemId));
     },
     async spotCheck(id, itemId, req) {

@@ -33,6 +33,27 @@ const NEXT_STEPS: Record<WorkType, string> = {
   docs: "Implement docs change → Merge",
 };
 
+/**
+ * The due date an issue body carries (#31): a `Due: YYYY-MM-DD` line (its end-of-day, local time)
+ * or a `Due: <ISO datetime>` line, whichever comes first in the body. Null when there is none, or
+ * it doesn't parse (including a day that doesn't exist, like February 30th).
+ */
+export function parseIssueDueAt(body: string | null | undefined): string | null {
+  const line = (body ?? "").match(/^\s*(?:[-*]\s*)?Due\s*:\s*(\S.*)$/im);
+  const value = line?.[1]?.trim();
+  if (!value) return null;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (day) {
+    const [y, m, d] = [Number(day[1]), Number(day[2]), Number(day[3])];
+    const end = new Date(y, m - 1, d, 23, 59, 59, 999);
+    // A day that doesn't exist rolls over into the next month; refuse it instead.
+    if (end.getFullYear() !== y || end.getMonth() !== m - 1 || end.getDate() !== d) return null;
+    return end.toISOString();
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+}
+
 /** A work key for an item without an issue yet. */
 export function candidateWorkKey(title: string): string {
   return `factory:${slugify(title)}`;
@@ -85,6 +106,8 @@ export async function intakeIssues(
       stage: ok ? "candidate" : "ignored",
       trust: ok ? "trusted" : "untrusted",
       author: issue.author,
+      // A `Due:` line in the issue sets its deadline; the owner can change or clear it later.
+      dueAt: parseIssueDueAt(issue.body),
       issue: { number: issue.number, url: issue.url, title: issue.title },
       reason: ok ? null : `Opened by ${by}, who is not a trusted author`,
     });

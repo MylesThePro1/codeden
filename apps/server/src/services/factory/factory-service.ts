@@ -7,6 +7,7 @@ import {
   type FactoryDecisionRequest,
   type FactoryDigest,
   type FactoryDismissRequest,
+  type FactoryDueRequest,
   type FactoryFileIssueRequest,
   type FactoryFinding,
   type FactoryHoldBy,
@@ -63,6 +64,7 @@ import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { assertCanEnter, haltProject } from "./controls";
+import { setDue } from "./deadlines";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
 import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
@@ -872,6 +874,15 @@ export class FactoryService {
    * Approve a feature's spec that waits for approval, or ask for changes to it; the loop sends the
    * decision to the builder (`spec-approval.ts`).
    */
+  /** The owner sets or clears an item's due date (#31); clearing also clears its due warning. */
+  async setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem> {
+    const item = await this.serialize(projectId, "set due date", () =>
+      setDue(this.ctx, projectId, itemId, req),
+    );
+    this.soon(projectId);
+    return item;
+  }
+
   async decideSpec(
     projectId: string,
     itemId: string,
