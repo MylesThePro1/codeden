@@ -154,11 +154,10 @@ export function isNewerVersion(a: string, b: string): boolean {
 /**
  * Compare two `x.y.z[-pre]` versions: negative when `a < b`, 0 when equal, positive when newer.
  *
- * Fork builds (`x.y.z-mine.N`) order around the plain release of the same base as
- * `mine.1 < x.y.z < mine.2 < mine.3 …`: mine.1 was cut from that plain release, so it stays
- * below it (the official build remains a way back from the first fork build), while later
- * fork builds supersede it and are never offered the official build of their base as an
- * update. Every other prerelease keeps plain semver order (a release beats a prerelease).
+ * Fork builds (`x.y.z-mine.N`) outrank every other prerelease of the same base, plain
+ * release included: `… < x.y.z < x.y.z-mine.1 < x.y.z-mine.2 …`, so a fork install is never
+ * offered the official build of its base as an update. Every other prerelease keeps plain
+ * semver order (a release beats a prerelease).
  */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
@@ -178,10 +177,14 @@ export function compareVersions(a: string, b: string): number {
   const xm = mineBuild(x.pre);
   const ym = mineBuild(y.pre);
   if (xm !== null && ym !== null) return xm - ym;
-  if (xm !== null && !y.pre) return xm >= 2 ? 1 : -1;
-  if (ym !== null && !x.pre) return ym >= 2 ? -1 : 1;
+  if (xm !== null && !y.pre) return xm >= 1 ? 1 : -1;
+  if (ym !== null && !x.pre) return ym >= 1 ? -1 : 1;
   if (!x.pre) return 1; // release beats prerelease
   if (!y.pre) return -1;
+  // Both are prereleases and at most one is a mine build: mine outranks the rest, or the
+  // order would break transitivity against the plain release above.
+  if (xm !== null) return 1;
+  if (ym !== null) return -1;
   return comparePrerelease(x.pre, y.pre);
 }
 

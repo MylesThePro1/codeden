@@ -60,10 +60,10 @@ describe("fork build versions", () => {
     expect(compareVersions("0.13.2-mine.2", "0.13.2-mine.1")).toBeGreaterThan(0);
     expect(compareVersions("0.13.2-mine.10", "0.13.2-mine.9")).toBeGreaterThan(0);
     expect(compareVersions("0.13.3-mine.1", "0.13.2-mine.9")).toBeGreaterThan(0);
-    // The official release is newer than the first mine build of the same base: a tested
-    // way back. Later mine builds supersede that base release, and equal/ahead shows nothing.
-    expect(isNewerVersion("0.13.2", "0.13.2-mine.1")).toBe(true);
-    expect(isNewerVersion("0.13.2-mine.1", "0.13.2")).toBe(false);
+    // Every mine build is newer than the plain release of the same base, so a fork
+    // install is never offered the official build; equal/ahead shows nothing.
+    expect(isNewerVersion("0.13.2", "0.13.2-mine.1")).toBe(false);
+    expect(isNewerVersion("0.13.2-mine.1", "0.13.2")).toBe(true);
     expect(isNewerVersion("0.13.2-mine.2", "0.13.2")).toBe(true);
     expect(isNewerVersion("0.13.2", "0.13.2-mine.2")).toBe(false);
     expect(isNewerVersion("0.13.2-mine.2", "0.13.2-mine.2")).toBe(false);

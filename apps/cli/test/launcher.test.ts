@@ -141,6 +141,8 @@ describe("launcher (§16)", () => {
       "0.13.2-mine.1",
       "0.13.2",
       "0.13.2-mine.2",
+      "0.13.2-rc.1",
+      "0.13.2-beta.2",
     ];
     for (const a of samples) {
       for (const b of samples) {
