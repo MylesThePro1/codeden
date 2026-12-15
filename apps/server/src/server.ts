@@ -147,6 +147,8 @@ export interface StartServerOptions {
   worktreeCleanup?: ServicesOptions["worktreeCleanup"];
   /** Automatic retry waits (tests). */
   autoRetry?: ServicesOptions["autoRetry"];
+  /** Auto-compact waits (tests). */
+  autoCompact?: ServicesOptions["autoCompact"];
   /** Clone URLs and brokered git credentials for sandbox runners (tests inject one). */
   gitBroker?: ServicesOptions["gitBroker"];
   /**
@@ -297,6 +299,7 @@ async function startOwnedServer(
     updates: opts.updates,
     worktreeCleanup: opts.worktreeCleanup,
     autoRetry: opts.autoRetry,
+    autoCompact: opts.autoCompact,
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
     log,
@@ -318,6 +321,9 @@ async function startOwnedServer(
   services.prFeedback.start();
   services.autoRetry.start();
   services.checksLoop.start();
+  // After the checks loop: its deferred turn handling registers a check run first, so an
+  // auto-compaction judged right after a turn defers to it instead of racing it.
+  services.autoCompact.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
@@ -489,6 +495,7 @@ async function startOwnedServer(
       services.prFeedback.stop();
       services.autoRetry.stop();
       services.checksLoop.stop();
+      services.autoCompact.stop();
       services.inboxSettler.stop();
       services.updates.stop();
       await searchBackfill.stop();

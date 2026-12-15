@@ -50,6 +50,7 @@ import {
   singleRunner,
 } from "./runner-port";
 import type { SecretStore } from "./secrets";
+import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
@@ -143,6 +144,8 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** Shorter auto-compact waits and clock (tests). */
+  autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
   log?: (message: string) => void;
@@ -218,6 +221,8 @@ export interface AppServices {
   prFeedback: PrFeedbackService;
   /** Continues agent sessions after transient failures and usage limits. */
   autoRetry: AutoRetry;
+  /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
+  autoCompact: AutoCompact;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
@@ -655,6 +660,16 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
+      log: opts.log,
+    }),
+    autoCompact: new AutoCompact({
+      store: opts.store,
+      repo: sessionRepo,
+      settings: () => opts.settings.get(),
+      compact: (id) => sessions.compact(id),
+      hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      isChecking: (id) => checksLoop.isRunning(id),
+      ...opts.autoCompact,
       log: opts.log,
     }),
     configFiles: new ConfigFiles({
