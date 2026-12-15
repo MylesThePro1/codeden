@@ -94,6 +94,17 @@ export interface PrEvidence {
   testOutput: boolean;
 }
 
+/**
+ * The newest owner comment on an item's issue or pull request, and when the head commit was
+ * made: a comment newer than the head is a person's word the merge waits for.
+ */
+export interface OwnerCommentRead {
+  /** The newest conversation comment by a repository owner that CodeDen didn't post. */
+  comment: commentOps.OwnerComment | null;
+  /** When the head commit was made; null when GitHub didn't say. */
+  headAt: string | null;
+}
+
 /** Who opened an issue, fresh from GitHub. */
 export interface IssueAuthor {
   login: string | null;
@@ -151,6 +162,16 @@ export interface FactoryGithub {
   emptyRollups?(projectId: string, shas: string[]): Promise<Set<string>>;
   /** Screenshots and test output attached to the PR (or its issue) with `attach_evidence`. */
   evidence(projectId: string, prNumber: number, issueNumber: number | null): Promise<PrEvidence>;
+  /**
+   * The newest owner comment on the PR or its issue (CodeDen's own excluded), and the head
+   * commit's date: the merge waits when the comment is newer (`owner_comment` check).
+   */
+  ownerComment(
+    projectId: string,
+    prNumber: number,
+    issueNumber: number | null,
+    headSha: string | null,
+  ): Promise<OwnerCommentRead>;
   merge(
     projectId: string,
     number: number,
@@ -213,6 +234,8 @@ export class GithubFactoryPort implements FactoryGithub {
   private login: { value: string | null; at: number } | null = null;
   /** `diffKeyAt`'s fingerprints per head commit. */
   private readonly diffKeys = new Map<string, string | null>();
+  /** Head commit dates, per project and head (`ownerComment`). */
+  private readonly headDates = new Map<string, string>();
   private limited?: GithubRateLimitError;
 
   /** A throttled batch must not fan out into a request per PR or commit.
@@ -395,6 +418,38 @@ export class GithubFactoryPort implements FactoryGithub {
       if (found.screenshots && found.testOutput) break;
     }
     return found;
+  }
+
+  async ownerComment(
+    projectId: string,
+    prNumber: number,
+    issueNumber: number | null,
+    headSha: string | null,
+  ): Promise<OwnerCommentRead> {
+    const comment = await this.request(() =>
+      commentOps.newestOwnerComment(this.github, projectId, [
+        prNumber,
+        ...(issueNumber ? [issueNumber] : []),
+      ]),
+    );
+    const headAt = headSha ? await this.request(() => this.headDate(projectId, headSha)) : null;
+    return { comment, headAt };
+  }
+
+  /** When the head commit was made (one API call per head, kept). */
+  private async headDate(projectId: string, sha: string): Promise<string | null> {
+    const key = `${projectId}:${sha}`;
+    const known = this.headDates.get(key);
+    if (known) return known;
+    const repo = this.github.githubRepo(projectId);
+    const date = await this.github.client.run(async (o) => {
+      const commit = (
+        await o.rest.repos.getCommit({ owner: repo.owner, repo: repo.repo, ref: sha })
+      ).data;
+      return commit.commit.committer?.date ?? commit.commit.author?.date ?? null;
+    });
+    if (date) this.headDates.set(key, date);
+    return date;
   }
 
   async merge(projectId: string, number: number, opts: { sha: string | null; title: string }) {

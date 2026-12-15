@@ -7,6 +7,7 @@ import type {
   GitHubIssueRef,
   GitHubPrRef,
   GitHubRepo,
+  InboxDecision,
   Item,
   JsonValue,
   McpServerState,
@@ -235,6 +236,8 @@ export const inboxItems = sqliteTable(
     issue: json<GitHubIssueRef>("issue"),
     pr: json<GitHubPrRef>("pr"),
     automationRunId: text("automation_run_id"),
+    /** The structured question of a factory decision (`InboxItem.decision`); null otherwise. */
+    decision: json<InboxDecision>("decision"),
     /** How many times it happened (`InboxItem.attempts`): a failed run counts each retry. */
     attempts: integer("attempts").notNull().default(1),
     createdAt: text("created_at").notNull(),

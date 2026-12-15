@@ -1,4 +1,5 @@
 import {
+  AnswerInboxRequest,
   DismissInboxRequest,
   ListInboxQuery,
   ResolveInboxRequest,
@@ -24,6 +25,9 @@ export function inboxRoutes(s: AppServices) {
     })
     .post("/restore", jsonBody(RestoreInboxRequest), (c) =>
       c.json(s.inbox.restoreMany(c.req.valid("json").ids)),
+    )
+    .post("/answers", jsonBody(AnswerInboxRequest), async (c) =>
+      c.json(await s.inbox.answerMany(c.req.valid("json").answers)),
     )
     .get("/:id", (c) => c.json(s.inbox.get(c.req.param("id"))))
     .post("/:id/resolve", jsonBody(ResolveInboxRequest), async (c) =>

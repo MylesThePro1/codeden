@@ -187,6 +187,10 @@ export async function advanceVerifying(
     ? Math.min(headAge, now.getTime() - Date.parse(item.nudges.verifying))
     : headAge;
   const ci = inspectCi(ctx, loop, item, read, { age, headAge }, kicking);
+  // A person's newest word on the issue or PR: unreadable is pending, never a pass.
+  const ownerComment = await ctx.github
+    .ownerComment(project.id, pr.ref.number, item.issue?.number ?? null, pr.headSha)
+    .catch(() => null);
   const { checks, outcome } = evaluateChecks({
     pr,
     issueTitle: item.issue?.title ?? item.title,
@@ -204,6 +208,7 @@ export async function advanceVerifying(
     ciAbsent: ci.absent,
     ciWait: ci.wait,
     ciInherited,
+    ownerComment,
     limits: project.factoryLimits,
     tuning: loop.tuning,
     largeChange: item.largeChange ?? null,

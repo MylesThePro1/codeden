@@ -9,7 +9,7 @@ import {
   type ReviewVerdict,
   type WorkType,
 } from "@codeden/contracts";
-import type { FactoryPr } from "./github-port";
+import type { FactoryPr, OwnerCommentRead } from "./github-port";
 import {
   changedPaths,
   isDocFile,
@@ -59,6 +59,11 @@ export interface CheckInputs {
    * first saw the head); before that "no checks" counts as not reported yet.
    */
   ciTimedOut: boolean;
+  /**
+   * The newest owner comment and the head commit's date. Null when GitHub couldn't be read
+   * (the check waits); absent when it wasn't looked up.
+   */
+  ownerComment?: OwnerCommentRead | null;
   /** Only set after checking the target branch rules and active workflows. */
   ciAbsent?: boolean;
   ciWait?: string;
@@ -88,6 +93,7 @@ const ORDER: MergeCheckName[] = [
   "size",
   "ci",
   "review",
+  "owner_comment",
   "tests",
   "test_results",
   "security",
@@ -150,6 +156,12 @@ export function docsOnly(pr: Pick<FactoryPr, "files" | "renamedFrom" | "changedF
 
 function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** A comment's first line, short, for a check's detail. */
+function firstLine(body: string): string {
+  const line = body.replace(/\s+/g, " ").trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
 function list(items: string[], max = 5): string {
@@ -253,6 +265,37 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     set("review", "pending", newCommitsDetail(i.approvedHead, i.pr.headSha));
   else if (i.review.verdict === "approve") set("review", "pass", i.review.summary);
   else set("review", "fail", `${i.review.verdict}: ${i.review.summary}`);
+
+  // A repository owner's newest word on the issue or PR outranks the code: when it came after
+  // the head commit, a person is still talking and the merge waits for them.
+  if (i.ownerComment === undefined) set("owner_comment", "skipped", "Not checked");
+  else if (i.ownerComment === null)
+    set("owner_comment", "pending", "Checking the newest owner comment");
+  else {
+    const c = i.ownerComment.comment;
+    const headAt = i.ownerComment.headAt;
+    const day = (at: string) => at.slice(0, 10);
+    if (!c) set("owner_comment", "pass", "No owner comment");
+    else if (!headAt)
+      set(
+        "owner_comment",
+        "pending",
+        `Checking whether the owner comment by @${c.author} is newer than the head commit`,
+      );
+    else if (Date.parse(c.at) > Date.parse(headAt))
+      set(
+        "owner_comment",
+        "fail",
+        `The newest owner comment is newer than the head commit: @${c.author} wrote on ${day(c.at)} (head ${day(headAt)}, ${c.at}) "${firstLine(c.body)}" ${c.url}`,
+        true,
+      );
+    else
+      set(
+        "owner_comment",
+        "pass",
+        `The newest owner comment (@${c.author}, ${day(c.at)}) is older than the head commit`,
+      );
+  }
 
   const tests = files.filter(isTestFile);
   if (code.length === 0) set("tests", "pass", "No code changed");

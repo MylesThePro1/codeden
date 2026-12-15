@@ -1,4 +1,9 @@
-import type { GithubIssue, InboxItem, RawEventEnvelope } from "@codeden/contracts";
+import {
+  type GithubIssue,
+  type InboxItem,
+  isFactoryDecision,
+  type RawEventEnvelope,
+} from "@codeden/contracts";
 import { triageItemId } from "../automations/triage";
 import type { InboxService } from "../inbox-service";
 import type { GithubStore } from "./store";
@@ -43,6 +48,44 @@ export function triagedIssues(
     .list()
     .flatMap((i) =>
       i.kind === "triage" && i.projectId && i.issue
+        ? (data.issue(i.projectId, i.issue.number) ?? [])
+        : [],
+    );
+}
+
+/**
+ * A factory decision's note closes on its own once its issue is done: the work it was about
+ * finished, so nothing is left to decide. Stays in the history with why. Returns the items it
+ * resolved.
+ */
+export function resolveClosedDecisions(
+  inbox: InboxService,
+  issues: Iterable<Pick<GithubIssue, "projectId" | "number" | "state" | "stateReason">>,
+): InboxItem[] {
+  const settled: InboxItem[] = [];
+  for (const issue of issues) {
+    if (issue.state !== "closed") continue;
+    const open = inbox
+      .list({ projectId: issue.projectId })
+      .filter((i) => isFactoryDecision(i) && i.issue?.number === issue.number);
+    const how = issue.stateReason ? ` as ${issue.stateReason.replace("_", " ")}` : "";
+    for (const item of open)
+      settled.push(
+        inbox.settle(item, { by: "codeden", note: `Issue #${issue.number} was closed${how}` }),
+      );
+  }
+  return settled;
+}
+
+/** The synced issues of the open factory decisions (to resolve those already closed). */
+export function decidedIssues(
+  inbox: InboxService,
+  data: Pick<GithubStore, "issue">,
+): GithubIssue[] {
+  return inbox
+    .list()
+    .flatMap((i) =>
+      isFactoryDecision(i) && i.projectId && i.issue
         ? (data.issue(i.projectId, i.issue.number) ?? [])
         : [],
     );

@@ -610,6 +610,39 @@ export const RestoreInboxResponse = z.object({
 });
 export type RestoreInboxResponse = z.infer<typeof RestoreInboxResponse>;
 
+/** Most factory decisions one answer request covers. */
+export const INBOX_ANSWERS_MAX = 20;
+
+/** One factory decision's answer: its inbox item and what the user answered. */
+export const InboxAnswer = z.object({
+  id: Id,
+  answer: z.string().min(1).max(2_000),
+});
+export type InboxAnswer = z.infer<typeof InboxAnswer>;
+
+/**
+ * `POST /api/inbox/answers`: answer several factory decisions at once (one merged question
+ * covers repeats from several projects). Each answer goes to its item's own session as a user
+ * message, then the item is resolved with it; one with no session is only resolved. An answer is
+ * a message, never an approval.
+ */
+export const AnswerInboxRequest = z.object({
+  answers: z.array(InboxAnswer).min(1).max(INBOX_ANSWERS_MAX),
+});
+export type AnswerInboxRequest = z.infer<typeof AnswerInboxRequest>;
+
+/** What became of one answer: `ok` false with why (not a factory decision, no session reached). */
+export const AnswerInboxResult = z.object({
+  id: Id,
+  ok: z.boolean(),
+  error: z.string().optional(),
+});
+export type AnswerInboxResult = z.infer<typeof AnswerInboxResult>;
+
+/** One result per answer, in the order asked; one failure never stops the others. */
+export const AnswerInboxResponse = z.object({ results: z.array(AnswerInboxResult) });
+export type AnswerInboxResponse = z.infer<typeof AnswerInboxResponse>;
+
 /** `GET /api/inbox/counts`: the sidebar badge numbers. */
 export const InboxCounts = z.object({
   open: z.int().nonnegative(),

@@ -1,4 +1,5 @@
 import type {
+  AnswerInboxResponse,
   ArchivedSessionsPage,
   ArchivedSessionsQueryInit,
   ArchiveSessionResponse,
@@ -27,6 +28,7 @@ import type {
   HandoffSessionRequest,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
+  InboxAnswer,
   InboxItem,
   LoginCommandResponse,
   LoginToolId,
@@ -235,6 +237,13 @@ export interface CodeDenClient {
   dismissInbox(itemIds: string[], opts?: { picked?: boolean }): Promise<DismissInboxResponse>;
   /** Undo a bulk dismiss: reopen those of `itemIds` it closed that are still dismissed. */
   restoreInbox(itemIds: string[]): Promise<RestoreInboxResponse>;
+  /**
+   * Answer factory decisions at once (one merged question covers repeats from several
+   * projects): each answer is queued to its own item's session and the item resolved with it.
+   * Items that aren't factory decisions are refused, each with why; one failure never stops the
+   * others.
+   */
+  answerInbox(answers: InboxAnswer[]): Promise<AnswerInboxResponse>;
 
   // Projects, automations (§10), factory.
   createProject(input: CreateProjectRequest): Promise<CreateProjectResponse>;

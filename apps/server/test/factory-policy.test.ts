@@ -296,11 +296,50 @@ describe("merge checks (§10.1 step 4)", () => {
       size: "pass",
       ci: "pass",
       review: "pass",
+      owner_comment: "skipped",
       tests: "pass",
       test_results: "pass",
       security: "pass",
       ui_evidence: "skipped",
     });
+  });
+
+  it("blocks the merge when the newest owner comment is newer than the head", () => {
+    const read = (at: string, headAt = "2026-06-01T00:00:00.000Z") => ({
+      comment: {
+        number: 7,
+        author: "myles",
+        at,
+        url: "https://github.com/acme/app/pull/7#issuecomment-1",
+        body: "Hold on, this changes the API\n\nmore detail",
+      },
+      headAt,
+    });
+    const check = (r: ReturnType<typeof read>) =>
+      checks({ ownerComment: r }).checks.find((c) => c.name === "owner_comment");
+    expect(check(read("2026-05-01T00:00:00.000Z"))).toMatchObject({
+      state: "pass",
+      escalate: false,
+    });
+    const blocked = checks({ ownerComment: read("2026-06-02T00:00:00.000Z") });
+    expect(blocked.outcome).toBe("escalate");
+    expect(blocked.checks.find((c) => c.name === "owner_comment")).toMatchObject({
+      state: "fail",
+      escalate: true,
+    });
+    const detail = check(read("2026-06-02T00:00:00.000Z"))?.detail ?? "";
+    expect(detail).toContain("@myles");
+    expect(detail).toContain("Hold on, this changes the API");
+    expect(detail).toContain("https://github.com/acme/app/pull/7#issuecomment-1");
+    // Unreadable waits for the next tick; no comment passes.
+    expect(
+      checks({ ownerComment: null }).checks.find((c) => c.name === "owner_comment"),
+    ).toMatchObject({ state: "pending" });
+    expect(
+      checks({ ownerComment: { comment: null, headAt: null } }).checks.find(
+        (c) => c.name === "owner_comment",
+      ),
+    ).toMatchObject({ state: "pass" });
   });
 
   it("wait for the reviewer and for CI", () => {

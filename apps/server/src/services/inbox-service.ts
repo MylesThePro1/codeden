@@ -1,8 +1,11 @@
 import {
+  type AnswerInboxResponse,
+  type AnswerInboxResult,
   type DismissInboxResponse,
   INBOX_ACT_NOTIFY,
   INBOX_ANSWER_KINDS,
   INBOX_BULK_MAX,
+  type InboxAnswer,
   type InboxCounts,
   type InboxDismissFilter,
   type InboxItem,
@@ -11,6 +14,7 @@ import {
   inboxAttempts,
   inboxBulkDismissable,
   inboxRestorable,
+  isFactoryDecision,
   type JsonValue,
   type ListInboxQuery,
   type ResolveInboxRequest,
@@ -24,7 +28,7 @@ import { rowToInbox } from "../db/rows";
 import { inboxItems } from "../db/schema";
 import { openRunFailed, runFailedAgain, runFailedInbox } from "../events/reducer/items";
 import type { EventStore } from "../events/store";
-import { badRequest, notFound } from "./errors";
+import { badRequest, errorMessage, notFound } from "./errors";
 
 /** Sends an approval/answer to the agent; provided by the session service. */
 export type Responder = (
@@ -33,12 +37,18 @@ export type Responder = (
   response: RuntimeResponse,
 ) => Promise<void>;
 
+/** Sends the user's answer to a factory decision's session as a plain message. */
+export type Answerer = (sessionId: string, text: string) => Promise<void>;
+
 /** The inbox (§11.1): everything waiting on the user. */
 export class InboxService {
   constructor(
     private readonly db: Db,
     private readonly store: EventStore,
     private readonly responder: () => Responder,
+    private readonly answerer: () => Answerer = () => {
+      throw new Error("Session service not ready");
+    },
   ) {}
 
   list(query: ListInboxQuery = {}): InboxItem[] {
@@ -101,6 +111,40 @@ export class InboxService {
       return this.get(id);
     }
     return this.close(item, req.status, req.note ? { note: req.note } : null);
+  }
+
+  /**
+   * `POST /api/inbox/answers`: answer several factory decisions at once. Each answer goes to its
+   * own item's session as a user message (`Answerer`, queued behind a running turn), then the
+   * item is resolved with it; one with no session is only resolved. Items that aren't factory
+   * decisions are refused and left as they are. One failure never stops the others.
+   */
+  async answerMany(answers: readonly InboxAnswer[]): Promise<AnswerInboxResponse> {
+    const results: AnswerInboxResult[] = [];
+    for (const { id, answer } of answers) {
+      const item = this.find(id);
+      if (!item) {
+        results.push({ id, ok: false, error: "No such inbox item" });
+        continue;
+      }
+      if (!isFactoryDecision(item)) {
+        results.push({ id, ok: false, error: "Not a factory decision" });
+        continue;
+      }
+      if (item.status !== "open") {
+        results.push({ id, ok: false, error: `Already ${item.status}` });
+        continue;
+      }
+      try {
+        if (item.sessionId) await this.answerer()(item.sessionId, answer);
+      } catch (error) {
+        results.push({ id, ok: false, error: errorMessage(error) });
+        continue;
+      }
+      this.close(item, "resolved", { by: "user", answer });
+      results.push({ id, ok: true });
+    }
+    return { results };
   }
 
   /** Close an open item now (eagerly, before the agent's confirmation arrives). */

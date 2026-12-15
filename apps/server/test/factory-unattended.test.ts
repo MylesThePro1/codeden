@@ -22,6 +22,7 @@ import {
   answerProviderQuestion,
   DECISION_INBOX_PREFIX,
   isUnattended,
+  recordDecision,
   UNATTENDED_ANSWER,
 } from "../src/services/factory/unattended";
 
@@ -147,6 +148,132 @@ describe("answerProviderQuestion", () => {
       ),
     ).toBe(false);
     expect(respond).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordDecision", () => {
+  const decisionItem = (over: Partial<InboxItem>): InboxItem =>
+    ({
+      id: "inbox:factory-decision:a",
+      kind: "message",
+      status: "open",
+      priority: "low",
+      notify: "factory",
+      title: "Factory decided: Which database?",
+      body: null,
+      projectId: "p1",
+      sessionId: "s1",
+      threadId: null,
+      itemId: null,
+      requestId: null,
+      issue: null,
+      pr: null,
+      automationRunId: null,
+      decision: { question: "Which database?", recommendation: "SQLite", options: [] },
+      createdAt: "2026-11-09T10:00:00.000Z",
+      updatedAt: "2026-11-09T10:00:00.000Z",
+      resolvedAt: null,
+      resolution: null,
+      ...over,
+    }) as InboxItem;
+
+  function ctx(items: InboxItem[] = []) {
+    const put = vi.fn((item: InboxItem) => {
+      items.push(item);
+      return item;
+    });
+    return {
+      put,
+      ctx: {
+        inbox: {
+          list: (q: { projectId?: string; status?: string }) =>
+            items.filter(
+              (i) =>
+                i.status === (q.status ?? "open") && (!q.projectId || i.projectId === q.projectId),
+            ),
+          find: (id: string) => items.find((i) => i.id === id),
+          put,
+        },
+        repo: {
+          find: (id: string) =>
+            id === "s1"
+              ? {
+                  session: {
+                    id: "s1",
+                    issue: {
+                      number: 7,
+                      url: "https://github.com/acme/app/issues/7",
+                      title: "T",
+                    },
+                  },
+                }
+              : undefined,
+        },
+        now: () => new Date("2026-11-09T10:00:00.000Z"),
+      } as never,
+    };
+  }
+
+  it("raises a structured question with the session's issue", () => {
+    const { ctx: c, put } = ctx();
+    const res = recordDecision(
+      c,
+      { projectId: "p1", sessionId: "s1" },
+      {
+        question: "Which database?  It matters.",
+        decision: "SQLite",
+        reasoning: "Lighter",
+        options: ["SQLite", "Postgres"],
+      },
+    );
+    expect(put).toHaveBeenCalledTimes(1);
+    const raised = put.mock.calls[0]?.[0];
+    expect(raised?.decision).toEqual({
+      question: "Which database?",
+      recommendation: "SQLite",
+      options: ["SQLite", "Postgres"],
+    });
+    expect(raised?.issue?.number).toBe(7);
+    expect(res.message).toMatch(/Recorded/);
+  });
+
+  it("never asks the same question twice in a project", () => {
+    const first = decisionItem({});
+    const { ctx: c, put } = ctx([first]);
+    const again = recordDecision(
+      c,
+      { projectId: "p1", sessionId: "s1" },
+      { question: " which DATABASE ", decision: "Postgres", reasoning: "r", options: [] },
+    );
+    expect(put).not.toHaveBeenCalled();
+    expect(again.inboxItemId).toBe(first.id);
+    expect(again.message).toMatch(/Already recorded/);
+  });
+
+  it("reports a question the user already answered as settled", () => {
+    const answered = decisionItem({
+      status: "resolved",
+      resolution: { by: "user", answer: "SQLite" },
+    });
+    const { ctx: c, put } = ctx([answered]);
+    const again = recordDecision(
+      c,
+      { projectId: "p1", sessionId: "s1" },
+      { question: "Which database?", decision: "SQLite", reasoning: "r", options: [] },
+    );
+    expect(put).not.toHaveBeenCalled();
+    expect(again.message).toMatch(/Already settled by the user's answer/);
+  });
+
+  it("asks again in another project", () => {
+    const other = decisionItem({ projectId: "p2" });
+    const { ctx: c, put } = ctx([other]);
+    recordDecision(
+      c,
+      { projectId: "p1", sessionId: "s1" },
+      { question: "Which database?", decision: "SQLite", reasoning: "r", options: [] },
+    );
+    expect(put).toHaveBeenCalledTimes(1);
   });
 });
 

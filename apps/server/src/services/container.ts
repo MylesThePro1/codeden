@@ -260,10 +260,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
   });
   let sessions: SessionService | undefined;
-  const inbox = new InboxService(opts.db, opts.store, () => (sessionId, requestId, response) => {
-    if (!sessions) throw new Error("Session service not ready");
-    return sessions.respond(sessionId, { requestId, response });
-  });
+  const inbox = new InboxService(
+    opts.db,
+    opts.store,
+    () => (sessionId, requestId, response) => {
+      if (!sessions) throw new Error("Session service not ready");
+      return sessions.respond(sessionId, { requestId, response });
+    },
+    () => async (sessionId, text) => {
+      if (!sessions) throw new Error("Session service not ready");
+      await sessions.send(
+        sessionId,
+        { input: { text, attachments: [] }, whenBusy: "queue" },
+        "user",
+      );
+    },
+  );
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
