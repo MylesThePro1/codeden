@@ -67,6 +67,8 @@ export interface JournalOptions {
    * before every save, including the one at `close`: the journal then stops writing for good.
    */
   owned?: () => boolean;
+  /** Called once when a failed append requires recovery from disk. */
+  onAppendError?: (error: Error) => void;
 }
 
 /**
@@ -90,6 +92,7 @@ export class Journal {
   private readonly compactBytes: number;
   private readonly persistMs: number;
   private readonly owned: () => boolean;
+  private readonly onAppendError: ((error: Error) => void) | undefined;
   /** Another runner took the files over: nothing is written to them any more. */
   private handedOver = false;
   private state: JournalState;
@@ -99,6 +102,7 @@ export class Journal {
   private fileBytes = 0;
   private ackedBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
+  private appendError: Error | undefined;
 
   constructor(dir: string, opts: JournalOptions = {}) {
     mkdirSync(dir, { recursive: true });
@@ -108,6 +112,7 @@ export class Journal {
     this.compactBytes = opts.compactBytes ?? 1024 * 1024;
     this.persistMs = opts.persistMs ?? 250;
     this.owned = opts.owned ?? (() => true);
+    this.onAppendError = opts.onAppendError;
     this.state = this.loadState();
     const { entries, torn } = this.loadEntries();
     this.entries = entries;
@@ -135,6 +140,7 @@ export class Journal {
 
   /** Assign the next seq, persist the event, and return the wire message. */
   append(event: RunnerEvent): RunnerEventMessage {
+    if (this.appendError) throw this.appendError;
     this.state.lastSeq += 1;
     const msg: RunnerEventMessage = {
       type: "event",
@@ -143,7 +149,18 @@ export class Journal {
       event,
     };
     const line = `${JSON.stringify(msg)}\n`;
-    if (!this.handedOver) retryTransientFs(() => appendFileSync(this.file, line));
+    if (!this.handedOver) {
+      try {
+        retryTransientFs(() => appendFileSync(this.file, line));
+      } catch (error) {
+        // A partial write can contain whole records. Only restart may recover their sequence
+        // numbers from disk. Stop writing and compacting until then.
+        this.appendError = error instanceof Error ? error : new Error(String(error));
+        this.cancelPersist();
+        this.onAppendError?.(this.appendError);
+        throw this.appendError;
+      }
+    }
     const bytes = Buffer.byteLength(line);
     this.entries.push({ msg, bytes });
     this.fileBytes += bytes;
@@ -152,7 +169,7 @@ export class Journal {
 
   /** Acknowledge everything with `seq <= seq` (cumulative ack). */
   ack(seq: number): void {
-    if (this.handedOver) return;
+    if (this.handedOver || this.appendError) return;
     const upTo = Math.min(seq, this.state.lastSeq);
     if (upTo <= this.state.ackedSeq) return;
     this.state.ackedSeq = upTo;
@@ -181,8 +198,7 @@ export class Journal {
    */
   handOver(): void {
     this.handedOver = true;
-    if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = undefined;
+    this.cancelPersist();
   }
 
   private advanceHead(ackedSeq: number): void {
@@ -213,15 +229,19 @@ export class Journal {
     this.persistTimer.unref();
   }
 
+  private cancelPersist(): void {
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = undefined;
+  }
+
   /**
    * Write the acked position, then compact when it is due (`all`: whenever anything is acked).
    * State first, so `lastSeq` outlives the events the compaction drops.
    */
   private persist(all: boolean): void {
-    if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = undefined;
+    this.cancelPersist();
     if (!this.handedOver && !this.owned()) this.handOver();
-    if (this.handedOver) return;
+    if (this.handedOver || this.appendError) return;
     this.writeState(this.state);
     if (all ? this.head > 0 : this.compactDue()) this.compact();
   }

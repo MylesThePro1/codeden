@@ -17,7 +17,11 @@ import { SessionHost } from "../src/session-host";
  * Bytes the runner writes to disk, and its temp-file renames (one per whole-file rewrite):
  * which file, at what (fake) time.
  */
-const io = vi.hoisted(() => ({ bytes: 0, renames: [] as { file: string; at: number }[] }));
+const io = vi.hoisted(() => ({
+  bytes: 0,
+  tearNextAppend: false,
+  renames: [] as { file: string; at: number }[],
+}));
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
@@ -31,6 +35,11 @@ vi.mock("node:fs", async (importOriginal) => {
     ...fs,
     appendFileSync: ((file, data, options) => {
       io.bytes += size(data);
+      if (io.tearNextAppend && typeof data === "string") {
+        io.tearNextAppend = false;
+        fs.appendFileSync(file, data.slice(0, data.indexOf("\n") + 8), options);
+        throw new Error("simulated torn append");
+      }
       return fs.appendFileSync(file, data, options);
     }) as typeof fs.appendFileSync,
     writeFileSync: ((file, data, options) => {
@@ -60,6 +69,7 @@ afterEach(() => {
 
 function resetIo(): void {
   io.bytes = 0;
+  io.tearNextAppend = false;
   io.renames = [];
 }
 
@@ -155,6 +165,27 @@ describe("streamed tokens", () => {
   });
 });
 
+// Ported from Cumulus-Service-GmbH/codeden 9390a101 (MIT), adapted to single-line appends.
+it("refuses further writes after a torn append and recovers the landed record on restart", () => {
+  const dir = join(home, "torn-append");
+  const onAppendError = vi.fn();
+  const journal = new Journal(dir, { onAppendError });
+  journal.append(draining("one"));
+  io.tearNextAppend = true;
+  expect(() => journal.append(draining("two"))).toThrow("simulated torn append");
+  expect(() => journal.append(draining("stop"))).toThrow("simulated torn append");
+  expect(() => journal.close()).not.toThrow();
+  expect(onAppendError).toHaveBeenCalledExactlyOnceWith(new Error("simulated torn append"));
+
+  // The failed append landed seq 2 whole before reporting failure: only a restart may
+  // recover its sequence number from disk, so the next append continues after it.
+  const reopened = new Journal(dir);
+  expect(reopened.after(0).map((event) => event.seq)).toEqual([1, 2]);
+  expect(reopened.append(draining("recovered")).seq).toBe(3);
+  reopened.close();
+  expect(new Journal(dir).after(0).map((event) => event.seq)).toEqual([1, 2, 3]);
+});
+
 describe("Journal acks", () => {
   // The journal persists on a timer: fake, so time is exact and no timer outlives its test.
   beforeEach(() => {
@@ -162,6 +193,24 @@ describe("Journal acks", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  // Ported from Cumulus-Service-GmbH/codeden 9390a101 (MIT).
+  it("cancels ack persistence and ignores late acks after an append error", () => {
+    const dir = join(home, "failed-append-acks");
+    const journal = new Journal(dir, { compactEntries: 1 });
+    journal.append(draining("one"));
+    journal.append(draining("two"));
+    journal.ack(1);
+    expect(vi.getTimerCount()).toBe(1);
+
+    io.tearNextAppend = true;
+    expect(() => journal.append(draining("three"))).toThrow("simulated torn append");
+    expect(vi.getTimerCount()).toBe(0);
+    journal.ack(2);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(journal.after(0).map((event) => event.seq)).toEqual([2]);
+    expect(stateOf(dir)).toMatchObject({ lastSeq: 0, ackedSeq: 0 });
   });
 
   it("do not rewrite the journal and its state on every ack", () => {
@@ -196,7 +245,7 @@ describe("Journal acks", () => {
     journal.ack(1);
     journal.ack(3);
     journal.ack(4);
-    expect(io).toEqual({ bytes: 0, renames: [] });
+    expect(io).toEqual({ bytes: 0, tearNextAppend: false, renames: [] });
     expect(lines(dir)).toHaveLength(6);
     // At the next persist: four acked events, and rewriting the two left costs less.
     vi.advanceTimersByTime(250);
