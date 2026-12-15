@@ -22,6 +22,7 @@ import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
 import { ConflictRecord, Notice } from "./orchestration";
+import { ProjectGroup } from "./project-groups";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { SendOnceBatch } from "./send-once";
@@ -159,6 +160,14 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("conflict.created", z.object({ conflict: ConflictRecord })),
   /** A Send once batch was sent: its parts and the sessions they started (Control page). */
   globalEvent("send_once.sent", z.object({ batch: SendOnceBatch })),
+  /**
+   * A project group was created, renamed or had a project added or removed (Control page, #34).
+   * Organisation only: the payload is the whole group, and no project or session changes with it.
+   */
+  globalEvent("project_group.created", z.object({ group: ProjectGroup })),
+  globalEvent("project_group.updated", z.object({ group: ProjectGroup })),
+  /** A project group was deleted; its projects, their work and history are untouched. */
+  globalEvent("project_group.deleted", z.object({ groupId: Id })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
   // GitHub sync (§9); `sessionId` is the PR's linked session when there is one.

@@ -1,10 +1,10 @@
-import type { ConflictRecord, Notice, SendOnceBatch } from "@codeden/contracts";
+import type { ConflictRecord, Notice, ProjectGroup, SendOnceBatch } from "@codeden/contracts";
 import { index, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
- * Orchestration projections (§8): typed notices, persisted conflicts and Send once batches.
- * Written in the same transaction as their events (`notice.created`, `notice.delivered`,
- * `conflict.created`, `send_once.sent`).
+ * Orchestration projections (§8): typed notices, persisted conflicts, Send once batches and
+ * project groups. Written in the same transaction as their events (`notice.created`,
+ * `notice.delivered`, `conflict.created`, `send_once.sent`, `project_group.*`).
  */
 
 const json = <T>(name: string) => text(name, { mode: "json" }).$type<T>();
@@ -54,4 +54,20 @@ export const sendOnceBatches = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("send_once_batches_created").on(t.createdAt)],
+);
+
+/**
+ * Project groups (#34): the owner's organisation only — a name and its project ids. Nothing
+ * about a project reads this table; a row changing never touches projects, sessions or history.
+ */
+export const projectGroups = sqliteTable(
+  "project_groups",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    group: json<ProjectGroup>("group").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("project_groups_created").on(t.createdAt)],
 );

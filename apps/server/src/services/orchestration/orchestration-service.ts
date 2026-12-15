@@ -54,6 +54,7 @@ import {
   UnavailableAutomationPort,
   UnavailableGithubPort,
 } from "./ports";
+import { ProjectGroupsService } from "./project-groups";
 import { Reminders } from "./reminders";
 import { RoleLimitSwitch } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
@@ -117,6 +118,8 @@ export class OrchestrationService {
   readonly reminders: Reminders;
   /** Control page "Send once": split, preview, send and track one instruction across projects. */
   readonly sendOnce: SendOnceService;
+  /** Control page project groups (#34): the owner's organisation of related projects. */
+  readonly groups: ProjectGroupsService;
   private readonly cards: NoticeCards;
   private readonly delivery: NoticeDelivery;
   /** Moves a role to another provider when its own hits its usage limit (§8.1). */
@@ -198,6 +201,13 @@ export class OrchestrationService {
       projects: deps.projects,
       sessions: deps.sessions,
       repo: deps.repo,
+    });
+    this.groups = new ProjectGroupsService({
+      db: deps.db,
+      store: deps.store,
+      projects: deps.projects,
+      sendOnce: this.sendOnce,
+      statusFor: (projectId) => this.projectStatus(projectId),
     });
   }
 
