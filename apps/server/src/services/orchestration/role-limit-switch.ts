@@ -74,9 +74,11 @@ export interface RoleLimitSwitchDeps {
   health?: ModelHealth;
   /**
    * A cheap health probe of one target (never a real turn): resolves true only when the model
-   * answered. Wired in `container.ts` from the provider's `healthProbe` capability.
+   * answered, false when it did not, and undefined when it cannot be probed at all (its
+   * provider reports no `healthProbe` capability) — then nothing is recorded, so a model is
+   * never benched longer by non-attempts. Wired in `container.ts`.
    */
-  probe?: (target: ModelTarget) => Promise<boolean>;
+  probe?: (target: ModelTarget) => Promise<boolean | undefined>;
   /** The user's IANA timezone, for the reset time in the notice. */
   timezone: () => string;
   now?: () => number;
@@ -166,9 +168,27 @@ export class RoleLimitSwitch {
   sending(session: Session, input: UserInput, from: QueuedMessage["from"]): void {
     // A factory session's own loop sends its work again (or not): never recorded here.
     if (!isFactorySession(session)) this.lastSent.set(session.id, { input, from });
+    this.noteSessionTarget(session);
     this.cancelWaiting(session.id);
     // A real message starts a turn of its own: no endpoint retry still waits to send one.
     this.cancelEndpointTimer(session.id);
+  }
+
+  /** Last provider+model seen per session, to spot a person's own model change (#112 review). */
+  private readonly seenTargets = new Map<string, string>();
+
+  /**
+   * Note the session's current target; when provider or model changed since last seen, restart
+   * the switch-up dwell (`modelSince`). A person's deliberate choice of a lower model is then
+   * not overridden moments later by a probe recovery. Auto-switches stamp the same time, so
+   * their own `session.updated` events are harmless. First sight only seeds the map.
+   */
+  private noteSessionTarget(session: Session): void {
+    const key = `${session.provider}::${session.model ?? ""}`;
+    const prev = this.seenTargets.get(session.id);
+    this.seenTargets.set(session.id, key);
+    if (prev === undefined || prev === key || session.archivedAt) return;
+    this.stampModelSince(session.id, this.deps.now?.() ?? Date.now());
   }
 
   onEvents(events: RawEventEnvelope[]): void {
@@ -176,6 +196,7 @@ export class RoleLimitSwitch {
       if (!e.sessionId) continue;
       if (e.type === "session.updated") {
         const { session } = e.payload as { session: Session };
+        this.noteSessionTarget(session);
         // `failed` is the state the failed turn itself leaves a role in: only a stop (or an
         // archive) invalidates a pending endpoint retry.
         if (session.archivedAt || ["stopped", "completed"].includes(session.status))
@@ -302,7 +323,11 @@ export class RoleLimitSwitch {
    * registry and probe, or while `autoHealthSwitch` is off.
    */
   startHealth(): void {
-    this.ensureProbeTimer();
+    // Schedule even while the setting is off: the tick re-arms itself and only probes while
+    // on, so turning `autoHealthSwitch` back on resumes probing without a new failure.
+    if (this.deps.health && this.deps.probe && this.probeTimer === null) {
+      this.probeTimer = this.setTimer(() => void this.healthTick(), HEALTH_PROBE_INTERVAL_MS);
+    }
   }
 
   /** Whether health probing and switching-up are on (registry, probe and the setting). */
@@ -322,8 +347,9 @@ export class RoleLimitSwitch {
   /** One probe round: due benches only, bounded, then back-up evaluation for the recovered. */
   private healthTick(): void {
     this.probeTimer = null;
-    if (!this.healthEnabled()) return;
+    // Re-arm first, even while switched off, so toggling back on resumes the loop.
     this.probeTimer = this.setTimer(() => void this.healthTick(), HEALTH_PROBE_INTERVAL_MS);
+    if (!this.healthEnabled()) return;
     const health = this.deps.health as ModelHealth;
     const probe = this.deps.probe as NonNullable<RoleLimitSwitchDeps["probe"]>;
     const now = this.deps.now?.() ?? Date.now();
@@ -340,7 +366,7 @@ export class RoleLimitSwitch {
           const key = targetKey(target);
           if (this.probing.has(key)) continue;
           this.probing.add(key);
-          let ok = false;
+          let ok: boolean | undefined;
           try {
             ok = await probe(target);
           } catch {
@@ -348,6 +374,9 @@ export class RoleLimitSwitch {
           } finally {
             this.probing.delete(key);
           }
+          // Undefined: the provider cannot be probed at all — record nothing, so the bench
+          // neither extends nor clears on non-attempts (it is rechecked next tick, cheaply).
+          if (ok === undefined) continue;
           health.recordProbe(target, ok);
           recovered ||= ok;
         }
@@ -538,6 +567,8 @@ export class RoleLimitSwitch {
         at: hit.at,
         retryAt: hit.retryAt,
         endpoint: hit.endpoint,
+        // The failed turn's unsent message (`first` above), never a completed one.
+        first: first ?? null,
       });
       if (!moved) this.allLimited(session, current, fallback, hit);
       return;
@@ -585,10 +616,10 @@ export class RoleLimitSwitch {
     const current: ModelTarget = { provider: session.provider, model: session.model };
     const chain = this.chain(session);
     const index = chain.findIndex((t) => sameTarget(t, current));
-    const higher = (index >= 0 ? chain.slice(0, index) : chain).filter((t) => {
-      const record = health.get(t);
-      return record?.lastProbeOk === true && !health.isBenched(t, now);
-    });
+    // Latest-probe evidence only: a good probe older than a later failure does not qualify.
+    const higher = (index >= 0 ? chain.slice(0, index) : chain).filter((t) =>
+      health.probeRecovered(t, now),
+    );
     if (higher.length === 0) return;
     // A probe answering is stronger than the placeholder limit an endpoint failure left in
     // the per-session map (an hour with no reset known): drop exactly these targets' entries.
@@ -650,11 +681,13 @@ export class RoleLimitSwitch {
       return;
     }
     if (!role) {
-      if (waiting?.first) this.lastSent.set(session.id, waiting.first);
+      // A switch up replays nothing but a genuinely waiting message: the last completed
+      // message (`lastSent`) is never resent on recovery (#112 review, blocking defect).
       const moved = await this.handOff(session, next, effort, fallback, {
         at: turn,
         retryAt: probeAt,
         health: true,
+        first: waiting?.first ?? null,
       });
       if (!moved && waiting?.first) this.deps.sessions.adoptQueued(session.id, [waiting.first]);
       return;
@@ -697,15 +730,26 @@ export class RoleLimitSwitch {
    * queued messages move along). The conversation itself cannot move between providers; the
    * brief carries the task. False when the handoff can't be made (no branch, a non-git
    * project, the target can't take its permissions), so the caller waits instead.
+   *
+   * `hit.first` is the message to send again on the successor, decided by the caller: the
+   * failed turn's message for a switch down, a waiting message for a switch up, or null for
+   * a switch up with nothing pending — never the last *completed* message. Absent (the down
+   * path's legacy read of `lastSent`) is the failed message `switch` just acted on.
    */
   private async handOff(
     session: Session,
     next: ModelTarget,
     effort: ReturnType<typeof effortFor>,
     fallback: ReturnType<typeof afterLimit>,
-    hit: { at?: TurnRef; retryAt: string | null; endpoint?: boolean; health?: boolean },
+    hit: {
+      at?: TurnRef;
+      retryAt: string | null;
+      endpoint?: boolean;
+      health?: boolean;
+      first?: Sent | null;
+    },
   ): Promise<boolean> {
-    const first = this.lastSent.get(session.id);
+    const first = hit.first === undefined ? this.lastSent.get(session.id) : hit.first;
     const from: ModelTarget = { provider: session.provider, model: session.model };
     let created: string;
     try {
@@ -863,11 +907,11 @@ export class RoleLimitSwitch {
       : { home: current.provider, homeModel: current.model, until: null, limited };
     if (!role) {
       // The waiting message is the one to send again on the handed-off session.
-      if (entry.first) this.lastSent.set(sessionId, entry.first);
       await this.handOff(session, next, effort, plan, {
         retryAt: entry.at,
         endpoint: entry.endpoint,
         at: entry.turn,
+        first: entry.first ?? null,
       });
       return;
     }

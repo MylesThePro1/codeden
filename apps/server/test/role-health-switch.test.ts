@@ -72,12 +72,20 @@ function env(
     providers?: ProviderInfo[];
     meta?: StoredStartMeta | null;
     startModel?: string;
+    startProvider?: string;
+    role?: "pm" | "agent";
+    defaultProvider?: string;
+    modelList?: { provider: string; model: string }[];
+    ready?: string[];
   } = {},
 ) {
   let clock = now;
   const nowFn = opts.clock ?? (() => clock);
+  let healthSwitchFlag = opts.healthSwitch ?? true;
   let current = session({
+    role: opts.role ?? "pm",
     projectId: opts.projectId ?? null,
+    provider: (opts.startProvider ?? "opencode") as Session["provider"],
     model: opts.startModel ?? "a",
   });
   let meta: StoredStartMeta | null = opts.meta ?? null;
@@ -95,11 +103,13 @@ function env(
       put: (record) => void rows.set(`${record.provider}::${record.model ?? ""}`, record),
     },
   });
-  let probeResult = opts.probeResult ?? true;
+  let probeResult: boolean | undefined = "probeResult" in opts ? opts.probeResult : true;
   const probe = vi.fn(async (target: { provider: string; model: string | null }) => {
     void target;
     return probeResult;
   });
+  const fallBack = vi.fn(async () => ({ id: "s3" }) as Session);
+  const handoff = vi.fn(async () => ({ sessionId: "s2" }));
   const switcher = new RoleLimitSwitch({
     store: { append: (events: unknown) => void appended.push(...(events as never[])) } as never,
     repo: {
@@ -116,7 +126,7 @@ function env(
       list: () => [current],
       rootTurnIds: () => ["u1"],
     } as never,
-    roles: { fallBack: vi.fn(async () => undefined) } as never,
+    roles: { fallBack } as never,
     inbox: { put: () => {}, list: () => [], close: () => {} } as never,
     projects: {
       get: () => {
@@ -128,14 +138,16 @@ function env(
       get: () =>
         Settings.parse({
           providers: {
-            autoHealthSwitch: opts.healthSwitch ?? true,
-            pm: {
-              provider: "opencode",
+            autoHealthSwitch: healthSwitchFlag,
+            [opts.role ?? "pm"]: {
+              provider: opts.defaultProvider ?? "opencode",
               model: opts.defaultModel ?? "a",
-              models: (opts.modelsInList ?? ["b"]).map((model) => ({
-                provider: "opencode",
-                model,
-              })),
+              models:
+                opts.modelList ??
+                (opts.modelsInList ?? ["b"]).map((model) => ({
+                  provider: "opencode",
+                  model,
+                })),
             },
           },
         }),
@@ -150,12 +162,13 @@ function env(
         return current;
       },
       adoptQueued: (id: string, messages: unknown) => void queued.push({ id, messages }),
-      handoff: vi.fn(async () => ({ sessionId: "s2" })),
+      handoff,
       stopKeepingQueue: async () => [],
       stop: vi.fn(async () => current),
       restoreQueued: () => {},
     } as never,
-    ready: async () => ["opencode"],
+    ready: async () =>
+      opts.ready ?? (opts.providers ? opts.providers.map((p) => p.id) : ["opencode"]),
     timezone: () => "UTC",
     now: nowFn,
     health,
@@ -170,6 +183,8 @@ function env(
     switcher,
     health,
     probe,
+    fallBack,
+    handoff,
     rows,
     appended,
     updates,
@@ -180,8 +195,11 @@ function env(
     setClock: (ms: number) => {
       clock = ms;
     },
-    setProbe: (v: boolean) => {
+    setProbe: (v: boolean | undefined) => {
       probeResult = v;
+    },
+    setHealthSwitch: (v: boolean) => {
+      healthSwitchFlag = v;
     },
     setSession: (patch: Partial<Session>) => {
       current = { ...current, ...patch } as Session;
@@ -381,6 +399,231 @@ describe("automatic model health switching (#80)", () => {
     expect(e.health.get({ provider: "opencode", model: "a" })).toBeUndefined();
     expect(e.updates).toEqual([]);
     expect(e.timers).toEqual([]);
+  });
+
+  it("agent cross-provider switch-up never resends the last completed message (#112 blocking)", async () => {
+    const e = env({
+      role: "agent",
+      startProvider: "opencode",
+      startModel: "b",
+      defaultProvider: "p2",
+      defaultModel: "a",
+      modelList: [{ provider: "opencode", model: "b" }],
+      providers: [provider("opencode", [{ id: "b" }]), provider("p2", [{ id: "a" }])],
+      meta: {
+        workspaceMode: "repo_root",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+        modelSince: later(-10 * 60_000),
+      },
+    });
+    // p2/a was benched, then answered a probe: recovered and above the current model.
+    e.health.recordFailure(
+      { provider: "p2", model: "a" },
+      { bench: true, reason: "endpoint unavailable" },
+    );
+    e.health.recordProbe({ provider: "p2", model: "a" }, true);
+    // The reviewer's scenario: a message was sent and its turn completed ("hello").
+    e.switcher.sending(e.session(), input, "user");
+    e.setSession({ status: "idle" });
+    e.switcher.onEvents([completed()]);
+    await e.switcher.idle();
+
+    expect(e.handoff).toHaveBeenCalledOnce();
+    expect(e.handoff).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({ provider: "p2", model: "a" }),
+    );
+    // Exactly zero resend: the successor gets no messages at all (its queue was empty).
+    expect(e.queued.filter((q) => (q as { id: string }).id === "s2")).toEqual([
+      { id: "s2", messages: [] },
+    ]);
+    expect(notices(e).at(-1)).toMatchObject({
+      reason: "health_recovered",
+      from: "opencode",
+      fromModel: "b",
+      to: "p2",
+      toModel: "a",
+    });
+    // The chat line names full provider/model ids, as #52 requires.
+    const message = e.appended.at(-1)?.payload?.item?.message ?? "";
+    expect(message).toContain("opencode/b");
+    expect(message).toContain("p2/a");
+  });
+
+  it("agent cross-provider switch-up sends a genuinely pending (waiting) message exactly once", async () => {
+    const e = env({
+      role: "agent",
+      startProvider: "opencode",
+      startModel: "b",
+      defaultProvider: "p2",
+      defaultModel: "a",
+      modelList: [{ provider: "opencode", model: "b" }],
+      providers: [provider("opencode", [{ id: "b" }]), provider("p2", [{ id: "a" }])],
+      meta: {
+        workspaceMode: "repo_root",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+        modelSince: later(-10 * 60_000),
+      },
+    });
+    // p2/a benched: b's usage-limit failure has nowhere to go, so the message waits.
+    e.health.recordFailure(
+      { provider: "p2", model: "a" },
+      { bench: true, reason: "endpoint unavailable" },
+    );
+    e.switcher.sending(e.session(), input, "user");
+    e.switcher.onEvents([usageLimit()]);
+    await e.switcher.idle();
+    expect(e.handoff).not.toHaveBeenCalled();
+
+    // p2/a recovers (probe at a later clock): the waiting message rides the switch up, once.
+    e.setClock(now + 10 * 60_000);
+    e.health.recordProbe({ provider: "p2", model: "a" }, true);
+    e.switcher.onEvents([completed("u10")]);
+    await e.switcher.idle();
+
+    expect(e.handoff).toHaveBeenCalledOnce();
+    expect(e.queued.filter((q) => (q as { id: string }).id === "s2")).toEqual([
+      { id: "s2", messages: [{ input, from: "user" }] },
+    ]);
+  });
+
+  it("role cross-provider switch-up passes no stale completed message as `first`", async () => {
+    const e = env({
+      role: "pm",
+      startProvider: "opencode",
+      startModel: "b",
+      defaultProvider: "p2",
+      defaultModel: "a",
+      modelList: [{ provider: "opencode", model: "b" }],
+      providers: [provider("opencode", [{ id: "b" }]), provider("p2", [{ id: "a" }])],
+      meta: {
+        workspaceMode: "repo_root",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+        modelSince: later(-10 * 60_000),
+      },
+    });
+    e.health.recordFailure(
+      { provider: "p2", model: "a" },
+      { bench: true, reason: "endpoint unavailable" },
+    );
+    e.health.recordProbe({ provider: "p2", model: "a" }, true);
+    e.switcher.sending(e.session(), input, "user");
+    e.setSession({ status: "idle" });
+    e.switcher.onEvents([completed()]);
+    await e.switcher.idle();
+    expect(e.fallBack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "s1" }),
+      expect.objectContaining({ provider: "p2", model: "a", why: "health", first: undefined }),
+    );
+    expect(e.updates).toEqual([]);
+  });
+
+  it("a stale good probe does not promote after a later failure; a newer good probe does", async () => {
+    const e = env({
+      startModel: "b",
+      meta: {
+        workspaceMode: "repo_root",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+        modelSince: later(-10 * 60_000),
+      },
+    });
+    e.setSession({ status: "idle" });
+    // Good probe, then the model fails again (suspect): promotion evidence is revoked.
+    e.health.recordProbe({ provider: "opencode", model: "a" }, true);
+    e.setClock(now + 60_000);
+    e.health.recordFailure(
+      { provider: "opencode", model: "a" },
+      { bench: false, reason: "endpoint unavailable" },
+    );
+    e.switcher.onEvents([completed()]);
+    await e.switcher.idle();
+    expect(e.updates).toEqual([]);
+
+    // A newer good probe (after the failure) promotes again, dwell already satisfied.
+    e.setClock(now + 120_000);
+    e.health.recordProbe({ provider: "opencode", model: "a" }, true);
+    e.switcher.onEvents([completed("u10")]);
+    await e.switcher.idle();
+    expect(e.updates).toEqual([{ id: "s1", req: { model: "a", effort: null } }]);
+  });
+
+  it("the probe loop resumes when autoHealthSwitch is turned back on", async () => {
+    const e = env({ healthSwitch: false });
+    e.switcher.startHealth();
+    e.health.recordFailure(
+      { provider: "opencode", model: "a" },
+      { bench: true, reason: "endpoint unavailable" },
+    );
+    e.setClock(now + HEALTH_BASE_COOLDOWN_MS + 60_000);
+    await e.fireProbeTick();
+    expect(e.probe).not.toHaveBeenCalled();
+
+    e.setHealthSwitch(true);
+    await e.fireProbeTick();
+    expect(e.probe).toHaveBeenCalledTimes(1);
+    expect(e.health.get({ provider: "opencode", model: "a" })?.lastProbeOk).toBe(true);
+  });
+
+  it("an unprobeable provider (probe resolves undefined) records nothing", async () => {
+    const e = env({ probeResult: undefined });
+    e.switcher.startHealth();
+    e.health.recordFailure(
+      { provider: "opencode", model: "a" },
+      { bench: true, reason: "endpoint unavailable" },
+    );
+    const before = e.health.get({ provider: "opencode", model: "a" });
+    e.setClock(now + HEALTH_BASE_COOLDOWN_MS + 60_000);
+    await e.fireProbeTick();
+    expect(e.probe).toHaveBeenCalledTimes(1);
+    // Bench neither extended nor cleared by a non-attempt.
+    expect(e.health.get({ provider: "opencode", model: "a" })).toMatchObject({
+      state: "benched",
+      benchedUntil: before?.benchedUntil,
+      lastProbeAt: null,
+      lastProbeOk: null,
+    });
+  });
+
+  it("a person's own model change restarts the switch-up dwell", async () => {
+    const e = env({
+      startModel: "b",
+      meta: {
+        workspaceMode: "repo_root",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+        modelSince: later(-10 * 60_000),
+      },
+    });
+    e.setSession({ status: "idle" });
+    e.health.recordProbe({ provider: "opencode", model: "a" }, true);
+    const updated = (model: string): RawEventEnvelope =>
+      ({
+        type: "session.updated",
+        sessionId: "s1",
+        payload: { session: { ...e.session(), model, status: "idle" } },
+      }) as unknown as RawEventEnvelope;
+    // Seen on `a`, then the person deliberately chooses the lower `b`: dwell restarts now.
+    e.switcher.onEvents([updated("a")]);
+    e.switcher.onEvents([updated("b")]);
+    expect(e.meta()?.modelSince).toBe(later(0));
+
+    e.switcher.onEvents([completed()]);
+    await e.switcher.idle();
+    expect(e.updates).toEqual([]);
+
+    e.setClock(now + HEALTH_DWELL_MS + 60_000);
+    e.switcher.onEvents([completed("u10")]);
+    await e.switcher.idle();
+    expect(e.updates).toEqual([{ id: "s1", req: { model: "a", effort: null } }]);
   });
 
   it("a bench survives into a fresh registry (restart) with its end intact", async () => {

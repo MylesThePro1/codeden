@@ -261,7 +261,13 @@ export class RoleSessions {
     try {
       created = await this.create(role, projectId, plan);
     } catch (error) {
-      if (existing && (queued.length > 0 || given.why === "fresh" || given.why === "limit")) {
+      if (
+        existing &&
+        (queued.length > 0 ||
+          given.why === "fresh" ||
+          given.why === "limit" ||
+          given.why === "health")
+      ) {
         this.deps.repo.update(existing.id, (s) => ({ ...s, archivedAt: null }));
         this.deps.sessions.restoreQueued(queued);
         this.retired.delete(key);

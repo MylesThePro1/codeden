@@ -111,20 +111,37 @@ export class ModelHealth {
     );
   }
 
-  /** Whether the target is skipped right now: benched until a time still ahead. */
+  /**
+   * Whether the target is skipped right now: benched until a time still ahead — or, just
+   * after a restart, still inside the stagger before its first probe, so an expired bench
+   * is not selected (down or up) before that probe has had its chance.
+   */
   isBenched(target: Pick<ModelTarget, "provider" | "model">, now = this.now()): boolean {
     const record = this.get(target);
-    return (
-      record?.state === "benched" &&
-      record.benchedUntil !== null &&
-      Date.parse(record.benchedUntil) > now
-    );
+    if (record?.state !== "benched") return false;
+    if (record.benchedUntil !== null && Date.parse(record.benchedUntil) > now) return true;
+    return now < (this.staggerUntil.get(targetKey(record)) ?? 0);
+  }
+
+  /**
+   * Whether the target counts as probe-recovered *now* (promotion evidence, #112 review):
+   * the latest probe answered, that answer is not older than the last recorded failure, and
+   * no bench is in force. A failure after a good probe revokes it (see `recordFailure`), and
+   * the timestamp order also refuses rows persisted before that revocation existed.
+   */
+  probeRecovered(target: Pick<ModelTarget, "provider" | "model">, now = this.now()): boolean {
+    const record = this.get(target);
+    if (record?.lastProbeOk !== true || !record?.lastProbeAt) return false;
+    if (record.lastFailureAt && Date.parse(record.lastProbeAt) < Date.parse(record.lastFailureAt))
+      return false;
+    return !this.isBenched(target, now);
   }
 
   /**
    * A turn failed on the target for a health reason. `bench` benches it (the failure that
    * switches the work); without it the model is only marked suspect (a bounded endpoint
-   * retry is still to come). A usage limit's `retryAt`, when later, sets the bench end.
+   * retry is still to come). A usage limit's `retryAt`, when later, sets the bench end. Any
+   * failure revokes a good probe's promotion evidence until a newer probe answers.
    */
   recordFailure(
     target: ModelTarget,
@@ -143,7 +160,8 @@ export class ModelHealth {
         consecutiveFailures: failures,
         lastFailureAt: at,
         lastProbeAt: prev?.lastProbeAt ?? null,
-        lastProbeOk: prev?.lastProbeOk ?? null,
+        // A failure after a good probe revokes it: promotion needs a probe newer than this.
+        lastProbeOk: null,
         reason: opts.reason,
         updatedAt: at,
       };
@@ -161,7 +179,8 @@ export class ModelHealth {
       consecutiveFailures: failures,
       lastFailureAt: at,
       lastProbeAt: prev?.lastProbeAt ?? null,
-      lastProbeOk: prev?.lastProbeOk ?? null,
+      // A failure after a good probe revokes it: promotion needs a probe newer than this.
+      lastProbeOk: null,
       reason: opts.reason,
       updatedAt: at,
     };

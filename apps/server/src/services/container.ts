@@ -451,7 +451,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const healthProbe = async (target: {
     provider: string;
     model: string | null;
-  }): Promise<boolean> => {
+  }): Promise<boolean | undefined> => {
     const provider = opts.runner.providers().find((p) => p.id === target.provider);
     if (!provider) return false;
     if (provider.capabilities.healthProbe === "one-shot") {
@@ -471,7 +471,9 @@ export function createServices(opts: ServicesOptions): AppServices {
         ? findModel(provider, target.model) !== undefined
         : provider.models.length > 0;
     }
-    return false;
+    // No probe capability: cannot tell either way. Undefined records nothing, so the bench
+    // is neither extended nor cleared by non-attempts (#112 review).
+    return undefined;
   };
   const orchestration = new OrchestrationService({
     db: opts.db,
