@@ -1086,7 +1086,9 @@ export class MergeFixService {
   private checkCommands(projectId: string): string[] {
     try {
       const project: Project = this.deps.projects.get(projectId);
-      return checksOf(readProjectConfig(project.path)).map((c) => c.command);
+      return checksOf(readProjectConfig(project.path)).flatMap((c) =>
+        "command" in c ? [c.command] : [],
+      );
     } catch {
       return [];
     }

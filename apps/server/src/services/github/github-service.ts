@@ -118,6 +118,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
+  /** Reschedule jitter override for tests (default: deterministic per project, see pacing.ts). */
+  syncJitterMs?: (projectId: string, sequence: number, windowMs: number) => number;
   /** The PM notice rail for the work queue's send-to-PM action (created after GitHub). */
   pmRail?: () => WorkQueuePmRail;
   /** The factory rail for the work queue's start-factory-item action. */
@@ -155,6 +157,7 @@ export class GithubService {
       projects: () => deps.projects.list(),
       idleIntervalMs: deps.idleIntervalMs,
       activeIntervalMs: deps.activeIntervalMs,
+      jitterMs: deps.syncJitterMs,
       log: deps.log,
     });
     this.followUp = new PrFollowUp({
@@ -686,10 +689,11 @@ export class GithubService {
       };
     }
     const sync = this.data.syncState(project.id);
+    const paused = sync.rateLimitedUntil !== null && Date.parse(sync.rateLimitedUntil) > nowMs;
     const syncState =
       sync.lastSyncAt === null
         ? "never_synced"
-        : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+        : paused || nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
           ? "stale"
           : "synced";
     return {

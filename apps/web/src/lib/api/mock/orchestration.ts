@@ -781,9 +781,12 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         delay({
           projectId,
           lastSyncAt: new Date().toISOString(),
+          lastSuccessfulSyncAt: new Date().toISOString(),
           lastError: null,
           intervalMs: 60_000,
           nextSyncAt: null,
+          rateLimited: false,
+          rateLimitResetAt: null,
         }),
       pr: (id) => delay(prById(id)),
       prDiff: (id) => delay(mockPrDiff(prById(id)), 300),

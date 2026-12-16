@@ -28,11 +28,24 @@ export type GithubConnection = z.infer<typeof GithubConnection>;
 /** Sync state of one GitHub project. */
 export const GithubSyncStatus = z.object({
   projectId: Id,
+  /**
+   * When the last poll fully succeeded; null when none has. A failed or rate-limited attempt
+   * does not move it, so it is the timestamp stale PR state in the UI is measured from.
+   */
   lastSyncAt: Timestamp.nullable(),
+  /**
+   * Last successful sync, spelled out for surfaces that show how stale the data is.
+   * Defaults to null on statuses built before it was tracked.
+   */
+  lastSuccessfulSyncAt: Timestamp.nullable().default(null),
   lastError: z.string().nullable(),
-  /** Milliseconds between polls right now (faster while sessions have open PRs). */
+  /** Milliseconds between polls right now (faster while sessions have open PRs, stretched as the GitHub quota runs low). */
   intervalMs: z.int().nonnegative(),
   nextSyncAt: Timestamp.nullable(),
+  /** True while sync is paused because GitHub's rate limit was hit, until `rateLimitResetAt`. */
+  rateLimited: z.boolean().default(false),
+  /** When GitHub's rate-limit window resets while paused; null otherwise. */
+  rateLimitResetAt: Timestamp.nullable().default(null),
 });
 export type GithubSyncStatus = z.infer<typeof GithubSyncStatus>;
 
