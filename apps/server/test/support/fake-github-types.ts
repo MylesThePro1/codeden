@@ -4,6 +4,9 @@ export interface FakeCheck {
   name: string;
   status: "QUEUED" | "IN_PROGRESS" | "COMPLETED";
   conclusion: "SUCCESS" | "FAILURE" | null;
+  /** Check-run timing, as GitHub reports it; null while queued and unset when timing matters not. */
+  startedAt?: string | null;
+  completedAt?: string | null;
 }
 
 export interface FakeReview {

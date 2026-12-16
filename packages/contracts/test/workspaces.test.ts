@@ -83,6 +83,19 @@ describe("workspace lifecycle", () => {
       },
     };
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    // Bounded removal retries (#128): attempts, next due time, last error, user cancel.
+    const failing = {
+      ...state,
+      cleanup: {
+        attempts: 2,
+        nextRetryAt: "2026-12-13T12:15:00.000Z",
+        lastError: "Runner command workspace.remove timed out",
+      },
+    };
+    expect(WorkspaceState.parse(JSON.parse(JSON.stringify(failing)))).toEqual(failing);
+    const cancelled = { ...state, cleanup: { attempts: 1, cancelled: true } };
+    expect(WorkspaceState.parse(JSON.parse(JSON.stringify(cancelled)))).toEqual(cancelled);
+    expect(WorkspaceState.safeParse({ cleanup: { attempts: -1 } }).success).toBe(false);
     const saved = {
       ...state,
       backend: "upstash-box",

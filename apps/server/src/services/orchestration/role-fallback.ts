@@ -232,7 +232,7 @@ export function switchText(
       return `Switched back from ${names.from} to ${names.to}: ${names.home ?? names.to}'s usage limit has reset.`;
     case "health_recovered": {
       const probe = data.retryAt ? ` (probe at ${localDateTime(new Date(data.retryAt), tz)})` : "";
-      return `Switched back up from ${names.from} to ${names.to}: ${names.to} answered a health probe again${probe} after being benched for failing.`;
+      return `Switched back up from ${names.fromFull ?? names.from} to ${names.toFull ?? names.to}: ${names.to} answered a health probe again${probe} after being benched for failing.`;
     }
     case "no_fallback":
       return `${names.from} hit its usage limit${until} and no other model or provider is ready to take over, so nothing was switched.${data.retryAt ? " Your message is queued and will be tried again once the limit resets." : ""} Sign in to another provider (Settings → Providers), or send your message again once the limit has reset.`;

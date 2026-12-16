@@ -249,7 +249,10 @@ function ScoreRow(props: {
   onSettings: (project: Project) => void;
 }) {
   const { row, names, byId } = props;
-  const projectNames = row.projectIds.map((id) => byId.get(id)?.name ?? id).join(", ");
+  // Archived projects are excluded by the server and absent from the snapshot; never show a raw id.
+  const projectNames = row.projectIds
+    .map((id) => byId.get(id)?.name ?? "Archived project")
+    .join(", ");
   return (
     <TableRow data-testid="model-score-row">
       <TableCell className="max-w-64 py-1.5">

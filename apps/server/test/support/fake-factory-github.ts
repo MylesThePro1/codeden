@@ -4,6 +4,7 @@ import type {
   GitHubPrRef,
   GithubAuthorAssociation,
   GithubIssue,
+  GithubLabelApplication,
 } from "@codeden/contracts";
 import { ServiceError } from "../../src/services/errors";
 import type {
@@ -219,10 +220,36 @@ export class FakeFactoryGithub implements FactoryGithub {
   }
 
   /** Close an issue on GitHub, as the sync would project it. */
-  closeIssue(number: number, stateReason: GithubIssue["stateReason"] = "completed"): void {
+  markClosed(number: number, stateReason: GithubIssue["stateReason"] = "completed"): void {
     const issue = this.issues.find((i) => i.number === number);
     if (!issue) throw new Error(`no issue ${number}`);
     Object.assign(issue, { state: "closed", closedAt: new Date().toISOString(), stateReason });
+  }
+
+  async closeIssue(_projectId: string, number: number): Promise<void> {
+    this.markClosed(number);
+  }
+
+  /** Label applications per issue, in order, for the factory's label trust (`label-trust.ts`). */
+  labelEventsByIssue = new Map<number, GithubLabelApplication[]>();
+
+  /** Someone applies a label to an issue: the projection gains it, and the event is recorded. */
+  applyLabelBy(
+    number: number,
+    label: string,
+    login: string | null,
+    association: GithubAuthorAssociation,
+  ): void {
+    const issue = this.issues.find((i) => i.number === number);
+    if (!issue) throw new Error(`no issue ${number}`);
+    if (!issue.labels.includes(label)) issue.labels = [...issue.labels, label];
+    const events = this.labelEventsByIssue.get(number) ?? [];
+    events.push({ label, applied: true, login, association });
+    this.labelEventsByIssue.set(number, events);
+  }
+
+  async labelApplications(_projectId: string, number: number): Promise<GithubLabelApplication[]> {
+    return [...(this.labelEventsByIssue.get(number) ?? [])];
   }
 
   isGithubProject(projectId: string): boolean {
@@ -251,17 +278,27 @@ export class FakeFactoryGithub implements FactoryGithub {
       closedAt: null,
       sessionIds: [],
     });
+    // Created with its labels by the factory's account, as on GitHub.
+    for (const label of req.labels) this.applyLabelBy(number, label, this.viewer, "none");
     return { number, url, title: req.title };
   }
 
   async labelIssue(_projectId: string, number: number, labels: string[]): Promise<void> {
     const issue = this.issues.find((i) => i.number === number);
-    if (issue) issue.labels = [...new Set([...issue.labels, ...labels])];
+    if (!issue) return;
+    issue.labels = [...new Set([...issue.labels, ...labels])];
+    // The factory's own account applied them: a trusted applier, as on GitHub.
+    for (const label of labels) this.applyLabelBy(number, label, this.viewer, "none");
   }
 
   async unlabelIssue(_projectId: string, number: number, labels: string[]): Promise<void> {
     const issue = this.issues.find((i) => i.number === number);
     if (issue) issue.labels = issue.labels.filter((l) => !labels.includes(l));
+    const events = this.labelEventsByIssue.get(number) ?? [];
+    for (const label of labels) {
+      events.push({ label, applied: false, login: this.viewer, association: "none" });
+    }
+    this.labelEventsByIssue.set(number, events);
   }
 
   async comment(_projectId: string, number: number, body: string): Promise<void> {

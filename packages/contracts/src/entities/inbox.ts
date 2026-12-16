@@ -29,6 +29,12 @@ export const InboxItemKind = z.enum([
    */
   "spot_check",
   /**
+   * A proposed split of a factory issue (#649, `FactoryTuning.splitIssues` "propose"): the pieces
+   * the factory would file as child issues, waiting for the user to confirm or reject. Nothing is
+   * filed, and the issue does not build, until it is confirmed.
+   */
+  "split_proposal",
+  /**
    * A factory work item whose due date (#31) is within 24 hours or past: one notice per item and
    * due date ("Due soon: …", then "Overdue: …" in the same item), resolved when the due date is
    * cleared or the item finishes. Nothing waits on it.

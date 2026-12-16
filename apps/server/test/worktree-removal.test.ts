@@ -1,0 +1,453 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultSettings, type InboxItem, type Session } from "@codeden/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import type { EventStore } from "../src/events/store";
+import type { RunnerPort } from "../src/services/runner-port";
+import { folderKey, type SessionRepo } from "../src/services/sessions/repo";
+import {
+  WorktreeCleanup,
+  type WorktreeCleanupDeps,
+} from "../src/services/sessions/worktree-cleanup";
+import { sampleSession } from "./helpers";
+
+/**
+ * Worktree removal boundedness (#128): a runner that always times out must not be retried by
+ * the sweep forever. Scripted runner/repo/inbox over the real `WorktreeCleanup`, with a fake
+ * clock and instant sleeps: no real-timer waits.
+ */
+
+class RunnerError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const busyError = () => Object.assign(new Error("database is locked"), { errcode: 5 });
+
+class FakeRepo {
+  readonly sessions = new Map<string, Session>();
+  private readonly transitioning = new Set<string>();
+  /** Fail the next N `workspaceUpdate` calls with a database-busy error. */
+  busyUpdates = 0;
+
+  add(session: Session) {
+    this.sessions.set(session.id, session);
+  }
+  get(id: string): Session {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error(`No session ${id}`);
+    return s;
+  }
+  find(id: string) {
+    const s = this.sessions.get(id);
+    return s ? { session: s, usage: null, startMeta: null } : undefined;
+  }
+  inFolder(folder: string): Session[] {
+    const key = folderKey(folder);
+    return [...this.sessions.values()].filter(
+      (s) =>
+        (s.cwd && folderKey(s.cwd) === key) ||
+        (s.worktreePath && folderKey(s.worktreePath) === key),
+    );
+  }
+  moving(id: string) {
+    return this.transitioning.has(id);
+  }
+  async exclusive<T>(ids: string[], action: () => Promise<T>): Promise<T> {
+    if (ids.some((id) => this.moving(id))) throw new Error("Workspace is busy");
+    for (const id of ids) this.transitioning.add(id);
+    try {
+      return await action();
+    } finally {
+      for (const id of ids) this.transitioning.delete(id);
+    }
+  }
+  workspaceUpdate(ids: string[], change: (session: Session) => Session) {
+    if (this.busyUpdates > 0) {
+      this.busyUpdates--;
+      throw busyError();
+    }
+    for (const id of ids) this.sessions.set(id, change(this.get(id)));
+  }
+  update(id: string, change: (s: Session) => Session): Session {
+    const next = change(this.get(id));
+    this.sessions.set(id, next);
+    return next;
+  }
+  withWorktrees(): Session[] {
+    return [...this.sessions.values()].filter(
+      (s) => s.role === "agent" && s.worktreePath && !s.worktreeRemovedAt,
+    );
+  }
+  workspaceSessions(): Session[] {
+    return [...this.sessions.values()].filter((s) => s.worktreePath || s.workspace);
+  }
+  agentsOf(projectId: string): Session[] {
+    return [...this.sessions.values()].filter(
+      (s) => s.role === "agent" && s.projectId === projectId,
+    );
+  }
+}
+
+type Handler = (command: { name: string }) => Promise<unknown>;
+
+class FakeRunner {
+  calls: string[] = [];
+  removeCalls = 0;
+  handler: Handler = async () => ({});
+  readonly port: RunnerPort = {
+    isConnected: () => true,
+    runnerId: () => null,
+    providers: () => [],
+    mcpProxyUrl: () => null,
+    waitForConnection: async () => true,
+    request: async (command) => {
+      this.calls.push(command.name);
+      if (command.name === "workspace.remove") this.removeCalls++;
+      return (await this.handler(command as { name: string })) as never;
+    },
+  };
+}
+
+class FakeInbox {
+  readonly items = new Map<string, InboxItem>();
+  /** Fail the next N writes with a database-busy error. */
+  busyPuts = 0;
+  busyCloses = 0;
+  readonly find = (id: string) => this.items.get(id);
+  readonly put = (item: InboxItem) => {
+    if (this.busyPuts > 0) {
+      this.busyPuts--;
+      throw busyError();
+    }
+    this.items.set(item.id, item);
+    return item;
+  };
+  readonly close = (item: InboxItem, status: "resolved" | "dismissed") => {
+    if (this.busyCloses > 0) {
+      this.busyCloses--;
+      throw busyError();
+    }
+    const next = { ...item, status };
+    this.items.set(item.id, next);
+    return next;
+  };
+}
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** A real folder, so removal's crash reconcile sees it still there (not missing). */
+function worktreeDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "codeden-removal-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function session(over: Partial<Session> = {}): Session {
+  return {
+    ...sampleSession,
+    id: "s1",
+    projectId: "p1",
+    role: "agent",
+    status: "stopped",
+    cwd: "/wt/p1/s1",
+    worktreePath: worktreeDir(),
+    branch: "codeden/x",
+    archivedAt: "2026-11-07T10:00:00.000Z",
+    ...over,
+  };
+}
+
+const inspectOk = {
+  blocker: null,
+  changes: false,
+  bytes: 0,
+  head: "a".repeat(40),
+  branch: "codeden/x",
+  singleLinkBytes: 0,
+  recovery: { head: "a".repeat(40), branch: "codeden/x" },
+};
+
+/** Runner script: busy/inspect/stop succeed; `workspace.remove` runs `onRemove`. */
+function script(
+  onRemove: () => Promise<unknown>,
+  extra: Partial<Record<string, Handler>> = {},
+): Handler {
+  return async (command) => {
+    const custom = extra[command.name];
+    if (custom) return custom(command);
+    switch (command.name) {
+      case "workspace.busy":
+        return { busy: false };
+      case "workspace.inspect":
+        return inspectOk;
+      case "session.stop":
+        return {};
+      case "workspace.remove":
+        return onRemove();
+      default:
+        return {};
+    }
+  };
+}
+
+interface Harness {
+  cleanup: WorktreeCleanup;
+  repo: FakeRepo;
+  runner: FakeRunner;
+  inbox: FakeInbox;
+  clock: { now: number };
+  sleeps: number[];
+}
+
+function harness(over: Partial<WorktreeCleanupDeps> = {}): Harness {
+  const repo = new FakeRepo();
+  const runner = new FakeRunner();
+  const inbox = new FakeInbox();
+  const clock = { now: Date.parse("2026-11-20T12:00:00.000Z") };
+  const sleeps: number[] = [];
+  const deps: WorktreeCleanupDeps = {
+    repo: repo as unknown as SessionRepo,
+    projects: { get: () => ({ path: "/repo" }) } as unknown as WorktreeCleanupDeps["projects"],
+    store: { subscribe: () => () => undefined } as unknown as EventStore,
+    settings: () => defaultSettings(),
+    runner: runner.port,
+    stopSession: async () => undefined,
+    inbox,
+    retryDelaysMs: [1, 1],
+    sweepRetryDelaysMs: [5 * 60_000, 15 * 60_000],
+    dbBusyDelaysMs: [1, 1, 1],
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+    now: () => new Date(clock.now),
+    meter: { invalidate: () => undefined, refresh: async () => 0 } as never,
+    log: () => undefined,
+    ...over,
+  };
+  const cleanup = new WorktreeCleanup(deps);
+  return { cleanup, repo, runner, inbox, clock, sleeps };
+}
+
+const MIN = 60_000;
+
+describe("worktree removal (#128)", () => {
+  it("stops retrying a removal whose runner always times out, and says so honestly", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.runner.handler = script(async () => {
+      throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+    });
+
+    // One manual run: bounded in-call retries, then a failure with a scheduled next retry.
+    const first = await h.cleanup.removeWorktree("s1", { force: false });
+    expect(first.status).toBe("failed");
+    expect(first.message).toContain("timed out");
+    const afterFirst = h.runner.removeCalls;
+    expect(afterFirst).toBeGreaterThan(1); // in-call transient retries happened
+    expect(afterFirst).toBeLessThanOrEqual(3);
+    expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeTruthy();
+
+    // The sweep does not retry before the scheduled time...
+    await h.cleanup.sweep();
+    expect(h.runner.removeCalls).toBe(afterFirst);
+
+    // ...does retry when due, with backoff, and then stops for good.
+    h.clock.now += 5 * MIN;
+    await h.cleanup.sweep();
+    expect(h.runner.removeCalls).toBeGreaterThan(afterFirst);
+    h.clock.now += 15 * MIN;
+    await h.cleanup.sweep();
+    const exhaustedCalls = h.runner.removeCalls;
+    h.clock.now += 24 * 60 * MIN;
+    await h.cleanup.sweep();
+    await h.cleanup.sweep();
+    expect(h.runner.removeCalls).toBe(exhaustedCalls);
+    expect(exhaustedCalls).toBeLessThanOrEqual(9);
+
+    const persisted = h.repo.get("s1").workspace?.cleanup;
+    expect(persisted?.attempts).toBe(3);
+    expect(persisted?.nextRetryAt).toBeUndefined();
+    expect(persisted?.lastError).toContain("timed out");
+
+    const item = [...h.inbox.items.values()][0];
+    expect(item?.kind).toBe("cleanup_failed");
+    expect(item?.body).not.toContain("every five minutes");
+    expect(item?.body).not.toContain("archive the session again");
+    expect(item?.body).toContain("timed out");
+    expect(item?.attempts).toBe(3);
+  });
+
+  it("removes the worktree while a session.start is wedged and stop times out", async () => {
+    const h = harness({
+      stopSession: async () => {
+        throw new RunnerError("timeout", "Runner command session.stop timed out");
+      },
+    });
+    h.repo.add(session({ status: "starting" }));
+    h.runner.handler = script(async () => ({ removed: true }), {
+      // A start that never answers: removal must not wait behind it.
+      "session.start": () => new Promise(() => undefined),
+      "session.stop": async () => {
+        throw new RunnerError("timeout", "Runner command session.stop timed out");
+      },
+    });
+    void h.runner.port.request({
+      name: "session.start",
+      sessionId: "s1",
+      providerId: "fake",
+      options: {
+        sessionId: "s1",
+        role: "agent",
+        cwd: "/wt/p1/s1",
+        autonomy: "auto",
+        mcpServers: [],
+        additionalDirectories: [],
+        planMode: false,
+      },
+    } as never);
+
+    const archived = await h.cleanup.archive("s1");
+    expect(archived.worktree.status).toBe("removed");
+    expect(h.runner.removeCalls).toBe(1);
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+  });
+
+  it("a database-busy inbox write does not fail a removal that worked", async () => {
+    const h = harness();
+    const s = session();
+    h.repo.add(s);
+    // A prior failure item exists; resolving it hits the busy database.
+    h.inbox.items.set("inbox:s1:worktree-cleanup", {
+      id: "inbox:s1:worktree-cleanup",
+      kind: "cleanup_failed",
+      status: "open",
+      priority: "normal",
+      notify: "failure",
+      title: "Couldn't remove the worktree",
+      body: "earlier failure",
+      projectId: "p1",
+      sessionId: "s1",
+      threadId: null,
+      itemId: null,
+      requestId: null,
+      issue: null,
+      pr: null,
+      automationRunId: null,
+      createdAt: "2026-11-20T11:00:00.000Z",
+      updatedAt: "2026-11-20T11:00:00.000Z",
+      resolvedAt: null,
+      resolution: null,
+    });
+    h.inbox.busyCloses = 99;
+    h.runner.handler = script(async () => ({ removed: true }));
+
+    const outcome = await h.cleanup.removeWorktree("s1", { force: true });
+    expect(outcome.status).toBe("removed");
+  });
+
+  it("retries a database-busy inbox put inside the removal, then records the failure", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.inbox.busyPuts = 2;
+    h.runner.handler = script(async () => {
+      throw new RunnerError("remove_failed", "could not delete");
+    });
+
+    const outcome = await h.cleanup.removeWorktree("s1", { force: false });
+    expect(outcome.status).toBe("failed");
+    expect([...h.inbox.items.values()][0]?.body).toContain("could not delete");
+  });
+
+  it("Cancel stops pending retries: no further attempts from the run or the sweep", async () => {
+    let releaseSleep: (() => void) | undefined;
+    let sleepCalls = 0;
+    const h = harness({
+      sleep: () =>
+        new Promise<void>((resolve) => {
+          sleepCalls++;
+          releaseSleep = resolve;
+        }),
+    });
+    h.repo.add(session());
+    h.runner.handler = script(async () => {
+      throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+    });
+
+    const run = h.cleanup.removeWorktree("s1", { force: false, manual: true });
+    // Yield until the run reaches its backoff sleep (event-loop turns only, no timers).
+    for (let i = 0; i < 5_000 && sleepCalls === 0; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    expect(sleepCalls).toBe(1);
+    expect(h.runner.removeCalls).toBe(1);
+
+    const cancelled = h.cleanup.cancelRemoval("s1");
+    expect(cancelled.workspace?.cleanup?.cancelled).toBe(true);
+    const outcome = await run;
+    expect(outcome).toEqual({ status: "failed", message: "Removal cancelled" });
+    expect(h.runner.removeCalls).toBe(1);
+    releaseSleep?.();
+
+    h.clock.now += 24 * 60 * MIN;
+    await h.cleanup.sweep();
+    expect(h.runner.removeCalls).toBe(1);
+    expect(h.repo.get("s1").workspace?.cleanup?.cancelled).toBe(true);
+    expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeUndefined();
+  });
+
+  it("Retry now (archive again) after exhaustion tries immediately and can succeed", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.runner.handler = script(async () => {
+      throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+    });
+    await h.cleanup.removeWorktree("s1", { force: false });
+    h.clock.now += 5 * MIN;
+    await h.cleanup.sweep();
+    h.clock.now += 15 * MIN;
+    await h.cleanup.sweep();
+    expect(h.repo.get("s1").workspace?.cleanup?.attempts).toBe(3);
+    const callsWhenExhausted = h.runner.removeCalls;
+
+    h.runner.handler = script(async () => ({ removed: true }));
+    const retried = await h.cleanup.archive("s1");
+    expect(retried.worktree.status).toBe("removed");
+    expect(h.runner.removeCalls).toBe(callsWhenExhausted + 1);
+    expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
+    expect([...h.inbox.items.values()][0]?.status).toBe("resolved");
+  });
+
+  it("other work proceeds while a failed removal waits for its next retry", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.repo.add(session({ id: "s2", cwd: "/wt/p1/s2" }));
+    // Per-session behaviour: s2's folder is removed, s1's times out.
+    h.runner.handler = async (command) => {
+      if (command.name === "workspace.busy") return { busy: false };
+      if (command.name === "workspace.inspect") return inspectOk;
+      if (command.name === "session.stop") return {};
+      if (command.name === "workspace.remove") {
+        const path = (command as { path?: string }).path ?? "";
+        if (path === h.repo.get("s2").worktreePath) return { removed: true };
+        throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+      }
+      return {};
+    };
+
+    await h.cleanup.removeWorktree("s1", { force: false });
+    const callsWhileWaiting = h.runner.removeCalls;
+    const removed = await h.cleanup.sweep();
+    expect(removed).toEqual(["s2"]);
+    expect(h.repo.get("s2").worktreeRemovedAt).toBeTruthy();
+    // s1 was not retried early; s2's removal is the only extra runner remove call.
+    expect(h.runner.removeCalls).toBe(callsWhileWaiting + 1);
+  });
+});

@@ -15,7 +15,7 @@ import type {
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { sendOnceBatches } from "../../db/schema-orchestration";
+import { projectGroups, sendOnceBatches } from "../../db/schema-orchestration";
 import type { EventStore } from "../../events/store";
 import { badRequest, errorMessage, notFound } from "../errors";
 import type { ProjectService } from "../projects/project-service";
@@ -251,7 +251,10 @@ export class SendOnceService {
   /**
    * Send the edited preview: start one agent session per assigned part and record the batch.
    * A part that cannot start reports why and does not stop the others. `groupId`, when given
-   * (a cross-project change, #34), must be the group the preview was planned from.
+   * (a cross-project change, #34), must be the group the preview was planned from. A preview
+   * planned from a group enforces that group's membership here, whichever endpoint sends it
+   * (the plain Send once endpoint can send a group preview too, and its batch records the
+   * group), checked before the preview is claimed so a refused send leaves it sendable.
    */
   async send(previewId: string, parts: SendOncePart[], groupId?: string): Promise<SendOnceResult> {
     const preview = this.previews.get(previewId);
@@ -259,6 +262,7 @@ export class SendOnceService {
     if (groupId !== undefined && preview.groupId !== groupId) {
       throw badRequest("This preview was not planned from that group", "preview_not_for_group");
     }
+    if (preview.groupId) this.assertGroupMembership(preview.groupId, parts);
     if (!parts.length) throw badRequest("Keep at least one part", "no_parts");
     // Claim the preview before the first await, so a second send of it finds nothing to send.
     this.previews.delete(previewId);
@@ -292,6 +296,26 @@ export class SendOnceService {
     };
     this.deps.store.append([{ sessionId: null, type: "send_once.sent", payload: { batch } }]);
     return { previewId, batchId: batch.id, items, unassigned };
+  }
+
+  /**
+   * Every part of a group preview must target a current member of its group (membership as it
+   * is now, not when the preview was made). A part with no project stays allowed: it reports
+   * unassigned below instead of starting.
+   */
+  private assertGroupMembership(groupId: string, parts: SendOncePart[]): void {
+    const row = this.deps.db
+      .select()
+      .from(projectGroups)
+      .where(eq(projectGroups.id, groupId))
+      .get();
+    if (!row) throw notFound("Group not found", "group_not_found");
+    const member = new Set(row.group.projectIds);
+    for (const part of parts) {
+      if (part.projectId && !member.has(part.projectId)) {
+        throw badRequest("A part's project is not in this group", "project_not_in_group");
+      }
+    }
   }
 
   private async startPart(part: {

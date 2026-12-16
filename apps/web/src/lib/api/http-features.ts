@@ -6,6 +6,8 @@ import {
   type AgentConfigLocator,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AppTestRunResponse,
+  AppTestRunsResponse,
   BrowserNavigateResponse,
   BrowserOpenResponse,
   BrowserTabResponse,
@@ -77,6 +79,9 @@ export function httpBrowserApi(http: Fetcher, wsBase: string): BrowserApi {
       get(`/browser/dev-servers${qs({ probe: probe?.join(",") })}`, (v) =>
         DevServersResponse.parse(v),
       ),
+    runAppTest: (id, request = {}) =>
+      post(`${base(id)}/app-test`, request, (v) => AppTestRunResponse.parse(v)),
+    appTests: (id) => get(`${base(id)}/app-tests`, (v) => AppTestRunsResponse.parse(v)),
   };
 }
 

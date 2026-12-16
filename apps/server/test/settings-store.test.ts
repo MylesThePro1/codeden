@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Settings } from "@codeden/contracts";
+import { type SavedTranscriptSearch, Settings } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startServer } from "../src";
 import type { EventStore } from "../src/events/store";
@@ -84,6 +84,38 @@ describe("SettingsStore with a broken settings.json", () => {
     expect(store.get().appearance.theme).toBe("light");
     expect(store.reset).toBeNull();
     expect(backups()).toHaveLength(0);
+  });
+
+  it("keeps saved transcript searches across a restart (#107)", () => {
+    const saved: SavedTranscriptSearch[] = [
+      {
+        id: "saved_1",
+        name: "Webhook retries",
+        q: "webhook retry",
+        projectId: "p1",
+        kinds: ["tool_call"],
+        toolKinds: ["command"],
+        from: "2026-01-01T00:00:00.000Z",
+        to: "2026-02-01T00:00:00.000Z",
+        includeArchived: false,
+        createdAt: "2026-12-15T10:00:00.000Z",
+      },
+      {
+        id: "saved_2",
+        name: "cart",
+        q: "cart hook",
+        includeArchived: true,
+        createdAt: "2026-12-15T11:00:00.000Z",
+      },
+    ];
+    const store = new SettingsStore(file);
+    store.update({ search: { saved } });
+    expect(onDisk().search.saved).toEqual(saved);
+
+    // A fresh store over the same file is a restart: the list comes back exactly.
+    const restarted = new SettingsStore(file);
+    expect(restarted.get().search.saved).toEqual(saved);
+    expect(restarted.reset).toBeNull();
   });
 
   it("reads without writing for `codeden doctor`, leaving a broken file for the server", () => {

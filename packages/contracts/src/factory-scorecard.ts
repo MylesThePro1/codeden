@@ -76,7 +76,7 @@ export const FactoryScorecardRow = z.object({
 export type FactoryScorecardRow = z.infer<typeof FactoryScorecardRow>;
 
 /**
- * One provider and model as a builder or a reviewer, over every project, on the Control page
+ * One provider and model as a builder or a reviewer, over non-archived projects, on the Control page
  * (#35). The three outcomes partition `finished`: `accepted` merged with no revise round and
  * was not reverted (the scorecard's first pass), `sentBack` merged only after revise rounds
  * (a failed review or check sent it back) or was reverted after merging, and `failed` failed

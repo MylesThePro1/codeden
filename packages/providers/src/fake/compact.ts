@@ -40,6 +40,7 @@ export async function runCompaction(
   turn: FakeTurn,
   signal: AbortSignal,
   failure?: FakeCompactFailure,
+  focus?: string,
 ): Promise<void> {
   const { threadId, turnId } = turn;
   const forkPoint = turnId;
@@ -75,6 +76,7 @@ export async function runCompaction(
         level: "info",
         code: "context_compacted",
         message: "Context compacted",
+        ...(focus ? { data: { focus } } : {}),
       },
     });
     turn.emit({

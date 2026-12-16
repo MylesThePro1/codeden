@@ -17,6 +17,7 @@ import {
   WakeScheduler,
   type WakeSchedulerOptions,
 } from "../orchestration/wake-scheduler";
+import { workStarter } from "./origin";
 import { receivesPrFeedback } from "./pr-feedback";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
@@ -133,7 +134,9 @@ export function prWatchNoticesFor(
       key: `conflicts:${head}`,
       text: `PR #${pr.number} has merge conflicts with \`${pr.baseBranch}\` (commit ${short}): GitHub reports it cannot be merged as it stands. ${pr.url}`,
     });
-  } else if (!terminal && pr.mergeable !== "conflicting" && opts.conflictOpen) {
+  } else if (!terminal && pr.mergeable === "mergeable" && opts.conflictOpen) {
+    // Only GitHub's own "mergeable" clears a conflict: "unknown" is still being calculated
+    // (the sync re-polls it as unsettled), so it must not read as cleared here (#122 review).
     out.push({
       kind: "conflict_cleared",
       key: `conflict_cleared:${head}`,
@@ -156,6 +159,38 @@ export function prWatchNoticesFor(
     });
   }
   return out;
+}
+
+/**
+ * Whether the watch applies to this session at all: an agent session on work the user started
+ * (the starter gate PR feedback uses) that the user opted in with `Session.prWatch`. Status
+ * and archival don't decide this: transitions are recorded for any such session (so a
+ * queued/starting session loses none, and a finished PR disarms even for an archived or
+ * completed session); delivery is the narrower `watchDeliverable` question.
+ */
+export function prWatchApplies(session: Session): boolean {
+  return (
+    session.role === "agent" &&
+    session.prWatch === true &&
+    session.parentSessionId === null &&
+    workStarter(session).kind === "user"
+  );
+}
+
+/** Statuses whose send path enqueues instead of delivering (`SessionService.send`'s NOT_STARTED). */
+const NOT_STARTED = new Set(["created", "queued", "starting"]);
+
+/**
+ * Whether a recorded notice may be sent to this session now: an open session that can take a
+ * message (`receivesPrWatch`), or a not-yet-started one, whose send enqueues the notice for
+ * when it starts. Archived and ended (completed/failed/stopped) sessions are never woken:
+ * their transitions are recorded, and delivery to them is dropped, deliberately (#122 review).
+ */
+export function watchDeliverable(session: Session): boolean {
+  return (
+    receivesPrWatch(session) ||
+    (prWatchApplies(session) && !session.archivedAt && NOT_STARTED.has(session.status))
+  );
 }
 
 /**
@@ -186,10 +221,13 @@ export interface PrWatchDeps {
  * watch only ever sends that notice through the session's normal message path, so anything
  * the agent does next still needs its usual autonomy and approvals; there is no GitHub
  * write path here at all, and it never merges. It stops for a PR once the PR merges or
- * closes, and for a session once it is archived or its last state can't take a message.
- * Keys are recorded with the session before the wake goes out, so a poll or a restart can
- * never repeat a transition. While a session is watched, `PrFeedbackService` stands down
- * for it (this notices the same transitions, and more, without telling the agent to act).
+ * closes (a reopened PR re-arms it). Transitions are recorded for every session the watch
+ * applies to — including queued/starting ones, whose notice the send path enqueues, and
+ * archived or completed ones, whose terminal stop is still recorded even though their wake
+ * is then dropped rather than forced on a finished session. Keys are recorded with the
+ * session before the wake goes out, so a poll or a restart can never repeat a transition.
+ * While a session is watched, `PrFeedbackService` stands down for it (this notices the
+ * same transitions, and more, without telling the agent to act).
  */
 export class PrWatchService {
   private unsubscribe: (() => void) | undefined;
@@ -212,7 +250,13 @@ export class PrWatchService {
 
   start(): void {
     this.unsubscribe = this.deps.store.subscribe((events) => {
-      this.chain = this.chain.then(() => this.onEvents(events));
+      // A throw while handling one batch is logged, never fatal: the chain must keep
+      // carrying later events (#122 review).
+      this.chain = this.chain
+        .then(() => this.onEvents(events))
+        .catch((error: unknown) => {
+          this.deps.log?.(`pr watch: handling events failed: ${errorMessage(error)}`);
+        });
     });
   }
 
@@ -230,50 +274,86 @@ export class PrWatchService {
 
   private onEvents(events: RawEventEnvelope[]): void {
     for (const event of events) {
-      if (!WATCH_EVENTS.has(event.type)) continue;
-      const { pr } = event.payload as { pr: GithubPr };
-      if (!pr?.sessionId) continue;
-      const found = this.deps.repo.find(pr.sessionId);
-      if (!found || !receivesPrWatch(found.session)) continue;
-      const record = found.startMeta?.prWatch?.[String(pr.number)] ?? { keys: [] };
-      if (record.stopped) continue;
-      const notices = prWatchNoticesFor(event, this.deps.trustedAuthors?.(pr.projectId), {
-        conflictOpen: record.conflictOpen === true,
-      });
-      const fresh = notices.filter((n) => !record.keys.includes(n.key));
-      const terminal = notices.some((n) => n.terminal);
-      const conflictOpen = notices.some((n) => n.kind === "conflicts")
-        ? true
-        : notices.some((n) => n.kind === "conflict_cleared")
-          ? false
-          : record.conflictOpen;
-      if (fresh.length === 0 && !terminal && conflictOpen === record.conflictOpen) continue;
-      // A conflict that clears (or reopens) on the same head is a new transition, so the
-      // opposite notice's key leaves the record and can fire again.
-      const head = pr.headSha ?? "unknown";
-      const replaced = new Set(
-        fresh.flatMap((n) =>
-          n.kind === "conflicts"
-            ? [`conflict_cleared:${head}`]
-            : n.kind === "conflict_cleared"
-              ? [`conflicts:${head}`]
-              : [],
-        ),
-      );
-      const next: PrWatchRecord = {
-        keys: [...record.keys.filter((k) => !replaced.has(k)), ...fresh.map((n) => n.key)].slice(
-          -50,
-        ),
-        ...(terminal ? { stopped: true } : {}),
-        ...(conflictOpen !== undefined ? { conflictOpen } : {}),
-      };
-      // Recorded first, so a repeated event or a restart can't wake the same transition twice.
-      this.deps.repo.setStartMeta(found.session.id, (m) => withRecord(m, pr.number, next));
-      if (fresh.length === 0) continue;
-      const queued = this.pending.get(found.session.id) ?? [];
-      this.pending.set(found.session.id, [...queued, ...fresh]);
-      this.wakes.request(`prwatch:${found.session.id}`);
+      // One bad event (a lookup throwing, say) must not lose the rest of the batch.
+      try {
+        this.onEvent(event);
+      } catch (error) {
+        this.deps.log?.(`pr watch: handling ${event.type} failed: ${errorMessage(error)}`);
+      }
     }
+  }
+
+  private onEvent(event: RawEventEnvelope): void {
+    if (!WATCH_EVENTS.has(event.type)) return;
+    const { pr } = event.payload as { pr: GithubPr };
+    if (!pr?.sessionId) return;
+    const found = this.deps.repo.find(pr.sessionId);
+    if (!found || !prWatchApplies(found.session)) return;
+    let record = found.startMeta?.prWatch?.[String(pr.number)] ?? { keys: [] };
+    // A reopened PR re-arms its stopped watch: the terminal keys leave the record, so the
+    // next merge or close is a fresh terminal transition again.
+    const reopened =
+      record.stopped === true &&
+      event.type === "pr.updated" &&
+      (pr.state === "open" || pr.state === "draft");
+    if (record.stopped && !reopened) return;
+    if (reopened) {
+      record = {
+        keys: record.keys.filter((k) => k !== "merged" && k !== "closed"),
+        ...(record.conflictOpen !== undefined ? { conflictOpen: record.conflictOpen } : {}),
+      };
+    }
+    const notices = prWatchNoticesFor(event, this.deps.trustedAuthors?.(pr.projectId), {
+      conflictOpen: record.conflictOpen === true,
+    });
+    const fresh = notices.filter((n) => !record.keys.includes(n.key));
+    const terminalNotice = notices.some((n) => n.terminal);
+    // First sight of an already-finished PR (watched only after it merged/closed, or while
+    // archived/completed): disarm silently instead of staying armed for a transition that
+    // will never be emitted again. The stop is recorded; no notice is synthesized for it.
+    const disarmKey =
+      (pr.state === "merged" || pr.state === "closed") && !terminalNotice
+        ? pr.state === "merged"
+          ? "merged"
+          : "closed"
+        : undefined;
+    const stops = terminalNotice || disarmKey !== undefined;
+    const conflictOpen = notices.some((n) => n.kind === "conflicts")
+      ? true
+      : notices.some((n) => n.kind === "conflict_cleared")
+        ? false
+        : record.conflictOpen;
+    if (fresh.length === 0 && !stops && !reopened && conflictOpen === record.conflictOpen) return;
+    // A conflict that clears (or reopens) on the same head is a new transition, so the
+    // opposite notice's key leaves the record and can fire again.
+    const head = pr.headSha ?? "unknown";
+    const replaced = new Set(
+      fresh.flatMap((n) =>
+        n.kind === "conflicts"
+          ? [`conflict_cleared:${head}`]
+          : n.kind === "conflict_cleared"
+            ? [`conflicts:${head}`]
+            : [],
+      ),
+    );
+    const next: PrWatchRecord = {
+      keys: [
+        ...record.keys.filter((k) => !replaced.has(k)),
+        ...fresh.map((n) => n.key),
+        ...(disarmKey && !record.keys.includes(disarmKey) ? [disarmKey] : []),
+      ].slice(-50),
+      ...(stops ? { stopped: true } : {}),
+      ...(conflictOpen !== undefined ? { conflictOpen } : {}),
+    };
+    // Recorded first, so a repeated event or a restart can't wake the same transition twice.
+    // Recorded for every session the watch applies to, deliverable now or not: a queued or
+    // starting session keeps its transitions (and its terminal stop) instead of losing them.
+    this.deps.repo.setStartMeta(found.session.id, (m) => withRecord(m, pr.number, next));
+    const toSend = disarmKey ? [] : fresh;
+    if (toSend.length === 0 || !watchDeliverable(found.session)) return;
+    const queued = this.pending.get(found.session.id) ?? [];
+    this.pending.set(found.session.id, [...queued, ...toSend]);
+    this.wakes.request(`prwatch:${found.session.id}`);
   }
 
   private async fire(key: string): Promise<WakeResult> {
@@ -294,8 +374,10 @@ export class PrWatchService {
     const queued = this.pending.get(sessionId) ?? [];
     if (queued.length === 0) return "empty";
     const found = this.deps.repo.find(sessionId);
-    if (!found || !receivesPrWatch(found.session)) {
-      // Archived, watch turned off, or the session ended while the wake waited: drop it.
+    if (!found || !watchDeliverable(found.session)) {
+      // Archived, watch turned off, or the session already ended (completed/failed/stopped)
+      // while the wake waited: drop it. Deliberate (#122 review): a finished session is
+      // never force-woken for a terminal notice; its recorded stop stands without delivery.
       this.pending.delete(sessionId);
       return "empty";
     }

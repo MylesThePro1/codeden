@@ -1,4 +1,5 @@
 import type { GithubCheck, GithubChecksSummary } from "@codeden/contracts";
+import { duration } from "./format";
 
 /**
  * What one GitHub check (a check run or a commit status) looks like to the user. Every raw
@@ -112,13 +113,76 @@ export function summaryState(summary: GithubChecksSummary): CheckState | null {
   return b.running > 0 || b.queued === 0 ? "running" : "queued";
 }
 
+/**
+ * How long one check has run, in milliseconds: from its start to its finish, or to `now`
+ * while it is still going. Null when GitHub gave no start (a queued check run, a commit
+ * status, or a check synced before timing was tracked), when a finished check has no
+ * finish time, or when the times don't parse or run backwards.
+ */
+export function checkElapsedMs(check: GithubCheck, now = Date.now()): number | null {
+  if (!check.startedAt) return null;
+  const start = Date.parse(check.startedAt);
+  if (Number.isNaN(start)) return null;
+  let end: number;
+  if (check.completedAt) {
+    end = Date.parse(check.completedAt);
+    if (Number.isNaN(end)) return null;
+  } else if (CHECK_STATES[checkState(check.status, check.conclusion)].active) {
+    end = now;
+  } else {
+    return null;
+  }
+  return end >= start ? end - start : null;
+}
+
+/** The check that has taken longest, among those still going if any are, else among all. */
+export interface SlowestCheck {
+  check: GithubCheck;
+  elapsedMs: number;
+  /** Whether it is still queued or running (a queued check has no start, so never timed). */
+  active: boolean;
+}
+
+/**
+ * The longest-running check while any check is still going — the one holding the PR up —
+ * and the slowest check overall once everything has finished. Null when no check carries
+ * timing (commit statuses and checks synced before timing was tracked never do).
+ */
+export function slowestCheck(checks: GithubCheck[], now = Date.now()): SlowestCheck | null {
+  const timed: SlowestCheck[] = [];
+  for (const check of checks) {
+    const elapsedMs = checkElapsedMs(check, now);
+    if (elapsedMs === null) continue;
+    timed.push({
+      check,
+      elapsedMs,
+      active: CHECK_STATES[checkState(check.status, check.conclusion)].active,
+    });
+  }
+  const pool = timed.some((t) => t.active) ? timed.filter((t) => t.active) : timed;
+  let slowest: SlowestCheck | null = null;
+  for (const t of pool) {
+    if (!slowest || t.elapsedMs > slowest.elapsedMs) slowest = t;
+  }
+  return slowest;
+}
+
 /** One-line description of a PR's checks for tooltips and screen readers. */
-export function summaryLabel(summary: GithubChecksSummary): string {
+export function summaryLabel(summary: GithubChecksSummary, now = Date.now()): string {
   if (summary.state === "none" || summary.total === 0) return "No checks";
   const b = checksBreakdown(summary.checks);
   const parts = [`${summary.passed}/${summary.total} checks passed`];
   if (summary.failed) parts.push(`${summary.failed} failed`);
   if (b.running) parts.push(`${b.running} running`);
   if (b.queued) parts.push(`${b.queued} queued`);
+  const slowest = slowestCheck(summary.checks, now);
+  if (slowest) {
+    const howLong = duration(slowest.elapsedMs);
+    parts.push(
+      slowest.active
+        ? `longest running ${slowest.check.name} (${howLong})`
+        : `slowest ${slowest.check.name} (${howLong})`,
+    );
+  }
   return parts.join(", ");
 }

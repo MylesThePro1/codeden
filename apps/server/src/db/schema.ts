@@ -3,6 +3,7 @@
  * `schema-*.ts` files directly (drizzle.config.ts); the app imports tables from here, and
  * `test/schema-barrel.test.ts` keeps this list complete.
  */
+export * from "./schema-app-test";
 export * from "./schema-automations";
 export * from "./schema-core";
 export * from "./schema-factory";
