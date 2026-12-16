@@ -146,6 +146,8 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "settings.updated":
     case "automation.updated":
     case "pty.exited":
+    // A background command's end (§7.1): the service acts on the stored event; nothing projects.
+    case "background.completed":
       return [];
     default: {
       const mutations = reduceAgentEvent(new DbProjectionReader(tx), e.sessionId, e.payload, e.ts);

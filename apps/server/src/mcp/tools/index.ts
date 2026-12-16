@@ -23,6 +23,7 @@ import { githubTools } from "./github";
 import { orchestratorTools } from "./orchestrator";
 import { pmTools } from "./pm";
 import { reportProgress } from "./report-progress";
+import { backgroundPoll, backgroundStop, runBackground } from "./run-background";
 import { shareToChat } from "./share-to-chat";
 import { suggestFollowups } from "./suggest-followups";
 import { wakeupTools } from "./wakeups";
@@ -34,6 +35,9 @@ export const allTools: AnyServerTool[] = [
   shareToChat,
   suggestFollowups,
   finish,
+  runBackground,
+  backgroundPoll,
+  backgroundStop,
   browserNavigate,
   browserSnapshot,
   browserClick,

@@ -52,6 +52,7 @@ import {
 import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
+import { BackgroundCommands } from "./sessions/background-commands";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
@@ -228,6 +229,8 @@ export interface AppServices {
   autoCompact: AutoCompact;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
+  backgrounds: BackgroundCommands;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
   userHome: string;
@@ -366,6 +369,24 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const backgrounds = new BackgroundCommands({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    // Performance mode (#8): while session starts occupy the machine, background caps drop.
+    busy: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
+    artifacts,
+    log: opts.log,
+  });
+  sessions.setBackgrounds(backgrounds);
   const queue = new QueueService({
     outbox,
     repo: sessionRepo,
@@ -662,6 +683,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     checksLoop,
+    backgrounds,
     autoRetry: new AutoRetry({
       db: opts.db,
       store: opts.store,

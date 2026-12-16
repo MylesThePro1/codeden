@@ -13,6 +13,7 @@ import {
   TurnStartedEvent,
   UsageUpdatedEvent,
 } from "./agent-events";
+import { BACKGROUND_FULL_LIMIT, BackgroundCommand } from "./background";
 import { Id, Timestamp } from "./common";
 import { Artifact } from "./entities/artifact";
 import { Automation, AutomationRun } from "./entities/automation";
@@ -170,6 +171,18 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("project_group.deleted", z.object({ groupId: Id })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
+  /**
+   * A background command ended on its runner (#86): its final snapshot and the full output the
+   * runner held. Not projected: the background service turns it into the completion card, the
+   * log artifact and the wake message when it is stored.
+   */
+  globalEvent(
+    "background.completed",
+    z.object({
+      command: BackgroundCommand,
+      output: z.string().max(BACKGROUND_FULL_LIMIT),
+    }),
+  ),
   // GitHub sync (§9); `sessionId` is the PR's linked session when there is one.
   globalEvent("github.synced", GITHUB_EVENT_PAYLOADS["github.synced"]),
   globalEvent("issue.opened", GITHUB_EVENT_PAYLOADS["issue.opened"]),

@@ -325,6 +325,7 @@ async function startOwnedServer(
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
   services.autoCompact.start();
+  services.backgrounds.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
@@ -498,6 +499,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.checksLoop.stop();
       services.autoCompact.stop();
+      services.backgrounds.stop();
       services.inboxSettler.stop();
       services.updates.stop();
       await searchBackfill.stop();
