@@ -206,6 +206,8 @@ export interface CodeDenClient {
   /** Hide a session and remove its worktree (§9); `force` drops uncommitted changes. */
   archiveSession(sessionId: string, opts?: { force?: boolean }): Promise<ArchiveSessionResponse>;
   unarchiveSession(sessionId: string): Promise<Session>;
+  /** Cancel automatic retries of a failing worktree removal (#128); archive retries now. */
+  cancelWorktreeRemoval(sessionId: string): Promise<Session>;
   /** Change model, effort or title; model and effort apply from the next turn. */
   updateSession(sessionId: string, patch: UpdateSessionRequest): Promise<Session>;
   /** Messages waiting behind a running turn: list, edit, delete, send now. */
