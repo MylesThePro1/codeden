@@ -7,6 +7,7 @@ import {
   MERGE_FIX_MAX_ROUNDS,
   MERGE_FIX_PROTECTED_RULES,
   MERGE_FIX_STEP_LABELS,
+  type MergeFixProtectedStop,
   type MergeFixReport,
   type MergeFixRun,
   MergeFixRun as MergeFixRunSchema,
@@ -71,6 +72,39 @@ function failingCheckName(pr: GithubPr): string | null {
     (c) => c.conclusion === "failure" || c.conclusion === "timed_out",
   );
   return failed?.name ?? null;
+}
+
+/** A push refusal for a fixer session: the HTTP-ish code and the owner/agent-facing message. */
+export interface MergeFixPushRefusal {
+  code: "merge_fix_protected" | "merge_fix_pr_closed" | "merge_fix_unresolved";
+  message: string;
+}
+
+/** Split a unified diff into per-file sections keyed by the new path (for content comparison). */
+function diffSectionsByPath(diff: string): Map<string, string> {
+  const sections = new Map<string, string>();
+  let path: string | null = null;
+  let body: string[] = [];
+  const flush = () => {
+    if (path) sections.set(path, body.join("\n"));
+  };
+  for (const line of diff.split(/\r?\n/)) {
+    const header = /^diff --git a\/.+ b\/(.+)$/.exec(line);
+    if (header) {
+      flush();
+      path = header[1] ?? null;
+      body = [line];
+    } else if (path) {
+      body.push(line);
+    }
+  }
+  flush();
+  return sections;
+}
+
+/** Porcelain XY codes that mean a path is unmerged (still conflicted) in the index. */
+function isUnmergedStatus(status: string): boolean {
+  return status.includes("U") || status === "AA" || status === "DD";
 }
 
 /** The fixer brief: merge (preferred), union bias, the stop-list, frozen checks, disclose force-pushes. */
@@ -173,7 +207,7 @@ export class MergeFixService {
    * one fixer session. The run is recorded before the session starts, so the click is visible
    * (and deduplicated) from the first moment.
    */
-  async requestFix(pr: GithubPr): Promise<MergeFixRun> {
+  async requestFix(pr: GithubPr, req?: MergePrRequest): Promise<MergeFixRun> {
     this.ensureLoaded();
     const live = this.latestForPr(pr.projectId, pr.number);
     if (live && mergeFixIsActive(live)) return live;
@@ -197,6 +231,11 @@ export class MergeFixService {
       attempts: 1,
       maxRounds: MERGE_FIX_MAX_ROUNDS,
       sessionId: null,
+      blockedBySessionId: null,
+      settledResultAt: null,
+      mergeMethod: req?.method ?? "squash",
+      commitTitle: req?.commitTitle ?? null,
+      commitMessage: req?.commitMessage ?? null,
       startHeadSha: pr.headSha,
       startedAt: now,
       updatedAt: now,
@@ -207,6 +246,9 @@ export class MergeFixService {
     const blocked = this.blockerFor(pr);
     if (blocked.join) {
       run.sessionId = blocked.join.id;
+      // The joined session's earlier result is history, not this run's first round (#149 review):
+      // consuming it as fresh would spend a follow-up round before the brief even runs.
+      run.settledResultAt = blocked.join.result?.at ?? null;
       this.save(run);
       const prompt = mergeFixPrompt(pr, pr.baseBranch, this.checkCommands(pr.projectId));
       try {
@@ -225,7 +267,9 @@ export class MergeFixService {
       run.step = "queued";
       run.reason = "branch_in_use";
       run.reasonDetail = blocked.queued.detail;
-      run.sessionId = blocked.queued.sessionId;
+      // The blocker is not the fixer: it never lands in bySession, so it cannot report, push
+      // or settle as this run's session.
+      run.blockedBySessionId = blocked.queued.sessionId;
       return this.save(run);
     }
     return this.launch(run, pr);
@@ -274,7 +318,7 @@ export class MergeFixService {
           run.step = "queued";
           run.reason = "branch_in_use";
           run.reasonDetail = `${existing?.workKey ?? "work"} is already running for this pull request.`;
-          run.sessionId = existing?.sessionId ?? null;
+          run.blockedBySessionId = existing?.sessionId ?? null;
           return this.save(run);
         }
         const joined = await sessions.start({
@@ -282,6 +326,7 @@ export class MergeFixService {
           conflict: { resolution: "join", sessionId: existing.sessionId },
         });
         run.sessionId = joined.status === "joined" ? joined.sessionId : existing.sessionId;
+        run.settledResultAt = this.deps.repo.find(run.sessionId)?.session.result?.at ?? null;
         return this.save(run);
       }
       return this.finish(run, {
@@ -308,6 +353,8 @@ export class MergeFixService {
   async report(sessionId: string, report: MergeFixReport): Promise<MergeFixRun | null> {
     const run = this.runForSession(sessionId);
     if (!run) return null;
+    // A terminal run is history: a late report never rewrites it.
+    if (!mergeFixIsActive(run)) return run;
     const next: MergeFixRun = { ...run };
     if (report.step && next.step !== "done") next.step = report.step;
     if (report.conflictedPaths) {
@@ -336,7 +383,7 @@ export class MergeFixService {
   /** Record a force-push the server rail itself performed (create_pull_request's lease retry). */
   async noteForcePushed(sessionId: string): Promise<void> {
     const run = this.runForSession(sessionId);
-    if (!run || run.forcePushed) return;
+    if (!run || run.forcePushed || !mergeFixIsActive(run) || run.state !== "fixing") return;
     this.save({ ...run, forcePushed: true });
     await this.commentForcePush(run);
   }
@@ -347,6 +394,142 @@ export class MergeFixService {
     if (!run || !mergeFixIsActive(run) || run.protectedStop) return;
     if (run.step === "retrying_merge") return;
     this.save({ ...run, step: "pushing" });
+  }
+
+  /**
+   * Independent worktree inspection (not the fixer's prose): paths still unmerged in the
+   * index, plus paths whose content differs from *both* the run's start head and the base
+   * branch — the signature of a conflict resolution (a file merely auto-merged from the base
+   * matches the base side and is not a candidate). Candidates feed the same stop-list.
+   */
+  private async worktreeInspection(
+    run: MergeFixRun,
+    session: Session,
+  ): Promise<{ unmerged: string[]; candidates: string[] }> {
+    if (session.worktreeRemovedAt) return { unmerged: [], candidates: [] };
+    let cwd: string;
+    try {
+      cwd = sessionWorkdir(session);
+    } catch {
+      return { unmerged: [], candidates: [] };
+    }
+    const runner = runnerForSession(this.deps, session.id);
+    const unmerged: string[] = [];
+    try {
+      const status = await runner.request({ name: "git.status", cwd }, 30_000);
+      for (const file of status.files) if (isUnmergedStatus(file.status)) unmerged.push(file.path);
+    } catch {
+      return { unmerged, candidates: [...unmerged] };
+    }
+    const candidates = [...unmerged];
+    if (run.startHeadSha) {
+      try {
+        const [fromStart, fromBase] = await Promise.all([
+          runner.request({ name: "git.diff", cwd, fromRef: run.startHeadSha }, 60_000),
+          runner.request({ name: "git.diff", cwd, fromRef: `origin/${run.baseBranch}` }, 60_000),
+        ]);
+        const startSections = diffSectionsByPath(fromStart.diff);
+        const baseSections = diffSectionsByPath(fromBase.diff);
+        for (const [path, body] of startSections) {
+          const baseBody = baseSections.get(path);
+          if (baseBody !== undefined && baseBody !== body && !candidates.includes(path)) {
+            candidates.push(path);
+          }
+        }
+      } catch {
+        // Diff unavailable (no origin ref locally): unmerged paths above still stand.
+      }
+    }
+    return { unmerged, candidates };
+  }
+
+  /** Record server-detected conflicted paths on the run; returns the updated run + stop. */
+  private recordDetected(
+    run: MergeFixRun,
+    candidates: string[],
+  ): { run: MergeFixRun; stop: MergeFixProtectedStop | null } {
+    const mergedPaths = [...new Set([...run.conflictedPaths, ...candidates])];
+    const stop = mergeFixProtectedStop(mergedPaths);
+    const changed = mergedPaths.length !== run.conflictedPaths.length || stop !== null;
+    const next = changed
+      ? this.save({ ...run, conflictedPaths: mergedPaths, protectedStop: stop })
+      : run;
+    return { run: next, stop };
+  }
+
+  /**
+   * The push gate for a fixer session (`create_pull_request`), independent of its reports:
+   * a closed/merged PR, a protected path the *worktree* shows was conflict-resolved, or paths
+   * still unmerged refuse the push. A protected detection ends the run here, before any push.
+   */
+  async pushRefusal(sessionId: string): Promise<MergeFixPushRefusal | null> {
+    const run = this.runForSession(sessionId);
+    if (!run) return null;
+    // Terminal stops still refuse: a protected stop (or a closed PR) ended the run precisely
+    // so this session's next push does not happen.
+    if (run.protectedStop) {
+      return {
+        code: "merge_fix_protected",
+        message: `Merge-fix stopped before pushing: protected path(s) conflicted (${run.protectedStop.paths.join(", ")}). Abort the merge, confirm the worktree is clean, and finish blocked naming these files.`,
+      };
+    }
+    if (run.reason === "pr_closed") {
+      return {
+        code: "merge_fix_pr_closed",
+        message: `Pull request #${run.prNumber} is closed: the merge-fix run has stopped, so this push is refused. Nothing was pushed for it.`,
+      };
+    }
+    if (!mergeFixIsActive(run) || run.state !== "fixing") return null;
+    let pr: GithubPr | null = null;
+    try {
+      pr = await this.deps.github.getPrStatus(run.projectId, run.prNumber);
+    } catch {
+      pr = null;
+    }
+    if (pr?.state === "closed") {
+      this.finish(run, {
+        state: "aborted",
+        reason: "pr_closed",
+        reasonDetail: `Pull request #${run.prNumber} was closed while the fixer worked, so the run stopped with nothing pushed.`,
+      });
+      return {
+        code: "merge_fix_pr_closed",
+        message: `Pull request #${run.prNumber} is closed: the merge-fix run has stopped, so this push is refused. Nothing was pushed for it.`,
+      };
+    }
+    if (pr?.state === "merged") {
+      return {
+        code: "merge_fix_pr_closed",
+        message: `Pull request #${run.prNumber} already merged: this push is refused.`,
+      };
+    }
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session) return null;
+    const { unmerged, candidates } = await this.worktreeInspection(run, session);
+    const recorded = this.recordDetected(run, candidates);
+    if (recorded.stop) {
+      const stopped = this.finish(recorded.run, {
+        state: "still_conflicting",
+        reason: "protected",
+        reasonDetail: clip(
+          `${recorded.stop.rules.join("; ")}: ${recorded.stop.paths.join(", ")} (detected in the worktree, not only reported).`,
+        ),
+        step: "resolving",
+      });
+      void stopped;
+      return {
+        code: "merge_fix_protected",
+        message: `Merge-fix stopped before pushing: protected path(s) conflicted (${recorded.stop.paths.join(", ")}). Abort the merge, confirm the worktree is clean, and finish blocked naming these files.`,
+      };
+    }
+    if (unmerged.length > 0) {
+      this.save({ ...recorded.run, step: "resolving" });
+      return {
+        code: "merge_fix_unresolved",
+        message: `Merge-fix push refused: these paths are still unmerged: ${unmerged.join(", ")}. Resolve them (or abort the merge cleanly) before pushing.`,
+      };
+    }
+    return null;
   }
 
   private async commentForcePush(run: MergeFixRun): Promise<void> {
@@ -374,8 +557,7 @@ export class MergeFixService {
   async settle(runId: string): Promise<void> {
     this.ensureLoaded();
     const run = this.byId.get(runId);
-    // A queued run has no fixer turn to settle: its blocker clearing advances it instead.
-    if (!run || !mergeFixIsActive(run) || run.state === "queued") return;
+    if (!run || !mergeFixIsActive(run)) return;
     let pr: GithubPr;
     try {
       pr = await this.deps.github.getPrStatus(run.projectId, run.prNumber);
@@ -385,27 +567,60 @@ export class MergeFixService {
     }
     const again = this.byId.get(runId);
     if (!again || !mergeFixIsActive(again)) return;
-    // Claim this exact observation once: the same reported result against the same PR state
-    // settles one round only, while a later checks pass (new PR state) settles again.
+    // A queued run has no fixer turn to settle (its blocker clearing advances it) — except
+    // terminal PR news, which ends it instead of starting a fixer for a gone PR.
+    if (again.state === "queued" && pr.state !== "closed" && pr.state !== "merged") return;
     const session = again.sessionId ? this.deps.repo.find(again.sessionId)?.session : undefined;
+    const resultAt = session?.result?.at ?? null;
+    const fresh =
+      resultAt !== null && (again.settledResultAt == null || resultAt > again.settledResultAt);
+    const stale =
+      resultAt !== null && again.settledResultAt != null && resultAt <= again.settledResultAt;
+    // A stale result (the joined session's earlier work) spends nothing while the head is
+    // still the one the run started from; new head/checks evidence settles on its own key.
+    if (stale && pr.headSha === again.startHeadSha) return;
+    // Mid-turn with nothing fresh reported: the turn's own finish settles this run.
+    if (session && (session.status === "running" || session.status === "waiting") && !fresh) {
+      return;
+    }
+    // Claim this exact observation once: the same reported result against the same PR state
+    // settles one round only, while a later checks pass/fail (new PR state) settles again.
     const key = [
       runId,
-      session?.result?.at ?? session?.status ?? "none",
+      resultAt ?? session?.status ?? "none",
+      pr.state,
       pr.headSha ?? "none",
       pr.mergeable,
       pr.checks.state,
     ].join(":");
     if (this.settled.has(key)) return;
     this.settled.add(key);
-    return this.settleWith(again, pr);
+    const claimed =
+      resultAt !== null && resultAt !== again.settledResultAt
+        ? this.save({ ...again, settledResultAt: resultAt })
+        : again;
+    return this.settleWith(claimed, pr);
   }
 
-  private async settleWith(run: MergeFixRun, pr: GithubPr): Promise<void> {
+  private async settleWith(runIn: MergeFixRun, pr: GithubPr): Promise<void> {
+    let run = runIn;
     const session = run.sessionId ? this.deps.repo.find(run.sessionId)?.session : undefined;
     const result = session?.result;
 
     if (pr.state === "merged") {
       this.finish(run, { state: "merged", step: "done" });
+      return;
+    }
+    if (pr.state === "closed") {
+      const moved =
+        run.startHeadSha && pr.headSha && pr.headSha !== run.startHeadSha
+          ? ` (its head moved ${run.startHeadSha.slice(0, 7)} → ${pr.headSha.slice(0, 7)} before the close)`
+          : "";
+      this.finish(run, {
+        state: "aborted",
+        reason: "pr_closed",
+        reasonDetail: `Pull request #${run.prNumber} was closed while the fixer worked, so the run stopped${moved}. No merge is retried for a closed pull request.`,
+      });
       return;
     }
     if (run.protectedStop) {
@@ -421,6 +636,48 @@ export class MergeFixService {
         ),
         step: run.step === "done" ? run.step : "resolving",
       });
+      return;
+    }
+
+    // Independent of the fixer's reports: what the worktree itself shows (still-unmerged
+    // paths, and paths whose content differs from both parents — a resolution's signature).
+    // A protected detection stops the run here even when the agent misreported its files.
+    let detectedUnmerged: string[] = [];
+    if (session) {
+      const inspection = await this.worktreeInspection(run, session);
+      detectedUnmerged = inspection.unmerged;
+      if (inspection.candidates.length > 0) {
+        const recorded = this.recordDetected(run, inspection.candidates);
+        run = recorded.run;
+        if (recorded.stop) {
+          const moved =
+            run.startHeadSha && pr.headSha && pr.headSha !== run.startHeadSha
+              ? ` (the head moved ${run.startHeadSha.slice(0, 7)} → ${pr.headSha.slice(0, 7)} despite the stop)`
+              : " (the branch is unchanged)";
+          this.finish(run, {
+            state: "still_conflicting",
+            reason: "protected",
+            reasonDetail: clip(
+              `${recorded.stop.rules.join("; ")}: ${recorded.stop.paths.join(", ")}${moved}`,
+            ),
+            step: "resolving",
+          });
+          return;
+        }
+      }
+    }
+    if (
+      detectedUnmerged.length > 0 &&
+      result?.outcome !== "blocked" &&
+      result?.outcome !== "failed"
+    ) {
+      await this.nextRoundOrEnd(
+        run,
+        pr,
+        `these paths are still unmerged: ${detectedUnmerged.join(", ")}`,
+        "still_conflicting",
+        failingCheckName(pr),
+      );
       return;
     }
 
@@ -448,7 +705,9 @@ export class MergeFixService {
         state: "aborted",
         reason: result ? "aborted" : "fixer_failed",
         reasonDetail: clip(
-          `${result?.summary ?? session?.status ?? "The fixer session ended without a result."}${clean}`,
+          `${result?.summary ?? session?.status ?? "The fixer session ended without a result."}${clean}${
+            detectedUnmerged.length > 0 ? ` Still unmerged: ${detectedUnmerged.join(", ")}.` : ""
+          }`,
         ),
         failingCheck: run.failingCheck ?? failingCheckName(pr),
       });
@@ -483,7 +742,9 @@ export class MergeFixService {
       );
       return;
     }
-    if (pr.checks.state === "pending") {
+    if (pr.checks.state === "pending" || pr.mergeable === "unknown") {
+      // GitHub has not finished working out the merge/checks: wait for the next PR event
+      // (pr.updated / checks_passed) instead of guessing a refusal.
       this.save({ ...run, step: "retrying_merge", reason: null, reasonDetail: null });
       return;
     }
@@ -540,12 +801,26 @@ export class MergeFixService {
 
   /** Retry the owner's merge through the normal rail — only called clean + green. */
   private async attemptMerge(run: MergeFixRun, pr: GithubPr): Promise<void> {
+    if (pr.state === "closed") {
+      this.finish(run, {
+        state: "aborted",
+        reason: "pr_closed",
+        reasonDetail: `Pull request #${run.prNumber} was closed, so no merge is retried for it.`,
+      });
+      return;
+    }
+    if (pr.mergeable === "unknown") {
+      this.save({ ...run, step: "retrying_merge", reason: null, reasonDetail: null });
+      return;
+    }
     const retrying = this.save({ ...run, step: "retrying_merge" });
     let merged: boolean;
     try {
       const res = await this.deps.github.mergePr(githubPrId(run.projectId, run.prNumber), {
-        method: "squash",
+        method: run.mergeMethod,
         ...(pr.headSha ? { sha: pr.headSha } : {}),
+        ...(run.commitTitle ? { commitTitle: run.commitTitle } : {}),
+        ...(run.commitMessage ? { commitMessage: run.commitMessage } : {}),
       });
       merged = res.merged;
     } catch (error) {
@@ -588,6 +863,14 @@ export class MergeFixService {
           this.finish(run, { state: "merged", step: "done" });
           continue;
         }
+        if (pr.state === "closed") {
+          this.finish(run, {
+            state: "aborted",
+            reason: "pr_closed",
+            reasonDetail: `Pull request #${run.prNumber} was closed while this run queued, so it stopped without starting a fixer.`,
+          });
+          continue;
+        }
         if (pr.mergeable !== "conflicting") {
           if (pr.checks.state === "failure") {
             this.finish(run, {
@@ -598,7 +881,7 @@ export class MergeFixService {
                 `Checks failed while queued: \`${failingCheckName(pr) ?? "unknown"}\`.`,
               ),
             });
-          } else if (pr.checks.state === "pending") {
+          } else if (pr.checks.state === "pending" || pr.mergeable === "unknown") {
             this.save({ ...run, state: "fixing", step: "retrying_merge", reason: null });
           } else {
             await this.attemptMerge({ ...run, state: "fixing" }, pr);
@@ -642,7 +925,10 @@ export class MergeFixService {
   private save(run: MergeFixRun): MergeFixRun {
     const stored: MergeFixRun = MergeFixRunSchema.parse({ ...run, updatedAt: this.nowIso() });
     this.byId.set(stored.id, stored);
-    this.byPr.set(prKey(stored.projectId, stored.prNumber), stored);
+    const current = this.byPr.get(prKey(stored.projectId, stored.prNumber));
+    if (!current || current.id === stored.id || stored.startedAt >= current.startedAt) {
+      this.byPr.set(prKey(stored.projectId, stored.prNumber), stored);
+    }
     // A run's session changes once (queued behind a blocker is not its fixer): drop stale links.
     for (const [sid, rid] of this.bySession) if (rid === stored.id) this.bySession.delete(sid);
     if (stored.sessionId) this.bySession.set(stored.sessionId, stored.id);
@@ -682,11 +968,21 @@ export class MergeFixService {
         }
         continue;
       }
-      if (e.type === "pr.checks_passed" || e.type === "pr.updated" || e.type === "pr.merged") {
+      if (
+        e.type === "pr.checks_passed" ||
+        e.type === "pr.checks_failed" ||
+        e.type === "pr.closed" ||
+        e.type === "pr.updated" ||
+        e.type === "pr.merged"
+      ) {
         const pr = (e.payload as { pr?: GithubPr }).pr;
         if (!pr) continue;
         const run = this.byPr.get(prKey(pr.projectId, pr.number));
-        if (run && mergeFixIsActive(run) && run.step === "retrying_merge") {
+        // Any live run settles on PR news — not only at retrying_merge: a fixer that pushed
+        // and went idle hears about red CI only through pr.checks_failed, and a PR closed
+        // under it only through pr.closed. Settle's claim key + fresh-result guard keep
+        // incidental pr.updated events from spending rounds.
+        if (run && mergeFixIsActive(run)) {
           const runId = run.id;
           setImmediate(() => void this.settle(runId).catch(() => undefined));
         }
@@ -784,7 +1080,7 @@ export class MergeFixService {
     this.loaded = true;
     try {
       const rows = this.deps.db
-        .select({ payload: events.payload })
+        .select({ seq: events.seq, payload: events.payload })
         .from(events)
         .where(eq(events.type, "merge_fix.updated"))
         .orderBy(desc(events.seq))
@@ -798,12 +1094,15 @@ export class MergeFixService {
         const run = parsed.data;
         if (!this.byId.has(run.id)) this.byId.set(run.id, run);
       }
-      // Latest run per PR wins (events are newest-first, runs by startedAt desc within them).
+      // Rows are newest-first and byId holds each run's latest snapshot in that order, so the
+      // first run seen per PR / per session is the current one. A session reused by a Retry
+      // must map to the new run, never be shadowed by the older run that also used it.
       for (const run of this.byId.values()) {
         const key = prKey(run.projectId, run.prNumber);
-        const current = this.byPr.get(key);
-        if (!current || run.startedAt >= current.startedAt) this.byPr.set(key, run);
-        if (run.sessionId) this.bySession.set(run.sessionId, run.id);
+        if (!this.byPr.has(key)) this.byPr.set(key, run);
+        if (run.sessionId && !this.bySession.has(run.sessionId)) {
+          this.bySession.set(run.sessionId, run.id);
+        }
       }
     } catch (error) {
       this.deps.log?.(`merge-fix: reload runs: ${errorMessage(error)}`);

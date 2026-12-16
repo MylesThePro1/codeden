@@ -196,9 +196,22 @@ describe("autogo merge-conflict fixing (#130)", () => {
     expect(first.mergeFix).toMatchObject({
       state: "queued",
       reason: "branch_in_use",
-      sessionId: blocker.id,
+      sessionId: null,
+      blockedBySessionId: blocker.id,
     });
     expect(env.mergeFixStarts).toHaveLength(0);
+
+    // The blocker is not the fixer: it cannot report, push-note or force-note as this run.
+    expect(await env.service.reportMergeFix(blocker.id, { step: "pushing" })).toBeNull();
+    env.service.mergeFix.notePushed(blocker.id);
+    await env.service.mergeFix.noteForcePushed(blocker.id);
+    expect(runOf(n)).toMatchObject({
+      state: "queued",
+      step: "queued",
+      sessionId: null,
+      blockedBySessionId: blocker.id,
+      forcePushed: false,
+    });
 
     env.repo.update(blocker.id, (s) => ({ ...s, status: "completed" }));
     await waitUntil(() => env.mergeFixStarts.length === 1, "queued fixer starts");
@@ -223,6 +236,164 @@ describe("autogo merge-conflict fixing (#130)", () => {
     expect(env.mergeFixSends).toHaveLength(1);
     expect(env.mergeFixSends[0]?.sessionId).toBe(author.id);
     expect(env.mergeFixSends[0]?.text).toContain("union both sides for additive registries");
+  });
+
+  it("pr.checks_failed settles an idle fixer: bounded rounds from CI events alone, then checks_red", async () => {
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    const sessionId = first.mergeFix?.sessionId as string;
+
+    // The fixer pushes (head moves, CI starts) and goes idle without calling finish:
+    // the only later signals are GitHub's own check events.
+    const pushAndFail = async (sha: string) => {
+      env.gh.touch(n, (i) => {
+        if (!i.pr) return;
+        i.pr.mergeable = "MERGEABLE";
+        i.pr.headSha = sha;
+        i.pr.checks = [{ name: "pnpm test", status: "IN_PROGRESS", conclusion: null }];
+      });
+      await env.service.syncNow(P);
+      env.gh.touch(n, (i) => {
+        if (i.pr) i.pr.checks = [{ name: "pnpm test", status: "COMPLETED", conclusion: "FAILURE" }];
+      });
+      await env.service.syncNow(P);
+    };
+
+    await pushAndFail("sha-r1");
+    await waitUntil(() => env.mergeFixSends.length === 1, "round 2 follow-up from checks_failed");
+    expect(runOf(n)).toMatchObject({ state: "fixing", attempts: 2, step: "resolving" });
+    expect(env.mergeFixSends[0]?.text).toContain("pnpm test");
+
+    await pushAndFail("sha-r2");
+    await waitUntil(() => env.mergeFixSends.length === 2, "round 3 follow-up");
+    expect(runOf(n)).toMatchObject({ state: "fixing", attempts: MERGE_FIX_MAX_ROUNDS });
+
+    await pushAndFail("sha-r3");
+    await waitUntil(() => runOf(n)?.state === "still_conflicting", "bounded stop");
+    expect(runOf(n)).toMatchObject({
+      reason: "checks_red",
+      failingCheck: "pnpm test",
+      attempts: MERGE_FIX_MAX_ROUNDS,
+      sessionId,
+    });
+    expect(env.mergeFixSends).toHaveLength(MERGE_FIX_MAX_ROUNDS - 1);
+    expect(mergeRequests()).toHaveLength(0);
+  });
+
+  it("pr.closed stops the fixer: no follow-up, no push, no merge attempt", async () => {
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    const sessionId = first.mergeFix?.sessionId as string;
+    await env.service.reportMergeFix(sessionId, {
+      step: "resolving",
+      conflictedPaths: ["src/app.ts"],
+    });
+
+    env.gh.touch(n, (i) => {
+      i.state = "closed";
+      i.closedAt = env.gh.tick();
+    });
+    await env.service.syncNow(P);
+    await waitUntil(() => runOf(n)?.state === "aborted", "run aborted on close");
+
+    expect(runOf(n)).toMatchObject({ reason: "pr_closed" });
+    expect(runOf(n)?.reasonDetail).toContain("was closed");
+    expect(env.mergeFixSends).toHaveLength(0);
+    expect(mergeRequests()).toHaveLength(0);
+    await expect(
+      env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
+    ).rejects.toMatchObject({ code: "merge_fix_pr_closed" });
+    expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(0);
+  });
+
+  it("a misreporting fixer still stops: the server detects the protected resolution in the worktree", async () => {
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    const sessionId = first.mergeFix?.sessionId as string;
+    const drizzle = "apps/server/drizzle/meta/0007_snapshot.json";
+    // The agent reports only an innocent file…
+    await env.service.reportMergeFix(sessionId, {
+      step: "resolving",
+      conflictedPaths: ["src/app.ts"],
+    });
+    // …but the worktree shows the snapshot differing from both the start head and main.
+    const section = (path: string, body: string) =>
+      `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n ${body}\n`;
+    env.gitDiffs = {
+      [first.mergeFix?.startHeadSha ?? ""]:
+        section(drizzle, "+resolved-by-fixer") + section("src/app.ts", "+fixer"),
+      "origin/main": section(drizzle, "+main-version") + section("src/app.ts", "+fixer"),
+    };
+
+    await expect(
+      env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
+    ).rejects.toMatchObject({ code: "merge_fix_protected" });
+    expect(runOf(n)).toMatchObject({
+      state: "still_conflicting",
+      reason: "protected",
+      protectedStop: { paths: [drizzle] },
+    });
+    expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(0);
+  });
+
+  it("an unmerged protected path in the index stops the push gate even with no report at all", async () => {
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    const sessionId = first.mergeFix?.sessionId as string;
+    env.statusFiles = [{ path: "docs/DESIGN.md", status: "UU" }];
+
+    await expect(
+      env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
+    ).rejects.toMatchObject({ code: "merge_fix_protected" });
+    expect(runOf(n)?.protectedStop?.paths).toEqual(["docs/DESIGN.md"]);
+    expect(runOf(n)).toMatchObject({ state: "still_conflicting", reason: "protected" });
+  });
+
+  it("a joined session's stale result does not spend a round; only a fresh finish does", async () => {
+    const author = env.addSession({
+      branch: HEAD,
+      status: "idle",
+      workKey: "issue:9",
+      purpose: "Original work on the branch",
+    });
+    finish(author.id, "success", "Earlier work, already reported before the merge click.");
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    expect(first.mergeFix).toMatchObject({ state: "fixing", sessionId: author.id, attempts: 1 });
+    expect(env.mergeFixSends).toHaveLength(1); // the join brief only
+
+    await env.service.mergeFix.settle(first.mergeFix?.id as string);
+    expect(runOf(n)).toMatchObject({ attempts: 1 });
+    expect(env.mergeFixSends).toHaveLength(1);
+
+    // A fresh finish after the brief spends round 2 normally.
+    finish(author.id, "success", "Merged main; still conflicting.");
+    await env.service.mergeFix.settle(first.mergeFix?.id as string);
+    expect(runOf(n)).toMatchObject({ attempts: 2 });
+    expect(env.mergeFixSends).toHaveLength(2);
+  });
+
+  it("cold load maps a reused session to its newest run, not the oldest", async () => {
+    const author = env.addSession({
+      branch: HEAD,
+      status: "idle",
+      workKey: "issue:9",
+      purpose: "Original work on the branch",
+    });
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    finish(author.id, "blocked", "Cannot resolve safely.");
+    await env.service.mergeFix.settle(first.mergeFix?.id as string);
+    expect(runOf(n)?.state).toBe("aborted");
+
+    // Retry joins the same author session again — a second run on the same session id.
+    const second = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    expect(second.mergeFix?.id).not.toBe(first.mergeFix?.id);
+    expect(second.mergeFix?.sessionId).toBe(author.id);
+
+    const cold = env.coldMergeFix();
+    expect(cold.latestForPr(P, n)?.id).toBe(second.mergeFix?.id);
+    expect(cold.runForSession(author.id)?.id).toBe(second.mergeFix?.id);
   });
 
   it("a rebase force-push is disclosed on the PR and flagged on the run", async () => {

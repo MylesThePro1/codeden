@@ -28,6 +28,7 @@ const run: MergeFixRun = {
   forcePushed: false,
   attempts: 1,
   maxRounds: MERGE_FIX_MAX_ROUNDS,
+  mergeMethod: "squash",
   sessionId: "s1",
   startHeadSha: "abc123",
   startedAt: ts,

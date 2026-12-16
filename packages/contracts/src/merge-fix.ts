@@ -60,6 +60,7 @@ export const MergeFixReason = z.enum([
   "aborted",
   "fixer_failed",
   "merge_refused",
+  "pr_closed",
   "still_conflicting",
 ]);
 export type MergeFixReason = z.infer<typeof MergeFixReason>;
@@ -211,8 +212,23 @@ export const MergeFixRun = z.object({
   attempts: z.int().positive().default(1),
   /** The bounded-rounds cap this run uses ({@link MERGE_FIX_MAX_ROUNDS}). */
   maxRounds: z.int().positive().default(MERGE_FIX_MAX_ROUNDS),
-  /** The fixer session, once started (or the session joined / blocking the branch). */
+  /** The fixer session, once started or joined; null while queued (the blocker is not the fixer). */
   sessionId: Id.nullable(),
+  /**
+   * While `queued`: the session whose work/branch this run waits behind. Kept out of
+   * `sessionId` so the blocker is never treated as (or reported as) the fixer.
+   */
+  blockedBySessionId: Id.nullable().optional(),
+  /**
+   * The `Session.result.at` this run has already consumed (or the joined session's result at
+   * join time): a result at or before it is stale and never spends another round.
+   */
+  settledResultAt: Timestamp.nullable().optional(),
+  /** The owner's requested merge method, reused when the merge is retried after fixing. */
+  mergeMethod: z.enum(["squash", "merge", "rebase"]).default("squash"),
+  /** The owner's requested merge commit title/message, reused on the retry when given. */
+  commitTitle: z.string().nullable().optional(),
+  commitMessage: z.string().nullable().optional(),
   /** The PR head the run started from; a terminal report compares against it. */
   startHeadSha: z.string().nullable().optional(),
   startedAt: Timestamp,

@@ -65,6 +65,8 @@ function terminalLabel(run: MergeFixRun): string {
       return "Still conflicting — branch in use";
     case "merge_refused":
       return "Still conflicting — merge refused";
+    case "pr_closed":
+      return "Pull request closed";
     case "fixer_failed":
       return "Still conflicting — the fixer failed";
     case "aborted":
@@ -90,8 +92,8 @@ function MergeFixStatus({ pr }: { pr: GithubPrDetails }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const retry = useMutation({
-    mutationFn: () =>
-      client.github.merge(pr.id, { method: "squash", sha: pr.headSha ?? undefined }),
+    // No sha pin: the server re-reads the PR and pins the current head when it retries.
+    mutationFn: () => client.github.merge(pr.id, { method: "squash" }),
     onSuccess: (r) => {
       if (r.mergeFix) {
         toast.info(`Fixing conflicts of #${pr.number}`, {
@@ -133,6 +135,11 @@ function MergeFixStatus({ pr }: { pr: GithubPrDetails }) {
           <span className="text-muted-foreground">Force-pushed (rebased)</span>
         )}
         {run.sessionId && <LinkedSession sessionId={run.sessionId} />}
+        {!run.sessionId && run.blockedBySessionId && (
+          <span className="inline-flex items-center gap-1">
+            Waiting on <LinkedSession sessionId={run.blockedBySessionId} />
+          </span>
+        )}
         {showRetry && (
           <Button
             size="sm"

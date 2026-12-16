@@ -368,7 +368,7 @@ export class GithubService {
     const { projectId, number } = this.parsePrId(prId);
     const pr = await this.getPrStatus(projectId, number);
     if (pr.state === "open" && pr.mergeable === "conflicting") {
-      const mergeFix = await this.mergeFix.requestFix(pr);
+      const mergeFix = await this.mergeFix.requestFix(pr, req);
       return { merged: false, sha: null, mergeFix };
     }
     return this.mergePr(prId, req);
@@ -414,15 +414,11 @@ export class GithubService {
         "read_only",
       );
     }
-    // A fixer whose reported conflicts touched a protected path never pushes (#130): the
-    // run already ended naming the files, and the branch stays exactly as it was.
-    const protectedStop = this.mergeFix.protectedStopForSession(session.id);
-    if (protectedStop) {
-      throw conflict(
-        `Merge-fix stopped before pushing: protected path(s) conflicted (${protectedStop.paths.join(", ")}). Abort the merge, confirm the worktree is clean, and finish blocked naming these files.`,
-        "merge_fix_protected",
-      );
-    }
+    // A fixer never pushes past its stops (#130): a reported or worktree-detected protected
+    // conflict, unresolved paths, or a PR that closed/merged under it refuses the push here,
+    // before the runner is asked to push anything.
+    const refusal = await this.mergeFix.pushRefusal(session.id);
+    if (refusal) throw conflict(refusal.message, refusal.code);
     const repo = this.githubRepo(session.projectId);
     const result = await createPullRequest(this.prDeps(), session, repo, input);
     if (result.forcePushed) await this.mergeFix.noteForcePushed(session.id);
