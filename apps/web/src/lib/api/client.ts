@@ -31,6 +31,7 @@ import type {
   HideProviderHistoryResponse,
   InboxAnswer,
   InboxItem,
+  LimitedAction,
   LoginCommandResponse,
   LoginToolId,
   Project,
@@ -201,6 +202,12 @@ export interface CodeDenClient {
   rewindSession(sessionId: string, req: RewindSessionRequest): Promise<RewindSessionResponse>;
   /** What a code rewind to `turnId` would lose, for the confirmation dialog's list. */
   rewindPreview(sessionId: string, turnId: string): Promise<RewindPreviewResponse>;
+  /**
+   * A limited session's next step (#89): snooze until the reset, resume at the reset or now
+   * (re-checking the data policy and provider health; a refusal comes back in the session's
+   * `limited.blockedReason`), or stop. Resolves with the updated session.
+   */
+  limitedAction(sessionId: string, action: LimitedAction): Promise<Session>;
   respond(sessionId: string, requestId: string, response: RuntimeResponse): Promise<void>;
   startSession(input: StartSessionRequestInit): Promise<StartSessionResponse>;
   stopSession(sessionId: string): Promise<void>;

@@ -6,6 +6,7 @@ import {
   type ForkSessionResponse,
   HandoffSessionRequest,
   type HandoffSessionResponse,
+  LimitedActionRequest,
   ListSessionsQuery,
   type QueuedMessageList,
   RespondRequest,
@@ -31,7 +32,7 @@ import { exportSessionTranscript } from "../services/sessions/transcript-export"
 import { jsonBody, queryOf } from "./validate";
 
 /**
- * `/api/sessions`: start (with conflict handling), message, steer, interrupt, compact, respond, stop,
+ * `/api/sessions`: start (with conflict handling), message, steer, interrupt, compact, respond, stop, limited choices,
  * fork, handoff, review, export as Markdown, archive (removes the worktree, §9), unarchive and the
  * queued-message tray. `installToken` is hidden from exports wherever it appears.
  */
@@ -93,6 +94,10 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         return c.json({ ok: true as const });
       })
       .post("/:id/stop", async (c) => c.json(await s.sessions.stop(c.req.param("id"))))
+      // The limited state's choices (#89): snooze / resume at reset / resume now / stop.
+      .post("/:id/limited", jsonBody(LimitedActionRequest), async (c) =>
+        c.json(await s.limited.choose(c.req.param("id"), c.req.valid("json").action)),
+      )
       // A new session continuing this one's conversation and code (§9); 409 when it can't.
       .post("/:id/fork", jsonBody(ForkSessionRequest), async (c) => {
         const body: ForkSessionResponse = await s.sessions.fork(
