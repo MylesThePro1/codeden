@@ -333,9 +333,12 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
           ...preview,
           parts: parts.map((part) => {
             const project = projects.find((p) => p.id === part.projectId);
+            // Like the server: a part's title is derived from its (edited) text.
+            const firstLine = (part.text.split(/\r?\n/).find((l) => l.trim()) ?? part.text).trim();
             return {
               ...part,
               projectName: project?.name ?? null,
+              title: firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine,
               assigned: Boolean(project),
               reason: project ? null : "No project assigned",
             };
@@ -347,6 +350,15 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
       async sendOnce(previewId, parts: SendOncePart[]) {
         const preview = previews.get(previewId);
         if (!preview) throw new Error("Preview not found");
+        // Like the server: a group preview enforces its group's membership on either send path.
+        if (preview.groupId) {
+          const group = groupOf(preview.groupId);
+          for (const part of parts) {
+            if (part.projectId && !group.projectIds.includes(part.projectId)) {
+              throw new Error("A part's project is not in this group");
+            }
+          }
+        }
         const { items, unassigned } = startParts(parts, (part) =>
           part.projectId ? null : "No project assigned",
         );
