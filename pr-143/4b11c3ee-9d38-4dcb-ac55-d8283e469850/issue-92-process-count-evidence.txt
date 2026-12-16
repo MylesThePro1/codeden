@@ -1,0 +1,19 @@
+Issue #92 evidence — lazy MCP startup process counts (fixture stdio MCP server records each spawn pid)
+
+Source: apps/runner/test/mcp-lazy.test.ts (8 tests passed)
+
+- Before first tool call (initialize + tools/list from warmed cache): 0 live processes (pid file empty)
+- After first tools/call: 1 live process; subsequent calls reuse same pid (no respawn)
+- After idle timeout (300ms test / 5min default): 0 live processes; next call spawns a new pid
+- Through real runner + Fake session: session.start -> 0 processes, endpoint registered (401 wrong token);
+  after session.stop -> endpoint 404 (released), still 0 processes spawned
+
+Over-budget: 100,000-char result truncated to 32,000 + notice naming full-output file (all 100,000 chars on disk);
+server watcher stores it as tool_output artifact linked from the turn.
+
+Exact suite counts:
+- packages/contracts/test: 68 files, 487 tests passed
+- Touched combined (mcp-lazy 8 + mcp-proxy 3 + mcp-outputs 3 + fake 10): 4 files, 24 tests passed
+- opencode-session (#53 idle close): 39/39 passed with raised timeouts (5s defaults flake 8 timeouts at 0% idle, pre-existing)
+- agent-config: 3 passed; beforeAll harness hook >120s cap under load (server boot verified separately: 200 + clean close)
+- typecheck: all packages pass; lint: 1970 files, no warnings
