@@ -99,6 +99,13 @@ export function SessionOptions({ session, running }: { session: Session; running
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const projects = useSnapshotData((s) => s.projects, []);
   const githubProject = projects.find((p) => p.id === session.projectId)?.kind === "github";
+  // The watch only ever applies to user-started work (the server's `prWatchApplies` gate):
+  // a fork/handoff goes by the starter it recorded from its source, else its own `startedBy`.
+  const watchable =
+    githubProject &&
+    !session.archivedAt &&
+    session.parentSessionId === null &&
+    (session.forkedFrom?.startedBy ?? session.startedBy).kind === "user";
   const providerInfo = providers.find((p) => p.id === session.provider);
   const liveAutonomy = providerInfo?.capabilities.liveAutonomy ?? false;
   const setHandoff = useUiStore((s) => s.setHandoff);
@@ -203,7 +210,7 @@ export function SessionOptions({ session, running }: { session: Session; running
             }
           />
         )}
-      {session.role === "agent" && githubProject && (
+      {session.role === "agent" && watchable && (
         <PrWatchToggle value={session.prWatch ?? false} onChange={(prWatch) => save({ prWatch })} />
       )}
     </>
