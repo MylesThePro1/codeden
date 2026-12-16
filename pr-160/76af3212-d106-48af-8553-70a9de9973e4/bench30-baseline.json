@@ -1,0 +1,81 @@
+{
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "cores": 12,
+    "memoryBytes": 34128322560
+  },
+  "sessions": [
+    {
+      "sessions": 30,
+      "startMs": 78276,
+      "firstListMs": 126.3,
+      "sessionMs": {
+        "median": 28700.7,
+        "p95": 45248.1
+      },
+      "memory": {
+        "rss": 251.9,
+        "heapUsed": 85.6,
+        "external": 6.5
+      },
+      "cpuPercent": 120.8,
+      "listMs": {
+        "median": 5.9,
+        "p95": 6.7
+      },
+      "detailMs": {
+        "median": 3.2,
+        "p95": 5.3
+      },
+      "createCpuSecondsPerSession": 2.249,
+      "runnerCreateCpuSecondsPerSession": null,
+      "createLoopMs": 860578.1,
+      "startsPerMin": 2.1,
+      "turnsPerMin": 2.1,
+      "idle": {
+        "windowMs": 10000,
+        "serverCpuPercent": 4.1,
+        "serverCpuPercentPerSession": 0.135,
+        "runnerCpuPercent": null,
+        "runnerCpuPercentPerSession": null,
+        "maxLagMs": 184.5
+      },
+      "storage": {
+        "firstMs": 357842,
+        "firstMaxLagMs": 728.8,
+        "repeatMs": 167150.4,
+        "repeatMaxLagMs": 434.5,
+        "measuringAfterFirst": true,
+        "serverCpuSeconds": 20.062,
+        "runnerCpuSeconds": null
+      }
+    }
+  ],
+  "storage": {
+    "workspaces": 150,
+    "files": 6000,
+    "bytes": {
+      "cold": 6144000,
+      "restart": 6144000,
+      "changed": 6146048
+    },
+    "cold": {
+      "ms": 330.02940000011586,
+      "maxLagMs": 7.854200000176206
+    },
+    "restart": {
+      "ms": 46.098500000080094,
+      "maxLagMs": 3.7164000000339
+    },
+    "changed": {
+      "ms": 48.32489999989048,
+      "maxLagMs": 7.933299999916926
+    },
+    "invalidate": {
+      "ms": 41.310500000137836,
+      "maxLagMs": 1.178499999921769
+    }
+  }
+}
