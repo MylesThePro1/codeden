@@ -4,7 +4,10 @@ import {
   GithubLabelRequest,
   GithubListQuery,
   MergePrRequest,
+  SendWorkQueueItemToPmRequest,
+  StartWorkQueueFactoryItemRequest,
   TriageIssueRequest,
+  WorkQueueQuery,
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
@@ -85,7 +88,20 @@ export function sessionGithubRoutes(s: AppServices) {
   );
 }
 
-/** `/api/github/connection`: whether GitHub is reachable (never returns the token). */
+/**
+ * `/api/github/connection`: whether GitHub is reachable (never returns the token).
+ * `/api/github/work-queue`: open issues and PRs from every project in one paged list.
+ */
 export function githubRoutes(s: AppServices) {
-  return new Hono().get("/connection", async (c) => c.json(await s.github.connection()));
+  return new Hono()
+    .get("/connection", async (c) => c.json(await s.github.connection()))
+    .get("/work-queue", queryOf(WorkQueueQuery), async (c) =>
+      c.json(await s.github.workQueue(c.req.valid("query"))),
+    )
+    .post("/work-queue/send-to-pm", jsonBody(SendWorkQueueItemToPmRequest), async (c) =>
+      c.json(await s.github.sendWorkQueueItemToPm(c.req.valid("json"))),
+    )
+    .post("/work-queue/start-factory-item", jsonBody(StartWorkQueueFactoryItemRequest), async (c) =>
+      c.json(await s.github.startWorkQueueFactoryItem(c.req.valid("json"))),
+    );
 }

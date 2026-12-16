@@ -1,4 +1,7 @@
 import {
+  AppTestRunRequest,
+  type AppTestRunResponse,
+  type AppTestRunsResponse,
   BrowserDevServerRequest,
   BrowserHistoryRequest,
   BrowserNavigateRequest,
@@ -67,6 +70,13 @@ export function sessionBrowserRoutes(s: AppServices) {
       return c.json(
         await b.command({ name: "browser.devServer", sessionId: c.req.param("id"), port, path }),
       );
+    })
+    .post("/:id/browser/app-test", jsonBody(AppTestRunRequest), async (c) => {
+      const run = await s.appTest.run(c.req.param("id"), c.req.valid("json"));
+      return c.json<AppTestRunResponse>({ run });
+    })
+    .get("/:id/browser/app-tests", async (c) => {
+      return c.json<AppTestRunsResponse>({ runs: s.appTest.list(c.req.param("id")) });
     });
 }
 

@@ -11,12 +11,13 @@ import { formatAt } from "@/lib/cron";
 import { ageShort, until } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const starterIcon = { user: User, orchestrator: Bot, pm: Bot, automation: Workflow };
+const starterIcon = { user: User, orchestrator: Bot, pm: Bot, automation: Workflow, agent: Bot };
 const starterLabel = {
   user: "you",
   orchestrator: "orchestrator",
   pm: "PM",
   automation: "automation",
+  agent: "another agent",
 };
 
 /** Body text while the work has not reported progress yet. */

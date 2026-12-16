@@ -9,6 +9,9 @@ import type {
   AgentConfigWriteRequest,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AppTestRunRequest,
+  AppTestRunResponse,
+  AppTestRunsResponse,
   BrowserHistoryRequest,
   BrowserInput,
   BrowserNavigateResponse,
@@ -65,12 +68,16 @@ import type {
   SendOncePreview,
   SendOncePreviewPart,
   SendOnceResult,
+  SendWorkQueueItemToPmRequest,
+  SendWorkQueueItemToPmResponse,
   Session,
   SessionGithubResponse,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
   StartFreshRoleResponse,
+  StartWorkQueueFactoryItemRequest,
+  StartWorkQueueFactoryItemResponse,
   SttQuery,
   SttResponse,
   TriageIssueRequest,
@@ -79,6 +86,8 @@ import type {
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
+  WorkQueueQueryInit,
+  WorkQueueResponse,
 } from "@codeden/contracts";
 
 /**
@@ -144,6 +153,10 @@ export interface BrowserApi {
   viewport(sessionId: string, width: number, height: number): Promise<void>;
   openDevServer(sessionId: string, port: number, path?: string): Promise<BrowserTabResponse>;
   devServers(probe?: number[]): Promise<DevServersResponse>;
+  /** Run a saved (or given) app test on the session's browser; steps and URL default to the project's. */
+  runAppTest(sessionId: string, request?: AppTestRunRequest): Promise<AppTestRunResponse>;
+  /** The session's recorded app test runs, newest first. */
+  appTests(sessionId: string): Promise<AppTestRunsResponse>;
 }
 
 // ------------------------------------------------------------------ agent configuration (§12.4)
@@ -279,9 +292,17 @@ export interface OrchestrationApi {
 
 export type GithubState = GithubListQuery["state"];
 
-/** `/api/github/connection`, `/api/projects/:id/github/*`, `/api/prs/:id`, session GitHub. */
+/** `/api/github/connection`, `/api/github/work-queue`, `/api/projects/:id/github/*`, `/api/prs/:id`. */
 export interface GithubApi {
   connection(): Promise<GithubConnection>;
+  /** The all-projects work queue: one paged list of open issues, PRs and red CI. */
+  workQueue(query?: WorkQueueQueryInit): Promise<WorkQueueResponse>;
+  /** Hand one queue entry to its project's PM (once while pending; see the contract). */
+  sendToPm(req: SendWorkQueueItemToPmRequest): Promise<SendWorkQueueItemToPmResponse>;
+  /** Start factory work on one queue entry in a project whose factory runs. */
+  startFactoryItem(
+    req: StartWorkQueueFactoryItemRequest,
+  ): Promise<StartWorkQueueFactoryItemResponse>;
   issues(projectId: string, state?: GithubState): Promise<GithubIssuesResponse>;
   prs(projectId: string, state?: GithubState): Promise<GithubPrsResponse>;
   /** One issue, fresh from GitHub, with its latest comments. */

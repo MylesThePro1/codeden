@@ -28,6 +28,7 @@ import {
   type FactoryScorecard,
   type FactorySetTypeRequest,
   type FactorySpecDecisionRequest,
+  type FactorySplitDecisionRequest,
   type FactorySpotCheckRequest,
   type FactorySpotCheckResponse,
   type FactoryStatus,
@@ -98,6 +99,7 @@ import {
 } from "./sessions";
 import { SlotBoard } from "./slots";
 import { assertSpecAllowsPr, decideSpec } from "./spec-approval";
+import { decideSplit } from "./split";
 import { decideSpotCheck, fileSpotCheckIssue } from "./spot-checks";
 import { buildStatus } from "./status";
 import { buildItemStepTimes, buildStepTimes } from "./step-times-read";
@@ -744,6 +746,18 @@ export class FactoryService {
 
   // ------------------------------------------------------------ decisions (UI, PM)
 
+  /** The factory item for one issue or PR of a project, if the loop has made one. */
+  itemForWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): { id: string; stage: FactoryItem["stage"] } | null {
+    const item = this.data
+      .items(projectId)
+      .find((i) => (kind === "issue" ? i.issue?.number === number : i.pr?.number === number));
+    return item ? { id: item.id, stage: item.stage } : null;
+  }
+
   /** Let an ignored issue from an untrusted author in (never merged automatically). */
   async admit(
     projectId: string,
@@ -901,6 +915,17 @@ export class FactoryService {
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem> {
     const item = await decideSpec(this.ctx, projectId, itemId, req);
+    this.soon(projectId);
+    return item;
+  }
+
+  /** Confirm or reject a proposed split (#649): confirming files the children, rejecting keeps the issue whole. */
+  async decideSplit(
+    projectId: string,
+    itemId: string,
+    req: FactorySplitDecisionRequest,
+  ): Promise<FactoryItem> {
+    const item = await decideSplit(this.ctx, projectId, itemId, req);
     this.soon(projectId);
     return item;
   }

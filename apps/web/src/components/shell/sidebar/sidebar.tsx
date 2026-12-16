@@ -3,6 +3,7 @@ import {
   ChartColumnBig,
   FolderPlus,
   Inbox,
+  ListChecks,
   PanelLeftClose,
   Pin,
   Plus,
@@ -117,6 +118,10 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               {inbox.length}
             </span>
           )}
+        </NavRow>
+        <NavRow href="/work-queue" link={{ to: "/work-queue" }}>
+          <ListChecks className="size-4 text-muted-foreground" />
+          <span className="flex-1">Work queue</span>
         </NavRow>
         <NavRow href="/reports" link={{ to: "/reports" }}>
           <ChartColumnBig className="size-4 text-muted-foreground" />

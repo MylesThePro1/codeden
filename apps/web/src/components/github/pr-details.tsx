@@ -13,7 +13,8 @@ import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
-import { ago } from "@/lib/format";
+import { ago, duration } from "@/lib/format";
+import { checkElapsedMs, checksBreakdown, slowestCheck } from "@/lib/github-checks";
 import { platform } from "@/lib/platform";
 import { useSession } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -270,6 +271,15 @@ export function PrDetailsView({
   if (error || !pr)
     return <p className="text-xs text-status-failed">{error?.message ?? "PR not found"}</p>;
 
+  const now = Date.now();
+  const breakdown = checksBreakdown(pr.checks.checks);
+  const slowest = slowestCheck(pr.checks.checks, now);
+  const timingParts: string[] = [];
+  if (breakdown.running) timingParts.push(`${breakdown.running} running`);
+  if (breakdown.queued) timingParts.push(`${breakdown.queued} queued`);
+  if (pr.checks.passed) timingParts.push(`${pr.checks.passed} passed`);
+  if (pr.checks.failed) timingParts.push(`${pr.checks.failed} failed`);
+
   return (
     <div className="space-y-5" data-testid="pr-details">
       <div className="space-y-2">
@@ -312,21 +322,62 @@ export function PrDetailsView({
         {pr.checks.total === 0 ? (
           <p className="text-xs text-muted-foreground">No checks on the head commit.</p>
         ) : (
-          <div className="divide-y divide-border rounded-lg border border-border">
-            {pr.checks.checks.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                disabled={!c.url}
-                onClick={() => c.url && platform.openExternal(c.url)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] enabled:hover:bg-accent/40"
-              >
-                <CheckIcon status={c.status} conclusion={c.conclusion} />
-                <span className="flex-1 truncate font-mono text-[12px]">{c.name}</span>
-                <CheckLabel status={c.status} conclusion={c.conclusion} />
-              </button>
-            ))}
-          </div>
+          <>
+            {(timingParts.length > 0 || slowest) && (
+              <p className="text-2xs text-muted-foreground" data-testid="pr-checks-timing">
+                {timingParts.join(" · ")}
+                {slowest && (
+                  <>
+                    {timingParts.length > 0 && " · "}
+                    <span className="font-medium text-foreground">
+                      {slowest.active ? "Longest running" : "Slowest"}: {slowest.check.name} ·{" "}
+                      {duration(slowest.elapsedMs)}
+                    </span>
+                  </>
+                )}
+              </p>
+            )}
+            <div className="divide-y divide-border rounded-lg border border-border">
+              {pr.checks.checks.map((c) => {
+                const elapsed = checkElapsedMs(c, now);
+                const isSlowest = slowest?.check === c;
+                return (
+                  <button
+                    key={c.name}
+                    type="button"
+                    disabled={!c.url}
+                    onClick={() => c.url && platform.openExternal(c.url)}
+                    title={
+                      elapsed !== null
+                        ? `${duration(elapsed)}${
+                            isSlowest
+                              ? slowest?.active
+                                ? " — longest-running check"
+                                : " — slowest check"
+                              : ""
+                          }`
+                        : undefined
+                    }
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] enabled:hover:bg-accent/40"
+                  >
+                    <CheckIcon status={c.status} conclusion={c.conclusion} />
+                    <span className="flex-1 truncate font-mono text-[12px]">{c.name}</span>
+                    {elapsed !== null && (
+                      <span
+                        className={cn(
+                          "text-2xs whitespace-nowrap tabular-nums",
+                          isSlowest ? "font-medium text-foreground" : "text-muted-foreground",
+                        )}
+                      >
+                        {duration(elapsed)}
+                      </span>
+                    )}
+                    <CheckLabel status={c.status} conclusion={c.conclusion} />
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
       </Section>
 

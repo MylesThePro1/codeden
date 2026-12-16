@@ -28,7 +28,7 @@ interface Hosted {
   /** Serializes checkpoint writes for this session. */
   checkpointChain: Promise<void>;
   /** Why the session is closing, reported with its exit event. */
-  closeReason?: "stopped" | "runner_exit";
+  closeReason?: "stopped" | "runner_exit" | "rewound";
   /** A running turn was interrupted by a drain: report it as a runner restart. */
   drainInterrupted: boolean;
   /** A root turn was running when the runner started closing the session. */
@@ -37,6 +37,9 @@ interface Hosted {
   compactPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
+  /** Resolves when the pump has ended this session (a rewind waits for it before returning). */
+  done: Promise<void>;
+  resolveDone: () => void;
 }
 
 /** A steer during a compaction (the server answers the same when it knows first). */
@@ -179,6 +182,8 @@ export class SessionHost {
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
       const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
+      let resolveDone: () => void = () => undefined;
+      const done = new Promise<void>((resolve) => (resolveDone = resolve));
       hosted = {
         providerId: cmd.providerId,
         session: opened,
@@ -189,6 +194,8 @@ export class SessionHost {
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
+        done,
+        resolveDone,
       };
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
@@ -252,15 +259,23 @@ export class SessionHost {
    * Compact the conversation now, as a turn of its own (`capabilities.compact`). The turn it
    * starts goes out marked `kind: "compact"`, whichever provider runs it.
    */
-  async compact(sessionId: string): Promise<void> {
+  async compact(sessionId: string, focus?: string): Promise<void> {
     const hosted = this.get(sessionId);
+    // Closing for a rewind: report it as not hosted, so the server resumes the rewound copy
+    // and compacts that instead of racing the closing provider process.
+    if (hosted.state === "closing") {
+      throw new CommandError("unknown_session", `Session ${sessionId} is closing`);
+    }
     if (!hosted.session.compact) {
       throw new CommandError("unsupported", "This provider cannot compact a conversation");
     }
+    // A guided summary's focus reaches only a provider that accepts one; elsewhere the
+    // compaction is the whole conversation (the server labels it so).
+    const focused = focus && this.registry.get(hosted.providerId)?.capabilities().compactFocus;
     await hosted.checkpointChain;
     hosted.compactPending = true;
     try {
-      await hosted.session.compact();
+      await hosted.session.compact(focused ? { focus } : undefined);
     } catch (error) {
       // As for a message: the server tells the user a turn is running. Refused before it
       // started, so the next turn isn't the compaction.
@@ -314,6 +329,26 @@ export class SessionHost {
       }
       throw error;
     }
+  }
+
+  /**
+   * Close the hosted session for an in-place rewind: the server has stored a rewound copy's
+   * resume token, so the next send resumes that copy (`session.send` then finds nothing hosted
+   * and the server reopens it). The exit goes out as `rewound`, leaving the CodeDen session's
+   * status alone, unlike a stop.
+   */
+  async rewind(sessionId: string): Promise<void> {
+    const hosted = this.get(sessionId);
+    if (hosted.state === "running") {
+      throw new CommandError("turn_running", "A turn is running on this session");
+    }
+    hosted.closeReason = "rewound";
+    hosted.state = "closing";
+    await hosted.session.close();
+    await hosted.checkpointChain;
+    // Wait until the pump has taken the session out of the host map: the server may compact
+    // (resume the rewound copy) as soon as this command answers.
+    await Promise.race([hosted.done, sleep(10_000)]);
   }
 
   async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
@@ -429,6 +464,7 @@ export class SessionHost {
       });
     } finally {
       this.sessions.delete(sessionId);
+      hosted.resolveDone();
     }
   }
 
