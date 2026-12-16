@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "2e72ea69-363c-47e7-a949-be8c07709d60",
   "prevIds": [
-    "dec56455-9214-41b0-bc97-639e1820e02b"
+    "6184b62e-b820-4b6a-90e0-e95e6c8a8584"
   ],
   "ddl": [
     {
@@ -115,7 +115,15 @@
       "entityType": "tables"
     },
     {
+      "name": "model_health",
+      "entityType": "tables"
+    },
+    {
       "name": "notices",
+      "entityType": "tables"
+    },
+    {
+      "name": "project_groups",
       "entityType": "tables"
     },
     {
@@ -1764,6 +1772,16 @@
     },
     {
       "table": "sessions",
+      "name": "pr_watch",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
       "name": "checks",
       "type": "text",
       "notNull": false,
@@ -3073,6 +3091,106 @@
       "entityType": "columns"
     },
     {
+      "table": "model_health",
+      "name": "provider",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "model",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "''",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "state",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "benched_until",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "consecutive_failures",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "last_failure_at",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "last_probe_at",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "last_probe_ok",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "reason",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "''",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "model_health",
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "notices",
       "name": "id",
       "type": "text",
@@ -3157,6 +3275,56 @@
       "name": "not_before",
       "type": "text",
       "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "group",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_groups",
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -4151,6 +4319,20 @@
       "entityType": "indexes"
     },
     {
+      "table": "project_groups",
+      "name": "project_groups_created",
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "send_once_batches",
       "name": "send_once_batches_created",
       "columns": [
@@ -4304,6 +4486,16 @@
       "columns": [
         "project_id",
         "number"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "model_health",
+      "name": "model_health_pk",
+      "columns": [
+        "provider",
+        "model"
       ],
       "nameExplicit": false,
       "entityType": "pks"
@@ -4502,6 +4694,15 @@
     {
       "table": "notices",
       "name": "notices_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "project_groups",
+      "name": "project_groups_pk",
       "columns": [
         "id"
       ],
