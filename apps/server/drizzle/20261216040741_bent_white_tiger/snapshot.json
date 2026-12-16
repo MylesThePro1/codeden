@@ -1,11 +1,15 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "cff8f4c9-5579-4ecd-a3d2-0bffe8a6bb37",
+  "id": "6dc9aeda-2e39-4d70-9385-fd51b5ebe5be",
   "prevIds": [
-    "6184b62e-b820-4b6a-90e0-e95e6c8a8584"
+    "2e72ea69-363c-47e7-a949-be8c07709d60"
   ],
   "ddl": [
+    {
+      "name": "app_test_runs",
+      "entityType": "tables"
+    },
     {
       "name": "automation_projects",
       "entityType": "tables"
@@ -145,6 +149,76 @@
     {
       "name": "usage_ledger",
       "entityType": "tables"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "session_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "project_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "state",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "run",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "started_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "ended_at",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     },
     {
       "table": "automation_projects",
@@ -1719,6 +1793,16 @@
     {
       "table": "sessions",
       "name": "goal",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
+      "name": "app_test",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -3757,6 +3841,24 @@
       "entityType": "columns"
     },
     {
+      "table": "app_test_runs",
+      "name": "app_test_runs_session",
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        },
+        {
+          "value": "started_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "automation_runs",
       "name": "automation_runs_automation",
       "columns": [
@@ -4434,6 +4536,15 @@
       "columns": [
         "session_id",
         "turn_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "app_test_runs_pk",
+      "columns": [
+        "id"
       ],
       "nameExplicit": false,
       "entityType": "pks"

@@ -14,6 +14,7 @@ import type {
   RespondRequest,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindPreviewResponse,
   RewindSessionRequest,
   RewindSessionResponse,
   RoleDefaults,
@@ -79,7 +80,7 @@ import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
-import { performRewind, rewindRefusal } from "./rewind";
+import { performRewind, rewindPreview, rewindRefusal } from "./rewind";
 import { sweepStalledStarts as sweepStarts } from "./start-progress";
 import { startWorkspace } from "./start-workspace";
 
@@ -686,6 +687,23 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // The same shared-checkout rail as a send (`sendNow`): restoring files under another
+    // active task's checkout would rewrite/delete the tree it is working in.
+    if (
+      req.scope !== "conversation" &&
+      (session.worktreePath || session.workspace?.owner) &&
+      session.cwd &&
+      this.deps.repo
+        .inFolder(session.cwd)
+        .some(
+          (other) => other.id !== id && (isActiveSession(other) || this.delivering.has(other.id)),
+        )
+    ) {
+      throw conflict(
+        "Another task is using this checkout. Wait for it to finish or fork it.",
+        "workspace_busy",
+      );
+    }
     this.delivering.add(id);
     try {
       return await performRewind(
@@ -704,6 +722,23 @@ export class SessionService {
       this.delivering.delete(id);
       if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
     }
+  }
+
+  /** What a code rewind to `turnId` would lose (the dialog's confirmation list, `./rewind`). */
+  async rewindPreview(id: string, turnId: string): Promise<RewindPreviewResponse> {
+    const session = this.deps.repo.get(id);
+    return rewindPreview(
+      {
+        repo: this.deps.repo,
+        store: this.deps.store,
+        projects: this.deps.projects,
+        launcher: this.deps.launcher,
+        runnerOf: (s) => this.runnerOf(s),
+        provider: this.provider(session.provider, id),
+      },
+      session,
+      turnId,
+    );
   }
 
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */

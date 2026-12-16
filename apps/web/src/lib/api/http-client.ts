@@ -32,6 +32,7 @@ import {
   RestoreInboxResponse,
   RetryInboxResponse,
   ReviewSessionResponse,
+  RewindPreviewResponse,
   RewindSessionResponse,
   remoteImagePath,
   type SendMessageRequestInit,
@@ -151,6 +152,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       post(`/sessions/${enc(id)}/compact`, {}, (v) => CompactSessionResponse.parse(v)),
     rewindSession: (id, req) =>
       post(`/sessions/${enc(id)}/rewind`, req, (v) => RewindSessionResponse.parse(v)),
+    rewindPreview: (id, turnId) =>
+      get(`/sessions/${enc(id)}/rewind-preview?turnId=${enc(turnId)}`, (v) =>
+        RewindPreviewResponse.parse(v),
+      ),
     async respond(id, requestId, response) {
       await post(`/sessions/${enc(id)}/respond`, { requestId, response });
     },

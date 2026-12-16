@@ -1,4 +1,5 @@
 import type { RewindScope, Session } from "@codeden/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, Rewind } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -12,12 +13,16 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useClient } from "@/lib/api";
 import { useSession } from "@/lib/queries";
 import { useRewindSession } from "@/lib/session-actions";
 import type { TimelineRow } from "@/lib/transcript/timeline";
 import { cn } from "@/lib/utils";
 
 type TurnEnd = Extract<TimelineRow, { type: "turn-end" }>;
+
+const listNames = (paths: string[]) =>
+  paths.slice(0, 12).join(", ") + (paths.length > 12 ? ` and ${paths.length - 12} more` : "");
 
 /**
  * Whether a finished turn of the session's own thread can be rewound to (in place, §9): the
@@ -83,7 +88,26 @@ function RewindForm({
   onDone: () => void;
 }) {
   const rewind = useRewindSession(session);
-  const blocked = (scope: RewindScope) => rewind.blockedFor(scope);
+  const client = useClient();
+  // What the code side would lose, listed before confirming: later turns' files (put back
+  // or deleted) and any uncovered hand edits a code rewind would refuse on.
+  const preview = useQuery({
+    queryKey: ["rewind-preview", session.id, turnId],
+    queryFn: () => client.rewindPreview(session.id, turnId),
+  });
+  const losses = preview.data?.losses ?? [];
+  const dirty = preview.data?.dirty ?? [];
+  const codeProblem = preview.isError
+    ? preview.error instanceof Error
+      ? preview.error.message
+      : "Couldn't check what a code rewind would lose."
+    : preview.data && preview.data.checkpointIndex === null
+      ? "No checkpoint snapshot of the code at the end of this turn, so the code options are unavailable."
+      : dirty.length > 0
+        ? `Changes no checkpoint covers (${listNames(dirty)}): finish or discard them first — a code rewind would lose them.`
+        : null;
+  const blocked = (scope: RewindScope) =>
+    rewind.blockedFor(scope) ?? (scope === "conversation" ? null : codeProblem);
   const [scope, setScope] = useState<RewindScope>(() =>
     blocked("both") === null ? "both" : blocked("code") === null ? "code" : "conversation",
   );
@@ -147,6 +171,23 @@ function RewindForm({
             );
           })}
         </div>
+        {scope !== "conversation" && (preview.isPending || losses.length > 0) && (
+          <div className="flex flex-col gap-1 text-xs text-muted-foreground" role="status">
+            {preview.isPending && <p>Checking what a code rewind would lose…</p>}
+            {losses.filter((l) => l.change === "restore").map((l) => l.path).length > 0 && (
+              <p>
+                Put back to how they were after this turn:{" "}
+                {listNames(losses.filter((l) => l.change === "restore").map((l) => l.path))}
+              </p>
+            )}
+            {losses.filter((l) => l.change === "delete").length > 0 && (
+              <p>
+                Deleted (created after this turn):{" "}
+                {listNames(losses.filter((l) => l.change === "delete").map((l) => l.path))}
+              </p>
+            )}
+          </div>
+        )}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="rewind-focus">
             Summarize, keeping… <span className="font-normal text-muted-foreground">Optional</span>
