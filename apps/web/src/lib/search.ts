@@ -6,8 +6,10 @@ import {
   type Session,
   type Settings,
   type Snapshot,
+  type ToolKind,
   TRANSCRIPT_SEARCH_MIN_TERM,
   type TranscriptSearchHit,
+  type TranscriptSearchKind,
 } from "@codeden/contracts";
 import {
   keepPreviousData,
@@ -42,12 +44,20 @@ export function useDebouncedValue<T>(value: T, ms: number): T {
   return ms <= 0 ? value : settled;
 }
 
-/** Which sessions a transcript search looks in. */
+/** Which sessions and items a transcript search looks in. */
 export interface TranscriptSearchFilters {
   projectId?: string;
   /** Only this session (the in-session prompt jump). */
   sessionId?: string;
   role?: Role;
+  /** Only items of these kinds. */
+  kinds?: TranscriptSearchKind[];
+  /** Only tool calls of these kinds (implies tool calls). */
+  toolKinds?: ToolKind[];
+  /** Only items created at or after this ISO timestamp. */
+  from?: string;
+  /** Only items created at or before this ISO timestamp. */
+  to?: string;
   /** False leaves out archived sessions (they are included by default). */
   includeArchived?: boolean;
 }
@@ -71,7 +81,7 @@ export function useTranscriptSearch(
   const client = useClient();
   const settled = useDebouncedValue(q.trim(), opts.debounceMs ?? 200);
   const enabled = canSearchTranscripts(settled);
-  const { limit, projectId, sessionId, role, includeArchived } = opts;
+  const { limit, projectId, sessionId, role, kinds, toolKinds, from, to, includeArchived } = opts;
   const query = useQuery({
     queryKey: [
       "search",
@@ -81,10 +91,25 @@ export function useTranscriptSearch(
       projectId,
       sessionId,
       role,
+      kinds?.join(","),
+      toolKinds?.join(","),
+      from,
+      to,
       includeArchived,
     ],
     queryFn: () =>
-      client.searchTranscripts({ q: settled, limit, projectId, sessionId, role, includeArchived }),
+      client.searchTranscripts({
+        q: settled,
+        limit,
+        projectId,
+        sessionId,
+        role,
+        kinds,
+        toolKinds,
+        from,
+        to,
+        includeArchived,
+      }),
     enabled,
     placeholderData: keepPreviousData,
     staleTime: 10_000,
@@ -108,7 +133,7 @@ export function useTranscriptSearchPages(
   const client = useClient();
   const settled = q.trim();
   const enabled = canSearchTranscripts(settled);
-  const { limit, projectId, sessionId, role, includeArchived } = opts;
+  const { limit, projectId, sessionId, role, kinds, toolKinds, from, to, includeArchived } = opts;
   const query = useInfiniteQuery({
     queryKey: [
       "search",
@@ -119,6 +144,10 @@ export function useTranscriptSearchPages(
       projectId,
       sessionId,
       role,
+      kinds?.join(","),
+      toolKinds?.join(","),
+      from,
+      to,
       includeArchived,
     ],
     queryFn: ({ pageParam }) =>
@@ -128,6 +157,10 @@ export function useTranscriptSearchPages(
         projectId,
         sessionId,
         role,
+        kinds,
+        toolKinds,
+        from,
+        to,
         includeArchived,
         cursor: pageParam,
       }),
@@ -201,6 +234,25 @@ const TOOL_LABELS: Record<string, string> = {
   other: "Tool",
 };
 
+/** What a tool-call kind is called in the filters, in a word. */
+export function toolKindLabel(kind: ToolKind): string {
+  return TOOL_LABELS[kind] ?? "Tool";
+}
+
+/** What each filterable item kind is called in the filters, in a word. */
+export const TRANSCRIPT_KIND_LABELS: Record<TranscriptSearchKind, string> = {
+  user_message: "Prompts",
+  assistant_message: "Replies",
+  plan: "Plans",
+  tool_call: "Tool calls",
+  subagent: "Subagents",
+  user_question: "Questions",
+  approval_request: "Approvals",
+  notice: "Notices",
+  hook_run: "Hooks",
+  error: "Errors",
+};
+
 /** "PM" and "Orchestrator" for role sessions; null for ordinary agent sessions. */
 export function roleBadge(role: Session["role"]): string | null {
   if (role === "pm") return "PM";
@@ -213,7 +265,24 @@ export interface TranscriptSearchToSave {
   q: string;
   projectId?: string;
   role?: Role;
+  kinds?: TranscriptSearchKind[];
+  toolKinds?: ToolKind[];
+  from?: string;
+  to?: string;
   includeArchived?: boolean;
+}
+
+/** The same members in the same order, whatever order they were picked in (empty = none). */
+function sameMembers(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const list = (v: readonly string[] | undefined) => [...new Set(v ?? [])].sort().join("\u0000");
+  return list(a) === list(b);
+}
+
+/** The same instant, however it was written (both absent is the same open end). */
+function sameInstant(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  const [ta, tb] = [Date.parse(a), Date.parse(b)];
+  return Number.isNaN(ta) || Number.isNaN(tb) ? a === b : ta === tb;
 }
 
 /** The query as stored and compared: cleaned, with runs of whitespace collapsed to one space. */
@@ -234,8 +303,30 @@ export function sameTranscriptSearch(
     normalizeSavedQuery(a.q) === normalizeSavedQuery(b.q) &&
     (a.projectId || undefined) === (b.projectId || undefined) &&
     (a.role || undefined) === (b.role || undefined) &&
+    sameMembers(a.kinds, b.kinds) &&
+    sameMembers(a.toolKinds, b.toolKinds) &&
+    sameInstant(a.from, b.from) &&
+    sameInstant(a.to, b.to) &&
     (a.includeArchived !== false) === (b.includeArchived !== false)
   );
+}
+
+/**
+ * A saved search's name as compared for uniqueness (§13, #107): trimmed and lower-cased, so
+ * “Webhook retries” and “webhook retries” are the same name and cannot both be saved.
+ */
+export function normalizeSavedName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** The saved search already carrying `name` (ignoring case), if any; `exceptId` skips one entry. */
+export function findSavedSearchByName(
+  saved: readonly SavedTranscriptSearch[],
+  name: string,
+  exceptId?: string,
+): SavedTranscriptSearch | undefined {
+  const wanted = normalizeSavedName(name);
+  return saved.find((s) => s.id !== exceptId && normalizeSavedName(s.name) === wanted);
 }
 
 /** The saved search matching `toSave`, if that exact search was saved before. */
@@ -252,7 +343,15 @@ export function findSavedSearch(
  * project-filtered search just says so.
  */
 export function savedSearchSummary(
-  saved: { projectId?: string; role?: Role; includeArchived?: boolean },
+  saved: {
+    projectId?: string;
+    role?: Role;
+    kinds?: TranscriptSearchKind[];
+    toolKinds?: ToolKind[];
+    from?: string;
+    to?: string;
+    includeArchived?: boolean;
+  },
   projectName?: string,
 ): string {
   const parts: string[] = [];
@@ -261,6 +360,11 @@ export function savedSearchSummary(
     parts.push(
       saved.role === "pm" ? "PMs" : saved.role === "orchestrator" ? "Orchestrator" : "Agents",
     );
+  if (saved.kinds?.length) parts.push(saved.kinds.map((k) => TRANSCRIPT_KIND_LABELS[k]).join(", "));
+  if (saved.toolKinds?.length) parts.push(saved.toolKinds.map(toolKindLabel).join(", "));
+  if (saved.from && saved.to) parts.push(`${saved.from.slice(0, 10)} – ${saved.to.slice(0, 10)}`);
+  else if (saved.from) parts.push(`from ${saved.from.slice(0, 10)}`);
+  else if (saved.to) parts.push(`until ${saved.to.slice(0, 10)}`);
   if (saved.includeArchived === false) parts.push("no archived");
   return parts.join(" · ");
 }
@@ -290,12 +394,23 @@ export function useSavedTranscriptSearches() {
     });
   };
 
-  /** Save a search under `name`; null (with a toast saying why) when it is already saved or the list is full. */
+  /**
+   * Save a search under `name`; null (with a toast saying why) when that search is already
+   * saved, when the name is already taken (names are unique ignoring case, #107), or the list
+   * is full.
+   */
   const save = (name: string, toSave: TranscriptSearchToSave): SavedTranscriptSearch | null => {
     const list = current();
     const existing = findSavedSearch(list, toSave);
     if (existing) {
       toast(`“${existing.name}” is already saved`);
+      return null;
+    }
+    const clash = findSavedSearchByName(list, name);
+    if (clash) {
+      toast.error(`A saved search named “${clash.name}” already exists`, {
+        description: "Saved search names must be unique — pick another name.",
+      });
       return null;
     }
     if (list.length >= SAVED_TRANSCRIPT_SEARCH_MAX) {
@@ -304,12 +419,18 @@ export function useSavedTranscriptSearches() {
       });
       return null;
     }
+    const unique = <T>(values: T[] | undefined) =>
+      values?.length ? [...new Set(values)] : undefined;
     const entry: SavedTranscriptSearch = {
       id: `saved_${crypto.randomUUID()}`,
       name: name.trim(),
       q: normalizeSavedQuery(toSave.q),
       ...(toSave.projectId ? { projectId: toSave.projectId } : {}),
       ...(toSave.role ? { role: toSave.role } : {}),
+      ...(unique(toSave.kinds) ? { kinds: unique(toSave.kinds) } : {}),
+      ...(unique(toSave.toolKinds) ? { toolKinds: unique(toSave.toolKinds) } : {}),
+      ...(toSave.from ? { from: toSave.from } : {}),
+      ...(toSave.to ? { to: toSave.to } : {}),
       includeArchived: toSave.includeArchived !== false,
       createdAt: new Date().toISOString(),
     };

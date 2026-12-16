@@ -153,6 +153,10 @@ export function PaletteSavedSearches({ close }: { close: () => void }) {
                   q: s.q,
                   ...(s.projectId ? { project: s.projectId } : {}),
                   ...(s.role ? { role: s.role } : {}),
+                  ...(s.kinds?.length ? { kinds: s.kinds.join(",") } : {}),
+                  ...(s.toolKinds?.length ? { toolKinds: s.toolKinds.join(",") } : {}),
+                  ...(s.from ? { from: s.from } : {}),
+                  ...(s.to ? { to: s.to } : {}),
                   ...(s.includeArchived === false ? { archived: false as const } : {}),
                 },
               });

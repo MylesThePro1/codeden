@@ -2,7 +2,9 @@ import {
   type Role,
   SAVED_TRANSCRIPT_SEARCH_MAX,
   type SavedTranscriptSearch,
+  ToolKind,
   type TranscriptSearchHit,
+  TranscriptSearchKind,
 } from "@codeden/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Bookmark, Check, Loader2, SearchX, TextSearch } from "lucide-react";
@@ -31,11 +33,14 @@ import {
   hitLinkSearch,
   roleBadge,
   savedSearchSummary,
+  TRANSCRIPT_KIND_LABELS,
   type TranscriptSearchFilters,
+  toolKindLabel,
   useDebouncedValue,
   useSavedTranscriptSearches,
   useTranscriptSearchPages,
 } from "@/lib/search";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 
 const PAGE = 50;
@@ -161,11 +166,83 @@ function toSearch(q: string, f: TranscriptSearchFilters) {
     q: q || undefined,
     project: f.projectId,
     role: f.role,
+    kinds: f.kinds?.length ? f.kinds.join(",") : undefined,
+    toolKinds: f.toolKinds?.length ? f.toolKinds.join(",") : undefined,
+    from: f.from,
+    to: f.to,
     archived: f.includeArchived === false ? (false as const) : undefined,
   };
 }
 
-/** Project, role and archived filters for the results. */
+/** The value of a date input for an ISO timestamp, in local time (`yyyy-mm-dd`). */
+function dateValue(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Local midnight at the start of a `yyyy-mm-dd` date, as an ISO timestamp. */
+function dayStartISO(date: string): string | undefined {
+  return date ? new Date(`${date}T00:00:00`).toISOString() : undefined;
+}
+
+/** The last moment of a `yyyy-mm-dd` date, local time, as an ISO timestamp. */
+function dayEndISO(date: string): string | undefined {
+  return date ? new Date(`${date}T23:59:59.999`).toISOString() : undefined;
+}
+
+/** Toggle one value in a filter list; an emptied list is no filter. */
+function toggleValue<T>(list: readonly T[] | undefined, value: T): T[] | undefined {
+  const next = list?.includes(value) ? list.filter((x) => x !== value) : [...(list ?? []), value];
+  return next.length > 0 ? next : undefined;
+}
+
+/** One row of toggle chips for a multi-value filter (kinds, tool kinds). */
+function FilterChips<T extends string>({
+  label,
+  options,
+  selected,
+  onToggle,
+}: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  selected: readonly T[] | undefined;
+  onToggle: (value: T) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      {options.map((o) => {
+        const active = selected?.includes(o.value) ?? false;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onToggle(o.value)}
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-xs transition-colors focus-visible:outline-none",
+              active
+                ? "border-primary/60 bg-accent text-foreground"
+                : "border-border bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The filters for the results: project, role and archived sessions in the first row, then the
+ * item filters (#107) — kinds and tool kinds as toggle chips, and a date range — applied
+ * server-side after the bounded candidate scan, so a filtered empty page can still have older
+ * matches below the cursor (see the note under the results).
+ */
 function Filters({
   filters,
   onChange,
@@ -175,49 +252,90 @@ function Filters({
 }) {
   const projects = useSnapshotData((s) => s.projects, []);
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2">
-      <Select
-        value={filters.projectId ?? ALL}
-        onValueChange={(v) => onChange({ ...filters, projectId: v === ALL ? undefined : v })}
-      >
-        <SelectTrigger size="sm" className="w-44" aria-label="Project">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>All projects</SelectItem>
-          {projects.map((p) => (
-            <SelectItem key={p.id} value={p.id}>
-              {p.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select
-        value={filters.role ?? ALL}
-        onValueChange={(v) => onChange({ ...filters, role: v === ALL ? undefined : (v as Role) })}
-      >
-        <SelectTrigger size="sm" className="w-36" aria-label="Role">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>All roles</SelectItem>
-          {ROLES.map((r) => (
-            <SelectItem key={r.value} value={r.value}>
-              {r.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <span className="ml-1 flex items-center gap-2">
-        <Switch
-          id="search-archived"
-          checked={filters.includeArchived !== false}
-          onCheckedChange={(includeArchived) => onChange({ ...filters, includeArchived })}
-        />
-        <label htmlFor="search-archived" className="text-xs text-muted-foreground">
-          Archived sessions
-        </label>
-      </span>
+    <div className="mb-4 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={filters.projectId ?? ALL}
+          onValueChange={(v) => onChange({ ...filters, projectId: v === ALL ? undefined : v })}
+        >
+          <SelectTrigger size="sm" className="w-44" aria-label="Project">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>All projects</SelectItem>
+            {projects.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={filters.role ?? ALL}
+          onValueChange={(v) => onChange({ ...filters, role: v === ALL ? undefined : (v as Role) })}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label="Role">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>All roles</SelectItem>
+            {ROLES.map((r) => (
+              <SelectItem key={r.value} value={r.value}>
+                {r.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <span className="ml-1 flex items-center gap-2">
+          <Switch
+            id="search-archived"
+            checked={filters.includeArchived !== false}
+            onCheckedChange={(includeArchived) => onChange({ ...filters, includeArchived })}
+          />
+          <label htmlFor="search-archived" className="text-xs text-muted-foreground">
+            Archived sessions
+          </label>
+        </span>
+        <span className="ml-1 flex items-center gap-1.5">
+          <label htmlFor="search-from" className="text-xs text-muted-foreground">
+            From
+          </label>
+          <Input
+            id="search-from"
+            type="date"
+            value={dateValue(filters.from)}
+            onChange={(e) => onChange({ ...filters, from: dayStartISO(e.target.value) })}
+            className="h-8 w-36 px-2 text-xs"
+          />
+          <label htmlFor="search-to" className="ml-1 text-xs text-muted-foreground">
+            To
+          </label>
+          <Input
+            id="search-to"
+            type="date"
+            value={dateValue(filters.to)}
+            onChange={(e) => onChange({ ...filters, to: dayEndISO(e.target.value) })}
+            className="h-8 w-36 px-2 text-xs"
+          />
+        </span>
+      </div>
+      <FilterChips
+        label="Kind:"
+        options={TranscriptSearchKind.options.map((k) => ({
+          value: k,
+          label: TRANSCRIPT_KIND_LABELS[k],
+        }))}
+        selected={filters.kinds}
+        onToggle={(kinds) => onChange({ ...filters, kinds: toggleValue(filters.kinds, kinds) })}
+      />
+      <FilterChips
+        label="Tool:"
+        options={ToolKind.options.map((k) => ({ value: k, label: toolKindLabel(k) }))}
+        selected={filters.toolKinds}
+        onToggle={(toolKinds) =>
+          onChange({ ...filters, toolKinds: toggleValue(filters.toolKinds, toolKinds) })
+        }
+      />
     </div>
   );
 }
@@ -225,9 +343,11 @@ function Filters({
 /**
  * Transcript search results (§13): every match for `q`, newest first, a page at a time, with
  * its session, project, role, archived state, a highlighted snippet and when it was said.
- * Filters by project and role and can leave out archived sessions. A match opens its session
- * there (and a subagent's thread at the item). The current search can be saved under a name
- * (with its filters) and re-run from the saved chips or the command palette.
+ * Filters by project, role, item kind, tool kind and date, and can leave out archived
+ * sessions. A match opens its session there (and a subagent's thread at the item). The current
+ * search can be saved under a name (with its filters) and re-run from the saved chips or the
+ * command palette. The footer under the results says plainly that a filtered empty page is
+ * bounded-scan output, not proof that nothing older matches (#107).
  */
 export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearchFilters }) {
   const navigate = useNavigate();
@@ -240,6 +360,10 @@ export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearc
           q,
           projectId: filters.projectId,
           role: filters.role,
+          kinds: filters.kinds,
+          toolKinds: filters.toolKinds,
+          from: filters.from,
+          to: filters.to,
           includeArchived: filters.includeArchived,
         }
       : { q: "" },
@@ -321,6 +445,10 @@ export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearc
                 search: toSearch(s.q, {
                   projectId: s.projectId,
                   role: s.role,
+                  kinds: s.kinds,
+                  toolKinds: s.toolKinds,
+                  from: s.from,
+                  to: s.to,
                   includeArchived: s.includeArchived,
                 }),
               })
@@ -328,14 +456,26 @@ export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearc
             onRemove={remove}
           />
           <Results q={q} filters={filters} />
+          {q && canSearchTranscripts(q) && (
+            <p className="mt-8 border-t border-border/60 pt-3 text-xs text-muted-foreground">
+              Search scans the newest 2,000 candidates at a time, then stops. With filters on, an
+              empty page doesn't prove nothing older matches — choose Load more to keep scanning, or
+              loosen the filters.
+            </p>
+          )}
           <SaveSearchDialog
             open={saveOpen}
             onOpenChange={setSaveOpen}
             q={q}
+            saved={saved}
             summary={savedSearchSummary(
               {
                 projectId: filters.projectId,
                 role: filters.role,
+                kinds: filters.kinds,
+                toolKinds: filters.toolKinds,
+                from: filters.from,
+                to: filters.to,
                 includeArchived: filters.includeArchived,
               },
               filterProject?.name,

@@ -13,7 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useProject } from "@/lib/queries";
-import { savedSearchSummary } from "@/lib/search";
+import { findSavedSearchByName, savedSearchSummary } from "@/lib/search";
 import { cn } from "@/lib/utils";
 
 function SavedChip({
@@ -99,12 +99,14 @@ export function SavedSearchChips({
 
 /**
  * Name a search before saving it (§13): the query is the default name, the filters it carries
- * are spelled out, and a full list says so instead of offering a Save that cannot work.
+ * are spelled out, a name already taken (ignoring case, #107) is refused here with the reason,
+ * and a full list says so instead of offering a Save that cannot work.
  */
 export function SaveSearchDialog({
   open,
   onOpenChange,
   q,
+  saved,
   summary,
   full,
   onSave,
@@ -113,6 +115,8 @@ export function SaveSearchDialog({
   onOpenChange: (open: boolean) => void;
   /** The query being saved; also the default name. */
   q: string;
+  /** The saved searches, to refuse a name that is already taken. */
+  saved: readonly SavedTranscriptSearch[];
   /** Filter summary under the query, empty when it searches everything. */
   summary: string;
   /** The saved list is at the cap. */
@@ -123,7 +127,8 @@ export function SaveSearchDialog({
   useEffect(() => {
     if (open) setName(q);
   }, [open, q]);
-  const ready = name.trim().length > 0 && !full;
+  const clash = name.trim() ? findSavedSearchByName(saved, name) : undefined;
+  const ready = name.trim().length > 0 && !full && !clash;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -153,6 +158,11 @@ export function SaveSearchDialog({
             placeholder={q}
             maxLength={80}
           />
+          {clash && (
+            <p className="text-xs text-destructive">
+              A saved search named “{clash.name}” already exists — names must be unique.
+            </p>
+          )}
           {full && (
             <p className="text-xs text-muted-foreground">
               You have {SAVED_TRANSCRIPT_SEARCH_MAX} saved searches — delete one to save another.

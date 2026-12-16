@@ -92,6 +92,42 @@ describe("transcript search contracts", () => {
       expect(parsed.success, JSON.stringify(bad)).toBe(false);
     }
   });
+
+  it("parses kind, tool-kind and date-range filters from a query string (#107)", () => {
+    expect(
+      TranscriptSearchQuery.parse({
+        q: "gradlew",
+        kinds: "tool_call, user_message,tool_call",
+        toolKinds: "command",
+        from: "2026-01-01T00:00:00.000Z",
+        to: "2026-02-01T00:00:00.000Z",
+      }),
+    ).toEqual({
+      q: "gradlew",
+      kinds: ["tool_call", "user_message"],
+      toolKinds: ["command"],
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-02-01T00:00:00.000Z",
+      includeArchived: true,
+      limit: 20,
+    });
+    // Arrays from code are accepted as they are.
+    expect(
+      TranscriptSearchQuery.parse({ q: "gradlew", kinds: ["plan"], toolKinds: ["web", "search"] }),
+    ).toMatchObject({ kinds: ["plan"], toolKinds: ["web", "search"] });
+    for (const bad of [
+      { kinds: "bogus" },
+      { kinds: "tool_call,bogus" },
+      { kinds: "" },
+      { toolKinds: "bogus" },
+      { from: "2026-01-01" },
+      { to: "yesterday" },
+      { from: "2026-02-01T00:00:00.000Z", to: "2026-01-01T00:00:00.000Z" },
+    ]) {
+      const parsed = TranscriptSearchQuery.safeParse({ q: "gradlew", ...bad });
+      expect(parsed.success, JSON.stringify(bad)).toBe(false);
+    }
+  });
 });
 
 describe("saved transcript searches", () => {
@@ -136,8 +172,40 @@ describe("saved transcript searches", () => {
     const tooMany = Array.from({ length: SAVED_TRANSCRIPT_SEARCH_MAX + 1 }, (_, i) => ({
       ...saved,
       id: `saved_${i}`,
+      name: `saved ${i}`,
     }));
     expect(SavedTranscriptSearches.safeParse(tooMany).success).toBe(false);
+    // The cap is 20 (#107), not merely "whatever the constant says today".
+    expect(SAVED_TRANSCRIPT_SEARCH_MAX).toBe(20);
+  });
+
+  it("round-trips a saved search with kind, tool-kind and date filters", () => {
+    const filtered: SavedTranscriptSearch = {
+      ...saved,
+      id: "saved_2",
+      name: "Gradle commands",
+      q: "gradlew",
+      kinds: ["tool_call"],
+      toolKinds: ["command"],
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-02-01T00:00:00.000Z",
+    };
+    roundTrip(SavedTranscriptSearch, filtered);
+    roundTrip(SavedTranscriptSearches, [saved, filtered]);
+    for (const bad of [
+      { ...filtered, kinds: ["bogus"] },
+      { ...filtered, toolKinds: ["bogus"] },
+      { ...filtered, from: "2026-03-01T00:00:00.000Z" },
+    ]) {
+      expect(SavedTranscriptSearch.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("requires names to be unique, ignoring case and surrounding whitespace (#107)", () => {
+    const other = { ...saved, id: "saved_2", name: " webhook RETRIES " };
+    expect(SavedTranscriptSearches.safeParse([saved, other]).success).toBe(false);
+    const renamed = { ...saved, id: "saved_2", name: "Webhook retries in Billing" };
+    expect(SavedTranscriptSearches.safeParse([saved, renamed]).success).toBe(true);
   });
 });
 
