@@ -7,6 +7,7 @@ import {
   Code2,
   Monitor,
   MoreHorizontal,
+  Play,
   Plus,
   RotateCw,
   Server,
@@ -48,12 +49,17 @@ export function BrowserToolbar({
   native = false,
   viewportMode,
   onViewportMode,
+  onRunAppTest,
+  appTestBusy = false,
 }: {
   sessionId: string;
   browser: SessionBrowser;
   native?: boolean;
   viewportMode: ViewportMode;
   onViewportMode: (mode: ViewportMode) => void;
+  /** Run the project's saved app test (or a one-off with no saved steps). */
+  onRunAppTest: () => void;
+  appTestBusy?: boolean;
 }) {
   const client = useClient();
   const tab = browser.activeTab;
@@ -159,6 +165,9 @@ export function BrowserToolbar({
             />
           )}
           <DropdownMenuSeparator />
+          <DropdownMenuItem className="text-xs" disabled={appTestBusy} onSelect={onRunAppTest}>
+            <Play /> {appTestBusy ? "Running app test…" : "Run app test"}
+          </DropdownMenuItem>
           <DropdownMenuItem
             className="text-xs"
             onSelect={() =>

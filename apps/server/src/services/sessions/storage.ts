@@ -15,6 +15,14 @@ import { runnerForSession } from "../runner-port";
 import { free, inventory, type StorageMeter } from "./storage-meter";
 import type { WorktreeCleanup } from "./worktree-cleanup";
 
+/**
+ * How long a finished storage report is reused. The storage page polls every 2 s while the
+ * meter says it is still measuring, and every scan re-runs a git inspect per workspace on
+ * the runner (seconds each on a loaded machine) — repeats inside this window answer from
+ * the last finished scan instead. `act` clears the cache, so a refresh after a workspace
+ * action always rescans.
+ */
+const REPORT_CACHE_MS = 10_000;
 const git = promisify(execFile);
 const ok = (message: string): WorkspaceResult => ({ ok: true, message });
 const fail = (message: string): WorkspaceResult => ({ ok: false, message });
@@ -30,6 +38,9 @@ function inventoryPath(home: string, path: string) {
 }
 export class StorageService {
   private pending?: Promise<StorageReport>;
+  private cachedReport: { at: number; report: StorageReport } | undefined;
+  /** Bumped by every `invalidateReport`; a scan caches its result only if unchanged since it started. */
+  private reportGeneration = 0;
   constructor(
     private readonly cleanup: WorktreeCleanup,
     readonly meter: StorageMeter,
@@ -115,10 +126,30 @@ export class StorageService {
       return state("blocked", "Could not inspect this checkout");
     }
   }
+  /**
+   * Drop the cached report: the workspace set changed outside `act` (an allocation or a
+   * worktree removal invalidates the meter at the same moment), so the next report rescans.
+   */
+  invalidateReport(): void {
+    this.reportGeneration++;
+    this.cachedReport = undefined;
+  }
+
   report() {
-    this.pending ??= this.scan().finally(() => {
-      this.pending = undefined;
-    });
+    if (this.pending) return this.pending;
+    const cached = this.cachedReport;
+    if (cached && Date.now() - cached.at < REPORT_CACHE_MS) return Promise.resolve(cached.report);
+    // Captured before the scan: an act/invalidation landing mid-scan bumps the generation,
+    // and this scan's (pre-change) result must not be cached for the next 10 s.
+    const generation = this.reportGeneration;
+    this.pending = this.scan()
+      .then((report) => {
+        if (this.reportGeneration === generation) this.cachedReport = { at: Date.now(), report };
+        return report;
+      })
+      .finally(() => {
+        this.pending = undefined;
+      });
     return this.pending;
   }
   private async scan(): Promise<StorageReport> {
@@ -226,6 +257,8 @@ export class StorageService {
     { sessionId: id, action }: WorkspaceAction,
     cleanOnly = false,
   ): Promise<WorkspaceResult> {
+    // A workspace action changes what the cached report describes; the next report rescans.
+    this.invalidateReport();
     const { repo, projects, restore, sandboxes } = this.deps;
     const s = repo.get(id);
     if (s.workspace?.owner && s.workspace.owner !== id) return fail("Use the original workspace");
@@ -361,7 +394,12 @@ export class StorageService {
     }
     if (s.worktreeRemovedAt || action === "restore") return fail("Checkout state changed");
     if (action === "finish") await this.deps.stopSession(id);
-    const result = await this.cleanup.removeWorktree(id, { force: false, save: action === "save" });
+    const result = await this.cleanup.removeWorktree(id, {
+      force: false,
+      save: action === "save",
+      // A storage-dashboard release is a manual retry: it resets the bounded state (#128).
+      manual: true,
+    });
     return result.status === "removed"
       ? ok("Workspace released. Conversation kept.")
       : fail(result.message ?? "Could not release");

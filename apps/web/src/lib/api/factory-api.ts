@@ -18,6 +18,7 @@ import {
   FactoryScreenshots,
   type FactorySetTypeRequest,
   type FactorySpecDecisionRequest,
+  type FactorySplitDecisionRequest,
   type FactorySpotCheckRequestInit,
   FactorySpotCheckResponse,
   FactoryStatus,
@@ -129,6 +130,15 @@ export interface FactoryApi {
     itemId: string,
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem>;
+  /**
+   * Confirm or reject a proposed split: confirming files the tracked child issues, rejecting
+   * keeps the issue whole. 409 `split_not_pending` when no proposal waits.
+   */
+  decideSplit(
+    projectId: string,
+    itemId: string,
+    req: FactorySplitDecisionRequest,
+  ): Promise<FactoryItem>;
   /** Set or clear an item's due date (#31): `dueAt: null` clears it (and its due warning). */
   setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem>;
   /**
@@ -213,6 +223,8 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     dismiss: (id, itemId, req = {}) =>
       post(`${p(id)}/factory/items/${enc(itemId)}/dismiss`, req, item),
     decideSpec: (id, itemId, req) => post(`${p(id)}/factory/items/${enc(itemId)}/spec`, req, item),
+    decideSplit: (id, itemId, req) =>
+      post(`${p(id)}/factory/items/${enc(itemId)}/split`, req, item),
     setDue: (id, itemId, req) => post(`${p(id)}/factory/items/${enc(itemId)}/due`, req, item),
     forgetLesson: (id, lessonId) =>
       call(

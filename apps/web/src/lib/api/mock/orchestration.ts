@@ -9,6 +9,7 @@ import {
   type IncomeGoal,
   IncomeGoal as IncomeGoalSchema,
   incomeGoalProgress,
+  isFactoryMode,
   type ProjectGroup,
   type ProjectGroupStatus,
   type ProjectStatus,
@@ -20,6 +21,7 @@ import {
   type SendOnceResult,
   type Session,
   type StartSessionResponse,
+  type WorkQueueEntry,
   type WorkSummary,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
@@ -70,6 +72,8 @@ function summary(s: Session): WorkSummary {
 
 /** Orchestration, conflicts and GitHub for the mock client. */
 export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationParts {
+  /** Work-queue entries sent to a PM and still pending in the mock (never delivered). */
+  const sentToPm = new Set<string>();
   const roleSession = (role: "orchestrator" | "pm", projectId: string | null) =>
     world.snapshot.sessions.find(
       (s) =>
@@ -337,9 +341,12 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
           ...preview,
           parts: parts.map((part) => {
             const project = projects.find((p) => p.id === part.projectId);
+            // Like the server: a part's title is derived from its (edited) text.
+            const firstLine = (part.text.split(/\r?\n/).find((l) => l.trim()) ?? part.text).trim();
             return {
               ...part,
               projectName: project?.name ?? null,
+              title: firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine,
               assigned: Boolean(project),
               reason: project ? null : "No project assigned",
             };
@@ -351,6 +358,15 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
       async sendOnce(previewId, parts: SendOncePart[]) {
         const preview = previews.get(previewId);
         if (!preview) throw new Error("Preview not found");
+        // Like the server: a group preview enforces its group's membership on either send path.
+        if (preview.groupId) {
+          const group = groupOf(preview.groupId);
+          for (const part of parts) {
+            if (part.projectId && !group.projectIds.includes(part.projectId)) {
+              throw new Error("A part's project is not in this group");
+            }
+          }
+        }
         const { items, unassigned } = startParts(parts, (part) =>
           part.projectId ? null : "No project assigned",
         );
@@ -572,6 +588,183 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     },
     github: {
       connection: () => delay(connection),
+      async workQueue(q = {}) {
+        const kind = q.kind ?? "all";
+        const limit = typeof q.limit === "number" ? q.limit : 50;
+        const scoped = world.snapshot.projects.filter((p) => !q.projectId || p.id === q.projectId);
+        const byId = new Map(
+          scoped.filter((p) => p.kind === "github").map((p) => [p.id, p] as const),
+        );
+        const openIssues = mockIssues.filter((i) => i.state === "open" && byId.has(i.projectId));
+        const openPrs = mockPrs.filter(
+          (p) => (p.state === "open" || p.state === "draft") && byId.has(p.projectId),
+        );
+        const olderIsos =
+          typeof q.olderThanDays === "number"
+            ? new Date(Date.now() - q.olderThanDays * 86_400_000).toISOString()
+            : undefined;
+        const entries: WorkQueueEntry[] = [];
+        if (kind === "all" || kind === "issue") {
+          for (const issue of openIssues) {
+            const project = byId.get(issue.projectId);
+            if (project?.kind !== "github") continue;
+            if (q.label && !issue.labels.includes(q.label)) continue;
+            if (olderIsos && issue.updatedAt >= olderIsos) continue;
+            entries.push({
+              kind: "issue",
+              projectId: issue.projectId,
+              projectName: project.name,
+              repo: `${project.github.owner}/${project.github.repo}`,
+              number: issue.number,
+              title: issue.title,
+              url: issue.url,
+              author: issue.author,
+              updatedAt: issue.updatedAt,
+              waitingSince: issue.updatedAt,
+              linkedSessionIds: issue.sessionIds,
+              labels: issue.labels,
+              comments: issue.comments,
+              createdAt: issue.createdAt,
+              sessionIds: issue.sessionIds,
+            });
+          }
+        }
+        if (kind !== "issue" && !q.label) {
+          for (const pr of openPrs) {
+            if (kind === "failing_checks" && pr.checks.state !== "failure") continue;
+            if (olderIsos && pr.updatedAt >= olderIsos) continue;
+            const project = byId.get(pr.projectId);
+            if (project?.kind !== "github") continue;
+            const { state, total, passed, failed, pending } = pr.checks;
+            entries.push({
+              kind: "pr",
+              projectId: pr.projectId,
+              projectName: project.name,
+              repo: `${project.github.owner}/${project.github.repo}`,
+              number: pr.number,
+              title: pr.title,
+              url: pr.url,
+              author: pr.author,
+              updatedAt: pr.updatedAt,
+              waitingSince: pr.updatedAt,
+              linkedSessionIds: pr.sessionId ? [pr.sessionId] : [],
+              id: pr.id,
+              state: pr.state === "draft" ? "draft" : "open",
+              headBranch: pr.headBranch,
+              baseBranch: pr.baseBranch,
+              checks: {
+                state,
+                total,
+                passed,
+                failed,
+                pending,
+                failingChecks: pr.checks.checks
+                  .filter(
+                    (c) =>
+                      c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion),
+                  )
+                  .map((c) => c.name),
+              },
+              reviewDecision: pr.reviewDecision,
+              sessionId: pr.sessionId,
+            });
+          }
+        }
+        const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        entries.sort(
+          (a, b) =>
+            cmp(b.updatedAt, a.updatedAt) || cmp(b.projectId, a.projectId) || b.number - a.number,
+        );
+        let rest = entries;
+        if (q.cursor) {
+          const [at = "", num = "0", pid = ""] = q.cursor.split("|", 3) as [
+            string?,
+            string?,
+            string?,
+          ];
+          rest = entries.filter(
+            (e) =>
+              e.updatedAt < at ||
+              (e.updatedAt === at && e.projectId < pid) ||
+              (e.updatedAt === at && e.projectId === pid && e.number < Number(num)),
+          );
+        }
+        const page = rest.slice(0, limit);
+        const last = page.at(-1);
+        return delay({
+          connection,
+          entries: page,
+          nextCursor:
+            rest.length > limit && last
+              ? `${last.updatedAt}|${last.number}|${last.projectId}`
+              : null,
+          counts: {
+            issues: openIssues.length,
+            prs: openPrs.length,
+            failingChecks: openPrs.filter((p) => p.checks.state === "failure").length,
+            projects: scoped.length,
+          },
+          projects: world.snapshot.projects.map((p) => {
+            const factoryBlockedBy =
+              p.kind !== "github"
+                ? "Local-only project: the factory needs a GitHub project"
+                : p.archivedAt
+                  ? "Project is archived"
+                  : !isFactoryMode(p.autonomyMode)
+                    ? "Factory is off for this project"
+                    : p.killSwitch
+                      ? "Factory kill switch is on"
+                      : null;
+            return {
+              id: p.id,
+              name: p.name,
+              kind: p.kind === "github" ? ("github" as const) : ("local" as const),
+              repo: p.kind === "github" ? `${p.github.owner}/${p.github.repo}` : null,
+              lastSyncAt: null,
+              sync: p.kind === "github" ? ("never_synced" as const) : ("local_only" as const),
+              lastError: null,
+              factoryEnabled: factoryBlockedBy === null,
+              factoryBlockedBy,
+            };
+          }),
+        });
+      },
+      sendToPm: (req) => {
+        const key = `${req.projectId}:${req.kind}:${req.number}`;
+        const noticeId = `work-queue.send-to-pm:${key}`;
+        if (sentToPm.has(key)) {
+          return delay({
+            status: "already_pending" as const,
+            noticeId,
+            reason:
+              "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+          });
+        }
+        sentToPm.add(key);
+        return delay({ status: "sent" as const, noticeId, reason: null });
+      },
+      startFactoryItem: (req) => {
+        const project = world.snapshot.projects.find((p) => p.id === req.projectId);
+        if (!project) return Promise.reject(new Error("Project not found"));
+        if (project.kind !== "github") {
+          return Promise.reject(
+            new Error("Local-only project: the factory needs a GitHub project"),
+          );
+        }
+        if (project.archivedAt) return Promise.reject(new Error("Project is archived"));
+        if (!isFactoryMode(project.autonomyMode)) {
+          return Promise.reject(new Error("Factory is off for this project"));
+        }
+        if (project.killSwitch) {
+          return Promise.reject(new Error("Factory kill switch is on"));
+        }
+        return delay({
+          status: "tick_requested" as const,
+          itemId: null,
+          reason:
+            "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
+        });
+      },
       issues: (projectId) =>
         delay({
           connection,

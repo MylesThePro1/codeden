@@ -135,7 +135,7 @@ Agents see only the tools for their role; everything else isn't listed at all. T
 | PM: issues and PRs | `list_issues`, `get_issue`, `triage_issue`, `create_issue`, `report_triage`, `comment_on_issue`, `get_pr_status` |
 | PM: inbox | `list_inbox_items`, `resolve_inbox_item` |
 | PM: other | `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.codeden/notes.md`), `ask_user`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
-| Agent | `report_progress`, `ask_user`, `share_to_chat`, `suggest_followups`, `finish`, `create_pull_request`, `attach_evidence`, `comment_on_issue`, `get_pr_status`, the `browser_*` tools |
+<| Agent | `report_progress`, `ask_user`, `share_to_chat`, `suggest_followups`, `finish`, `delegate_task`, `create_pull_request`, `attach_evidence`, `comment_on_issue`, `get_pr_status`, the `browser_*` tools (including `browser_run_app_test`) |
 | Everyone | `generate_image` (when an image engine is available) |
 
 Factory projects add a few more (see [The software factory and the dark factory](software-factory.md)).
@@ -151,6 +151,7 @@ Factory projects add a few more (see [The software factory and the dark factory]
 - **`resolve_inbox_item`** (PM → inbox): the PM clears a stale item of its project with a one-line reason, for example a triage decision whose issue was fixed another way. Only triage decisions and messages that only inform; approvals, questions and messages that ask you to act always wait for you. The item shows under **Recently resolved** as "PM: <reason>", with **Restore** to put it back. `list_inbox_items` gives the PM every open item of its project, not just the few its status digest names.
 - **`schedule_wakeup`** (orchestrator or PM → itself): wake me in N minutes, or at a time up to 7 days ahead, with a note. When it's due, CodeDen wakes them with the note and the usual status digest, so they can check on work or try again later without you prompting them. Wake-ups survive restarts; `list_wakeups` and `cancel_wakeup` manage them (at most 20 pending each).
 - **`start_session` with `reportTo: "orchestrator"`** (PM): for work the orchestrator passed on. When the session finishes (calls `finish`) or fails, the orchestrator is woken with the result too, so it can tell you.
+- **`delegate_task`** (agent → child session, #88): a coding session hands bounded work to an ordinary child session on any provider/model and keeps working. The child starts through the `start_session` machinery (conflict checks, worktree when `worktree: "copy"`, the data-use gate) with permissions capped at the lower of the parent's, the requested level and any preset's (`architect`/`review` are read-only; `editor` implements). Its spend is ordinary ledger rows. Results arrive async as one grouped message per `group` (held until `groupSize` children report, or the group's completions go quiet); an `outputSchema` gets exactly one correction turn, then the raw result is kept flagged `schema_valid: false`. A quiet child is signalled to the parent (450 s, then 1200 s). Children never approve their own requests — approvals and questions wait in your inbox, and the parent is told once per item. At most 3 delegate children work per parent, and a delegate child cannot delegate further.
 
 ## The inbox
 

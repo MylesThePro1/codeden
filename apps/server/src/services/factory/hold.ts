@@ -35,7 +35,10 @@ export function issueHeld(issue: GithubIssue | null | undefined): boolean {
  */
 export function itemHeld(ctx: FactoryContext, item: FactoryItem): boolean {
   if (!item.issue || item.source === "revert") return false;
-  return issueHeld(ctx.github.issue(item.projectId, item.issue.number));
+  if (issueHeld(ctx.github.issue(item.projectId, item.issue.number))) return true;
+  // A split child (`split.ts`) waits while the parent issue it was split from is held.
+  const parent = item.parentItemId ? ctx.store.item(item.parentItemId) : undefined;
+  return parent?.issue ? issueHeld(ctx.github.issue(item.projectId, parent.issue.number)) : false;
 }
 
 /** The loop without the records of issues no longer held (label removed, issue closed). */

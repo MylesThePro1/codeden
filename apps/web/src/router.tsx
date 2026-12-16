@@ -1,4 +1,4 @@
-import { Role } from "@codeden/contracts";
+import { Role, Timestamp, ToolKind, TranscriptSearchKind } from "@codeden/contracts";
 import {
   type AsyncRouteComponent,
   createRootRoute,
@@ -56,6 +56,7 @@ const SessionPage = lazyRouteComponent(() => import("@/routes/session"), "Sessio
 const SettingsPage = lazyRouteComponent(() => import("@/routes/settings"), "SettingsPage");
 const SetupPage = lazyRouteComponent(() => import("@/routes/setup"), "SetupPage");
 const VisionPage = lazyRouteComponent(() => import("@/routes/vision"), "VisionPage");
+const WorkQueuePage = lazyRouteComponent(() => import("@/routes/work-queue"), "WorkQueuePage");
 
 /**
  * A route component that renders the lazy `page` with the route's params. Passing on the page's
@@ -120,27 +121,66 @@ const sessionRoute = createRoute({
   }),
 });
 
+/** A comma-separated search parameter kept to the values in `allowed`, in `allowed` order. */
+function listParam(value: unknown, allowed: readonly string[]): string | undefined {
+  const raw = text(value);
+  if (!raw) return undefined;
+  const picked = allowed.filter((a) =>
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .includes(a),
+  );
+  return picked.length > 0 ? picked.join(",") : undefined;
+}
+
 const searchRoute = createRoute({
   getParentRoute: () => shell,
   path: "/search",
   // `archived=false` leaves out archived sessions (they are included by default).
+  // `kinds`/`toolKinds` are comma-separated; `from`/`to` are ISO timestamps.
   validateSearch: (
     s: Record<string, unknown>,
-  ): { q?: string; project?: string; role?: Role; archived?: false } => {
+  ): {
+    q?: string;
+    project?: string;
+    role?: Role;
+    kinds?: string;
+    toolKinds?: string;
+    from?: string;
+    to?: string;
+    archived?: false;
+  } => {
     const role = Role.safeParse(s.role);
+    const kinds = listParam(s.kinds, TranscriptSearchKind.options);
+    const toolKinds = listParam(s.toolKinds, ToolKind.options);
+    const from = Timestamp.safeParse(s.from);
+    const to = Timestamp.safeParse(s.to);
     return {
       ...(text(s.q) ? { q: text(s.q) } : {}),
       ...(text(s.project) ? { project: text(s.project) } : {}),
       ...(role.success ? { role: role.data } : {}),
+      ...(kinds ? { kinds } : {}),
+      ...(toolKinds ? { toolKinds } : {}),
+      ...(from.success ? { from: from.data } : {}),
+      ...(to.success ? { to: to.data } : {}),
       ...(s.archived === false || s.archived === "false" ? { archived: false as const } : {}),
     };
   },
   component: withPage(SearchPage, function Search() {
-    const { q, project, role, archived } = searchRoute.useSearch();
+    const { q, project, role, kinds, toolKinds, from, to, archived } = searchRoute.useSearch();
     return (
       <SearchPage
         q={q ?? ""}
-        filters={{ projectId: project, role, includeArchived: archived !== false }}
+        filters={{
+          projectId: project,
+          role,
+          kinds: kinds?.split(",") as TranscriptSearchKind[] | undefined,
+          toolKinds: toolKinds?.split(",") as ToolKind[] | undefined,
+          from,
+          to,
+          includeArchived: archived !== false,
+        }}
       />
     );
   }),
@@ -351,6 +391,14 @@ const inboxRoute = createRoute({
   }),
 });
 
+const workQueueRoute = createRoute({
+  getParentRoute: () => shell,
+  path: "/work-queue",
+  component: withPage(WorkQueuePage, function WorkQueue() {
+    return <WorkQueuePage />;
+  }),
+});
+
 const reportsRoute = createRoute({
   getParentRoute: () => shell,
   path: "/reports",
@@ -367,6 +415,7 @@ const routeTree = rootRoute.addChildren([
     createRoute({ getParentRoute: () => shell, path: "/", component: HomePage }),
     createRoute({ getParentRoute: () => shell, path: "/control", component: ControlPage }),
     inboxRoute,
+    workQueueRoute,
     reportsRoute,
     searchRoute,
     sessionRoute,

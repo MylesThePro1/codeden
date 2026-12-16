@@ -94,14 +94,23 @@ export function GroupCard({ group, projects }: { group: ProjectGroup; projects: 
   const send = useMutation({
     mutationFn: async () => {
       if (!planned) throw new Error("Nothing to send");
-      const parts: SendOncePart[] = planned.preview.parts.map((part) => ({
+      // Save the edits first: the server re-derives each part's title from its edited text
+      // (as Send once does), so the session a part starts is titled by the edited text.
+      const saved = await client.orchestration.updateSendOncePreview(
+        planned.preview.id,
+        planned.preview.parts.map((part) => ({
+          ...part,
+          text: (partTexts[part.id] ?? part.text).trim(),
+        })),
+      );
+      const parts: SendOncePart[] = saved.parts.map((part) => ({
         id: part.id,
         projectId: part.projectId,
         projectName: part.projectName,
-        text: (partTexts[part.id] ?? part.text).trim(),
+        text: part.text,
         title: part.title,
       }));
-      return client.orchestration.sendCrossProjectChange(group.id, planned.preview.id, parts);
+      return client.orchestration.sendCrossProjectChange(group.id, saved.id, parts);
     },
     onSuccess: async (result) => {
       setPlanned(null);

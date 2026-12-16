@@ -63,6 +63,14 @@ describe("permission levels (§11.2)", () => {
     expect(SessionOptions.safeParse({ ...base, artifactsDir: "" }).success).toBe(false);
   });
 
+  it("round-trips modelMayTrain, and leaves it out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "full" } as const;
+    expect(SessionOptions.parse(base).modelMayTrain).toBeUndefined();
+    const opts = SessionOptions.parse({ ...base, modelMayTrain: true });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.modelMayTrain).toBe(true);
+  });
+
   it("treats the readOnly capability as optional", () => {
     const caps = {
       resume: true,

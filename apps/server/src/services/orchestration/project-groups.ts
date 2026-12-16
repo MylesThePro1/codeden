@@ -195,21 +195,16 @@ export class ProjectGroupsService {
 
   /**
    * Send a planned cross-project change through Send once: one tracked session per part, each
-   * followed until done via its batch. Every part's project must be in this group; a part
-   * whose project has since been archived is reported unassigned, as Send once reports it.
+   * followed until done via its batch. Group membership is enforced by `SendOnceService.send`
+   * for both send paths; a part whose project has since been archived is reported unassigned,
+   * as Send once reports it.
    */
   async sendCrossProject(
     id: string,
     previewId: string,
     parts: SendOncePart[],
   ): Promise<CrossProjectChangeResult> {
-    const group = this.get(id);
-    const member = new Set(group.projectIds);
-    for (const part of parts) {
-      if (part.projectId && !member.has(part.projectId)) {
-        throw badRequest("A part's project is not in this group", "project_not_in_group");
-      }
-    }
+    this.get(id);
     const result = await this.deps.sendOnce.send(previewId, parts, id);
     return {
       groupId: id,

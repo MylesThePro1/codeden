@@ -9,15 +9,23 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
-import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
+import { errorMessage } from "../errors";
+import {
+  findModel,
+  highestEffort,
+  modelNeedingProvider,
+  resolveModelList,
+} from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
 import { type Unavailable, unavailableText } from "./availability";
 import type { FactoryContext } from "./context";
+import { trustedIssueLabels } from "./label-trust";
 
 /**
  * Model routing (§10.1, Provider availability): which provider, model and reasoning effort start
- * a builder or the scout. Feature and bug builds use `builderProvider`/`builderModel`/
- * `builderEffort`; docs builds use the `docsBuilder*` ones when a docs builder is chosen; the scout
+ * a builder or the scout. A builder label rule matching the issue's current labels comes first;
+ * then feature and bug builds use `builderProvider`/`builderModel`/`builderEffort` and docs
+ * builds the `docsBuilder*` ones when a docs builder is chosen; the scout
  * and its area reviewers use `scoutProvider`/`scoutModel`. Reviewers have their own choice
  * (`reviewer-choice.ts`).
  */
@@ -34,6 +42,8 @@ export interface AgentWanted {
   models?: readonly ModelRef[];
   /** Which of them a new session starts on: they take turns by this number. */
   turn?: number;
+  /** The label whose builder rule asked for this routing, when one matched; else null/absent. */
+  labelRule?: string | null;
 }
 
 /** Where a session starts: `auto` lets the session service pick, as it always has. */
@@ -54,7 +64,102 @@ export interface AgentWait {
   waiting: string;
 }
 
-/** Who builds an item: docs on the docs builder when one is chosen, the rest on the builder. */
+/** The first builder label rule whose label the work carries (trimmed, case-insensitive). */
+export function builderLabelRuleFor(
+  labels: readonly string[],
+  rules: FactoryTuning["builderLabelRules"],
+): FactoryTuning["builderLabelRules"][number] | null {
+  const carried = new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean));
+  return rules.find((r) => carried.has(r.label.trim().toLowerCase())) ?? null;
+}
+
+/**
+ * Builder label rules as saved is not enough: a rule naming a provider the runner doesn't offer,
+ * or a model it doesn't list, is refused at save time (named, with what is offered), like the
+ * fallback model lists. Each rule's model is resolved to the full id the runner lists. With no
+ * providers loaded the rules pass unchanged: there is nothing to judge them against yet.
+ */
+export function resolveLabelRules(
+  providers: readonly ProviderInfo[],
+  rules: FactoryTuning["builderLabelRules"],
+): FactoryTuning["builderLabelRules"] {
+  if (providers.length === 0) return rules;
+  const offered = providers.map((p) => p.id);
+  return rules.map((rule) => {
+    if (!offered.includes(rule.provider)) {
+      throw Object.assign(
+        new Error(
+          `Builder label rule “${rule.label}”: provider “${rule.provider}” is not offered by the runner (offered: ${offered.join(", ")})`,
+        ),
+        { code: "unknown_provider" },
+      );
+    }
+    if (!rule.model) return rule;
+    let resolved: { model: string } | undefined;
+    try {
+      resolved = resolveModelList(providers, [{ provider: rule.provider, model: rule.model }])[0];
+    } catch (error) {
+      throw Object.assign(new Error(`Builder label rule “${rule.label}”: ${errorMessage(error)}`), {
+        code: "unknown_model",
+      });
+    }
+    return resolved ? { ...rule, model: resolved.model } : rule;
+  });
+}
+
+/** The outcome of choosing who builds an item: the choice, the routing label actually used, and any fallback notice. */
+export interface BuilderChoice {
+  choice: AgentChoice | AgentWait;
+  wanted: AgentWanted;
+  /** The label whose rule routed this build, only when that provider and model actually run. */
+  routedLabel: string | null;
+  /** What to tell the user when a routed builder couldn't run and the build fell back. */
+  notice: string | null;
+}
+
+/**
+ * Who builds an item, with label routing done honestly (#649): only labels a trusted actor
+ * applied count (`label-trust.ts`); a matching rule routes the build, and when its provider or
+ * model can't run the build falls back to the unrouted choice (the docs builder for docs items,
+ * else the builder) with a notice naming the label — never silently recorded as routed.
+ */
+export async function chooseBuilderForItem(
+  ctx: FactoryContext,
+  project: Project,
+  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue">,
+  tuning: FactoryTuning,
+  what: string,
+  trustedBuilder = false,
+): Promise<BuilderChoice> {
+  const labels = await trustedIssueLabels(ctx, item);
+  const wanted = builderWanted(item, tuning, labels);
+  const choice = chooseAgent(ctx, project, wanted, what, trustedBuilder);
+  if (!wanted.labelRule) return { choice, wanted, routedLabel: null, notice: null };
+  const routed =
+    !("waiting" in choice) &&
+    choice.provider === wanted.provider &&
+    (wanted.model === null || choice.model === wanted.model);
+  if (routed) return { choice, wanted, routedLabel: wanted.labelRule, notice: null };
+  const fallbackWanted = builderWanted(item, tuning, []);
+  const fallback = chooseAgent(ctx, project, fallbackWanted, what, trustedBuilder);
+  if ("waiting" in fallback)
+    return { choice: fallback, wanted: fallbackWanted, routedLabel: null, notice: null };
+  const name = (w: AgentWanted, c: AgentChoice) =>
+    `${ctx.sessions.displayName(c.provider)} (${c.model ?? w.model ?? "its default model"})`;
+  const asked = `${ctx.sessions.displayName(wanted.provider)} (${wanted.model ?? "its default model"})`;
+  return {
+    choice: fallback,
+    wanted: fallbackWanted,
+    routedLabel: null,
+    notice: `Label “${wanted.labelRule}” routes to ${asked}, which can't run now: building on ${name(fallbackWanted, fallback)} instead`,
+  };
+}
+
+/**
+ * Who builds an item: a matching builder label rule first (the issue's current labels, so a
+ * maintainer's correction while queued counts), then docs on the docs builder when one is
+ * chosen, the rest on the builder.
+ */
 export function builderWanted(
   item: Pick<FactoryItem, "type"> & { id?: string },
   tuning: Pick<
@@ -68,8 +173,20 @@ export function builderWanted(
     | "docsBuilderModel"
     | "docsBuilderEffort"
     | "docsBuilderSpeed"
+    | "builderLabelRules"
   >,
+  labels: readonly string[] = [],
 ): AgentWanted {
+  const rule = builderLabelRuleFor(labels, tuning.builderLabelRules ?? []);
+  if (rule) {
+    return {
+      provider: rule.provider,
+      model: rule.model,
+      effort: rule.effort,
+      speed: rule.speed,
+      labelRule: rule.label,
+    };
+  }
   if (item.type === "docs" && tuning.docsBuilderProvider) {
     return {
       provider: tuning.docsBuilderProvider,

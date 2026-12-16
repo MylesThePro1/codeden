@@ -27,10 +27,13 @@ import {
   SendOnceBatchesResponse,
   SendOncePreview,
   SendOnceResult,
+  SendWorkQueueItemToPmResponse,
   Session,
   SessionGithubResponse,
   StartFreshRoleResponse,
+  StartWorkQueueFactoryItemResponse,
   TriageIssueResult,
+  WorkQueueResponse,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "./client";
 import type { GithubApi, OrchestrationApi, OrchestrationRole } from "./feature-apis";
@@ -147,6 +150,17 @@ export function httpGithubApi(http: Fetcher): GithubApi {
   const project = (id: string) => `/projects/${enc(id)}/github`;
   return {
     connection: () => get("/github/connection", (v) => GithubConnection.parse(v)),
+    workQueue: (q = {}) =>
+      get(
+        `/github/work-queue${qs({ kind: q.kind, projectId: q.projectId, label: q.label, olderThanDays: typeof q.olderThanDays === "number" ? q.olderThanDays : undefined, cursor: q.cursor, limit: typeof q.limit === "number" ? q.limit : undefined })}`,
+        (v) => WorkQueueResponse.parse(v),
+      ),
+    sendToPm: (req) =>
+      post(`/github/work-queue/send-to-pm`, req, (v) => SendWorkQueueItemToPmResponse.parse(v)),
+    startFactoryItem: (req) =>
+      post(`/github/work-queue/start-factory-item`, req, (v) =>
+        StartWorkQueueFactoryItemResponse.parse(v),
+      ),
     issues: (id, state = "open") =>
       get(`${project(id)}/issues${qs({ state })}`, (v) => GithubIssuesResponse.parse(v)),
     prs: (id, state = "open") =>
@@ -167,7 +181,12 @@ export function httpGithubApi(http: Fetcher): GithubApi {
 
 type SessionAndConflictApi = Pick<
   CodeDenClient,
-  "updateSession" | "archiveSession" | "unarchiveSession" | "listConflicts" | "resolveConflict"
+  | "updateSession"
+  | "archiveSession"
+  | "unarchiveSession"
+  | "cancelWorktreeRemoval"
+  | "listConflicts"
+  | "resolveConflict"
 >;
 
 /** `PATCH /api/sessions/:id` and `/api/conflicts` (§8.4). */
@@ -179,6 +198,8 @@ export function httpSessionConflictApi(http: Fetcher): SessionAndConflictApi {
       http.post(`/sessions/${enc(id)}/archive`, opts ?? {}, (v) => ArchiveSessionResponse.parse(v)),
     unarchiveSession: (id) =>
       http.post(`/sessions/${enc(id)}/unarchive`, {}, (v) => Session.parse(v)),
+    cancelWorktreeRemoval: (id) =>
+      http.post(`/sessions/${enc(id)}/worktree-cleanup/cancel`, {}, (v) => Session.parse(v)),
     listConflicts: (q = {}) =>
       http.get(`/conflicts${qs(q)}`, (v) => ConflictRecord.array().parse(v)),
     resolveConflict: (id, request) =>

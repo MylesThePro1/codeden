@@ -82,7 +82,13 @@ function scopeLabel(
  */
 function restoreTarget(scope: DiffScope): Omit<RestoreFilesRequest, "paths"> | null {
   if (scope.kind === "session") return { index: 0 };
-  if (scope.kind === "turn") return { turnId: scope.turnId };
+  if (scope.kind === "turn") {
+    // A turn-less checkpoint ref (`checkpoint-<n>`, a rewind safety checkpoint) restores
+    // to its own index; a turn restores to before it.
+    return scope.turnId.startsWith("checkpoint-")
+      ? { index: Number(scope.turnId.slice("checkpoint-".length)) }
+      : { turnId: scope.turnId };
+  }
   return null;
 }
 
