@@ -115,17 +115,19 @@ function tempRootsOf(ctx: PathContext): readonly string[] {
 
 /**
  * Home variables. Matched in any case: PowerShell's `$home` is the home directory too. PowerShell
- * also writes `$env:X` in braces, `${env:X}`.
+ * also writes `$env:X` in braces, `${env:X}`. The lookahead also allows trailing dots and spaces
+ * before the separator (`$env:CODEDEN_HOME.\codeden.db` is the home on Windows, where Win32
+ * strips them; without it the variable stayed unexpanded and the path read as any other (#94 review)).
  */
 const HOME_VARS =
-  /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$\{env:USERPROFILE\}|%USERPROFILE%)(?=$|[\\/])/i;
+  /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$\{env:USERPROFILE\}|%USERPROFILE%)(?=[. ]*(?:$|[\\/]))/i;
 /**
  * Temp variables. Shell names are case-sensitive, so `$tmp` (a common name for what `mktemp`
  * printed) is not the temp directory; PowerShell's and cmd's names are not.
  */
 const TEMP_VARS = [
-  /^(\$TMPDIR|\$\{TMPDIR\}|\$TEMP|\$\{TEMP\}|\$TMP|\$\{TMP\})(?=$|[\\/])/,
-  /^(\$env:TEMP|\$env:TMP|\$\{env:TEMP\}|\$\{env:TMP\}|%TEMP%|%TMP%)(?=$|[\\/])/i,
+  /^(\$TMPDIR|\$\{TMPDIR\}|\$TEMP|\$\{TEMP\}|\$TMP|\$\{TMP\})(?=[. ]*(?:$|[\\/]))/,
+  /^(\$env:TEMP|\$env:TMP|\$\{env:TEMP\}|\$\{env:TMP\}|%TEMP%|%TMP%)(?=[. ]*(?:$|[\\/]))/i,
 ];
 /**
  * CodeDen's home variable: case-sensitive in POSIX shells only. Agents don't inherit it
@@ -133,8 +135,8 @@ const TEMP_VARS = [
  * CodeDen's home.
  */
 const CODEDEN_HOME_VARS = [
-  /^(\$CODEDEN_HOME|\$\{CODEDEN_HOME\})(?=$|[\\/])/,
-  /^(\$env:CODEDEN_HOME|\$\{env:CODEDEN_HOME\}|%CODEDEN_HOME%)(?=$|[\\/])/i,
+  /^(\$CODEDEN_HOME|\$\{CODEDEN_HOME\})(?=[. ]*(?:$|[\\/]))/,
+  /^(\$env:CODEDEN_HOME|\$\{env:CODEDEN_HOME\}|%CODEDEN_HOME%)(?=[. ]*(?:$|[\\/]))/i,
 ];
 
 /**
@@ -160,7 +162,8 @@ function expand(target: string, ctx: PathContext): string {
   const here = hereLength(value, ctx);
   if (here > 0) value = (ctx.dir ?? ctx.cwd) + value.slice(here);
   const home = homeOf(ctx);
-  if (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) {
+  // `~`, `~/…`, and the trailing-dot/space spellings (`~.\…` is the home on Windows too, #94 review).
+  if (/^~(?=$|[\\/]|[. ]+(?:$|[\\/]))/.test(value)) {
     value = home + value.slice(1);
   }
   value = value.replace(HOME_VARS, home);

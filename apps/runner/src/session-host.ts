@@ -382,11 +382,16 @@ export class SessionHost {
     const hosted = this.get(cmd.sessionId);
     this.touch(hosted);
     const { session } = hosted;
-    const change: { model?: string | null; effort?: typeof cmd.effort; speed?: typeof cmd.speed } =
-      {};
+    const change: {
+      model?: string | null;
+      effort?: typeof cmd.effort;
+      speed?: typeof cmd.speed;
+      modelMayTrain?: boolean;
+    } = {};
     if (cmd.model !== undefined) change.model = cmd.model;
     if (cmd.effort !== undefined) change.effort = cmd.effort;
     if (cmd.speed !== undefined) change.speed = cmd.speed;
+    if (cmd.modelMayTrain !== undefined) change.modelMayTrain = cmd.modelMayTrain;
     const turnSettings = Object.keys(change).length > 0;
     if (turnSettings && !session.configure) {
       throw new CommandError("unsupported", "This provider cannot change turn settings live");

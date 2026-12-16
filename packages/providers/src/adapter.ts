@@ -164,6 +164,11 @@ export interface SessionConfigChange {
   model?: string | null;
   effort?: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /**
+   * Whether the new model is known to may train (#10, #94): sent with a model change so the
+   * session's policy rechecks it from the next turn instead of keeping the label from open.
+   */
+  modelMayTrain?: boolean;
 }
 
 /**

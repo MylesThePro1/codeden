@@ -148,6 +148,7 @@ export class OpenCodeSession implements ProviderSession {
   /** Model/effort for the next turn on; OpenCode switches the session's model. */
   async configure(change: SessionConfigChange): Promise<void> {
     this.models.queue(change);
+    if (change.modelMayTrain !== undefined) this.policy.setModelMayTrain(change.modelMayTrain);
   }
 
   /** Applies from the next permission request, inside a running turn too (`liveAutonomy`). */

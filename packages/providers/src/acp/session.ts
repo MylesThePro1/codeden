@@ -134,6 +134,7 @@ export class AcpSession implements ProviderSession {
   async configure(change: SessionConfigChange): Promise<void> {
     if (change.model !== undefined) this.nextModel = change.model;
     if (change.effort !== undefined) this.nextEffort = change.effort;
+    if (change.modelMayTrain !== undefined) this.policy.setModelMayTrain(change.modelMayTrain);
   }
 
   /** Applies from the next permission request; read-only also switches to the read-only mode. */
