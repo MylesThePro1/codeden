@@ -40,7 +40,7 @@ import { formatCombo, type ShortcutId, shortcut } from "@/lib/shortcuts";
 import { useLayoutStore } from "@/stores/layout";
 import { useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
-import { PaletteTranscripts, paletteFilter } from "./palette-transcripts";
+import { PaletteSavedSearches, PaletteTranscripts, paletteFilter } from "./palette-transcripts";
 import { ProjectTile } from "./sidebar/project-group";
 
 const SETTINGS = [
@@ -272,6 +272,7 @@ export function CommandPalette() {
                 />
               ))}
           </CommandGroup>
+          <PaletteSavedSearches close={() => setOpen(false)} />
           <PaletteTranscripts search={search} close={() => setOpen(false)} />
           <CommandSeparator />
           <CommandGroup heading="Actions">

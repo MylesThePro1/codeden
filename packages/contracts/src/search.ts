@@ -87,6 +87,42 @@ export const TranscriptSearchHit = z.object({
 });
 export type TranscriptSearchHit = z.infer<typeof TranscriptSearchHit>;
 
+/** Most saved searches kept (§13); the oldest are deleted by hand, never silently. */
+export const SAVED_TRANSCRIPT_SEARCH_MAX = 50;
+
+/**
+ * A transcript search the user saved on the results page (§13): its query and filters under a
+ * name, to re-run from the page or the command palette. Stored in the settings
+ * (`Settings.search.saved`), like the model picker's favourites, so it is the same on every
+ * device that signs in to this server.
+ */
+export const SavedTranscriptSearch = z.object({
+  /** Client-generated id; unique within the saved list. */
+  id: Id,
+  /** What the saved search is called in the list and the palette. The query itself is the default. */
+  name: z.string().trim().min(1).max(80),
+  /** What to look for, as in `TranscriptSearchQuery.q`. */
+  q: z.string().trim().min(1).max(200),
+  /** Only sessions of this project. */
+  projectId: Id.optional(),
+  /** Only sessions with this role (§8.1). */
+  role: Role.optional(),
+  /** Whether matches in archived sessions are included (they are by default). */
+  includeArchived: z.boolean().default(true),
+  /** When it was saved. */
+  createdAt: Timestamp,
+});
+export type SavedTranscriptSearch = z.infer<typeof SavedTranscriptSearch>;
+
+/** The saved searches: at most `SAVED_TRANSCRIPT_SEARCH_MAX`, ids unique. */
+export const SavedTranscriptSearches = z
+  .array(SavedTranscriptSearch)
+  .max(SAVED_TRANSCRIPT_SEARCH_MAX)
+  .refine((list) => new Set(list.map((s) => s.id)).size === list.length, {
+    message: "Saved search ids must be unique",
+  });
+export type SavedTranscriptSearches = z.infer<typeof SavedTranscriptSearches>;
+
 /** `GET /api/search/transcripts` response: newest matches first. */
 export const TranscriptSearchResponse = z.object({
   /** The query as searched (trimmed, without control characters). */

@@ -1,9 +1,15 @@
-import type { Role, TranscriptSearchHit } from "@codeden/contracts";
+import {
+  type Role,
+  SAVED_TRANSCRIPT_SEARCH_MAX,
+  type SavedTranscriptSearch,
+  type TranscriptSearchHit,
+} from "@codeden/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Loader2, SearchX, TextSearch } from "lucide-react";
+import { Bookmark, Check, Loader2, SearchX, TextSearch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
+import { SavedSearchChips, SaveSearchDialog } from "@/components/search/saved-searches";
 import { SnippetText } from "@/components/search/snippet-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,11 +26,14 @@ import { ago } from "@/lib/format";
 import { useProject, useSession, useSnapshotData } from "@/lib/queries";
 import {
   canSearchTranscripts,
+  findSavedSearch,
   hitKindLabel,
   hitLinkSearch,
   roleBadge,
+  savedSearchSummary,
   type TranscriptSearchFilters,
   useDebouncedValue,
+  useSavedTranscriptSearches,
   useTranscriptSearchPages,
 } from "@/lib/search";
 import { PageHeader } from "./page-header";
@@ -217,10 +226,25 @@ function Filters({
  * Transcript search results (§13): every match for `q`, newest first, a page at a time, with
  * its session, project, role, archived state, a highlighted snippet and when it was said.
  * Filters by project and role and can leave out archived sessions. A match opens its session
- * there (and a subagent's thread at the item).
+ * there (and a subagent's thread at the item). The current search can be saved under a name
+ * (with its filters) and re-run from the saved chips or the command palette.
  */
 export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearchFilters }) {
   const navigate = useNavigate();
+  const { saved, save, remove } = useSavedTranscriptSearches();
+  const [saveOpen, setSaveOpen] = useState(false);
+  const activeSaved = findSavedSearch(
+    saved,
+    q
+      ? {
+          q,
+          projectId: filters.projectId,
+          role: filters.role,
+          includeArchived: filters.includeArchived,
+        }
+      : { q: "" },
+  );
+  const filterProject = useProject(filters.projectId);
   const [text, setText] = useState(q);
   const settled = useDebouncedValue(text, 250);
   const lastSettled = useRef(settled);
@@ -246,17 +270,41 @@ export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearc
       />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
-          <div className="relative mb-3">
-            <TextSearch className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              autoFocus
-              type="search"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="webhook retry, prisma migrate, src/cart…"
-              aria-label="Search transcripts"
-              className="h-10 pl-9"
-            />
+          <div className="mb-3 flex items-start gap-2">
+            <div className="relative min-w-0 flex-1">
+              <TextSearch className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                autoFocus
+                type="search"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="webhook retry, prisma migrate, src/cart…"
+                aria-label="Search transcripts"
+                className="h-10 pl-9"
+              />
+            </div>
+            {activeSaved ? (
+              <Button
+                variant="outline"
+                className="h-10 shrink-0"
+                disabled
+                title={`Saved as “${activeSaved.name}”`}
+              >
+                <Check />
+                Saved
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                className="h-10 shrink-0"
+                disabled={!canSearchTranscripts(q)}
+                title="Save this search and its filters to re-run later"
+                onClick={() => setSaveOpen(true)}
+              >
+                <Bookmark />
+                Save search
+              </Button>
+            )}
           </div>
           <Filters
             filters={filters}
@@ -264,7 +312,37 @@ export function SearchPage({ q, filters }: { q: string; filters: TranscriptSearc
               navigate({ to: "/search", search: toSearch(q, next), replace: true })
             }
           />
+          <SavedSearchChips
+            saved={saved}
+            activeId={activeSaved?.id}
+            onApply={(s: SavedTranscriptSearch) =>
+              navigate({
+                to: "/search",
+                search: toSearch(s.q, {
+                  projectId: s.projectId,
+                  role: s.role,
+                  includeArchived: s.includeArchived,
+                }),
+              })
+            }
+            onRemove={remove}
+          />
           <Results q={q} filters={filters} />
+          <SaveSearchDialog
+            open={saveOpen}
+            onOpenChange={setSaveOpen}
+            q={q}
+            summary={savedSearchSummary(
+              {
+                projectId: filters.projectId,
+                role: filters.role,
+                includeArchived: filters.includeArchived,
+              },
+              filterProject?.name,
+            )}
+            full={saved.length >= SAVED_TRANSCRIPT_SEARCH_MAX}
+            onSave={(name) => save(name, { q, ...filters })}
+          />
         </div>
       </div>
     </>

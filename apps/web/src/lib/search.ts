@@ -1,12 +1,24 @@
 import {
+  cleanSearchQuery,
   type Role,
+  SAVED_TRANSCRIPT_SEARCH_MAX,
+  type SavedTranscriptSearch,
   type Session,
+  type Settings,
+  type Snapshot,
   TRANSCRIPT_SEARCH_MIN_TERM,
   type TranscriptSearchHit,
 } from "@codeden/contracts";
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useClient } from "./api";
+import { snapshotKey, useSnapshotData } from "./queries";
 
 /** True when the query has a term long enough to search transcripts with (3+ characters). */
 export function canSearchTranscripts(q: string): boolean {
@@ -194,4 +206,140 @@ export function roleBadge(role: Session["role"]): string | null {
   if (role === "pm") return "PM";
   if (role === "orchestrator") return "Orchestrator";
   return null;
+}
+
+/** A query with its filters, ready to save (the name is chosen when saving). */
+export interface TranscriptSearchToSave {
+  q: string;
+  projectId?: string;
+  role?: Role;
+  includeArchived?: boolean;
+}
+
+/** The query as stored and compared: cleaned, with runs of whitespace collapsed to one space. */
+export function normalizeSavedQuery(q: string): string {
+  return cleanSearchQuery(q).replace(/\s+/g, " ");
+}
+
+/**
+ * Whether two searches are the same search: the same normalized query and the same filters
+ * (archived sessions included unless left out), so saving the search already on screen is a
+ * no-op instead of a duplicate.
+ */
+export function sameTranscriptSearch(
+  a: TranscriptSearchToSave,
+  b: TranscriptSearchToSave,
+): boolean {
+  return (
+    normalizeSavedQuery(a.q) === normalizeSavedQuery(b.q) &&
+    (a.projectId || undefined) === (b.projectId || undefined) &&
+    (a.role || undefined) === (b.role || undefined) &&
+    (a.includeArchived !== false) === (b.includeArchived !== false)
+  );
+}
+
+/** The saved search matching `toSave`, if that exact search was saved before. */
+export function findSavedSearch(
+  saved: readonly SavedTranscriptSearch[],
+  toSave: TranscriptSearchToSave,
+): SavedTranscriptSearch | undefined {
+  return saved.find((s) => sameTranscriptSearch(s, toSave));
+}
+
+/**
+ * What a saved search is filtered to, in a phrase ("Work project · PMs · no archived"), or
+ * nothing when it searches everything. `projectName` names a project filter; without it a
+ * project-filtered search just says so.
+ */
+export function savedSearchSummary(
+  saved: { projectId?: string; role?: Role; includeArchived?: boolean },
+  projectName?: string,
+): string {
+  const parts: string[] = [];
+  if (saved.projectId) parts.push(projectName ?? "One project");
+  if (saved.role)
+    parts.push(
+      saved.role === "pm" ? "PMs" : saved.role === "orchestrator" ? "Orchestrator" : "Agents",
+    );
+  if (saved.includeArchived === false) parts.push("no archived");
+  return parts.join(" · ");
+}
+
+type SearchSettings = Settings["search"];
+const NO_SAVED: SearchSettings = { saved: [] };
+const readSaved = (s: Snapshot | undefined): SearchSettings => s?.settings.search ?? NO_SAVED;
+
+/**
+ * The saved transcript searches (`settings.search.saved`, §13) and how to change them: a change
+ * shows at once (the snapshot is updated in place) and is then saved, as with the model picker's
+ * lists. Saving a search that is already saved, or past the cap, changes nothing and says so.
+ */
+export function useSavedTranscriptSearches() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const { saved } = useSnapshotData(readSaved, NO_SAVED);
+  const current = () => readSaved(queryClient.getQueryData<Snapshot>(snapshotKey)).saved;
+
+  const applyList = (next: SavedTranscriptSearch[]) => {
+    queryClient.setQueryData<Snapshot>(snapshotKey, (s) =>
+      s ? { ...s, settings: { ...s.settings, search: { saved: next } } } : s,
+    );
+    client.updateSettings({ search: { saved: next } }).catch((e: Error) => {
+      toast.error("Saved search not saved", { description: e.message });
+      void queryClient.invalidateQueries({ queryKey: snapshotKey });
+    });
+  };
+
+  /** Save a search under `name`; null (with a toast saying why) when it is already saved or the list is full. */
+  const save = (name: string, toSave: TranscriptSearchToSave): SavedTranscriptSearch | null => {
+    const list = current();
+    const existing = findSavedSearch(list, toSave);
+    if (existing) {
+      toast(`“${existing.name}” is already saved`);
+      return null;
+    }
+    if (list.length >= SAVED_TRANSCRIPT_SEARCH_MAX) {
+      toast.error("Saved searches are full", {
+        description: `Delete one first (at most ${SAVED_TRANSCRIPT_SEARCH_MAX} are kept).`,
+      });
+      return null;
+    }
+    const entry: SavedTranscriptSearch = {
+      id: `saved_${crypto.randomUUID()}`,
+      name: name.trim(),
+      q: normalizeSavedQuery(toSave.q),
+      ...(toSave.projectId ? { projectId: toSave.projectId } : {}),
+      ...(toSave.role ? { role: toSave.role } : {}),
+      includeArchived: toSave.includeArchived !== false,
+      createdAt: new Date().toISOString(),
+    };
+    applyList([...list, entry]);
+    toast.success(`Saved “${entry.name}”`);
+    return entry;
+  };
+
+  /** Delete a saved search; the toast's Undo puts it back where it was. */
+  const remove = (id: string) => {
+    const list = current();
+    const at = list.findIndex((s) => s.id === id);
+    if (at < 0) return;
+    applyList(list.filter((s) => s.id !== id));
+    toast(`Deleted “${list[at]?.name}”`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          const now = current();
+          if (now.some((s) => s.id === id) || now.length >= SAVED_TRANSCRIPT_SEARCH_MAX) return;
+          applyList([...now.slice(0, at), list[at] as SavedTranscriptSearch, ...now.slice(at)]);
+        },
+      },
+    });
+  };
+
+  return {
+    saved,
+    save,
+    remove,
+    find: (toSave: TranscriptSearchToSave) => findSavedSearch(current(), toSave),
+  };
 }

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   cleanSearchQuery,
   foldSearchText,
+  SAVED_TRANSCRIPT_SEARCH_MAX,
+  SavedTranscriptSearch,
+  SavedTranscriptSearches,
   searchMatchRanges,
   searchTerms,
   TranscriptSearchQuery,
@@ -88,6 +91,53 @@ describe("transcript search contracts", () => {
       const parsed = TranscriptSearchQuery.safeParse({ q: "deploy", ...bad });
       expect(parsed.success, JSON.stringify(bad)).toBe(false);
     }
+  });
+});
+
+describe("saved transcript searches", () => {
+  const saved = {
+    id: "saved_1",
+    name: "Webhook retries",
+    q: "webhook retry",
+    projectId: "p1",
+    role: "agent" as const,
+    includeArchived: false,
+    createdAt: "2026-12-15T10:00:00.000Z",
+  };
+
+  it("round-trips a saved search with its filters", () => {
+    roundTrip(SavedTranscriptSearch, saved);
+    roundTrip(SavedTranscriptSearches, [saved]);
+    // Archived sessions are included by default, as in a search query.
+    expect(SavedTranscriptSearch.parse({ ...saved, includeArchived: undefined })).toMatchObject({
+      includeArchived: true,
+    });
+    // Names and queries are trimmed.
+    expect(
+      SavedTranscriptSearch.parse({ ...saved, name: " Webhook retries ", q: " cart " }),
+    ).toMatchObject({
+      name: "Webhook retries",
+      q: "cart",
+    });
+  });
+
+  it("rejects empty or over-long names and queries, bad filters, duplicate ids and too many", () => {
+    for (const bad of [
+      { ...saved, name: "   " },
+      { ...saved, name: "x".repeat(81) },
+      { ...saved, q: "   " },
+      { ...saved, q: "x".repeat(201) },
+      { ...saved, role: "boss" },
+      { ...saved, createdAt: "yesterday" },
+    ]) {
+      expect(SavedTranscriptSearch.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(SavedTranscriptSearches.safeParse([saved, saved]).success).toBe(false);
+    const tooMany = Array.from({ length: SAVED_TRANSCRIPT_SEARCH_MAX + 1 }, (_, i) => ({
+      ...saved,
+      id: `saved_${i}`,
+    }));
+    expect(SavedTranscriptSearches.safeParse(tooMany).success).toBe(false);
   });
 });
 

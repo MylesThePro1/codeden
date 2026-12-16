@@ -1,22 +1,25 @@
 import type { TranscriptSearchHit } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { defaultFilter } from "cmdk";
-import { TextSearch } from "lucide-react";
+import { Bookmark, TextSearch } from "lucide-react";
 import { StatusDot } from "@/components/common/status-dot";
 import { SnippetText } from "@/components/search/snippet-text";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { ageShort } from "@/lib/format";
-import { useProject, useSession } from "@/lib/queries";
+import { useProject, useSession, useSnapshotData } from "@/lib/queries";
 import {
   canSearchTranscripts,
   hitKindLabel,
   hitLinkSearch,
   roleBadge,
+  savedSearchSummary,
+  useSavedTranscriptSearches,
   useTranscriptSearch,
 } from "@/lib/search";
 
 const HIT = "transcript-hit:";
 const ALL = "transcript-all:";
+const SAVED = "saved-search:";
 
 /**
  * The palette's filter: transcript rows are already matches (the server searched), so they
@@ -120,6 +123,52 @@ export function PaletteTranscripts({ search, close }: { search: string; close: (
           Search all transcripts for <span className="font-medium">“{q}”</span>
         </span>
       </CommandItem>
+    </CommandGroup>
+  );
+}
+
+/**
+ * The saved transcript searches (§13) in the palette: matched by name and query like any other
+ * row, each opening the results page with its query and filters in the URL.
+ */
+export function PaletteSavedSearches({ close }: { close: () => void }) {
+  const navigate = useNavigate();
+  const { saved } = useSavedTranscriptSearches();
+  const projects = useSnapshotData((s) => s.projects, []);
+  if (saved.length === 0) return null;
+  const projectName = (id?: string) => projects.find((p) => p.id === id)?.name;
+  return (
+    <CommandGroup heading="Saved searches">
+      {saved.map((s) => {
+        const summary = savedSearchSummary(s, projectName(s.projectId));
+        return (
+          <CommandItem
+            key={s.id}
+            value={`${SAVED}${s.id} ${s.name} ${s.q} ${summary}`}
+            onSelect={() => {
+              close();
+              navigate({
+                to: "/search",
+                search: {
+                  q: s.q,
+                  ...(s.projectId ? { project: s.projectId } : {}),
+                  ...(s.role ? { role: s.role } : {}),
+                  ...(s.includeArchived === false ? { archived: false as const } : {}),
+                },
+              });
+            }}
+            className="gap-2.5"
+          >
+            <span className="flex size-4 items-center justify-center text-muted-foreground [&_svg]:size-4">
+              <Bookmark />
+            </span>
+            <span className="min-w-0 truncate">{s.name}</span>
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
+              {s.name === s.q ? summary : `“${s.q}”${summary ? ` · ${summary}` : ""}`}
+            </span>
+          </CommandItem>
+        );
+      })}
     </CommandGroup>
   );
 }
