@@ -61,6 +61,8 @@ const capabilities: ProviderCapabilities = {
   readOnly: true,
   compact: true,
   projectModels: true,
+  // The shared utility server makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
 };
 
 export interface OpenCodeAdapterOptions {
@@ -83,6 +85,8 @@ export interface OpenCodeAdapterOptions {
   idleTimeoutMs?: number;
   /** Waits before retrying a step that hit the shared OpenCode database's contention (#16). */
   databaseRetryDelaysMs?: readonly number[];
+  /** Timeout of each HTTP request to a session's or the utility server (tests shorten it). */
+  requestTimeoutMs?: number;
 }
 
 /** OpenCode through a private `opencode serve` per session, over its v2 HTTP API (§7.2). */
@@ -191,6 +195,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(this.options.databaseRetryDelaysMs
         ? { databaseRetryDelaysMs: this.options.databaseRetryDelaysMs }
         : {}),
+      ...(this.options.requestTimeoutMs !== undefined
+        ? { requestTimeoutMs: this.options.requestTimeoutMs }
+        : {}),
     });
     try {
       await session.start();
@@ -206,6 +213,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(this.options.catalog ? { catalog: this.options.catalog } : {}),
       ...(this.options.utilityIdleMs !== undefined
         ? { idleCloseMs: this.options.utilityIdleMs }
+        : {}),
+      ...(this.options.requestTimeoutMs !== undefined
+        ? { requestTimeoutMs: this.options.requestTimeoutMs }
         : {}),
     });
     return this.utility;

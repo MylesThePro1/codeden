@@ -7,6 +7,7 @@ import {
   type FactoryItem,
   type FactoryLimits,
   type FactoryLoop,
+  type FactoryNeedKind,
   factoryNeed,
   factoryNeedLabel,
   HELD_FOLLOW_UP_DAYS,
@@ -92,7 +93,8 @@ export async function writeDigest(
 export function needsYouItems(ctx: FactoryContext, projectId: string): DigestNeed[] {
   const now = ctx.now().getTime();
   const specs = ctx.store.items(projectId, ["building"]).filter(specPending);
-  return [...ctx.store.items(projectId, OWNED_STAGES), ...specs].flatMap((item) => {
+  const splits = ctx.store.items(projectId, ["backlog"]).filter((i) => i.splitProposal !== null);
+  return [...ctx.store.items(projectId, OWNED_STAGES), ...specs, ...splits].flatMap((item) => {
     const open = ownedPr(ctx, item);
     const kind = factoryNeed(item, {
       now,
@@ -100,19 +102,22 @@ export function needsYouItems(ctx: FactoryContext, projectId: string): DigestNee
       recovering: recoverable(item),
       stoppedOnPurpose: endedByStop(item),
       specPending: specPending(item),
+      splitPending: item.splitProposal !== null,
     });
     if (!kind) return [];
     const need = factoryNeedLabel(kind, {
       attempts: item.attempts,
       prNumber: open?.number ?? null,
     });
-    return [{ item, need }];
+    return [{ item, kind, need }];
   });
 }
 
 /** An item that waits on a person, and what it needs. */
 export interface DigestNeed {
   item: FactoryItem;
+  /** What a person has to do (`factoryNeed`); kept so callers can tell stuck work from an answer owed. */
+  kind: FactoryNeedKind;
   need: string;
 }
 

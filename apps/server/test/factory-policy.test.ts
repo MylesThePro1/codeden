@@ -98,19 +98,15 @@ describe("factory policy (§10.1)", () => {
   it("queues repairs of main, then people's issues by age, then the scout's by priority", () => {
     const at = (min: number) => new Date(Date.UTC(2026, 10, 11, 14, min)).toISOString();
     const queued = [
-      { id: "scout normal", source: "discovery", score: 0.6, createdAt: at(1) },
-      { id: "person later", source: "issue", score: null, createdAt: at(5) },
-      { id: "scout high", source: "discovery", score: 0.9, createdAt: at(2) },
-      { id: "failed check", source: "failed_check", score: 0.9, createdAt: at(9) },
-      { id: "person earlier", source: "issue", score: null, createdAt: at(0) },
+      { id: "scout normal", source: "discovery", score: 0.6, createdAt: at(1), dueAt: null },
+      { id: "person later", source: "issue", score: null, createdAt: at(5), dueAt: null },
+      { id: "scout high", source: "discovery", score: 0.9, createdAt: at(2), dueAt: null },
+      { id: "failed check", source: "failed_check", score: 0.9, createdAt: at(9), dueAt: null },
+      { id: "person earlier", source: "issue", score: null, createdAt: at(0), dueAt: null },
     ] as const;
-    expect([...queued].sort(queueOrder).map((i) => i.id)).toEqual([
-      "failed check",
-      "person earlier",
-      "person later",
-      "scout high",
-      "scout normal",
-    ]);
+    expect([...queued].sort((a, b) => queueOrder(a, b, new Date(at(10)))).map((i) => i.id)).toEqual(
+      ["failed check", "person earlier", "person later", "scout high", "scout normal"],
+    );
   });
 
   it("picks a reviewer on a different provider from the author, falling back with a note", () => {

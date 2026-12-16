@@ -59,7 +59,7 @@ export function ViewModeToggle({ view }: { view: ViewMode }) {
             data-mode={o.id}
             data-testid={`factory-view-mode-${o.id}`}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
+              "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11 [&_svg]:size-3.5",
               on && "bg-background text-foreground shadow-sm",
             )}
           >

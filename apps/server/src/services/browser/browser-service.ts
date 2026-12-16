@@ -73,7 +73,12 @@ export class BrowserService {
   ): Promise<RunnerCommandResult<N>> {
     const cmd = command as RunnerCommandOf<Extract<RunnerCommandName, `browser.${string}`>>;
     const { sessionId } = cmd;
-    const kind = cmd.name === "browser.mouse" ? cmd.action : cmd.name.split(".")[1];
+    const kind =
+      cmd.name === "browser.mouse"
+        ? cmd.action
+        : cmd.name === "browser.appTest"
+          ? "app_test"
+          : cmd.name.split(".")[1];
     const action = BrowserAgentAction.safeParse(kind).data;
     return this.agentActivity.track(sessionId, action, async () => {
       // Follow deliberate interactions on another tab. Background reads stay in the background.

@@ -29,6 +29,18 @@ export const InboxItemKind = z.enum([
    */
   "spot_check",
   /**
+   * A proposed split of a factory issue (#649, `FactoryTuning.splitIssues` "propose"): the pieces
+   * the factory would file as child issues, waiting for the user to confirm or reject. Nothing is
+   * filed, and the issue does not build, until it is confirmed.
+   */
+  "split_proposal",
+  /**
+   * A factory work item whose due date (#31) is within 24 hours or past: one notice per item and
+   * due date ("Due soon: …", then "Overdue: …" in the same item), resolved when the due date is
+   * cleared or the item finishes. Nothing waits on it.
+   */
+  "due_warning",
+  /**
    * `.codeden/project.json` setup commands that changed since a person last saw them (§9 setup
    * scripts): held in new worktrees until the user allows them. One item per project and command
    * list, so a change asks once. Resolved: allowed, they run in new worktrees from then on.

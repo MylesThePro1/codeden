@@ -12,9 +12,11 @@ import type { HomePaths } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
+import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
+import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
@@ -29,6 +31,8 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { GithubServicePort } from "./orchestration/github-port";
+import { ModelHealth } from "./orchestration/model-health";
+import { ModelHealthStore } from "./orchestration/model-health-store";
 import {
   type OrchestrationOptions,
   OrchestrationService,
@@ -39,6 +43,7 @@ import { FactoryPreviews } from "./preview/preview";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
+import { findModel } from "./providers/model-choice";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -47,6 +52,7 @@ import {
   singleRunner,
 } from "./runner-port";
 import type { SecretStore } from "./secrets";
+import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
@@ -54,6 +60,7 @@ import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
+import { PrWatchService } from "./sessions/pr-watch";
 import { QuestionBroker } from "./sessions/questions";
 import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
@@ -140,8 +147,15 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** Shorter auto-compact waits and clock (tests). */
+  autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
+  /** Cross-provider delegation from a session (#88): cap and stall thresholds (defaults in contracts). */
+  delegate?: Pick<
+    DelegateServiceDeps,
+    "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
+  >;
   log?: (message: string) => void;
 }
 
@@ -179,6 +193,8 @@ export interface AppServices {
   artifacts: ArtifactService;
   /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
   browser: BrowserService;
+  /** Recorded app tests (#96): run, persist and list them. */
+  appTest: AppTestService;
   /** `generate_image` engines, caps and the settings test (§12.5). */
   images: ImageService;
   /** Optional cloud text to speech and transcription (§11.3). */
@@ -213,10 +229,16 @@ export interface AppServices {
   generatedImages: GeneratedImages;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
+  /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
+  prWatch: PrWatchService;
   /** Continues agent sessions after transient failures and usage limits. */
   autoRetry: AutoRetry;
+  /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
+  autoCompact: AutoCompact;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
+  delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
   userHome: string;
@@ -283,7 +305,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
-    allocated: (path) => meter.invalidate(path),
+    allocated: (path) => {
+      meter.invalidate(path);
+      worktreeCleanup.storage.invalidateReport();
+    },
     beforeAllocate: async () => {
       const policy = opts.settings.get().worktrees;
       if (!(await meter.blocked(policy))) return;
@@ -323,6 +348,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   sessions = new SessionService({
     repo: sessionRepo,
+    store: opts.store,
     projects,
     runner: opts.runner,
     runners,
@@ -336,6 +362,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    log: opts.log,
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -354,6 +381,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const delegate = new DelegateService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    sessions,
+    providersOf: (sessionId) => runners.forSession(sessionId).providers(),
+    ...opts.delegate,
+    log: opts.log,
+  });
   const queue = new QueueService({
     outbox,
     repo: sessionRepo,
@@ -385,6 +422,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    // The work queue's row actions ride the PM notice rail and the factory, both created
+    // below; the getters run only when an action is taken (the automations pattern).
+    pmRail: () => services.orchestration,
+    factoryRail: () => ({
+      itemForWork: (projectId, kind, number) =>
+        services.factory.itemForWork(projectId, kind, number),
+      admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
+      tick: (projectId) => services.factory.checkNow(projectId),
+    }),
     ...opts.github,
     log: opts.log,
   });
@@ -430,6 +476,39 @@ export function createServices(opts: ServicesOptions): AppServices {
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
   });
+  // Model health (#80): one registry for the whole server, persisted in `model_health`.
+  // The probe honours `capabilities.healthProbe`: a minimal one-shot request (OpenCode's
+  // shares its one utility server) or, where that is all there is, the provider's catalog.
+  // A provider with neither is never declared recovered on a guess.
+  const modelHealth = new ModelHealth({ store: new ModelHealthStore(opts.db) });
+  const healthOneShot = runnerOneShot(opts.runner);
+  const healthProbe = async (target: {
+    provider: string;
+    model: string | null;
+  }): Promise<boolean | undefined> => {
+    const provider = opts.runner.providers().find((p) => p.id === target.provider);
+    if (!provider) return false;
+    if (provider.capabilities.healthProbe === "one-shot") {
+      try {
+        const text = await healthOneShot.oneShot(target.provider, {
+          prompt: "Reply with OK.",
+          model: target.model ?? undefined,
+          timeoutMs: 15_000,
+        });
+        return text.trim().length > 0;
+      } catch {
+        return false;
+      }
+    }
+    if (provider.capabilities.healthProbe === "catalog") {
+      return target.model
+        ? findModel(provider, target.model) !== undefined
+        : provider.models.length > 0;
+    }
+    // No probe capability: cannot tell either way. Undefined records nothing, so the bench
+    // is neither extended nor cleared by non-attempts (#112 review).
+    return undefined;
+  };
   const orchestration = new OrchestrationService({
     db: opts.db,
     store: opts.store,
@@ -447,6 +526,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The factory is created below; a role's fallback and the digest ask it when needed.
     readyProviders: async () =>
       (await factory.providerChoices()).flatMap((c) => (c.runnable ? [c.id] : [])),
+    modelHealth,
+    healthProbe,
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     options: opts.orchestration,
     log: opts.log,
@@ -504,6 +585,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.unwatchedApprovals,
     log: opts.log,
   });
+  const browser = new BrowserService({
+    runner: opts.runner,
+    runners,
+    repo: sessionRepo,
+    settings: () => opts.settings.get(),
+    log: opts.log,
+  });
   const services: AppServices = {
     db: opts.db,
     store: opts.store,
@@ -538,11 +626,17 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     artifacts,
-    browser: new BrowserService({
+    browser,
+    appTest: new AppTestService({
       runner: opts.runner,
       runners,
+      db: opts.db,
+      store: opts.store,
       repo: sessionRepo,
-      settings: () => opts.settings.get(),
+      projects,
+      artifacts,
+      browser,
+      artifactsDir: opts.paths.artifacts,
       log: opts.log,
     }),
     updates: createUpdates(opts),
@@ -608,8 +702,16 @@ export function createServices(opts: ServicesOptions): AppServices {
       trustedAuthors,
       log: opts.log,
     }),
+    prWatch: new PrWatchService({
+      store: opts.store,
+      repo: sessionRepo,
+      send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      trustedAuthors,
+      log: opts.log,
+    }),
     providerHistory,
     checksLoop,
+    delegate,
     autoRetry: new AutoRetry({
       db: opts.db,
       store: opts.store,
@@ -618,6 +720,16 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
+      log: opts.log,
+    }),
+    autoCompact: new AutoCompact({
+      store: opts.store,
+      repo: sessionRepo,
+      settings: () => opts.settings.get(),
+      compact: (id) => sessions.compact(id),
+      hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      isChecking: (id) => checksLoop.isRunning(id),
+      ...opts.autoCompact,
       log: opts.log,
     }),
     configFiles: new ConfigFiles({

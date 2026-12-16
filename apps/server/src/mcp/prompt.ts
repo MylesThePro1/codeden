@@ -26,6 +26,7 @@ CodeDen tools are on the \`${MCP_SERVER_NAME}\` MCP server:
 - \`share_to_chat\`: show the user a file or image instead of describing it.
 - Browser (\`browser_navigate\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_press\`, \`browser_mouse\`, \`browser_select\`, \`browser_upload\`, \`browser_dialog\`, \`browser_screenshot\`, \`browser_logs\`, \`browser_wait\`, \`browser_evaluate\`, \`browser_open_dev_server\`): the same browser the user watches. Use it to check UI work: open the dev server, read the page with \`browser_snapshot\`, act on element refs, check \`browser_logs\` for errors. Where there is no useful ref (canvas, map, drag handle, hover menu), click, hover, drag or scroll at screenshot coordinates with \`browser_mouse\`. Choose options of \`<select>\` menus with \`browser_select\` and upload files with \`browser_upload\`, not by clicking. A page's alert, confirm or prompt waits for an answer: give it with \`browser_dialog\`. Call \`browser_screenshot\` with \`share: true\` for screenshots that show your result.
 - \`generate_image\` (when listed): create images into your worktree, e.g. \`public/hero.png\`.
+- \`delegate_task\`: hand one bounded piece of work to a child session on any provider/model (presets \`architect\` read-only plan, \`editor\` implement, \`review\` read-only review) and keep working; its result arrives async as one grouped message per group. Children never approve their own requests — approvals wait in the user's inbox and you are told when one waits. At most 3 children work for you at once; a delegate child cannot delegate further.
 - GitHub projects: \`create_pull_request\` pushes your branch and opens the PR (linked to your issue and this session); \`attach_evidence\` posts screenshots, files and test output on it, or on any issue (\`target\`); \`comment_on_issue\` and \`get_pr_status\` (checks, reviews, mergeability). For anything else on GitHub (reading or editing issues, labels, checks, reviews) use the \`gh\` CLI, which is signed in as the user. GitHub has no API for uploading images, so \`gh\` can't attach screenshots: post them with \`attach_evidence\` (pass the \`File:\` path \`browser_screenshot\` prints, a file in your worktree, or an \`artifactId\`), and reuse the image URLs it returns if you also edit an issue or PR description with \`gh\`.
 - If a CodeDen tool fails with "CodeDen server unreachable", CodeDen is restarting: wait a few seconds and call the same tool again.
 - \`finish\`: record the outcome and a short summary once your assigned task is done.
@@ -87,6 +88,8 @@ function starterLine(session: PromptSession): string | null {
       return "- An automation started this session, not the user, and nobody may be watching live. Your project manager sees your questions first; it answers what it can.";
     case "orchestrator":
       return "- The orchestrator started this session, not the user. Your project manager sees your questions first; it answers what it can.";
+    case "agent":
+      return "- Another agent session delegated this work to you. Your result returns to that session as one grouped message; finish with `finish` and put exactly what it asked for in the summary. Approvals and questions wait in the user's inbox — you cannot approve them yourself.";
   }
 }
 

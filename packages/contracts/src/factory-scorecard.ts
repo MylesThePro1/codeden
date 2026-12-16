@@ -75,6 +75,51 @@ export const FactoryScorecardRow = z.object({
 });
 export type FactoryScorecardRow = z.infer<typeof FactoryScorecardRow>;
 
+/**
+ * One provider and model as a builder or a reviewer, over non-archived projects, on the Control page
+ * (#35). The three outcomes partition `finished`: `accepted` merged with no revise round and
+ * was not reverted (the scorecard's first pass), `sentBack` merged only after revise rounds
+ * (a failed review or check sent it back) or was reverted after merging, and `failed` failed
+ * in the window from its own work. A row with `finished` 0 is a model a project's settings
+ * currently choose but that did no finished work in the window: it has no data, which is not
+ * the same as having finished work with no failures.
+ */
+export const FactoryModelScoreRow = z.object({
+  /** The builder or reviewer; null for work with no agent review (reviewer list only). */
+  agent: ScorecardAgent.nullable(),
+  /** Work that finished in the window: `accepted` + `sentBack` + `failed`. */
+  finished: z.int().nonnegative(),
+  /** Merged without a revise round and not reverted. */
+  accepted: z.int().nonnegative(),
+  /** Merged after at least one revise round, or reverted after merging. */
+  sentBack: z.int().nonnegative(),
+  /** Failed in the window because of its own work, without a merge. */
+  failed: z.int().nonnegative(),
+  /** Revise rounds over the finished work. */
+  reviseRounds: z.int().nonnegative(),
+  /** Projects the row counts finished work from, or that currently choose the model. */
+  projectIds: z.array(Id),
+});
+export type FactoryModelScoreRow = z.infer<typeof FactoryModelScoreRow>;
+
+/**
+ * `GET /api/factory/model-scores?days=30` (#35): the per-project scorecard's builder and
+ * reviewer outcomes summed across projects. Builders and reviewers are kept separate; each
+ * list is most finished work first, then most accepted.
+ */
+export const FactoryModelScores = z.object({
+  days: ScorecardDays,
+  /** Start of the window (`days` before the response was built). */
+  since: Timestamp,
+  /** Work that finished in the window, over either list. */
+  finished: z.int().nonnegative(),
+  /** By builder: provider and model. */
+  builders: z.array(FactoryModelScoreRow),
+  /** By reviewer: provider and model, or no agent review. */
+  reviewers: z.array(FactoryModelScoreRow),
+});
+export type FactoryModelScores = z.infer<typeof FactoryModelScores>;
+
 /** `GET /api/projects/:id/factory/scorecard`. Each list: most finished work first, then merges. */
 export const FactoryScorecard = z.object({
   projectId: Id,

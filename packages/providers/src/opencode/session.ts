@@ -12,7 +12,7 @@ import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
-import { seg } from "./client";
+import { isOpenCodeTransportFailure, seg } from "./client";
 import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
 import { mcpName, openCodeConfig, toPromptBody } from "./config";
 import { retryOnDatabaseContention } from "./database";
@@ -42,6 +42,8 @@ export interface OpenCodeSessionConfig {
   idleTimeoutMs?: number;
   /** Waits before retrying a step that hit the shared database's contention (tests shorten it). */
   databaseRetryDelaysMs?: readonly number[];
+  /** Timeout of each HTTP request to the server (tests shorten it). */
+  requestTimeoutMs?: number;
 }
 
 /**
@@ -118,6 +120,7 @@ export class OpenCodeSession implements ProviderSession {
         extraRoots: opts.additionalDirectories,
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
+        ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
       },
       opts.readOnly ?? false,
@@ -156,8 +159,9 @@ export class OpenCodeSession implements ProviderSession {
     this.turnPending = true;
     this.cancelIdleClose();
     const turnId = `turn-${randomUUID()}`;
+    let server: OpenCodeServer | undefined;
     try {
-      const server = await this.ensureServer();
+      server = await this.ensureServer();
       await this.applyModelChange(server);
       const route = await this.commands.resolve(input.text, server.client);
       this.mapper.pendingTurnId = turnId;
@@ -173,6 +177,7 @@ export class OpenCodeSession implements ProviderSession {
         this.mapper.endTurn({ type: "failed", message: errorMessage(error), code: "send_failed" });
       }
       this.turnPending = false;
+      if (server) this.dropWedgedServer(server, error);
       this.armIdleClose();
       throw error;
     }
@@ -191,8 +196,10 @@ export class OpenCodeSession implements ProviderSession {
     this.turnPending = true;
     this.cancelIdleClose();
     const turnId = `turn-${randomUUID()}`;
+    let used: OpenCodeServer | undefined;
     try {
       const server = await this.ensureServer();
+      used = server;
       this.mapper.pendingTurnId = turnId;
       await retryOnDatabaseContention(
         () => server.client.post(`/api/session/${seg(this.sessionId())}/compact`, {}),
@@ -210,6 +217,7 @@ export class OpenCodeSession implements ProviderSession {
         });
       }
       this.turnPending = false;
+      if (used) this.dropWedgedServer(used, error);
       this.armIdleClose();
       throw error;
     }
@@ -333,6 +341,9 @@ export class OpenCodeSession implements ProviderSession {
       }),
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
+      ...(this.config.requestTimeoutMs !== undefined
+        ? { requestTimeoutMs: this.config.requestTimeoutMs }
+        : {}),
     });
     try {
       if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
@@ -357,6 +368,10 @@ export class OpenCodeSession implements ProviderSession {
       this.armIdleClose();
       return server;
     } catch (error) {
+      // Detach first so the close is not read as a crash (`onExit` ignores a server that is
+      // no longer ours); the next send starts a fresh one and resumes (#64).
+      if (this.server === server) this.server = undefined;
+      this.stream = undefined;
       await server.close();
       throw error;
     }
@@ -492,6 +507,24 @@ export class OpenCodeSession implements ProviderSession {
   private cancelIdleClose(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
+  }
+
+  /**
+   * Drop a server that stopped answering (a transport failure, #64): detach and close it so
+   * the next send starts a fresh one and resumes the same OpenCode session. Never while work
+   * is on it — the same guard as the idle close (#4): a running turn, an open approval or
+   * question, a background shell or items still in progress keep the server, wedged or not.
+   * An HTTP answer (a model-level 4xx) is not a transport failure and never drops it.
+   */
+  private dropWedgedServer(server: OpenCodeServer, error: unknown): void {
+    if (!isOpenCodeTransportFailure(error)) return;
+    if (this.closed || this.server !== server || this.busy) return;
+    this.server = undefined;
+    this.liveShells.clear();
+    this.stream?.abort();
+    this.stream = undefined;
+    this.cancelIdleClose();
+    void server.close();
   }
 
   /**

@@ -1,4 +1,5 @@
 import {
+  dueState,
   type FactoryItem,
   type FactoryItemSource,
   type FactoryLimits,
@@ -52,18 +53,32 @@ const QUEUE_TIER: Record<FactoryItemSource, number> = {
   discovery: 2,
 };
 
+/** Where a due date puts its item within its tier (#31): due soon/overdue first (0). */
+function dueRank(dueAt: string | null | undefined, nowMs: number): number {
+  const state = dueState(dueAt, nowMs);
+  // Overdue and due-soon (`dueAt <= now + DUE_SOON_MS`) ahead of later-dated, ahead of undated.
+  return state === "overdue" || state === "due_soon" ? 0 : state === "scheduled" ? 1 : 2;
+}
+
 /**
- * The order free agents take queued work in (§10.1 Assign): repairs of the default branch
- * first, then the issues people filed, then the work the scout found; within each, by priority
- * (the scout's, a failed check's), then age. People's issues carry no priority, so ranking by
- * priority alone would put every scout finding ahead of every issue a person filed.
+ * The order free agents take queued work in (§10.1 Assign; the Factory view's backlog uses the
+ * same order): repairs of the default branch first, then the issues people filed, then the work
+ * the scout found; within each tier, by due date (#31) — items overdue or due within
+ * `DUE_SOON_MS` (24 hours) of `now` ahead of later-dated items, which are ahead of undated ones —
+ * then by priority (the scout's, a failed check's), then age. People's issues carry no priority,
+ * so ranking by priority alone would put every scout finding ahead of every issue a person filed.
+ * A due date never promotes an item above its source tier, and this only reorders who takes the
+ * next free slot: no work runs in parallel because of it.
  */
 export function queueOrder(
-  a: Pick<FactoryItem, "source" | "score" | "createdAt">,
-  b: Pick<FactoryItem, "source" | "score" | "createdAt">,
+  a: Pick<FactoryItem, "source" | "score" | "createdAt" | "dueAt">,
+  b: Pick<FactoryItem, "source" | "score" | "createdAt" | "dueAt">,
+  now: Date | number = Date.now(),
 ): number {
+  const nowMs = now instanceof Date ? now.getTime() : now;
   return (
     QUEUE_TIER[a.source] - QUEUE_TIER[b.source] ||
+    dueRank(a.dueAt, nowMs) - dueRank(b.dueAt, nowMs) ||
     (b.score ?? 0.5) - (a.score ?? 0.5) ||
     a.createdAt.localeCompare(b.createdAt)
   );

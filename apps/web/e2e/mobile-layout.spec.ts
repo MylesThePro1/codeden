@@ -101,6 +101,7 @@ for (const size of SIZES) {
         ["session", `/sessions/${sessionId}`],
         ["inbox", "/inbox"],
         ["project home", `/projects/${project}`],
+        ["control", "/control"],
         ["automations", `/projects/${project}/automations`],
         ["memory", `/projects/${project}/memory`],
         ["agents", "/agents?tab=skills&project=global"],
@@ -315,6 +316,57 @@ test("toasts follow the composer as the panel and terminal move it on a desktop"
     await expect.poll(async () => (await at()).x).toBe(start.x);
     await expectToast("in the corner");
     expect((await at()).width, "the composer kept its size").toBe(start.width);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a phone fits the Add project dialog and gets Photos/Files attaching", async ({ browser }) => {
+  // A short phone viewport (browser toolbar showing): the dialog must cap its height and
+  // keep the Add project row in view, with the sources scrolling inside (#36).
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 520 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${env("CODEDEN_E2E_URL")}/sessions/${sessionId}`);
+    await page.locator("main").waitFor();
+
+    // On a touch screen the attach button opens Photos / Files instead of a generic
+    // chooser; Photos is an image-only, multiple, capture-free input (#36).
+    await page.getByRole("button", { name: "Attach files" }).tap();
+    await expect(page.getByRole("menuitem", { name: "Photos" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Files" })).toBeVisible();
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Photos" }).tap();
+    const chooser = await chooserPromise;
+    expect(await chooser.element().getAttribute("accept")).toBe("image/*");
+    expect(await chooser.element().evaluate((el) => (el as HTMLInputElement).multiple)).toBe(true);
+    expect(await chooser.element().getAttribute("capture")).toBeNull();
+
+    // The Add project dialog from the drawer's + button: inside the viewport, the
+    // folder hint speaks touch, and Add project stays in view at this height.
+    await page.getByTestId("mobile-nav-button").tap();
+    await page.getByRole("button", { name: "Add project", exact: true }).tap();
+    const dialog = page.locator('[data-slot="dialog-content"]');
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box, "dialog box").not.toBeNull();
+    expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 999) + (box?.width ?? 999)).toBeLessThanOrEqual(390);
+    expect((box?.y ?? 999) + (box?.height ?? 999)).toBeLessThanOrEqual(520);
+    await expect(dialog.locator('input[aria-label="Folder path"]')).toHaveAttribute(
+      "placeholder",
+      "Tap to select · › to open",
+    );
+    const submit = dialog.locator("button", { hasText: "Add project" });
+    await expect(submit).toBeVisible();
+    const submitBox = await submit.boundingBox();
+    expect((submitBox?.y ?? 999) + (submitBox?.height ?? 999)).toBeLessThanOrEqual(520);
+    await expectNoHorizontalScroll(page, "add project dialog");
   } finally {
     await context.close();
   }

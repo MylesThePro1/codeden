@@ -98,12 +98,19 @@ export interface CompactContext {
 /**
  * Ask the session's runner to compact it, resuming the session through its provider first when
  * the runner no longer hosts it (a runner restart, a stopped session). The session counts as
- * running from now on; if the compaction can't start, it goes back to how it was.
+ * running from now on; if the compaction can't start, it goes back to how it was. `focus` is a
+ * guided summary's string: the runner passes it only where the provider accepts one.
  */
-export async function startCompaction(ctx: CompactContext, session: Session): Promise<void> {
+export async function startCompaction(
+  ctx: CompactContext,
+  session: Session,
+  focus?: string,
+): Promise<void> {
   const previous = session.status;
   const request = () =>
-    ctx.runnerOf(session.id).request({ name: "session.compact", sessionId: session.id });
+    ctx
+      .runnerOf(session.id)
+      .request({ name: "session.compact", sessionId: session.id, ...(focus ? { focus } : {}) });
   ctx.repo.update(session.id, (s) => ({ ...s, status: "running", endedAt: null }));
   try {
     try {

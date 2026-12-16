@@ -12,6 +12,7 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { DelegateLink } from "./delegate";
 import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
@@ -114,7 +115,7 @@ export const UpdateProjectRequest = z.object({
   pinned: z.boolean().optional(),
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
-  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10). */
+  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10; `false` is the #81 open/free-models opt-in). */
   blockTrainingModels: z.boolean().optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
@@ -193,6 +194,12 @@ export const StartSessionRequest = z.object({
    */
   planMode: z.boolean().optional(),
   /**
+   * Watch the session's pull request (#93): a notice wakes the session when its checks,
+   * review or conflict state changes, and when it merges or closes. Notice only: the watch
+   * never merges, comments or pushes. Agent sessions the user started only.
+   */
+  prWatch: z.boolean().optional(),
+  /**
    * Keep going until checks pass (§9 Project checks): after each turn CodeDen runs the project's
    * checks and sends failures back to the agent. Agent sessions in a project with checks only;
    * ignored otherwise. The checks themselves come from the project, never from the request.
@@ -212,6 +219,12 @@ export const StartSessionRequest = z.object({
   startedBy: StartedBy.prefault({ kind: "user" }),
   title: z.string().trim().min(1).max(200).optional(),
   parentSessionId: Id.optional(),
+  /**
+   * A `delegate_task` delegation (#88): recorded with the child's start metadata so its
+   * results can be validated, grouped and reported to the parent. Internal starts only;
+   * the session API leaves it to the delegate service.
+   */
+  delegate: DelegateLink.optional(),
   issue: GitHubIssueRef.optional(),
   /** First message; the session starts idle when omitted. */
   input: UserInput.optional(),
@@ -354,6 +367,22 @@ export const SessionStartMeta = z.object({
    * Absent: recorded before labels existed (counts as not `may-train`).
    */
   modelTraining: ModelTraining.optional(),
+  /**
+   * Audit record (#81): present when this session runs (or was switched onto) a model known to
+   * may train because the project opted in ("Allow open/free models on private projects",
+   * `blockTrainingModels: false`). Identifiers only — never prompt or config data. Absent: the
+   * model does not may-train, the project blocks it, or the start predates the record.
+   */
+  mayTrainAllowed: z
+    .object({
+      projectId: Id,
+      projectName: z.string(),
+      provider: z.string(),
+      /** The resolved model id run (the provider default's id when the choice followed it). */
+      model: z.string().nullable(),
+      at: Timestamp,
+    })
+    .optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
 });
@@ -443,6 +472,88 @@ export type SendMessageResponse = z.infer<typeof SendMessageResponse>;
  */
 export const CompactSessionResponse = z.object({ status: z.literal("compacting") });
 export type CompactSessionResponse = z.infer<typeof CompactSessionResponse>;
+
+/** What an in-place rewind (`POST /api/sessions/:id/rewind`) turns back. */
+export const RewindScope = z.enum(["code", "conversation", "both"]);
+export type RewindScope = z.infer<typeof RewindScope>;
+
+/**
+ * `POST /api/sessions/:id/rewind`: rewind this session, in place, to the end of `turnId` (the
+ * same moment "Fork from here" takes). `code` only restores the turn's checkpoint, keeping
+ * every message; `conversation` only swaps the provider conversation for a copy ending with
+ * that turn (the files keep what later turns made), and `both` does both. The CodeDen session,
+ * its transcript, event log and usage ledger keep the later turns; a `rewound` notice marks
+ * the point in the transcript. 409 `turn_running` while a turn runs or messages wait,
+ * `checks_running` while checks run, `unsupported` when the provider can't rewind a
+ * conversation (`ProviderCapabilities.rewind`) or can't compact for a guided summary,
+ * `not_started` and `archived` as for compaction.
+ */
+export const RewindSessionRequest = z.object({
+  /** A finished turn of the session's root thread; the rewind lands at its end. */
+  turnId: Id,
+  scope: RewindScope,
+  /**
+   * Summarize the conversation keeping what this names ("keep the auth discussion"), as a
+   * compaction right after the rewind. Where the provider accepts a compaction focus
+   * (`ProviderCapabilities.compactFocus`) it is passed through; elsewhere the whole
+   * conversation is compacted and the response (and transcript notice) says so.
+   */
+  summarizeFocus: z.string().trim().min(1).max(2_000).optional(),
+});
+export type RewindSessionRequest = z.infer<typeof RewindSessionRequest>;
+
+/** `POST /api/sessions/:id/rewind` response. */
+export const RewindSessionResponse = z.object({
+  /** The turn rewound to (its end is the landing point). */
+  turnId: Id,
+  scope: RewindScope,
+  /** The checkpoint the code was restored to; null for a conversation-only rewind. */
+  checkpointIndex: z.int().nonnegative().nullable(),
+  /**
+   * Files the code restore put back to their state at that checkpoint (written or rewritten);
+   * empty for a conversation-only rewind.
+   */
+  restored: z.array(z.string()).default([]),
+  /**
+   * Files the code restore deleted (created after that checkpoint, untracked ones included);
+   * empty for a conversation-only rewind.
+   */
+  deleted: z.array(z.string()).default([]),
+  /**
+   * How a requested `summarizeFocus` ran: `focused` with the focus string, `whole` as a
+   * labelled whole-conversation compaction, `none` when none was asked for.
+   */
+  summarizeMode: z.enum(["focused", "whole", "none"]),
+});
+export type RewindSessionResponse = z.infer<typeof RewindSessionResponse>;
+
+/** `GET /api/sessions/:id/rewind-preview?turnId=` query: what a code rewind there would lose. */
+export const RewindPreviewQuery = z.object({ turnId: Id });
+export type RewindPreviewQuery = z.infer<typeof RewindPreviewQuery>;
+
+/** One file a code rewind to a checkpoint would lose: put back (`restore`) or removed (`delete`). */
+export const RewindFileLoss = z.object({
+  path: z.string(),
+  change: z.enum(["restore", "delete"]),
+});
+export type RewindFileLoss = z.infer<typeof RewindFileLoss>;
+
+/**
+ * `GET /api/sessions/:id/rewind-preview` response: the losses a code rewind to the end of
+ * `turnId` would cause, computed from the checkpoints alone (no file is touched). `losses`
+ * are the files later turns changed (restored) or created (deleted, untracked included)
+ * between that turn's checkpoint and the latest one. `dirty` names worktree changes no
+ * checkpoint covers (hand edits after the last turn): a code rewind refuses while any remain,
+ * so the dialog can say so before the user confirms. `checkpointIndex` is null when the turn
+ * has no checkpoint snapshot.
+ */
+export const RewindPreviewResponse = z.object({
+  turnId: Id,
+  checkpointIndex: z.int().nonnegative().nullable(),
+  losses: z.array(RewindFileLoss),
+  dirty: z.array(z.string()),
+});
+export type RewindPreviewResponse = z.infer<typeof RewindPreviewResponse>;
 
 /** `POST /api/sessions/:id/steer`. */
 export const SteerRequest = z.object({ input: UserInput });

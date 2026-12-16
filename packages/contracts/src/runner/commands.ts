@@ -5,6 +5,7 @@ import {
   McpServerTestResult,
   McpStdioEnv,
 } from "../agent-config-mcp-test";
+import { AppTestCommandResults, AppTestCommands } from "../app-test";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
@@ -246,9 +247,23 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /**
    * Compact the conversation now, as a turn of its own (`capabilities.compact`): the provider
    * summarizes its history to free up context. `turn_running` while a turn runs, `unsupported`
-   * when the provider can't compact on demand.
+   * when the provider can't compact on demand. `focus` (a guided summary) reaches the provider
+   * only where its adapter reports `capabilities.compactFocus`; the runner drops it elsewhere
+   * and the server labels the compaction as whole-conversation.
    */
-  z.object({ name: z.literal("session.compact"), sessionId: Id }),
+  z.object({
+    name: z.literal("session.compact"),
+    sessionId: Id,
+    focus: z.string().min(1).max(2_000).optional(),
+  }),
+  /**
+   * Close the hosted provider session without stopping the CodeDen session: its conversation
+   * is about to be swapped for a rewound copy (the server already stored the copy's resume
+   * token), so the next send resumes that copy instead of this conversation. The process exit
+   * is reported with reason `rewound`, which leaves the session's status alone. `unknown_session`
+   * when the runner hosts nothing for it (already resumable from the stored token).
+   */
+  z.object({ name: z.literal("session.rewind"), sessionId: Id }),
   /** Answer an approval request or user question. */
   z.object({
     name: z.literal("session.respond"),
@@ -298,6 +313,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** `browser.*` (§12.2), defined in `./browser`; `<select>` menus and file inputs in `./browser-forms`. */
   ...BrowserCommands,
   ...BrowserFormCommands,
+  ...AppTestCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
    * report how it ended, with the end of its combined output: either `command`, a shell line,
@@ -312,9 +328,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** Shell command to run. Absent for a Minecraft smoke check (exactly one of the two). */
     command: z.string().min(1).optional(),
     /**
-     * A Minecraft smoke check (#104): boot the server argv without a shell, wait for its ready
-     * text, send the stop command to its stdin and pass only on a clean exit; its process tree
-     * is killed on stop timeout, `timeoutMs` or `check.cancel`. Absent for a shell command.
+     * A Minecraft smoke check (#104): boot a dedicated server from its preset in an isolated
+     * run dir (EULA gate, offline loopback properties), wait for its ready text, send any
+     * commands then the stop command to its stdin and pass only on a clean, expected stop; its
+     * process tree is killed on stop timeout, `timeoutMs` or `check.cancel`. Absent for a shell
+     * command.
      */
     minecraft: MinecraftSmokeConfig.optional(),
     /** Kill the command's process tree after this long. */
@@ -523,6 +541,7 @@ export const RunnerCommandResults = {
   "session.steer": Empty,
   "session.interrupt": Empty,
   "session.compact": Empty,
+  "session.rewind": Empty,
   "session.respond": Empty,
   "session.stop": Empty,
   "session.configure": Empty,
@@ -541,6 +560,7 @@ export const RunnerCommandResults = {
   }),
   ...BrowserCommandResults,
   ...BrowserFormCommandResults,
+  ...AppTestCommandResults,
   "git.checkpoint": z.object({ ref: z.string(), commit: z.string() }),
   "git.status": z.object({
     branch: z.string().nullable(),

@@ -114,5 +114,9 @@ describe("runner records", () => {
     expect(roundTrip(Snapshot, { ...snapshot, runners: [home, sandbox] }).runners).toHaveLength(2);
     roundTrip(ServerToClientMessage, { type: "runner", runner });
     roundTrip(ServerToClientMessage, { type: "runner", runner, runners: [home] });
+    // A draining runner (a planned restart, #66) is its own state on status and record.
+    const draining = { ...runner, state: "draining" as const };
+    roundTrip(ServerToClientMessage, { type: "runner", runner: draining });
+    roundTrip(RunnerRecord, { ...home, state: "draining" });
   });
 });
