@@ -162,7 +162,12 @@ export function httpGithubApi(http: Fetcher): GithubApi {
 
 type SessionAndConflictApi = Pick<
   CodeDenClient,
-  "updateSession" | "archiveSession" | "unarchiveSession" | "listConflicts" | "resolveConflict"
+  | "updateSession"
+  | "archiveSession"
+  | "unarchiveSession"
+  | "cancelWorktreeRemoval"
+  | "listConflicts"
+  | "resolveConflict"
 >;
 
 /** `PATCH /api/sessions/:id` and `/api/conflicts` (§8.4). */
@@ -174,6 +179,8 @@ export function httpSessionConflictApi(http: Fetcher): SessionAndConflictApi {
       http.post(`/sessions/${enc(id)}/archive`, opts ?? {}, (v) => ArchiveSessionResponse.parse(v)),
     unarchiveSession: (id) =>
       http.post(`/sessions/${enc(id)}/unarchive`, {}, (v) => Session.parse(v)),
+    cancelWorktreeRemoval: (id) =>
+      http.post(`/sessions/${enc(id)}/worktree-cleanup/cancel`, {}, (v) => Session.parse(v)),
     listConflicts: (q = {}) =>
       http.get(`/conflicts${qs(q)}`, (v) => ConflictRecord.array().parse(v)),
     resolveConflict: (id, request) =>

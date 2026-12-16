@@ -455,6 +455,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       if (!session) throw new Error("Session not found");
       return session;
     },
+    async cancelWorktreeRemoval(sessionId) {
+      const before = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!before) throw new Error("Session not found");
+      const cleanup = before.workspace?.cleanup;
+      world.updateSession(sessionId, {
+        workspace: {
+          ...before.workspace,
+          cleanup: {
+            attempts: cleanup?.attempts ?? 0,
+            ...(cleanup?.lastError ? { lastError: cleanup.lastError } : {}),
+            cancelled: true,
+          },
+        },
+      });
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!session) throw new Error("Session not found");
+      return session;
+    },
 
     async resolveInbox(itemId, resolution) {
       const item = world.snapshot.inbox.find((i) => i.id === itemId);

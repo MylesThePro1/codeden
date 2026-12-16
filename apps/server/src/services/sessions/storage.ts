@@ -394,7 +394,12 @@ export class StorageService {
     }
     if (s.worktreeRemovedAt || action === "restore") return fail("Checkout state changed");
     if (action === "finish") await this.deps.stopSession(id);
-    const result = await this.cleanup.removeWorktree(id, { force: false, save: action === "save" });
+    const result = await this.cleanup.removeWorktree(id, {
+      force: false,
+      save: action === "save",
+      // A storage-dashboard release is a manual retry: it resets the bounded state (#128).
+      manual: true,
+    });
     return result.status === "removed"
       ? ok("Workspace released. Conversation kept.")
       : fail(result.message ?? "Could not release");
