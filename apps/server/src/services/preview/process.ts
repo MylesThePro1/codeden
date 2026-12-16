@@ -83,7 +83,7 @@ export class PreviewProcess {
         process.kill(-pid, "SIGTERM");
       } catch {}
     }
-    await Promise.race([closed, delay(2500, undefined, { ref: false })]);
+    await Promise.race([closed, delay(10_000, undefined, { ref: false })]);
     if (!windows) {
       try {
         process.kill(-pid, "SIGKILL");
