@@ -55,7 +55,7 @@ import {
 import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
-import { BackgroundCommands } from "./sessions/background-commands";
+import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
@@ -413,6 +413,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     // Performance mode (#8): while session starts occupy the machine, background caps drop.
     busy: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
+    // The box-wide lane (#86 review): cores−1 unless CODEDEN_BACKGROUND_GLOBAL sizes it.
+    globalLimit: () => defaultBackgroundGlobalLimit(),
     artifacts,
     log: opts.log,
   });

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import {
   BACKGROUND_DEFAULT_TIMEOUT_MS,
   BACKGROUND_FULL_LIMIT,
   BACKGROUND_LIMIT,
   BACKGROUND_TAIL_LIMIT,
   type BackgroundCommand,
+  backgroundGlobalLimitForCores,
   backgroundLabel,
   type RunnerCommandOf,
   type RunnerEvent,
@@ -50,11 +52,16 @@ export class BackgroundRegistry {
   private snapshotTimer: NodeJS.Timeout | undefined;
   private ticking = false;
 
+  private readonly globalLimit: number;
+
   constructor(
     private readonly supervisor: ProcessSupervisor,
     private readonly emit: (event: RunnerEvent) => void,
     private readonly env: NodeJS.ProcessEnv = process.env,
-  ) {}
+    opts: { globalLimit?: number } = {},
+  ) {
+    this.globalLimit = opts.globalLimit ?? backgroundGlobalLimitForCores(availableParallelism());
+  }
 
   start(cmd: RunnerCommandOf<"background.start">): BackgroundCommand {
     if (!existsSync(cmd.cwd)) throw cwdMissing(cmd.cwd);
@@ -65,6 +72,18 @@ export class BackgroundRegistry {
         `Background command limit reached: at most ${limit} concurrent per session` +
           `${limit === BACKGROUND_LIMIT ? "" : " (the machine is busy, so the limit is lower)"}. ` +
           `Stop one with background_stop, or wait for one to finish.`,
+      );
+    }
+    // The box-wide lane (#86 review): per-session caps alone would let 30 sessions start 60
+    // builds at once. The server computes the bound; this runner's own default stands when it
+    // does not (a direct command, or a runner the server has not configured for backgrounds).
+    const globalLimit = cmd.globalLimit ?? this.globalLimit;
+    if (this.runningCount() >= globalLimit) {
+      throw new CommandError(
+        "background_global_cap",
+        `Background command limit reached across all sessions: at most ${globalLimit} background ` +
+          `commands on this machine at once (the box-wide background lane). Wait for one to ` +
+          `finish, or stop one with background_stop.`,
       );
     }
     const startedMs = Date.now();
@@ -175,12 +194,21 @@ export class BackgroundRegistry {
     return this.runningCount(sessionId) > 0;
   }
 
-  private runningCount(sessionId: string): number {
+  private runningCount(sessionId?: string): number {
     let n = 0;
     for (const entry of this.entries.values()) {
-      if (entry.sessionId === sessionId && entry.state === "running") n++;
+      if ((sessionId === undefined || entry.sessionId === sessionId) && entry.state === "running")
+        n++;
     }
     return n;
+  }
+
+  /** Every command this registry knows (one session's, or all): the server's restart reconcile. */
+  list(sessionId?: string): BackgroundCommand[] {
+    return [...this.entries.values()]
+      .filter((e) => sessionId === undefined || e.sessionId === sessionId)
+      .sort((a, b) => a.startedMs - b.startedMs)
+      .map((e) => this.snapshot(e));
   }
 
   /** Start the shared descendant snapshot ticker (one process-table read for all commands). */

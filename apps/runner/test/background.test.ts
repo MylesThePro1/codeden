@@ -152,10 +152,52 @@ describe("background commands on the runner (#86)", () => {
     ).toThrow(/at most 1 concurrent per session.*machine is busy/);
   });
 
-  // Several process-table reads (seconds each on a busy Windows box): room to breathe.
-  it("a session stop kills its trees, and what a finished command left running", {
-    timeout: 120_000,
-  }, async () => {
+  it("refuses past the box-wide lane, naming the global bound", async () => {
+    const cmd = script("sleep.js", `setTimeout(() => {}, 60000);`);
+    const base = { name: "background.start" as const, cwd: dir, command: cmd, globalLimit: 2 };
+    registry.start({ ...base, sessionId: "s1" });
+    registry.start({ ...base, sessionId: "s2" });
+    // A third session, under its own per-session cap, hits the machine-wide lane instead.
+    expect(() => registry.start({ ...base, sessionId: "s3" })).toThrow(
+      /at most 2 background commands on this machine.*box-wide/,
+    );
+    // The per-session refusal still names its own cap first for a session at its limit.
+    expect(() => registry.start({ ...base, sessionId: "s1", globalLimit: 99, limit: 1 })).toThrow(
+      /at most 1 concurrent per session/,
+    );
+  });
+
+  it("shutdown kills every tree, and a restarted registry knows nothing (no phantom)", async () => {
+    const pidFile = join(dir, "child.pid");
+    const command = registry.start({
+      name: "background.start",
+      sessionId: "s1",
+      cwd: dir,
+      command: script("sleep.js", sleeper(pidFile)),
+    });
+    const childPid = Number(
+      await until(() => {
+        try {
+          // Empty while the sleeper's write is in flight.
+          return readFileSync(pidFile, "utf8").trim() || undefined;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    expect(isAlive(command.pid as number)).toBe(true);
+
+    await registry.killAll();
+    expect(await waitForExit(command.pid as number, 10_000)).toBe(true);
+    expect(await waitForExit(childPid, 10_000)).toBe(true);
+
+    // The restarted runner's registry is empty: no phantom command answers a poll.
+    const restarted = new BackgroundRegistry(supervisor, (e) => events.push(e));
+    expect(restarted.list()).toEqual([]);
+    expect(() => restarted.poll("s1", command.id)).toThrow(/No background command/);
+  });
+
+  it("a session stop kills its trees, and what a finished command left running", async () => {
     const pidFile = join(dir, "child.pid");
     const running = registry.start({
       name: "background.start",

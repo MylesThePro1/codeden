@@ -291,6 +291,8 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return core.backgrounds.stop(command.sessionId, command.commandId);
     case "background.stopSession":
       return { stopped: await core.backgrounds.stopSession(command.sessionId) };
+    case "background.list":
+      return { commands: core.backgrounds.list(command.sessionId) };
 
     case "git.checkpoint": {
       const cp = await createCheckpoint(command.cwd, command.sessionId, command.index);

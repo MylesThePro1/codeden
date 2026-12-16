@@ -267,10 +267,20 @@ export class WorktreeCleanup {
     if (current.role !== "agent") {
       throw badRequest("Only agent sessions can be archived", "not_archivable");
     }
-    if (IN_USE.has(current.status) || current.status === "idle") {
-      // Removal is decoupled from stopping the provider session (#128): a wedged start whose
-      // stop times out must not block taking the worktree away. The removal below asks the
-      // runner itself (busy check, session stops, in-use refusal) before deleting anything.
+    // Stop first, in every status that can host a runner process — including the finished
+    // ones (failed, completed, interrupted), whose background commands can still be running
+    // when their last turn ended (#86 review). `stop` itself skips the runner for sessions
+    // that never started, and keeps a finished session's status. Removal is decoupled from
+    // stopping the provider session (#128): a wedged start whose stop times out must not
+    // block taking the worktree away. The removal below asks the runner itself (busy check,
+    // session stops, in-use refusal) before deleting anything.
+    if (
+      IN_USE.has(current.status) ||
+      current.status === "idle" ||
+      current.status === "failed" ||
+      current.status === "completed" ||
+      current.status === "interrupted"
+    ) {
       try {
         await this.deps.stopSession(id);
       } catch (error) {
