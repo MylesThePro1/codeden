@@ -1,0 +1,10 @@
+The machine is busy (0% idle): 3 test workers.
+
+ RUN  v5.1.0 C:/Users/mstud/.codeden/wt/codeden/d59a9a68
+
+
+ Test Files  7 passed (7)
+      Tests  72 passed (72)
+   Start at  17:14:56
+   Duration  73.43s (transform 67%, import 21%, tests 12%)
+
