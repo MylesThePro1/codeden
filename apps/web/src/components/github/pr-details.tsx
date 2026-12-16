@@ -1,8 +1,13 @@
-import type { GithubPrDetails } from "@codeden/contracts";
+import {
+  type GithubPrDetails,
+  MERGE_FIX_STEP_LABELS,
+  type MergeFixRun,
+  mergeFixIsActive,
+} from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ExternalLink, GitMerge, MessageSquare } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowUpRight, ExternalLink, GitMerge, MessageSquare, RotateCcw } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
@@ -43,7 +48,125 @@ function Section({
   );
 }
 
-/** Merge (squash) when the PR is open, not conflicting and checks did not fail. */
+/** "12s" / "1 min 5s" elapsed since `from`, from the run's own timestamps. */
+function elapsedSince(from: string, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)} min ${seconds % 60}s`;
+}
+
+/** Why a finished run says the PR is still conflicting (the failing check named when there is one). */
+function terminalLabel(run: MergeFixRun): string {
+  switch (run.reason) {
+    case "protected":
+      return "Still conflicting — protected area";
+    case "checks_red":
+      return `Still conflicting — checks failed${run.failingCheck ? ` (${run.failingCheck})` : ""}`;
+    case "branch_in_use":
+      return "Still conflicting — branch in use";
+    case "merge_refused":
+      return "Still conflicting — merge refused";
+    case "fixer_failed":
+      return "Still conflicting — the fixer failed";
+    case "aborted":
+      return "Still conflicting — the fixer aborted";
+    default:
+      return "Still conflicting";
+  }
+}
+
+/**
+ * Live/terminal merge-fix state (#130), all from the run persisted on the server: step and
+ * elapsed while fixing, conflicted/protected files by name, and a Retry on terminal states.
+ */
+function MergeFixStatus({ pr }: { pr: GithubPrDetails }) {
+  const run = pr.mergeFix;
+  const [now, setNow] = useState(() => Date.now());
+  const active = run ? mergeFixIsActive(run) : false;
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () =>
+      client.github.merge(pr.id, { method: "squash", sha: pr.headSha ?? undefined }),
+    onSuccess: (r) => {
+      if (r.mergeFix) {
+        toast.info(`Fixing conflicts of #${pr.number}`, {
+          description: `Round ${r.mergeFix.attempts} of ${r.mergeFix.maxRounds}.`,
+        });
+      } else if (r.merged) toast.success(`Merged #${pr.number}`);
+      else toast.error("GitHub did not merge the pull request");
+      void queryClient.invalidateQueries({ queryKey: ["github"] });
+    },
+    onError: (e) => toast.error("Couldn't merge", { description: e.message }),
+  });
+  if (!run) return null;
+  const showRetry = pr.state === "open" && !active;
+  return (
+    <div
+      className="w-full space-y-1 rounded-lg border border-border px-3 py-2 text-xs"
+      data-testid="merge-fix-status"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">
+          {run.state === "merged"
+            ? "Merged"
+            : run.state === "aborted"
+              ? `Fixer stopped — ${run.reasonDetail ?? "aborted"}`
+              : active
+                ? `Fixing conflicts — ${MERGE_FIX_STEP_LABELS[run.step]}`
+                : terminalLabel(run)}
+        </span>
+        {active && (
+          <span className="text-muted-foreground">{elapsedSince(run.startedAt, now)}</span>
+        )}
+        <span className="text-muted-foreground">
+          Round {run.attempts} of {run.maxRounds}
+        </span>
+        {run.forcePushed && run.state !== "merged" && (
+          <span className="text-status-failed">Force-pushed (rebased)</span>
+        )}
+        {run.forcePushed && run.state === "merged" && (
+          <span className="text-muted-foreground">Force-pushed (rebased)</span>
+        )}
+        {run.sessionId && <LinkedSession sessionId={run.sessionId} />}
+        {showRetry && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto h-6 px-2 text-2xs"
+            onClick={() => retry.mutate()}
+            disabled={retry.isPending}
+          >
+            <RotateCcw /> {retry.isPending ? "Starting…" : "Retry"}
+          </Button>
+        )}
+      </div>
+      {run.conflictedPaths.length > 0 && (
+        <p className="text-muted-foreground">
+          Conflicts: <span className="font-mono text-3xs">{run.conflictedPaths.join(", ")}</span>
+        </p>
+      )}
+      {run.protectedStop && (
+        <p className="text-status-failed">
+          Protected:{" "}
+          <span className="font-mono text-3xs">{run.protectedStop.paths.join(", ")}</span>
+        </p>
+      )}
+      {(run.reasonDetail || run.reason) && !run.protectedStop && run.state !== "fixing" && (
+        <p className="text-muted-foreground">{run.reasonDetail}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Merge (squash) when the PR is open and checks did not fail. A conflicting PR's click starts
+ * its merge-fixer instead (#130); while a run is live the click is already recorded (no-op).
+ */
 function MergeButton({ pr }: { pr: GithubPrDetails }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -51,20 +174,25 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
     mutationFn: () =>
       client.github.merge(pr.id, { method: "squash", sha: pr.headSha ?? undefined }),
     onSuccess: (r) => {
-      if (r.merged) toast.success(`Merged #${pr.number}`);
+      if (r.mergeFix) {
+        toast.info(`Fixing conflicts of #${pr.number}`, {
+          description: `Round ${r.mergeFix.attempts} of ${r.mergeFix.maxRounds} — CodeDen merges when checks pass.`,
+        });
+      } else if (r.merged) toast.success(`Merged #${pr.number}`);
       else toast.error("GitHub did not merge the pull request");
       void queryClient.invalidateQueries({ queryKey: ["github"] });
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
   });
   if (pr.state !== "open") return null;
+  const conflicting = pr.mergeable === "conflicting";
+  const live = pr.mergeFix ? mergeFixIsActive(pr.mergeFix) : false;
   const blocked =
-    pr.mergeable === "conflicting" ||
-    pr.checks.state === "failure" ||
-    pr.checks.state === "pending";
-  const why =
-    pr.mergeable === "conflicting"
-      ? "Has merge conflicts"
+    live || (!conflicting && (pr.checks.state === "failure" || pr.checks.state === "pending"));
+  const why = live
+    ? "A fixer session is already fixing this pull request's conflicts"
+    : conflicting
+      ? "Has merge conflicts — clicking starts a fixer session, then merges when checks pass"
       : pr.checks.state === "failure"
         ? "Checks failed"
         : pr.checks.state === "pending"
@@ -77,7 +205,12 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
       disabled={blocked || merge.isPending}
       title={why}
     >
-      <GitMerge /> {merge.isPending ? "Merging…" : "Squash and merge"}
+      <GitMerge />{" "}
+      {merge.isPending
+        ? "Merging…"
+        : live
+          ? `Fixing conflicts (${MERGE_FIX_STEP_LABELS[pr.mergeFix?.step ?? "fetching"]})`
+          : "Squash and merge"}
     </Button>
   );
 }
@@ -163,6 +296,7 @@ export function PrDetailsView({
             </span>
           )}
         </div>
+        <MergeFixStatus pr={pr} />
       </div>
 
       <Section title={`Checks · ${pr.checks.total}`}>

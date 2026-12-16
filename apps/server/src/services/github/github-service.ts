@@ -10,6 +10,8 @@ import {
   type GithubPrDetails,
   type GithubPrDiff,
   type GithubPrsResponse,
+  type MergeFixReport,
+  type MergeFixRun,
   type MergePrRequest,
   type MergePrResponse,
   PrMergeState,
@@ -39,6 +41,7 @@ import { GithubClient } from "./client";
 import { PrFollowUp } from "./follow-up";
 import { fetchPullRequests } from "./graphql";
 import * as issues from "./issues";
+import { MergeFixService, type MergeFixSessionPort } from "./merge-fix-service";
 import { PrFilesCache, readPrInfo, withoutPatch } from "./pr-files";
 import {
   type CreatePullRequestInput,
@@ -74,6 +77,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   /** `fetch` for Octokit and the API base URL (tests point them at a fake GitHub). */
   fetch?: typeof fetch;
   baseUrl?: string;
+  /** Session starter for merge-fix runs (#130); container wires the real session service. */
+  mergeFixSessions?: MergeFixSessionPort;
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
@@ -91,6 +96,8 @@ export class GithubService {
   readonly client: GithubClient;
   readonly data: GithubStore;
   readonly sync: GithubSync;
+  /** Autogo merge-conflict fixing (#130): the owner's conflicting Merge click and its runs. */
+  readonly mergeFix: MergeFixService;
   private readonly followUp: PrFollowUp;
   private readonly reviewInbox: PrReviewInbox;
   private readonly prFiles: PrFilesCache;
@@ -121,6 +128,21 @@ export class GithubService {
     });
     this.reviewInbox = new PrReviewInbox({ inbox: deps.inbox, repo: deps.repo });
     this.prFiles = new PrFilesCache(this.client);
+    this.mergeFix = new MergeFixService({
+      db: deps.db,
+      store: deps.store,
+      repo: deps.repo,
+      projects: deps.projects,
+      runner: deps.runner,
+      runners: deps.runners,
+      github: {
+        getPrStatus: (projectId, number) => this.getPrStatus(projectId, number),
+        mergePr: (id, req) => this.mergePr(id, req),
+        commentOnIssue: (projectId, number, body) => this.commentOnIssue(projectId, number, body),
+      },
+      ...(deps.mergeFixSessions ? { sessions: deps.mergeFixSessions } : {}),
+      log: deps.log,
+    });
   }
 
   /**
@@ -129,6 +151,7 @@ export class GithubService {
    * was already closed when it starts resolve now.
    */
   start(opts: { sync?: boolean } = {}): void {
+    this.mergeFix.start();
     this.unsubscribe ??= this.deps.store.subscribe((events) => {
       this.followUp.onEvents(events);
       this.linkSoon(events);
@@ -175,6 +198,7 @@ export class GithubService {
   }
 
   stop(): void {
+    this.mergeFix.stop();
     this.sync.stop();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
@@ -297,6 +321,7 @@ export class GithubService {
       deletions: info.deletions,
       changedFiles: info.changedFiles,
       mergeState: PrMergeState.parse(info.mergeableState),
+      mergeFix: this.mergeFix.latestForPr(projectId, number),
       files: files.map(withoutPatch),
     };
   }
@@ -334,6 +359,26 @@ export class GithubService {
     return { headSha: info.headSha, changedFiles: info.changedFiles, files };
   }
 
+  /**
+   * The owner's Merge click (`POST /api/prs/:id/merge`, #130): a conflicting PR starts (or
+   * rejoins) its one merge-fix run instead of a doomed merge attempt; anything else merges
+   * through the normal rail. Factory/internal merges keep using {@link mergePr} directly.
+   */
+  async requestMerge(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
+    const { projectId, number } = this.parsePrId(prId);
+    const pr = await this.getPrStatus(projectId, number);
+    if (pr.state === "open" && pr.mergeable === "conflicting") {
+      const mergeFix = await this.mergeFix.requestFix(pr);
+      return { merged: false, sha: null, mergeFix };
+    }
+    return this.mergePr(prId, req);
+  }
+
+  /** A fixer session's progress report (`report_merge_fix`, #130). */
+  reportMergeFix(sessionId: string, report: MergeFixReport): Promise<MergeFixRun | null> {
+    return this.mergeFix.report(sessionId, report);
+  }
+
   /** Merge a PR (squash by default); the merge follow-up runs from the `pr.merged` event. */
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
@@ -369,8 +414,19 @@ export class GithubService {
         "read_only",
       );
     }
+    // A fixer whose reported conflicts touched a protected path never pushes (#130): the
+    // run already ended naming the files, and the branch stays exactly as it was.
+    const protectedStop = this.mergeFix.protectedStopForSession(session.id);
+    if (protectedStop) {
+      throw conflict(
+        `Merge-fix stopped before pushing: protected path(s) conflicted (${protectedStop.paths.join(", ")}). Abort the merge, confirm the worktree is clean, and finish blocked naming these files.`,
+        "merge_fix_protected",
+      );
+    }
     const repo = this.githubRepo(session.projectId);
     const result = await createPullRequest(this.prDeps(), session, repo, input);
+    if (result.forcePushed) await this.mergeFix.noteForcePushed(session.id);
+    else this.mergeFix.notePushed(session.id);
     if (session.projectId) this.sync.soon(session.projectId);
     return result;
   }

@@ -80,6 +80,9 @@ export function applyGithubProjection(tx: Tx, e: GithubEvent): void {
     case "issue.commented":
       upsertIssue(tx, e.payload.issue, e.ts);
       return;
+    case "merge_fix.updated":
+      // Projected from the log itself (MergeFixService reads the latest event per PR).
+      return;
     default:
       upsertPr(tx, e.payload.pr, e.ts);
   }

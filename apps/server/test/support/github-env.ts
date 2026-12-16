@@ -7,6 +7,8 @@ import type {
   RunnerCommandName,
   RunnerCommandOf,
   Session,
+  StartSessionRequest,
+  StartSessionResponse,
 } from "@codeden/contracts";
 import { type Database, openDatabase } from "../../src/db/client";
 import { EventStore } from "../../src/events/store";
@@ -41,6 +43,9 @@ export interface GithubEnv {
   dirtyFiles: string[];
   /** When set, a `git.push` without a lease fails with this git error (as after a rebase). */
   pushRejection: string | null;
+  /** Merge-fix fixer starts/scripted sends (#130): the starter records and creates a session. */
+  mergeFixStarts: StartSessionRequest[];
+  mergeFixSends: Array<{ sessionId: string; text: string }>;
   events: RawEventEnvelope[];
   githubProject: Project;
   localProject: Project;
@@ -72,6 +77,8 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     runnerCalls: [],
     dirtyFiles: [],
     pushRejection: null,
+    mergeFixStarts: [],
+    mergeFixSends: [],
   } as unknown as GithubEnv;
   let ghCalls = 0;
   const exec: Exec = async (command, args) => {
@@ -187,6 +194,23 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     home: dir,
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
+    // Scripted merge-fix starter (#130): records the brief and creates the fixer session row;
+    // the test then plays the agent (reports, result, GitHub state) deterministically.
+    mergeFixSessions: {
+      start: async (req: StartSessionRequest): Promise<StartSessionResponse> => {
+        env.mergeFixStarts.push(req);
+        const session = env.addSession({
+          workKey: req.workKey,
+          purpose: req.purpose,
+          ...(req.workspace?.branch ? { branch: req.workspace.branch } : {}),
+        });
+        return { status: "started", sessionId: session.id };
+      },
+      send: async (sessionId: string, text: string) => {
+        env.mergeFixSends.push({ sessionId, text });
+        return { status: "queued" };
+      },
+    },
   });
   let n = 0;
   Object.assign(env, {

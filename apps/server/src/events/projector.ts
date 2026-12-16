@@ -130,6 +130,10 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "review.submitted":
       applyGithubProjection(tx, e);
       return [];
+    case "merge_fix.updated":
+      // No table: the latest merge_fix.updated event per PR is its projection, read back from
+      // the log (MergeFixService), so replaying the log needs nothing here either.
+      return [];
     case "factory.loop.updated":
     case "factory.item.updated":
     case "factory.digest.created":

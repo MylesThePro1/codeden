@@ -397,6 +397,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    // Merge-fix fixer sessions go through the normal session rails (#130).
+    mergeFixSessions: {
+      start: (req) => sessions.start(req),
+      send: (id, text) =>
+        sessions.send(
+          id,
+          { input: { text, attachments: [], from: "codeden" }, whenBusy: "queue" },
+          "codeden",
+        ),
+    },
     ...opts.github,
     log: opts.log,
   });
