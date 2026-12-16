@@ -234,6 +234,8 @@ async function startOwnedServer(
     mcpUpstreamUrl: () => `http://127.0.0.1:${port}/mcp`,
     // Sandboxed runners reach the same MCP handler over their link (`/mcp` stays loopback).
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
+    // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
+    idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);

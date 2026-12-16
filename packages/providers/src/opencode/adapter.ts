@@ -61,6 +61,8 @@ const capabilities: ProviderCapabilities = {
   readOnly: true,
   compact: true,
   projectModels: true,
+  // Its server closes while idle and the next message resumes the same session (#4, #99).
+  resumable: true,
   // The shared utility server makes a minimal tool-less request to a named model (#80).
   healthProbe: "one-shot",
   // OpenCode moves a timed-out shell command to the background itself, and sessions reach

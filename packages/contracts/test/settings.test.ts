@@ -182,6 +182,9 @@ describe("Settings.sessions", () => {
     expect(defaultSettings().sessions).toEqual({
       prFeedback: true,
       autoRetry: true,
+      providerIdleSuspendMinutes: 15,
+      providerIdleSuspendExemptRoles: ["orchestrator", "pm"],
+      providerIdleSuspendMemoryReserveMiB: 4096,
       autoCompact: { thresholdPercent: null, idleMinutes: null },
     });
     expect(Settings.parse({ worktrees: { cleanup: false } }).sessions.prFeedback).toBe(true);
