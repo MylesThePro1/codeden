@@ -9,7 +9,7 @@ import type {
 import { badRequest, conflict, type ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
-import { freezeChecks } from "./checks";
+import { freezeAppTest, freezeChecks } from "./checks";
 import { confirmedCheckpoint, forkPointMissing, forkTurn } from "./fork-turn";
 import type { LaunchFork } from "./launcher";
 import { inheritedStarter } from "./origin";
@@ -228,6 +228,7 @@ export function forkPlan(
       untilPass: source.checks?.untilPass,
       maxRounds: source.checks?.maxRounds,
     }),
+    appTest: freezeAppTest(project.path, "agent"),
     status: "starting",
     cwd: project.path,
     worktreePath: null,

@@ -20,7 +20,7 @@ const steps = [
   { kind: "assertText", text: "Welcome back" },
   { kind: "assertSelector", selector: "main.dashboard", timeoutMs: 5_000 },
   { kind: "assertStatusBelow", status: 400 },
-  { kind: "assertNoConsoleErrors", level: "error" },
+  { kind: "assertNoConsoleErrors", level: "error", timeoutMs: 5_000 },
   { kind: "screenshot", name: "dashboard-1" },
 ] as const;
 
@@ -61,6 +61,9 @@ describe("app test contracts", () => {
         { index: 2, kind: "screenshot" as const, status: "skipped" as const, durationMs: 0 },
       ],
       screenshotRefs: ["a1"],
+      screenshots: [
+        { name: "dashboard-1", artifactId: "a1", width: 1280, height: 800, bytes: 20_000 },
+      ],
       consoleSummary: { total: 3, errors: 1, warnings: 0 },
       networkFailures: [
         { method: "GET", url: "http://localhost:5173/api", status: 500, failure: null },
@@ -74,9 +77,7 @@ describe("app test contracts", () => {
     roundTrip(AppTestRunnerResult, {
       state: run.state,
       steps: run.steps,
-      screenshots: [
-        { name: "dashboard-1", width: 1280, height: 800, bytes: 20_000, artifactId: "a1" },
-      ],
+      screenshots: [{ name: "dashboard-1", width: 1280, height: 800, bytes: 20_000 }],
       consoleSummary: run.consoleSummary,
       networkFailures: run.networkFailures,
       startedAt: run.startedAt,

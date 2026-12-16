@@ -145,6 +145,9 @@ async function runStep(
       return {};
     }
     case "assertNoConsoleErrors": {
+      // Late errors (an async handler, a rejected fetch) can arrive after the last step:
+      // let the page settle first, bounded by the step deadline.
+      await page.waitForLoadState("networkidle", { timeout }).catch(() => undefined);
       const min = step.level === "warning" ? 2 : 3;
       const bad = session.logs
         .consoleEntries({ tabId, since, limit: 1_000 })

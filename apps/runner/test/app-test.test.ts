@@ -1,3 +1,4 @@
+import type { BrowserConsoleEntry } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { runAppTest } from "../src/browser/app-test";
 import type { BrowserSession } from "../src/browser/session";
@@ -76,6 +77,24 @@ describe("app test executor", () => {
     expect(result.steps[0]?.detail).toContain("30 console errors");
     expect(result.steps[0]?.detail).toContain("… and 20 more");
     expect(result.consoleSummary).toMatchObject({ total: 30, errors: 30 });
+  });
+
+  it("waits for the page to settle before judging console errors", async () => {
+    const entries: BrowserConsoleEntry[] = [];
+    const page = {
+      waitForLoadState: async () => {
+        entries.push({ id: 1, tabId: "t1", level: "error", text: "late failure", ts: TS });
+      },
+    };
+    const session = {
+      logs: { consoleEntries: () => entries, networkEntries: () => [] },
+      tabId: () => "t1",
+      page: () => page,
+      dialogs: { assertNone: () => undefined },
+    } as unknown as BrowserSession;
+    const result = await runAppTest(session, undefined, [{ kind: "assertNoConsoleErrors" }]);
+    expect(result.state).toBe("failed");
+    expect(result.steps[0]?.detail).toContain("late failure");
   });
 
   it("fails on a response at or above the status bound", async () => {

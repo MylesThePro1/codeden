@@ -7,7 +7,8 @@ import {
   APP_TEST_RUN_TIMEOUT_MS,
   type AppTestRun,
   type AppTestRunRequest,
-  devServerOf,
+  type AppTestScreenshotRef,
+  type AppTestStep,
   redactSecrets,
 } from "@codeden/contracts";
 import { desc, eq } from "drizzle-orm";
@@ -17,7 +18,6 @@ import type { EventStore } from "../../events/store";
 import type { ArtifactService } from "../artifacts";
 import type { BrowserService } from "../browser/browser-service";
 import { badRequest, conflict, errorMessage } from "../errors";
-import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { isRemoteRunner, type RunnerDeps, runnerForSession } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -42,6 +42,16 @@ function clean(text: string, max: number): string {
 }
 
 /**
+ * The first step's `goto` URL when it names an absolute URL (it navigates there itself), so a
+ * goto-only step list needs no separate target. A goto starting with `/` is relative: it needs
+ * a base URL from the request, the saved test or a dev server.
+ */
+function firstAbsoluteGoto(steps: AppTestStep[]): string | undefined {
+  const first = steps[0];
+  return first?.kind === "goto" && !first.url.startsWith("/") ? first.url : undefined;
+}
+
+/**
  * Recorded app tests (#96): runs a step list on the session's own browser, saves the
  * screenshots as artifacts, and keeps one run record as an event plus its projection. The
  * target URL is explicit, saved with the test, or the project's dev server (started for the
@@ -57,9 +67,10 @@ export class AppTestService {
     const session = this.deps.repo.get(sessionId);
     if (!session.projectId) throw badRequest("The session has no project", "no_project");
     const project = this.deps.projects.get(session.projectId);
-    // The project's own folder, like checks: never the session's worktree, which its agent edits.
-    const config = readProjectConfig(project.path);
-    const saved = config?.appTest;
+    // Frozen when the session was created, from the project's own folder (#96): neither a
+    // worktree edit nor a later edit of the main checkout changes what this session runs.
+    const frozen = session.appTest;
+    const saved = frozen?.definition;
     const steps = request.steps ?? saved?.steps;
     if (!steps || steps.length === 0) {
       throw badRequest(
@@ -74,12 +85,13 @@ export class AppTestService {
     const incoming = join(this.deps.artifactsDir, ".incoming", randomUUID());
     let lease: DevServerLease | undefined;
     try {
+      // A first absolute goto navigates itself: no starting URL and no dev server then.
       let url = request.url ?? saved?.url;
-      if (!url) {
-        const dev = config ? devServerOf(config) : undefined;
+      if (!url && firstAbsoluteGoto(steps) === undefined) {
+        const dev = frozen?.devServer;
         if (!dev) {
           throw badRequest(
-            "No URL to test: pass url, or set devServer in .codeden/project.json",
+            "No URL to test: pass url, set devServer in .codeden/project.json, or start the steps with an absolute goto",
             "no_app_test_url",
           );
         }
@@ -93,7 +105,7 @@ export class AppTestService {
       const remote = isRemoteRunner(runnerForSession(this.deps, sessionId));
       if (!remote) mkdirSync(incoming, { recursive: true });
       const timeoutMs = request.timeoutMs ?? APP_TEST_RUN_TIMEOUT_MS;
-      const result = await this.deps.browser.command(
+      const result = await this.deps.browser.agentCommand(
         {
           name: "browser.appTest",
           sessionId,
@@ -105,6 +117,7 @@ export class AppTestService {
         timeoutMs + 30_000,
       );
       const screenshotRefs: string[] = [];
+      const screenshots: AppTestScreenshotRef[] = [];
       for (const shot of result.screenshots) {
         const bytes = shot.path ? readFileSync(shot.path) : Buffer.from(shot.data ?? "", "base64");
         if (bytes.length === 0) continue;
@@ -117,6 +130,13 @@ export class AppTestService {
           sessionId,
         });
         screenshotRefs.push(artifact.id);
+        screenshots.push({
+          name: shot.name,
+          artifactId: artifact.id,
+          width: shot.width,
+          height: shot.height,
+          bytes: shot.bytes,
+        });
       }
       const run: AppTestRun = {
         id: randomUUID(),
@@ -127,6 +147,7 @@ export class AppTestService {
           step.detail ? { ...step, detail: clean(step.detail, APP_TEST_DETAIL_LIMIT) } : step,
         ),
         screenshotRefs,
+        ...(screenshots.length > 0 ? { screenshots } : {}),
         consoleSummary: result.consoleSummary,
         networkFailures: result.networkFailures.map((failure) => ({
           ...failure,

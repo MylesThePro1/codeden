@@ -15,6 +15,15 @@ export interface DevServerLeaseOptions {
   /** The project folder (the config's `cwd` is relative to it). */
   projectPath: string;
   onOutput?: (text: string) => void;
+  /** Replace the process runner (tests). */
+  process?: LeaseProcess;
+}
+
+/** What a lease needs of a process: run one command, stop it, and say whether it is alive. */
+export interface LeaseProcess {
+  run(cwd: string, command: string, output: (s: string) => void): Promise<number | null>;
+  stop(): Promise<void>;
+  readonly alive: boolean;
 }
 
 /**
@@ -25,7 +34,7 @@ export interface DevServerLeaseOptions {
 export class DevServerLease {
   readonly url: string;
   private constructor(
-    private readonly process: PreviewProcess,
+    private readonly process: LeaseProcess,
     url: string,
   ) {
     this.url = url;
@@ -41,7 +50,7 @@ export class DevServerLease {
         "dev_server_port_in_use",
       );
     }
-    const child = new PreviewProcess();
+    const child = opts.process ?? new PreviewProcess();
     let output = "";
     let exited: number | null | undefined;
     const run = child.run(cwd, config.command, (text) => {
@@ -66,6 +75,13 @@ export class DevServerLease {
         }
         const discovered = configured ?? localUrl(output);
         if (discovered && (await listening(discovered))) {
+          // The port can answer because a foreign server holds it while ours just failed to
+          // bind (it printed a URL, then exited on EADDRINUSE): never latch onto that one.
+          if (exited !== undefined || !child.alive) {
+            throw new Error(
+              `The dev server exited (code ${exited ?? "unknown"}) before it was ready:\n${output.trim()}`,
+            );
+          }
           return new DevServerLease(child, discovered);
         }
         await delay(250, undefined, { ref: false });

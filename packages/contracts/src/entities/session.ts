@@ -15,6 +15,7 @@ import {
 } from "../common";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
+import { SessionAppTest } from "../project-config";
 import { StartedBy, workFields } from "../work";
 import { SessionResult } from "../workbench";
 import { WorkspaceState } from "../workspaces";
@@ -138,6 +139,12 @@ export const Session = z.object({
    * session predates them), so there is nothing to run.
    */
   checks: SessionChecks.nullable().optional(),
+  /**
+   * The project's app test and dev server, frozen when the session was created from the
+   * project's own folder (never its worktree), like `checks` (#96). Absent or null: the project
+   * had neither then (or the session predates them).
+   */
+  appTest: SessionAppTest.nullable().optional(),
   status: SessionStatus,
   /** Directory the agent runs in. */
   cwd: z.string(),

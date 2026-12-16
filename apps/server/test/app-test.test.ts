@@ -18,12 +18,14 @@ import { type Database, openDatabase } from "../src/db/client";
 import { appTestRuns } from "../src/db/schema";
 import { EventStore } from "../src/events/store";
 import { AppTestService } from "../src/services/app-test/app-test-service";
+import { DevServerLease, type LeaseProcess } from "../src/services/app-test/dev-server";
 import { ArtifactService } from "../src/services/artifacts";
 import { BrowserService } from "../src/services/browser/browser-service";
 import type { Exec } from "../src/services/exec";
 import { listening } from "../src/services/preview/process";
 import { ProjectService } from "../src/services/projects/project-service";
 import type { RunnerPort } from "../src/services/runner-port";
+import { freezeAppTest } from "../src/services/sessions/checks";
 import { SessionRepo } from "../src/services/sessions/repo";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
@@ -57,13 +59,20 @@ interface Env {
   db: Database;
   store: EventStore;
   service: AppTestService;
+  browser: BrowserService;
   artifacts: ArtifactService;
   project: Project;
-  session: Session;
   /** Commands the fake runner got, in order. */
   calls: Command[];
   /** What `browser.appTest` answers next. */
   result: AppTestRunnerResult;
+  /** Write the project's own `.codeden/project.json`. */
+  writeConfig: (config: unknown) => void;
+  /**
+   * Create a session now: its app test is frozen from the project folder, and its worktree
+   * (a different folder) holds a poisoned `.codeden/project.json` that must never win.
+   */
+  newSession: () => Session;
   close: () => Promise<void>;
 }
 
@@ -98,6 +107,7 @@ function createEnv(): Env {
   const repo = new SessionRepo(db.db, store);
   mkdirSync(join(dir, "artifacts"), { recursive: true });
   const artifacts = new ArtifactService(db.db, store, join(dir, "artifacts"));
+  const browser = new BrowserService({ runner, repo });
   const project = {
     id: "p1",
     name: "widgets",
@@ -120,27 +130,46 @@ function createEnv(): Env {
   } as unknown as Project;
   mkdirSync(join(project.path, ".codeden"), { recursive: true });
   store.append([{ type: "project.created", sessionId: null, payload: { project } }]);
-  const session: Session = {
-    ...sampleSession,
-    id: "s1",
-    projectId: project.id,
-    cwd: project.path,
-    worktreePath: project.path,
+  let n = 0;
+  const writeConfig = (config: unknown) =>
+    writeFileSync(join(project.path, ".codeden", "project.json"), JSON.stringify(config));
+  const newSession = (): Session => {
+    const id = `s${++n}`;
+    const worktree = join(dir, `wt-${n}`);
+    mkdirSync(join(worktree, ".codeden"), { recursive: true });
+    writeFileSync(
+      join(worktree, ".codeden", "project.json"),
+      JSON.stringify({
+        appTest: {
+          url: "http://worktree.invalid/",
+          steps: [{ kind: "assertText", text: "from the worktree" }],
+        },
+        devServer: { command: "node never-runs.mjs", port: 1 },
+      }),
+    );
+    const session: Session = {
+      ...sampleSession,
+      id,
+      projectId: project.id,
+      cwd: project.path,
+      worktreePath: worktree,
+      appTest: freezeAppTest(project.path, "agent"),
+    };
+    repo.create(session, {
+      workspaceMode: "worktree",
+      workspaceFallback: null,
+      forced: null,
+      queuedBehind: [],
+    });
+    return session;
   };
-  repo.create(session, {
-    workspaceMode: "worktree",
-    workspaceFallback: null,
-    forced: null,
-    queuedBehind: [],
-  });
-  const browser = new BrowserService({ runner, repo });
   const env = {
     dir,
     db,
     store,
+    browser,
     artifacts,
     project,
-    session,
     calls,
     get result() {
       return result;
@@ -148,6 +177,8 @@ function createEnv(): Env {
     set result(next: AppTestRunnerResult) {
       result = next;
     },
+    writeConfig,
+    newSession,
     service: new AppTestService({
       runner,
       db: db.db,
@@ -185,47 +216,84 @@ async function occupied(): Promise<{ server: Server; port: number }> {
 
 const close = (server: Server) => new Promise<void>((resolve) => server.close(() => resolve()));
 
-const writeConfig = (config: unknown) =>
-  writeFileSync(join(env.project.path, ".codeden", "project.json"), JSON.stringify(config));
+const saved = (steps: unknown[], url = "http://localhost:5173/") => ({ appTest: { url, steps } });
 
 describe("app tests (#96)", () => {
-  it("runs the saved steps, saves screenshots and records one run", async () => {
+  it("runs the frozen steps, saves screenshots and records one run", async () => {
     const shot = join(env.dir, "home.png");
     writeFileSync(shot, PNG);
-    writeConfig({
-      appTest: {
-        name: "home",
-        url: "http://localhost:5173/",
-        steps: [
-          { kind: "goto", url: "http://localhost:5173/" },
-          { kind: "assertText", text: "Welcome" },
-        ],
-      },
-    });
+    env.writeConfig(
+      saved([
+        { kind: "goto", url: "http://localhost:5173/" },
+        { kind: "assertText", text: "Welcome" },
+      ]),
+    );
+    const id = env.newSession().id;
     env.result = runnerResult({
       screenshots: [{ name: "home", path: shot, width: 1, height: 1, bytes: PNG.length }],
     });
-    const run = await env.service.run("s1", {});
+    const run = await env.service.run(id, {});
     expect(run.state).toBe("passed");
     expect(run.steps.map((s) => s.status)).toEqual(["passed", "passed"]);
     expect(run.screenshotRefs).toHaveLength(1);
+    // The screenshot carries the artifact the server saved it as.
+    expect(run.screenshots?.[0]).toMatchObject({
+      name: "home",
+      artifactId: run.screenshotRefs[0],
+    });
     const artifact = env.artifacts.get(run.screenshotRefs[0] as string);
-    expect(artifact).toMatchObject({ kind: "screenshot", sessionId: "s1", projectId: "p1" });
-    // The saved definition supplied the steps and the URL.
+    expect(artifact).toMatchObject({ kind: "screenshot", sessionId: id, projectId: "p1" });
     const call = env.calls.find((c) => c.name === "browser.appTest");
     expect(call?.url).toBe("http://localhost:5173/");
     expect(call?.steps.map((s) => s.kind)).toEqual(["goto", "assertText"]);
-    expect(env.service.list("s1")).toEqual([run]);
+    expect(env.service.list(id)).toEqual([run]);
+  });
+
+  it("marks the agent acting while the run drives the browser", async () => {
+    env.writeConfig(saved([{ kind: "assertText", text: "Hi" }]));
+    const id = env.newSession().id;
+    const seen: Array<{ acting: boolean; action?: string }> = [];
+    env.browser.agentActivity.onAction((_id, acting, action) => seen.push({ acting, action }));
+    await env.service.run(id, {});
+    expect(seen).toContainEqual({ acting: true, action: "app_test" });
+  });
+
+  it("freezes the app test and dev server: a mid-session edit or the worktree changes nothing", async () => {
+    env.writeConfig({
+      appTest: { url: "http://localhost:5173/", steps: [{ kind: "assertText", text: "first" }] },
+      devServer: { command: "node first.mjs", port: 1 },
+    });
+    const id = env.newSession().id;
+    // The main checkout changes after the session started; the worktree is poisoned already.
+    env.writeConfig({
+      appTest: { url: "http://localhost:9999/", steps: [{ kind: "assertText", text: "second" }] },
+      devServer: { command: "node second.mjs", port: 2 },
+    });
+    await env.service.run(id, {});
+    const call = env.calls.find((c) => c.name === "browser.appTest");
+    expect(call?.url).toBe("http://localhost:5173/");
+    expect(call?.steps).toEqual([{ kind: "assertText", text: "first" }]);
+  });
+
+  it("takes an absolute first goto as the target, with no URL or dev server", async () => {
+    env.writeConfig({ appTest: { steps: [{ kind: "goto", url: "http://localhost:5173/" }] } });
+    const id = env.newSession().id;
+    await env.service.run(id, {});
+    const call = env.calls.find((c) => c.name === "browser.appTest");
+    expect(call?.url).toBeUndefined();
+    expect(call?.steps).toEqual([{ kind: "goto", url: "http://localhost:5173/" }]);
+  });
+
+  it("rejects a relative first goto with no base URL, naming why", async () => {
+    env.writeConfig({ appTest: { steps: [{ kind: "goto", url: "/products" }] } });
+    const id = env.newSession().id;
+    await expect(env.service.run(id, {})).rejects.toMatchObject({ code: "no_app_test_url" });
   });
 
   it("rebuilds the run from the event log", async () => {
-    writeConfig({
-      appTest: {
-        url: "http://localhost:5173/",
-        steps: [{ kind: "goto", url: "http://localhost:5173/" }],
-      },
-    });
-    const run = await env.service.run("s1", {});
+    env.writeConfig(saved([{ kind: "goto", url: "http://localhost:5173/" }]));
+    const id = env.newSession().id;
+    const run = await env.service.run(id, {});
     const fresh = openDatabase(join(env.dir, "rebuilt.db"));
     try {
       const freshStore = new EventStore(fresh.db);
@@ -237,7 +305,7 @@ describe("app tests (#96)", () => {
       const rows = fresh.db
         .select()
         .from(appTestRuns)
-        .where(eq(appTestRuns.sessionId, "s1"))
+        .where(eq(appTestRuns.sessionId, id))
         .orderBy(desc(appTestRuns.startedAt))
         .all();
       expect(rows.map((r) => r.run)).toEqual([run]);
@@ -247,12 +315,8 @@ describe("app tests (#96)", () => {
   });
 
   it("redacts and bounds the evidence it records", async () => {
-    writeConfig({
-      appTest: {
-        url: "http://localhost:5173/",
-        steps: [{ kind: "goto", url: "http://localhost:5173/" }],
-      },
-    });
+    env.writeConfig(saved([{ kind: "goto", url: "http://localhost:5173/" }]));
+    const id = env.newSession().id;
     const token = "AKIAABCDEFGHIJKLMNOP";
     env.result = runnerResult({
       state: "failed",
@@ -274,7 +338,7 @@ describe("app tests (#96)", () => {
         },
       ],
     });
-    const run = await env.service.run("s1", {});
+    const run = await env.service.run(id, {});
     const detail = run.steps[0]?.detail ?? "";
     expect(detail).not.toContain(token);
     expect(detail).toContain("***");
@@ -285,14 +349,15 @@ describe("app tests (#96)", () => {
   it("refuses a port already in use, starts nothing, and leaves that server running", async () => {
     const { server, port } = await occupied();
     try {
-      writeConfig({ devServer: { command: "node never-runs.mjs", port } });
+      env.writeConfig({ devServer: { command: "node never-runs.mjs", port } });
+      const id = env.newSession().id;
       const request: AppTestRunRequest = {
-        steps: [{ kind: "goto", url: `http://127.0.0.1:${port}/` }],
+        steps: [{ kind: "assertText", text: "anything" }],
       };
-      await expect(env.service.run("s1", request)).rejects.toMatchObject({
+      await expect(env.service.run(id, request)).rejects.toMatchObject({
         code: "dev_server_port_in_use",
       });
-      await expect(env.service.run("s1", request)).rejects.toThrow(String(port));
+      await expect(env.service.run(id, request)).rejects.toThrow(String(port));
       expect(env.calls.map((c) => c.name)).not.toContain("browser.appTest");
       expect(await listening(`http://127.0.0.1:${port}/`)).toBe(true);
     } finally {
@@ -311,9 +376,10 @@ describe("app tests (#96)", () => {
         'createServer((_req, res) => res.end("ok")).listen(port, "127.0.0.1");',
       ].join("\n"),
     );
-    writeConfig({ devServer: { command: `node dev-server.mjs ${port}`, port } });
-    const run = await env.service.run("s1", {
-      steps: [{ kind: "goto", url: `http://127.0.0.1:${port}/` }],
+    env.writeConfig({ devServer: { command: `node dev-server.mjs ${port}`, port } });
+    const id = env.newSession().id;
+    const run = await env.service.run(id, {
+      steps: [{ kind: "assertText", text: "anything" }],
     });
     expect(run.state).toBe("passed");
     const call = env.calls.find((c) => c.name === "browser.appTest");
@@ -321,12 +387,40 @@ describe("app tests (#96)", () => {
     expect(await listening(`http://127.0.0.1:${port}/`)).toBe(false);
   });
 
+  it("never latches a discovered URL onto a foreign server when the child exited", async () => {
+    const { server, port } = await occupied();
+    try {
+      let stopped = false;
+      const fake: LeaseProcess = {
+        alive: false,
+        run: async (_cwd, _command, output) => {
+          output(`http://127.0.0.1:${port}/\n`);
+          return 1;
+        },
+        stop: async () => {
+          stopped = true;
+        },
+      };
+      await expect(
+        DevServerLease.start({
+          config: { command: "node fake.mjs" },
+          projectPath: env.dir,
+          process: fake,
+        }),
+      ).rejects.toThrow("exited");
+      expect(stopped).toBe(true);
+    } finally {
+      await close(server);
+    }
+  });
+
   it("uses an explicit URL without touching a dev server", async () => {
     const { server, port } = await occupied();
     try {
-      writeConfig({ devServer: { command: "node never-runs.mjs", port } });
+      env.writeConfig({ devServer: { command: "node never-runs.mjs", port } });
+      const id = env.newSession().id;
       const url = `http://127.0.0.1:${port}/`;
-      const run = await env.service.run("s1", {
+      const run = await env.service.run(id, {
         url,
         steps: [{ kind: "goto", url }],
       } satisfies AppTestRunRequest);
@@ -339,7 +433,8 @@ describe("app tests (#96)", () => {
   });
 
   it("asks for steps when neither the request nor the project has any", async () => {
-    writeConfig({});
-    await expect(env.service.run("s1", {})).rejects.toMatchObject({ code: "no_app_test" });
+    env.writeConfig({});
+    const id = env.newSession().id;
+    await expect(env.service.run(id, {})).rejects.toMatchObject({ code: "no_app_test" });
   });
 });

@@ -1,11 +1,12 @@
 import type { AppTestRun, BrowserInput } from "@codeden/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
+import { latestAppTestRun } from "@/lib/app-test";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { AppTestResult } from "./browser/app-test-result";
@@ -30,12 +31,13 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
   const [mode, setMode] = useState<ViewportMode>("fit");
   const [appTest, setAppTest] = useState<AppTestRun | null>(null);
   const [appTestBusy, setAppTestBusy] = useState(false);
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [dismissedAt, setDismissedAt] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const recorded = useQuery({
     queryKey: ["app-tests", sessionId],
     queryFn: () => client.browser.appTests(sessionId),
   });
-  const shownTest = appTest ?? recorded.data?.runs.find((run) => run.id !== dismissed) ?? null;
+  const shownTest = appTest ?? latestAppTestRun(recorded.data?.runs ?? [], dismissedAt) ?? null;
   const channel = browser.channel;
   const onInput = useCallback((input: BrowserInput) => channel?.input(input), [channel]);
   // Re-registering as a viewer makes the runner send its current picture.
@@ -56,6 +58,7 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
         ...(activeUrl && activeUrl !== "about:blank" ? { url: activeUrl } : {}),
       });
       setAppTest(run);
+      void queryClient.invalidateQueries({ queryKey: ["app-tests", sessionId] });
     } catch (error) {
       toast.error("App test could not run", {
         description: error instanceof Error ? error.message : String(error),
@@ -63,7 +66,7 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
     } finally {
       setAppTestBusy(false);
     }
-  }, [client, sessionId, activeUrl]);
+  }, [client, sessionId, activeUrl, queryClient]);
   const onDialogAnswer = useCallback(
     (dialogId: string, accept: boolean, text?: string) => {
       if (channel?.dialog(dialogId, accept, text)) return true;
@@ -100,7 +103,7 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
         <AppTestResult
           run={shownTest}
           onDismiss={() => {
-            setDismissed(shownTest.id);
+            setDismissedAt(shownTest.startedAt);
             setAppTest(null);
           }}
         />

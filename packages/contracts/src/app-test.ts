@@ -80,6 +80,7 @@ const AppTestStepShape = z.discriminatedUnion("kind", [
   /** No console entry at `level` or above (default `error`; `pageerror` counts as an error). */
   z.object({
     kind: z.literal("assertNoConsoleErrors"),
+    timeoutMs: StepTimeout,
     level: z.enum(["warning", "error"]).optional(),
   }),
   /** Save a PNG named `name` (a slug). */
@@ -115,6 +116,10 @@ export type AppTestDefinition = z.infer<typeof AppTestDefinition>;
 
 /** What the browser panel and `browser_run_app_test` ask for: saved steps and URL unless overridden. */
 export const AppTestRunRequest = z.object({
+  /**
+   * The page to test. Without one: the saved test's URL, else the first step's absolute `goto`
+   * URL, else the project's frozen dev server (started for the run).
+   */
   url: z.string().min(1).max(8_000).optional(),
   steps: z.array(AppTestStep).min(1).max(APP_TEST_MAX_STEPS).optional(),
   timeoutMs: z.int().min(1_000).max(APP_TEST_MAX_RUN_TIMEOUT_MS).optional(),
@@ -160,12 +165,11 @@ export type AppTestNetworkFailure = z.infer<typeof AppTestNetworkFailure>;
 
 /**
  * A screenshot a run took: its step name, and the PNG as a path on the runner's disk
- * (`screenshotDir` given) or inline base64. The server saves it as an artifact and fills
- * `artifactId` in the run record.
+ * (`screenshotDir` given) or inline base64. The server saves it as an artifact; the run
+ * record keeps it as an `AppTestScreenshotRef` with that artifact's id.
  */
 export const AppTestScreenshot = z.object({
   name: z.string().max(100),
-  artifactId: Id.optional(),
   path: z.string().max(4_000).optional(),
   data: z.base64().optional(),
   width: z.int().positive(),
@@ -173,6 +177,16 @@ export const AppTestScreenshot = z.object({
   bytes: z.int().nonnegative(),
 });
 export type AppTestScreenshot = z.infer<typeof AppTestScreenshot>;
+
+/** A screenshot as the run record keeps it: its step name and the artifact it was saved as. */
+export const AppTestScreenshotRef = z.object({
+  name: z.string().max(100),
+  artifactId: Id,
+  width: z.int().positive(),
+  height: z.int().positive(),
+  bytes: z.int().nonnegative(),
+});
+export type AppTestScreenshotRef = z.infer<typeof AppTestScreenshotRef>;
 
 /** What the runner answers for `browser.appTest`: the record before the server stores it. */
 export const AppTestRunnerResult = z.object({
@@ -194,8 +208,13 @@ export const AppTestRun = z.object({
   projectId: Id,
   state: AppTestRunState,
   steps: z.array(AppTestStepResult),
-  /** The screenshot artifacts it took, by id. */
+  /** The screenshot artifacts it took, by id (oldest first; the same order as `screenshots`). */
   screenshotRefs: z.array(Id),
+  /**
+   * The screenshots with the artifact each was saved as (the server fills `artifactId`; the
+   * runner only knows the PNG). Absent from runs recorded before this field existed.
+   */
+  screenshots: z.array(AppTestScreenshotRef).optional(),
   consoleSummary: AppTestConsoleSummary,
   networkFailures: z.array(AppTestNetworkFailure),
   startedAt: Timestamp,

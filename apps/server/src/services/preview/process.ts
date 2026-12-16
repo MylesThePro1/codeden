@@ -41,6 +41,11 @@ export function listening(url: string) {
  * package manager, shell and development server it starts. */
 export class PreviewProcess {
   private child?: ChildProcess;
+  /** Whether the process it started is still running (false once it exited or was stopped). */
+  get alive(): boolean {
+    const child = this.child;
+    return child !== undefined && child.exitCode === null && child.signalCode === null;
+  }
   run(cwd: string, command: string, output: (s: string) => void) {
     const child = spawn(command, {
       cwd,

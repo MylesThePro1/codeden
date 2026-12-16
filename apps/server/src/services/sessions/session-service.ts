@@ -52,7 +52,7 @@ import {
 import type { UtilityService } from "../utility";
 import { assertProjectActive, inArchivedProject } from "./archived-project";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
-import { freezeChecks, roundAfter, withRound } from "./checks";
+import { freezeAppTest, freezeChecks, roundAfter, withRound } from "./checks";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
 import { planFork } from "./fork";
@@ -1166,6 +1166,7 @@ export class SessionService {
         untilPass: req.untilChecksPass,
         maxRounds: req.checkRounds,
       }),
+      appTest: freezeAppTest(project?.path, req.role),
       status: work.queued ? "queued" : "starting",
       cwd: project?.path ?? ".",
       worktreePath: null,

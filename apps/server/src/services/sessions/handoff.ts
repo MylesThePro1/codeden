@@ -11,7 +11,7 @@ import type { ProjectService } from "../projects/project-service";
 import { supportedSpeed } from "../providers/model-speed";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import type { UtilityService } from "../utility";
-import { freezeChecks } from "./checks";
+import { freezeAppTest, freezeChecks } from "./checks";
 import type { ForkStart } from "./fork";
 import { buildHandoffBrief, handoffTranscript } from "./handoff-brief";
 import { inheritedStarter } from "./origin";
@@ -205,6 +205,7 @@ export function handoffPlan(
       untilPass: source.checks?.untilPass,
       maxRounds: source.checks?.maxRounds,
     }),
+    appTest: freezeAppTest(project.path, "agent"),
     status: "starting",
     cwd: project.path,
     worktreePath: null,

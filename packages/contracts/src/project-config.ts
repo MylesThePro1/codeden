@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AppTestDefinition } from "./app-test";
 import { ProviderId } from "./common";
 
-/** Dev-server definition in `.codeden/project.json`. */
+/** Dev-server definition in `.codeden/project.json` (also frozen on a session for app tests). */
 export const DevServerConfig = z.object({
   /** Shell command that starts the dev server, e.g. `pnpm dev`. */
   command: z.string().min(1),
@@ -38,7 +38,8 @@ export type ProjectCheck = z.infer<typeof ProjectCheck>;
  * is created: `setup` commands run in the new worktree (output streamed as
  * `workspace.setup` events), `devServer` feeds dev-server discovery and `defaultProvider`
  * is reported back to the server. `checks` are read by the server from the project's own
- * folder when a session is created, and frozen on it (`Session.checks`). Unknown keys are
+ * folder when a session is created, and frozen on it (`Session.checks`); so are `appTest` and
+ * `devServer` (`Session.appTest`, #96). Unknown keys are
  * ignored (`parseProjectConfig` reports them).
  */
 export const ProjectConfigFile = z.object({
@@ -75,6 +76,26 @@ export function devServerOf(config: ProjectConfigFile): DevServerConfig | undefi
   const value = config.devServer;
   if (value === undefined) return undefined;
   return typeof value === "string" ? { command: value } : value;
+}
+
+/**
+ * A session's app-test settings (#96): the project's saved `appTest` and its `devServer`,
+ * frozen from the project's own folder when the session was created, like `checks`. An agent
+ * that edits `.codeden/project.json` in its worktree, or an edit to the project folder
+ * mid-session, can't change what a running session runs.
+ */
+export const SessionAppTest = z.object({
+  definition: AppTestDefinition.optional(),
+  devServer: DevServerConfig.optional(),
+});
+export type SessionAppTest = z.infer<typeof SessionAppTest>;
+
+/** What a session freezes for app tests: null when the project has neither. */
+export function sessionAppTestOf(config: ProjectConfigFile | null): SessionAppTest | null {
+  const definition = config?.appTest;
+  const devServer = config ? devServerOf(config) : undefined;
+  if (!definition && !devServer) return null;
+  return { ...(definition ? { definition } : {}), ...(devServer ? { devServer } : {}) };
 }
 
 /** Normalize `checks` to their object form, in order. */
