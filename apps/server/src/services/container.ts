@@ -12,6 +12,7 @@ import type { HomePaths } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
+import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
@@ -186,6 +187,8 @@ export interface AppServices {
   artifacts: ArtifactService;
   /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
   browser: BrowserService;
+  /** Recorded app tests (#96): run, persist and list them. */
+  appTest: AppTestService;
   /** `generate_image` engines, caps and the settings test (§12.5). */
   images: ImageService;
   /** Optional cloud text to speech and transcription (§11.3). */
@@ -549,6 +552,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.unwatchedApprovals,
     log: opts.log,
   });
+  const browser = new BrowserService({
+    runner: opts.runner,
+    runners,
+    repo: sessionRepo,
+    settings: () => opts.settings.get(),
+    log: opts.log,
+  });
   const services: AppServices = {
     db: opts.db,
     store: opts.store,
@@ -583,11 +593,17 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     artifacts,
-    browser: new BrowserService({
+    browser,
+    appTest: new AppTestService({
       runner: opts.runner,
       runners,
+      db: opts.db,
+      store: opts.store,
       repo: sessionRepo,
-      settings: () => opts.settings.get(),
+      projects,
+      artifacts,
+      browser,
+      artifactsDir: opts.paths.artifacts,
       log: opts.log,
     }),
     updates: createUpdates(opts),

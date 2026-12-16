@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { AppTestDefinition } from "./app-test";
 import { ProviderId } from "./common";
 
-/** Dev-server definition in `.codeden/project.json`. */
+/** Dev-server definition in `.codeden/project.json` (also frozen on a session for app tests). */
 export const DevServerConfig = z.object({
   /** Shell command that starts the dev server, e.g. `pnpm dev`. */
   command: z.string().min(1),
@@ -37,7 +38,8 @@ export type ProjectCheck = z.infer<typeof ProjectCheck>;
  * is created: `setup` commands run in the new worktree (output streamed as
  * `workspace.setup` events), `devServer` feeds dev-server discovery and `defaultProvider`
  * is reported back to the server. `checks` are read by the server from the project's own
- * folder when a session is created, and frozen on it (`Session.checks`). Unknown keys are
+ * folder when a session is created, and frozen on it (`Session.checks`); so are `appTest` and
+ * `devServer` (`Session.appTest`, #96). Unknown keys are
  * ignored (`parseProjectConfig` reports them).
  */
 export const ProjectConfigFile = z.object({
@@ -61,6 +63,11 @@ export const ProjectConfigFile = z.object({
    * in line, oldest first, and say where they are in it.
    */
   maxConcurrentBuilds: z.int().min(1).max(20).default(1),
+  /**
+   * A saved app test (a named step list with an optional starting URL) the browser panel and
+   * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
+   */
+  appTest: AppTestDefinition.optional(),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
@@ -69,6 +76,26 @@ export function devServerOf(config: ProjectConfigFile): DevServerConfig | undefi
   const value = config.devServer;
   if (value === undefined) return undefined;
   return typeof value === "string" ? { command: value } : value;
+}
+
+/**
+ * A session's app-test settings (#96): the project's saved `appTest` and its `devServer`,
+ * frozen from the project's own folder when the session was created, like `checks`. An agent
+ * that edits `.codeden/project.json` in its worktree, or an edit to the project folder
+ * mid-session, can't change what a running session runs.
+ */
+export const SessionAppTest = z.object({
+  definition: AppTestDefinition.optional(),
+  devServer: DevServerConfig.optional(),
+});
+export type SessionAppTest = z.infer<typeof SessionAppTest>;
+
+/** What a session freezes for app tests: null when the project has neither. */
+export function sessionAppTestOf(config: ProjectConfigFile | null): SessionAppTest | null {
+  const definition = config?.appTest;
+  const devServer = config ? devServerOf(config) : undefined;
+  if (!definition && !devServer) return null;
+  return { ...(definition ? { definition } : {}), ...(devServer ? { devServer } : {}) };
 }
 
 /** Normalize `checks` to their object form, in order. */
@@ -91,6 +118,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
+- \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
 

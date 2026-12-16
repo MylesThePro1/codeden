@@ -5,6 +5,7 @@ import {
   McpServerTestResult,
   McpStdioEnv,
 } from "../agent-config-mcp-test";
+import { AppTestCommandResults, AppTestCommands } from "../app-test";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
@@ -298,6 +299,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** `browser.*` (§12.2), defined in `./browser`; `<select>` menus and file inputs in `./browser-forms`. */
   ...BrowserCommands,
   ...BrowserFormCommands,
+  ...AppTestCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
    * report how it ended, with the end of its combined output. One check runs per session at a
@@ -533,6 +535,7 @@ export const RunnerCommandResults = {
   }),
   ...BrowserCommandResults,
   ...BrowserFormCommandResults,
+  ...AppTestCommandResults,
   "git.checkpoint": z.object({ ref: z.string(), commit: z.string() }),
   "git.status": z.object({
     branch: z.string().nullable(),

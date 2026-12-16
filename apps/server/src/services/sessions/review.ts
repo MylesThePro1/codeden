@@ -10,7 +10,7 @@ import { badRequest, conflict, type ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { supportedSpeed } from "../providers/model-speed";
 import { type RunnerPort, toServiceError } from "../runner-port";
-import { freezeChecks } from "./checks";
+import { freezeAppTest, freezeChecks } from "./checks";
 import type { ForkStart } from "./fork";
 import { inheritedStarter } from "./origin";
 import { readOnlyUnsupported } from "./permissions";
@@ -194,6 +194,7 @@ export function reviewPlan(
     prWatch: false,
     // A reviewer runs checks itself; it has nothing to fix, so the loop stays off.
     checks: freezeChecks(project.path, "agent", { untilPass: false }),
+    appTest: freezeAppTest(project.path, "agent"),
     status: "starting",
     cwd: project.path,
     worktreePath: null,
