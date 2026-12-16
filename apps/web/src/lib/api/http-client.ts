@@ -168,11 +168,27 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     exportSession: (id) =>
       get(`/sessions/${enc(id)}/export`, (v) => SessionTranscriptExport.parse(v)),
     queue: httpQueueApi(http),
-    searchTranscripts: ({ q, projectId, sessionId, role, includeArchived, cursor, limit }) => {
+    searchTranscripts: ({
+      q,
+      projectId,
+      sessionId,
+      role,
+      kinds,
+      toolKinds,
+      from,
+      to,
+      includeArchived,
+      cursor,
+      limit,
+    }) => {
       const params = new URLSearchParams({ q });
       if (projectId) params.set("projectId", projectId);
       if (sessionId) params.set("sessionId", sessionId);
       if (role) params.set("role", role);
+      if (kinds?.length) params.set("kinds", kinds.join(","));
+      if (toolKinds?.length) params.set("toolKinds", toolKinds.join(","));
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (includeArchived === false) params.set("includeArchived", "false");
       if (cursor) params.set("cursor", cursor);
       if (limit) params.set("limit", String(limit));

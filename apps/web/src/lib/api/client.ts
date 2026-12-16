@@ -67,8 +67,10 @@ import type {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  ToolKind,
   ToolOutputResponse,
   TranscriptMessage,
+  TranscriptSearchKind,
   TranscriptSearchResponse,
   UiServerMessage,
   UpdateProjectRequest,
@@ -110,6 +112,14 @@ export interface TranscriptSearchRequest {
   sessionId?: string;
   /** Only sessions with this role. */
   role?: Role;
+  /** Only items of these kinds. */
+  kinds?: TranscriptSearchKind[];
+  /** Only tool calls of these kinds (implies tool calls). */
+  toolKinds?: ToolKind[];
+  /** Only items created at or after this ISO timestamp. */
+  from?: string;
+  /** Only items created at or before this ISO timestamp. */
+  to?: string;
   /** False leaves out archived sessions (they are included by default). */
   includeArchived?: boolean;
   /** The previous page's `nextCursor`. */
