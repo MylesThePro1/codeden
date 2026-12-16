@@ -1,4 +1,4 @@
-import type { WorkType } from "@codeden/contracts";
+import { isFactoryDoneStage, type WorkType } from "@codeden/contracts";
 import { AlertTriangle, Coins, ListChecks, RotateCcw, ShieldAlert, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { DuePill } from "@/components/factory/due-date";
@@ -169,11 +169,7 @@ export function ViewCardButton({
       </div>
       {(w.attempts > 0 || pr || checks || cost || w.dueAt) && (
         <div className="mt-1 flex flex-wrap items-center gap-1">
-          <DuePill
-            dueAt={w.dueAt}
-            now={now}
-            finished={["merged", "reverted", "rejected", "failed", "escalated"].includes(w.stage)}
-          />
+          <DuePill dueAt={w.dueAt} now={now} finished={isFactoryDoneStage(w.stage)} />
           {w.attempts > 0 && (
             <Pill tone="person" title={`Revise round ${w.attempts}`}>
               <RotateCcw className="size-2.5" aria-hidden /> {w.attempts}
