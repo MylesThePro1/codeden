@@ -15,6 +15,12 @@ import { FakeSession } from "./session";
 
 /** Options for the scripted Fake provider. */
 export interface FakeProviderOptions {
+  /** Provider id (default `fake`); a second scripted provider (`fake-alt`) exercises cross-provider flows. */
+  id?: string;
+  /** Display name (default derived from the id). */
+  displayName?: string;
+  /** Model list (default `fake-1`/`fake-2`); tests script data-use labels here. */
+  models?: ModelInfo[];
   /** Delay between emitted events in ms (0 = yield only). Default 0. */
   delayMs?: number;
   /** Always raise an approval request before the tool call. Also triggered by `[approval]` in the prompt. */
@@ -68,10 +74,13 @@ const capabilities: ProviderCapabilities = {
  * turn first proposes a plan and waits for its approval (`./plan`).
  */
 export class FakeProvider implements ProviderAdapter {
-  readonly id = "fake";
-  readonly displayName = "Fake (scripted)";
+  readonly id: string;
+  readonly displayName: string;
 
-  constructor(private readonly options: FakeProviderOptions = {}) {}
+  constructor(private readonly options: FakeProviderOptions = {}) {
+    this.id = options.id ?? "fake";
+    this.displayName = options.displayName ?? (this.id === "fake" ? "Fake (scripted)" : this.id);
+  }
 
   async detect(): Promise<ProviderStatus> {
     return {
@@ -94,6 +103,7 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   models(): ModelInfo[] {
+    if (this.options.models) return this.options.models;
     return [
       {
         id: "fake-1",

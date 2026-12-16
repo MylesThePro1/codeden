@@ -340,7 +340,12 @@ export class SessionService {
             throw badRequest("Can only join a session in the same project", "join_mismatch");
           }
           if (req.input) {
-            await this.send(target.id, { input: req.input, whenBusy: "queue" }, req.startedBy.kind);
+            // An agent-started (delegate) start has no sender of its own in the queue's enum.
+            await this.send(
+              target.id,
+              { input: req.input, whenBusy: "queue" },
+              req.startedBy.kind === "agent" ? "codeden" : req.startedBy.kind,
+            );
           }
           return { status: "joined", sessionId: target.id };
         }
@@ -373,6 +378,20 @@ export class SessionService {
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
       }),
+      // A delegate child's reporting record (#88), written with the session itself so a fast
+      // first turn cannot outrun it.
+      ...(req.delegate
+        ? {
+            delegate: {
+              ...req.delegate,
+              state: "running" as const,
+              corrections: 0,
+              stalledLevel: 0,
+              approvalNotified: [] as string[],
+              lastActivityAt: new Date().toISOString(),
+            },
+          }
+        : {}),
     };
     repo.create(session, meta);
     if (mayTrain) this.noteMayTrainAllowed(session, { forceLog: true });
@@ -946,12 +965,14 @@ export class SessionService {
     if (
       (session.worktreePath || session.workspace?.owner) &&
       session.cwd &&
-      this.deps.repo
-        .inFolder(session.cwd)
-        .some(
-          (other) =>
-            other.id !== session.id && (isActiveSession(other) || this.delivering.has(other.id)),
-        )
+      this.deps.repo.inFolder(session.cwd).some((other) => {
+        if (other.id === session.id || !(isActiveSession(other) || this.delivering.has(other.id)))
+          return false;
+        // A delegate parent and its child share a folder on purpose (`delegate_task` with no
+        // worktree of its own, #88) and message each other while both are active.
+        const kin = startedByAgent(other, session.id) || startedByAgent(session, other.id);
+        return !kin;
+      })
     )
       throw conflict(
         "Another task is using this checkout. Wait for it to finish or fork it.",
@@ -1356,6 +1377,11 @@ function roleModelDefaults(
   // An unknown provider (runner not connected yet) is let through, as for plan mode.
   const hasEffort = info?.capabilities.reasoningEffort ?? true;
   return { model: defaults.model, effort: hasEffort ? defaults.effort : null };
+}
+
+/** Whether `child` is a delegate child of `parentId` (#88), for the shared-checkout guard. */
+function startedByAgent(child: Session, parentId: string): boolean {
+  return child.parentSessionId === parentId && child.startedBy.kind === "agent";
 }
 
 function fallbackMeta(): StoredStartMeta {

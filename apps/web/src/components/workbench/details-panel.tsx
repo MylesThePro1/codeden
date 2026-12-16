@@ -30,6 +30,7 @@ const startedByLabel = {
   orchestrator: "Orchestrator",
   pm: "Project manager",
   automation: "Automation",
+  agent: "Delegated by another agent",
 };
 
 /**
