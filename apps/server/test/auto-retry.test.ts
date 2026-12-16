@@ -147,6 +147,24 @@ describe("planRetry", () => {
     });
   });
 
+  it("does nothing for a session already Limited (the limited service owns it)", () => {
+    const limitedSession = {
+      ...session,
+      limited: {
+        turnId: "u1",
+        error: transient,
+        since: at,
+        resetsAt: null,
+        choice: null,
+        snoozedUntil: null,
+      },
+    };
+    expect(planRetry(limitedSession, [turn("u2", at, transient)], opts).action).toBe("none");
+    expect(
+      planRetry(limitedSession, [turn("u2", at, transient)], { ...opts, enabled: false }).action,
+    ).toBe("none");
+  });
+
   it("fails as before when switched off", () => {
     expect(
       planRetry(session, [turn("u2", at, transient)], { ...opts, enabled: false }),

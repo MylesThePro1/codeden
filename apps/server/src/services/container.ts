@@ -594,9 +594,9 @@ export function createServices(opts: ServicesOptions): AppServices {
           .find((p) => p.id === session.provider),
       providerUnavailable: (provider, model) => factory.modelUnavailable(provider, model),
       healthBenched: (provider, model) => {
+        if (!modelHealth.isBenched({ provider, model })) return null;
         const record = modelHealth.get({ provider, model });
-        if (record?.state !== "benched" || !record?.benchedUntil) return null;
-        if (Date.parse(record.benchedUntil) <= Date.now()) return null;
+        if (!record?.benchedUntil) return null;
         return {
           reason: record.reason || "benched by the health registry",
           until: record.benchedUntil,

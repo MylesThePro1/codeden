@@ -754,8 +754,13 @@ export class SessionService {
     // live-looking approval card survives in the transcript either.
     this.deps.repo.cancelOpenRequests(id, true);
     this.deps.inbox.dismissRequestsForSession(id, "session stopped");
+    // A limited session's state ends with the stop (#89), whichever door stops it.
     return this.deps.repo.update(id, (s) =>
-      FINISHED.has(s.status) ? s : { ...s, status: "stopped", endedAt: new Date().toISOString() },
+      FINISHED.has(s.status)
+        ? s.limited
+          ? { ...s, limited: null }
+          : s
+        : { ...s, status: "stopped", endedAt: new Date().toISOString(), limited: null },
     );
   }
 

@@ -272,7 +272,7 @@ export class SessionLimited {
         level: "info",
         message: limited.resetsAt
           ? `Snoozed until the limit resets (${limited.resetsAt}). Messages wait in the queue; nothing is sent meanwhile.`
-          : "Snoozed: nothing is sent until you resume or stop this session. Messages wait in the queue.",
+          : "Snoozed (no reset time known): checked regularly, and it lifts when the data policy and provider health pass. Messages wait in the queue; nothing is sent meanwhile.",
         data: { limited: true, choice: "snooze" },
       });
       this.armFor(updated);
@@ -344,19 +344,28 @@ export class SessionLimited {
       : "Limited (no reset time known).";
   }
 
-  /** When the next automatic check is due, or null when the choice needs no timer. */
-  private dueAt(session: Session): number | null {
+  /** The choice's absolute due time (a known reset), or null when its check is a poll. */
+  private absoluteDue(session: Session): number | null {
     const limited = session.limited;
     if (!limited) return null;
     if (limited.choice === "snooze") {
       return limited.snoozedUntil ? Date.parse(limited.snoozedUntil) : null;
     }
     if (limited.choice === "resume_at_reset") {
-      return limited.resetsAt
-        ? Date.parse(limited.resetsAt) + this.marginMs()
-        : this.now() + this.pollMs();
+      return limited.resetsAt ? Date.parse(limited.resetsAt) + this.marginMs() : null;
     }
     return null;
+  }
+
+  /** When the next automatic check is due, or null when the choice needs no timer. */
+  private dueAt(session: Session): number | null {
+    if (!session.limited) return null;
+    const abs = this.absoluteDue(session);
+    if (abs !== null) return abs;
+    // No known reset: both choices probe on the poll cadence (a snooze lifts when the gate
+    // passes, like resume-at-reset but without sending a continue).
+    const choice = session.limited.choice;
+    return choice === "snooze" || choice === "resume_at_reset" ? this.now() + this.pollMs() : null;
   }
 
   private armFor(session: Session): void {
@@ -388,6 +397,13 @@ export class SessionLimited {
     if (this.stopped) return;
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session?.limited || session.archivedAt || session.status !== "idle") return;
+    // A clamped timer (a reset further out than one setTimeout allows) fires early: re-arm
+    // until the absolute due time instead of lifting or resuming ahead of it.
+    const abs = this.absoluteDue(session);
+    if (abs !== null && abs > this.now()) {
+      this.arm(sessionId, abs);
+      return;
+    }
     try {
       if (session.limited.choice === "snooze") await this.liftSnooze(session);
       else if (session.limited.choice === "resume_at_reset") await this.attemptResume(sessionId);

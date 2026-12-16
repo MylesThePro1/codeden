@@ -385,6 +385,55 @@ describe("SessionLimited", () => {
     expect(sent.length).toBeGreaterThan(0);
   });
 
+  it("a timer clamped by setTimeout's limit re-arms instead of firing ahead of a far reset", async () => {
+    const { id } = newSession();
+    const farErr: ErrorInfo = {
+      ...usageErr,
+      retryAt: new Date(T0 + 40 * 86_400_000).toISOString(),
+    };
+    limited.enter(id, { turnId: `u${turnNo}`, error: farErr, cause: "no_reset", retries: 0 });
+    await limited.choose(id, "snooze");
+    expect(env.repo.get(id).limited?.snoozedUntil).toBe(farErr.retryAt);
+
+    const maxTimer = 2 ** 31 - 1; // the clamp in arm(): the first fire is ~24.8 days early
+    await clock.advance(maxTimer);
+    expect(env.repo.get(id).limited).toMatchObject({ choice: "snooze" });
+    expect(flushed).toEqual([]);
+    expect(clock.pending()).toBe(1);
+
+    await clock.advance(40 * 86_400_000 - maxTimer);
+    expect(env.repo.get(id).limited ?? null).toBeNull();
+    expect(flushed).toEqual([id]);
+  });
+
+  it("a snooze with no known reset probes on the poll cadence and lifts when healthy", async () => {
+    const { id, turnId } = newSession();
+    const transientErr: ErrorInfo = {
+      message: "Scripted overload",
+      kind: "transient",
+      retryable: true,
+    };
+    limited.enter(id, { turnId, error: transientErr, cause: "exhausted", retries: 3 });
+    expect(env.repo.get(id).limited?.resetsAt).toBeNull();
+    await limited.choose(id, "snooze");
+    expect(env.repo.get(id).limited).toMatchObject({ choice: "snooze", snoozedUntil: null });
+    expect(clock.pending()).toBe(1); // the poll timer: snooze-unknown is not a forever hold
+
+    gateResult = { ok: false, reason: "Fake is at its usage limit", resetsAt: null };
+    await clock.advance(60_000);
+    expect(env.repo.get(id).limited).toMatchObject({
+      choice: "snooze",
+      blockedReason: "Fake is at its usage limit",
+    });
+    expect(flushed).toEqual([]);
+
+    gateResult = { ok: true };
+    await clock.advance(60_000);
+    expect(env.repo.get(id).limited ?? null).toBeNull();
+    expect(flushed).toEqual([id]);
+    expect(sent).toEqual([]);
+  });
+
   it("a limited session never takes a factory session's place: entry needs idle", () => {
     const s = env.addSession({ status: "running" });
     limited.enter(s.id, { turnId: "u9", error: usageErr, cause: "disabled", retries: 0 });
@@ -432,6 +481,8 @@ describe("SessionService send gates under the limited state (#89)", () => {
         resolveAttachments: (i: UserInput) => i,
       },
       onLimitedTakeover: (id: string) => limited.userTookOver(id),
+      tokens: { revokeSession: () => {} },
+      inbox: { dismissRequestsForSession: () => {} },
     } as unknown as SessionServiceDeps);
     return { sessions, sent };
   }
@@ -499,6 +550,15 @@ describe("SessionService send gates under the limited state (#89)", () => {
     });
     expect(result.status).toBe("sent");
     expect(sent).toEqual(["my next instruction"]);
+    expect(repo.get("s1").limited ?? null).toBeNull();
+  });
+
+  it("a normal stop also clears the limited state", async () => {
+    repo.update("s1", (s) => ({ ...s, limited: limitedState("snooze") }));
+    const { sessions } = service();
+    const stopped = await sessions.stop("s1");
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.limited ?? null).toBeNull();
     expect(repo.get("s1").limited ?? null).toBeNull();
   });
 

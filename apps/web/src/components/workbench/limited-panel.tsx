@@ -53,7 +53,7 @@ export function LimitedPanel({ session }: { session: Session }) {
         {limited.choice === "snooze"
           ? limited.snoozedUntil
             ? `Snoozed until ${until(limited.snoozedUntil)} — queued messages wait, nothing is sent.`
-            : "Snoozed — nothing is sent until you resume or stop it."
+            : "Snoozed — checked regularly; it lifts when the provider is back, and queued messages go then."
           : limited.choice === "resume_at_reset"
             ? "Will resume at the reset, re-checking the data policy and provider health first."
             : "Nothing more is sent until you choose."}

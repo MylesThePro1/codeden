@@ -63,6 +63,9 @@ export function planRetry(
   if (!turn?.error || turn.status !== "failed" || session.status !== "idle") {
     return { action: "none" };
   }
+  // A limited session is the limited service's to resume (#89): scheduling a retry against it
+  // would queue a continue behind the limit and duplicate the work on a later resume.
+  if (session.limited) return { action: "none" };
   // "Continue where you left off" after a compaction would re-run the finished task before it.
   if (turn.kind === "compact") return { action: "none" };
   const error = turn.error;

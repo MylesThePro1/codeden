@@ -238,6 +238,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
         deleted: [],
         summarizeMode,
       };
+    },
     async limitedAction(sessionId, action) {
       const session = world.session(sessionId);
       if (!session?.limited) {
