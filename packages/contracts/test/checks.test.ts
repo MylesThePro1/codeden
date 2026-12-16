@@ -53,7 +53,7 @@ describe("project checks contracts", () => {
       checks: [
         "pnpm test",
         {
-          minecraft: { command: ["java", "-jar", "server/paper.jar", "nogui"], cwd: "server" },
+          minecraft: { preset: "paper", jar: "server/paper.jar", eula: true },
           timeoutSec: 300,
         },
       ],
@@ -62,40 +62,66 @@ describe("project checks contracts", () => {
     expect(checks[0] && isMinecraftCheck(checks[0])).toBe(false);
     expect(checks[1]).toEqual({
       minecraft: {
-        command: ["java", "-jar", "server/paper.jar", "nogui"],
-        cwd: "server",
+        preset: "paper",
+        jar: "server/paper.jar",
+        java: "java",
+        heapMb: 2048,
+        args: [],
+        plugins: [],
+        mods: [],
+        eula: true,
         readyText: "Done (",
+        stopText: "Stopping",
         stopCommand: "stop",
+        commands: [],
+        expectLog: [],
+        forbidLog: [],
         stopTimeoutSec: 30,
-        logFile: "logs/codeden-minecraft-smoke.log",
+        logFile: "codeden-minecraft-smoke.log",
       },
       timeoutSec: 300,
     });
     expect(checks[1] && isMinecraftCheck(checks[1])).toBe(true);
     expect(checks[1] && checkLabel(checks[1])).toBe(
-      "minecraft smoke: java -jar server/paper.jar nogui",
+      "minecraft smoke (paper): java -Xmx2048M -jar server/paper.jar nogui",
     );
     expect(checks[1] && checkTimeoutMs(checks[1])).toBe(300_000);
     expect(checks[0] && checkLabel(checks[0])).toBe("pnpm test");
   });
 
-  it("rejects a malformed Minecraft smoke check", () => {
+  it("rejects a malformed Minecraft smoke check, and a check that is both shapes or neither", () => {
     const bad = (minecraft: unknown) =>
       ProjectConfigFile.safeParse({ checks: [{ minecraft }] }).success;
-    expect(bad({ command: [] })).toBe(false);
-    expect(bad({ command: ["java"], stopTimeoutSec: 0 })).toBe(false);
-    expect(bad({ command: ["java"], stopTimeoutSec: 301 })).toBe(false);
-    expect(bad({ command: ["java"], readyText: "" })).toBe(false);
-    expect(bad({ command: ["java"], logFile: "../evil.log" })).toBe(false);
-    expect(bad({ command: ["java"], logFile: "C:\\evil.log" })).toBe(false);
-    expect(bad({ command: ["java"], cwd: ".." })).toBe(false);
-    expect(bad({ command: ["java"], cwd: "/etc" })).toBe(false);
+    const base = { jar: "paper.jar", eula: true };
+    expect(bad(base)).toBe(true);
+    expect(bad({ jar: "paper.jar" })).toBe(false); // no eula acceptance
+    expect(bad({ ...base, eula: false })).toBe(false);
+    expect(bad({ eula: true })).toBe(false); // no jar
+    expect(bad({ ...base, jar: "" })).toBe(false);
+    expect(bad({ ...base, jar: "C:\\evil.jar" })).toBe(false);
+    expect(bad({ ...base, jar: "../evil.jar" })).toBe(false);
+    expect(bad({ ...base, heapMb: 255 })).toBe(false);
+    expect(bad({ ...base, heapMb: 16_385 })).toBe(false);
+    expect(bad({ ...base, port: 65_536 })).toBe(false);
+    expect(bad({ ...base, stopTimeoutSec: 0 })).toBe(false);
+    expect(bad({ ...base, stopTimeoutSec: 301 })).toBe(false);
+    expect(bad({ ...base, readyText: "" })).toBe(false);
+    expect(bad({ ...base, logFile: "../evil.log" })).toBe(false);
+    expect(bad({ ...base, logFile: "C:\\evil.log" })).toBe(false);
+    expect(bad({ ...base, plugins: ["../evil.jar"] })).toBe(false);
+    expect(bad({ ...base, unknown: 1 })).toBe(false); // strict: no unknown keys
     expect(bad("java -jar paper.jar")).toBe(false);
-    expect(MinecraftSmokeConfig.parse({ command: ["java"] })).toMatchObject({
-      readyText: "Done (",
-      stopCommand: "stop",
-      stopTimeoutSec: 30,
-      logFile: "logs/codeden-minecraft-smoke.log",
+    // A client preset parses (the runner refuses it with its reason before launching).
+    expect(bad({ ...base, preset: "client" })).toBe(true);
+    // Both shapes at once, and neither shape, are rejected rather than silently dropped.
+    const both = { command: "pnpm test", minecraft: { jar: "paper.jar", eula: true } };
+    expect(ProjectConfigFile.safeParse({ checks: [both] }).success).toBe(false);
+    expect(ProjectConfigFile.safeParse({ checks: [{}] }).success).toBe(false);
+    expect(MinecraftSmokeConfig.parse(base)).toMatchObject({
+      preset: "paper",
+      eula: true,
+      heapMb: 2048,
+      logFile: "codeden-minecraft-smoke.log",
     });
   });
 
@@ -104,7 +130,10 @@ describe("project checks contracts", () => {
       commands: [
         {
           minecraft: MinecraftSmokeConfig.parse({
-            command: ["java", "-jar", "paper.jar", "nogui"],
+            preset: "mod-server",
+            jar: "server/fabric-server-launch.jar",
+            eula: true,
+            mods: ["mods/example.jar"],
           }),
         },
       ],

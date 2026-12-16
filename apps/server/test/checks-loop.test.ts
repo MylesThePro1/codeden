@@ -54,11 +54,12 @@ describe("keep going until checks pass (#371)", () => {
   });
 
   it("runs a Minecraft smoke check as its config, not a shell command (#104)", async () => {
-    const label = "minecraft smoke: java -jar server/paper.jar nogui";
+    const label = "minecraft smoke (paper): java -Xmx2048M -jar server/paper.jar nogui";
     c.script.set(label, [pass("Done (1.0s)!\nStopping the server")]);
     const minecraft = MinecraftSmokeConfig.parse({
-      command: ["java", "-jar", "server/paper.jar", "nogui"],
-      cwd: "server",
+      preset: "paper",
+      jar: "server/paper.jar",
+      eula: true,
     });
     const checks: SessionChecks = {
       commands: [{ minecraft, timeoutSec: 300 }],
@@ -76,11 +77,12 @@ describe("keep going until checks pass (#371)", () => {
     const run = c.calls.find((r) => r.name === "check.run");
     expect(run).toMatchObject({
       minecraft: {
-        command: ["java", "-jar", "server/paper.jar", "nogui"],
-        cwd: "server",
+        preset: "paper",
+        jar: "server/paper.jar",
+        eula: true,
         readyText: "Done (",
         stopCommand: "stop",
-        logFile: "logs/codeden-minecraft-smoke.log",
+        logFile: "codeden-minecraft-smoke.log",
       },
       timeoutMs: 300_000,
     });
