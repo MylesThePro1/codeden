@@ -64,6 +64,11 @@ export class CheckRunner {
     }
   }
 
+  /** Whether a check runs for this session now (idle suspension must not cut under it, #99). */
+  isBusy(sessionId: string): boolean {
+    return this.running.has(sessionId);
+  }
+
   /** Kill the session's running check; false when none runs. */
   cancel(sessionId: string): boolean {
     const abort = this.running.get(sessionId);

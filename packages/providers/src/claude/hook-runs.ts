@@ -50,6 +50,11 @@ export class ClaudeHookRuns {
 
   constructor(private readonly o: ClaudeHookRunsOptions) {}
 
+  /** Whether a hook is still running (its response hasn't come), #99. */
+  get running(): boolean {
+    return this.runs.size > 0;
+  }
+
   /** Feed a `system` message; true when it was a hook message. */
   handle(msg: Raw): boolean {
     switch (msg.subtype) {

@@ -65,6 +65,11 @@ export class AcpSubagents {
 
   constructor(private readonly o: AcpSubagentsOptions) {}
 
+  /** Whether a subagent run is still going (its card open), #99. */
+  get running(): boolean {
+    return this.runs.some((r) => r.open);
+  }
+
   /** The mapper of a child session this session started: its updates and requests go there. */
   mapperFor(acpSessionId: string | undefined): AcpEventMapper | undefined {
     return acpSessionId ? this.bySession.get(acpSessionId)?.mapper : undefined;

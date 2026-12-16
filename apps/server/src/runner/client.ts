@@ -91,6 +91,11 @@ export interface RunnerClientOptions {
    * with this handler (the one `/mcp` uses). For runners that can't reach the server's loopback.
    */
   mcpLink?: McpHandler;
+  /**
+   * Free memory (MiB) the runner keeps in reserve for idle suspension (#99), read at every
+   * handshake and pushed with `runner.configure`. 0 turns the pressure trigger off.
+   */
+  idleSuspendMemoryReserveMiB?: () => number | undefined;
   /** How long a version-mismatch drain may wait for running turns. Default 5 minutes. */
   drainTimeoutMs?: number;
   /**
@@ -589,12 +594,16 @@ export class RunnerClient {
     const mismatch = msg.runnerVersion !== CODEDEN_VERSION && this.opts.launch !== null;
     // The proxy tunnels over this connection, or forwards to the server's loopback `/mcp`.
     const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
+    const memoryReserveMiB = this.opts.idleSuspendMemoryReserveMiB?.();
     const configured =
-      mcpUpstreamUrl !== undefined
+      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined
         ? this.request({
             name: "runner.configure",
-            mcpUpstreamUrl,
+            mcpUpstreamUrl: mcpUpstreamUrl ?? null,
             ...(this.opts.mcpLink ? { mcpLink: true } : {}),
+            ...(memoryReserveMiB !== undefined
+              ? { idleSuspendMemoryReserveMiB: memoryReserveMiB }
+              : {}),
           })
             .then((r) => {
               this.proxyUrl = r.mcpProxyUrl;

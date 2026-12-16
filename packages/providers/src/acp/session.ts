@@ -3,6 +3,8 @@ import {
   AGENT_ALLOW_LIST_NOTICE,
   type AgentEvent,
   type AutonomyLevel,
+  PROVIDER_SUSPENDED_MESSAGE,
+  PROVIDER_SUSPENDED_NOTICE,
   type RuntimeResponse,
   type SessionOptions,
   type UserInput,
@@ -57,6 +59,8 @@ export class AcpSession implements ProviderSession {
   private readonly trusted: string[];
   private rpc: AcpRpc | undefined;
   private starting: Promise<AcpRpc> | undefined;
+  /** A suspension still closing the old agent: the next boot waits for it (#99). */
+  private suspending: Promise<void> | undefined;
   private info: AcpInitializeResult = {};
   private acpSession: string | undefined;
   private setup: AcpSessionSetup = {};
@@ -206,6 +210,43 @@ export class AcpSession implements ProviderSession {
     this.broker.respond(requestId, response);
   }
 
+  /**
+   * Release the agent process while idle (#99): the next `send()` starts it again and
+   * `session/load`s this session (mode, model and effort re-applied on boot). Only when the
+   * agent reported `loadSession`: without it a restart would start a new conversation and drop
+   * the history, so the session stays hosted. Detaching first keeps the exit from being read
+   * as a crash (`onExit` checks the rpc identity).
+   */
+  async suspend(): Promise<void> {
+    if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+    if (this.suspending) return this.suspending;
+    const rpc = this.rpc;
+    if (!rpc || rpc.isClosed) return; // already suspended, or the agent already exited
+    if (
+      this.starting ||
+      this.startingSend ||
+      this.turnPending ||
+      this.mapper.currentTurnId ||
+      this.broker.size > 0 ||
+      this.subagents.running ||
+      !this.acpSession ||
+      !agentCan(this.info, "load")
+    ) {
+      throw new ProviderSessionError("busy", "Session is busy");
+    }
+    this.rpc = undefined;
+    const done = (async () => {
+      await rpc.close();
+      this.addNotice(PROVIDER_SUSPENDED_MESSAGE, PROVIDER_SUSPENDED_NOTICE);
+    })();
+    this.suspending = done;
+    try {
+      await done;
+    } finally {
+      if (this.suspending === done) this.suspending = undefined;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -264,6 +305,8 @@ export class AcpSession implements ProviderSession {
   }
 
   private async boot(): Promise<AcpRpc> {
+    // A suspension still closing the old agent finishes first (#99).
+    await this.suspending?.catch(() => undefined);
     const { spec } = this.config;
     // Set once the handshake is done: an exit during it rejects `startAgent` instead.
     let started: AcpRpc | undefined;

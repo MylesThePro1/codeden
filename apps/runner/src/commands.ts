@@ -59,6 +59,8 @@ export interface RunnerCore {
   drain: (opts: { reason: string; timeoutMs?: number; exitWhenDrained?: boolean }) => void;
   /** Point the MCP proxy at an upstream; returns the agent-facing proxy URL. */
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
+  /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
+  configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
   /** An `mcp.response` frame from a server connection, for the proxy's link upstream. */
   mcpResponse: (from: McpLinkChannel, frame: McpLinkResponse) => void;
   /** Exit the process shortly after the current result is sent. */
@@ -82,6 +84,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       core.drain(command);
       return {};
     case "runner.configure":
+      core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
       return {
         mcpProxyUrl: core.configureMcp({
           url: command.mcpUpstreamUrl,

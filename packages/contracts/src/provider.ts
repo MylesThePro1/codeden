@@ -104,6 +104,14 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /**
+   * An idle session can release its resident process and resume the same conversation from its
+   * resume token on the next send (`ProviderSession.suspend`, #99): the runner suspends it after
+   * `SessionOptions.idleSuspendMs` idle, never during a turn, an open approval or question, a
+   * running subagent or other background work. False or absent: the process stays for the
+   * session's whole life, as resume alone still allows a restart to reopen it.
+   */
+  resumable: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -351,6 +359,13 @@ export const SessionOptions = z.object({
    * (the session's project turned it off, `Project.agentCiEnv`, §4.2). Absent means true.
    */
   ciEnv: z.boolean().optional(),
+  /**
+   * How long this session may sit idle (no turn running) before the runner suspends its process
+   * (#99, `capabilities.resumable`): `ProviderSession.suspend` releases it and the next send
+   * resumes the same conversation. 0 suspends never (exempt roles, the setting off). Absent: the
+   * runner's own default applies.
+   */
+  idleSuspendMs: z.int().nonnegative().optional(),
   /** Extra directories the agent may read/write. */
   additionalDirectories: z.array(z.string()).default([]),
   /**

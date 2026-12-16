@@ -70,6 +70,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * runner that can't reach the server's loopback); `mcpUpstreamUrl` is then `null`.
      */
     mcpLink: z.boolean().optional(),
+    /**
+     * Free memory (MiB) the runner keeps in reserve on its own machine (#99): below it the
+     * runner suspends idle provider sessions, longest-idle first. Absent: the runner's own
+     * setting stands. 0 turns the memory-pressure trigger off.
+     */
+    idleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),
@@ -425,7 +431,7 @@ export type RunnerCommandOf<N extends RunnerCommandName> = Extract<RunnerCommand
 export const RunnerSessionInfo = z.object({
   sessionId: Id,
   providerId: ProviderId,
-  state: z.enum(["idle", "running", "closing"]),
+  state: z.enum(["idle", "running", "closing", "suspended"]),
   resumeToken: z.string().nullable(),
 });
 export type RunnerSessionInfo = z.infer<typeof RunnerSessionInfo>;

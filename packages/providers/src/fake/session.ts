@@ -1,12 +1,14 @@
-import type {
-  AgentEvent,
-  AutonomyLevel,
-  Item,
-  ProviderCommand,
-  RuntimeResponse,
-  SessionOptions,
-  TodoStatus,
-  UserInput,
+import {
+  type AgentEvent,
+  type AutonomyLevel,
+  type Item,
+  PROVIDER_SUSPENDED_MESSAGE,
+  PROVIDER_SUSPENDED_NOTICE,
+  type ProviderCommand,
+  type RuntimeResponse,
+  type SessionOptions,
+  type TodoStatus,
+  type UserInput,
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
@@ -57,6 +59,8 @@ export class FakeSession implements ProviderSession {
   private turn: TurnState | undefined;
   /** The model this session currently runs (a switch applies from the next turn). */
   private model: string;
+  /** Suspended while idle (#99): the next turn opens with the suspension notice. */
+  private suspendNoticePending = false;
   private readonly pending = new Map<string, (response: RuntimeResponse) => void>();
 
   constructor(
@@ -155,9 +159,25 @@ export class FakeSession implements ProviderSession {
     this.turn = turn;
     const failure = this.compactFailure;
     this.compactFailure = undefined;
-    void runCompaction(this.planTurn(turn), turn.abort.signal, failure).finally(() => {
+    // A suspension's notice opens the compaction turn too, right after its start.
+    const scripted = this.planTurn(turn);
+    const withNotice: typeof scripted = {
+      ...scripted,
+      emit: (event) => {
+        this.emit(event);
+        if (event.type === "turn.started") this.flushSuspendNotice(turn);
+      },
+    };
+    void runCompaction(withNotice, turn.abort.signal, failure).finally(() => {
       if (this.turn === turn) this.turn = undefined;
     });
+  }
+
+  /** No process to release (scripted); records the suspension notice for the next turn (#99). */
+  async suspend(): Promise<void> {
+    if (this.events.isClosed) throw new ProviderSessionError("closed", "Session is closed");
+    if (this.turn) throw new ProviderSessionError("busy", "Session is busy");
+    this.suspendNoticePending = true;
   }
 
   async respond(requestId: string, response: RuntimeResponse): Promise<void> {
@@ -176,6 +196,25 @@ export class FakeSession implements ProviderSession {
 
   // ------------------------------------------------------------------ script
 
+  /** The suspension notice, once, in the first turn after it (#99). */
+  private flushSuspendNotice(turn: TurnState): void {
+    if (!this.suspendNoticePending) return;
+    this.suspendNoticePending = false;
+    this.emit({
+      type: "item.completed",
+      threadId: turn.threadId,
+      turnId: turn.turnId,
+      item: {
+        id: `provider-suspended-${turn.turnId}`,
+        kind: "notice",
+        status: "completed",
+        level: "info",
+        code: PROVIDER_SUSPENDED_NOTICE,
+        message: PROVIDER_SUSPENDED_MESSAGE,
+      },
+    });
+  }
+
   private async runTurn(turn: TurnState, input: UserInput): Promise<void> {
     const { threadId, turnId } = turn;
     // A root turn's fork point is its own id: `forkConversation({ upTo })` names it.
@@ -184,6 +223,7 @@ export class FakeSession implements ProviderSession {
     this.compactFailure = compactFailureIn(prompt) ?? this.compactFailure;
     try {
       this.emit({ type: "turn.started", threadId, turnId });
+      this.flushSuspendNotice(turn);
       await this.step(turn);
       const userItem: Item = {
         id: this.nextId("item"),

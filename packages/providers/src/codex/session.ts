@@ -1,10 +1,12 @@
-import type {
-  AgentEvent,
-  AutonomyLevel,
-  ReasoningEffort,
-  RuntimeResponse,
-  SessionOptions,
-  UserInput,
+import {
+  type AgentEvent,
+  type AutonomyLevel,
+  PROVIDER_SUSPENDED_MESSAGE,
+  PROVIDER_SUSPENDED_NOTICE,
+  type ReasoningEffort,
+  type RuntimeResponse,
+  type SessionOptions,
+  type UserInput,
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
@@ -72,6 +74,8 @@ export class CodexSession implements ProviderSession {
   private readonly broker: ApprovalBroker;
   private rpc: CodexRpc | undefined;
   private starting: Promise<CodexRpc> | undefined;
+  /** A suspension in flight: the next boot waits for the old app-server to be gone (#99). */
+  private suspending: Promise<void> | undefined;
   private turnPending = false;
   /** Model/effort changes from `configure`, applied on every following turn. */
   private nextTurn: SessionConfigChange = {};
@@ -174,6 +178,9 @@ export class CodexSession implements ProviderSession {
         return this.threadId();
       });
       this.mapper.beginTurn(res.turn.id);
+      // Notices queued outside a turn (a suspension's, #99) open this one. The turn/started
+      // notification would flush them too; splicing makes both paths show each notice once.
+      this.flushPendingNotices(res.turn.id);
     } catch (error) {
       this.turnPending = false;
       // No turn started (a failed start): the thread may be open again, so archive it.
@@ -293,6 +300,66 @@ export class CodexSession implements ProviderSession {
     this.broker.respond(requestId, response);
   }
 
+  /**
+   * Release the app-server while idle (#99): the thread is archived first (the same park a turn
+   * end does, so the Codex apps never list it twice over), then the process closes; the next
+   * `send()` boots a new app-server, which unarchives and resumes the thread. A session whose
+   * agent spawned sub-agents is never suspended: unloading the thread could cut off agents a
+   * later turn still talks to (the same rule `park` follows). Turning busy mid-archive (a send
+   * that arrived meanwhile, which unparks the thread itself) refuses instead of closing.
+   */
+  async suspend(): Promise<void> {
+    if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+    const rpc = this.rpc;
+    if (!rpc || rpc.isClosed) return; // already suspended, or the app-server already died
+    if (this.suspending) return this.suspending;
+    if (
+      this.starting ||
+      this.turnPending ||
+      this.mapper.currentTurnId ||
+      this.broker.size > 0 ||
+      this.mapper.hasSubagents() ||
+      !this.mapper.codexThreadId
+    ) {
+      throw new ProviderSessionError("busy", "Session is busy");
+    }
+    const done = (async () => {
+      if (this.parked) await this.parked.archived;
+      else if (this.mapper.codexThreadId) {
+        this.parked = {
+          rpc,
+          archived: archiveThread(rpc, this.mapper.codexThreadId, this.config.archiveTimeoutMs),
+        };
+        await this.parked.archived;
+      }
+      if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+      // A turn that started while the archive ran unparks the thread on this same app-server.
+      if (
+        this.starting ||
+        this.turnPending ||
+        this.mapper.currentTurnId ||
+        this.broker.size > 0 ||
+        this.mapper.hasSubagents()
+      ) {
+        throw new ProviderSessionError("busy", "Session is busy");
+      }
+      // Detach first: the app-server's exit must not be read as a crash (nor re-archive).
+      this.rpc = undefined;
+      this.openedOn = undefined;
+      await rpc.close();
+      this.pendingNotices.push({
+        code: PROVIDER_SUSPENDED_NOTICE,
+        message: PROVIDER_SUSPENDED_MESSAGE,
+      });
+    })();
+    this.suspending = done;
+    try {
+      await done;
+    } finally {
+      if (this.suspending === done) this.suspending = undefined;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -370,6 +437,8 @@ export class CodexSession implements ProviderSession {
   }
 
   private async boot(): Promise<CodexRpc> {
+    // A suspension still closing the old app-server finishes first: one thread, one writer.
+    await this.suspending?.catch(() => undefined);
     let started: CodexRpc | undefined;
     const { rpc } = await startAppServer(
       this.config.executable,
@@ -476,6 +545,25 @@ export class CodexSession implements ProviderSession {
 
   private readonly pendingNotices: { code: string; message: string }[] = [];
 
+  /** Show notices queued outside a turn in this one (a suspension's, #99, chiefly): once each. */
+  private flushPendingNotices(turnId: string): void {
+    for (const { code, message } of this.pendingNotices.splice(0)) {
+      this.events.push({
+        type: "item.completed",
+        threadId: this.mapper.rootThreadId,
+        turnId,
+        item: {
+          id: `${code}-${turnId}`,
+          kind: "notice",
+          status: "completed",
+          level: "warning",
+          code,
+          message,
+        },
+      });
+    }
+  }
+
   private onNotification(n: ServerNotification): void {
     if (n.method === "item/started" && n.params.item.type === "fileChange") {
       this.filePaths.set(
@@ -486,21 +574,7 @@ export class CodexSession implements ProviderSession {
     const rootTurn = n.method === "turn/started" && n.params.threadId === this.mapper.codexThreadId;
     if (rootTurn && this.pendingNotices.length > 0) {
       this.mapper.beginTurn(n.params.turn.id);
-      for (const { code, message } of this.pendingNotices.splice(0)) {
-        this.events.push({
-          type: "item.completed",
-          threadId: this.mapper.rootThreadId,
-          turnId: n.params.turn.id,
-          item: {
-            id: `${code}-${n.params.turn.id}`,
-            kind: "notice",
-            status: "completed",
-            level: "warning",
-            code,
-            message,
-          },
-        });
-      }
+      this.flushPendingNotices(n.params.turn.id);
     }
     this.mapper.handle(n);
     if (n.method === "turn/started" && n.params.threadId === this.mapper.codexThreadId) {
@@ -509,7 +583,8 @@ export class CodexSession implements ProviderSession {
   }
 
   private onExit(code: number | null, stderr: string, exited?: CodexRpc): void {
-    if (this.closed) return;
+    // A suspended app-server's exit is expected (detached first); a new one may already run.
+    if (this.closed || exited !== this.rpc) return;
     this.broker.cancelAll();
     // Sub-agents ran in the same process: their turns end with it.
     this.mapper.endAll({

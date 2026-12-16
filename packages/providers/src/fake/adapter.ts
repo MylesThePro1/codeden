@@ -51,6 +51,8 @@ const capabilities: ProviderCapabilities = {
   compact: true,
   // Scripted: it needs no sign-in, so a sandbox's runner can host it (`credentialFree`).
   credentialFree: true,
+  // Scripted: a suspension is just the notice on the next turn (#99).
+  resumable: true,
 };
 
 /**

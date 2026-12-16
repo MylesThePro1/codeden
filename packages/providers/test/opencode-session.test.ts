@@ -829,6 +829,58 @@ describe("OpenCode session", () => {
     await waitFor(() => !alive(pid));
     expect(session.resumeToken()).toBe(token);
   });
+
+  // Issue #99: the runner suspends every provider alike through ProviderSession.suspend().
+  it("suspend() closes the server, and the next message resumes the same session with a notice", async () => {
+    const { session, reader } = await open({}, adapter({ idleTimeoutMs: 60_000 }));
+    await reader.turn("hello");
+    const token = session.resumeToken();
+    const pid = logged().find((r) => r.kind === "start")?.pid as number;
+
+    await session.suspend?.();
+    await waitFor(() => !alive(pid));
+    expect(reader.all.some((e) => e.type === "turn.failed")).toBe(false);
+    expect(session.resumeToken()).toBe(token);
+
+    const events = await reader.turn("hello again");
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(session.resumeToken()).toBe(token);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "item.completed" &&
+          e.item.kind === "notice" &&
+          e.item.code === "provider_suspended",
+      ),
+    ).toBe(true);
+    // Resumed, not recreated: still one POST /api/session, and a second server process.
+    expect(requests(/^\/api\/session$/, "POST")).toHaveLength(1);
+    expect(logged().filter((r) => r.kind === "start")).toHaveLength(2);
+    // Two real server boots and two turns: a busy machine needs more than the default.
+  }, 30_000);
+
+  it("suspend() refuses while a turn runs or an approval is open, then works", async () => {
+    const { session, reader } = await open({}, adapter({ idleTimeoutMs: 60_000 }));
+    const pid = logged().find((r) => r.kind === "start")?.pid as number;
+    await session.send({ text: "slow", attachments: [] });
+    // Longer waits than the Reader default: this asserts under a loaded machine, not speed.
+    await reader.until((e) => e.type === "item.delta", 20_000);
+    await expect(session.suspend?.()).rejects.toMatchObject({ code: "busy" });
+    expect(alive(pid)).toBe(true);
+    await session.steer?.({ text: "finish up", attachments: [] });
+    await reader.until(isRootEnd, 20_000);
+    await session.suspend?.();
+    await waitFor(() => !alive(pid));
+  }, 30_000);
+
+  it("idleSuspendMs 0 in the session options keeps the server (the setting off, #99)", async () => {
+    const { reader } = await open({ idleSuspendMs: 0 });
+    await reader.turn("hello");
+    const pid = logged().find((r) => r.kind === "start")?.pid as number;
+    const until = Date.now() + 450;
+    await waitFor(() => Date.now() >= until);
+    expect(alive(pid)).toBe(true);
+  });
 });
 
 describe("OpenCode utility model", () => {

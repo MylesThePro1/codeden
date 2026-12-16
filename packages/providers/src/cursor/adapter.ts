@@ -60,6 +60,8 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: false,
   liveAutonomy: true,
   readOnly: true,
+  // Refined by `initialize` below: suspension resumes through `session/load` (#99).
+  resumable: false,
 };
 
 export interface CursorAdapterOptions {
@@ -128,6 +130,7 @@ export class CursorAdapter implements ProviderAdapter {
       ...(info && caps
         ? {
             resume: caps.loadSession === true,
+            resumable: caps.loadSession === true,
             images: caps.promptCapabilities?.image === true,
             mcp: caps.mcpCapabilities?.http === true,
             subagents: agentCan(info, "subagents"),

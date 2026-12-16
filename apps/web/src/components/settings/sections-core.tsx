@@ -1,4 +1,5 @@
 import type { Role } from "@codeden/contracts";
+import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
@@ -104,6 +105,36 @@ export function GeneralSettings() {
           <Switch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Suspend idle sessions after (minutes)"
+          help="Frees the memory of idle sessions; zero keeps every process."
+          hint="After this long with no turn running, a session's agent process ends and resumes from its conversation on your next message. Never during a turn, an approval, a question or background work. The orchestrator and project managers are exempt. Applies as sessions open or resume."
+        >
+          <NumberField
+            aria-label="Suspend idle sessions after (minutes)"
+            min={0}
+            max={1440}
+            value={settings.sessions.providerIdleSuspendMinutes}
+            onChange={(n) => update({ sessions: { providerIdleSuspendMinutes: n } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Idle suspension memory reserve (MiB)"
+          help="Below this free memory, idle sessions suspend oldest first; zero turns that off."
+          hint="When the computer's free memory falls below this reserve, idle sessions are suspended longest-idle first, ahead of the minutes above. Pushed to runners when they connect."
+        >
+          <NumberField
+            aria-label="Idle suspension memory reserve (MiB)"
+            min={0}
+            max={1048576}
+            value={settings.sessions.providerIdleSuspendMemoryReserveMiB}
+            onChange={(n) => update({ sessions: { providerIdleSuspendMemoryReserveMiB: n } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
           />
         </SettingRow>
       </SettingsSection>
