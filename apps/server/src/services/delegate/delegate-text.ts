@@ -70,15 +70,23 @@ export function correctionText(schema: unknown, errors: string[], raw: string): 
   ].join("\n");
 }
 
-/** The one grouped message for a batch of reported children, with each child's ledger usage. */
+/**
+ * The one grouped message for a batch of reported children, with each child's ledger usage.
+ * `partial` marks a batch flushed before its declared size reported (a member could not
+ * start, or the group was over-filled and this is the remainder): successes are still
+ * reported, never stranded waiting for members that will not come.
+ */
 export function groupText(
   group: string,
   done: Array<{ session: Session; record: DelegateRecord }>,
   usageOf: (sessionId: string) => Usage | null,
+  partial?: { reported: number; expected: number } | null,
 ): string {
   const named = done[0]?.record.group !== done[0]?.record.id;
   const heading = named
-    ? `Delegate results (group "${group}", ${done.length} child${done.length === 1 ? "" : "ren"} reported):`
+    ? partial
+      ? `Delegate results (group "${group}", ${partial.reported} of ${partial.expected} reported, partial):`
+      : `Delegate results (group "${group}", ${done.length} child${done.length === 1 ? "" : "ren"} reported):`
     : "Delegate result:";
   const blocks = done.map(({ session, record }, index) => {
     const lines = [

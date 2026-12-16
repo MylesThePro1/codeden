@@ -91,6 +91,12 @@ export class DelegateService {
   private readonly lastSeen = new Map<string, number>();
   /** Armed group flushes: `parentId:group` -> timer. */
   private readonly groupTimers = new Map<string, NodeJS.Timeout>();
+  /**
+   * Groups with a delivery in flight (`parentId:group`). Claimed synchronously before the
+   * parent send is awaited, so a concurrent finalize or group timer cannot send the same
+   * batch twice; cleared when the send settles (members are marked delivered only on success).
+   */
+  private readonly deliveringGroups = new Set<string>();
 
   constructor(private readonly deps: DelegateServiceDeps) {}
 
@@ -108,6 +114,24 @@ export class DelegateService {
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
     this.sweepTimer = setInterval(() => this.sweepStalls(), this.deps.sweepMs ?? 30_000);
     this.sweepTimer.unref?.();
+    // Restart recovery: a group that reported but was not delivered before the stop (or was
+    // mid-wait) is re-checked now, deferred like the other event reactions.
+    const pending = new Set<string>();
+    for (const sessionId of this.known) {
+      const record = this.recordOf(sessionId);
+      if (record && record.state !== "delivered") {
+        pending.add(`${record.parentSessionId}:${record.group}`);
+      }
+    }
+    if (pending.size > 0) {
+      setImmediate(() => {
+        if (this.stopped) return;
+        for (const key of pending) {
+          const sep = key.indexOf(":");
+          this.maybeDeliver(key.slice(0, sep), key.slice(sep + 1));
+        }
+      });
+    }
   }
 
   stop(): void {
@@ -117,6 +141,7 @@ export class DelegateService {
     this.sweepTimer = undefined;
     for (const timer of this.groupTimers.values()) clearTimeout(timer);
     this.groupTimers.clear();
+    this.deliveringGroups.clear();
   }
 
   /** Delegate children of `parentId` (optionally one group), oldest first, with their records. */
@@ -324,18 +349,28 @@ export class DelegateService {
           corrections: 1,
           lastActivityAt: new Date(this.now()).toISOString(),
         }));
-        await this.deps.sessions.send(
-          sessionId,
-          {
-            input: {
-              text: correctionText(record.outputSchema, check.errors, text),
-              attachments: [],
-              from: "codeden",
+        try {
+          await this.deps.sessions.send(
+            sessionId,
+            {
+              input: {
+                text: correctionText(record.outputSchema, check.errors, text),
+                attachments: [],
+                from: "codeden",
+              },
+              whenBusy: "queue",
             },
-            whenBusy: "queue",
-          },
-          "codeden",
-        );
+            "codeden",
+          );
+        } catch (error) {
+          // No correction turn will come: report the raw result now, flagged, instead of
+          // stranding the child (and its group) running forever.
+          this.finalize(sessionId, {
+            text,
+            schemaValid: false,
+            errors: [...check.errors, `correction turn could not be sent: ${errorMessage(error)}`],
+          });
+        }
         return;
       }
       this.finalize(sessionId, { text, schemaValid: check.valid, errors: check.errors });
@@ -407,31 +442,42 @@ export class DelegateService {
     );
   }
 
-  /** Flush a group whose members have all reported (or whose debounce has elapsed). */
+  /** The size a group declared (`groupSize` on its members), or undefined when it named none. */
+  private declaredSize(
+    members: Array<{ record: DelegateRecord }>,
+    done: Array<{ record: DelegateRecord }>,
+  ): number | undefined {
+    const declared = members.reduce((max, m) => Math.max(max, m.record.groupSize ?? 0), 0);
+    if (declared > 0) return declared;
+    // An unnamed group is one delegation by construction (its name is the delegation id).
+    return done[0]?.record.group === done[0]?.record.id ? 1 : undefined;
+  }
+
+  /**
+   * Flush a group when it has reported enough, derived from actual membership:
+   * - `groupSize` reported → deliver now (all reported members, even if the group was
+   *   over-filled past its declared size: extras are included, never stranded).
+   * - otherwise settle: when nothing is running, a quiet window flushes whatever reported
+   *   as a partial batch. An under-filled group (a later spawn was refused, or the parent
+   *   simply stopped) therefore still reports its successes exactly once, flagged partial,
+   *   instead of waiting forever for members that will not come.
+   */
   private maybeDeliver(parentId: string, group: string): void {
     const members = this.childrenOf(parentId, group).filter((m) => m.record.state !== "delivered");
     const done = members.filter((m) => m.record.state === "done");
     if (done.length === 0) return;
     const running = members.filter((m) => m.record.state === "running");
-    const expected =
-      members.find((m) => m.record.groupSize)?.record.groupSize ??
-      // An unnamed group is one delegation by construction (its name is the delegation id).
-      (done[0]?.record.group === done[0]?.record.id ? 1 : undefined);
-    if (expected !== undefined && done.length < expected) return;
-    if (expected === undefined) {
-      // Named group, no size: batch what arrives together, but never flush under a running child.
-      if (running.length > 0) {
-        this.armGroup(parentId, group);
-        return;
-      }
-      this.armGroup(parentId, group);
+    const declared = this.declaredSize(members, done);
+    if (declared !== undefined && done.length >= declared) {
+      void this.deliver(parentId, group, done, null).catch((err) => this.logErr(parentId, err));
       return;
     }
-    if (running.length > 0 && done.length < expected) return;
-    void this.deliver(parentId, group, done).catch((err) => this.logErr(parentId, err));
+    // Still expecting reports, or a named group with no size batching what arrives together:
+    // settle after a quiet window (re-armed while anything is running or newly spawned).
+    this.armGroup(parentId, group);
   }
 
-  /** Re-arm a group's debounce flush; on expiry it delivers whatever has reported so far. */
+  /** Re-arm a group's settle timer; on expiry it flushes whatever has reported (partial if short). */
   private armGroup(parentId: string, group: string): void {
     const key = `${parentId}:${group}`;
     const existing = this.groupTimers.get(key);
@@ -445,13 +491,19 @@ export class DelegateService {
         );
         const done = members.filter((m) => m.record.state === "done");
         const running = members.filter((m) => m.record.state === "running");
-        const expected = members.find((m) => m.record.groupSize)?.record.groupSize;
         if (done.length === 0) return;
-        if (running.length > 0 || (expected !== undefined && done.length < expected)) {
+        if (running.length > 0) {
           this.armGroup(parentId, group);
           return;
         }
-        void this.deliver(parentId, group, done).catch((err) => this.logErr(parentId, err));
+        const declared = this.declaredSize(members, done);
+        const partial =
+          declared !== undefined && done.length < declared
+            ? { reported: done.length, expected: declared }
+            : null;
+        void this.deliver(parentId, group, done, partial).catch((err) =>
+          this.logErr(parentId, err),
+        );
       },
       Math.max(0, this.deps.groupWindowMs ?? 1_000),
     );
@@ -459,20 +511,35 @@ export class DelegateService {
     this.groupTimers.set(key, timer);
   }
 
-  /** Send the one grouped message for a batch of reported children, then mark them delivered. */
+  /**
+   * Send the one grouped message for a batch of reported children, then mark them delivered.
+   * The group is claimed in-flight synchronously, before the send is awaited: a concurrent
+   * finalize or settle timer for the same group sees the claim and does not send again.
+   * Members are marked delivered only after the send succeeds, so a failed send can retry;
+   * whatever reported while this batch was in flight is re-checked right after.
+   */
   private async deliver(
     parentId: string,
     group: string,
     done: Array<{ session: Session; record: DelegateRecord }>,
+    partial: { reported: number; expected: number } | null,
   ): Promise<void> {
-    const text = groupText(group, done, (id) => this.deps.repo.find(id)?.usage ?? null);
-    await this.sendToParent(parentId, text);
-    const at = new Date(this.now()).toISOString();
-    for (const { session } of done) {
-      this.updateRecord(session.id, (r) =>
-        r.state === "done" ? { ...r, state: "delivered", deliveredAt: at } : r,
-      );
+    const key = `${parentId}:${group}`;
+    if (this.deliveringGroups.has(key)) return;
+    this.deliveringGroups.add(key);
+    try {
+      const text = groupText(group, done, (id) => this.deps.repo.find(id)?.usage ?? null, partial);
+      await this.sendToParent(parentId, text);
+      const at = new Date(this.now()).toISOString();
+      for (const { session } of done) {
+        this.updateRecord(session.id, (r) =>
+          r.state === "done" ? { ...r, state: "delivered", deliveredAt: at } : r,
+        );
+      }
+    } finally {
+      this.deliveringGroups.delete(key);
     }
+    this.maybeDeliver(parentId, group);
   }
 
   // ---------------------------------------------------------------- stall signal

@@ -280,4 +280,114 @@ describe("delegate_task (#88)", () => {
     await h.api("POST", `/sessions/${started.childSessionId}/stop`);
     // Sequential parent/child turns again: headroom for a busy box (see the approval test).
   }, 300_000);
+
+  it("flushes an under-filled group as partial instead of stranding it", async () => {
+    const parent = await startParent();
+    const a = await delegate(parent, {
+      goal: "First under-filled check",
+      provider: "fake-alt",
+      group: "under",
+      groupSize: 3,
+    });
+    const b = await delegate(parent, {
+      goal: "Second under-filled check",
+      provider: "fake-alt",
+      group: "under",
+      groupSize: 3,
+    });
+    // The declared third child never spawns: the two that reported must still arrive,
+    // flagged partial, rather than waiting forever for a member that will not come.
+    const messages = await waitForResult(parent, false);
+    const partial = messages.find((t) => t.includes("partial"));
+    expect(partial).toBeTruthy();
+    expect(partial).toContain("2 of 3");
+    expect(partial).toContain(a.childSessionId);
+    expect(partial).toContain(b.childSessionId);
+  }, 300_000);
+
+  it("flushes the reported members when a mid-group spawn is refused", async () => {
+    const parent = await startParent();
+    const a = await delegate(parent, {
+      goal: "First refused-group check",
+      provider: "fake-alt",
+      group: "refused",
+      groupSize: 3,
+    });
+    const b = await delegate(parent, {
+      goal: "Second refused-group check",
+      provider: "fake-alt",
+      group: "refused",
+      groupSize: 3,
+    });
+    const refused = await call(
+      "delegate_task",
+      {
+        goal: "Third member may not train",
+        provider: "fake-alt",
+        model: "fake-alt-train",
+        group: "refused",
+        groupSize: 3,
+      },
+      parent,
+    );
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/may train/i);
+    const messages = await waitForResult(parent, false);
+    const partial = messages.find((t) => t.includes("partial"));
+    expect(partial).toBeTruthy();
+    expect(partial).toContain("2 of 3");
+    expect(partial).toContain(a.childSessionId);
+    expect(partial).toContain(b.childSessionId);
+  }, 300_000);
+
+  it("delivers an over-filled group's extra member as a partial remainder", async () => {
+    const parent = await startParent();
+    const a = await delegate(parent, {
+      goal: "First over-filled check",
+      provider: "fake-alt",
+      group: "over",
+      groupSize: 2,
+    });
+    const b = await delegate(parent, {
+      goal: "Second over-filled check",
+      provider: "fake-alt",
+      group: "over",
+      groupSize: 2,
+    });
+    // A third member past the declared size, held on an approval so the first two
+    // deliver as the declared full batch before it reports.
+    const c = await delegate(parent, {
+      goal: "Extra over-filled check",
+      context: "[approval]",
+      provider: "fake-alt",
+      group: "over",
+      groupSize: 2,
+    });
+    const first = await waitForResult(parent, false);
+    const full = first.find((t) => t.includes(a.childSessionId));
+    expect(full).toBeTruthy();
+    expect(full).toContain(b.childSessionId);
+    expect(full).not.toContain(c.childSessionId);
+
+    await waitUntil(async () =>
+      (await h.detail(c.childSessionId)).session.status === "waiting" ? true : undefined,
+    );
+    const [approval] = (await inboxOf(c.childSessionId)).filter(
+      (i) => i.kind === "approval" && i.status === "open",
+    );
+    expect(approval).toBeTruthy();
+    const resolved = await h.api("POST", `/inbox/${(approval as InboxItem).id}/resolve`, {
+      response: { kind: "approval", decision: "allow_once" },
+    });
+    expect(resolved.status).toBe(200);
+
+    const partial = await waitUntil(async () => {
+      const messages = await resultMessages(parent);
+      return messages.find((t) => t.includes(c.childSessionId) && t.includes("partial"));
+    }, 180_000);
+    expect(partial).toContain("1 of 2");
+    // The full batch was delivered exactly once, before the remainder.
+    const all = await resultMessages(parent);
+    expect(all.filter((t) => t.includes(a.childSessionId))).toHaveLength(1);
+  }, 300_000);
 });
