@@ -217,7 +217,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (!stopped) attached?.deliver({ type: "providers", providers: registry.info() });
   });
   const supervisor = new ProcessSupervisor();
-  const mcpTools = new McpToolCache(opts.home);
+  const mcpTools = new McpToolCache(opts.home, journal.runnerId);
   // Loaded on first use: the lazy host's MCP client costs runner start time otherwise (as `mcp.test`).
   let lazyHost: LazyMcpHost | undefined;
   let lazyLoading: Promise<LazyMcpHost> | undefined;
@@ -225,6 +225,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     (lazyLoading ??= import("./mcp/lazy-host").then((m) => {
       lazyHost = new m.LazyMcpHost({
         cache: mcpTools,
+        home: opts.home,
         supervisor,
         log,
         clientVersion: version,

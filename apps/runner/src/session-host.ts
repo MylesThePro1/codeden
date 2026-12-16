@@ -49,7 +49,7 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
-<  /**
+  /**
    * The lazy MCP host (#92), loaded on first use (its MCP client SDK must not slow runner start),
    * for providers with `capabilities.mcpLazyStart`: their injected stdio servers are handed to
    * the host and reach the provider as HTTP endpoints instead, started on first tool call.
@@ -377,10 +377,14 @@ export class SessionHost {
     if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
     hosted.closeReason ??= reason;
     hosted.state = "closing";
-    await hosted.session.close();
-    // The session's lazy MCP servers end with it (#92); a host never loaded has nothing to stop.
-    const lazy = this.opts.lazyMcp?.peek();
-    if (lazy) await lazy.release(sessionId).catch(() => undefined);
+    try {
+      await hosted.session.close();
+    } finally {
+      // The session's lazy MCP servers end with it (#92) even when close() fails: a host never
+      // loaded has nothing to stop, and no started server is left behind either way.
+      const lazy = this.opts.lazyMcp?.peek();
+      if (lazy) await lazy.release(sessionId).catch(() => undefined);
+    }
     await hosted.checkpointChain;
   }
 

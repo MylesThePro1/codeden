@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { basename, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import {
   type AgentEventOf,
   agentEventToNewEvent,
@@ -29,6 +30,11 @@ const NOTICE_PREFIX = "Full output:";
  * finished tool call lands in the transcript, that file is stored as a `tool_output` artifact
  * and shown in the turn, once per call, the way generated images are. A file that can't be
  * stored gets a warning notice instead. Stores already made are found again on start.
+ *
+ * Trust: the notice text comes from the MCP server, so it alone earns nothing. A file is stored
+ * only when it sits in the session's `mcp-output/` artifacts folder AND the host's manifest
+ * there (`manifest.jsonl`, written by the host beside each output) lists its name with the
+ * SHA-256 of its bytes — a forged notice, a swapped file, or a path anywhere else is refused.
  */
 export class McpOutputs {
   private unsubscribe: (() => void) | undefined;
@@ -105,7 +111,12 @@ export class McpOutputs {
     if (this.posting.has(key) || this.posted(sessionId, noticeId)) return;
     this.posting.add(key);
     try {
-      const bytes = await readOutput(path, this.remoteRunner(sessionId));
+      const bytes = await verifiedOutput(
+        path,
+        sessionId,
+        this.remoteRunner(sessionId),
+        this.deps.artifacts.rootDir,
+      );
       const artifact = this.deps.artifacts.save({
         bytes,
         name: basename(path),
@@ -206,18 +217,60 @@ function unavailableNotice(id: string, item: TruncatedMcpCall, path: string, err
   };
 }
 
+/** Most of a manifest that is vouched for (one short line per output). */
+const MANIFEST_MAX_BYTES = 1024 * 1024;
+
+/** The host's manifest beside the outputs: file name → SHA-256 of its bytes. */
+function parseManifest(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line) as { file?: unknown; sha256?: unknown };
+      if (typeof entry.file === "string" && typeof entry.sha256 === "string") {
+        out.set(entry.file, entry.sha256);
+      }
+    } catch {
+      // A torn final line (the host died mid-append) vouches for nothing.
+    }
+  }
+  return out;
+}
+
+function vouched(manifest: Map<string, string>, name: string, bytes: Buffer): void {
+  const expected = manifest.get(name);
+  if (!expected) throw new Error("not in the lazy host's manifest for this session");
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  if (actual !== expected) throw new Error("content does not match the lazy host's manifest");
+}
+
 /**
- * Read a truncated output file: an absolute path to a file of at most 20 MB. Anything else is
- * refused, so no other file becomes an artifact. On a runner that doesn't share this disk
- * (`remote`), the path is the runner's and is read through it, in its folder (its own guards
- * apply).
+ * Read a truncated output file only when the host vouches for it (see the class comment): an
+ * absolute path to a file of at most 20 MB inside the session's `mcp-output/` folder, listed
+ * in that folder's manifest with a matching hash. Anything else is refused, so no other file
+ * becomes an artifact. On a runner that doesn't share this disk (`remote`), the path is the
+ * runner's and is read through it, in its folder (its own guards apply); the manifest beside
+ * the outputs is read the same way.
  */
-async function readOutput(path: string, remote: RunnerPort | undefined): Promise<Buffer> {
+async function verifiedOutput(
+  path: string,
+  sessionId: string,
+  remote: RunnerPort | undefined,
+  artifactsRoot: string,
+): Promise<Buffer> {
   if (remote) {
     const platform = platformPath(remote.remote?.().platform);
     if (!platform.isAbsolute(path)) throw new Error("not an absolute path");
-    const files = new RunnerWorkspaceFs(remote, platform.dirname(path));
-    const { bytes } = await files
+    const folder = platform.dirname(path);
+    const tail = folder.split(/[\\/]/).slice(-3).join("/");
+    if (tail !== `artifacts/${sessionId}/mcp-output`) {
+      throw new Error("outside the session's MCP output folder");
+    }
+    const files = new RunnerWorkspaceFs(remote, folder);
+    const manifestBytes = await files.readFile("manifest.jsonl", MANIFEST_MAX_BYTES).catch(() => {
+      throw new Error("not in the lazy host's manifest for this session");
+    });
+    const bytes = await files
       .readFile(platform.basename(path), MAX_ATTACHMENT_BYTES)
       .catch((error: unknown) => {
         const code = (error as { code?: string }).code;
@@ -226,14 +279,28 @@ async function readOutput(path: string, remote: RunnerPort | undefined): Promise
         }
         throw code === "too_large" ? new Error("larger than 20 MB") : error;
       });
-    return bytes;
+    vouched(
+      parseManifest(manifestBytes.bytes.toString("utf8")),
+      platform.basename(path),
+      bytes.bytes,
+    );
+    return bytes.bytes;
   }
   if (!isAbsolute(path)) throw new Error("not an absolute path");
+  const folder = resolve(artifactsRoot, sessionId, "mcp-output");
+  if (resolve(dirname(path)) !== folder) {
+    throw new Error("outside the session's MCP output folder");
+  }
   const info = await stat(path).catch((error: unknown) => {
     const missing = (error as { code?: string }).code === "ENOENT";
     throw missing ? new Error("the file no longer exists") : error;
   });
   if (!info.isFile()) throw new Error("not a file");
   if (info.size > MAX_ATTACHMENT_BYTES) throw new Error("larger than 20 MB");
-  return readFile(path);
+  const bytes = await readFile(path);
+  const manifestText = await readFile(resolve(folder, "manifest.jsonl"), "utf8").catch(() => {
+    throw new Error("not in the lazy host's manifest for this session");
+  });
+  vouched(parseManifest(manifestText), basename(path), bytes);
+  return bytes;
 }

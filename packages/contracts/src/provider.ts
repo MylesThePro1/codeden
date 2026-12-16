@@ -94,10 +94,11 @@ export const ProviderCapabilities = z.object({
    */
   mcpLazyStart: z.boolean().optional(),
   /**
-   * Tool results that reach the model through CodeDen's MCP host are capped at
-   * `MCP_TOOL_OUTPUT_BUDGET_CHARS` per text block, with a visible truncation notice naming the
-   * file that holds the full output (shown as an artifact in the transcript). False or absent:
-   * results enter context in full, as the MCP server returned them.
+   * Tool results that reach the model through CodeDen's MCP host are capped entering context:
+   * `MCP_TOOL_OUTPUT_BUDGET_CHARS` per text block and `MCP_TOOL_OUTPUT_TOTAL_CHARS` for the
+   * whole serialized result (non-text content counts toward the total), with a visible
+   * truncation notice naming the file that holds the full output (shown as an artifact in the
+   * transcript). False or absent: results enter context in full, as the server returned them.
    */
   mcpOutputBudget: z.boolean().optional(),
   /**

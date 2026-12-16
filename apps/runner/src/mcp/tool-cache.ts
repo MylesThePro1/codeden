@@ -17,14 +17,22 @@ const MAX_CACHE_BYTES = 4 * 1024 * 1024;
  * Tool listings of stdio MCP servers, cached on disk by the server they were listed from
  * (`<home>/runner/mcp-tools/<hash>.json`, #92). The lazy host answers `tools/list` from the
  * cache without starting the server, so a session pays no process for a server it never calls;
- * the MCP Test action (an explicit load) and every real start refresh the listing. The key is
- * a hash of the resolved command, arguments, environment and working folder: a server whose
- * tools change without its spec changing keeps its old listing until it next starts.
+ * the MCP Test action (an explicit load) and every real start refresh the listing.
+ *
+ * Scope and staleness: the hash covers this runner's scope (its runner id, so another runner's
+ * listing is never served here even on a shared home), the resolved command, arguments,
+ * environment and working folder — changing any of those is a different key (a miss), and a
+ * Test re-warm overwrites the same key's listing. Listings persist across restarts by design;
+ * a server whose tools change without its spec changing keeps its old listing until its next
+ * start or Test refreshes it.
  */
 export class McpToolCache {
   private readonly dir: string;
 
-  constructor(home: string) {
+  constructor(
+    home: string,
+    private readonly scope = "",
+  ) {
     this.dir = join(home, "runner", "mcp-tools");
   }
 
@@ -54,6 +62,7 @@ export class McpToolCache {
     const hash = createHash("sha256")
       .update(
         JSON.stringify({
+          scope: this.scope,
           command: spec.command,
           args: spec.args,
           env: spec.env,

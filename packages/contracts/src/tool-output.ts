@@ -20,6 +20,27 @@ export const STREAMED_OUTPUT_CHARS = 64_000;
 export const MCP_TOOL_OUTPUT_BUDGET_CHARS = 32_000;
 
 /**
+ * Most characters of one whole MCP tool result (serialized) the host lets enter context after
+ * the per-block budget: non-text content (images, structured content) counts toward it, so no
+ * result shape bypasses the budget. Over the cap, the full result goes to the same file the
+ * notice names and the agent receives only the notice.
+ */
+export const MCP_TOOL_OUTPUT_TOTAL_CHARS = 262_144;
+
+/**
+ * The first `budget` characters of `text`, never splitting a surrogate pair: when the cut would
+ * land between a high and a low surrogate (an emoji or astral character), the pair is left out
+ * whole, so the result never carries a lone surrogate.
+ */
+export function sliceToolTextForBudget(text: string, budget: number): string {
+  if (text.length <= budget) return text;
+  let end = Math.max(0, budget);
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+/**
  * The notice CodeDen's MCP host puts first in a truncated text block. It states what was cut
  * and where the full output is, so the agent can read the file when it needs the rest. The
  * server finds the named file to offer it as an artifact (`mcpTruncatedOutputPath`).

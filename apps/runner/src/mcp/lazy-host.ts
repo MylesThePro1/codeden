@@ -1,7 +1,12 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { MCP_TOOL_OUTPUT_BUDGET_CHARS, mcpTruncationNotice } from "@codeden/contracts";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import {
+  MCP_TOOL_OUTPUT_BUDGET_CHARS,
+  MCP_TOOL_OUTPUT_TOTAL_CHARS,
+  mcpTruncationNotice,
+  sliceToolTextForBudget,
+} from "@codeden/contracts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { childEnv } from "../process/env";
 import type { ProcessSupervisor } from "../process/supervisor";
@@ -21,11 +26,15 @@ export interface LazyServerSpec extends CachedServerSpec {
 
 export interface LazyMcpHostOptions {
   cache: McpToolCache;
+  /** The runner's home; full outputs without a session artifacts folder go under it. */
+  home: string;
   /** Tracks a started server while it runs, so a runner shutdown stops it too. */
   supervisor?: Pick<ProcessSupervisor, "adopt" | "release">;
   log?: (message: string) => void;
   /** How long a started server may sit unused before it is stopped. Default 5 minutes. */
   idleTimeoutMs?: number;
+  /** How long the spawn + handshake may take. Default 60 s (tests shorten it). */
+  connectTimeoutMs?: number;
   /** Starts a stdio server (`cross-spawn` by default; tests pass a fake child process). */
   spawn?: SpawnServer;
   /** Stops a started server's whole process tree (`killTreeAndOrphans` by default). */
@@ -42,6 +51,7 @@ const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const STDERR_LIMIT = 4_000;
 
 interface Entry {
+  sessionId: string;
   spec: LazyServerSpec;
   token: string;
   /** Per-text-block budget in characters; `Infinity` when the provider has no output budget. */
@@ -77,6 +87,7 @@ interface JsonRpc {
 export class LazyMcpHost {
   private readonly entries = new Map<string, Entry>();
   private readonly idleMs: number;
+  private readonly connectMs: number;
   private readonly defaultBudget: number;
 
   constructor(
@@ -84,6 +95,7 @@ export class LazyMcpHost {
     defaults: { budgetChars?: number } = {},
   ) {
     this.idleMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_MS;
+    this.connectMs = opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     this.defaultBudget = defaults.budgetChars ?? MCP_TOOL_OUTPUT_BUDGET_CHARS;
   }
 
@@ -94,6 +106,7 @@ export class LazyMcpHost {
     if (previous) void this.stop(previous);
     const token = randomUUID();
     this.entries.set(key, {
+      sessionId,
       spec,
       token,
       budgetChars: budgetChars ?? this.defaultBudget,
@@ -248,7 +261,8 @@ export class LazyMcpHost {
     if (!existsSync(spec.cwd) || !statSync(spec.cwd).isDirectory()) {
       throw new Error(`Working folder not found: ${spec.cwd}`);
     }
-    entry.life = { startedAt: Date.now() };
+    entry.life = { startedAt: 0 };
+    entry.pid = null;
     const transport = new McpStdioTransport({
       command: spec.command,
       args: spec.args,
@@ -272,25 +286,52 @@ export class LazyMcpHost {
         }
       },
     });
+    // Own the process from the moment it spawns, before the handshake: a server that hangs or
+    // fails the handshake is still ours to stop (its whole tree) on every failure path.
+    const startTransport = transport.start.bind(transport);
+    transport.start = async () => {
+      await startTransport();
+      if (transport.pid !== null) {
+        entry.pid = transport.pid;
+        entry.life = { startedAt: Date.now() };
+        this.opts.supervisor?.adopt({
+          pid: transport.pid,
+          label: `MCP ${spec.name}`,
+          cwd: spec.cwd,
+        });
+      }
+    };
     entry.transport = transport;
     const client = new Client({ name: "codeden-lazy-mcp", version: this.opts.clientVersion });
     try {
-      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
+      await client.connect(transport, { timeout: this.connectMs });
+      entry.client = client;
+      const info = client.getServerVersion();
+      if (info) entry.serverVersion = { name: info.name, version: info.version };
+      // Listing now fills the cache, so the next session need not start the server to see its tools.
+      const tools = await this.listTools(entry).catch(() => undefined);
+      if (tools) this.opts.cache.save(spec, tools);
     } catch (error) {
-      await client.close().catch(() => undefined);
-      if (entry.transport === transport) entry.transport = undefined;
+      await this.killStarted(entry, client);
       throw error;
     }
-    entry.client = client;
-    entry.pid = transport.pid;
-    if (transport.pid !== null) {
-      this.opts.supervisor?.adopt({ pid: transport.pid, label: `MCP ${spec.name}`, cwd: spec.cwd });
+  }
+
+  /** Stop a just-started server whose start failed: its whole tree, then forget it. */
+  private async killStarted(entry: Entry, client: Client): Promise<void> {
+    const pid = entry.pid;
+    const { life } = entry;
+    if (entry.transport) entry.transport = undefined;
+    entry.client = undefined;
+    entry.pid = null;
+    if (pid !== null) {
+      const stopTree =
+        this.opts.stopTree ??
+        ((p: number, l: { startedAt: number }) => killTreeAndOrphans(p, l, { graceMs: 1_000 }));
+      await stopTree(pid, life).catch(() => undefined);
+      this.opts.supervisor?.release(pid);
     }
-    const info = client.getServerVersion();
-    if (info) entry.serverVersion = { name: info.name, version: info.version };
-    // Listing now fills the cache, so the next session need not start the server to see its tools.
-    const tools = await this.listTools(entry).catch(() => undefined);
-    if (tools) this.opts.cache.save(spec, tools);
+    await client.close().catch(() => undefined);
   }
 
   /** Every page of the running server's `tools/list` (raw definitions, for the cache). */
@@ -301,7 +342,7 @@ export class LazyMcpHost {
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const result = await client.listTools(cursor ? { cursor } : undefined, {
-        timeout: CONNECT_TIMEOUT_MS,
+        timeout: this.connectMs,
       });
       all.push(...result.tools);
       cursor = result.nextCursor;
@@ -311,17 +352,20 @@ export class LazyMcpHost {
   }
 
   /**
-   * Truncate over-budget text blocks in a tool result before they enter context (#92). The full
-   * text goes to a file the notice names (first line, so transcript previews keep it); images
-   * and other content kinds pass through untouched.
+   * Truncate a tool result before it enters context (#92): each text block over the per-block
+   * budget keeps its first `budget` characters (never splitting a surrogate pair) behind a
+   * notice; the full text goes to the file the notice names (first line, so transcript previews
+   * keep it). If the whole serialized result (non-text content included) still exceeds the
+   * total cap, the full result goes to that file instead and only the notice enters context, so
+   * no result shape bypasses the budget.
    */
   private applyBudget(entry: Entry, tool: string, called: unknown): void {
     const budget = entry.budgetChars;
     if (!Number.isFinite(budget) || budget <= 0) return;
     if (typeof called !== "object" || called === null) return;
-    const content = (called as { content?: unknown }).content;
-    if (!Array.isArray(content)) return;
-    for (const block of content) {
+    const result = called as { content?: unknown; structuredContent?: unknown };
+    if (!Array.isArray(result.content)) return;
+    for (const block of result.content) {
       if (typeof block !== "object" || block === null) continue;
       const text = block as { type?: unknown; text?: unknown };
       if (text.type !== "text" || typeof text.text !== "string") continue;
@@ -329,14 +373,29 @@ export class LazyMcpHost {
       const full = text.text;
       const path = this.writeFullOutput(entry, tool, full);
       const notice = mcpTruncationNotice({ budgetChars: budget, fullChars: full.length, path });
-      text.text = `${notice}\n\n${full.slice(0, budget)}`;
+      text.text = `${notice}\n\n${sliceToolTextForBudget(full, budget)}`;
     }
+    const serialized = JSON.stringify(result);
+    if (serialized.length <= MCP_TOOL_OUTPUT_TOTAL_CHARS) return;
+    const path = this.writeFullOutput(entry, tool, serialized);
+    const notice = mcpTruncationNotice({
+      budgetChars: MCP_TOOL_OUTPUT_TOTAL_CHARS,
+      fullChars: serialized.length,
+      path,
+    });
+    result.content = [{ type: "text", text: notice }];
+    delete result.structuredContent;
   }
 
+  /**
+   * Save a full tool output beside the session's other artifacts and record it in that folder's
+   * manifest (name + SHA-256): the server only links files its manifest vouches for, so a tool
+   * result claiming a truncation (and any path) cannot make the server store an arbitrary file.
+   */
   private writeFullOutput(entry: Entry, tool: string, text: string): string {
     const folder = entry.spec.artifactsDir
       ? join(entry.spec.artifactsDir, "mcp-output")
-      : join(entry.spec.cwd, ".codeden", "mcp-output");
+      : join(this.opts.home, "artifacts", entry.sessionId, "mcp-output");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const file = join(
       folder,
@@ -345,6 +404,9 @@ export class LazyMcpHost {
     try {
       mkdirSync(folder, { recursive: true });
       writeFileSync(file, text, "utf8");
+      const sha256 = createHash("sha256").update(text, "utf8").digest("hex");
+      const line = `${JSON.stringify({ file: basename(file), sha256 })}\n`;
+      appendFileSync(join(folder, "manifest.jsonl"), line, "utf8");
     } catch (error) {
       this.opts.log?.(`lazy MCP ${entry.spec.name}: full output not saved: ${String(error)}`);
     }
