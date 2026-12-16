@@ -44,6 +44,7 @@ describe("MergeFixRun / MergeFixReport round-trips", () => {
       ["merged", { step: "done", endedAt: ts }],
       ["still_conflicting", { reason: "checks_red", failingCheck: "pnpm test", endedAt: ts }],
       ["still_conflicting", { reason: "protected", endedAt: ts }],
+      ["still_conflicting", { reason: "detection_failed", endedAt: ts }],
       ["aborted", { reason: "aborted", endedAt: ts }],
       ["queued", { reason: "branch_in_use", sessionId: "other" }],
     ] as const) {

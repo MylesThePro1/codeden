@@ -61,6 +61,7 @@ export const MergeFixReason = z.enum([
   "fixer_failed",
   "merge_refused",
   "pr_closed",
+  "detection_failed",
   "still_conflicting",
 ]);
 export type MergeFixReason = z.infer<typeof MergeFixReason>;

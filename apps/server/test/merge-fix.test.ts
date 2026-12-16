@@ -434,6 +434,45 @@ describe("autogo merge-conflict fixing (#130)", () => {
     expect(runOf(n)).toMatchObject({ state: "still_conflicting", reason: "protected" });
   });
 
+  it("enumeration failure fails closed at the push gate: run stops detection_failed, zero pushes", async () => {
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    const sessionId = first.mergeFix?.sessionId as string;
+    const headBefore = env.gh.issues.get(n)?.pr?.headSha;
+    await env.service.reportMergeFix(sessionId, {
+      step: "resolving",
+      conflictedPaths: ["src/app.ts"],
+    });
+    env.conflictsError = "git merge-tree failed (128): fatal: Not a valid object name origin/main";
+
+    await expect(
+      env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
+    ).rejects.toMatchObject({ code: "merge_fix_detection_failed" });
+    expect(runOf(n)).toMatchObject({ state: "still_conflicting", reason: "detection_failed" });
+    expect(runOf(n)?.reasonDetail).toContain("cannot prove no protected path conflicts");
+    expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(0);
+    expect(env.gh.issues.get(n)?.pr?.headSha).toBe(headBefore);
+  });
+
+  it("enumeration failure at settlement stops the run with the reason, no round spent, no merge", async () => {
+    const n = await conflictingPr();
+    const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
+    const sessionId = first.mergeFix?.sessionId as string;
+    env.conflictsError = "git merge-tree failed (128): fatal: Not a valid object name origin/main";
+    finish(sessionId, "success", "Resolved and pushed.");
+    await env.service.mergeFix.settle(first.mergeFix?.id as string);
+
+    expect(runOf(n)).toMatchObject({
+      state: "still_conflicting",
+      reason: "detection_failed",
+      attempts: 1,
+    });
+    expect(runOf(n)?.reasonDetail).toContain("enumerate the actual merge conflicts");
+    expect(env.mergeFixSends).toHaveLength(0);
+    expect(mergeRequests()).toHaveLength(0);
+    expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(0);
+  });
+
   it("a joined session's stale result does not spend a round; only a fresh finish does", async () => {
     const author = env.addSession({
       branch: HEAD,

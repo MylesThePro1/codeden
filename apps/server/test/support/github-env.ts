@@ -51,6 +51,8 @@ export interface GithubEnv {
   gitDiffs: Record<string, string>;
   /** Scripted `git.conflicts` enumeration (merge-fix actual-conflict fixtures). */
   mergeConflictPaths: string[];
+  /** When set, `git.conflicts` fails with this git error (fail-closed fixtures, #149 delta). */
+  conflictsError: string | null;
   /** Scripted `git.status` files (porcelain XY included); null: from `dirtyFiles`. */
   statusFiles: Array<{ path: string; status: string }> | null;
   events: RawEventEnvelope[];
@@ -90,6 +92,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     mergeFixSends: [],
     gitDiffs: {},
     mergeConflictPaths: [],
+    conflictsError: null,
     statusFiles: null,
   } as unknown as GithubEnv;
   let ghCalls = 0;
@@ -124,6 +127,9 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
         };
       }
       if (command.name === "git.conflicts") {
+        if (env.conflictsError) {
+          throw Object.assign(new Error(env.conflictsError), { code: "git_failed" });
+        }
         return { paths: env.mergeConflictPaths };
       }
       if (command.name === "git.diff") {

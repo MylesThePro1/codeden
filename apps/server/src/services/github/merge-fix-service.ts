@@ -76,7 +76,11 @@ function failingCheckName(pr: GithubPr): string | null {
 
 /** A push refusal for a fixer session: the HTTP-ish code and the owner/agent-facing message. */
 export interface MergeFixPushRefusal {
-  code: "merge_fix_protected" | "merge_fix_pr_closed" | "merge_fix_unresolved";
+  code:
+    | "merge_fix_protected"
+    | "merge_fix_pr_closed"
+    | "merge_fix_unresolved"
+    | "merge_fix_detection_failed";
   message: string;
 }
 
@@ -382,28 +386,38 @@ export class MergeFixService {
    * so it is not a candidate; only a protected path git would actually conflict on — both-
    * sided content, modify/delete, rename, or a one-sided resolution git still flags — stops
    * the run (#149 recheck: scope to actual conflicts, not touched sets).
+   *
+   * Fail-closed (#149 delta): if the enumeration cannot run — runner down, refs missing,
+   * worktree gone — `failure` carries the error instead of silently narrowing detection to
+   * unmerged paths only. Callers stop the run: without an enumeration CodeDen cannot prove
+   * no protected path conflicts, so nothing may push.
    */
   private async worktreeInspection(
     run: MergeFixRun,
     session: Session,
-  ): Promise<{ unmerged: string[]; conflicted: string[] }> {
-    if (session.worktreeRemovedAt) return { unmerged: [], conflicted: [] };
+  ): Promise<{ unmerged: string[]; conflicted: string[]; failure: string | null }> {
+    if (session.worktreeRemovedAt) {
+      return { unmerged: [], conflicted: [], failure: "the fixer worktree was removed" };
+    }
     let cwd: string;
     try {
       cwd = sessionWorkdir(session);
-    } catch {
-      return { unmerged: [], conflicted: [] };
+    } catch (error) {
+      return { unmerged: [], conflicted: [], failure: errorMessage(error) };
     }
     const runner = runnerForSession(this.deps, session.id);
     const unmerged: string[] = [];
+    let failure: string | null = null;
     try {
       const status = await runner.request({ name: "git.status", cwd }, 30_000);
       for (const file of status.files) if (isUnmergedStatus(file.status)) unmerged.push(file.path);
-    } catch {
-      return { unmerged, conflicted: [] };
+    } catch (error) {
+      failure = `git status: ${errorMessage(error)}`;
     }
     let conflicted: string[] = [];
-    if (run.startHeadSha) {
+    if (!run.startHeadSha) {
+      failure ??= "the PR head at the merge click is unknown";
+    } else {
       try {
         const out = await runner.request(
           {
@@ -415,11 +429,23 @@ export class MergeFixService {
           120_000,
         );
         conflicted = out.paths;
-      } catch {
-        // Enumeration unavailable (no origin ref locally): unmerged paths above still stand.
+      } catch (error) {
+        failure = `git merge-tree: ${errorMessage(error)}`;
       }
     }
-    return { unmerged, conflicted };
+    return { unmerged, conflicted, failure };
+  }
+
+  /** End a run because conflict enumeration failed: loud, visible, and nothing pushes. */
+  private detectionFailed(run: MergeFixRun, failure: string): MergeFixRun {
+    return this.finish(run, {
+      state: "still_conflicting",
+      reason: "detection_failed",
+      reasonDetail: clip(
+        `Could not enumerate the actual merge conflicts (${failure}): CodeDen cannot prove no protected path conflicts, so the run stopped without pushing.`,
+      ),
+      step: run.step === "done" ? run.step : "resolving",
+    });
   }
 
   /**
@@ -470,6 +496,12 @@ export class MergeFixService {
         message: `Pull request #${run.prNumber} is closed: the merge-fix run has stopped, so this push is refused. Nothing was pushed for it.`,
       };
     }
+    if (run.reason === "detection_failed") {
+      return {
+        code: "merge_fix_detection_failed",
+        message: `Merge-fix stopped: CodeDen could not enumerate the actual merge conflicts, so it cannot prove no protected path conflicts. Nothing was pushed for it; retry once git can enumerate conflicts.`,
+      };
+    }
     if (!mergeFixIsActive(run) || run.state !== "fixing") return null;
     let pr: GithubPr | null = null;
     try {
@@ -496,7 +528,14 @@ export class MergeFixService {
     }
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session) return null;
-    const { unmerged, conflicted } = await this.worktreeInspection(run, session);
+    const { unmerged, conflicted, failure } = await this.worktreeInspection(run, session);
+    if (failure) {
+      this.detectionFailed(run, failure);
+      return {
+        code: "merge_fix_detection_failed",
+        message: `Merge-fix stopped before pushing: CodeDen could not enumerate the actual merge conflicts (${failure}), so it cannot prove no protected path conflicts. Nothing was pushed; retry once git can enumerate conflicts (fetch origin/${run.baseBranch}).`,
+      };
+    }
     const recorded = this.recordDetected(run, unmerged, conflicted);
     if (recorded.stop) {
       const stopped = this.finish(recorded.run, {
@@ -637,6 +676,12 @@ export class MergeFixService {
     if (session) {
       const inspection = await this.worktreeInspection(run, session);
       detectedUnmerged = inspection.unmerged;
+      // Fail closed: without an enumeration CodeDen cannot prove no protected path
+      // conflicts, so the run stops here — never a silently narrowed detection.
+      if (inspection.failure) {
+        this.detectionFailed(run, inspection.failure);
+        return;
+      }
       if (inspection.conflicted.length > 0 || inspection.unmerged.length > 0) {
         const recorded = this.recordDetected(run, inspection.unmerged, inspection.conflicted);
         run = recorded.run;

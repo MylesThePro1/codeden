@@ -67,6 +67,8 @@ function terminalLabel(run: MergeFixRun): string {
       return "Still conflicting — merge refused";
     case "pr_closed":
       return "Pull request closed";
+    case "detection_failed":
+      return "Still conflicting — could not verify conflicts";
     case "fixer_failed":
       return "Still conflicting — the fixer failed";
     case "aborted":
