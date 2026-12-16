@@ -81,6 +81,8 @@ export class CodexSession implements ProviderSession {
   private nextTurn: SessionConfigChange = {};
   /** Current autonomy; every `turn/start` carries it (`policyOverride`). */
   private autonomy: AutonomyLevel;
+  /** Whether the current model may train (#10, #94); refreshed by `configure` on a model switch. */
+  private mayTrain: boolean;
   /** The sandbox mismatch last reported (`checkSandbox`), so a resume each turn says it once. */
   private sandboxMismatch: string | undefined;
   private closed = false;
@@ -115,6 +117,7 @@ export class CodexSession implements ProviderSession {
     this.mapper.codexThreadId = opts.resumeToken;
     this.broker = new ApprovalBroker(emit);
     this.autonomy = opts.autonomy;
+    this.mayTrain = opts.modelMayTrain ?? false;
   }
 
   /** Start the app-server and the thread. Called by the adapter before returning the session. */
@@ -130,6 +133,7 @@ export class CodexSession implements ProviderSession {
   /** Model/effort applied from the next `turn/start` on (Codex takes both per turn). */
   async configure(change: SessionConfigChange): Promise<void> {
     this.nextTurn = { ...this.nextTurn, ...change };
+    if (change.modelMayTrain !== undefined) this.mayTrain = change.modelMayTrain;
   }
 
   /**
@@ -453,7 +457,7 @@ export class CodexSession implements ProviderSession {
               ...(this.opts.ownBranch ? { ownBranch: this.opts.ownBranch } : {}),
               ...(this.opts.codedenHome ? { codedenHome: this.opts.codedenHome } : {}),
               ...(this.opts.artifactsDir ? { artifactsDir: this.opts.artifactsDir } : {}),
-              ...(this.opts.modelMayTrain ? { modelMayTrain: true } : {}),
+              ...(this.mayTrain ? { modelMayTrain: true } : {}),
               ...(this.opts.env ? { env: { ...process.env, ...this.opts.env } } : {}),
             },
             autonomy: () => (this.opts.readOnly ? "read_only" : this.autonomy),

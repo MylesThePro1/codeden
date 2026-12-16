@@ -293,6 +293,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     effort: ReasoningEffort.nullable().optional(),
     /** Explicit speed on a model that offers speed selection. */
     speed: ModelSpeed.nullable().optional(),
+    /**
+     * Whether the new model is known to may train (#10, #94): sent with a model change so the
+     * live session's policy rechecks it at decision time instead of the value from session open.
+     */
+    modelMayTrain: z.boolean().optional(),
     autonomy: AutonomyLevel.optional(),
     planMode: z.boolean().optional(),
   }),

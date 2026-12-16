@@ -1,4 +1,5 @@
 import type { AutonomyLevel, Session, UpdateSessionRequest } from "@codeden/contracts";
+import { modelTrainingOf } from "../providers/model-data-policy";
 import { type RunnerPort, runnerErrorCode } from "../runner-port";
 import { withLoopSetting } from "./checks";
 import type { SessionRepo, StoredStartMeta } from "./repo";
@@ -11,6 +12,8 @@ export type PendingConfig = {
   model?: string | null;
   effort?: Session["effort"];
   speed?: Session["speed"];
+  /** Whether the pending model may train (#10, #94): recomputed with every model change. */
+  modelMayTrain?: boolean;
   autonomy?: AutonomyLevel;
   planMode?: boolean;
 };
@@ -74,6 +77,13 @@ export async function updateSession(
       : {}),
     ...(req.title !== undefined ? { title: req.title } : {}),
   }));
+  // The new model's may-train label (#10, #94), so the live session's policy rechecks it with
+  // the model change instead of keeping the label it opened with. Sent even when false: a
+  // switch back to a safe model must clear a stale true.
+  if (req.model !== undefined) {
+    const provider = runner.providers().find((p) => p.id === session.provider);
+    change.modelMayTrain = modelTrainingOf(provider, session.model) === "may-train";
+  }
   if (Object.keys(change).length > 0) setPending(repo, id, change);
   const live: LiveConfig = {};
   if (req.autonomy !== undefined) live.autonomy = session.autonomy;

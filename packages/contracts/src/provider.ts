@@ -492,7 +492,9 @@ export const SessionOptions = z.object({
    * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
    * reads and ordinary work there ask at every level), because the classifier cannot tell a
    * sibling project's training block from its worktree folder. Its own workspace and
-   * artifacts are unaffected. Omitted unless the model is known to may train.
+   * artifacts are unaffected. Omitted unless the model is known to may train. A live model
+   * switch refreshes it (`session.configure`'s `modelMayTrain`), so the policy never gates
+   * on the label the session opened with (#94 review).
    */
   modelMayTrain: z.boolean().optional(),
 });

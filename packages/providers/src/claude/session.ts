@@ -204,6 +204,7 @@ export class ClaudeSession implements ProviderSession {
     // Recorded first: a query suspended (or closing) under this call still gets the choice on
     // its next start, and CodeDen's pending-config retry reapplies it live.
     Object.assign(this.choices, change);
+    if (change.modelMayTrain !== undefined) this.policy.setModelMayTrain(change.modelMayTrain);
     const q = this.q;
     if (q) {
       if (change.model !== undefined) await q.setModel(explicitModel(change.model));

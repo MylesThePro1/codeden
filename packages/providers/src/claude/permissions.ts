@@ -74,6 +74,11 @@ export class ClaudePolicy {
     this.autonomy = level;
   }
 
+  /** Whether the session's model may train (#10, #94), refreshed on a live model switch. */
+  setModelMayTrain(mayTrain: boolean): void {
+    this.ctx.modelMayTrain = mayTrain;
+  }
+
   /**
    * Plan mode on or off. Claude's `plan` mode hands file edits to `canUseTool`, which Auto and
    * Full would approve, so CodeDen refuses them itself while the agent plans.
