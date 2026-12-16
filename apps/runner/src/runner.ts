@@ -31,8 +31,10 @@ import { connectionHandlers, type ServerConnection } from "./connection";
 import { DeltaBatcher, type DeltaBatcherOptions } from "./delta-batcher";
 import { Journal } from "./journal";
 import { assertSingleInstance, readLock, removeOwnLock } from "./lock";
+import type { LazyMcpHost } from "./mcp/lazy-host";
 import { LinkMcpUpstream } from "./mcp/link-upstream";
 import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy";
+import { McpToolCache } from "./mcp/tool-cache";
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
@@ -73,6 +75,8 @@ export interface StartRunnerOptions {
   onShutdown?: (exitCode: number) => void;
   /** How streamed deltas are batched before they are journaled (tests lengthen the window). */
   deltaBatching?: DeltaBatcherOptions;
+  /** How long a lazy MCP server may idle before it stops (tests shorten it). Default 5 minutes. */
+  mcpLazyIdleMs?: number;
   /** How often the runner checks that its lock file still names it. Default 5 s (tests shorten it). */
   lockCheckMs?: number;
   /** How long `close()` waits for sessions to close before ending their processes. Default 10 s. */
@@ -213,7 +217,29 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (!stopped) attached?.deliver({ type: "providers", providers: registry.info() });
   });
   const supervisor = new ProcessSupervisor();
-  const host = new SessionHost(registry, emit, { log });
+  const mcpTools = new McpToolCache(opts.home);
+  // Loaded on first use: the lazy host's MCP client costs runner start time otherwise (as `mcp.test`).
+  let lazyHost: LazyMcpHost | undefined;
+  let lazyLoading: Promise<LazyMcpHost> | undefined;
+  const loadLazyMcp = (): Promise<LazyMcpHost> =>
+    (lazyLoading ??= import("./mcp/lazy-host").then((m) => {
+      lazyHost = new m.LazyMcpHost({
+        cache: mcpTools,
+        supervisor,
+        log,
+        clientVersion: version,
+        idleTimeoutMs: opts.mcpLazyIdleMs,
+      });
+      return lazyHost;
+    }));
+  const host = new SessionHost(registry, emit, {
+    log,
+    lazyMcp: {
+      load: loadLazyMcp,
+      peek: () => lazyHost,
+      baseUrl: () => `http://127.0.0.1:${port}/mcp/lazy`,
+    },
+  });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
   const browserManager = opts.browser ?? new BrowserManager({ stream, log });
@@ -268,6 +294,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     startedAt: new Date().toISOString(),
     emit,
     log,
+    mcpTools,
     isDraining: () => draining,
     drain: ({ reason, timeoutMs, exitWhenDrained }) => {
       if (!draining) {
@@ -314,6 +341,12 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   });
   // Agents authenticate with their session-scoped token, validated by the server.
   app.all("/mcp", (c) => handleMcpRequest(c.req.raw, mcpUpstream));
+  // Lazy stdio MCP servers (#92): agents authenticate with the per-server token the host minted
+  // at session start, validated by the host itself.
+  app.all("/mcp/lazy/:sessionId/:server", async (c) => {
+    const lazy = await loadLazyMcp();
+    return lazy.handle(c.req.raw, c.req.param("sessionId"), c.req.param("server"));
+  });
   app.use("*", async (c, next) => {
     const auth = c.req.header("authorization") ?? "";
     const given = Buffer.from(auth.replace(/^Bearer\s+/i, ""));
@@ -405,6 +438,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       stopProviderUpdates();
       const graceful = (async () => {
         await host.closeAll();
+        await lazyHost?.closeAll().catch((error: unknown) => log(`lazy MCP: ${String(error)}`));
         await terminals.closeAll();
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));

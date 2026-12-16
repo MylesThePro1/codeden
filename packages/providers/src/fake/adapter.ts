@@ -49,6 +49,10 @@ const capabilities: ProviderCapabilities = {
   liveAutonomy: true,
   readOnly: true,
   compact: true,
+  // The runner hosts injected stdio MCP servers lazily and budgets their output (#92); the
+  // Fake itself never calls them, so `mcp` above stays false.
+  mcpLazyStart: true,
+  mcpOutputBudget: true,
   // Scripted: it needs no sign-in, so a sandbox's runner can host it (`credentialFree`).
   credentialFree: true,
 };

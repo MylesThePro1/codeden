@@ -20,6 +20,7 @@ import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
+import type { McpToolCache } from "./mcp/tool-cache";
 import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
@@ -55,6 +56,8 @@ export interface RunnerCore {
   emit: (event: RunnerEvent) => void;
   /** The runner's log (background work such as emptying the worktree trash). */
   log?: (message: string) => void;
+  /** Cached MCP tool listings, warmed by `mcp.test` for the lazy host (#92). */
+  mcpTools: McpToolCache;
   isDraining: () => boolean;
   drain: (opts: { reason: string; timeoutMs?: number; exitWhenDrained?: boolean }) => void;
   /** Point the MCP proxy at an upstream; returns the agent-facing proxy URL. */
@@ -312,6 +315,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
         timeoutMs: command.timeoutMs,
         clientVersion: core.version,
         supervisor: core.supervisor,
+        toolCache: core.mcpTools,
       });
     }
 

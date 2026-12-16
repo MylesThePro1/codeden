@@ -85,6 +85,22 @@ export const ProviderCapabilities = z.object({
    */
   mcpStatus: z.boolean().optional(),
   /**
+   * CodeDen's runner hosts the stdio MCP servers injected into this provider's sessions
+   * (`SessionOptions.mcpServers`) and starts each one only on its first tool call, answering
+   * `tools/list` from a cached listing when one exists (warmed by the MCP Test action or an
+   * earlier run). The server then stays up until it idles out or the session ends. False or
+   * absent: the provider starts its MCP servers itself, as soon as the session opens, and
+   * CodeDen cannot defer them — never simulated.
+   */
+  mcpLazyStart: z.boolean().optional(),
+  /**
+   * Tool results that reach the model through CodeDen's MCP host are capped at
+   * `MCP_TOOL_OUTPUT_BUDGET_CHARS` per text block, with a visible truncation notice naming the
+   * file that holds the full output (shown as an artifact in the transcript). False or absent:
+   * results enter context in full, as the MCP server returned them.
+   */
+  mcpOutputBudget: z.boolean().optional(),
+  /**
    * The provider reports the hooks from the user's own settings that ran in a turn (event,
    * outcome, exit code, output) as `hook_run` items (§12.4). False or absent: hook runs stay out
    * of sight.

@@ -315,6 +315,8 @@ async function startOwnedServer(
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
   void services.generatedImages.start();
+  // Likewise links the full outputs of MCP calls truncated while the server was away (#92).
+  void services.mcpOutputs.start();
   services.prFeedback.start();
   services.autoRetry.start();
   services.checksLoop.start();
@@ -486,6 +488,7 @@ async function startOwnedServer(
       services.worktreeCleanup.stop();
       services.unwatchedApprovals.stop();
       services.generatedImages.stop();
+      services.mcpOutputs.stop();
       services.prFeedback.stop();
       services.autoRetry.stop();
       services.checksLoop.stop();

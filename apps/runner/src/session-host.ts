@@ -1,11 +1,14 @@
 import { existsSync } from "node:fs";
 import type {
   AgentEvent,
+  McpServerConfig,
   RunnerCommandOf,
   RunnerEvent,
   RunnerSessionInfo,
+  SessionOptions,
 } from "@codeden/contracts";
 import {
+  type ProviderAdapter,
   type ProviderRegistry,
   type ProviderSession,
   ProviderSessionError,
@@ -13,6 +16,7 @@ import {
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
+import type { LazyMcpHost } from "./mcp/lazy-host";
 import { agentSessionOptions } from "./session-env";
 
 export { CommandError };
@@ -44,6 +48,16 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /**
+   * The lazy MCP host (#92), loaded on first use (its MCP client SDK must not slow runner start),
+   * for providers with `capabilities.mcpLazyStart`: their injected stdio servers are handed to
+   * the host and reach the provider as HTTP endpoints instead, started on first tool call.
+   */
+  lazyMcp?: {
+    load: () => Promise<LazyMcpHost>;
+    peek: () => LazyMcpHost | undefined;
+    baseUrl: () => string;
+  };
 }
 
 /**
@@ -111,7 +125,8 @@ export class SessionHost {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options));
+        const options = await this.sessionOptions(adapter, cmd);
+        opened = await adapter.openSession(options);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
@@ -151,6 +166,47 @@ export class SessionHost {
       await session.send(cmd.input);
     }
     return { resumeToken: session.resumeToken() ?? null };
+  }
+
+  /**
+   * Options for opening a session: the server's (with `CI=true`, see `agentSessionOptions`),
+   * with injected stdio MCP servers handed to the lazy host when the provider declares
+   * `mcpLazyStart` (#92): the provider then sees HTTP endpoints and no server process runs
+   * until a tool is actually called. HTTP servers (CodeDen's own) pass through untouched.
+   */
+  private async sessionOptions(
+    adapter: ProviderAdapter,
+    cmd: RunnerCommandOf<"session.start">,
+  ): Promise<SessionOptions> {
+    const options = agentSessionOptions(cmd.options);
+    const lazy = this.opts.lazyMcp;
+    if (!lazy || !adapter.capabilities().mcpLazyStart) return options;
+    if (!options.mcpServers.some((s) => s.transport === "stdio")) return options;
+    const host = await lazy.load();
+    const budget = adapter.capabilities().mcpOutputBudget ? undefined : Number.POSITIVE_INFINITY;
+    const base = lazy.baseUrl();
+    const mcpServers = options.mcpServers.map((server): McpServerConfig => {
+      if (server.transport === "http") return server;
+      const token = host.register(
+        options.sessionId,
+        {
+          name: server.name,
+          command: server.command,
+          args: server.args,
+          env: server.env ?? {},
+          cwd: options.cwd,
+          artifactsDir: options.artifactsDir,
+        },
+        budget,
+      );
+      return {
+        transport: "http",
+        name: server.name,
+        url: `${base}/${options.sessionId}/${encodeURIComponent(server.name)}`,
+        headers: { Authorization: `Bearer ${token}` },
+      };
+    });
+    return { ...options, mcpServers };
   }
 
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
@@ -268,6 +324,9 @@ export class SessionHost {
     hosted.closeReason ??= reason;
     hosted.state = "closing";
     await hosted.session.close();
+    // The session's lazy MCP servers end with it (#92); a host never loaded has nothing to stop.
+    const lazy = this.opts.lazyMcp?.peek();
+    if (lazy) await lazy.release(sessionId).catch(() => undefined);
     await hosted.checkpointChain;
   }
 

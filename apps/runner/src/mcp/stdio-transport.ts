@@ -19,6 +19,8 @@ export interface McpStdioParams {
   cwd: string;
   onStderr: (chunk: string) => void;
   spawn?: SpawnServer;
+  /** Called once when the process exits (the lazy host forgets its dead client). */
+  onExit?: () => void;
 }
 
 /**
@@ -64,6 +66,7 @@ export class McpStdioTransport implements Transport {
       });
       child.once("close", () => {
         this.child = null;
+        this.params.onExit?.();
         this.onclose?.();
       });
       child.stdout?.on("data", (chunk: Buffer) => this.read(chunk));
