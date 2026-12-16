@@ -1,4 +1,4 @@
-import { DEFAULT_CHECK_ROUNDS, type ProjectCheck } from "@codeden/contracts";
+import { checkLabel, DEFAULT_CHECK_ROUNDS, type ProjectCheck } from "@codeden/contracts";
 import { ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -93,9 +93,10 @@ export function ChecksToggle({
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-2xs">The project's checks</DropdownMenuLabel>
         <ul className="space-y-0.5 px-2 pb-1.5">
-          {checks.map((c) => (
-            <li key={c.command} className="truncate font-mono text-[11.5px] text-muted-foreground">
-              {c.command}
+          {checks.map((c, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the frozen list never changes
+            <li key={i} className="truncate font-mono text-[11.5px] text-muted-foreground">
+              {checkLabel(c)}
             </li>
           ))}
         </ul>

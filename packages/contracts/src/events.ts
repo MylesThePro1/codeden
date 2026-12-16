@@ -14,6 +14,7 @@ import {
   UsageUpdatedEvent,
 } from "./agent-events";
 import { AppTestRun } from "./app-test";
+import { BACKGROUND_FULL_LIMIT, BackgroundCommand } from "./background";
 import { Id, Timestamp } from "./common";
 import { Artifact } from "./entities/artifact";
 import { Automation, AutomationRun } from "./entities/automation";
@@ -176,6 +177,18 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("project_group.deleted", z.object({ groupId: Id })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
+  /**
+   * A background command ended on its runner (#86): its final snapshot and the full output the
+   * runner held. Not projected: the background service turns it into the completion card, the
+   * log artifact and the wake message when it is stored.
+   */
+  globalEvent(
+    "background.completed",
+    z.object({
+      command: BackgroundCommand,
+      output: z.string().max(BACKGROUND_FULL_LIMIT),
+    }),
+  ),
   // GitHub sync (§9); `sessionId` is the PR's linked session when there is one.
   globalEvent("github.synced", GITHUB_EVENT_PAYLOADS["github.synced"]),
   globalEvent("issue.opened", GITHUB_EVENT_PAYLOADS["issue.opened"]),
@@ -190,6 +203,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("pr.merged", GITHUB_EVENT_PAYLOADS["pr.merged"]),
   globalEvent("pr.closed", GITHUB_EVENT_PAYLOADS["pr.closed"]),
   globalEvent("review.submitted", GITHUB_EVENT_PAYLOADS["review.submitted"]),
+  /** A merge-fix run changed state (#130); the latest one per PR is its projection. */
+  globalEvent("merge_fix.updated", GITHUB_EVENT_PAYLOADS["merge_fix.updated"]),
   // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests and the
   // lessons its reviewers recorded.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),

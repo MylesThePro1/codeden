@@ -132,6 +132,12 @@ export interface CheckRuns {
   isRunning(sessionId: string): boolean;
 }
 
+/** What the session service needs from the background registry (`BackgroundCommands`, #86). */
+export interface BackgroundRuns {
+  /** Kill the session's background trees between turns; true when any were running. */
+  stopIfIdle(sessionId: string): Promise<boolean>;
+}
+
 const BUSY = new Set(["running", "waiting"]);
 const NOT_STARTED = new Set(["created", "queued", "starting"]);
 /** Statuses in which the next queued message is delivered. */
@@ -150,6 +156,7 @@ export class SessionService {
   /** Rewrites a turn's input at send time (the orchestration status digest, §8.4). */
   private inputDecorator: InputDecorator | undefined;
   private checkRuns: CheckRuns | undefined;
+  private backgrounds: BackgroundRuns | undefined;
   private readonly holds: OutboxHolds;
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
@@ -177,6 +184,11 @@ export class SessionService {
   /** The checks loop (§9 Project checks): Stop and new messages end a check run. */
   setCheckRuns(runs: CheckRuns): void {
     this.checkRuns = runs;
+  }
+
+  /** Background commands (#86): Stop between turns ends a session's background trees. */
+  setBackgrounds(runs: BackgroundRuns): void {
+    this.backgrounds = runs;
   }
 
   /**
@@ -617,6 +629,8 @@ export class SessionService {
     this.deps.outbox.clear(id);
     // Between turns, Stop ends the session's check run: no turn is running to interrupt.
     if (await this.checkRuns?.cancel(id, "stopped")) return;
+    // …and its background trees (#86), which stopIfIdle only takes between turns.
+    if (await this.backgrounds?.stopIfIdle(id)) return;
     await this.runnerOf(id)
       .request({ name: "session.interrupt", sessionId: id })
       .catch((e) => {

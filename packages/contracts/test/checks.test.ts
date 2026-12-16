@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   CHECK_RUN_NOTICE,
   CheckRunData,
+  checkLabel,
   checksOf,
   checkTimeoutMs,
   Item,
+  isMinecraftCheck,
+  MinecraftSmokeConfig,
   ProjectChecksResponse,
   ProjectConfigFile,
   RunnerCommand,
@@ -43,6 +46,109 @@ describe("project checks contracts", () => {
     for (const bad of [0, 21, 1.5]) {
       expect(ProjectConfigFile.safeParse({ maxConcurrentBuilds: bad }).success).toBe(false);
     }
+  });
+
+  it("reads a Minecraft smoke check from .codeden/project.json with its defaults (#104)", () => {
+    const config = roundTrip(ProjectConfigFile, {
+      checks: [
+        "pnpm test",
+        {
+          minecraft: { preset: "paper", jar: "server/paper.jar", eula: true },
+          timeoutSec: 300,
+        },
+      ],
+    });
+    const checks = checksOf(config);
+    expect(checks[0] && isMinecraftCheck(checks[0])).toBe(false);
+    expect(checks[1]).toEqual({
+      minecraft: {
+        preset: "paper",
+        jar: "server/paper.jar",
+        java: "java",
+        heapMb: 2048,
+        args: [],
+        plugins: [],
+        mods: [],
+        eula: true,
+        readyText: "Done (",
+        stopText: "Stopping",
+        stopCommand: "stop",
+        commands: [],
+        expectLog: [],
+        forbidLog: [],
+        stopTimeoutSec: 30,
+        logFile: "codeden-minecraft-smoke.log",
+      },
+      timeoutSec: 300,
+    });
+    expect(checks[1] && isMinecraftCheck(checks[1])).toBe(true);
+    expect(checks[1] && checkLabel(checks[1])).toBe(
+      "minecraft smoke (paper): java -Xmx2048M -jar server/paper.jar nogui",
+    );
+    expect(checks[1] && checkTimeoutMs(checks[1])).toBe(300_000);
+    expect(checks[0] && checkLabel(checks[0])).toBe("pnpm test");
+  });
+
+  it("rejects a malformed Minecraft smoke check, and a check that is both shapes or neither", () => {
+    const bad = (minecraft: unknown) =>
+      ProjectConfigFile.safeParse({ checks: [{ minecraft }] }).success;
+    const base = { jar: "paper.jar", eula: true };
+    expect(bad(base)).toBe(true);
+    expect(bad({ jar: "paper.jar" })).toBe(false); // no eula acceptance
+    expect(bad({ ...base, eula: false })).toBe(false);
+    expect(bad({ eula: true })).toBe(false); // no jar
+    expect(bad({ ...base, jar: "" })).toBe(false);
+    expect(bad({ ...base, jar: "C:\\evil.jar" })).toBe(false);
+    expect(bad({ ...base, jar: "../evil.jar" })).toBe(false);
+    expect(bad({ ...base, heapMb: 255 })).toBe(false);
+    expect(bad({ ...base, heapMb: 16_385 })).toBe(false);
+    expect(bad({ ...base, port: 65_536 })).toBe(false);
+    expect(bad({ ...base, stopTimeoutSec: 0 })).toBe(false);
+    expect(bad({ ...base, stopTimeoutSec: 301 })).toBe(false);
+    expect(bad({ ...base, readyText: "" })).toBe(false);
+    expect(bad({ ...base, logFile: "../evil.log" })).toBe(false);
+    expect(bad({ ...base, logFile: "C:\\evil.log" })).toBe(false);
+    expect(bad({ ...base, plugins: ["../evil.jar"] })).toBe(false);
+    expect(bad({ ...base, unknown: 1 })).toBe(false); // strict: no unknown keys
+    expect(bad("java -jar paper.jar")).toBe(false);
+    // A client preset parses (the runner refuses it with its reason before launching).
+    expect(bad({ ...base, preset: "client" })).toBe(true);
+    // Both shapes at once, and neither shape, are rejected rather than silently dropped.
+    const both = { command: "pnpm test", minecraft: { jar: "paper.jar", eula: true } };
+    expect(ProjectConfigFile.safeParse({ checks: [both] }).success).toBe(false);
+    expect(ProjectConfigFile.safeParse({ checks: [{}] }).success).toBe(false);
+    expect(MinecraftSmokeConfig.parse(base)).toMatchObject({
+      preset: "paper",
+      eula: true,
+      heapMb: 2048,
+      logFile: "codeden-minecraft-smoke.log",
+    });
+  });
+
+  it("carries a frozen Minecraft smoke check on the session and over the runner protocol", () => {
+    const checks = {
+      commands: [
+        {
+          minecraft: MinecraftSmokeConfig.parse({
+            preset: "mod-server",
+            jar: "server/fabric-server-launch.jar",
+            eula: true,
+            mods: ["mods/example.jar"],
+          }),
+        },
+      ],
+      untilPass: true,
+      maxRounds: 3,
+    };
+    expect(roundTrip(Session, { ...sampleSession, checks }).checks).toEqual(checks);
+    const run = {
+      name: "check.run" as const,
+      sessionId: "s1",
+      cwd: "/wt/s1",
+      minecraft: checks.commands[0]?.minecraft,
+      timeoutMs: 600_000,
+    };
+    expect(roundTrip(RunnerCommand, run)).toEqual(run);
   });
 
   it("carries the frozen checks and the loop setting on the session", () => {

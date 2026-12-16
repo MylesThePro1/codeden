@@ -164,6 +164,10 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "review.submitted":
       applyGithubProjection(tx, e);
       return [];
+    case "merge_fix.updated":
+      // No table: the latest merge_fix.updated event per PR is its projection, read back from
+      // the log (MergeFixService), so replaying the log needs nothing here either.
+      return [];
     case "factory.loop.updated":
     case "factory.item.updated":
     case "factory.digest.created":
@@ -180,6 +184,8 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "settings.updated":
     case "automation.updated":
     case "pty.exited":
+    // A background command's end (§7.1): the service acts on the stored event; nothing projects.
+    case "background.completed":
       return [];
     default: {
       const mutations = reduceAgentEvent(new DbProjectionReader(tx), e.sessionId, e.payload, e.ts);

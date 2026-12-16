@@ -63,6 +63,8 @@ const capabilities: ProviderCapabilities = {
   credentialFree: true,
   // Scripted list only: a listed model counts as answering a health probe (#80).
   healthProbe: "catalog",
+  // Scripted sessions drive `run_background` in tests; the runner owns the trees either way.
+  backgroundShell: true,
 };
 
 /**

@@ -129,6 +129,14 @@ export const ProviderCapabilities = z.object({
    * (re-probed only as its cooldown grows) and no session switches back up to it on health.
    */
   healthProbe: z.enum(["one-shot", "catalog"]).optional(),
+  /**
+   * Background commands are available to sessions on this provider (#86): either the provider
+   * moves a timed-out foreground shell command to the background itself instead of killing it
+   * (OpenCode), or the session reaches CodeDen's `run_background` MCP tool and the runner owns
+   * the process tree (§7.1). False or absent: neither — foreground commands stay the provider's
+   * own (and die at its timeout), and the tool is hidden for its sessions.
+   */
+  backgroundShell: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
