@@ -6,12 +6,15 @@ import { Timestamp } from "./common";
  * ends while the goal is active, CodeDen asks the utility model to judge the objective
  * against evidence only — the turn's changed files, the latest project-check results and
  * the open todos — never the agent's prose or plans. Not met: CodeDen sends the verifier's
- * next step as its own message for another round. Met: the goal completes. Hard caps stop
- * the loop: a token budget counted from the usage ledger (agent turns, tagged by turn kind;
- * verifier one-shots are utility jobs like titles and follow-ups, which providers do not
- * price into the ledger), a maximum number of rounds, and the factory daily budget in
- * factory sessions. An open approval or question pauses the loop until a person answers:
- * a goal never answers its own approvals.
+ * next step as its own message for another round. Met: the goal completes, but only
+ * fail-closed (see `verdictBlockedByEvidence`). Hard caps stop the loop: a token budget
+ * counted from the usage ledger (every agent turn's tokens since the goal was set — work
+ * and goal turns alike, goal turns tagged by turn kind for reporting; verifier one-shots
+ * are utility jobs like titles and follow-ups, which providers do not price into the
+ * ledger, and their spend is bounded by the round cap: one verify per round, fail-closed
+ * whenever the verifier gives no usable verdict), a maximum number of rounds, and the
+ * factory daily budget in factory sessions. An open approval or question pauses the loop
+ * until a person answers: a goal never answers its own approvals.
  */
 
 /** Most automatic goal rounds a session may keep going for. */
@@ -193,7 +196,7 @@ export const GOAL_VERIFIER_SYSTEM = [
   "You verify whether a coding goal's objective is met, judging evidence only.",
   "The evidence is the turn's changed files, the latest project-check results and the open todos. Plans, explanations and confident prose are not evidence and never pass a goal on their own.",
   'Reply with one JSON object only, no other text: {"met": boolean, "reason": string, "nextStep": string}.',
-  "`met` is true only when the evidence shows the objective is met. When it is not, `reason` says what the evidence shows is missing and `nextStep` is one concrete next step for the agent. When it is met, omit `nextStep`.",
+  "`met` is true only when the evidence shows the objective is met. A failed or unfinished check in the evidence means not met. When it is not, `reason` says what the evidence shows is missing and `nextStep` is one concrete next step for the agent. When it is met, omit `nextStep`.",
 ].join(" ");
 
 /** The verifier's prompt for one turn: the objective and its evidence, nothing else. */
@@ -239,14 +242,28 @@ export function parseGoalVerdict(text: string | null, at: string): GoalVerdict |
 }
 
 /**
- * Whether a `met` verdict may stand on this evidence: open todos contradict it, and with
- * no changed files and no check results there is no evidence to pass on at all — the
- * agent's prose about the turn is never shown to the verifier, so it cannot pass either.
+ * Whether a `met` verdict may stand on this evidence. Completion fails closed — a goal
+ * completes only when ALL of these hold: the verifier said `met`; no todo is open; at
+ * least one piece of evidence exists (a changed file or a check result); and the latest
+ * check run in the evidence set is green, meaning every check in it has status `passed`.
+ * Any check that is `failed`, `timed_out`, `cancelled`, `pending` or `running` contradicts
+ * completion and cannot be overridden by the verifier's judgement. When no check run is
+ * in the evidence set at all, there is no failed-check evidence to contradict it, and
+ * changed-file evidence alone can complete the goal. The agent's prose about the turn is
+ * never shown to the verifier, so it cannot pass either.
  */
 export function verdictBlockedByEvidence(verdict: GoalVerdict, evidence: GoalEvidence): boolean {
   if (!verdict.met) return false;
   if (evidence.openTodos.length > 0) return true;
+  if (evidence.checks.some((c) => c.status !== "passed")) return true;
   return evidence.changedFiles.length === 0 && evidence.checks.length === 0;
+}
+
+/** The checks in `evidence` that are not green (their `command: status` lines). */
+export function failingCheckEvidence(evidence: GoalEvidence): string[] {
+  return evidence.checks
+    .filter((c) => c.status !== "passed")
+    .map((c) => `${c.command}: ${c.status}`);
 }
 
 /** The `codeden` message that sends the verifier's next step back to the agent for another round. */

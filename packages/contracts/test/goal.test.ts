@@ -91,7 +91,7 @@ describe("verified goal contracts (#85)", () => {
     expect(parseGoalVerdict(null, now)).toBeNull();
   });
 
-  it("blocks a met verdict that open todos or empty evidence contradict", () => {
+  it("blocks a met verdict that open todos, empty evidence or a non-green check contradict", () => {
     const verdict = { met: true, reason: "looks done", at: now };
     expect(verdictBlockedByEvidence(verdict, { changedFiles: [], checks: [], openTodos: [] })).toBe(
       true,
@@ -110,6 +110,26 @@ describe("verified goal contracts (#85)", () => {
         openTodos: ["write tests"],
       }),
     ).toBe(true);
+    // Fail-closed completion: any check that is not `passed` in the evidence set blocks,
+    // however confident the verifier is.
+    for (const status of ["failed", "timed_out", "cancelled", "pending", "running"]) {
+      expect(
+        verdictBlockedByEvidence(verdict, {
+          changedFiles: ["src/a.ts (+1/-0)"],
+          checks: [{ command: "pnpm test", status }],
+          openTodos: [],
+        }),
+      ).toBe(true);
+    }
+    // Green checks in evidence are evidence on their own; no check run at all does not
+    // block when changed files show the work.
+    expect(
+      verdictBlockedByEvidence(verdict, {
+        changedFiles: [],
+        checks: [{ command: "pnpm test", status: "passed" }],
+        openTodos: [],
+      }),
+    ).toBe(false);
     expect(
       verdictBlockedByEvidence(
         { ...verdict, met: false },
@@ -177,5 +197,17 @@ describe("verified goal contracts (#85)", () => {
       payload: { sessionId: "s1", goal, reason: "token budget spent" },
     });
     expect(spent.type).toBe("goal.budget_spent");
+    const completed = roundTrip(EventEnvelope, {
+      ...base,
+      type: "goal.completed",
+      payload: { sessionId: "s1", goal: { ...goal, state: "complete" } },
+    });
+    expect(completed.type).toBe("goal.completed");
+    const failed = roundTrip(EventEnvelope, {
+      ...base,
+      type: "goal.failed",
+      payload: { sessionId: "s1", goal: { ...goal, state: "failed" }, reason: "no usable verdict" },
+    });
+    expect(failed.type).toBe("goal.failed");
   });
 });

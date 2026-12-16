@@ -80,6 +80,8 @@ export interface UtilityCall {
   job: string;
   system: string;
   prompt: string;
+  /** Whether the checks loop was (scripted as) running checks when the verifier was called. */
+  checksRunning?: boolean;
 }
 
 export interface GoalEnv {
@@ -96,6 +98,10 @@ export interface GoalEnv {
   providersList: ProviderInfo[];
   /** When set, the factory daily budget reads as spent with this reason. */
   factoryReason: string | null;
+  /** Scripted checks-loop state: verify defers while true. */
+  checksRunning: boolean;
+  /** Server log lines the goal loop wrote (the #81 verifier audit). */
+  logs: string[];
   turnCount: () => number;
   /** Run one scripted turn now (the user's own first turn). */
   turn: (sessionId: string, input: UserInput, spec?: TurnSpec) => string;
@@ -122,6 +128,8 @@ export function createGoalEnv(): GoalEnv {
   const queuedTurns: TurnSpec[] = [];
   let providersList: ProviderInfo[] = [fakeProvider("no-train")];
   let factoryReason: string | null = null;
+  let checksRunning = false;
+  const logs: string[] = [];
   let turnNo = 0;
 
   const settings = defaultSettings();
@@ -281,7 +289,7 @@ export function createGoalEnv(): GoalEnv {
 
   const utility: Pick<UtilityService, "complete"> = {
     complete: async (job, system, prompt) => {
-      utilityCalls.push({ job, system, prompt });
+      utilityCalls.push({ job, system, prompt, checksRunning });
       const next = verdicts.length > 1 ? verdicts.shift() : verdicts[0];
       return next ?? verdict(false, "no evidence yet", "Make a change");
     },
@@ -298,6 +306,8 @@ export function createGoalEnv(): GoalEnv {
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
     factoryOverBudget: async () => factoryReason,
+    checksRunning: () => checksRunning,
+    log: (message) => logs.push(message),
   });
   loop.start();
 
@@ -326,6 +336,13 @@ export function createGoalEnv(): GoalEnv {
     set factoryReason(next: string | null) {
       factoryReason = next;
     },
+    get checksRunning() {
+      return checksRunning;
+    },
+    set checksRunning(next: boolean) {
+      checksRunning = next;
+    },
+    logs,
     turnCount: () => turnNo,
     turn,
     closeQuestion: (sessionId) => {

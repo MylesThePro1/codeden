@@ -223,7 +223,10 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
             ? { ...session.goal, state: "paused" as const, pausedReason: "user" as const }
             : goalState === "stopped"
               ? { ...session.goal, state: "stopped" as const }
-              : { ...session.goal, state: "active" as const }
+              : // Resume only from paused/stopped, counters kept; an ended goal stays ended.
+                session.goal.state === "paused" || session.goal.state === "stopped"
+                ? { ...session.goal, state: "active" as const }
+                : session.goal
           : session.goal;
       const next = {
         ...session,

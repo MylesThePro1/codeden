@@ -131,7 +131,8 @@ export function runnerOneShot(runner: RunnerPort): OneShotPort {
   };
 }
 
-const PREFERENCE = ["claude", "codex", "opencode"];
+/** Utility providers in preference order (`auto`): the one list every utility caller shares. */
+export const UTILITY_PREFERENCE = ["claude", "codex", "opencode"];
 const TIMEOUT_MS = 60_000;
 /** Read-aloud waits on the summary, so it gets less time than the other jobs. */
 const SPEECH_TIMEOUT_MS = 30_000;
@@ -306,7 +307,7 @@ export class ProviderUtilityService implements UtilityService {
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
     const modelOf = (providerId: string): string | null =>
       providerId === chosen ? (utilityModel.model ?? null) : null;
-    const order = [chosen, ...PREFERENCE].filter(
+    const order = [chosen, ...UTILITY_PREFERENCE].filter(
       (id, i, all): id is string =>
         !!id &&
         available.includes(id) &&

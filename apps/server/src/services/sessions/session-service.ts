@@ -64,6 +64,7 @@ import { freezeChecks, roundAfter, withRound } from "./checks";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
 import { planFork } from "./fork";
+import { TERMINAL_GOAL_STATES } from "./goal";
 import { planHandoff } from "./handoff";
 import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
@@ -178,6 +179,19 @@ export class SessionService {
       if (req.goalState !== undefined && req.goal === undefined && !session.goal) {
         throw badRequest("This session has no goal to change", "no_goal");
       }
+      // Resuming an ended goal is refused: it would resurrect spent rounds and budget.
+      // Setting a new goal (req.goal) starts over deliberately instead.
+      if (
+        req.goalState === "active" &&
+        req.goal === undefined &&
+        session.goal &&
+        TERMINAL_GOAL_STATES.includes(session.goal.state)
+      ) {
+        throw badRequest(
+          `This goal has ended (${session.goal.state}); set a new goal instead of resuming it`,
+          "goal_terminal",
+        );
+      }
     }
     if (req.untilChecksPass !== undefined || req.checkRounds !== undefined) {
       const session = this.deps.repo.get(id);
@@ -215,6 +229,12 @@ export class SessionService {
         sessionId: id,
         payload: { sessionId: id, goal: updated.goal },
       });
+    }
+    if (req.goalState === "stopped" || req.goalState === "paused") {
+      // A goal round already queued must not run one more turn after the stop/pause.
+      for (const queued of this.deps.outbox.list(id)) {
+        if (queued.input.goalRound !== undefined) this.deps.outbox.remove(queued, "dropped");
+      }
     }
     if (req.model !== undefined) {
       // The label the new model was chosen under (#10), and queued messages may go again.
@@ -924,7 +944,7 @@ export class SessionService {
       // A new message takes over from a check run; the loop's own message comes after its run.
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
-      this.countGoalRound(session.id, raw);
+      this.countGoalRound(session.id, raw, from);
       const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
       try {
         await this.deliver(session, this.forRunner(session, decorated.input));
@@ -941,13 +961,17 @@ export class SessionService {
     }
   }
 
-  /** The goal loop's round count follows its own message on its way to the session (#85). */
-  private countGoalRound(id: string, input: UserInput): void {
+  /**
+   * The goal loop's round count follows its own message on its way to the session (#85).
+   * Only CodeDen's own messages count, and the count never goes down: a crafted
+   * `goalRound` on a client message cannot reset the round cap.
+   */
+  private countGoalRound(id: string, input: UserInput, from: QueueSender): void {
     if (input.goalRound === undefined) return;
+    if (from !== "codeden" && input.from !== "codeden") return;
+    const round = input.goalRound;
     this.deps.repo.update(id, (s) =>
-      s.goal && s.goal.round !== input.goalRound
-        ? { ...s, goal: { ...s.goal, round: input.goalRound as number } }
-        : s,
+      s.goal && round > s.goal.round ? { ...s, goal: { ...s.goal, round } } : s,
     );
   }
 

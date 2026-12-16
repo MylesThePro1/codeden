@@ -7,6 +7,7 @@ import type {
   Settings,
 } from "@codeden/contracts";
 import { modelAllowed, modelDisplayName } from "../providers/model-data-policy";
+import { UTILITY_PREFERENCE } from "../utility";
 
 /**
  * Verified Goal mode (#85): the loop's pure rules — why it skips a session, which utility
@@ -25,9 +26,6 @@ export function goalSkipReason(session: Session): string | null {
   return null;
 }
 
-/** Preference order of utility providers (`ProviderUtilityService`): the rail the verifier uses. */
-const PREFERENCE = ["claude", "codex", "opencode"];
-
 export interface VerifierGate {
   /** Admits a candidate provider/model, exactly as `ProviderUtilityService.run` is gated. */
   gate: (providerId: string, model: string | null) => boolean;
@@ -39,10 +37,11 @@ export interface VerifierGate {
 
 /**
  * The data-policy gate at verify time (#85): the utility provider/model the verifier would
- * run on must pass the project's may-train block (`modelAllowed`, the #45 semantics in
- * force: a model known to may train is refused in a blocking project). Candidates are the
- * settings' utility provider first, then the rail's preference order, turned-off providers
- * skipped — the same selection the utility service makes.
+ * run on must pass the project's data policy (`modelAllowed`: refused in a blocking
+ * project, allowed where the owner opted in to open/free models, #81). Candidates are the
+ * settings' utility provider first, then the rail's preference order (`UTILITY_PREFERENCE`,
+ * the one list `ProviderUtilityService` uses), turned-off providers skipped — the same
+ * selection the utility service makes.
  */
 export function verifierGate(
   settings: Settings,
@@ -55,7 +54,7 @@ export function verifierGate(
     .map((p) => p.id)
     .filter((id) => !providerSettings.disabled.includes(id));
   const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
-  const candidates = [chosen, ...PREFERENCE]
+  const candidates = [chosen, ...UTILITY_PREFERENCE]
     .filter((id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i)
     .map((providerId) => ({
       providerId,
@@ -73,12 +72,25 @@ export function verifierGate(
 }
 
 /**
- * A goal after a user state change (pause, resume, stop): pausing keeps the counters,
- * resuming a paused goal keeps them too, and resuming any other goal (stopped, complete,
- * spent, failed) starts it fresh — new counters from `now`, so the token budget counts
- * from the resume. The goal itself when nothing changes.
+ * Goal states a resume (`goalState: "active"`) must refuse: the goal already ended, and
+ * resurrecting it would hand it fresh rounds and budget. Setting a NEW goal
+ * (`UpdateSessionRequest.goal`) is the way to start over, deliberately.
  */
-export function withGoalState(goal: SessionGoal, state: GoalUserState, now: string): SessionGoal {
+export const TERMINAL_GOAL_STATES: readonly SessionGoal["state"][] = [
+  "complete",
+  "budget_spent",
+  "failed",
+];
+
+/**
+ * A goal after a user state change (pause, resume, stop). Counters are never reset by a
+ * state change: pausing, stopping and resuming a paused or stopped goal all keep the
+ * round, the token spend and `startedAt`, so a resumed goal stays bounded by its
+ * original caps for its whole lifetime. Resuming a terminal goal (complete, spent,
+ * failed) is refused by the caller (`TERMINAL_GOAL_STATES`); defensively, this pure
+ * helper leaves such a goal unchanged. The goal itself when nothing changes.
+ */
+export function withGoalState(goal: SessionGoal, state: GoalUserState): SessionGoal {
   if (state === "paused") {
     return goal.state === "paused" && goal.pausedReason === "user"
       ? goal
@@ -89,12 +101,10 @@ export function withGoalState(goal: SessionGoal, state: GoalUserState, now: stri
     const { pausedReason: _reason, ...rest } = goal;
     return { ...rest, state };
   }
-  // Resume.
-  if (goal.state === "active") return goal;
-  if (goal.state === "paused") {
+  // Resume: only a paused or stopped goal, counters preserved.
+  if (goal.state === "paused" || goal.state === "stopped") {
     const { pausedReason: _reason, ...rest } = goal;
     return { ...rest, state: "active" };
   }
-  const { pausedReason: _reason, lastVerdict: _verdict, ...rest } = goal;
-  return { ...rest, state: "active", round: 0, tokensSpent: 0, startedAt: now };
+  return goal;
 }

@@ -561,6 +561,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // Verify waits for the checks loop's fresh run instead of judging the previous one.
+    checksRunning: (id) => checksLoop.isRunning(id),
     // A factory session's goal stops with the project's daily factory budget (#85):
     // the same spend and limits the factory loop pauses on.
     factoryOverBudget: async (session) => {

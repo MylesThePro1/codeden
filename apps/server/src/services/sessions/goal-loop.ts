@@ -3,6 +3,7 @@ import {
   agentEventToNewEvent,
   CHECK_RUN_NOTICE,
   CheckRunData,
+  failingCheckEvidence,
   GOAL_VERIFIER_SYSTEM,
   GOAL_VERIFY_NOTICE,
   type GoalEvidence,
@@ -29,6 +30,7 @@ import { items } from "../../db/schema";
 import { usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
+import { mayTrainAllowedLogLine, mayTrainAllowedRecord } from "../providers/model-data-policy";
 import type { UtilityService } from "../utility";
 import { goalSkipReason, verifierGate } from "./goal";
 import type { SessionRepo } from "./repo";
@@ -53,6 +55,12 @@ export interface GoalLoopDeps {
    * null. Checked with the goal's own caps before every verify round.
    */
   factoryOverBudget?: (session: Session) => Promise<string | null>;
+  /**
+   * Whether the checks loop is running this session's checks now: verify waits (bounded)
+   * for that run to land, so the evidence is the fresh run, not the previous one, and the
+   * two loops never send at once.
+   */
+  checksRunning?: (sessionId: string) => boolean;
   log?: (message: string) => void;
 }
 
@@ -60,8 +68,13 @@ export interface GoalLoopDeps {
  * Verified Goal mode (#85). After a root turn of an agent session completes (never a
  * compaction) while its goal is active, a verifier on the utility-model rail judges the
  * objective against evidence only — the turn's changed files, the latest project-check
- * results and the open todos; the agent's prose and plans are never shown to it, and a
- * `met` verdict with open todos or no evidence at all does not pass. Not met: CodeDen
+ * results and the open todos; the agent's prose and plans are never shown to it.
+ * Completion fails closed: a goal completes only when the verifier says `met`, no todo
+ * is open, some evidence exists, and the latest check run in the evidence is green
+ * (every check `passed`) — a failed or unfinished check can never be overridden by the
+ * verifier (see `verdictBlockedByEvidence`). When the checks loop is running after the
+ * turn, verify waits (bounded) for its fresh run instead of judging the previous one.
+ * Not met: CodeDen
  * sends the verifier's next step as its own `codeden` message (`UserInput.goalRound`),
  * like the checks loop and automatic retry, for another round. Met: the goal completes
  * with a card in the turn. Hard caps stop the loop first — the goal's token budget
@@ -75,6 +88,8 @@ export interface GoalLoopDeps {
 export class GoalLoop {
   /** Sessions being verified now, so a second turn-end cannot verify twice. */
   private readonly verifying = new Set<string>();
+  /** Verifier may-train runs already logged this process (#81 audit, once per run). */
+  private readonly verifierMayTrainNoted = new Set<string>();
   private unsubscribe: (() => void) | undefined;
   private stopped = false;
 
@@ -132,6 +147,8 @@ export class GoalLoop {
       } else if (goal.state !== "active" && goal.state !== "verifying") {
         return;
       }
+      await this.waitForChecks(sessionId);
+      if (this.stopped) return;
       const evidence = this.evidence(sessionId, event.turnId, session);
       if (open.length > 0) {
         const waiting = open.some((i) => i.kind === "approval_request") ? "approval" : "question";
@@ -197,6 +214,7 @@ export class GoalLoop {
           `${project?.name ?? "this project"} blocks models that may train. Nothing was sent to it.`;
         return this.finish(sessionId, event, goal, "failed", tokens, evidence, reason);
       }
+      this.noteVerifierMayTrain(session, project, gateInfo.first);
 
       this.verifying.add(sessionId);
       try {
@@ -210,6 +228,8 @@ export class GoalLoop {
         const fresh = this.deps.repo.find(sessionId)?.session;
         if (fresh?.goal?.state !== "verifying") return;
         const verdict = parseGoalVerdict(raw, new Date().toISOString());
+        // Fail closed: no usable verdict (failure, timeout, prose) is never `met` — the
+        // goal fails instead of completing or spending another verifier call guessing.
         if (!verdict) {
           return this.finish(
             sessionId,
@@ -223,16 +243,23 @@ export class GoalLoop {
         }
         let judged = verdict;
         if (verdictBlockedByEvidence(verdict, evidence)) {
-          const todos = evidence.openTodos.length > 0;
+          const failing = failingCheckEvidence(evidence);
+          const clauses: string[] = [];
+          if (evidence.openTodos.length > 0) clauses.push("Open todos remain.");
+          if (failing.length > 0)
+            clauses.push(`Latest checks are not green (${failing.join(", ")}).`);
+          if (clauses.length === 0) clauses.push("No changed files or check results show it met.");
           judged = {
             ...verdict,
             met: false,
-            reason: `${verdict.reason} ${todos ? "Open todos remain." : "No changed files or check results show it met."}`,
+            reason: `${verdict.reason} ${clauses.join(" ")}`,
             nextStep:
               verdict.nextStep ??
-              (todos
+              (evidence.openTodos.length > 0
                 ? "Finish the open todos."
-                : "Make the change the objective asks for, then end your turn."),
+                : failing.length > 0
+                  ? "Fix the failing checks, then end your turn."
+                  : "Make the change the objective asks for, then end your turn."),
           };
         }
         const judgedGoal: SessionGoal = { ...goal, tokensSpent: tokens, lastVerdict: judged };
@@ -347,6 +374,43 @@ export class GoalLoop {
     ]);
   }
 
+  /**
+   * Wait (bounded) while the checks loop runs this session's checks after the turn, so
+   * the evidence is that fresh run — and the checks loop's own send, if any, lands first.
+   * A run that never registers here (no checks loop wired) waits nothing.
+   */
+  private async waitForChecks(sessionId: string): Promise<void> {
+    for (let i = 0; i < 40 && !this.stopped && this.deps.checksRunning?.(sessionId); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  /**
+   * The #81 audit line for a verifier running on a may-train model under the project's
+   * opt-in, once per session/provider/model in this process. Deliberately no
+   * `startMeta.mayTrainAllowed` record: that slot tracks the session's own model run
+   * (its dedup and clear-on-switch logic), and the verifier may run on another
+   * provider/model entirely — the log line is its audit trail.
+   */
+  private noteVerifierMayTrain(
+    session: Session,
+    project: Project | undefined,
+    first: { providerId: string; model: string | null },
+  ): void {
+    const providers = this.deps.providers();
+    const record = mayTrainAllowedRecord(
+      project,
+      providers.find((p) => p.id === first.providerId),
+      first.providerId,
+      first.model,
+    );
+    if (!record) return;
+    const key = `${session.id}:${record.provider}:${record.model ?? ""}`;
+    if (this.verifierMayTrainNoted.has(key)) return;
+    this.verifierMayTrainNoted.add(key);
+    this.deps.log?.(mayTrainAllowedLogLine(record, session.id));
+  }
+
   private setGoal(id: string, change: (g: SessionGoal) => SessionGoal): void {
     this.deps.repo.update(id, (s) => {
       if (!s.goal) return s;
@@ -355,7 +419,12 @@ export class GoalLoop {
     });
   }
 
-  /** Agent-turn tokens in the usage ledger since the goal was set (reasoning is in output). */
+  /**
+   * Agent-turn tokens in the usage ledger since the goal was set (reasoning is in
+   * output). Deliberately every turn kind, not only `goal` turns: the budget bounds all
+   * work done toward the objective since it was set (user turns included — conservative
+   * by design); `kind` tags goal turns in the ledger for reporting.
+   */
   private tokensSpent(sessionId: string, since: string): number {
     const row = this.deps.db
       .select({

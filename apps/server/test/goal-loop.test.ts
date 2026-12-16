@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { usageLedger } from "../src/db/schema-usage";
-import { createGoalEnv, type GoalEnv, until, user, verdict, wait } from "./support/goal-env";
+import { createGoalEnv, type GoalEnv, until, user, verdict } from "./support/goal-env";
 
 let g: GoalEnv;
 
@@ -42,7 +42,6 @@ describe("verified goal mode (#85)", () => {
     expect(g.utilityCalls[0]?.prompt).not.toContain("confidently finished");
 
     await until(() => g.goal(id)?.state === "complete");
-    await wait(30);
     expect(g.sends()).toHaveLength(1);
     expect(g.utilityCalls).toHaveLength(2);
     expect(g.goal(id)?.round).toBe(1);
@@ -76,7 +75,6 @@ describe("verified goal mode (#85)", () => {
       usage: { inputTokens: 900, outputTokens: 200 },
     });
     await until(() => g.goal(id)?.state === "budget_spent");
-    await wait(30);
     expect(g.sends()).toEqual([]);
     expect(g.utilityCalls).toEqual([]);
     expect(g.goal(id)?.tokensSpent).toBe(1100);
@@ -97,7 +95,6 @@ describe("verified goal mode (#85)", () => {
       usage: { inputTokens: 10, outputTokens: 10 },
     });
     await until(() => g.goal(id)?.state === "budget_spent");
-    await wait(30);
     expect(g.sends()).toEqual([]);
     expect(g.utilityCalls).toEqual([]);
     expect(g.card(id, first)?.data.reason).toContain("daily budget");
@@ -126,7 +123,6 @@ describe("verified goal mode (#85)", () => {
       usage: { inputTokens: 10, outputTokens: 10 },
     });
     await until(() => g.goal(id)?.state === "failed");
-    await wait(30);
     expect(g.utilityCalls).toEqual([]);
     expect(g.sends()).toEqual([]);
     expect(g.card(id, first)?.data.reason).toContain("may train");
@@ -146,7 +142,7 @@ describe("verified goal mode (#85)", () => {
     });
     await until(() => g.goal(id)?.state === "paused");
     expect(g.goal(id)?.pausedReason).toBe("question");
-    await wait(30);
+    expect(g.card(id, "u1")?.data.outcome).toBe("paused");
     expect(g.sends()).toEqual([]);
     expect(g.utilityCalls).toEqual([]);
 
@@ -177,5 +173,174 @@ describe("verified goal mode (#85)", () => {
     const resumed = await g.sessions.update(id, { goalState: "active" });
     expect(resumed.goal).toMatchObject({ state: "active", round: 0, tokensSpent: 0 });
     expect((await g.sessions.update(id, { goalState: "stopped" })).goal?.state).toBe("stopped");
+  });
+
+  it("fails closed: a met verdict cannot complete while the latest checks are not green", async () => {
+    g.verdicts.push(verdict(true, "objective met"), verdict(true, "checks pass now"));
+    g.queuedTurns.push({
+      files: [{ path: "src/a.ts", additions: 1 }],
+      checks: [{ command: "pnpm test", status: "passed" }],
+    });
+    const id = g.newSession({ objective: "Make checks pass" });
+    const first = g.turn(id, user("Make checks pass"), {
+      files: [{ path: "src/a.ts", additions: 4 }],
+      checks: [{ command: "pnpm test", status: "failed" }],
+      usage: { inputTokens: 10, outputTokens: 10 },
+    });
+    await until(() => g.sends().length === 1);
+    // The regression: this used to complete on the verifier's word alone.
+    expect(g.goal(id)?.state).toBe("active");
+    expect(g.goal(id)?.lastVerdict?.met).toBe(false);
+    expect(g.card(id, first)?.data.verdict?.reason).toContain("not green");
+    expect(g.sends()[0]).toMatchObject({ from: "codeden", goalRound: 1 });
+
+    await until(() => g.goal(id)?.state === "complete");
+    expect(g.utilityCalls).toHaveLength(2);
+  });
+
+  it("stops at the round cap without another verify call or send", async () => {
+    g.verdicts.push(verdict(false, "still missing", "Keep going"));
+    const id = g.newSession({ objective: "Ship it", maxRounds: 1 });
+    g.turn(id, user("Ship it"), {
+      files: [{ path: "src/a.ts", additions: 1 }],
+      usage: { inputTokens: 10, outputTokens: 10 },
+    });
+    await until(() => g.sends().length === 1);
+    await until(() => g.goal(id)?.state === "budget_spent");
+    expect(g.sends()).toHaveLength(1);
+    expect(g.utilityCalls).toHaveLength(1);
+    expect(g.card(id, "u2")?.data.reason).toContain("1 round");
+  });
+
+  it("fails closed on an unusable verdict: never complete, nothing sent", async () => {
+    g.verdicts.push("I am confident it is done, no JSON here");
+    const id = g.newSession({ objective: "Ship it" });
+    const first = g.turn(id, user("Ship it"), {
+      files: [{ path: "src/a.ts", additions: 1 }],
+      usage: { inputTokens: 10, outputTokens: 10 },
+    });
+    await until(() => g.goal(id)?.state === "failed");
+    expect(g.sends()).toEqual([]);
+    expect(g.card(id, first)?.data.reason).toContain("no usable verdict");
+  });
+
+  it("refuses resuming a completed goal, and resumes a stopped one with its counters kept", async () => {
+    const id = g.newSession({ objective: "Ship it" });
+    const startedAt = g.goal(id)?.startedAt;
+    g.env.repo.update(id, (s) => (s.goal ? { ...s, goal: { ...s.goal, round: 2 } } : s));
+    await g.sessions.update(id, { goalState: "stopped" });
+    const resumed = await g.sessions.update(id, { goalState: "active" });
+    expect(resumed.goal).toMatchObject({ state: "active", round: 2, startedAt });
+
+    g.verdicts.push(verdict(true, "done"));
+    g.turn(id, user("finish"), {
+      files: [{ path: "src/a.ts", additions: 1 }],
+      checks: [{ command: "pnpm test", status: "passed" }],
+    });
+    await until(() => g.goal(id)?.state === "complete");
+    await expect(g.sessions.update(id, { goalState: "active" })).rejects.toMatchObject({
+      code: "goal_terminal",
+    });
+    const fresh = await g.sessions.update(id, { goal: { objective: "Again" } });
+    expect(fresh.goal).toMatchObject({ objective: "Again", state: "active", round: 0 });
+  });
+
+  it("ignores a crafted goalRound and never lowers the round count", async () => {
+    g.loop.stop();
+    const id = g.newSession({ objective: "Ship it" });
+    g.env.repo.update(id, (s) => {
+      if (!s.goal) return s;
+      const { pausedReason: _r, ...goal } = s.goal;
+      return { ...s, status: "idle" as const, goal: { ...goal, round: 3 } };
+    });
+    await g.sessions.send(
+      id,
+      { input: { ...user("hi"), goalRound: 1 }, whenBusy: "queue" },
+      "user",
+    );
+    await until(() => g.sends().length === 1 && g.env.repo.get(id).status === "idle");
+    expect(g.goal(id)?.round).toBe(3);
+    await g.sessions.send(
+      id,
+      {
+        input: { text: "step", attachments: [], from: "codeden", goalRound: 2 },
+        whenBusy: "queue",
+      },
+      "codeden",
+    );
+    await until(() => g.sends().length === 2);
+    expect(g.goal(id)?.round).toBe(3);
+  });
+
+  it("dropping a queued goal round when the goal is stopped", async () => {
+    const id = g.newSession({ objective: "Ship it" });
+    await g.sessions.send(
+      id,
+      {
+        input: { text: "goal step", attachments: [], from: "codeden", goalRound: 1 },
+        whenBusy: "queue",
+      },
+      "codeden",
+    );
+    expect(g.sessions.hasOutbox(id)).toBe(true);
+    await g.sessions.update(id, { goalState: "stopped" });
+    expect(g.sessions.hasOutbox(id)).toBe(false);
+    expect(g.goal(id)?.state).toBe("stopped");
+  });
+
+  it("a restart resets a verifying goal to active and sends nothing", async () => {
+    const id = g.newSession({ objective: "Ship it" });
+    g.env.repo.update(id, (s) =>
+      s.goal ? { ...s, goal: { ...s.goal, state: "verifying" as const } } : s,
+    );
+    g.loop.stop();
+    g.loop.start();
+    expect(g.goal(id)?.state).toBe("active");
+    expect(g.sends()).toEqual([]);
+  });
+
+  it("defers the verify while the checks loop is running, then judges the fresh run", async () => {
+    g.checksRunning = true;
+    g.verdicts.push(verdict(true, "done"));
+    setTimeout(() => {
+      g.checksRunning = false;
+    }, 600);
+    const id = g.newSession({ objective: "Ship it" });
+    g.turn(id, user("Ship it"), {
+      files: [{ path: "src/a.ts", additions: 1 }],
+      checks: [{ command: "pnpm test", status: "passed" }],
+    });
+    await until(() => g.utilityCalls.length === 1);
+    expect(g.utilityCalls[0]?.checksRunning).toBe(false);
+    await until(() => g.goal(id)?.state === "complete");
+  });
+
+  it("logs the #81 audit line when a may-train verifier runs under the project's opt-in", async () => {
+    g.env.githubProject.blockTrainingModels = false;
+    const provider = g.providersList[0];
+    if (!provider) throw new Error("no provider");
+    g.providersList = [
+      {
+        ...provider,
+        models: provider.models.map((m) => ({
+          ...m,
+          dataPolicy: {
+            training: "may-train" as const,
+            retention: "unknown" as const,
+            source: null,
+            checkedAt: null,
+          },
+        })),
+      },
+    ];
+    g.verdicts.push(verdict(true, "done"));
+    const id = g.newSession({ objective: "Ship it" });
+    g.turn(id, user("Ship it"), {
+      files: [{ path: "src/a.ts", additions: 1 }],
+      checks: [{ command: "pnpm test", status: "passed" }],
+    });
+    await until(() => g.goal(id)?.state === "complete");
+    expect(g.logs.some((l) => l.includes("may-train model allowed by project opt-in"))).toBe(true);
+    expect(g.utilityCalls).toHaveLength(1);
   });
 });

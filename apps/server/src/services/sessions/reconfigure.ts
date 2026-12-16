@@ -83,7 +83,7 @@ export async function updateSession(
     ...(req.goal
       ? { goal: newSessionGoal(req.goal, new Date().toISOString()) }
       : req.goalState !== undefined && s.goal
-        ? { goal: withGoalState(s.goal, req.goalState, new Date().toISOString()) }
+        ? { goal: withGoalState(s.goal, req.goalState) }
         : {}),
     ...(req.title !== undefined ? { title: req.title } : {}),
   }));
