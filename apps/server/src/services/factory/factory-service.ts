@@ -7,6 +7,7 @@ import {
   type FactoryDecisionRequest,
   type FactoryDigest,
   type FactoryDismissRequest,
+  type FactoryDueRequest,
   type FactoryFileIssueRequest,
   type FactoryFinding,
   type FactoryHoldBy,
@@ -18,6 +19,7 @@ import {
   type FactoryLesson,
   type FactoryLoop,
   type FactoryLoopState,
+  type FactoryModelScores,
   type FactoryPlanRoundRequest,
   type FactoryProofResponse,
   type FactoryReleaseRequest,
@@ -26,6 +28,7 @@ import {
   type FactoryScorecard,
   type FactorySetTypeRequest,
   type FactorySpecDecisionRequest,
+  type FactorySplitDecisionRequest,
   type FactorySpotCheckRequest,
   type FactorySpotCheckResponse,
   type FactoryStatus,
@@ -63,6 +66,7 @@ import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { assertCanEnter, haltProject } from "./controls";
+import { setDue } from "./deadlines";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
 import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
@@ -83,7 +87,7 @@ import { assertNoMergedPr } from "./pr-gone";
 import { buildProof } from "./proof";
 import { ProviderBackoffStore } from "./provider-backoffs";
 import { revertsOnResume } from "./revert";
-import { buildScorecard } from "./scorecard";
+import { buildModelScores, buildScorecard } from "./scorecard";
 import { runScoutNow } from "./scout";
 import { fileIssue, planRound, reportFindings } from "./scout-reports";
 import {
@@ -95,6 +99,7 @@ import {
 } from "./sessions";
 import { SlotBoard } from "./slots";
 import { assertSpecAllowsPr, decideSpec } from "./spec-approval";
+import { decideSplit } from "./split";
 import { decideSpotCheck, fileSpotCheckIssue } from "./spot-checks";
 import { buildStatus } from "./status";
 import { buildItemStepTimes, buildStepTimes } from "./step-times-read";
@@ -200,6 +205,8 @@ export class FactoryService {
         runner: deps.runner,
         availability: new ProviderAvailability({
           runner: deps.runner,
+          // Live serving state overrides a fresh detection's absence verdict (#123).
+          serving: (provider) => deps.repo.servingProvider(provider),
           rateLimits: () => deps.usage.rateLimitWindows?.() ?? [],
           now: deps.options?.now ?? (() => new Date()),
           backoffs: new ProviderBackoffStore(deps.db),
@@ -706,6 +713,15 @@ export class FactoryService {
     return buildScorecard(this.ctx, projectId, days);
   }
 
+  /**
+   * The Control page's model scores (#35, `scorecard.ts`): accepted, sent back and failed per
+   * provider and model across every project, builder and reviewer separate, over the work
+   * that finished in the last `days`.
+   */
+  modelScores(days: ScorecardDays): FactoryModelScores {
+    return buildModelScores(this.ctx, days);
+  }
+
   /** Time per step (`step-times.ts`): where the project's factory time went over `range`. */
   stepTimes(projectId: string, range: StepTimeRange): FactoryStepTimes {
     this.deps.projects.get(projectId);
@@ -729,6 +745,18 @@ export class FactoryService {
   }
 
   // ------------------------------------------------------------ decisions (UI, PM)
+
+  /** The factory item for one issue or PR of a project, if the loop has made one. */
+  itemForWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): { id: string; stage: FactoryItem["stage"] } | null {
+    const item = this.data
+      .items(projectId)
+      .find((i) => (kind === "issue" ? i.issue?.number === number : i.pr?.number === number));
+    return item ? { id: item.id, stage: item.stage } : null;
+  }
 
   /** Let an ignored issue from an untrusted author in (never merged automatically). */
   async admit(
@@ -872,12 +900,32 @@ export class FactoryService {
    * Approve a feature's spec that waits for approval, or ask for changes to it; the loop sends the
    * decision to the builder (`spec-approval.ts`).
    */
+  /** The owner sets or clears an item's due date (#31); clearing also clears its due warning. */
+  async setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem> {
+    const item = await this.serialize(projectId, "set due date", () =>
+      setDue(this.ctx, projectId, itemId, req),
+    );
+    this.soon(projectId);
+    return item;
+  }
+
   async decideSpec(
     projectId: string,
     itemId: string,
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem> {
     const item = await decideSpec(this.ctx, projectId, itemId, req);
+    this.soon(projectId);
+    return item;
+  }
+
+  /** Confirm or reject a proposed split (#649): confirming files the children, rejecting keeps the issue whole. */
+  async decideSplit(
+    projectId: string,
+    itemId: string,
+    req: FactorySplitDecisionRequest,
+  ): Promise<FactoryItem> {
+    const item = await decideSplit(this.ctx, projectId, itemId, req);
     this.soon(projectId);
     return item;
   }

@@ -13,6 +13,7 @@ import {
 import type { ReactNode } from "react";
 import { SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
+import { DueDateEditor } from "@/components/factory/due-date";
 import { FollowUps } from "@/components/factory/follow-ups";
 import { capText } from "@/components/factory/item-cost";
 import {
@@ -32,6 +33,7 @@ import {
   TYPE_LABEL,
 } from "@/components/factory/meta";
 import { SpecApprovalCard } from "@/components/factory/spec-approval";
+import { SplitProposalCard } from "@/components/factory/split-proposal";
 import { SpotCheckSection } from "@/components/factory/spot-check-section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useFactoryItem } from "@/lib/factory";
@@ -217,6 +219,7 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
             )}
             {/* After the spec and its criteria, so you read what you approve before deciding. */}
             <SpecApprovalCard item={item} projectId={projectId} />
+            <SplitProposalCard item={item} projectId={projectId} />
             {item.stage !== "ignored" && (
               <section>
                 <SectionLabel className="mb-2">
@@ -269,6 +272,7 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
               <span className="text-muted-foreground"> · {item.trust}</span>
             </Fact>
             {item.score !== null && <Fact label="Priority">{item.score.toFixed(2)}</Fact>}
+            <DueDateEditor projectId={projectId} item={item} />
             <Fact label="Work key">
               <code className="font-mono text-2xs">{item.workKey}</code>
             </Fact>
@@ -300,6 +304,12 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
             </Fact>
             <Fact label="Builder">
               <SessionLink id={item.builderSessionId} label={item.builderProvider ?? "session"} />
+              {item.builderLabelRule && (
+                <span className="text-2xs text-muted-foreground">
+                  {" "}
+                  via label “{item.builderLabelRule}”
+                </span>
+              )}
             </Fact>
             <Fact label="Reviewer">
               <SessionLink id={item.reviewerSessionId} label={item.reviewerProvider ?? "session"} />

@@ -46,6 +46,11 @@ export const SendOncePreview = z.object({
   id: Id,
   originalText: z.string(),
   parts: z.array(SendOncePreviewPart).min(1),
+  /**
+   * The project group this preview was planned from (a cross-project change, #34); null or
+   * absent for a plain Send once across every project. Stamped onto the sent batch.
+   */
+  groupId: Id.nullable().optional(),
   createdAt: Timestamp,
 });
 export type SendOncePreview = z.infer<typeof SendOncePreview>;
@@ -111,6 +116,11 @@ export type SendOnceResult = z.infer<typeof SendOnceResult>;
 export const SendOnceBatch = z.object({
   id: Id,
   originalText: z.string(),
+  /**
+   * The project group a cross-project change was sent from (#34); absent on batches sent
+   * before groups existed and on plain Send once batches.
+   */
+  groupId: Id.optional(),
   createdAt: Timestamp,
   items: z.array(SendOnceResultItem),
   unassigned: z.array(SendOnceUnassigned),

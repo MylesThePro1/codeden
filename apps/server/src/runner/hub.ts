@@ -240,8 +240,11 @@ export class RunnerHub implements RunnerRouter {
     return listRunnerRecords(this.opts.db).map((record) => {
       const client = this.entries.get(record.id)?.client;
       if (client) return withLiveStatus(record, client.status);
-      // No client: whatever was projected last, but never "connected".
-      return record.state === "connected" || record.state === "starting"
+      // No client: whatever was projected last, but never "connected" (nor still draining:
+      // with no client the drain already ended, #66).
+      return record.state === "connected" ||
+        record.state === "starting" ||
+        record.state === "draining"
         ? { ...record, state: "disconnected" }
         : record;
     });
@@ -302,6 +305,7 @@ const LIVE_STATE: Record<RunnerConnectionStatus["state"], RunnerRecordState> = {
   disabled: "stopped",
   starting: "starting",
   connected: "connected",
+  draining: "draining",
   disconnected: "disconnected",
   incompatible: "failed",
 };

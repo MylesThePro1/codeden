@@ -79,6 +79,21 @@ export const ProviderCapabilities = z.object({
    */
   compact: z.boolean().optional(),
   /**
+   * The conversation can be rewound in place to an earlier turn: the provider copies the
+   * conversation through that turn (`forkConversation` with `upTo`, its recorded `forkPoint`)
+   * and the session resumes the copy, keeping the same CodeDen session. False or absent: the
+   * conversation options of a rewind are disabled with this as the reason; rewinding the code
+   * alone needs no provider support (CodeDen checkpoints). Only adapters that report fork
+   * points on a root turn's end can set this honestly.
+   */
+  rewind: z.boolean().optional(),
+  /**
+   * On-demand compaction accepts a focus string (`ProviderSession.compact({ focus })`): the
+   * provider summarizes the conversation keeping what the focus names. False or absent: a
+   * guided summary falls back to whole-conversation compaction, labelled as such.
+   */
+  compactFocus: z.boolean().optional(),
+  /**
    * The provider reports each MCP server's live state while the session runs (connected,
    * starting, failed, needs sign-in, disabled) as `session.updated.mcpServers`. False or absent:
    * only the configured servers are known (What's loaded lists them from config, §12.4).
@@ -112,6 +127,16 @@ export const ProviderCapabilities = z.object({
    * session's whole life, as resume alone still allows a restart to reopen it.
    */
   resumable: z.boolean().optional(),
+  /**
+   * How a benched model can be health-probed again without a real turn (#80):
+   * - `one-shot`: a minimal tool-less request through the provider's utility model
+   *   (`provider.oneShot`), which reaches the model's endpoint (OpenCode shares one server).
+   * - `catalog`: no model request at all; the provider merely still lists the model and is
+   *   detected installed and signed in. Weaker evidence, used only where that is all there is.
+   * False or absent: CodeDen cannot honestly tell the model recovered, so it stays benched
+   * (re-probed only as its cooldown grows) and no session switches back up to it on health.
+   */
+  healthProbe: z.enum(["one-shot", "catalog"]).optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -152,6 +177,13 @@ export function modelMayTrain(model: Pick<ModelInfo, "dataPolicy"> | null | unde
   return model?.dataPolicy?.training === "may-train";
 }
 
+/** Why `model` cannot run right now (#61), or undefined when it is usable/unknown. */
+export function modelUnavailable(
+  model: Pick<ModelInfo, "unavailable"> | null | undefined,
+): ModelInfo["unavailable"] {
+  return model?.unavailable;
+}
+
 /**
  * Whether a project blocks models that may train (#10). Repository visibility is not stored, so
  * this fails closed: on by default, and absent (an older payload) counts as on. A public
@@ -161,6 +193,32 @@ export function projectBlocksTraining(
   project: { blockTrainingModels?: boolean } | null | undefined,
 ): boolean {
   return project?.blockTrainingModels !== false;
+}
+
+/**
+ * Whether a project's owner has explicitly opted in to open/free (may-train) models on it
+ * (#81, "Allow open/free models on private projects"). This is the same setting as
+ * {@link projectBlocksTraining}, read the other way: only an explicit `false` counts, so unset
+ * (an older payload, a project nobody configured) stays off — the #10 fail-closed default.
+ * Automatic paths (factory, failover/health promotion) read it through this gate.
+ */
+export function projectAllowsOpenModelsOnPrivate(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+): boolean {
+  return project?.blockTrainingModels === false;
+}
+
+/**
+ * Whether `model` may run in `project` (#10/#81): a may-train model only where the project
+ * blocks nothing (its owner explicitly allowed it); unknown/no-train always may. The pure
+ * counterpart of the server's per-provider check, for callers that already hold the model
+ * (the model picker).
+ */
+export function modelEligibleForProject(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+  model: Pick<ModelInfo, "dataPolicy"> | null | undefined,
+): boolean {
+  return !projectBlocksTraining(project) || !modelMayTrain(model);
 }
 
 /** A model a provider offers. */
@@ -185,6 +243,20 @@ export const ModelInfo = z.object({
    * payloads from before it existed still parse.
    */
   dataPolicy: ModelDataPolicy.prefault(UNKNOWN_MODEL_DATA_POLICY),
+  /**
+   * Why this model cannot run right now, when the provider knows: its sub-provider (the
+   * `<providerID>/` prefix of an OpenCode model, #61) has no connected credential, env or
+   * config entry. Absent: the model is usable (or its state is unknown). The picker marks
+   * it unavailable and factory choice skips it, while other sub-providers' models run.
+   */
+  unavailable: z
+    .object({
+      /** Short reason, e.g. "openai is not connected in OpenCode". */
+      reason: z.string(),
+      /** The command that connects it, e.g. `opencode auth login`. */
+      fixCommand: z.string().optional(),
+    })
+    .optional(),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;
 
@@ -263,6 +335,20 @@ export const ProviderStatus = z.object({
   loginExpiresAt: Timestamp.nullable(),
   /** False when the installed version is outside the adapter's tested range. */
   supported: z.boolean(),
+  /**
+   * Sub-providers with a usable credential, env entry or config entry (#61): for OpenCode
+   * the provider ids (`anthropic`, `openai`, …) its models run under. Absent or empty when
+   * the provider has no sub-providers or none is connected. Models under other
+   * sub-providers cannot run.
+   */
+  connectedSubProviders: z.array(z.string()).optional(),
+  /**
+   * Opaque fingerprint of the current signed-in credential(s) (#63), never a secret (ids
+   * hashed, or a provider token that rotates on sign-in). Changes when the user signs in
+   * again for the same integration even when method/account/expiry look the same, so the
+   * server can end a sign-in back-off on a fresh detection.
+   */
+  loginFingerprint: z.string().optional(),
   issues: z.array(ProviderIssue).default([]),
   /** Copies that were found but do not run, skipped in favour of a working one (if any). */
   broken: z.array(BrokenExecutable).optional(),
@@ -393,6 +479,14 @@ export const SessionOptions = z.object({
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * True when the session's model is known to may train on what it is sent (#10, #94): the
+   * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
+   * reads and ordinary work there ask at every level), because the classifier cannot tell a
+   * sibling project's training block from its worktree folder. Its own workspace and
+   * artifacts are unaffected. Omitted unless the model is known to may train.
+   */
+  modelMayTrain: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;

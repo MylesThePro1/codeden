@@ -14,6 +14,7 @@ import type {
   ProjectRemoteWarning,
   QueueSender,
   ReasoningEffort,
+  SessionAppTest,
   SessionChecks,
   SessionResult,
   StartedBy,
@@ -118,8 +119,12 @@ export const sessions = sqliteTable(
     speed: text("speed"),
     autonomy: text("autonomy").notNull(),
     planMode: integer("plan_mode", { mode: "boolean" }).notNull().default(false),
+    /** The opt-in per-session PR watch (`Session.prWatch`, #93); off unless the user turned it on. */
+    prWatch: integer("pr_watch", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */
     checks: json<SessionChecks>("checks"),
+    /** The project's app test and dev server frozen at creation (`Session.appTest`, #96). */
+    appTest: json<SessionAppTest>("app_test"),
     status: text("status").notNull(),
     cwd: text("cwd").notNull(),
     worktreePath: text("worktree_path"),

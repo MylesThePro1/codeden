@@ -194,7 +194,10 @@ export async function restoreFiles(
   const restored = changes.filter((c) => c.status !== "deleted").map((c) => c.path);
   const deleted = changes.filter((c) => c.status === "deleted").map((c) => c.path);
 
-  for (const path of deleted) await rm(join(top, path), { force: true });
+  // Restores first, deletions last, each step aborting on its first failure: a file locked by
+  // a dev server or terminal (common on Windows) then fails before anything is deleted, and
+  // the caller rolls the tree back from the safety checkpoint it took before calling this
+  // (a mid-restore failure must never leave a half-restored tree behind).
   if (restored.length > 0) {
     const tmp = join(tmpdir(), `codeden-index-${randomBytes(8).toString("hex")}`);
     try {
@@ -208,6 +211,7 @@ export async function restoreFiles(
       await rm(tmp, { force: true });
     }
   }
+  for (const path of deleted) await rm(join(top, path), { force: true });
   return { restored, deleted };
 }
 

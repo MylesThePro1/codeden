@@ -23,9 +23,12 @@ export async function lookupForDetect(
   if (opts.lookup) return opts.lookup;
   if (opts.executable) {
     const result = await runsVersion(opts.executable, opts.timeoutMs);
-    return result.ok
-      ? { command: opts.executable, version: result.version, broken: [] }
-      : { version: null, broken: [{ path: opts.executable.path, reason: result.reason }] };
+    if (result.ok) return { command: opts.executable, version: result.version, broken: [] };
+    const entry = { path: opts.executable.path, reason: result.reason };
+    // A check that timed out leaves the given copy present but unverified (#123).
+    return result.retry
+      ? { version: null, broken: [], unverified: [entry] }
+      : { version: null, broken: [entry] };
   }
   return findExecutable(name, {
     timeoutMs: opts.timeoutMs,
@@ -48,6 +51,19 @@ export function outdatedVersionMessage(
 }
 
 const SHIM = /\.(cmd|bat|ps1)$/i;
+
+/**
+ * "OpenCode was found at `C:\...\opencode.exe` but could not be verified (did not answer
+ * `--version` within 15s). It may be busy; check again." The copy is on disk, so detection
+ * reports its real failure instead of an absence (#123): no install fix is offered, and the
+ * provider stays runnable so a person's Retry surfaces the underlying error itself.
+ */
+export function unverifiedMessage(label: string, unverified: readonly BrokenExecutable[]): string {
+  const [first, ...rest] = unverified;
+  if (!first) return `${label} could not be verified.`;
+  const more = rest.length > 0 ? ` (and ${rest.length} more)` : "";
+  return `${label} was found at \`${first.path}\` but could not be verified (${first.reason})${more}. It may be busy or wedged; check again.`;
+}
 
 /**
  * "Claude Code is installed but broken: `C:\...\npm\claude.cmd` points at a missing package.

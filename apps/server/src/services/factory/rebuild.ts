@@ -57,6 +57,7 @@ export async function rebuild(
     checks: [],
     builderSessionId: null,
     builderProvider: null,
+    builderLabelRule: null,
     reviewerSessionId: null,
     reviewerProvider: null,
     reviewerNote: null,

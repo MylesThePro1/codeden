@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Brain, FoldVertical } from "lucide-react";
 import type { ReactNode } from "react";
 import { ProviderMark } from "@/components/common/bits";
+import { useSettings } from "@/components/settings/settings-ui";
 import { AutonomyBadge } from "@/components/thread/autonomy";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -29,6 +30,7 @@ const startedByLabel = {
   orchestrator: "Orchestrator",
   pm: "Project manager",
   automation: "Automation",
+  agent: "Delegated by another agent",
 };
 
 /**
@@ -119,6 +121,8 @@ function CompactNow({ session }: { session: Session }) {
  */
 function ContextWindow({ session }: { session: Session }) {
   const usage = useTranscriptsStore((s) => s.byId[session.id]?.usage ?? null);
+  const { settings } = useSettings();
+  const threshold = settings.sessions.autoCompact.thresholdPercent;
   const used = usage?.contextTokens;
   const size = usage?.contextWindow;
   const pct = used !== undefined && size ? Math.min(100, (used / size) * 100) : null;
@@ -135,12 +139,22 @@ function ContextWindow({ session }: { session: Session }) {
         <CompactNow session={session} />
       </div>
       {pct !== null && (
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="relative h-1.5 overflow-hidden rounded-full bg-muted">
           <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+          {threshold != null && (
+            <div
+              className="absolute inset-y-0 w-px bg-foreground/70"
+              style={{ left: `${threshold}%` }}
+              title={`Auto-compacts at ${threshold}%`}
+            />
+          )}
         </div>
       )}
       <div className="flex justify-between gap-3 text-2xs text-muted-foreground tabular-nums">
-        <span title={pct === null ? "Not reported by the provider yet" : undefined}>{reading}</span>
+        <span title={pct === null ? "Not reported by the provider yet" : undefined}>
+          {reading}
+          {threshold != null && <> · auto-compacts at {threshold}%</>}
+        </span>
         <SessionCostText sessionId={session.id} />
       </div>
     </section>

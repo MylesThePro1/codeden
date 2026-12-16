@@ -11,7 +11,7 @@ import type { ProjectService } from "../projects/project-service";
 import { supportedSpeed } from "../providers/model-speed";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import type { UtilityService } from "../utility";
-import { freezeChecks } from "./checks";
+import { freezeAppTest, freezeChecks } from "./checks";
 import type { ForkStart } from "./fork";
 import { buildHandoffBrief, handoffTranscript } from "./handoff-brief";
 import { inheritedStarter } from "./origin";
@@ -200,11 +200,14 @@ export function handoffPlan(
     ),
     autonomy: source.autonomy,
     planMode: source.planMode ?? false,
+    // The handoff continues the source's work and PR, so its watch setting carries over (#93).
+    prWatch: source.prWatch ?? false,
     // Read again from the project's own folder, never the source's worktree (§9 Project checks).
     checks: freezeChecks(project.path, "agent", {
       untilPass: source.checks?.untilPass,
       maxRounds: source.checks?.maxRounds,
     }),
+    appTest: freezeAppTest(project.path, "agent"),
     status: "starting",
     cwd: project.path,
     worktreePath: null,

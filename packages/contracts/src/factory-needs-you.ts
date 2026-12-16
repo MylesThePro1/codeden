@@ -18,7 +18,9 @@ import type { FactoryFailureKind } from "./factory-prs";
  * - `retry_or_dismiss`: it stopped without a pull request (not on purpose);
  * - `answer`: its agent asked a question or for an approval;
  * - `approve_spec`: its feature spec waits for a person to approve it or ask for changes
- *   (`FactoryTuning.specApproval`).
+ *   (`FactoryTuning.specApproval`);
+ * - `confirm_split`: a proposed split waits for a person to confirm or reject it
+ *   (`FactoryTuning.splitIssues` "propose", #649).
  */
 export const FactoryNeedKind = z.enum([
   "merge",
@@ -26,6 +28,7 @@ export const FactoryNeedKind = z.enum([
   "retry_or_dismiss",
   "answer",
   "approve_spec",
+  "confirm_split",
 ]);
 export type FactoryNeedKind = z.infer<typeof FactoryNeedKind>;
 
@@ -61,6 +64,8 @@ export interface FactoryNeedContext {
   agentWaiting?: boolean;
   /** Its spec waits for a person's approval (`SpecApproval` pending). */
   specPending?: boolean;
+  /** Its proposed split waits for a person to confirm or reject (`FactorySplitProposal`). */
+  splitPending?: boolean;
 }
 
 const LIVE: ReadonlySet<FactoryItemStage> = new Set([
@@ -88,6 +93,7 @@ export function factoryNeed(
   if (!LIVE.has(item.stage)) return null;
   if (ctx.agentWaiting) return "answer";
   if (ctx.specPending) return "approve_spec";
+  if (ctx.splitPending) return "confirm_split";
   if (ctx.prWaitsForYou) return "merge";
   return null;
 }
@@ -111,5 +117,7 @@ export function factoryNeedLabel(
       return "Answer the agent's question";
     case "approve_spec":
       return "Approve the spec";
+    case "confirm_split":
+      return "Confirm the split";
   }
 }

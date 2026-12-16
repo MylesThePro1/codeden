@@ -57,6 +57,8 @@ const capabilities: ProviderCapabilities = {
   vendorHistory: true,
   // `thread/compact/start` runs a compaction turn on the thread.
   compact: true,
+  // A root turn's end records its fork point (its Codex turn id), so it can be rewound to.
+  rewind: true,
   // `mcpServer/startupStatus/updated` reports each server's startup for the thread.
   mcpStatus: true,
   // `hook/started` and `hook/completed` show as `hook_run` items.
@@ -66,6 +68,8 @@ const capabilities: ProviderCapabilities = {
   // A new app-server unarchives and resumes the archived thread (#99); sessions whose agent
   // spawned sub-agents are left hosted, as `park` leaves their threads loaded.
   resumable: true,
+  // The utility model makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
 };
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";

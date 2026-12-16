@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   isActiveSession,
   type QueuedMessage,
@@ -27,7 +28,7 @@ export type OrchestrationRole = "orchestrator" | "pm";
  * Why a role's session is replaced: its provider setting moved, a person started fresh, its
  * provider hit its usage limit (`limit`), or that limit has reset and the role goes back.
  */
-export type ReplaceReason = "moved" | "fresh" | "limit" | "reset";
+export type ReplaceReason = "moved" | "fresh" | "limit" | "reset" | "health";
 
 /** A fallback after a usage limit: the target that takes over, and the message to send again. */
 export interface FallbackPlan {
@@ -36,6 +37,8 @@ export interface FallbackPlan {
   model?: string | null;
   effort?: ReasoningEffort | null;
   fallback: RoleFallback;
+  /** Why the session is replaced; default `limit`. A health switch back up passes `health`. */
+  why?: ReplaceReason;
   /** The message of the turn that failed, sent first on the new session. */
   first?: Pick<QueuedMessage, "input" | "from">;
 }
@@ -259,9 +262,34 @@ export class RoleSessions {
     try {
       created = await this.create(role, projectId, plan);
     } catch (error) {
-      if (existing && (queued.length > 0 || given.why === "fresh" || given.why === "limit")) {
+      if (
+        existing &&
+        (queued.length > 0 ||
+          given.why === "fresh" ||
+          given.why === "limit" ||
+          given.why === "health")
+      ) {
         this.deps.repo.update(existing.id, (s) => ({ ...s, archivedAt: null }));
-        this.deps.sessions.restoreQueued(queued);
+        // The plan's first message (a waiting message on a health/limit switch) goes back
+        // ahead of the restored queue: queue order is its timestamp, so it is stamped just
+        // before the oldest restored message. Without this it was lost on a failed create.
+        const restored: QueuedMessage[] = [
+          ...(plan.first
+            ? [
+                {
+                  id: randomUUID(),
+                  sessionId: existing.id,
+                  input: plan.first.input,
+                  from: plan.first.from,
+                  createdAt: queued[0]
+                    ? new Date(Date.parse(queued[0].createdAt) - 1).toISOString()
+                    : new Date().toISOString(),
+                } satisfies QueuedMessage,
+              ]
+            : []),
+          ...queued,
+        ];
+        this.deps.sessions.restoreQueued(restored);
         this.retired.delete(key);
       }
       throw error;
@@ -367,7 +395,7 @@ export class RoleSessions {
     if (this.changing.has(key) || current?.id !== session.id) return undefined;
     if (isActiveSession(current) || this.deps.sessions.isDelivering(current.id)) return undefined;
     return this.exclusive(key, () =>
-      this.replace(current, role, session.projectId, true, { why: "limit", ...plan }),
+      this.replace(current, role, session.projectId, true, { ...plan, why: plan.why ?? "limit" }),
     );
   }
 

@@ -15,6 +15,7 @@ import {
 } from "../common";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
+import { SessionAppTest } from "../project-config";
 import { StartedBy, workFields } from "../work";
 import { SessionResult } from "../workbench";
 import { WorkspaceState } from "../workspaces";
@@ -133,11 +134,24 @@ export const Session = z.object({
    */
   planMode: z.boolean().optional(),
   /**
+   * Opt-in pull-request watch (#93): CodeDen watches the session's PR and wakes the session
+   * with a notice (never an instruction, merge or comment) when its checks or review state
+   * change or it conflicts, merges or closes. Absent means off, so a session is watched only
+   * when the user turned it on; while on, it replaces `prFeedback` for this session.
+   */
+  prWatch: z.boolean().optional(),
+  /**
    * The project's checks, frozen when the session was created, and whether it keeps going
    * until they pass (§9 Project checks). Absent or null: the project had no checks then (or the
    * session predates them), so there is nothing to run.
    */
   checks: SessionChecks.nullable().optional(),
+  /**
+   * The project's app test and dev server, frozen when the session was created from the
+   * project's own folder (never its worktree), like `checks` (#96). Absent or null: the project
+   * had neither then (or the session predates them).
+   */
+  appTest: SessionAppTest.nullable().optional(),
   status: SessionStatus,
   /** Directory the agent runs in. */
   cwd: z.string(),

@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `pr_watch` integer DEFAULT false NOT NULL;

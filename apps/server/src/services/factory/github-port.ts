@@ -4,6 +4,7 @@ import {
   type GitHubPrRef,
   type GithubAuthorAssociation,
   type GithubIssue,
+  type GithubLabelApplication,
   type GithubPrDetails,
   githubPrId,
   type Mergeable,
@@ -138,6 +139,14 @@ export interface FactoryGithub {
   /** Remove labels from an issue (one it doesn't have is no error); the projection follows. */
   unlabelIssue(projectId: string, number: number, labels: string[]): Promise<void>;
   comment(projectId: string, number: number, body: string): Promise<void>;
+  /**
+   * Who applied or removed each label on an issue, in order, with how they relate to the
+   * repository (the factory's label trust, `label-trust.ts`): labels are stranger-suppliable
+   * input, so only a trusted applier's label may steer routing or a split.
+   */
+  labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]>;
+  /** Close an issue as completed (a split parent whose children all merged). */
+  closeIssue(projectId: string, number: number): Promise<void>;
   /** Open issues (projection), for intake. */
   openIssues(projectId: string): GithubIssue[];
   /** One issue from the projection (open or closed); null when it was never synced. */
@@ -305,6 +314,26 @@ export class GithubFactoryPort implements FactoryGithub {
 
   async comment(projectId: string, number: number, body: string): Promise<void> {
     await this.github.commentOnIssue(projectId, number, body);
+  }
+
+  async labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]> {
+    return commentOps.labelApplications(this.github, projectId, number);
+  }
+
+  async closeIssue(projectId: string, number: number): Promise<void> {
+    const repo = this.github.githubRepo(projectId);
+    await this.request(() =>
+      this.github.client.run(async (o) => {
+        await o.rest.issues.update({
+          owner: repo.owner,
+          repo: repo.repo,
+          issue_number: number,
+          state: "closed",
+          state_reason: "completed",
+        });
+      }),
+    );
+    this.github.sync.soon(projectId);
   }
 
   openIssues(projectId: string): GithubIssue[] {

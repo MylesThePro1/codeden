@@ -12,6 +12,7 @@ import type {
   ConflictRecord,
   CreateProjectRequest,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -45,6 +46,9 @@ import type {
   RestoreInboxResponse,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindPreviewResponse,
+  RewindSessionRequest,
+  RewindSessionResponse,
   Role,
   RuntimeResponse,
   Session,
@@ -64,8 +68,10 @@ import type {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  ToolKind,
   ToolOutputResponse,
   TranscriptMessage,
+  TranscriptSearchKind,
   TranscriptSearchResponse,
   UiServerMessage,
   UpdateProjectRequest,
@@ -103,8 +109,18 @@ export type TranscriptWatchMessage =
 export interface TranscriptSearchRequest {
   q: string;
   projectId?: string;
+  /** Only this session (the in-session prompt jump). */
+  sessionId?: string;
   /** Only sessions with this role. */
   role?: Role;
+  /** Only items of these kinds. */
+  kinds?: TranscriptSearchKind[];
+  /** Only tool calls of these kinds (implies tool calls). */
+  toolKinds?: ToolKind[];
+  /** Only items created at or after this ISO timestamp. */
+  from?: string;
+  /** Only items created at or before this ISO timestamp. */
+  to?: string;
   /** False leaves out archived sessions (they are included by default). */
   includeArchived?: boolean;
   /** The previous page's `nextCursor`. */
@@ -177,6 +193,14 @@ export interface CodeDenClient {
    * (`ProviderCapabilities.compact`). Rejects with 409 while a turn runs or messages wait.
    */
   compactSession(sessionId: string): Promise<CompactSessionResponse>;
+  /**
+   * In-place rewind to the end of a turn: code, conversation, or both, keeping the same
+   * session. Rejects with 409 while a turn runs and when the provider can't rewind a
+   * conversation (`ProviderCapabilities.rewind`).
+   */
+  rewindSession(sessionId: string, req: RewindSessionRequest): Promise<RewindSessionResponse>;
+  /** What a code rewind to `turnId` would lose, for the confirmation dialog's list. */
+  rewindPreview(sessionId: string, turnId: string): Promise<RewindPreviewResponse>;
   respond(sessionId: string, requestId: string, response: RuntimeResponse): Promise<void>;
   startSession(input: StartSessionRequestInit): Promise<StartSessionResponse>;
   stopSession(sessionId: string): Promise<void>;
@@ -203,6 +227,8 @@ export interface CodeDenClient {
   /** Hide a session and remove its worktree (§9); `force` drops uncommitted changes. */
   archiveSession(sessionId: string, opts?: { force?: boolean }): Promise<ArchiveSessionResponse>;
   unarchiveSession(sessionId: string): Promise<Session>;
+  /** Cancel automatic retries of a failing worktree removal (#128); archive retries now. */
+  cancelWorktreeRemoval(sessionId: string): Promise<Session>;
   /** Change model, effort or title; model and effort apply from the next turn. */
   updateSession(sessionId: string, patch: UpdateSessionRequest): Promise<Session>;
   /** Messages waiting behind a running turn: list, edit, delete, send now. */
@@ -283,6 +309,11 @@ export interface CodeDenClient {
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
+  /**
+   * Today's Control summary (#33): per project what went live, what is stuck and why, and
+   * what needs an answer from the owner, in plain words across all projects.
+   */
+  dailyControlSummary(): Promise<DailyControlSummary>;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;

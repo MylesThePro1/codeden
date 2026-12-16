@@ -49,8 +49,19 @@ export interface FakeRunner {
   close: () => Promise<void>;
 }
 
+export interface FakeRunnerOptions {
+  /** Version reported in `welcome` (default the server's own; an old one drains, #66). */
+  version?: string;
+  /** Whether `welcome` reports the runner already draining (#66). */
+  draining?: boolean;
+}
+
 /** Start a scripted runner whose lock file is written to `dir`. */
-export async function startFakeRunner(dir: string, runnerId: string): Promise<FakeRunner> {
+export async function startFakeRunner(
+  dir: string,
+  runnerId: string,
+  opts: FakeRunnerOptions = {},
+): Promise<FakeRunner> {
   const token = "t".repeat(32);
   const acked: number[] = [];
   const commands: string[] = [];
@@ -77,7 +88,7 @@ export async function startFakeRunner(dir: string, runnerId: string): Promise<Fa
         if (mode === "silent") return;
         if (msg.type === "hello") {
           hellos += 1;
-          ws.send(JSON.stringify(welcome(claimed)));
+          ws.send(JSON.stringify(welcome(claimed, opts)));
         }
         if (msg.type === "ping") ws.send(JSON.stringify({ type: "pong", id: msg.id }));
         if (msg.type === "ack" && msg.seq !== undefined) acked.push(msg.seq);
@@ -137,12 +148,12 @@ export async function startFakeRunner(dir: string, runnerId: string): Promise<Fa
   };
 }
 
-function welcome(runnerId: string): RunnerWelcome {
+function welcome(runnerId: string, opts: FakeRunnerOptions = {}): RunnerWelcome {
   return {
     type: "welcome",
     protocolVersion: RUNNER_PROTOCOL_VERSION,
     runnerId,
-    runnerVersion: CODEDEN_VERSION,
+    runnerVersion: opts.version ?? CODEDEN_VERSION,
     // Not the lock's pid (this test process): nothing ever mistakes it for a runner to end.
     pid: 0x7ffffff0,
     startedAt: TS,
@@ -150,6 +161,6 @@ function welcome(runnerId: string): RunnerWelcome {
     providers: [],
     sessions: [],
     journal: { lastSeq: 0, unacked: 0 },
-    draining: false,
+    draining: opts.draining ?? false,
   };
 }

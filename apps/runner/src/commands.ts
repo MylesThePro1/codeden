@@ -236,7 +236,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       await host.interrupt(command.sessionId);
       return {};
     case "session.compact":
-      await host.compact(command.sessionId);
+      await host.compact(command.sessionId, command.focus);
+      return {};
+    case "session.rewind":
+      await host.rewind(command.sessionId);
       return {};
     case "session.respond":
       await host.respond(command);

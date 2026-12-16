@@ -112,9 +112,11 @@ export interface ProviderSession {
    * Compact the conversation now, as a turn of its own: `turn.started`, the provider's
    * compaction notices ("Compacting the conversation…", then "Context compacted" or a failure),
    * and the turn's end. Adds no user message. Rejects with a `turn_running` `ProviderSessionError`
-   * while a turn runs. Present exactly when `capabilities().compact`.
+   * while a turn runs. Present exactly when `capabilities().compact`. `opts.focus` (a guided
+   * summary) is passed only when `capabilities().compactFocus`; adapters that don't report it
+   * never receive one.
    */
-  compact?(): Promise<void>;
+  compact?(opts?: CompactOptions): Promise<void>;
   /** Answer an `approval_request` or `user_question` by its `requestId`. */
   respond(requestId: string, response: RuntimeResponse): Promise<void>;
   /**
@@ -149,6 +151,12 @@ export interface ProviderSession {
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */
   resumeToken(): string | undefined;
+}
+
+/** Options for `ProviderSession.compact`. */
+export interface CompactOptions {
+  /** Summarize keeping what this names; only sent where `capabilities().compactFocus`. */
+  focus?: string;
 }
 
 /** A mid-session model/effort change (`session.configure`). Absent keys stay unchanged. */

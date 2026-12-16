@@ -40,6 +40,12 @@ export function reduceProcessEvent(
     d.putItem({ ...record, item: { ...record.item, status: "cancelled" }, updatedAt: ts });
   }
 
+  if (event.state === "exited" && event.reason === "rewound") {
+    // In-place rewind: the CodeDen session keeps its status and transcript; its stored resume
+    // token already names the rewound copy, which the next send resumes.
+    return d.mutations();
+  }
+
   if (event.state === "exited" && event.reason === "runner_exit") {
     // The runner is draining or shutting down: the session stays resumable (§4.2). A turn
     // that was cut off is marked interrupted so recovery continues it after the restart.

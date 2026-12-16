@@ -20,6 +20,7 @@ import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, resolveModel } from "../providers/model-choice";
+import { modelTrainingOf } from "../providers/model-data-policy";
 import {
   clonesWorkspaces,
   type RunnerDeps,
@@ -311,11 +312,16 @@ export class SessionLauncher {
         opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
           ? repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt)
           : undefined;
+      // A delegate child sharing its parent's folder (`delegate_task` with no worktree of its
+      // own, #88) is meant to run alongside the parent's turn, so the parent working is no
+      // refusal; a checkout actually being released still is.
+      const delegateOfOwner =
+        session.parentSessionId === owner?.id && session.startedBy.kind === "agent";
       if (
         owner &&
         (repo.moving(owner.id) ||
           owner.workspace?.releasing ||
-          ["running", "waiting", "starting"].includes(owner.status))
+          (!delegateOfOwner && ["running", "waiting", "starting"].includes(owner.status)))
       )
         throw new ServiceError(409, "workspace_busy", "The checkout is being released");
       repo.update(sessionId, (s) => ({
@@ -706,9 +712,20 @@ export class SessionLauncher {
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
           }),
       mcpServers,
+      // A model known to may train (#10, #94) gets no sibling-worktree allowance under the
+      // home: sent with the session so its policy can withdraw it (see `inWorktrees`).
+      ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
     });
+  }
+
+  /** Whether the session's model is known to may train on what it is sent (#10, #94). */
+  private modelMayTrain(session: Session): boolean {
+    const provider = runnerForSession(this.deps, session.id)
+      .providers()
+      .find((p) => p.id === session.provider);
+    return modelTrainingOf(provider, session.model) === "may-train";
   }
 
   /**

@@ -10,7 +10,7 @@ import {
   type Session,
   type TurnKind,
 } from "@codeden/contracts";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { notices } from "../../db/schema-orchestration";
 import type { EventStore } from "../../events/store";
@@ -59,6 +59,8 @@ const clip = (text: string, max = 300) =>
  * started (and is watching) only produce notices that show up in the PM's next digest.
  */
 export function wakesPm(session: Session): boolean {
+  // A delegate child (#88) reports to its parent agent session, never to the PM.
+  if (session.startedBy.kind === "agent") return false;
   return session.startedBy.kind !== "user" || session.parentSessionId !== null;
 }
 
@@ -104,7 +106,8 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
   const out: DerivedNotice[] = [];
   const agentSession = (id: string | null | undefined) => {
     const s = id ? lookup.session(id) : undefined;
-    return s && s.role === "agent" && s.projectId ? s : undefined;
+    // Delegate children (#88) report grouped results to their parent agent, not PM notices.
+    return s && s.role === "agent" && s.projectId && s.startedBy.kind !== "agent" ? s : undefined;
   };
   for (const e of events) {
     if (e.type === "agent.turn.completed") {
@@ -179,7 +182,13 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
       }
     } else if (e.type === "session.updated") {
       const { session } = e.payload as { session: Session };
-      if (session.role !== "agent" || !session.projectId || !session.pr) continue;
+      if (
+        session.role !== "agent" ||
+        !session.projectId ||
+        !session.pr ||
+        session.startedBy.kind === "agent"
+      )
+        continue;
       out.push({
         wake: wakesPm(session),
         notice: {
@@ -303,6 +312,22 @@ export class NoticeStore {
       )
       .orderBy(asc(notices.notBefore))
       .limit(due ? 200 : 1)
+      .all()
+      .map((r) => r.notice);
+  }
+
+  /** A project's notices whose id starts with `prefix` (a sender's dedupe key family). */
+  byIdPrefix(projectId: string, prefix: string): Notice[] {
+    return this.db
+      .select()
+      .from(notices)
+      .where(
+        and(
+          eq(notices.projectId, projectId),
+          sql<boolean>`substr(${notices.id}, 1, ${prefix.length}) = ${prefix}`,
+        ),
+      )
+      .orderBy(asc(notices.createdAt))
       .all()
       .map((r) => r.notice);
   }

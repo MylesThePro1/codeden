@@ -12,7 +12,12 @@ import {
   MergePrRequest,
   parseGithubPrId,
   SecretKey,
+  SendWorkQueueItemToPmResponse,
+  StartWorkQueueFactoryItemResponse,
   TriageIssueRequest,
+  type WorkQueueEntry,
+  WorkQueueQuery,
+  WorkQueueResponse,
 } from "../src";
 
 const ts = "2026-11-07T10:00:00.000Z";
@@ -80,6 +85,30 @@ describe("github contracts", () => {
     expect(GithubIssue.parse(JSON.parse(JSON.stringify(closed)))).toEqual(closed);
     expect(GithubIssue.parse(issue).stateReason).toBeUndefined();
     expect(GithubIssue.safeParse({ ...closed, stateReason: "reopened" }).success).toBe(false);
+  });
+
+  it("round-trips a check's timing, and reads checks stored without it", () => {
+    const timed = {
+      ...pr,
+      checks: {
+        ...pr.checks,
+        checks: [
+          {
+            name: "ci",
+            status: "completed",
+            conclusion: "failure",
+            url: null,
+            startedAt: "2026-11-07T10:00:00.000Z",
+            completedAt: "2026-11-07T10:09:41.000Z",
+          },
+        ],
+      },
+    };
+    expect(GithubPr.parse(JSON.parse(JSON.stringify(timed)))).toEqual(timed);
+    // Synced before timing was tracked: the fields are absent, not required.
+    const stored = GithubPr.parse(JSON.parse(JSON.stringify(pr)));
+    expect(stored.checks.checks[0]?.startedAt).toBeUndefined();
+    expect(stored.checks.checks[0]?.completedAt).toBeUndefined();
   });
 
   it("round-trips a review's author association, and reads reviews stored without it", () => {
@@ -208,6 +237,116 @@ describe("github contracts", () => {
     expect(parseGithubPrId("p:1-2:7")).toEqual({ projectId: "p:1-2", number: 7 });
     expect(parseGithubPrId("nope")).toBeNull();
     expect(parseGithubPrId("p:0")).toBeNull();
+  });
+
+  it("round-trips the work queue and applies its query defaults", () => {
+    const issueEntry: WorkQueueEntry = {
+      kind: "issue",
+      projectId: "p1",
+      projectName: "widgets",
+      repo: "acme/widgets",
+      number: 3,
+      title: "Bug",
+      url: "https://github.com/acme/widgets/issues/3",
+      author: "octo",
+      updatedAt: ts,
+      waitingSince: ts,
+      linkedSessionIds: ["s1"],
+      labels: ["bug"],
+      comments: 2,
+      createdAt: ts,
+      sessionIds: ["s1"],
+    };
+    const prEntry: WorkQueueEntry = {
+      kind: "pr",
+      projectId: "p1",
+      projectName: "widgets",
+      repo: "acme/widgets",
+      number: 4,
+      title: "Fix bug",
+      url: "https://github.com/acme/widgets/pull/4",
+      author: "octo",
+      updatedAt: ts,
+      waitingSince: ts,
+      linkedSessionIds: ["s1"],
+      id: "p1:4",
+      state: "draft",
+      headBranch: "codeden/fix",
+      baseBranch: "main",
+      checks: {
+        state: "failure",
+        total: 1,
+        passed: 0,
+        failed: 1,
+        pending: 0,
+        failingChecks: ["ci / unit"],
+      },
+      reviewDecision: "review_required",
+      sessionId: "s1",
+    };
+    const response: WorkQueueResponse = {
+      connection: { connected: true, source: "gh", login: "octo", message: null },
+      entries: [issueEntry, prEntry],
+      nextCursor: `${ts}|4|p1`,
+      counts: { issues: 1, prs: 1, failingChecks: 1, projects: 2 },
+      projects: [
+        {
+          id: "p1",
+          name: "widgets",
+          kind: "github",
+          repo: "acme/widgets",
+          lastSyncAt: ts,
+          sync: "synced",
+          lastError: null,
+          factoryEnabled: true,
+          factoryBlockedBy: null,
+        },
+        {
+          id: "p2",
+          name: "notes",
+          kind: "local",
+          repo: null,
+          lastSyncAt: null,
+          sync: "local_only",
+          lastError: null,
+          factoryEnabled: false,
+          factoryBlockedBy: "Local-only project: the factory needs a GitHub project",
+        },
+      ],
+    };
+    expect(WorkQueueResponse.parse(JSON.parse(JSON.stringify(response)))).toEqual(response);
+    // A closed PR is not queue work.
+    expect(
+      WorkQueueResponse.safeParse({ ...response, entries: [{ ...prEntry, state: "merged" }] })
+        .success,
+    ).toBe(false);
+
+    expect(WorkQueueQuery.parse({})).toEqual({ kind: "all", limit: 50 });
+    expect(WorkQueueQuery.parse({ kind: "failing_checks", limit: "5" })).toEqual({
+      kind: "failing_checks",
+      limit: 5,
+    });
+    expect(WorkQueueQuery.parse({ label: " bug ", olderThanDays: "7" })).toEqual({
+      kind: "all",
+      limit: 50,
+      label: "bug",
+      olderThanDays: 7,
+    });
+    expect(WorkQueueQuery.safeParse({ limit: 101 }).success).toBe(false);
+    expect(WorkQueueQuery.safeParse({ olderThanDays: -1 }).success).toBe(false);
+
+    const sent: SendWorkQueueItemToPmResponse = {
+      status: "already_pending",
+      noticeId: "work-queue.send-to-pm:p1:pr:4",
+      reason: "Already sent",
+    };
+    expect(SendWorkQueueItemToPmResponse.parse(sent)).toEqual(sent);
+    const started: StartWorkQueueFactoryItemResponse = {
+      status: "tick_requested",
+      itemId: null,
+      reason: "No factory item yet",
+    };
+    expect(StartWorkQueueFactoryItemResponse.parse(started)).toEqual(started);
   });
 
   it("applies request defaults", () => {

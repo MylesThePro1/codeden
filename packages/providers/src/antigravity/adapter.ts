@@ -11,6 +11,7 @@ import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { ModelCatalog } from "../models";
+import { unverifiedMessage } from "../util/detect-exe";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import {
@@ -87,7 +88,12 @@ export class AntigravityAdapter implements ProviderAdapter {
       minVersion: ANTIGRAVITY_MIN_VERSION,
       ...this.options.locate,
     });
-    if (!lookup.command) throw new Error("Antigravity CLI is not installed (no `agy` on PATH)");
+    if (!lookup.command) {
+      // Found but unverified: surface the real failure, not an absence (#123).
+      if (lookup.unverified?.length)
+        throw new Error(unverifiedMessage("Antigravity CLI", lookup.unverified));
+      throw new Error("Antigravity CLI is not installed (no `agy` on PATH)");
+    }
     this.found = { command: lookup.command, version: lookup.version };
     return this.found;
   }
