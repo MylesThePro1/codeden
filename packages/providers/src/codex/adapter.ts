@@ -57,6 +57,8 @@ const capabilities: ProviderCapabilities = {
   vendorHistory: true,
   // `thread/compact/start` runs a compaction turn on the thread.
   compact: true,
+  // A root turn's end records its fork point (its Codex turn id), so it can be rewound to.
+  rewind: true,
   // `mcpServer/startupStatus/updated` reports each server's startup for the thread.
   mcpStatus: true,
   // `hook/started` and `hook/completed` show as `hook_run` items.

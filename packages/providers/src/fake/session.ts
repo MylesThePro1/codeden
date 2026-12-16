@@ -53,7 +53,8 @@ export class FakeSession implements ProviderSession {
   readonly events: AsyncQueue<AgentEvent> = new AsyncQueue<AgentEvent>();
   private readonly rootThreadId: string;
   private readonly token: string;
-  private counter = 0;
+  /** Shared id counter for the CodeDen session, continued across resumes (see FakeProvider). */
+  private readonly counter: { n: number };
   private turn: TurnState | undefined;
   /** The model this session currently runs (a switch applies from the next turn). */
   private model: string;
@@ -62,7 +63,9 @@ export class FakeSession implements ProviderSession {
   constructor(
     private readonly opts: SessionOptions,
     private readonly fake: FakeProviderOptions,
+    counter: { n: number } = { n: 0 },
   ) {
+    this.counter = counter;
     this.autonomy = opts.autonomy;
     this.planMode = opts.planMode;
     this.model = opts.model ?? "fake-1";
@@ -143,8 +146,12 @@ export class FakeSession implements ProviderSession {
   /** How the next compaction fails, set by a `[compact:fail:…]` message (`./compact`). */
   private compactFailure: FakeCompactFailure | undefined;
 
+  /** The focus the last compaction was given (tests read it; unset for a whole conversation). */
+  lastCompactFocus: string | undefined;
+
   /** Compact now: a scripted compaction turn (`./compact`). */
-  async compact(): Promise<void> {
+  async compact(opts?: { focus?: string }): Promise<void> {
+    this.lastCompactFocus = opts?.focus;
     if (this.events.isClosed) throw new ProviderSessionError("closed", "Session is closed");
     if (this.turn) throw new ProviderSessionError("turn_running", "A turn is already running");
     const turn: TurnState = {
@@ -155,7 +162,7 @@ export class FakeSession implements ProviderSession {
     this.turn = turn;
     const failure = this.compactFailure;
     this.compactFailure = undefined;
-    void runCompaction(this.planTurn(turn), turn.abort.signal, failure).finally(() => {
+    void runCompaction(this.planTurn(turn), turn.abort.signal, failure, opts?.focus).finally(() => {
       if (this.turn === turn) this.turn = undefined;
     });
   }
@@ -570,7 +577,7 @@ export class FakeSession implements ProviderSession {
   }
 
   private nextId(kind: string): string {
-    this.counter += 1;
-    return `${kind}-${this.counter}`;
+    this.counter.n += 1;
+    return `${kind}-${this.counter.n}`;
   }
 }

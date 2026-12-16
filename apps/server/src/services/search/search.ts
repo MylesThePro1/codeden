@@ -6,6 +6,7 @@ import {
   searchTerms,
   type ToolKind,
   type TranscriptSearchHit,
+  type TranscriptSearchKind,
   type TranscriptSearchQuery,
   type TranscriptSearchResponse,
 } from "@codeden/contracts";
@@ -73,7 +74,12 @@ interface ItemRow {
 
 /**
  * Full-text search over every transcript (§6, §13), newest match first, a page at a time:
- * `nextCursor` continues below the last item looked at.
+ * `nextCursor` continues below the last item looked at. The session filters (project, session,
+ * role, archived) are applied in the candidate query; the item filters (kinds, toolKinds, date
+ * range) are applied here, as each text-matching candidate is scanned, so they share the same
+ * bounded budget and cursor: a filtered search that finds nothing in the newest
+ * `CANDIDATE_BUDGET` candidates returns an empty page with a cursor, not a claim that nothing
+ * older matches.
  */
 export function searchTranscripts(db: Db, query: TranscriptSearchQuery): TranscriptSearchResponse {
   const q = cleanSearchQuery(query.q);
@@ -82,13 +88,28 @@ export function searchTranscripts(db: Db, query: TranscriptSearchQuery): Transcr
   if (!match) return { query: q, hits: [], nextCursor: null };
 
   const { text, params } = candidateQuery(query, match);
+  const item = db.$client.prepare(
+    "SELECT thread_id, kind, json_extract(data, '$.toolKind') AS tool_kind, created_at FROM items WHERE session_id = ? AND id = ?",
+  );
+  const metaCache = new Map<string, ItemRow | undefined>();
+  const metaOf = (r: CandidateRow): ItemRow | undefined => {
+    const key = `${r.session_id}\u0000${r.item_id}`;
+    if (!metaCache.has(key)) {
+      metaCache.set(key, item.get(r.session_id, r.item_id) as ItemRow | undefined);
+    }
+    return metaCache.get(key);
+  };
   const found: CandidateRow[] = [];
   let scanned = 0;
   let lastId: number | undefined;
   for (const row of db.$client.prepare(text).iterate(...params) as Iterable<CandidateRow>) {
     scanned++;
     lastId = row.id;
-    if (row.text !== null && containsAll(row.text, parsed.folded)) {
+    if (
+      row.text !== null &&
+      containsAll(row.text, parsed.folded) &&
+      passesItemFilters(query, () => metaOf(row))
+    ) {
       found.push(row);
       if (found.length > query.limit) break;
     }
@@ -102,11 +123,8 @@ export function searchTranscripts(db: Db, query: TranscriptSearchQuery): Transcr
       : scanned >= CANDIDATE_BUDGET && lastId !== undefined
         ? String(lastId)
         : null;
-  const item = db.$client.prepare(
-    "SELECT thread_id, kind, json_extract(data, '$.toolKind') AS tool_kind, created_at FROM items WHERE session_id = ? AND id = ?",
-  );
   const rows = page.flatMap((r) => {
-    const meta = item.get(r.session_id, r.item_id) as ItemRow | undefined;
+    const meta = metaOf(r);
     return meta ? [{ ...r, ...meta }] : [];
   });
   const anchors = anchorResolver(db, rows);
@@ -163,6 +181,28 @@ function candidateQuery(
     `,
     params,
   };
+}
+
+/**
+ * Whether an item passes the item filters (kinds, toolKinds, date range). The item row is read
+ * only when a filter needs it (`meta` is a getter), so an unfiltered search reads item rows
+ * exactly as before: once per returned hit, never per candidate.
+ */
+function passesItemFilters(query: TranscriptSearchQuery, meta: () => ItemRow | undefined): boolean {
+  const { kinds, toolKinds, from, to } = query;
+  if (!kinds?.length && !toolKinds?.length && !from && !to) return true;
+  const row = meta();
+  if (!row) return false;
+  if (kinds?.length && !kinds.includes(row.kind as TranscriptSearchKind)) return false;
+  if (
+    toolKinds?.length &&
+    (row.kind !== "tool_call" || !row.tool_kind || !toolKinds.includes(row.tool_kind as ToolKind))
+  ) {
+    return false;
+  }
+  if (from && !(Date.parse(row.created_at) >= Date.parse(from))) return false;
+  if (to && !(Date.parse(row.created_at) <= Date.parse(to))) return false;
+  return true;
 }
 
 /** True when every folded term is in `text`, ignoring case and accents. */

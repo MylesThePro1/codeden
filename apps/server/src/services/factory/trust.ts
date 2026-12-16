@@ -1,4 +1,9 @@
-import type { FactoryItem, FactoryLimits, GithubAuthorAssociation } from "@codeden/contracts";
+import type {
+  FactoryItem,
+  FactoryLimits,
+  GithubAuthorAssociation,
+  GithubLabelApplication,
+} from "@codeden/contracts";
 
 /**
  * Who the factory works for (§10.1). On a public repository anyone can open an issue, so the
@@ -37,6 +42,29 @@ const WRITE_ACCESS: ReadonlySet<GithubAuthorAssociation> = new Set([
  */
 export function hasWriteAccess(association: GithubAuthorAssociation | null | undefined): boolean {
   return association != null && WRITE_ACCESS.has(association);
+}
+
+/**
+ * The labels among `current` whose latest applier is trusted: write access to the repository,
+ * the account CodeDen uses on GitHub, or one of `trusted` (lower-cased logins) — the same rule
+ * as for commenters (`comment-trust.ts`). A label whose last word is an untrusted applier, or
+ * one no application explains, does not count: on a public repository anyone can put a label on
+ * an issue, and a label must never steer who builds the work or how it splits.
+ */
+export function trustedLabels(
+  current: readonly string[],
+  applications: readonly GithubLabelApplication[],
+  trusted: ReadonlySet<string>,
+): string[] {
+  const last = new Map<string, GithubLabelApplication>();
+  for (const a of applications) last.set(a.label.trim().toLowerCase(), a);
+  return current.filter((label) => {
+    const application = last.get(label.trim().toLowerCase());
+    return (
+      application?.applied === true &&
+      (hasWriteAccess(application.association) || isTrustedAuthor(application.login, trusted))
+    );
+  });
 }
 
 /**

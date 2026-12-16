@@ -1,4 +1,4 @@
-import { DUE_SOON_MS, dueState, type FactoryItem } from "@codeden/contracts";
+import { DUE_SOON_MS, dueState, type FactoryItem, isFactoryDoneStage } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -26,11 +26,9 @@ function dueWhen(dueAt: string): string {
 
 /**
  * A work item's due date on a Factory view card (#31): the date itself, "Due soon" within the
- * 24-hour warning window, and "Overdue" past it. Nothing when the item carries no due date.
+ * 24-hour warning window, and "Overdue" past it. Nothing when the item carries no due date, or
+ * (finished work) it never reads due soon or overdue.
  */
-/** Stages after which a due date is history, so it never reads due soon or overdue. */
-const FINISHED = ["merged", "reverted", "rejected", "failed", "escalated"];
-
 export function DuePill({
   dueAt,
   now,
@@ -64,7 +62,7 @@ export function DuePill({
 
 /** `dueAt` as a `datetime-local` input's value (local time), or "" when there is none. */
 function localInput(dueAt: string | null): string {
-  if (!dueAt) return "";
+  if (!dueAt || Number.isNaN(Date.parse(dueAt))) return "";
   const d = new Date(dueAt);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -80,7 +78,7 @@ export function DueDateEditor({ projectId, item }: { projectId: string; item: Fa
   const queryClient = useQueryClient();
   const [value, setValue] = useState(() => localInput(item.dueAt));
   useEffect(() => setValue(localInput(item.dueAt)), [item.dueAt]);
-  const state = FINISHED.includes(item.stage) ? "scheduled" : dueState(item.dueAt);
+  const state = isFactoryDoneStage(item.stage) ? "scheduled" : dueState(item.dueAt);
   const warnHours = DUE_SOON_MS / 3_600_000;
   const setDue = useMutation({
     mutationFn: (dueAt: string | null) => client.factory.setDue(projectId, item.id, { dueAt }),
@@ -90,7 +88,9 @@ export function DueDateEditor({ projectId, item }: { projectId: string; item: Fa
     },
     onError: (e: Error) => toast.error("Couldn't save the due date", { description: e.message }),
   });
-  const parsed = value ? new Date(value) : null;
+  // An unparseable input value is an Invalid Date object (truthy), so guard on its time, not
+  // its presence: Save stays disabled instead of throwing in `toISOString()`.
+  const parsed = value && !Number.isNaN(Date.parse(value)) ? new Date(value) : null;
   const dirty = value !== localInput(item.dueAt);
   return (
     <div className="space-y-1.5" data-testid="item-due-date">

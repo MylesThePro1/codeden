@@ -1,9 +1,10 @@
 import type { InboxItem } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Factory, FileCheck, Newspaper, ShieldAlert } from "lucide-react";
+import { Factory, FileCheck, Newspaper, Scissors, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { SpecDecision } from "@/components/factory/spec-approval";
+import { SplitDecision } from "@/components/factory/split-proposal";
 import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
@@ -12,12 +13,16 @@ import { InboxActions, PrReviewStatus } from "./inbox-actions";
 const DIGEST = "inbox:factory-digest:";
 const ESCALATED = "inbox:factory-escalated:";
 const SPEC = "inbox:factory-spec:";
+const SPLIT = "inbox:factory-split:";
 
 /** Which factory inbox item this is (§10.1), from the ids the factory gives them. */
-export function factoryInboxKind(item: InboxItem): "digest" | "escalated" | "spec" | null {
+export function factoryInboxKind(
+  item: InboxItem,
+): "digest" | "escalated" | "spec" | "split" | null {
   if (item.id.startsWith(DIGEST)) return "digest";
   if (item.id.startsWith(ESCALATED)) return "escalated";
   if (item.id.startsWith(SPEC)) return "spec";
+  if (item.id.startsWith(SPLIT)) return "split";
   return null;
 }
 
@@ -161,13 +166,61 @@ function SpecCard({ item }: { item: InboxItem }) {
   );
 }
 
+/** A proposed split waiting for confirmation (#649): nothing is filed until confirmed. */
+function SplitCard({ item }: { item: InboxItem }) {
+  const itemId = item.id.slice(SPLIT.length);
+  const open = item.status === "open";
+  return (
+    <div
+      className="rounded-xl border border-status-waiting/35 bg-card"
+      data-testid="factory-split-proposal"
+    >
+      <Header
+        icon={<Scissors className="size-3.5" />}
+        label="Split to confirm · needs you"
+        tone="border-status-waiting/20 bg-status-waiting/[0.06] text-status-waiting"
+      />
+      <div className="space-y-3 px-4 py-3">
+        <h3 className="text-[14px] font-medium">
+          {item.title.replace(/^Confirm the split: /, "")}
+        </h3>
+        {item.body && (
+          <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-surface px-3 py-2 text-[13px] scroll-thin">
+            <Markdown>{item.body}</Markdown>
+          </div>
+        )}
+        {/* The factory raises it with the proposal's version as its `updatedAt`. */}
+        {open && item.projectId && (
+          <SplitDecision
+            projectId={item.projectId}
+            itemId={itemId}
+            version={item.updatedAt}
+            compact
+          />
+        )}
+        {item.projectId && (
+          <Button size="sm" variant="ghost" asChild>
+            <Link
+              to="/projects/$projectId/factory/$itemId"
+              params={{ projectId: item.projectId, itemId }}
+            >
+              Open the work item
+            </Link>
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
- * Factory inbox items (§10.1, §11.1): the daily digest, protected-area escalations and specs
- * waiting for approval.
+ * Factory inbox items (§10.1, §11.1): the daily digest, protected-area escalations, specs
+ * waiting for approval and proposed splits waiting for confirmation.
  */
 export function FactoryInboxCard({ item }: { item: InboxItem }) {
   const kind = factoryInboxKind(item);
   if (kind === "digest") return <DigestCard item={item} />;
   if (kind === "spec") return <SpecCard item={item} />;
+  if (kind === "split") return <SplitCard item={item} />;
   return <EscalationCard item={item} />;
 }

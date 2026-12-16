@@ -13,6 +13,7 @@ import {
   TurnStartedEvent,
   UsageUpdatedEvent,
 } from "./agent-events";
+import { AppTestRun } from "./app-test";
 import { BACKGROUND_FULL_LIMIT, BackgroundCommand } from "./background";
 import { Id, Timestamp } from "./common";
 import { Artifact } from "./entities/artifact";
@@ -104,6 +105,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
     z.object({ automationId: Id.nullable(), projectId: Id.nullable() }),
   ),
   globalEvent("artifact.created", z.object({ artifact: Artifact })),
+  /** One recorded app test run (projected into `app_test_runs`). */
+  globalEvent("app_test.run", z.object({ run: AppTestRun })),
   globalEvent("settings.updated", z.object({ settings: Settings })),
   /**
    * The server added a runner, or re-registered one with new details (projected into

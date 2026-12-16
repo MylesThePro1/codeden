@@ -87,6 +87,39 @@ describe("deadline queue order (#31)", () => {
     expect(item(undated.id).stage).toBe("backlog");
   });
 
+  it("treats an unparseable due date as undated and never propagates NaN (#115 review)", () => {
+    const now = new Date(2026, 0, 15, 9);
+    const at = (min: number) => new Date(Date.UTC(2026, 0, 15, 8, min)).toISOString();
+    const later = {
+      id: "later",
+      source: "issue",
+      score: 0,
+      createdAt: at(1),
+      dueAt: new Date(now.getTime() + 7 * 24 * HOUR).toISOString(),
+    } as const;
+    const invalid = {
+      id: "invalid",
+      source: "issue",
+      score: 1,
+      createdAt: at(0),
+      dueAt: "not-a-date",
+    } as const;
+    const undated = {
+      id: "undated",
+      source: "issue",
+      score: 0.5,
+      createdAt: at(2),
+      dueAt: null,
+    } as const;
+    expect(dueState("not-a-date", now)).toBeNull();
+    expect(Number.isFinite(queueOrder(invalid, later, now))).toBe(true);
+    expect(Number.isFinite(queueOrder(later, invalid, now))).toBe(true);
+    // Invalid ranks with undated (below later-dated), then score decides between the two.
+    expect(
+      [invalid, undated, later].sort((a, b) => queueOrder(a, b, now)).map((i) => i.id),
+    ).toEqual(["later", "invalid", "undated"]);
+  });
+
   it("reads the due state at the 24-hour boundary", () => {
     const now = new Date(2026, 0, 15, 9);
     const due = (ms: number) => new Date(now.getTime() + ms).toISOString();
@@ -136,6 +169,16 @@ describe("deadline intake and owner control (#31)", () => {
     expect(await env.factory.setDue(env.project.id, it.id, { dueAt: null })).toMatchObject({
       dueAt: null,
     });
+  });
+
+  it("refuses a due date that doesn't parse (Invalid Date guard, #115 review)", async () => {
+    env = createFactoryEnv();
+    enable();
+    const it = backlogItem("Guarded deadline");
+    await expect(
+      env.factory.setDue(env.project.id, it.id, { dueAt: "not-a-date" as never }),
+    ).rejects.toMatchObject({ code: "invalid_due_at" });
+    expect(item(it.id).dueAt).toBeNull();
   });
 });
 
@@ -205,6 +248,69 @@ describe("deadline warnings (#31)", () => {
     await tick();
     expect(env.inbox.find(dueInboxId(it.id))).toMatchObject({ status: "resolved" });
     expect(item(it.id).nudges.due_warning).toBeUndefined();
+  });
+
+  it("warns nothing for ignored work the factory never took on (#115 review)", async () => {
+    env = createFactoryEnv();
+    enable();
+    const it = env.factory.data.createItem({
+      projectId: env.project.id,
+      workKey: "issue:77",
+      title: "Untrusted, due soon",
+      summary: "From someone untrusted",
+      source: "issue",
+      stage: "ignored",
+      trust: "untrusted",
+      author: "someone",
+      dueAt: inNow(1 * HOUR),
+      reason: "Opened by @someone, who is not a trusted author",
+    });
+    await tick();
+    expect(env.inbox.find(dueInboxId(it.id))).toBeUndefined();
+    expect(item(it.id).nudges.due_warning).toBeUndefined();
+  });
+
+  it("warns exactly once across a retry, whichever order finish and retry come in (#115 review)", async () => {
+    env = createFactoryEnv();
+    enable();
+    const it = backlogItem("Retry me", 12 * HOUR);
+    const finish = () =>
+      env.factory.data.updateItem(it.id, (i) => ({
+        ...i,
+        stage: "rejected" as const,
+        reason: "Not reproduced",
+        finishedAt: env.now().toISOString(),
+      }));
+
+    await tick();
+    const first = env.inbox.find(dueInboxId(it.id));
+    expect(first?.status).toBe("open");
+
+    // Finish, then retry before any tick settles the warning. Retry rebuilds the item's nudges
+    // (dropping the warned marker), but the single open notice must survive untouched.
+    finish();
+    env.factory.retry(env.project.id, it.id, "rebuild");
+    await tick();
+    expect(dueWarnings()).toHaveLength(1);
+    expect(env.inbox.find(dueInboxId(it.id))?.updatedAt).toBe(first?.updatedAt);
+
+    // Finish again and let a tick settle it (notice resolved, marker cleared), then retry:
+    // the new attempt warns again, exactly once, and repeating the tick doesn't nag.
+    finish();
+    await tick();
+    expect(env.inbox.find(dueInboxId(it.id))?.status).toBe("resolved");
+    env.factory.retry(env.project.id, it.id, "rebuild");
+    await tick();
+    expect(dueWarnings()).toHaveLength(1);
+    const second = env.inbox.find(dueInboxId(it.id));
+    expect(second).toMatchObject({
+      status: "open",
+      title: expect.stringMatching(/^Due soon:/),
+    });
+    expect(item(it.id).nudges.due_warning).toBe(it.dueAt);
+    await tick();
+    expect(dueWarnings()).toHaveLength(1);
+    expect(env.inbox.find(dueInboxId(it.id))?.updatedAt).toBe(second?.updatedAt);
   });
 
   it("warns nothing while paused or stopped (and warns once moving again)", async () => {

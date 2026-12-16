@@ -11,11 +11,13 @@ import {
   browserType,
   browserWait,
 } from "./browser";
+import { browserRunAppTest } from "./browser-app-test";
 import { browserDialog } from "./browser-dialog";
 import { browserMouse } from "./browser-mouse";
 import { browserScreenshot } from "./browser-screenshot";
 import { browserSelect } from "./browser-select";
 import { browserUpload } from "./browser-upload";
+import { delegateTask } from "./delegate-task";
 import { factoryTools } from "./factory";
 import { finish } from "./finish";
 import { generateImage } from "./generate-image";
@@ -38,6 +40,7 @@ export const allTools: AnyServerTool[] = [
   runBackground,
   backgroundPoll,
   backgroundStop,
+  delegateTask,
   browserNavigate,
   browserSnapshot,
   browserClick,
@@ -52,6 +55,7 @@ export const allTools: AnyServerTool[] = [
   browserWait,
   browserEvaluate,
   browserOpenDevServer,
+  browserRunAppTest,
   generateImage,
   ...orchestratorTools,
   ...pmTools,

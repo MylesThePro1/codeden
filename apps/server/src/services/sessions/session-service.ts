@@ -14,6 +14,9 @@ import type {
   RespondRequest,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindPreviewResponse,
+  RewindSessionRequest,
+  RewindSessionResponse,
   RoleDefaults,
   SendMessageRequest,
   SendMessageResponse,
@@ -26,6 +29,7 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import { isActiveSession, type Project, projectBlocksTraining } from "@codeden/contracts";
+import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -55,7 +59,7 @@ import {
 import type { UtilityService } from "../utility";
 import { assertProjectActive, inArchivedProject } from "./archived-project";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
-import { freezeChecks, roundAfter, withRound } from "./checks";
+import { freezeAppTest, freezeChecks, roundAfter, withRound } from "./checks";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
 import { planFork } from "./fork";
@@ -70,11 +74,14 @@ import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
+import { performRewind, rewindPreview, rewindRefusal } from "./rewind";
 import { sweepStalledStarts as sweepStarts } from "./start-progress";
 import { startWorkspace } from "./start-workspace";
 
 export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
+  /** The event log: a rewind's divider notice is written into the turn it landed on. */
+  store: EventStore;
   projects: ProjectService;
   inbox: InboxService;
   artifacts: ArtifactService;
@@ -345,7 +352,12 @@ export class SessionService {
             throw badRequest("Can only join a session in the same project", "join_mismatch");
           }
           if (req.input) {
-            await this.send(target.id, { input: req.input, whenBusy: "queue" }, req.startedBy.kind);
+            // An agent-started (delegate) start has no sender of its own in the queue's enum.
+            await this.send(
+              target.id,
+              { input: req.input, whenBusy: "queue" },
+              req.startedBy.kind === "agent" ? "codeden" : req.startedBy.kind,
+            );
           }
           return { status: "joined", sessionId: target.id };
         }
@@ -378,6 +390,20 @@ export class SessionService {
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
       }),
+      // A delegate child's reporting record (#88), written with the session itself so a fast
+      // first turn cannot outrun it.
+      ...(req.delegate
+        ? {
+            delegate: {
+              ...req.delegate,
+              state: "running" as const,
+              corrections: 0,
+              stalledLevel: 0,
+              approvalNotified: [] as string[],
+              lastActivityAt: new Date().toISOString(),
+            },
+          }
+        : {}),
     };
     repo.create(session, meta);
     if (mayTrain) this.noteMayTrainAllowed(session, { forceLog: true });
@@ -621,6 +647,80 @@ export class SessionService {
       if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
     }
     return { status: "compacting" };
+  }
+
+  /**
+   * In-place rewind (`./rewind`): this session continues from the end of an earlier turn —
+   * code, conversation, or both — with a guided summary compaction after it when
+   * `summarizeFocus` was asked for. Refused while a turn runs, checks run or messages wait,
+   * and on providers that can't rewind a conversation (disabled with that reason, never
+   * simulated). Messages sent meanwhile queue and go to the rewound conversation.
+   */
+  async rewind(id: string, req: RewindSessionRequest): Promise<RewindSessionResponse> {
+    const session = this.deps.repo.get(id);
+    assertProjectActive(this.deps.projects, session);
+    if (this.deps.repo.moving(id)) {
+      throw conflict("Workspace transition in progress. Retry when it finishes.", "workspace_busy");
+    }
+    const provider = this.provider(session.provider, id);
+    const refusal = rewindRefusal(session, provider, req, {
+      delivering: this.delivering.has(id),
+      queued: this.deps.outbox.count(id),
+      checking: this.checkRuns?.isRunning(id) ?? false,
+    });
+    if (refusal) throw refusal;
+    // The same shared-checkout rail as a send (`sendNow`): restoring files under another
+    // active task's checkout would rewrite/delete the tree it is working in.
+    if (
+      req.scope !== "conversation" &&
+      (session.worktreePath || session.workspace?.owner) &&
+      session.cwd &&
+      this.deps.repo
+        .inFolder(session.cwd)
+        .some(
+          (other) => other.id !== id && (isActiveSession(other) || this.delivering.has(other.id)),
+        )
+    ) {
+      throw conflict(
+        "Another task is using this checkout. Wait for it to finish or fork it.",
+        "workspace_busy",
+      );
+    }
+    this.delivering.add(id);
+    try {
+      return await performRewind(
+        {
+          repo: this.deps.repo,
+          store: this.deps.store,
+          projects: this.deps.projects,
+          launcher: this.deps.launcher,
+          runnerOf: (s) => this.runnerOf(s),
+          provider,
+        },
+        session,
+        req,
+      );
+    } finally {
+      this.delivering.delete(id);
+      if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
+    }
+  }
+
+  /** What a code rewind to `turnId` would lose (the dialog's confirmation list, `./rewind`). */
+  async rewindPreview(id: string, turnId: string): Promise<RewindPreviewResponse> {
+    const session = this.deps.repo.get(id);
+    return rewindPreview(
+      {
+        repo: this.deps.repo,
+        store: this.deps.store,
+        projects: this.deps.projects,
+        launcher: this.deps.launcher,
+        runnerOf: (s) => this.runnerOf(s),
+        provider: this.provider(session.provider, id),
+      },
+      session,
+      turnId,
+    );
   }
 
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
@@ -879,12 +979,14 @@ export class SessionService {
     if (
       (session.worktreePath || session.workspace?.owner) &&
       session.cwd &&
-      this.deps.repo
-        .inFolder(session.cwd)
-        .some(
-          (other) =>
-            other.id !== session.id && (isActiveSession(other) || this.delivering.has(other.id)),
-        )
+      this.deps.repo.inFolder(session.cwd).some((other) => {
+        if (other.id === session.id || !(isActiveSession(other) || this.delivering.has(other.id)))
+          return false;
+        // A delegate parent and its child share a folder on purpose (`delegate_task` with no
+        // worktree of its own, #88) and message each other while both are active.
+        const kin = startedByAgent(other, session.id) || startedByAgent(session, other.id);
+        return !kin;
+      })
     )
       throw conflict(
         "Another task is using this checkout. Wait for it to finish or fork it.",
@@ -1251,6 +1353,7 @@ export class SessionService {
         untilPass: req.untilChecksPass,
         maxRounds: req.checkRounds,
       }),
+      appTest: freezeAppTest(project?.path, req.role),
       status: work.queued ? "queued" : "starting",
       cwd: project?.path ?? ".",
       worktreePath: null,
@@ -1288,6 +1391,11 @@ function roleModelDefaults(
   // An unknown provider (runner not connected yet) is let through, as for plan mode.
   const hasEffort = info?.capabilities.reasoningEffort ?? true;
   return { model: defaults.model, effort: hasEffort ? defaults.effort : null };
+}
+
+/** Whether `child` is a delegate child of `parentId` (#88), for the shared-checkout guard. */
+function startedByAgent(child: Session, parentId: string): boolean {
+  return child.parentSessionId === parentId && child.startedBy.kind === "agent";
 }
 
 function fallbackMeta(): StoredStartMeta {

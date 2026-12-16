@@ -9,6 +9,7 @@ import {
   type RunnerEvent,
   type RunnerLock,
   type RunnerStream,
+  UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
 import {
   builtinProviders,
@@ -49,6 +50,8 @@ export interface StartRunnerOptions {
   backend?: RunnerBackendId;
   /** Load the scripted Fake provider (development and tests). */
   enableFakeProvider?: boolean;
+  /** Also load a second scripted provider (`fake-alt`, one model known to may train; cross-provider tests #88). */
+  enableFakeAltProvider?: boolean;
   /** Extra adapters (tests). */
   adapters?: ProviderAdapter[];
   /** Load the real Claude Code, Codex and OpenCode adapters (the runner process does; tests opt in). */
@@ -155,6 +158,34 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const registry = new ProviderRegistry(opts.adapters ?? []);
   if (opts.enableFakeProvider && !registry.get("fake"))
     registry.register(new FakeProvider({ delayMs: 15 }));
+  if (opts.enableFakeAltProvider && !registry.get("fake-alt"))
+    registry.register(
+      new FakeProvider({
+        id: "fake-alt",
+        displayName: "Fake Alt (scripted)",
+        delayMs: 15,
+        models: [
+          {
+            id: "fake-alt-1",
+            label: "Fake Alt 1",
+            efforts: [],
+            isDefault: true,
+            dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+          },
+          {
+            id: "fake-alt-train",
+            label: "Fake Alt Train",
+            efforts: [],
+            dataPolicy: {
+              training: "may-train",
+              retention: "unknown",
+              source: "scripted test fixture",
+              checkedAt: "2026-12-14",
+            },
+          },
+        ],
+      }),
+    );
   if (opts.openCodeExecutable && !registry.get("opencode")) {
     const executable = openCodeCommand(opts.openCodeExecutable);
     if (executable) registry.register(new OpenCodeAdapter({ executable }));

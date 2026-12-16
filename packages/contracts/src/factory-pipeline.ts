@@ -160,6 +160,35 @@ export const SpecApproval = z.object({
 });
 export type SpecApproval = z.infer<typeof SpecApproval>;
 
+/**
+ * One piece of a proposed or filed split (#649): a child issue the factory would file for this
+ * part of the parent issue, with its own type and acceptance criteria. `dependsOn` indexes the
+ * earlier parts that must land before this one starts; a part's `labels` are repository labels
+ * judged for that part alone (only the project's configured label classifiers may put one there).
+ */
+export const FactorySplitPart = z.object({
+  title: z.string().trim().min(1).max(200),
+  summary: z.string().max(8_000),
+  type: WorkType,
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(500)).min(1).max(12),
+  labels: z.array(z.string().trim().min(1).max(100)).max(10).default([]),
+  dependsOn: z.array(z.int().nonnegative()).max(12).default([]),
+});
+export type FactorySplitPart = z.infer<typeof FactorySplitPart>;
+
+/**
+ * A split waiting for a person's confirmation (`FactoryTuning.splitIssues` "propose", #649):
+ * the pieces the factory would file, and when it proposed them. Nothing is filed and the parent
+ * does not build while a proposal waits; confirming files the children, rejecting keeps the
+ * original issue whole.
+ */
+export const FactorySplitProposal = z.object({
+  parts: z.array(FactorySplitPart).min(2).max(6),
+  /** When the factory proposed the split. */
+  proposedAt: Timestamp,
+});
+export type FactorySplitProposal = z.infer<typeof FactorySplitProposal>;
+
 /** Whether the item's spec stops it at Analyze: waiting for a person, or being revised. */
 export function specHeld(item: { specApproval?: { state: string } | null }): boolean {
   const state = item.specApproval?.state;
@@ -184,6 +213,14 @@ export const FactorySpecDecisionRequest = z.discriminatedUnion("decision", [
   }),
 ]);
 export type FactorySpecDecisionRequest = z.infer<typeof FactorySpecDecisionRequest>;
+
+/** A person's decision on a split proposal that waits for one (`FactoryItem.splitProposal`). */
+export const FactorySplitDecisionRequest = z.object({
+  decision: z.enum(["confirm", "reject"]),
+  /** The proposal's `proposedAt` as shown; a decision made on a newer proposal is refused (409). */
+  version: Timestamp.optional(),
+});
+export type FactorySplitDecisionRequest = z.infer<typeof FactorySplitDecisionRequest>;
 
 /**
  * Where a work item is in its pipeline (what the dashboard diagram shows):

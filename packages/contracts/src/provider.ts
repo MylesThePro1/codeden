@@ -79,6 +79,21 @@ export const ProviderCapabilities = z.object({
    */
   compact: z.boolean().optional(),
   /**
+   * The conversation can be rewound in place to an earlier turn: the provider copies the
+   * conversation through that turn (`forkConversation` with `upTo`, its recorded `forkPoint`)
+   * and the session resumes the copy, keeping the same CodeDen session. False or absent: the
+   * conversation options of a rewind are disabled with this as the reason; rewinding the code
+   * alone needs no provider support (CodeDen checkpoints). Only adapters that report fork
+   * points on a root turn's end can set this honestly.
+   */
+  rewind: z.boolean().optional(),
+  /**
+   * On-demand compaction accepts a focus string (`ProviderSession.compact({ focus })`): the
+   * provider summarizes the conversation keeping what the focus names. False or absent: a
+   * guided summary falls back to whole-conversation compaction, labelled as such.
+   */
+  compactFocus: z.boolean().optional(),
+  /**
    * The provider reports each MCP server's live state while the session runs (connected,
    * starting, failed, needs sign-in, disabled) as `session.updated.mcpServers`. False or absent:
    * only the configured servers are known (What's loaded lists them from config, §12.4).
@@ -457,6 +472,14 @@ export const SessionOptions = z.object({
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * True when the session's model is known to may train on what it is sent (#10, #94): the
+   * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
+   * reads and ordinary work there ask at every level), because the classifier cannot tell a
+   * sibling project's training block from its worktree folder. Its own workspace and
+   * artifacts are unaffected. Omitted unless the model is known to may train.
+   */
+  modelMayTrain: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;
