@@ -56,6 +56,12 @@ From a group you can plan a cross-project change: write one brief and CodeDen ma
 
 Below Send once, **Model scores** shows factory work accepted, sent back and failed per provider and model across every project, builders and reviewers separate, over a selectable 7, 30 or 90 day window. See [the scorecard](software-factory.md#the-scorecard).
 
+## Income goal
+
+The **Control** page also shows progress toward a number you set, such as monthly income. You set the goal amount, its period (weekly, monthly, quarterly or yearly) and currency, and paste the current value from your source whenever it changes, naming that source (for example "Manual entry" or a payout account). There is no live connection: CodeDen never looks the figure up, scrapes it or fills it in, so the number on the page is only ever the one you pasted, stamped with when you pasted it. A pasted figure stays current for one period; after that it is stale and the page reads **unknown** (naming the source and when it was pasted) until you paste a fresh one. A goal with no figure yet also reads as unknown — never as zero and never as on-goal; a pasted zero, by contrast, reads as a known 0%.
+
+The goal and the figure are yours alone to change: they are set through the owner's pages only, and no agent tool reaches them, so an agent cannot edit the goal or move the figure. They carry no secret — a pasted value and a source name, never a credential — and are kept with your other (non-secret) settings, so they survive restarts.
+
 ## Status digests
 
 Every time the orchestrator or a PM wakes (you message it, a notice arrives, another role asks it something), CodeDen prepends a fresh, compact status block to its input, so it knows the current state without spending a tool call:

@@ -47,6 +47,7 @@ export * from "./form-answers";
 export * from "./github";
 export * from "./hook-output";
 export * from "./images-api";
+export * from "./income-goal";
 export * from "./input";
 export * from "./items";
 export * from "./mcp-status";
