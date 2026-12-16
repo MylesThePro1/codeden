@@ -5,7 +5,7 @@ import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import type { RowMenuAction, RowMenuEntry } from "@/components/shell/sidebar/row-menu";
 import { sessionMenuEntries } from "@/components/shell/sidebar/session-menu";
 import { forkableTurn } from "@/components/thread/fork-from-here";
-import { rewindableTurn } from "@/components/thread/rewind";
+import { RewindButton, rewindableTurn } from "@/components/thread/rewind";
 import { createMockClient } from "@/lib/api/mock";
 import { sessions as fixtureSessions } from "@/lib/api/mock/fixtures/sessions";
 import { compactBlocked, compactSupported } from "@/lib/compact-session";
@@ -458,6 +458,60 @@ describe("useSessionActions", () => {
     expect(rewindableTurn(s, row({}))).toBe(true);
     expect(rewindableTurn(s, row({ status: "running" }))).toBe(false);
     expect(rewindableTurn(s, row({ threadId: "t-child" }))).toBe(false);
+  });
+
+  it("lists what a code rewind would lose in the dialog, and refuses dirty trees there", async () => {
+    const row = {
+      key: "end:u1",
+      type: "turn-end",
+      filesChanged: 0,
+      durationMs: null,
+      latest: true,
+      turn: {
+        id: "u1",
+        threadId: "t-export",
+        status: "completed",
+        startedAt: "2026-11-12T10:00:00.000Z",
+        completedAt: "2026-11-12T10:01:00.000Z",
+        error: null,
+        forkPoint: "fp-1",
+      },
+    } as const;
+
+    // Inside-span losses are enumerated before confirming.
+    const clean = createMockClient();
+    vi.spyOn(clean, "rewindPreview").mockResolvedValue({
+      turnId: "u1",
+      checkpointIndex: 1,
+      losses: [
+        { path: "a.txt", change: "restore" },
+        { path: "b.txt", change: "delete" },
+      ],
+      dirty: [],
+    });
+    const first = renderWithClient(<RewindButton sessionId="s-export" row={row} />, clean);
+    fireEvent.click(await screen.findByRole("button", { name: /Rewind/ }));
+    expect(
+      await screen.findByText(/Put back to how they were after this turn: a.txt/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Deleted \(created after this turn\): b.txt/)).toBeTruthy();
+    first.unmount();
+
+    // Uncovered hand edits are named and block the code options (the server refuses too).
+    const dirtyClient = createMockClient();
+    vi.spyOn(dirtyClient, "rewindPreview").mockResolvedValue({
+      turnId: "u1",
+      checkpointIndex: 1,
+      losses: [{ path: "a.txt", change: "restore" }],
+      dirty: ["manual.txt"],
+    });
+    renderWithClient(<RewindButton sessionId="s-export" row={row} />, dirtyClient);
+    fireEvent.click(await screen.findByRole("button", { name: /Rewind/ }));
+    expect(
+      (await screen.findAllByText(/Changes no checkpoint covers \(manual.txt\)/)).length,
+    ).toBeGreaterThan(0);
+    const confirm = screen.getByRole("button", { name: "Rewind" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
   });
 
   it("stops only sessions that are working or waiting", () => {

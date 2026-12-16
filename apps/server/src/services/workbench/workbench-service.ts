@@ -96,12 +96,15 @@ export class WorkbenchService {
     const session = this.deps.repo.get(sessionId);
     const cwd = workdir(session);
     const all = this.checkpoints(sessionId);
+    // Turn checkpoints by their turn, plus turn-less snapshots by index (`checkpoint-<n>`):
+    // a rewind's safety checkpoint has no turn, but it must stay selectable here — it is the
+    // recovery point a failed restore leaves behind (§7.1 Rewind).
     const turns = all
-      .filter((c) => c.turnId !== null)
+      .filter((c) => c.turnId !== null || c.index > 0)
       .map((c) => ({
-        id: c.turnId as string,
+        id: checkpointRefId(c),
         index: c.index,
-        label: `Turn ${c.index}`,
+        label: c.turnId ? `Turn ${c.index}` : `Checkpoint ${c.index}`,
         at: c.createdAt,
       }));
 
@@ -124,7 +127,7 @@ export class WorkbenchService {
     if (scope.kind === "session") {
       from = all[0]?.index ?? 0;
     } else {
-      const target = all.find((c) => c.turnId === scope.turnId);
+      const target = findCheckpoint(all, scope.turnId);
       if (!target) throw notFound("No checkpoint for that turn", "checkpoint_not_found");
       const previous = all.filter((c) => c.index < target.index).at(-1);
       from = previous?.index ?? target.index;
@@ -176,16 +179,24 @@ export class WorkbenchService {
     };
   }
 
-  /** Restore files to a checkpoint; `turnId` means the state before that turn. */
+  /**
+   * Restore files to a checkpoint; `turnId` means the state before that turn. A turn-less
+   * checkpoint ref (`checkpoint-<n>`, a rewind safety checkpoint) restores to that index
+   * itself, which is the tree it holds.
+   */
   async restore(sessionId: string, req: RestoreFilesRequest): Promise<RestoreFilesResponse> {
     const session = this.deps.repo.get(sessionId);
     let index = req.index;
     if (req.turnId !== undefined) {
       const all = this.checkpoints(sessionId);
-      const target = all.find((c) => c.turnId === req.turnId);
+      const target = findCheckpoint(all, req.turnId);
       if (!target) throw notFound("No checkpoint for that turn", "checkpoint_not_found");
-      index = all.filter((c) => c.index < target.index).at(-1)?.index;
-      if (index === undefined) throw badRequest("No checkpoint before that turn", "no_baseline");
+      if (target.turnId) {
+        index = all.filter((c) => c.index < target.index).at(-1)?.index;
+        if (index === undefined) throw badRequest("No checkpoint before that turn", "no_baseline");
+      } else {
+        index = target.index;
+      }
     }
     if (index === undefined) throw badRequest("Pass turnId or index");
     const result = await this.runner(sessionId)
@@ -239,6 +250,16 @@ export class WorkbenchService {
       )
       .catch(rethrow);
   }
+}
+
+/** A checkpoint's diff/restore ref: its turn id, or `checkpoint-<index>` when it has none. */
+function checkpointRefId(c: Checkpoint): string {
+  return c.turnId ?? `checkpoint-${c.index}`;
+}
+
+/** The checkpoint a diff/restore ref names (a turn id or a `checkpoint-<index>` ref). */
+function findCheckpoint(all: Checkpoint[], ref: string) {
+  return all.find((c) => checkpointRefId(c) === ref);
 }
 
 /** Directory git commands run in: the session's worktree, else its cwd. */
