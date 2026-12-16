@@ -49,6 +49,8 @@ const capabilities: ProviderCapabilities = {
   liveAutonomy: true,
   readOnly: true,
   compact: true,
+  // A root turn's end records its fork point, so a conversation can be rewound through it.
+  rewind: true,
   // `system/init` and `mcpServerStatus()` report each server's state.
   mcpStatus: true,
   // `includeHookEvents`: the settings hooks that ran show as `hook_run` items.

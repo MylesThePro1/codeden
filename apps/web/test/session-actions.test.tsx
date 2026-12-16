@@ -5,6 +5,7 @@ import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import type { RowMenuAction, RowMenuEntry } from "@/components/shell/sidebar/row-menu";
 import { sessionMenuEntries } from "@/components/shell/sidebar/session-menu";
 import { forkableTurn } from "@/components/thread/fork-from-here";
+import { rewindableTurn } from "@/components/thread/rewind";
 import { createMockClient } from "@/lib/api/mock";
 import { sessions as fixtureSessions } from "@/lib/api/mock/fixtures/sessions";
 import { compactBlocked, compactSupported } from "@/lib/compact-session";
@@ -15,6 +16,8 @@ import {
   forkBlocked,
   forkSupported,
   NOT_A_REPO_ACTION_REASON,
+  rewindBlocked,
+  rewindConversationSupported,
   type SessionActions,
   sessionLink,
   useForkSession,
@@ -398,6 +401,63 @@ describe("useSessionActions", () => {
     // An earlier turn without a fork point, and a subagent's turn, can't be forked from.
     expect(forkableTurn(s, row({}))).toBe(false);
     expect(forkableTurn(s, row({ threadId: "t-child", forkPoint: "fp-1" }))).toBe(false);
+  });
+
+  it("disables a conversation rewind with its reason where the provider can't rewind", () => {
+    const idle: Session = {
+      ...session("s-search"),
+      status: "idle",
+      resumeToken: "tok-1",
+      archivedAt: null,
+    };
+    const caps = (rewind?: boolean) =>
+      ({ id: "other", displayName: "Other", capabilities: { rewind } }) as never;
+    expect(rewindConversationSupported(caps(true))).toBe(true);
+    expect(rewindConversationSupported(caps(false))).toBe(false);
+    expect(rewindConversationSupported(caps())).toBe(false);
+    expect(rewindConversationSupported(undefined)).toBe(false);
+    // Unsupported: the conversation options carry the reason; code-only needs no provider.
+    expect(rewindBlocked(idle, caps(false), "conversation")).toMatch(/can't rewind a conversation/);
+    expect(rewindBlocked(idle, caps(false), "both")).toMatch(/Other can't rewind a conversation/);
+    expect(rewindBlocked(idle, caps(false), "code")).toBeNull();
+    expect(rewindBlocked(idle, undefined, "conversation")).toMatch(/can't rewind a conversation/);
+    // Supported and idle: every scope can run.
+    expect(rewindBlocked(idle, caps(true), "conversation")).toBeNull();
+    expect(rewindBlocked(idle, caps(true), "both")).toBeNull();
+    // Between turns only, and only once a conversation exists.
+    expect(rewindBlocked({ ...idle, status: "running" }, caps(true), "both")).toMatch(
+      /running turn/,
+    );
+    expect(rewindBlocked({ ...idle, resumeToken: null }, caps(true), "conversation")).toMatch(
+      /No conversation/,
+    );
+    expect(
+      rewindBlocked({ ...idle, archivedAt: "2026-11-15T10:00:00Z" }, caps(true), "code"),
+    ).toMatch(/archived/);
+  });
+
+  it("offers a rewind on finished root turns only", () => {
+    const s = { ...session("s-search"), rootThreadId: "t-root" };
+    const row = (patch: { threadId?: string; status?: "completed" | "running" }) =>
+      ({
+        key: "end:u1",
+        type: "turn-end",
+        filesChanged: 0,
+        durationMs: null,
+        latest: false,
+        turn: {
+          id: "u1",
+          threadId: patch.threadId ?? "t-root",
+          status: patch.status ?? "completed",
+          startedAt: "2026-11-12T10:00:00.000Z",
+          completedAt: "2026-11-12T10:01:00.000Z",
+          error: null,
+          forkPoint: null,
+        },
+      }) as const;
+    expect(rewindableTurn(s, row({}))).toBe(true);
+    expect(rewindableTurn(s, row({ status: "running" }))).toBe(false);
+    expect(rewindableTurn(s, row({ threadId: "t-child" }))).toBe(false);
   });
 
   it("stops only sessions that are working or waiting", () => {

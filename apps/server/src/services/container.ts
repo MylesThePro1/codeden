@@ -337,6 +337,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   sessions = new SessionService({
     repo: sessionRepo,
+    store: opts.store,
     projects,
     runner: opts.runner,
     runners,

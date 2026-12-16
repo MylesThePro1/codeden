@@ -247,9 +247,23 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /**
    * Compact the conversation now, as a turn of its own (`capabilities.compact`): the provider
    * summarizes its history to free up context. `turn_running` while a turn runs, `unsupported`
-   * when the provider can't compact on demand.
+   * when the provider can't compact on demand. `focus` (a guided summary) reaches the provider
+   * only where its adapter reports `capabilities.compactFocus`; the runner drops it elsewhere
+   * and the server labels the compaction as whole-conversation.
    */
-  z.object({ name: z.literal("session.compact"), sessionId: Id }),
+  z.object({
+    name: z.literal("session.compact"),
+    sessionId: Id,
+    focus: z.string().min(1).max(2_000).optional(),
+  }),
+  /**
+   * Close the hosted provider session without stopping the CodeDen session: its conversation
+   * is about to be swapped for a rewound copy (the server already stored the copy's resume
+   * token), so the next send resumes that copy instead of this conversation. The process exit
+   * is reported with reason `rewound`, which leaves the session's status alone. `unknown_session`
+   * when the runner hosts nothing for it (already resumable from the stored token).
+   */
+  z.object({ name: z.literal("session.rewind"), sessionId: Id }),
   /** Answer an approval request or user question. */
   z.object({
     name: z.literal("session.respond"),
@@ -517,6 +531,7 @@ export const RunnerCommandResults = {
   "session.steer": Empty,
   "session.interrupt": Empty,
   "session.compact": Empty,
+  "session.rewind": Empty,
   "session.respond": Empty,
   "session.stop": Empty,
   "session.configure": Empty,
