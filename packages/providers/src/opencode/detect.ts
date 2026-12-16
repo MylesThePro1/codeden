@@ -1,5 +1,10 @@
 import type { ProviderIssue, ProviderStatus } from "@codeden/contracts";
-import { brokenInstallMessage, type DetectExeOptions, lookupForDetect } from "../util/detect-exe";
+import {
+  brokenInstallMessage,
+  type DetectExeOptions,
+  lookupForDetect,
+  unverifiedMessage,
+} from "../util/detect-exe";
 import type { ResolvedCommand } from "../util/exec";
 import { compareVersions } from "../util/version";
 import { nativeBehindShim } from "./locate";
@@ -54,6 +59,20 @@ export async function detectOpenCode(opts: OpenCodeDetectOptions = {}): Promise<
   });
   const broken = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   if (!lookup.command) {
+    // Found on disk but its check timed out: present, with the real failure (#123).
+    if (lookup.unverified?.length) {
+      issues.push({
+        code: "detect_failed",
+        message: unverifiedMessage("OpenCode", lookup.unverified),
+      });
+      return {
+        ...status,
+        ...broken,
+        installed: true,
+        executablePath: lookup.unverified[0]?.path ?? null,
+        issues,
+      };
+    }
     issues.push(
       lookup.broken.length > 0
         ? {

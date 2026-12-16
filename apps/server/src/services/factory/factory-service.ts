@@ -203,6 +203,8 @@ export class FactoryService {
         runner: deps.runner,
         availability: new ProviderAvailability({
           runner: deps.runner,
+          // Live serving state overrides a fresh detection's absence verdict (#123).
+          serving: (provider) => deps.repo.servingProvider(provider),
           rateLimits: () => deps.usage.rateLimitWindows?.() ?? [],
           now: deps.options?.now ?? (() => new Date()),
           backoffs: new ProviderBackoffStore(deps.db),
