@@ -503,12 +503,50 @@ export const RewindSessionResponse = z.object({
   /** The checkpoint the code was restored to; null for a conversation-only rewind. */
   checkpointIndex: z.int().nonnegative().nullable(),
   /**
+   * Files the code restore put back to their state at that checkpoint (written or rewritten);
+   * empty for a conversation-only rewind.
+   */
+  restored: z.array(z.string()).default([]),
+  /**
+   * Files the code restore deleted (created after that checkpoint, untracked ones included);
+   * empty for a conversation-only rewind.
+   */
+  deleted: z.array(z.string()).default([]),
+  /**
    * How a requested `summarizeFocus` ran: `focused` with the focus string, `whole` as a
    * labelled whole-conversation compaction, `none` when none was asked for.
    */
   summarizeMode: z.enum(["focused", "whole", "none"]),
 });
 export type RewindSessionResponse = z.infer<typeof RewindSessionResponse>;
+
+/** `GET /api/sessions/:id/rewind-preview?turnId=` query: what a code rewind there would lose. */
+export const RewindPreviewQuery = z.object({ turnId: Id });
+export type RewindPreviewQuery = z.infer<typeof RewindPreviewQuery>;
+
+/** One file a code rewind to a checkpoint would lose: put back (`restore`) or removed (`delete`). */
+export const RewindFileLoss = z.object({
+  path: z.string(),
+  change: z.enum(["restore", "delete"]),
+});
+export type RewindFileLoss = z.infer<typeof RewindFileLoss>;
+
+/**
+ * `GET /api/sessions/:id/rewind-preview` response: the losses a code rewind to the end of
+ * `turnId` would cause, computed from the checkpoints alone (no file is touched). `losses`
+ * are the files later turns changed (restored) or created (deleted, untracked included)
+ * between that turn's checkpoint and the latest one. `dirty` names worktree changes no
+ * checkpoint covers (hand edits after the last turn): a code rewind refuses while any remain,
+ * so the dialog can say so before the user confirms. `checkpointIndex` is null when the turn
+ * has no checkpoint snapshot.
+ */
+export const RewindPreviewResponse = z.object({
+  turnId: Id,
+  checkpointIndex: z.int().nonnegative().nullable(),
+  losses: z.array(RewindFileLoss),
+  dirty: z.array(z.string()),
+});
+export type RewindPreviewResponse = z.infer<typeof RewindPreviewResponse>;
 
 /** `POST /api/sessions/:id/steer`. */
 export const SteerRequest = z.object({ input: UserInput });
