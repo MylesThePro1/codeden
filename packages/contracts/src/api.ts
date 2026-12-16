@@ -526,6 +526,17 @@ export const RewindSessionResponse = z.object({
   summarizeMode: z.enum(["focused", "whole", "none"]),
 });
 export type RewindSessionResponse = z.infer<typeof RewindSessionResponse>;
+/**
+ * `POST /api/sessions/:id/limited` (#89): what to do about a session in the limited state —
+ * snooze it until the reset, resume it at the reset (re-checking data policy and provider
+ * health then), resume it now (same re-check, refused with the reason in `blockedReason`),
+ * or stop it.
+ */
+export const LimitedActionRequest = z.object({
+  action: z.enum(["snooze", "resume_at_reset", "resume_now", "stop"]),
+});
+export type LimitedActionRequest = z.infer<typeof LimitedActionRequest>;
+export type LimitedAction = LimitedActionRequest["action"];
 
 /** `GET /api/sessions/:id/rewind-preview?turnId=` query: what a code rewind there would lose. */
 export const RewindPreviewQuery = z.object({ turnId: Id });
