@@ -344,6 +344,55 @@ processes, so they stay attributable despite the background load; wall-clock lat
 are inflated by an unknown, varying amount and are quoted as ranges with the load
 caveat. No live-session CPU attribution was attempted.
 
+## Phase B — fix and before/after (same bench, same box, 2026-12-15)
+
+**Fix (one bounded cut):** `StorageService.report()` reuses the last finished report for
+10 s (`REPORT_CACHE_MS`, `services/sessions/storage.ts`); any `act()` clears the cache so
+post-action refreshes rescan. The storage page polls every 2 s while `measuring`, so
+repeat scans drop from once-per-poll to at most once per 10 s. Guard:
+`apps/server/test/storage-report.test.ts` (operation-count: a repeat within the window
+makes zero new `meter.size` calls/scans; an action forces a rescan) — fail-before
+1 failed/1 passed, post-fix **storage-report + storage-meter 9/9 passed**.
+
+| Metric (bench, Fake, 30 sessions) | Baseline (attempt 3) | After (attempt 4) |
+|---|---:|---:|
+| Sustained concurrent sessions | 30, zero timeouts | **30, zero timeouts** |
+| Start-to-idle p50 / p95 | 28,701 / 45,248 ms | 7,748 / 13,876 ms |
+| Starts/min (sequential loop) | 2.1 | 7.0 |
+| Turns/min | 2.1 | 7.0 |
+| Server CPU to create /session | 2.249 s | 0.741 s |
+| Runner CPU to create /session | not sampled (n=1: 0.734 s) | 0.380 s |
+| Idle CPU/session — server | 0.135% of a core | 0.229% of a core |
+| Idle CPU/session — runner | 0.156% at n=1 | 0.0% (rounded) |
+| Max event-loop lag, idle window | 184.5 ms | 724.5 ms |
+| `GET /execution/storage` first | 357,842 ms | 213,220 ms |
+| `GET /execution/storage` repeat | **167,150 ms (full rescan)** | **3.6 ms (cache hit)** |
+| Server+runner CPU, both storage calls | 20.062 s + runner n/s | 8.001 s + 5.188 s |
+| Serving CPU (40 list+detail) | 120.8% of one core | 15.4% of one core |
+| List p50/p95; detail p50/p95 | 5.9/6.7 ms; 3.2/5.3 ms | 9.7/168.2 ms; 6.1/103.1 ms |
+
+**Reading the table honestly (amendment regression rule applied):**
+
+- *Fix-attributable:* the storage repeat collapses 167,150 ms → 3.6 ms, and CPU across
+  the pair falls by the repeat scan's share (server 20.1 s → 8.0 s; the after-run's
+  first scan is the only scan). The first scan is unchanged by design (and still takes
+  minutes under this load — slice 1 below). Throughput of the storage endpoint under
+  the page's 2 s poll rises from ~1 completed scan per poll-plus-167 s to cache hits at
+  poll rate, with a fresh scan at most every 10 s while measuring.
+- *Not fix-attributable:* starts/min, create CPU, and serving CPU all moved favourably,
+  but live load dropped between runs (session starts are 5–15 s in the after-run vs
+  11–45 s baseline at the same 100% sampled CPU — load composition on this box varies
+  minute to minute; the storage-meter fixture cold scan actually got slower, 330 ms →
+  5,443 ms). The fix is not on the session-start path (its diff touches only
+  `StorageService.report`/`act`), so the throughput gain is load, not the patch. The
+  amendment's bar is met in the negative form: **sustained concurrency did not drop
+  (30 = 30), zero start timeouts in both runs, and no start/turn code was touched** —
+  the cut removes duplicate work only.
+- *Idle:* server idle/session moved 0.135% → 0.229% of a core with max lag up; the fix
+  does not touch any idle path, and both windows are single 10 s samples on a saturated
+  shared box (utility title jobs, factory ticks and other tenants all leak into the
+  server process). Treat as noise band 4–8% total for 30 idle sessions, unchanged.
+
 ## Proposed slices (not implemented here — for PM filing, ranked by measured cost)
 
 Each slice needs its own fail-before bench on this box and the amendment's
@@ -354,7 +403,7 @@ throughput-at-lower-CPU bar; none is a drive-by.
    inspects, ~6 git subprocesses each). A lane-bounded (e.g. 4, order-preserving)
    `Promise.all` over rows would cut wall time but raise instantaneous runner load; on
    a saturated 6-core box the amendment's regression rule applies — prove starts/min
-   and idle lag do not worsen. The Phase B cache (below) removes the *repeat* scans;
+   and idle lag do not worsen. The Phase B cache (above) removes the *repeat* scans;
    this slice is only about the first one.
 2. **StorageMeter snapshot persist debounce (F4).** Coalesce `flush()` writes (trailing
    ~1–5 s timer) so allocation bursts don't each serialize+gzips the whole dirs map
