@@ -25,6 +25,8 @@ export type RunnerBackendId = z.infer<typeof RunnerBackendId>;
  * - `provisioning`: its sandbox is being made;
  * - `starting`: the runner process is starting or the server is connecting to it;
  * - `connected`: handshake done; commands and events flow;
+ * - `draining`: a planned restart — the runner is finishing its turns and about to exit
+ *   (`runner.draining`), so a current runner replaces it; not a failure (#66);
  * - `disconnected`: the connection dropped; the server is trying again;
  * - `paused`: the sandbox is paused (its disk is kept);
  * - `stopped`: the sandbox or process was stopped on purpose;
@@ -36,6 +38,7 @@ export const RunnerRecordState = z.enum([
   "provisioning",
   "starting",
   "connected",
+  "draining",
   "disconnected",
   "paused",
   "stopped",

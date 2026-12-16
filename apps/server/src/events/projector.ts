@@ -110,6 +110,9 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "notice.returned":
     case "conflict.created":
     case "send_once.sent":
+    case "project_group.created":
+    case "project_group.updated":
+    case "project_group.deleted":
       applyOrchestrationProjection(tx, e);
       return [];
     case "github.synced":
@@ -137,11 +140,11 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "runner.deleted":
     case "runner.connected":
     case "runner.disconnected":
+    case "runner.draining":
       applyRunnerProjection(tx, e);
       return [];
     case "settings.updated":
     case "automation.updated":
-    case "runner.draining":
     case "pty.exited":
       return [];
     default: {

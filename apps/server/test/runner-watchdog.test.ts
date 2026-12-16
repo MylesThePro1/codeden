@@ -175,6 +175,38 @@ describe("RunnerClient with a runner that stopped answering", () => {
     await expect(c.request(DRAIN, 10_000)).resolves.toBeDefined();
   });
 
+  it("reports a version-mismatched runner as draining and asks it to drain (#66)", async () => {
+    await runner.close();
+    runner = await startFakeRunner(dir, "r-1", { version: "0.0.0-old" });
+    const c = connect({}, true);
+    await c.start();
+    expect(c.status.state).toBe("draining");
+    await waitUntil(() => runner.commands.includes("runner.drain"));
+  });
+
+  it("fails commands in flight when a draining runner goes away, naming the drain (#66)", async () => {
+    await runner.close();
+    runner = await startFakeRunner(dir, "r-1", { draining: true });
+    const c = connect({}, true);
+    await c.start();
+    expect(c.status.state).toBe("draining");
+    runner.answer("stuck");
+    const waiting = expect(c.request({ name: "runner.status" }, 60_000)).rejects.toMatchObject({
+      code: "draining",
+      message: expect.stringContaining("draining for a restart"),
+    });
+    runner.drop();
+    await waiting;
+  });
+
+  it("shows draining when the runner announces it (#66)", async () => {
+    const c = connect({}, false);
+    await c.start();
+    expect(c.status.state).toBe("connected");
+    await runner.send(1, { kind: "runner.draining", reason: "upgrade" });
+    await waitUntil(() => c.status.state === "draining");
+  });
+
   it("only reconnects to a stuck runner it cannot start again itself", async () => {
     const c = connect({ stuckAfterMs: 200, stuckTimeouts: 2, silentAfterMs: 60_000 }, false);
     await c.start();

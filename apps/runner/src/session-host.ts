@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import type {
   AgentEvent,
   McpServerConfig,
@@ -48,7 +49,7 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
-  /**
+<  /**
    * The lazy MCP host (#92), loaded on first use (its MCP client SDK must not slow runner start),
    * for providers with `capabilities.mcpLazyStart`: their injected stdio servers are handed to
    * the host and reach the provider as HTTP endpoints instead, started on first tool call.
@@ -58,6 +59,8 @@ export interface SessionHostOptions {
     peek: () => LazyMcpHost | undefined;
     baseUrl: () => string;
   };
+  /** How many sessions may be opened at once on this runner (boot queue). */
+  bootLimit?: number;
 }
 
 /**
@@ -72,12 +75,23 @@ export class SessionHost {
   private readonly opening = new Set<string>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
+  /** Bounded concurrent boots (#114): a start waits its turn instead of colliding. */
+  private readonly bootLimit: number;
+  private bootActive = 0;
+  private readonly bootWaiting: Array<() => void> = [];
 
   constructor(
     private readonly registry: ProviderRegistry,
     private readonly emit: (event: RunnerEvent) => void,
     private readonly opts: SessionHostOptions = {},
-  ) {}
+  ) {
+    const fromEnv = Number(process.env.CODEDEN_PARALLEL_STARTS);
+    this.bootLimit =
+      opts.bootLimit ??
+      (Number.isInteger(fromEnv) && fromEnv > 0
+        ? fromEnv
+        : Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))));
+  }
 
   list(): RunnerSessionInfo[] {
     return [...this.sessions.entries()].map(([sessionId, h]) => ({
@@ -96,6 +110,42 @@ export class SessionHost {
   /** Number of sessions with a running turn. */
   get running(): number {
     return [...this.sessions.values()].filter((h) => h.state === "running").length;
+  }
+
+  /** Boots in flight or waiting: the machine is busy opening agents. */
+  get bootBusy(): boolean {
+    return this.bootActive >= this.bootLimit || this.bootWaiting.length > 0;
+  }
+
+  /** Boots waiting for a slot, not counting the one being acquired. */
+  bootWaitingFor(): number {
+    return this.bootWaiting.length;
+  }
+
+  /** Take a boot slot, waiting in line when all are held. The release is idempotent. */
+  private async acquireBoot(): Promise<() => void> {
+    if (this.bootActive < this.bootLimit && this.bootWaiting.length === 0) {
+      this.bootActive += 1;
+      return this.bootReleaser();
+    }
+    await new Promise<void>((resolve) => {
+      this.bootWaiting.push(resolve);
+    });
+    return this.bootReleaser();
+  }
+
+  private bootReleaser(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.bootWaiting.shift();
+      if (next) {
+        next();
+        return;
+      }
+      this.bootActive = Math.max(0, this.bootActive - 1);
+    };
   }
 
   /**
@@ -119,7 +169,10 @@ export class SessionHost {
     // A folder that isn't there (a host path sent to a sandbox, a removed worktree) is named as
     // such instead of failing later as a provider's `spawn ENOENT`.
     if (!existsSync(cmd.options.cwd)) throw cwdMissing(cmd.options.cwd);
+    // Mark as opening before taking a boot slot, so a racing second start is refused at once
+    // (`session_exists`) instead of waiting for the queue and opening a duplicate (#114).
     this.opening.add(cmd.sessionId);
+    const releaseBoot = await this.acquireBoot();
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
@@ -155,6 +208,7 @@ export class SessionHost {
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
       this.opening.delete(cmd.sessionId);
+      releaseBoot();
     }
     const { session, checkpoints } = hosted;
     if (checkpoints) this.checkpoint(cmd.sessionId, hosted, undefined, true);

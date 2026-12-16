@@ -194,14 +194,20 @@ export const TOO_OLD = "Too old";
 
 /**
  * Availability from the setup checks, matched by provider id. A provider without a check (or
- * before the first check finishes) counts as ready: the runner loaded it.
+ * before the first check finishes) counts as ready: the runner loaded it. A check in the
+ * `error` state counts as ready too: it timed out or threw, so it proved nothing about
+ * presence (#123). With `serving` (the provider has sessions live on a runner), an absence
+ * verdict — not installed, or installed but broken — is overridden: serving sessions are
+ * evidence it runs here. A sign-in verdict stands either way.
  */
 export function providerAvailability(
   providerId: string,
   checks: readonly SetupCheck[] | undefined,
+  opts: { serving?: boolean } = {},
 ): Availability {
   const check = checks?.find((c) => c.id === providerId);
-  if (!check || check.state === "ok" || check.state === "warning") return READY;
+  if (!check || check.state === "ok" || check.state === "warning" || check.state === "error")
+    return READY;
   const reason = !check.installed
     ? check.broken?.length
       ? "Installed but broken"
@@ -211,7 +217,27 @@ export function providerAvailability(
       : check.fix?.kind === "upgrade"
         ? TOO_OLD
         : "Not ready";
+  if (opts.serving && (reason === "Not installed" || reason === "Installed but broken"))
+    return READY;
   return { ready: false, reason, detail: check.message, command: check.fix?.command ?? null };
+}
+
+/**
+ * Whether one model can run now (#61): the provider's own per-model block (its
+ * sub-provider is not connected), with the command that connects it. A model with no
+ * block is ready — detection lagging must not hide a usable model.
+ */
+export function modelAvailability(
+  model: Pick<ModelInfo, "unavailable"> | null | undefined,
+): Availability {
+  const unavailable = model?.unavailable;
+  if (!unavailable) return READY;
+  return {
+    ready: false,
+    reason: unavailable.reason,
+    detail: null,
+    command: unavailable.fixCommand ?? null,
+  };
 }
 
 /** "Not signed in" → "not signed in", to follow a colon or sit in brackets. */

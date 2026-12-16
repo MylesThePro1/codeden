@@ -55,6 +55,8 @@ const capabilities: ProviderCapabilities = {
   mcpOutputBudget: true,
   // Scripted: it needs no sign-in, so a sandbox's runner can host it (`credentialFree`).
   credentialFree: true,
+  // Scripted list only: a listed model counts as answering a health probe (#80).
+  healthProbe: "catalog",
 };
 
 /**

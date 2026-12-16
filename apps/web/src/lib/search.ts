@@ -33,9 +33,18 @@ export function useDebouncedValue<T>(value: T, ms: number): T {
 /** Which sessions a transcript search looks in. */
 export interface TranscriptSearchFilters {
   projectId?: string;
+  /** Only this session (the in-session prompt jump). */
+  sessionId?: string;
   role?: Role;
   /** False leaves out archived sessions (they are included by default). */
   includeArchived?: boolean;
+}
+
+/** The prompt (`user_message`) hits in `hits`, newest first: what the prompt jump offers. */
+export function promptHits<T extends Pick<TranscriptSearchHit, "kind">>(
+  hits: readonly T[] | undefined,
+): T[] {
+  return (hits ?? []).filter((h) => h.kind === "user_message");
 }
 
 /**
@@ -50,11 +59,20 @@ export function useTranscriptSearch(
   const client = useClient();
   const settled = useDebouncedValue(q.trim(), opts.debounceMs ?? 200);
   const enabled = canSearchTranscripts(settled);
-  const { limit, projectId, role, includeArchived } = opts;
+  const { limit, projectId, sessionId, role, includeArchived } = opts;
   const query = useQuery({
-    queryKey: ["search", "transcripts", settled, limit, projectId, role, includeArchived],
+    queryKey: [
+      "search",
+      "transcripts",
+      settled,
+      limit,
+      projectId,
+      sessionId,
+      role,
+      includeArchived,
+    ],
     queryFn: () =>
-      client.searchTranscripts({ q: settled, limit, projectId, role, includeArchived }),
+      client.searchTranscripts({ q: settled, limit, projectId, sessionId, role, includeArchived }),
     enabled,
     placeholderData: keepPreviousData,
     staleTime: 10_000,
@@ -78,14 +96,25 @@ export function useTranscriptSearchPages(
   const client = useClient();
   const settled = q.trim();
   const enabled = canSearchTranscripts(settled);
-  const { limit, projectId, role, includeArchived } = opts;
+  const { limit, projectId, sessionId, role, includeArchived } = opts;
   const query = useInfiniteQuery({
-    queryKey: ["search", "transcripts", "pages", settled, limit, projectId, role, includeArchived],
+    queryKey: [
+      "search",
+      "transcripts",
+      "pages",
+      settled,
+      limit,
+      projectId,
+      sessionId,
+      role,
+      includeArchived,
+    ],
     queryFn: ({ pageParam }) =>
       client.searchTranscripts({
         q: settled,
         limit,
         projectId,
+        sessionId,
         role,
         includeArchived,
         cursor: pageParam,

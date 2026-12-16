@@ -4,7 +4,7 @@ import { ArrowRight, Check, Eye, EyeOff, Search, Star, TriangleAlert } from "luc
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { ProviderMark } from "@/components/common/bits";
 import { cn } from "@/lib/utils";
-import type { Availability, ModelRow } from "./logic";
+import { type Availability, type ModelRow, modelAvailability } from "./logic";
 
 /**
  * Shown above the models of a provider that isn't set up on this machine. The models stay
@@ -154,6 +154,7 @@ function Row({
   favorite,
   hidden,
   custom,
+  blocked,
   onPick,
   onToggleFavorite,
   onToggleHidden,
@@ -164,32 +165,63 @@ function Row({
   favorite: boolean;
   hidden: boolean;
   custom: boolean;
+  /** Blocked for this project by its data-use opt-in (#81): shown, but not pickable. */
+  blocked?: boolean;
   onPick: (row: ModelRow) => void;
   onToggleFavorite?: (row: ModelRow) => void;
   onToggleHidden?: (row: ModelRow) => void;
 }) {
   const { model, provider } = row;
+  const unavailable = modelAvailability(model);
+  const blockedNote = blocked
+    ? " Blocked for this project: it may train on what it is sent (allow open/free models in Settings → General → Model data use to use it)."
+    : "";
   return (
     <CommandPrimitive.Item
       value={row.key}
       onSelect={() => onPick(row)}
-      title={model.description ? `${model.label}: ${model.description}` : model.label}
+      title={`${
+        !unavailable.ready
+          ? `${model.label}: ${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\`` : ""}`
+          : model.description
+            ? `${model.label}: ${model.description}`
+            : model.label
+      }${blockedNote}`}
       data-checked={selected}
       data-hidden={hidden || undefined}
+      data-unavailable={!unavailable.ready || undefined}
       className="group flex min-h-10 py-2 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
     >
       <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-        <span className={cn("wrap-anywhere font-medium", hidden && "text-muted-foreground")}>
+        <span
+          className={cn(
+            "wrap-anywhere font-medium",
+            (hidden || blocked || !unavailable.ready) && "text-muted-foreground",
+          )}
+        >
           {model.label}
           <span className="sr-only">, {provider.displayName}</span>
         </span>
+        {!unavailable.ready && (
+          <span
+            title={`${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\` first` : ""}`}
+            className="shrink-0 rounded border border-status-waiting/50 px-1 text-3xs font-medium text-status-waiting"
+          >
+            unavailable
+          </span>
+        )}
         {model.isDefault && provider.models.length > 1 && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Default
           </span>
         )}
         <DataPolicyBadge model={model} />
+        {blocked && (
+          <span className="shrink-0 rounded border border-status-waiting/50 px-1 text-3xs font-medium text-status-waiting">
+            Blocked
+          </span>
+        )}
         {custom && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Custom
@@ -266,6 +298,7 @@ export function ModelList({
   isFavorite,
   isHidden,
   isCustom,
+  isBlocked,
   hiddenToggle,
   onPick,
   onToggleFavorite,
@@ -290,6 +323,8 @@ export function ModelList({
   isHidden?: (row: ModelRow) => boolean;
   /** A model id the user added, not one the provider lists. */
   isCustom?: (row: ModelRow) => boolean;
+  /** Blocked for this project by its data-use opt-in (#81): marked, and `onPick` refuses it. */
+  isBlocked?: (row: ModelRow) => boolean;
   /** A trailing row that reveals (or hides again) the tab's hidden models. */
   hiddenToggle?: { count: number; shown: boolean; onToggle: () => void };
   onPick: (row: ModelRow) => void;
@@ -359,6 +394,7 @@ export function ModelList({
               favorite={isFavorite?.(row) ?? false}
               hidden={isHidden?.(row) ?? false}
               custom={isCustom?.(row) ?? false}
+              blocked={isBlocked?.(row) ?? false}
               onPick={onPick}
               onToggleFavorite={onToggleFavorite}
               onToggleHidden={onToggleHidden}

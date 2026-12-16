@@ -44,6 +44,8 @@ export interface FixtureWorkItem {
   attempts?: number;
   /** Minutes since it entered its current step (`stepSince`); a few minutes by default. */
   stepMinutesAgo?: number;
+  /** When the work is due (#31); absent: no due date. */
+  dueAt?: string | null;
   note?: string;
   reason?: string;
   failureKind?: FactoryFailureKind;

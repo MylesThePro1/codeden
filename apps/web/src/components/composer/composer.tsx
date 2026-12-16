@@ -19,7 +19,12 @@ import {
   isSendKey,
 } from "./composer-box";
 import { SessionOptions } from "./session-options";
-import { SuggestionMenu, suggestionOptionId, suggestionStatus } from "./suggestion-menu";
+import {
+  type Suggestion,
+  SuggestionMenu,
+  suggestionOptionId,
+  suggestionStatus,
+} from "./suggestion-menu";
 import { applyTrigger } from "./trigger";
 import { type SuggestionSource, useSuggestions } from "./use-suggestions";
 
@@ -76,9 +81,20 @@ export function Composer({
     onSend(draftInput(draft), override ?? (running ? (canSteer ? mode : "queue") : "send"));
   };
 
-  const pick = (insert: string) => {
-    if (!suggestions.trigger) return;
-    const next = applyTrigger(draft.text, caret, suggestions.trigger, insert);
+  const pick = async (s: Suggestion) => {
+    const trig = suggestions.trigger;
+    if (!trig) return;
+    let insert = s.insert;
+    if (s.resolveInsert) {
+      try {
+        insert = await s.resolveInsert();
+      } catch (e) {
+        toast.error("Couldn't attach that thread", { description: (e as Error).message });
+        return;
+      }
+    }
+    const current = getDraft(useComposerStore.getState(), draftKey).text;
+    const next = applyTrigger(current, caret, trig, insert);
     setText(draftKey, next.text);
     requestAnimationFrame(() => {
       ref.current?.setSelectionRange(next.caret, next.caret);
@@ -102,7 +118,7 @@ export function Composer({
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         const s = suggestions.items[suggestions.active];
-        if (s) pick(s.insert);
+        if (s) void pick(s);
         return;
       }
       if (e.key === "Escape") {
@@ -148,7 +164,7 @@ export function Composer({
               items={suggestions.items}
               active={suggestions.active}
               onHover={suggestions.setActive}
-              onPick={(s) => pick(s.insert)}
+              onPick={(s) => void pick(s)}
             />
           )}
           {/* Always mounted, so screen readers pick up the count the moment the menu opens. */}

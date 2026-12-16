@@ -12,6 +12,7 @@ import type {
   ConflictRecord,
   CreateProjectRequest,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -103,6 +104,8 @@ export type TranscriptWatchMessage =
 export interface TranscriptSearchRequest {
   q: string;
   projectId?: string;
+  /** Only this session (the in-session prompt jump). */
+  sessionId?: string;
   /** Only sessions with this role. */
   role?: Role;
   /** False leaves out archived sessions (they are included by default). */
@@ -283,6 +286,11 @@ export interface CodeDenClient {
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
+  /**
+   * Today's Control summary (#33): per project what went live, what is stuck and why, and
+   * what needs an answer from the owner, in plain words across all projects.
+   */
+  dailyControlSummary(): Promise<DailyControlSummary>;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;
