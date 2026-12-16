@@ -6,6 +6,7 @@ import {
   McpStdioEnv,
 } from "../agent-config-mcp-test";
 import { AppTestCommandResults, AppTestCommands } from "../app-test";
+import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
@@ -338,6 +339,36 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
+  /**
+   * Start a background command (#86) in the session's folder and answer at once with its
+   * snapshot: the runner owns the process tree and emits `background.completed` when it ends,
+   * however many turns later. Fails with `cwd_missing` when the folder is gone and
+   * `background_cap` — naming `limit`, the concurrent cap the server computed (2, or 1 while
+   * the machine is busy) — when the session already runs that many.
+   */
+  z.object({
+    name: z.literal("background.start"),
+    sessionId: Id,
+    cwd: z.string().min(1),
+    command: z.string().min(1),
+    /** What to call it in notices; the command line (shortened) when omitted. */
+    label: z.string().min(1).max(80).optional(),
+    /** Kill its tree after this long. Default `BACKGROUND_DEFAULT_TIMEOUT_MS`. */
+    timeoutMs: z.int().positive().max(BACKGROUND_MAX_TIMEOUT_MS).optional(),
+    /** Concurrent commands allowed for the session; default `BACKGROUND_LIMIT`. */
+    limit: z.int().positive().max(20).optional(),
+    /**
+     * Add `CI=true` as agent sessions and checks get it (§4.2). Default true; false
+     * (`Project.agentCiEnv` off) adds nothing.
+     */
+    ciEnv: z.boolean().optional(),
+  }),
+  /** A background command's current snapshot (tail, state, exit code), by id. */
+  z.object({ name: z.literal("background.poll"), sessionId: Id, commandId: Id }),
+  /** Kill a background command's whole tree, orphans included. */
+  z.object({ name: z.literal("background.stop"), sessionId: Id, commandId: Id }),
+  /** Kill every background tree the session still has running (`session.stop` does this too). */
+  z.object({ name: z.literal("background.stopSession"), sessionId: Id }),
   /** Snapshot the worktree into `refs/codeden/checkpoints/<session>/<n>` (§9). */
   z.object({
     name: z.literal("git.checkpoint"),
@@ -518,6 +549,10 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  "background.start": BackgroundCommand,
+  "background.poll": BackgroundCommand,
+  "background.stop": BackgroundCommand,
+  "background.stopSession": z.object({ stopped: z.int().nonnegative() }),
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),
