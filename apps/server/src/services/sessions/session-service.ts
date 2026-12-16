@@ -621,17 +621,21 @@ export class SessionService {
   async interrupt(id: string): Promise<void> {
     const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
-    // Between turns, Stop ends the session's check run: no turn is running to interrupt.
-    if (await this.checkRuns?.cancel(id, "stopped")) return;
-    // …and its background trees (#86): Stop ends them in every case — between turns that is
-    // the whole request; during a turn the provider interrupt below still runs as well.
+    // Stop ends the check run AND the background trees (#86 review): neither is skipped for
+    // the other. Between turns that is the whole request — a check run only ever happens
+    // between turns, so cancelling one also settles it. Backgrounds stopped during a turn
+    // fall through to the provider interrupt below, which still runs beside them.
+    let handled = false;
+    if (await this.checkRuns?.cancel(id, "stopped")) handled = true;
     if (
       (await this.backgrounds?.stopForInterrupt(id)) &&
+      !handled &&
       session.status !== "running" &&
       session.status !== "waiting"
     ) {
-      return;
+      handled = true;
     }
+    if (handled) return;
     await this.runnerOf(id)
       .request({ name: "session.interrupt", sessionId: id })
       .catch((e) => {

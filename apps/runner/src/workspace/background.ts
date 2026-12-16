@@ -260,12 +260,14 @@ export class BackgroundRegistry {
     await entry.done.catch(() => undefined);
     if (entry.treeKilled || entry.pid === undefined || !entry.life) return;
     entry.treeKilled = true;
-    // A running command's abort already ended its tree in the supervisor before its result
-    // settled; a finished command's leftovers (and anything remembered from snapshots) go here.
+    // A running command's abort already ended its tree in the supervisor, before its result
+    // settled — but that table read can miss a grandchild whose parent exited before the
+    // abort (unreachable from the shell's pid by then). The descendants remembered from
+    // snapshots while it ran are ended by pid + start time in every case (#86 review).
     if (!wasRunning) {
       await killTreeAndOrphans(entry.pid, entry.life).catch(() => undefined);
-      await this.killSeen(entry);
     }
+    await this.killSeen(entry);
   }
 
   /**

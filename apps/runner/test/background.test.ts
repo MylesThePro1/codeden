@@ -197,6 +197,64 @@ describe("background commands on the runner (#86)", () => {
     expect(() => restarted.poll("s1", command.id)).toThrow(/No background command/);
   });
 
+  it("stopping a running command kills a grandchild whose parent already exited", async () => {
+    // spawn.js starts grandchild G, lingers (so a snapshot remembers G), then exits;
+    // the shell moves on to long.js, so the command is still running when G is orphaned
+    // (its parent id names a dead process — unreachable from the shell's pid at stop).
+    const grandchildFile = join(dir, "grandchild.pid");
+    const spawn = script(
+      "spawn.js",
+      `
+const { spawn } = require("node:child_process");
+const g = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+  stdio: "ignore",
+  detached: true,
+});
+g.unref();
+require("node:fs").writeFileSync(${JSON.stringify(grandchildFile)}, String(g.pid));
+require("node:fs").writeFileSync(${JSON.stringify(join(dir, "spawn.pid"))}, String(process.pid));
+console.log("spawned");
+setTimeout(() => {}, 8000);
+`,
+    );
+    const long = script("long.js", `setTimeout(() => {}, 60000);`);
+    const command = registry.start({
+      name: "background.start",
+      sessionId: "s1",
+      cwd: dir,
+      command: `${spawn} && ${long}`,
+      label: "chained",
+    });
+    const readPid = (file: string) =>
+      until(() => {
+        try {
+          return readFileSync(file, "utf8").trim() || undefined;
+        } catch {
+          return undefined;
+        }
+      }, 30_000);
+    const grandchildPid = Number(await readPid(grandchildFile));
+    const intermediatePid = Number(await readPid(join(dir, "spawn.pid")));
+    expect(isAlive(grandchildPid)).toBe(true);
+
+    // The snapshot remembers G while its parent still lives…
+    const entries = (registry as unknown as { entries: Map<string, { seen: Set<number> }> })
+      .entries;
+    await until(
+      () => (entries.get(command.id)?.seen.has(grandchildPid) ? true : undefined),
+      90_000,
+    );
+    // …then the intermediate exits and the command runs on without it.
+    expect(await waitForExit(intermediatePid, 30_000)).toBe(true);
+    expect(registry.poll("s1", command.id).state).toBe("running");
+    expect(isAlive(grandchildPid)).toBe(true);
+
+    const stopped = await registry.stop("s1", command.id);
+    expect(stopped.state).toBe("stopped");
+    expect(await waitForExit(command.pid as number, 10_000)).toBe(true);
+    expect(await waitForExit(grandchildPid, 10_000)).toBe(true);
+  });
+
   it("a session stop kills its trees, and what a finished command left running", async () => {
     const pidFile = join(dir, "child.pid");
     const running = registry.start({

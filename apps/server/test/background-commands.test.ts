@@ -29,13 +29,13 @@ afterAll(async () => {
 });
 
 /** An MCP client for a session, talking to the runner's local proxy as agents do (§4.4). */
-async function connect(sessionId: string): Promise<Client> {
-  const url = h.server.runner?.mcpProxyUrl;
+async function connect(sessionId: string, hh: Harness = h): Promise<Client> {
+  const url = hh.server.runner?.mcpProxyUrl;
   if (!url) throw new Error("no proxy url");
-  const token = h.server.services.mcpTokens.mint({
+  const token = hh.server.services.mcpTokens.mint({
     role: "agent",
     sessionId,
-    projectId: h.projectId,
+    projectId: hh.projectId,
   });
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
@@ -50,8 +50,8 @@ const text = (result: Awaited<ReturnType<Client["callTool"]>>) =>
   (result.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
 
 /** The snapshot items of a session (notice cards, the wake message, the agent's reply). */
-async function snapshotItems(sessionId: string) {
-  const snap = (await h.api("GET", `/sessions/${sessionId}/snapshot`)).body as {
+async function snapshotItems(sessionId: string, hh: Harness = h) {
+  const snap = (await hh.api("GET", `/sessions/${sessionId}/snapshot`)).body as {
     items: Array<{ item: Record<string, unknown> }>;
   };
   return snap.items.map((i) => i.item);
@@ -77,8 +77,8 @@ const alive = (pid: number | undefined): boolean => {
 };
 
 /** Write a script into the session's folder and the shell command that runs it with this node. */
-function scriptIn(sessionId: string, name: string, body: string): string {
-  const cwd = h.server.services.sessionRepo.get(sessionId).cwd;
+function scriptIn(sessionId: string, name: string, body: string, hh: Harness = h): string {
+  const cwd = hh.server.services.sessionRepo.get(sessionId).cwd;
   writeFileSync(join(cwd, name), body);
   return `"${process.execPath}" ${name}`;
 }
@@ -286,6 +286,72 @@ describe("background commands (#86)", () => {
     const archived = await h.api("POST", `/sessions/${sessionId}/archive`, { force: true });
     expect(archived.status, JSON.stringify(archived.body)).toBe(200);
     await waitUntil(() => (!alive(polled.pid) ? true : undefined));
+  });
+
+  it("Stop ends both a running check and background trees, not just one", async () => {
+    // A second harness whose project hangs its only check after the turn.
+    const h2 = await startHarness(
+      {},
+      {
+        "hang.js": "setTimeout(() => {}, 60000);",
+        ".codeden/project.json": JSON.stringify({ checks: ["node hang.js"] }),
+      },
+    );
+    try {
+      const startRes = await h2.api("POST", "/sessions", {
+        projectId: h2.projectId,
+        provider: "fake",
+        purpose: "work with a hanging check",
+        input: { text: "work with a hanging check" },
+        untilChecksPass: true,
+      });
+      const startedSession = StartSessionResponse.parse(startRes.body);
+      if (startedSession.status !== "started")
+        throw new Error(`not started: ${startedSession.status}`);
+      const sessionId = startedSession.sessionId;
+      await waitUntil(async () =>
+        (await h2.detail(sessionId)).session.status === "idle" ? true : undefined,
+      );
+      // The check run is in progress on its card…
+      await waitUntil(async () => {
+        const items = await snapshotItems(sessionId, h2);
+        return items.some((i) => i["code"] === "check_run" && i["status"] === "in_progress")
+          ? true
+          : undefined;
+      });
+      // …and a background sleeper runs beside it.
+      const client = await connect(sessionId, h2);
+      const sleeper = scriptIn(sessionId, "both.mjs", `setTimeout(() => {}, 60000);`, h2);
+      const started = await client.callTool({
+        name: "run_background",
+        arguments: { command: sleeper, label: "both" },
+      });
+      expect(started.isError).toBeFalsy();
+      const commandId = /bg-[0-9a-f-]{36}/.exec(text(started))?.[0] as string;
+      await client.close();
+      const polled = await h2.server.services.backgrounds.poll(sessionId, commandId);
+      expect(alive(polled.pid)).toBe(true);
+
+      const res = await h2.api("POST", `/sessions/${sessionId}/interrupt`, {});
+      expect(res.status).toBe(200);
+      // Both dead: the background pid is gone…
+      await waitUntil(() => (!alive(polled.pid) ? true : undefined));
+      // …and the check card ended as stopped, not still running.
+      await waitUntil(async () => {
+        const items = await snapshotItems(sessionId, h2);
+        const card = items.find((i) => i["code"] === "check_run");
+        return card?.["status"] === "completed" &&
+          (card["data"] as { outcome?: string })?.outcome === "stopped"
+          ? true
+          : undefined;
+      });
+      const bgCardItem = (await snapshotItems(sessionId, h2)).find(
+        (i) => i["id"] === `background-${commandId}`,
+      );
+      expect(bgCardItem).toBeTruthy();
+    } finally {
+      await h2.close();
+    }
   });
 });
 
