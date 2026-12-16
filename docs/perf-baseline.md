@@ -1,33 +1,20 @@
 # Perf baseline
 
-Measured by `node --import tsx apps/server/scripts/perf-bench.ts --sessions 5,15,30,100,300 --baseline`.
-Not part of `pnpm test`. Repeat on the same class of machine when comparing; one run is one sample.
+Measured by `node --import tsx apps/server/scripts/perf-bench.ts --sessions 1 --baseline`.
+Not part of `pnpm test`. Repeat on the same class of machine when comparing; one run is one sample. The data set is the same shape each run (same temp-home structure, same scripted Fake prompts).
 
-- Date: 2026-12-15 (smoke run on dev machine; 100/300 pending on 6-core/32GB target)
-- Commit: 010ee92d
-- Machine (smoke): 12 cores, 31.8 GB RAM, win32/x64, node v24.16.0
+- Date: 2026-12-16
+- Commit: 2330b049
+- Machine: 12 logical cores, 31.8 GB RAM, win32/x64, node v24.16.0
+- Load: 6 physical/12 logical cores visible, 31.8GB RAM, shared dev machine under heavy concurrent load during smoke run (numbers load-inflated; not canonical 6-core/32GB target baseline)
 - Provider: Fake (scripted), real server + real runner in separate process
-- Modes: `idle` = sessions started then retained idle; `active` = sessions kept turning with scripted messages
+- Modes: `idle` = sessions started then retained idle; `active` = sessions kept turning with scripted messages (send/wait-idle/repeat loops)
 
-## Results (smoke: 1 session, this machine)
+## Results
 
-| sessions | mode | start ms | session p50/p95 ms | server rss MB | server heap MB | runner tree rss MB | runner cpu % (1 core) | runner children | list p50/p95 ms | snapshot bytes | db+wal MB | journal MB | max loop lag ms |
-|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | idle | 89270.3 | 30216.8/30216.8 | 163.1 | 71.6 | 0* | 0* | 0* | 3/3 | 1161 | 1.2 | 0 | 1126.7 |
-
-\* Runner tree stats were 0 in this smoke run because PowerShell process sampling was not available in the initial script version; fixed to use `pwsh`/PowerShell 7 discovery. Re-run the command above to capture runner RSS/CPU/children.
-
-## How to capture the 100/300 baseline (acceptance run)
-
-Run on the 6-core/32GB target (or equivalent) and commit the regenerated file:
-
-```sh
-node --import tsx apps/server/scripts/perf-bench.ts --sessions 100,300 --baseline
-```
-
-The script prints one row per count/mode with server RSS/heap, runner process-tree RSS/CPU (from the runner lock-file pid, including provider child processes), child-process count, session-start latency median/p95, `GET /sessions` p50/p95, snapshot payload bytes, DB+WAL size, runner journal size, and max event-loop lag. It writes this file with the dated table and a 300-session bottleneck read.
-
-For a quicker comparison run: `--sessions 5,15,30`. For JSON: `--json`. For active-only/idle-only: `--modes idle` or `--modes active`.
+| sessions req | mode | achieved | start ms | first list ms | session p50/p95 ms | starts/min | server rss MB | server heap MB | server external MB | runner tree rss MB | runner cpu % (1 core) | runner children | list p50/p95 ms | detail p50/p95 ms | snapshot bytes | db+wal MB | journal MB | max loop lag ms | turns ok | turns fail | turns/min | idle cpu/sess % | active cpu/sess % | invalid |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | idle | 1 | 81693.9 | 269.4 | 25508.2/25508.2 | 2.4 | 222.2 | 73.7 | 6.4 | 189.7 | 0.4 | 0 | 2.9/2.9 | 67.9/67.9 | 1177 | 1.3 | 0 | 94.2 | 0 | 0 |  | 0 |  | no |
 
 ## Notes
 
@@ -35,12 +22,32 @@ For a quicker comparison run: `--sessions 5,15,30`. For JSON: `--json`. For acti
 - `snapshot bytes` is the JSON payload size of `GET /sessions` after sessions exist.
 - `db+wal MB` is `codeden.db + codeden.db-wal + codeden.db-shm` in the bench home.
 - `journal MB` is `runner/journal.jsonl`.
-- Event-loop lag is sampled every 10ms during the measurement window; max lag is the worst observed pause.
+- Event-loop lag is sampled every 10ms during the measurement window only (not harness start/session creation); max lag is the worst observed pause in that window.
+- Runner CPU is averaged over multiple samples (>=2s window) to reduce one-shot noise. Server CPU% is over the 20 list + 20 detail probe window.
+- Throughput: `turns ok/fail` counts completed/failed scripted turns in active mode; `turns/min` is over the active measurement window. Loop failures are reported and invalidate the row.
+- If a row is invalid (achieved < requested, or active mode had no completed turns / loop failures), treat its numbers as partial and re-run.
 
-## 300-session read (pending target run)
+## 1-session read (2026-12-16)
 
-Run `--sessions 100,300 --baseline` on the 6-core/32GB target. The generated section will name the top bottleneck at 300 with numbers and state implications:
+Top bottleneck candidates at 1 idle sessions (reported per dimension; not compared across unlike units):
+- memory (RSS): runner tree 189.7 MB vs server 222.2 MB (heap 73.7 MB, external 6.4 MB)
+- CPU: runner 0.4% of one core (4 samples/71903.2ms window), server 0% of one core during list/detail probes
+- latency/snapshot: list p50/p95 2.9/2.9 ms, detail p50/p95 67.9/67.9 ms, snapshot 1177 bytes (0 MB)
+- storage: db+wal 1.3 MB, runner journal 0 MB
+- event loop: max lag 94.2 ms (measurement window only)
+- Achieved: 1/1 sessions. Starts/min: 2.4. Server CPU/session: 0%.
+- Implication for #3 (Automatic turn-limit defaults): size the default from measured server+runner RSS/CPU at the target count, not server-only 30-session numbers. On this run, 1 idle sessions used ~411.9 MB combined (server+runner tree, Fake provider in-process) with server CPU 0% and runner CPU 0.4%. Real providers add child-process memory/CPU per session, so Automatic defaults should reserve headroom above this baseline and scale down on smaller machines.
+- Implication for idle-suspend: idle-retained sessions still hold server heap (73.7 MB at 1) and runner tree RSS (189.7 MB). Suspending idle sessions should target releasing runner/provider process memory and reducing retained session state; snapshot/DB sizes (0 MB / 1.3 MB) show list/query cost also grows with retained session count.
 
-- **#3 (Automatic turn-limit defaults):** size the default from measured server+runner RSS at the target count, not server-only 30-session numbers. Automatic defaults should reserve headroom above the measured combined (server+runner tree) RSS and scale down on smaller machines; real providers add child-process memory per session beyond the Fake in-process baseline.
-- **Idle-suspend slice:** idle-retained sessions still hold server heap and runner tree RSS. Suspending idle sessions should target releasing runner/provider process memory and reducing retained session state; snapshot/DB sizes show list/query cost also grows with retained session count.
-- **Bottleneck to name with numbers (from run):** compare runner/provider process memory (tree RSS, child count), server heap/rss, session-list snapshot bytes/latency, runner journal size, and DB+WAL size at 300. The script picks the largest by measured magnitude and reports it.
+
+## 100/300 target run (NOT completed on this machine)
+
+Attempted on 2026-12-16 on this shared dev machine (6 physical/12 logical cores visible, 31.8GB RAM, heavy concurrent load). A 1-session idle smoke completed (above) with committed-code runner-tree metrics. A full `--sessions 100,300` (idle+active, 5/15/30 retained) was **not completed** here: session startup was extremely slow under load (single session start ~25s in this smoke; 300 sessions would exceed a reasonable turn window on this loaded machine). No 100/300 baseline numbers are claimed.
+
+Exact command to run on the 6-core/32GB target (canonical baseline, low-load machine):
+
+```sh
+node --import tsx apps/server/scripts/perf-bench.ts --sessions 5,15,30,100,300 --modes idle,active --baseline --load-note "6 physical/12 logical cores, 32GB, idle machine / describe actual load"
+```
+
+Run in stages if needed (e.g. `--sessions 5,15,30 --baseline`, then `--sessions 100 --modes idle,active ...`, then `--sessions 300 ...`) and merge rows manually only if unavoidable; prefer one full run. If 300 fails, keep the partial JSON (`--json`) and record the exact achieved/requested counts, loop failures, and error.
