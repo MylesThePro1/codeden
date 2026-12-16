@@ -109,7 +109,7 @@ function opencodeStatus(over: Partial<ProviderStatus> = {}): ProviderStatus {
 }
 
 /** Availability driven by a fake runner whose detection the test swaps between rounds. */
-function fakeRunnerAvailability(clock: () => number) {
+function fakeRunnerAvailability(clock: () => number, serving = false) {
   let status = opencodeStatus({ connectedSubProviders: ["anthropic"] });
   const a = new ProviderAvailability({
     runner: {
@@ -117,6 +117,7 @@ function fakeRunnerAvailability(clock: () => number) {
       request: async () => ({ statuses: [status] }),
     } as never,
     now: () => new Date(clock()),
+    serving: () => serving,
   });
   return {
     a,
@@ -186,6 +187,94 @@ describe("sign-in back-off clears on a fresh detection (#63)", () => {
     );
     await a.detectNow();
     expect(a.unavailable("opencode", { model: "openai/gpt-6.1-terra-healthcare" })).toBeNull();
+  });
+});
+
+// #123: a detection failure is not evidence of absence. Only a binary absent from every
+// lookup path counts as not installed; a copy found but unverified (or a probe that
+// failed) surfaces its real error and stays runnable, and a provider serving sessions
+// is installed however a fresh detection fails.
+describe("detection failures are not absence (#123)", () => {
+  const notInstalled = () =>
+    opencodeStatus({
+      installed: false,
+      version: null,
+      executablePath: null,
+      loggedIn: null,
+      supported: false,
+      connectedSubProviders: undefined,
+      issues: [
+        {
+          code: "not_installed",
+          message: "OpenCode is not installed (no `opencode` on PATH or in its install folder).",
+          fix: { kind: "install", command: "npm install -g @opencode/cli" },
+        },
+      ],
+    });
+
+  it("(a) no binary anywhere: accurate not-installed", async () => {
+    const { a, setStatus } = fakeRunnerAvailability(() => now);
+    setStatus(notInstalled());
+    await a.detectNow();
+    expect(a.runnable("opencode", "OpenCode")).toMatchObject({
+      runnable: false,
+      reason: "not installed",
+    });
+  });
+
+  it("a found-but-broken binary is 'installed but broken', never 'not installed'", async () => {
+    const { a, setStatus } = fakeRunnerAvailability(() => now);
+    setStatus(
+      opencodeStatus({
+        installed: false,
+        version: null,
+        executablePath: null,
+        loggedIn: null,
+        supported: false,
+        issues: [
+          {
+            code: "broken_install",
+            message: "OpenCode is installed but broken: `/bin/opencode` exited with code 1.",
+            fix: { kind: "install", command: "npm install -g @opencode/cli" },
+          },
+        ],
+      }),
+    );
+    await a.detectNow();
+    const runnable = a.runnable("opencode", "OpenCode");
+    expect(runnable.runnable).toBe(false);
+    expect(runnable.reason).toBe("installed but broken");
+    expect(runnable.message).not.toContain("is not installed");
+  });
+
+  it("(b) binary present, health/probe check failed: retry offered, not 'not installed'", async () => {
+    const { a, setStatus } = fakeRunnerAvailability(() => now);
+    // The binary runs and answers `--version`, but the probe of its private server failed
+    // (wedged or timed out): detection reports the real failure with `loggedIn: null`.
+    setStatus(
+      opencodeStatus({
+        loggedIn: null,
+        authMethod: null,
+        account: null,
+        connectedSubProviders: undefined,
+        issues: [
+          {
+            code: "detect_failed",
+            message: "Could not read OpenCode's providers: OpenCode did not answer within 20000ms",
+          },
+        ],
+      }),
+    );
+    await a.detectNow();
+    expect(a.runnable("opencode", "OpenCode").runnable).toBe(true);
+  });
+
+  it("(c) serving sessions: never 'not installed', even if a fresh detection fails", async () => {
+    const { a, setStatus } = fakeRunnerAvailability(() => now, true);
+    setStatus(notInstalled());
+    await a.detectNow();
+    expect(a.runnable("opencode", "OpenCode").runnable).toBe(true);
+    expect(a.unavailable("opencode")).toBeNull();
   });
 });
 
