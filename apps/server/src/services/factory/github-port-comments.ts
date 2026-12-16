@@ -1,3 +1,4 @@
+import type { GithubAuthorAssociation, GithubLabelApplication } from "@codeden/contracts";
 import type { GithubService } from "../github/github-service";
 import { authorAssociation } from "../github/graphql";
 import { isCodedenComment } from "../github/issues";
@@ -43,6 +44,66 @@ export async function commenters(
     ]);
     return [...conversation, ...reviews, ...inline].map(commenter);
   });
+}
+
+/**
+ * Who applied or removed each label on an issue, in order (`label-trust.ts`): the issue events
+ * name the applier, and their relation to the repository comes from their collaborator
+ * permission (the repository owner needs no lookup). An applier GitHub won't describe counts
+ * as having no relation beyond the account itself: the trust check fails closed.
+ */
+export async function labelApplications(
+  github: GithubService,
+  projectId: string,
+  number: number,
+): Promise<GithubLabelApplication[]> {
+  const { owner, repo } = github.githubRepo(projectId);
+  const events = await github.client.run(async (o) =>
+    o.paginate(o.rest.issues.listEvents, { owner, repo, issue_number: number, per_page: 100 }),
+  );
+  const applied = events.flatMap((e) => {
+    if (e.event !== "labeled" && e.event !== "unlabeled") return [];
+    if (!("label" in e)) return [];
+    const name = e.label?.name;
+    if (typeof name !== "string" || !name) return [];
+    return [{ label: name, applied: e.event === "labeled", login: e.actor?.login ?? null }];
+  });
+  const logins = [...new Set(applied.flatMap((e) => (e.login ? [e.login] : [])))];
+  const association = new Map<string, GithubAuthorAssociation>();
+  for (const login of logins) {
+    if (login.toLowerCase() === owner.toLowerCase()) {
+      association.set(login, "owner");
+      continue;
+    }
+    try {
+      const permission = await github.client.run(
+        async (o) =>
+          (
+            await o.rest.repos.getCollaboratorPermissionLevel({
+              owner,
+              repo,
+              username: login,
+            })
+          ).data.permission,
+      );
+      association.set(
+        login,
+        permission === "admin"
+          ? "owner"
+          : permission === "write" || permission === "maintain"
+            ? "collaborator"
+            : "none",
+      );
+    } catch {
+      association.set(login, "none");
+    }
+  }
+  return applied.map((e) => ({
+    label: e.label,
+    applied: e.applied,
+    login: e.login,
+    association: association.get(e.login ?? "") ?? "none",
+  }));
 }
 
 /** A conversation comment on an issue or pull request. */

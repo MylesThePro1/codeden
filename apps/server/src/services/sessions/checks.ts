@@ -9,7 +9,9 @@ import {
   type MessageSender,
   type Role,
   type Session,
+  type SessionAppTest,
   type SessionChecks,
+  sessionAppTestOf,
   type UpdateSessionRequest,
   type UserInput,
 } from "@codeden/contracts";
@@ -39,6 +41,19 @@ export function freezeChecks(
     untilPass: loop.untilPass ?? false,
     maxRounds: loop.maxRounds ?? DEFAULT_CHECK_ROUNDS,
   };
+}
+
+/**
+ * The app-test config a new session freezes (#96): its saved test and dev server, read once
+ * from the project's own folder, never a worktree. Null for role sessions and when the
+ * project has neither.
+ */
+export function freezeAppTest(
+  projectPath: string | null | undefined,
+  role: Role,
+): SessionAppTest | null {
+  if (role !== "agent" || !projectPath) return null;
+  return sessionAppTestOf(readProjectConfig(projectPath));
 }
 
 /**

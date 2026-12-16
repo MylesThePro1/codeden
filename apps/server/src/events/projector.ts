@@ -9,6 +9,7 @@ import {
   sessionToRow,
 } from "../db/rows";
 import {
+  appTestRuns,
   artifacts,
   automationRuns,
   automations,
@@ -114,6 +115,23 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "artifact.created":
       tx.insert(artifacts).values(e.payload.artifact).onConflictDoNothing().run();
       return [];
+    case "app_test.run": {
+      const { run } = e.payload;
+      const row = {
+        id: run.id,
+        sessionId: run.sessionId,
+        projectId: run.projectId,
+        state: run.state,
+        run,
+        startedAt: run.startedAt,
+        endedAt: run.endedAt ?? null,
+      };
+      tx.insert(appTestRuns)
+        .values(row)
+        .onConflictDoUpdate({ target: appTestRuns.id, set: row })
+        .run();
+      return [];
+    }
     case "session.setup":
     case "checkpoint.created":
     case "message.queued":

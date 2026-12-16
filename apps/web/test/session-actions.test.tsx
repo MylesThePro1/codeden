@@ -5,6 +5,7 @@ import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import type { RowMenuAction, RowMenuEntry } from "@/components/shell/sidebar/row-menu";
 import { sessionMenuEntries } from "@/components/shell/sidebar/session-menu";
 import { forkableTurn } from "@/components/thread/fork-from-here";
+import { RewindButton, rewindableTurn } from "@/components/thread/rewind";
 import { createMockClient } from "@/lib/api/mock";
 import { sessions as fixtureSessions } from "@/lib/api/mock/fixtures/sessions";
 import { compactBlocked, compactSupported } from "@/lib/compact-session";
@@ -15,6 +16,8 @@ import {
   forkBlocked,
   forkSupported,
   NOT_A_REPO_ACTION_REASON,
+  rewindBlocked,
+  rewindConversationSupported,
   type SessionActions,
   sessionLink,
   useForkSession,
@@ -398,6 +401,117 @@ describe("useSessionActions", () => {
     // An earlier turn without a fork point, and a subagent's turn, can't be forked from.
     expect(forkableTurn(s, row({}))).toBe(false);
     expect(forkableTurn(s, row({ threadId: "t-child", forkPoint: "fp-1" }))).toBe(false);
+  });
+
+  it("disables a conversation rewind with its reason where the provider can't rewind", () => {
+    const idle: Session = {
+      ...session("s-search"),
+      status: "idle",
+      resumeToken: "tok-1",
+      archivedAt: null,
+    };
+    const caps = (rewind?: boolean) =>
+      ({ id: "other", displayName: "Other", capabilities: { rewind } }) as never;
+    expect(rewindConversationSupported(caps(true))).toBe(true);
+    expect(rewindConversationSupported(caps(false))).toBe(false);
+    expect(rewindConversationSupported(caps())).toBe(false);
+    expect(rewindConversationSupported(undefined)).toBe(false);
+    // Unsupported: the conversation options carry the reason; code-only needs no provider.
+    expect(rewindBlocked(idle, caps(false), "conversation")).toMatch(/can't rewind a conversation/);
+    expect(rewindBlocked(idle, caps(false), "both")).toMatch(/Other can't rewind a conversation/);
+    expect(rewindBlocked(idle, caps(false), "code")).toBeNull();
+    expect(rewindBlocked(idle, undefined, "conversation")).toMatch(/can't rewind a conversation/);
+    // Supported and idle: every scope can run.
+    expect(rewindBlocked(idle, caps(true), "conversation")).toBeNull();
+    expect(rewindBlocked(idle, caps(true), "both")).toBeNull();
+    // Between turns only, and only once a conversation exists.
+    expect(rewindBlocked({ ...idle, status: "running" }, caps(true), "both")).toMatch(
+      /running turn/,
+    );
+    expect(rewindBlocked({ ...idle, resumeToken: null }, caps(true), "conversation")).toMatch(
+      /No conversation/,
+    );
+    expect(
+      rewindBlocked({ ...idle, archivedAt: "2026-11-15T10:00:00Z" }, caps(true), "code"),
+    ).toMatch(/archived/);
+  });
+
+  it("offers a rewind on finished root turns only", () => {
+    const s = { ...session("s-search"), rootThreadId: "t-root" };
+    const row = (patch: { threadId?: string; status?: "completed" | "running" }) =>
+      ({
+        key: "end:u1",
+        type: "turn-end",
+        filesChanged: 0,
+        durationMs: null,
+        latest: false,
+        turn: {
+          id: "u1",
+          threadId: patch.threadId ?? "t-root",
+          status: patch.status ?? "completed",
+          startedAt: "2026-11-12T10:00:00.000Z",
+          completedAt: "2026-11-12T10:01:00.000Z",
+          error: null,
+          forkPoint: null,
+        },
+      }) as const;
+    expect(rewindableTurn(s, row({}))).toBe(true);
+    expect(rewindableTurn(s, row({ status: "running" }))).toBe(false);
+    expect(rewindableTurn(s, row({ threadId: "t-child" }))).toBe(false);
+  });
+
+  it("lists what a code rewind would lose in the dialog, and refuses dirty trees there", async () => {
+    const row = {
+      key: "end:u1",
+      type: "turn-end",
+      filesChanged: 0,
+      durationMs: null,
+      latest: true,
+      turn: {
+        id: "u1",
+        threadId: "t-export",
+        status: "completed",
+        startedAt: "2026-11-12T10:00:00.000Z",
+        completedAt: "2026-11-12T10:01:00.000Z",
+        error: null,
+        forkPoint: "fp-1",
+      },
+    } as const;
+
+    // Inside-span losses are enumerated before confirming.
+    const clean = createMockClient();
+    vi.spyOn(clean, "rewindPreview").mockResolvedValue({
+      turnId: "u1",
+      checkpointIndex: 1,
+      losses: [
+        { path: "a.txt", change: "restore" },
+        { path: "b.txt", change: "delete" },
+      ],
+      dirty: [],
+    });
+    const first = renderWithClient(<RewindButton sessionId="s-export" row={row} />, clean);
+    fireEvent.click(await screen.findByRole("button", { name: /Rewind/ }));
+    expect(
+      await screen.findByText(/Put back to how they were after this turn: a.txt/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Deleted \(created after this turn\): b.txt/)).toBeTruthy();
+    first.unmount();
+
+    // Uncovered hand edits are named and block the code options (the server refuses too).
+    const dirtyClient = createMockClient();
+    vi.spyOn(dirtyClient, "rewindPreview").mockResolvedValue({
+      turnId: "u1",
+      checkpointIndex: 1,
+      losses: [{ path: "a.txt", change: "restore" }],
+      dirty: ["manual.txt"],
+    });
+    renderWithClient(<RewindButton sessionId="s-export" row={row} />, dirtyClient);
+    fireEvent.click(await screen.findByRole("button", { name: /Rewind/ }));
+    expect(
+      (await screen.findAllByText(/Changes no checkpoint covers \(manual.txt\)/)).length,
+    ).toBeGreaterThan(0);
+    const confirm = screen.getByRole("button", { name: "Rewind" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
   });
 
   it("stops only sessions that are working or waiting", () => {

@@ -392,6 +392,35 @@ describe("Full autonomy covers sibling worktrees (#50, following #70)", () => {
     expect(full.gate("Glob", { path: sibWin, pattern: "**/*.ts" }).ask).toBe(false);
   });
 
+  it("the home by its 8.3 short name still asks at Full, and a may-train model gets no sibling allowance (#94)", () => {
+    const full = powerShell("full");
+    for (const command of [
+      "Get-Content C:\\Users\\me\\CODEDE~1\\codeden.db",
+      "Get-Content C:\\Users\\me\\CODEDE~1\\settings.json",
+      "Get-ChildItem C:\\Users\\me\\CODEDE~1\\logs",
+      `Get-Content C:\\Users\\me\\CODEDE~1\\wt\\codeden\\def67890\\src\\x.ts; Get-Content C:\\Users\\me\\CODEDE~1\\codeden.db`,
+    ]) {
+      expect(full.gate("PowerShell", { command }).ask, command).toBe(true);
+      expect(levelAllows("full", classifyCommand(command, win)), command).toBe(false);
+    }
+    // The sibling itself, by the short home, is the usual #50 allowance at Full.
+    expect(
+      full.gate("PowerShell", {
+        command: "Get-Content C:\\Users\\me\\CODEDE~1\\wt\\codeden\\def67890\\src\\x.ts",
+      }).ask,
+    ).toBe(false);
+    const mayTrain = new ClaudePolicy("full", { ...win, modelMayTrain: true });
+    expect(
+      mayTrain.gate("PowerShell", {
+        command: "Get-Content C:\\Users\\me\\CODEDE~1\\wt\\codeden\\def67890\\src\\x.ts",
+      }).ask,
+    ).toBe(true);
+    expect(mayTrain.gate("PowerShell", { command: `Get-Content ${sibWin}\\src\\x.ts` }).ask).toBe(
+      true,
+    );
+    expect(mayTrain.gate("PowerShell", { command: "Get-Content src\\x.ts" }).ask).toBe(false);
+  });
+
   it("read-only sessions still refuse CodeDen's home, sibling worktrees included (#70)", () => {
     const readOnly = new ClaudePolicy("read_only", posix);
     expect(readOnly.denial("Read", { file_path: `${sibPosix}/src/a.ts` })).toMatch(/off limits/);

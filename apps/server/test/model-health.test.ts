@@ -8,6 +8,7 @@ import {
 } from "../src/services/orchestration/model-health";
 
 const now = Date.parse("2026-12-13T12:00:00.000Z");
+const later = (ms: number) => new Date(now + ms).toISOString();
 const target = { provider: "opencode", model: "a" };
 
 /** An in-memory store, shared between two registries to stand in for a restart. */
@@ -87,11 +88,72 @@ describe("ModelHealth cooldowns", () => {
     expect(during.isBenched(target, now + 60_000)).toBe(true);
     expect(during.dueForProbe(now + 60_000)).toEqual([]);
 
-    // Restarted after the bench expired during downtime: not probed at once.
+    // Restarted after the bench expired during downtime: not probed at once, and not
+    // selectable either while its stagger runs (#112 review).
     const after = new ModelHealth({ store, now: () => now + 3_600_000 });
-    expect(after.isBenched(target, now + 3_600_000)).toBe(false);
+    expect(after.isBenched(target, now + 3_600_000)).toBe(true);
+    expect(after.isBenched(target, now + 3_600_000 + 30_000)).toBe(false);
     expect(after.dueForProbe(now + 3_600_000)).toEqual([]);
     expect(after.dueForProbe(now + 3_600_000 + 30_000).length).toBeLessThanOrEqual(1);
+  });
+
+  it("a failure revokes a good probe; only a newer good probe restores eligibility", () => {
+    let clock = now;
+    const health = new ModelHealth({ now: () => clock });
+    health.recordFailure(target, { bench: true, reason: "endpoint unavailable" });
+    clock = now + HEALTH_BASE_COOLDOWN_MS;
+    health.recordProbe(target, true);
+    expect(health.probeRecovered(target, clock)).toBe(true);
+
+    // Suspect failure after the good probe: evidence revoked.
+    clock += 1_000;
+    health.recordFailure(target, { bench: false, reason: "endpoint unavailable" });
+    expect(health.get(target)?.lastProbeOk).toBeNull();
+    expect(health.probeRecovered(target, clock)).toBe(false);
+
+    // Benching failure likewise.
+    clock += 1_000;
+    health.recordProbe(target, true);
+    expect(health.probeRecovered(target, clock)).toBe(true);
+    health.recordFailure(target, { bench: true, reason: "usage limit" });
+    expect(health.get(target)?.lastProbeOk).toBeNull();
+    expect(health.probeRecovered(target, clock)).toBe(false);
+
+    // A newer good probe (after the failure) restores it.
+    clock += 1_000;
+    health.recordProbe(target, true);
+    expect(health.probeRecovered(target, clock)).toBe(true);
+  });
+
+  it("probe ordering refuses persisted rows whose good probe predates the last failure", () => {
+    const rows: ModelHealthRecord[] = [
+      {
+        provider: "opencode",
+        model: "a",
+        state: "healthy",
+        benchedUntil: null,
+        consecutiveFailures: 1,
+        lastFailureAt: later(60_000),
+        lastProbeAt: later(0),
+        lastProbeOk: true,
+        reason: "probe succeeded",
+        updatedAt: later(60_000),
+      },
+    ];
+    const health = new ModelHealth({
+      now: () => now + 120_000,
+      store: { all: () => rows, put: () => {} },
+    });
+    expect(health.probeRecovered(target, now + 120_000)).toBe(false);
+  });
+
+  it("after a restart an expired bench still counts as benched during its stagger", () => {
+    const { store } = fakeStore();
+    const first = new ModelHealth({ store, now: () => now });
+    first.recordFailure(target, { bench: true, reason: "endpoint unavailable" });
+    const restarted = new ModelHealth({ store, now: () => now + 3_600_000 });
+    expect(restarted.isBenched(target, now + 3_600_000)).toBe(true);
+    expect(restarted.isBenched(target, now + 3_600_000 + 30_000)).toBe(false);
   });
 
   it("never-failed targets are unknown and assumed usable", () => {

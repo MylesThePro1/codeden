@@ -42,10 +42,6 @@ export const conflicts = sqliteTable(
 );
 
 /**
- * Send once batches: the parts of one sent instruction and the sessions they started. Their
- * live status is read from those sessions; the row is what survives a restart.
- */
-/**
  * Per provider+model health (#80): whether a model is healthy, suspect or benched (and until
  * when), how many failures in a row it has had, and its last health probe. Written directly by
  * `ModelHealthStore` like `provider_backoffs`, so a restart keeps a bench instead of instantly
@@ -74,6 +70,10 @@ export const modelHealth = sqliteTable(
   (t) => [primaryKey({ columns: [t.provider, t.model] })],
 );
 
+/**
+ * Send once batches: the parts of one sent instruction and the sessions they started. Their
+ * live status is read from those sessions; the row is what survives a restart.
+ */
 export const sendOnceBatches = sqliteTable(
   "send_once_batches",
   {

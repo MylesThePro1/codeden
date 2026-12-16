@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
 import { MemoryFlushSettings } from "./memory";
+import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, WhisperModelId } from "./voice-api";
@@ -389,6 +390,12 @@ export const Settings = z.object({
   tokenSaver: TokenSaverSettings.prefault({}),
   /** The pre-compaction memory flush (#84); off until the owner turns it on. */
   memoryFlush: MemoryFlushSettings.prefault({}),
+  /** Transcript search (§13): the searches the user saved to re-run. */
+  search: z
+    .object({
+      saved: SavedTranscriptSearches.default([]),
+    })
+    .prefault({}),
   /** Master switch; individual automations are still off by default (§10). */
   automations: z
     .object({

@@ -1,11 +1,15 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "03b04448-4dfa-4468-bf72-e910bba3b443",
+  "id": "dec56455-9214-41b0-bc97-639e1820e02b",
   "prevIds": [
-    "6184b62e-b820-4b6a-90e0-e95e6c8a8584"
+    "5d101ff6-4175-4fd3-8861-8c615ee645da"
   ],
   "ddl": [
+    {
+      "name": "app_test_runs",
+      "entityType": "tables"
+    },
     {
       "name": "automation_projects",
       "entityType": "tables"
@@ -107,10 +111,6 @@
       "entityType": "tables"
     },
     {
-      "name": "memory_entries",
-      "entityType": "tables"
-    },
-    {
       "name": "conflicts",
       "entityType": "tables"
     },
@@ -120,10 +120,6 @@
     },
     {
       "name": "notices",
-      "entityType": "tables"
-    },
-    {
-      "name": "project_groups",
       "entityType": "tables"
     },
     {
@@ -149,6 +145,76 @@
     {
       "name": "usage_ledger",
       "entityType": "tables"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "session_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "project_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "state",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "run",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "started_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_test_runs",
+      "name": "ended_at",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     },
     {
       "table": "automation_projects",
@@ -2971,156 +3037,6 @@
       "entityType": "columns"
     },
     {
-      "table": "memory_entries",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "project_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "kind",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "text",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "state",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "source_session_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "source_turn_ids",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "provider_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "model_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "data_policy",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "input_chars",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "output_chars",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "created_at",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "updated_at",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "memory_entries",
-      "name": "decided_at",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
       "table": "conflicts",
       "name": "id",
       "type": "text",
@@ -3345,56 +3261,6 @@
       "name": "not_before",
       "type": "text",
       "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "project_groups",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "project_groups",
-      "name": "name",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "project_groups",
-      "name": "group",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "project_groups",
-      "name": "created_at",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "project_groups",
-      "name": "updated_at",
-      "type": "text",
-      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -3891,6 +3757,24 @@
       "entityType": "columns"
     },
     {
+      "table": "app_test_runs",
+      "name": "app_test_runs_session",
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        },
+        {
+          "value": "started_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "automation_runs",
       "name": "automation_runs_automation",
       "columns": [
@@ -4321,38 +4205,6 @@
       "entityType": "indexes"
     },
     {
-      "table": "memory_entries",
-      "name": "memory_project_state",
-      "columns": [
-        {
-          "value": "project_id",
-          "isExpression": false
-        },
-        {
-          "value": "state",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "memory_entries",
-      "name": "memory_created",
-      "columns": [
-        {
-          "value": "created_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
       "table": "conflicts",
       "name": "conflicts_project",
       "columns": [
@@ -4391,20 +4243,6 @@
     {
       "table": "notices",
       "name": "notices_created",
-      "columns": [
-        {
-          "value": "created_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "project_groups",
-      "name": "project_groups_created",
       "columns": [
         {
           "value": "created_at",
@@ -4605,6 +4443,15 @@
       "entityType": "pks"
     },
     {
+      "table": "app_test_runs",
+      "name": "app_test_runs_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "automation_projects",
       "name": "automation_projects_pk",
       "columns": [
@@ -4758,15 +4605,6 @@
       "entityType": "pks"
     },
     {
-      "table": "memory_entries",
-      "name": "memory_entries_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
       "table": "conflicts",
       "name": "conflicts_pk",
       "columns": [
@@ -4778,15 +4616,6 @@
     {
       "table": "notices",
       "name": "notices_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "project_groups",
-      "name": "project_groups_pk",
       "columns": [
         "id"
       ],

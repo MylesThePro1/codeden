@@ -23,7 +23,7 @@ fragment PrFields on PullRequest {
   head: commits(last: 1) {
     nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
       __typename
-      ... on CheckRun { name status conclusion detailsUrl }
+      ... on CheckRun { name status conclusion detailsUrl startedAt completedAt }
       ... on StatusContext { context state targetUrl }
     } } } } }
   }
@@ -46,6 +46,8 @@ interface GqlContext {
   status?: string;
   conclusion?: string | null;
   detailsUrl?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
   context?: string;
   state?: string;
   targetUrl?: string | null;
@@ -178,6 +180,9 @@ export function summarizeChecks(
         status: (c.status ?? "").toLowerCase(),
         conclusion: conclusion ? conclusion.toLowerCase() : null,
         url: c.detailsUrl ?? null,
+        // Check runs carry their timing; a queued run has not started, so its start is null.
+        startedAt: c.startedAt ?? null,
+        completedAt: c.completedAt ?? null,
       });
     } else {
       const state = c.state ?? "PENDING";

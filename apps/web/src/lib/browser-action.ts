@@ -16,4 +16,5 @@ export const ACTION_LABEL: Record<BrowserAgentAction, string> = {
   wait: "Waiting",
   evaluate: "Running script",
   logs: "Reading logs",
+  app_test: "Running app test",
 };

@@ -2,11 +2,11 @@ import {
   dueState,
   type FactoryDueRequest,
   type FactoryItem,
+  isFactoryDoneStage,
   type Project,
 } from "@codeden/contracts";
-import { notFound } from "../errors";
+import { badRequest, notFound } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
-import { DONE_STAGES } from "./store";
 
 /**
  * Due dates (#31): the owner sets or clears an item's `dueAt`, and while the factory is moving
@@ -26,7 +26,7 @@ export const dueInboxId = (itemId: string) => `inbox:factory-due:${itemId}`;
 
 /** Whether the item's stage is finished, so it needs no due warning any more. */
 function finished(item: FactoryItem): boolean {
-  return DONE_STAGES.includes(item.stage);
+  return isFactoryDoneStage(item.stage);
 }
 
 /** The warning's title and body at `now`: "Due soon: …", or "Overdue: …" once past the date. */
@@ -68,6 +68,11 @@ export function setDue(
   const item = ctx.store.item(itemId);
   if (!item || item.projectId !== projectId) {
     throw notFound(`No factory item ${itemId}`, "item_not_found");
+  }
+  // The HTTP boundary validates this with `Timestamp`, but a direct caller must not store a
+  // date that parses to Invalid Date, which would poison queue ranks and warning reads with NaN.
+  if (req.dueAt !== null && Number.isNaN(Date.parse(req.dueAt))) {
+    throw badRequest("That due date doesn't parse", "invalid_due_at");
   }
   const cleared = req.dueAt !== item.dueAt;
   const updated = ctx.store.updateItem(item.id, (i) => ({
@@ -116,12 +121,13 @@ export function settleDueWarnings(ctx: FactoryContext, projectId: string): void 
  * date, or past it. Only called from the tick while the factory is moving (not paused or stopped;
  * draining counts), so a paused factory never warns as if its work were moving. An item already
  * warned for this due date gets no second notice: crossing the date only retitles the open one
- * to "Overdue: …".
+ * to "Overdue: …". Ignored work (an untrusted author's issue the factory never took on) never
+ * warns; letting it in warns from then on, like any other unfinished item.
  */
 export function warnDueSoon(ctx: FactoryContext, project: Project): void {
   const now = ctx.now();
   for (const item of ctx.store.items(project.id)) {
-    if (finished(item)) continue;
+    if (finished(item) || item.stage === "ignored") continue;
     const dueAt = item.dueAt;
     if (!dueAt) continue;
     const state = dueState(dueAt, now);

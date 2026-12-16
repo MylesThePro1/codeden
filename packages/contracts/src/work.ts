@@ -9,7 +9,9 @@ import { Id, Timestamp } from "./common";
 
 /** Who started a unit of work. `id` is the user/session/automation id where applicable. */
 export const StartedBy = z.object({
-  kind: z.enum(["user", "orchestrator", "pm", "automation"]),
+  // `agent`: a delegate child started by another agent session (`delegate_task`, #88);
+  // its `id` is then the parent session's id, and its results report there, not to the PM.
+  kind: z.enum(["user", "orchestrator", "pm", "automation", "agent"]),
   id: z.string().optional(),
   /**
    * Who else hears when the work finishes or fails: `orchestrator` when a PM started it for a
