@@ -307,11 +307,16 @@ export class SessionLauncher {
         opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
           ? repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt)
           : undefined;
+      // A delegate child sharing its parent's folder (`delegate_task` with no worktree of its
+      // own, #88) is meant to run alongside the parent's turn, so the parent working is no
+      // refusal; a checkout actually being released still is.
+      const delegateOfOwner =
+        session.parentSessionId === owner?.id && session.startedBy.kind === "agent";
       if (
         owner &&
         (repo.moving(owner.id) ||
           owner.workspace?.releasing ||
-          ["running", "waiting", "starting"].includes(owner.status))
+          (!delegateOfOwner && ["running", "waiting", "starting"].includes(owner.status)))
       )
         throw new ServiceError(409, "workspace_busy", "The checkout is being released");
       repo.update(sessionId, (s) => ({

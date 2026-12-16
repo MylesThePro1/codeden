@@ -77,6 +77,7 @@ describe("CodeDen MCP endpoint", () => {
       "share_to_chat",
       "suggest_followups",
       "finish",
+      "delegate_task",
       "browser_navigate",
       "browser_snapshot",
       "browser_click",

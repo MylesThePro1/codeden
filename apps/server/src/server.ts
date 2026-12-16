@@ -71,6 +71,10 @@ export interface StartServerOptions {
   runnerRequestTimeoutFloorMs?: number;
   /** Load the scripted Fake provider in the runner (development and tests). */
   enableFakeProvider?: boolean;
+  /** Also load the second scripted Fake provider (`fake-alt`, tests for cross-provider delegation #88). */
+  enableFakeAltProvider?: boolean;
+  /** Cross-provider delegation timings/cap (#88); tests shorten the stall thresholds. */
+  delegate?: ServicesOptions["delegate"];
   /**
    * Load the real Claude Code, Codex and OpenCode adapters in a runner this server starts.
    * Default true, unless `CODEDEN_BUILTIN_PROVIDERS=0` (the server test suite sets it).
@@ -302,6 +306,7 @@ async function startOwnedServer(
     autoCompact: opts.autoCompact,
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
+    delegate: opts.delegate,
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.
@@ -325,6 +330,7 @@ async function startOwnedServer(
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
   services.autoCompact.start();
+  services.delegate.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
@@ -458,6 +464,7 @@ async function startOwnedServer(
   if (opts.runner !== false) {
     const args = [
       ...(opts.enableFakeProvider ? ["--fake"] : []),
+      ...(opts.enableFakeAltProvider ? ["--fake-alt"] : []),
       ...(builtin ? [] : ["--no-builtin"]),
       ...(opts.openCodeExecutable ? ["--opencode", opts.openCodeExecutable] : []),
     ];
@@ -498,6 +505,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.checksLoop.stop();
       services.autoCompact.stop();
+      services.delegate.stop();
       services.inboxSettler.stop();
       services.updates.stop();
       await searchBackfill.stop();
