@@ -41,6 +41,8 @@ Issue ─► Identify type ┼─ Feature:  Analyze ───► Implement ─�
 
 Every pull request carries its **test results** (a `## Test results` section in the description, or the raw output attached with `attach_evidence`) and, when UI files changed, **screenshots**. Both are merge checks.
 
+A recorded app test (`browser_run_app_test`, or **Run app test** in the browser panel) is a way to get those screenshots: it runs a saved step list with assertions and keeps one pass/fail record. Its screenshots are saved as artifacts, and the agent still attaches them (with the test output) through `attach_evidence`, which keeps refusing secrets files.
+
 ### Lessons: the factory learns from its reviews
 
 Without lessons, the same findings come back on item after item: a missing changelog note, tests in the wrong folder, a convention from `AGENTS.md` overlooked. Each costs a revise round. Reviewers can now record what they learn with their verdict, so the next agents know it from the start:

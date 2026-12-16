@@ -9,6 +9,9 @@ import type {
   AgentConfigWriteRequest,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AppTestRunRequest,
+  AppTestRunResponse,
+  AppTestRunsResponse,
   BrowserHistoryRequest,
   BrowserInput,
   BrowserNavigateResponse,
@@ -137,6 +140,10 @@ export interface BrowserApi {
   viewport(sessionId: string, width: number, height: number): Promise<void>;
   openDevServer(sessionId: string, port: number, path?: string): Promise<BrowserTabResponse>;
   devServers(probe?: number[]): Promise<DevServersResponse>;
+  /** Run a saved (or given) app test on the session's browser; steps and URL default to the project's. */
+  runAppTest(sessionId: string, request?: AppTestRunRequest): Promise<AppTestRunResponse>;
+  /** The session's recorded app test runs, newest first. */
+  appTests(sessionId: string): Promise<AppTestRunsResponse>;
 }
 
 // ------------------------------------------------------------------ agent configuration (§12.4)

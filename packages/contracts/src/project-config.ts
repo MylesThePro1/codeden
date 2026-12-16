@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AppTestDefinition } from "./app-test";
 import { ProviderId } from "./common";
 
 /** Dev-server definition in `.codeden/project.json`. */
@@ -61,6 +62,11 @@ export const ProjectConfigFile = z.object({
    * in line, oldest first, and say where they are in it.
    */
   maxConcurrentBuilds: z.int().min(1).max(20).default(1),
+  /**
+   * A saved app test (a named step list with an optional starting URL) the browser panel and
+   * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
+   */
+  appTest: AppTestDefinition.optional(),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
@@ -91,6 +97,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
+- \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
 

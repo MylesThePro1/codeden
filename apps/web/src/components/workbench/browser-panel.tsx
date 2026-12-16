@@ -1,4 +1,5 @@
-import type { BrowserInput } from "@codeden/contracts";
+import type { AppTestRun, BrowserInput } from "@codeden/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { Globe, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -7,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { AppTestResult } from "./browser/app-test-result";
 import { BrowserCanvas } from "./browser/browser-canvas";
 import { BrowserToolbar, DevServerMenu } from "./browser/browser-toolbar";
 import { NativeBrowserView } from "./browser/native-browser-view";
@@ -21,10 +23,19 @@ import { type SessionBrowser, useSessionBrowser } from "./browser/use-session-br
  * keys and scrolling go straight to it.
  */
 export function BrowserPanel({ sessionId }: { sessionId: string }) {
+  const client = useClient();
   const nativeCapable = platform.capabilities.nativeBrowser;
   const browser = useSessionBrowser(sessionId, nativeCapable);
   const native = nativeCapable && browser.engine === "native";
   const [mode, setMode] = useState<ViewportMode>("fit");
+  const [appTest, setAppTest] = useState<AppTestRun | null>(null);
+  const [appTestBusy, setAppTestBusy] = useState(false);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const recorded = useQuery({
+    queryKey: ["app-tests", sessionId],
+    queryFn: () => client.browser.appTests(sessionId),
+  });
+  const shownTest = appTest ?? recorded.data?.runs.find((run) => run.id !== dismissed) ?? null;
   const channel = browser.channel;
   const onInput = useCallback((input: BrowserInput) => channel?.input(input), [channel]);
   // Re-registering as a viewer makes the runner send its current picture.
@@ -37,6 +48,22 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
     if (needsFrames) channel?.watch();
   }, [needsFrames, channel]);
   const activeId = browser.activeTab?.tabId;
+  const activeUrl = browser.activeTab?.url;
+  const runAppTest = useCallback(async () => {
+    setAppTestBusy(true);
+    try {
+      const { run } = await client.browser.runAppTest(sessionId, {
+        ...(activeUrl && activeUrl !== "about:blank" ? { url: activeUrl } : {}),
+      });
+      setAppTest(run);
+    } catch (error) {
+      toast.error("App test could not run", {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setAppTestBusy(false);
+    }
+  }, [client, sessionId, activeUrl]);
   const onDialogAnswer = useCallback(
     (dialogId: string, accept: boolean, text?: string) => {
       if (channel?.dialog(dialogId, accept, text)) return true;
@@ -66,7 +93,18 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
         native={native}
         viewportMode={mode}
         onViewportMode={setMode}
+        onRunAppTest={() => void runAppTest()}
+        appTestBusy={appTestBusy}
       />
+      {shownTest && (
+        <AppTestResult
+          run={shownTest}
+          onDismiss={() => {
+            setDismissed(shownTest.id);
+            setAppTest(null);
+          }}
+        />
+      )}
       <BrowserTabs sessionId={sessionId} browser={browser} />
       <div
         ref={measure}

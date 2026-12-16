@@ -11,6 +11,7 @@ import {
   browserType,
   browserWait,
 } from "./browser";
+import { browserRunAppTest } from "./browser-app-test";
 import { browserDialog } from "./browser-dialog";
 import { browserMouse } from "./browser-mouse";
 import { browserScreenshot } from "./browser-screenshot";
@@ -48,6 +49,7 @@ export const allTools: AnyServerTool[] = [
   browserWait,
   browserEvaluate,
   browserOpenDevServer,
+  browserRunAppTest,
   generateImage,
   ...orchestratorTools,
   ...pmTools,
