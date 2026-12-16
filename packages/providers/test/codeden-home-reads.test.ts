@@ -277,6 +277,7 @@ describe("CodeDen's whole home: every level (#320)", () => {
     // settings, logs or a credential file through it asks, classifier and gate alike.
     for (const command of [
       "Get-Content C:\\Users\\me\\CODEDE~1\\codeden.db",
+      "Get-Content C:\\Users\\me\\CODEDE~10\\codeden.db",
       "Get-Content C:\\Users\\me\\CODEDE~1\\settings.json",
       "Get-Content C:\\Users\\me\\CODEDE~1\\server.json",
       "Get-ChildItem C:\\Users\\me\\CODEDE~1",
