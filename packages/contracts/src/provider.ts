@@ -449,6 +449,14 @@ export const SessionOptions = z.object({
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * True when the session's model is known to may train on what it is sent (#10, #94): the
+   * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
+   * reads and ordinary work there ask at every level), because the classifier cannot tell a
+   * sibling project's training block from its worktree folder. Its own workspace and
+   * artifacts are unaffected. Omitted unless the model is known to may train.
+   */
+  modelMayTrain: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;

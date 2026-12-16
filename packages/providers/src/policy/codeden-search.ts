@@ -5,12 +5,14 @@ import {
   codedenCredentialFiles,
   codedenSecretFolders,
   forReading,
+  insideLike,
   resolvePattern,
+  sameLike,
   slashes,
   touchesCodedenCredentials,
   touchesCodedenHome,
 } from "./codeden-home";
-import { isInside, type PathContext, pathApi, samePath } from "./paths";
+import { type PathContext, pathApi } from "./paths";
 import {
   parseSearch,
   SEARCHES,
@@ -145,7 +147,8 @@ function listingWalk(bin: string, args: string[]): Walk | undefined {
  * through the wildcards the agent wrote in it (never ones in CodeDen's home path).
  */
 function holds(dir: string, folder: string, recursive: boolean, ctx: PathContext): boolean {
-  if (recursive ? isInside(folder, dir, ctx) : samePath(dir, folder, ctx)) return true;
+  // `insideLike`/`sameLike`: a search root named by the home's 8.3 short name still holds it (#94).
+  if (recursive ? insideLike(folder, dir, ctx) : sameLike(dir, folder, ctx)) return true;
   const pattern = agentPattern(dir, ctx);
   if (!pattern) return false;
   const p = pathApi(ctx);
@@ -186,7 +189,7 @@ function reachesSecretFolder(dir: string, walk: Walk, ctx: PathContext): boolean
   const sample = `${PRIVATE_MCP_FOLDER_PREFIX}s1-AbC123`;
   return codedenSecretFolders(ctx).some(
     (folder) =>
-      (isInside(dir, folder, ctx) || holds(dir, folder, walk.recursive, ctx)) &&
+      (insideLike(dir, folder, ctx) || holds(dir, folder, walk.recursive, ctx)) &&
       keeps(walk.names, p.join(folder, sample, PRIVATE_MCP_CONFIG_NAME), dir, ctx),
   );
 }

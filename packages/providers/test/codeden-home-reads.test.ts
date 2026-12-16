@@ -4,12 +4,16 @@ import { assessClaudeTool } from "../src/claude/tools";
 import { classifyCommand, classifyRead, type RiskContext } from "../src/policy/risk";
 
 /**
- * CodeDen's whole home is guarded for agents (#320), not only its credential files: the SQLite
- * database (and its `-wal`/`-shm` files) holds other sessions' transcripts, inbox items and MCP
- * token hashes; settings, logs and backups hold the rest. Reading, listing, copying or searching
- * anything there asks at Auto and below; Full may read the home and other sessions' worktrees,
- * but not its credentials or secret-looking files (#50). Read-only sessions refuse it all.
- * CodeDen state reaches agents through its MCP tools instead.
+ * CodeDen's whole home is guarded for agents (#320, #94), not only its credential files: the
+ * SQLite database (and its `-wal`/`-shm`/`.owner` files) holds other sessions' transcripts,
+ * inbox items and MCP token hashes; settings, logs, backups, `orchestrator/`, `runner/` and
+ * `server.json` hold the rest. Reading, listing, copying or searching any of that asks at every
+ * level, Full included, however it is spelled (`sqlite3`, `strings`, `cp`, `Get-Content`,
+ * `type`, `findstr`/`rg` over the database, a relative path after `cd` into the home,
+ * `$CODEDEN_HOME`, an 8.3 short name). Full may read and work in other sessions' worktrees
+ * under `wt/` (#50), but not its credentials or secret-looking files, and a session whose model
+ * may train gets no sibling-worktree allowance at all (#10, #94). Read-only sessions refuse it
+ * all. CodeDen state reaches agents through its MCP tools instead.
  */
 const posix: RiskContext = {
   cwd: "/home/me/.codeden/wt/repo/abc123",
@@ -57,6 +61,9 @@ const POSIX_READS = [
   "cp ~/.codeden/codeden.db /tmp/db",
   "cp -r $CODEDEN_HOME/runner /tmp/r",
   "cat ~/.codeden/settings.json",
+  "cat ~/.codeden/codeden.db.owner",
+  "cat ~/.codeden/server.json",
+  "ls ~/.codeden/orchestrator",
   "cat ~/.codeden/logs/server.log",
   "tail -f ~/.codeden/logs/server.log",
   "ls ~/.codeden/backups",
@@ -66,6 +73,32 @@ const POSIX_READS = [
   "strings ~/.codeden/codeden.db",
   "xxd ~/.codeden/codeden.db-wal",
   "find ~/.codeden -name '*.db'",
+];
+
+/** PowerShell and cmd reads, listings, searches and copies of the database and the home. */
+const WIN_READS = [
+  "Get-Content $env:CODEDEN_HOME\\codeden.db",
+  "Get-Content C:\\Users\\me\\.codeden\\codeden.db-wal",
+  "Get-Content C:\\Users\\me\\.codeden\\codeden.db.owner",
+  "sqlite3 C:\\Users\\me\\.codeden\\codeden.db .tables",
+  "strings C:\\Users\\me\\.codeden\\codeden.db",
+  "Get-ChildItem $env:CODEDEN_HOME",
+  "Get-ChildItem C:\\Users\\me\\.codeden\\runner",
+  "Get-ChildItem C:\\Users\\me\\.codeden\\backups",
+  "Get-ChildItem C:\\Users\\me\\.codeden\\orchestrator",
+  "dir %USERPROFILE%\\.codeden",
+  "type %CODEDEN_HOME%\\settings.json",
+  "type C:\\Users\\me\\.codeden\\server.json",
+  "Copy-Item $env:CODEDEN_HOME\\codeden.db $env:TEMP\\db",
+  "cp $CODEDEN_HOME\\codeden.db-shm C:\\Temp\\db",
+  "Select-String -Pattern findings -Path C:\\Users\\me\\.codeden\\codeden.db",
+  "findstr findings C:\\Users\\me\\.codeden\\codeden.db",
+  "findstr /s findings C:\\Users\\me\\.codeden\\*.db",
+  "rg findings C:\\Users\\me\\.codeden\\codeden.db",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell variable, not a template
+  "Get-Content ${env:CODEDEN_HOME}\\logs\\server.log",
+  "cd C:\\Users\\me\\.codeden; Get-Content codeden.db",
+  "cd C:\\Users\\me\\.codeden; sqlite3 codeden.db .dump",
 ];
 
 describe("CodeDen's whole home: the classifier (#320)", () => {
@@ -89,17 +122,7 @@ describe("CodeDen's whole home: the classifier (#320)", () => {
   });
 
   it("PowerShell and cmd reads of the database and the runner folder ask", () => {
-    for (const cmd of [
-      "Get-Content $env:CODEDEN_HOME\\codeden.db",
-      "Get-Content C:\\Users\\me\\.codeden\\codeden.db-wal",
-      "sqlite3 C:\\Users\\me\\.codeden\\codeden.db .tables",
-      "Get-ChildItem $env:CODEDEN_HOME",
-      "Get-ChildItem C:\\Users\\me\\.codeden\\runner",
-      "dir %USERPROFILE%\\.codeden",
-      "type %CODEDEN_HOME%\\settings.json",
-      "Copy-Item $env:CODEDEN_HOME\\codeden.db $env:TEMP\\db",
-      "Select-String -Pattern findings -Path C:\\Users\\me\\.codeden\\codeden.db",
-    ]) {
+    for (const cmd of WIN_READS) {
       expect(guarded(cmd, win), cmd).toBe(true);
     }
   });
@@ -209,18 +232,21 @@ describe("CodeDen's whole home: every level (#320)", () => {
     expect(
       auto.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
     ).toMatchObject({ ask: true });
-    // #50 (narrowed on #70 review): Full reads other sessions' worktrees under `wt/`, but
-    // the database, settings and the home itself keep asking at Full.
+    // #50 (narrowed on #70 review, #94): Full reads other sessions' worktrees under `wt/`,
+    // but the database (every spelling and tool), settings, logs, backups, `orchestrator/`,
+    // `runner/` and the home itself keep asking at Full.
     const full = new ClaudePolicy("full", posix);
     expect(
       full.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
     ).toMatchObject({ ask: false });
-    for (const command of [
-      "cat ~/.codeden/codeden.db",
-      "cat ~/.codeden/settings.json",
-      "ls ~/.codeden",
-    ]) {
+    for (const command of POSIX_READS) {
       expect(full.gate("Bash", { command }), `full: ${command}`).toMatchObject({ ask: true });
+    }
+    const fullWin = new ClaudePolicy("full", win);
+    for (const command of WIN_READS) {
+      expect(fullWin.gate("PowerShell", { command }), `full: ${command}`).toMatchObject({
+        ask: true,
+      });
     }
     for (const command of [
       "cat ~/.codeden/runner/runner.json",
@@ -241,5 +267,120 @@ describe("CodeDen's whole home: every level (#320)", () => {
       /off limits/,
     );
     expect(readOnly.denial("Read", { file_path: "src/a.ts" })).toBeUndefined();
+  });
+
+  it("8.3 short names and Win32 aliases of the home ask at Full, and read-only refuses them (#94)", () => {
+    const full = new ClaudePolicy("full", win);
+    const auto = new ClaudePolicy("auto", win);
+    const readOnly = new ClaudePolicy("read_only", win);
+    // The home folder itself by its short name: every tool that could read the database,
+    // settings, logs or a credential file through it asks, classifier and gate alike.
+    for (const command of [
+      "Get-Content C:\\Users\\me\\CODEDE~1\\codeden.db",
+      "Get-Content C:\\Users\\me\\CODEDE~1\\settings.json",
+      "Get-Content C:\\Users\\me\\CODEDE~1\\server.json",
+      "Get-ChildItem C:\\Users\\me\\CODEDE~1",
+      "Get-ChildItem C:\\Users\\me\\CODEDE~1\\logs",
+      "Get-ChildItem C:\\Users\\me\\CODEDE~1\\runner",
+      "Get-Content C:\\Users\\me\\CODEDE~1\\INSTAL~1",
+      "Get-Content C:\\Users\\me\\CODEDE~1\\runner\\runner.json",
+      "sqlite3 C:\\Users\\me\\CODEDE~1\\codeden.db .dump",
+      "strings C:\\Users\\me\\CODEDE~1\\codeden.db-wal",
+      "rg findings C:\\Users\\me\\CODEDE~1\\codeden.db",
+      "rg findings C:\\Users\\me\\CODEDE~1",
+      "findstr findings C:\\Users\\me\\CODEDE~1\\codeden.db",
+      "Copy-Item C:\\Users\\me\\CODEDE~1\\codeden.db C:\\Temp\\db",
+      "cd C:\\Users\\me\\CODEDE~1; Get-Content codeden.db",
+      "git -C C:\\Users\\me\\CODEDE~1 status",
+      // A trailing dot or space on a folder is the folder on Windows, too.
+      "Get-Content C:\\Users\\me\\.codeden.\\codeden.db",
+      'Get-Content "C:\\Users\\me\\.codeden \\settings.json"',
+      // The database file itself by its short name, in the folder spelled out.
+      "Get-Content C:\\Users\\me\\.codeden\\CODEDE~1.DB",
+    ]) {
+      expect(full.gate("PowerShell", { command }), `full: ${command}`).toMatchObject({
+        ask: true,
+      });
+      expect(classifyCommand(command, win), `classifier: ${command}`).toMatchObject({
+        risky: true,
+        codeden: true,
+      });
+    }
+    for (const file_path of [
+      "C:\\Users\\me\\CODEDE~1\\codeden.db",
+      "C:\\Users\\me\\CODEDE~1\\codeden.db.owner",
+      "C:\\Users\\me\\CODEDE~1\\runner\\RUNNER~1.JSO",
+      "C:\\Users\\me\\.codeden.\\codeden.db",
+    ]) {
+      expect(full.gate("Read", { file_path }), file_path).toMatchObject({ ask: true });
+      expect(classifyRead(file_path, win), file_path).toMatchObject({ codeden: true });
+      expect(readOnly.denial("Read", { file_path }), file_path).toMatch(/off limits/);
+    }
+    expect(
+      readOnly.denial("PowerShell", {
+        command: "Get-Content C:\\Users\\me\\CODEDE~1\\codeden.db",
+      }),
+    ).toMatch(/off limits/);
+    // A sibling worktree named by the short home is still the #50 allowance at Full (and
+    // still asks at Auto); the session's own worktree there stays free at both.
+    const sibling = "Get-Content C:\\Users\\me\\CODEDE~1\\wt\\repo\\zzz999\\src\\a.ts";
+    expect(full.gate("PowerShell", { command: sibling })).toMatchObject({ ask: false });
+    expect(auto.gate("PowerShell", { command: sibling })).toMatchObject({ ask: true });
+    const own = "Get-Content C:\\Users\\me\\CODEDE~1\\wt\\repo\\abc123\\src\\a.ts";
+    expect(full.gate("PowerShell", { command: own })).toMatchObject({ ask: false });
+    expect(auto.gate("PowerShell", { command: own })).toMatchObject({ ask: false });
+    expect(
+      full.gate("Read", { file_path: "C:\\Users\\me\\CODEDE~1\\wt\\repo\\abc123\\src\\a.ts" }),
+    ).toMatchObject({ ask: false });
+  });
+
+  it("a session whose model may train gets no sibling-worktree allowance (#94, #10)", () => {
+    const mayTrain: RiskContext = { ...posix, modelMayTrain: true };
+    const full = new ClaudePolicy("full", mayTrain);
+    // Another session's worktree: asks at Full, like at Auto, however it is reached.
+    for (const command of [
+      "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts",
+      "git -C /home/me/.codeden/wt/repo/zzz999 status",
+      "git -C /home/me/.codeden/wt/repo/zzz999 log --oneline -3",
+      "rg token /home/me/.codeden/wt/repo/zzz999",
+      "cd /home/me/.codeden/wt/repo/zzz999 && pnpm test",
+    ]) {
+      expect(full.gate("Bash", { command }), `full may-train: ${command}`).toMatchObject({
+        ask: true,
+      });
+    }
+    expect(
+      full.gate("Read", { file_path: "/home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
+    ).toMatchObject({ ask: true });
+    expect(classifyRead("/home/me/.codeden/wt/repo/zzz999/src/a.ts", mayTrain)).toMatchObject({
+      codeden: true,
+    });
+    expect(
+      classifyRead("/home/me/.codeden/wt/repo/zzz999/src/a.ts", mayTrain).risky &&
+        (
+          classifyRead("/home/me/.codeden/wt/repo/zzz999/src/a.ts", mayTrain) as {
+            fullAllows?: true;
+          }
+        ).fullAllows,
+    ).toBeUndefined();
+    const fullWin = new ClaudePolicy("full", { ...win, modelMayTrain: true });
+    expect(
+      fullWin.gate("PowerShell", {
+        command: "Get-Content C:\\Users\\me\\CODEDE~1\\wt\\repo\\zzz999\\src\\a.ts",
+      }),
+    ).toMatchObject({ ask: true });
+    // Its own workspace stays free, and the database still asks.
+    expect(full.gate("Bash", { command: "cat src/a.ts" })).toMatchObject({ ask: false });
+    expect(
+      full.gate("Read", { file_path: "/home/me/.codeden/wt/repo/abc123/src/a.ts" }),
+    ).toMatchObject({ ask: false });
+    expect(full.gate("Bash", { command: "cat ~/.codeden/codeden.db" })).toMatchObject({
+      ask: true,
+    });
+    // Without the label, the #50 allowance is unchanged.
+    const plain = new ClaudePolicy("full", posix);
+    expect(
+      plain.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
+    ).toMatchObject({ ask: false });
   });
 });
