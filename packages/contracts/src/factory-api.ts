@@ -101,6 +101,23 @@ export const FactoryItemStage = z.enum([
 ]);
 export type FactoryItemStage = z.infer<typeof FactoryItemStage>;
 
+/**
+ * Stages after which an item is finished (#31): its due date is history (no due-soon/overdue
+ * reading, no warning). The one list the server and the web share, so they cannot drift.
+ */
+export const FACTORY_DONE_STAGES: readonly FactoryItemStage[] = [
+  "merged",
+  "reverted",
+  "rejected",
+  "failed",
+  "escalated",
+];
+
+/** Whether `stage` is a finished stage (`FACTORY_DONE_STAGES`). */
+export function isFactoryDoneStage(stage: FactoryItemStage): boolean {
+  return FACTORY_DONE_STAGES.includes(stage);
+}
+
 /** The merge checks; all must pass before an automatic merge. */
 export const MergeCheckName = z.enum([
   "ci",
@@ -1249,16 +1266,16 @@ export const FactorySpotCheckResponse = z.object({
 export type FactorySpotCheckResponse = z.infer<typeof FactorySpotCheckResponse>;
 
 /**
- * `factory_allow_large_change`: the PM lets an item that failed only the size check merge
- * after all, because the work can't be split. The item goes back to verifying.
- */
-/**
  * `POST /api/projects/:id/factory/items/:itemId/due` (#31): the owner sets or clears a work
  * item's due date. `dueAt: null` clears it.
  */
 export const FactoryDueRequest = z.object({ dueAt: Timestamp.nullable() });
 export type FactoryDueRequest = z.infer<typeof FactoryDueRequest>;
 
+/**
+ * `factory_allow_large_change`: the PM lets an item that failed only the size check merge
+ * after all, because the work can't be split. The item goes back to verifying.
+ */
 export const FactoryAllowLargeChangeRequest = z.object({
   itemId: Id,
   reason: z.string().trim().min(1).max(500),

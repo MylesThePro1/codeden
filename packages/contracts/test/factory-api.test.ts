@@ -244,9 +244,11 @@ describe("factory API contracts (§10.1)", () => {
       lessonsNote: _ln,
       sessionIds: _sid,
       itemBudgetSince: _ibs,
+      dueAt: _due,
       ...old
     } = item;
     expect(FactoryItem.parse(old)).toMatchObject({
+      dueAt: null,
       followUps: [],
       spotCheck: null,
       lessonsNote: null,
