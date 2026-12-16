@@ -94,7 +94,7 @@ export interface OrchestrationDeps {
   /** The global per-model health registry (#80); without it, no probing or switching up. */
   modelHealth?: import("./model-health").ModelHealth;
   /** A cheap health probe of one target (#80), wired from the runner in `container.ts`. */
-  healthProbe?: (target: import("./role-fallback").ModelTarget) => Promise<boolean>;
+  healthProbe?: (target: import("./role-fallback").ModelTarget) => Promise<boolean | undefined>;
   /** The factory loop of a project, for the status digest (null outside the factory modes). */
   factoryLoop?: (projectId: string) => ProjectStatus["factory"];
   options?: OrchestrationOptions;

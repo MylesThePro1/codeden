@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   isActiveSession,
   type QueuedMessage,
@@ -261,9 +262,34 @@ export class RoleSessions {
     try {
       created = await this.create(role, projectId, plan);
     } catch (error) {
-      if (existing && (queued.length > 0 || given.why === "fresh" || given.why === "limit")) {
+      if (
+        existing &&
+        (queued.length > 0 ||
+          given.why === "fresh" ||
+          given.why === "limit" ||
+          given.why === "health")
+      ) {
         this.deps.repo.update(existing.id, (s) => ({ ...s, archivedAt: null }));
-        this.deps.sessions.restoreQueued(queued);
+        // The plan's first message (a waiting message on a health/limit switch) goes back
+        // ahead of the restored queue: queue order is its timestamp, so it is stamped just
+        // before the oldest restored message. Without this it was lost on a failed create.
+        const restored: QueuedMessage[] = [
+          ...(plan.first
+            ? [
+                {
+                  id: randomUUID(),
+                  sessionId: existing.id,
+                  input: plan.first.input,
+                  from: plan.first.from,
+                  createdAt: queued[0]
+                    ? new Date(Date.parse(queued[0].createdAt) - 1).toISOString()
+                    : new Date().toISOString(),
+                } satisfies QueuedMessage,
+              ]
+            : []),
+          ...queued,
+        ];
+        this.deps.sessions.restoreQueued(restored);
         this.retired.delete(key);
       }
       throw error;
