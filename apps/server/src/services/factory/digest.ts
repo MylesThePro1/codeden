@@ -93,7 +93,8 @@ export async function writeDigest(
 export function needsYouItems(ctx: FactoryContext, projectId: string): DigestNeed[] {
   const now = ctx.now().getTime();
   const specs = ctx.store.items(projectId, ["building"]).filter(specPending);
-  return [...ctx.store.items(projectId, OWNED_STAGES), ...specs].flatMap((item) => {
+  const splits = ctx.store.items(projectId, ["backlog"]).filter((i) => i.splitProposal !== null);
+  return [...ctx.store.items(projectId, OWNED_STAGES), ...specs, ...splits].flatMap((item) => {
     const open = ownedPr(ctx, item);
     const kind = factoryNeed(item, {
       now,
@@ -101,6 +102,7 @@ export function needsYouItems(ctx: FactoryContext, projectId: string): DigestNee
       recovering: recoverable(item),
       stoppedOnPurpose: endedByStop(item),
       specPending: specPending(item),
+      splitPending: item.splitProposal !== null,
     });
     if (!kind) return [];
     const need = factoryNeedLabel(kind, {

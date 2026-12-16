@@ -1,12 +1,14 @@
 import type {
+  FactoryBuilderLabelRule,
   FactoryTuning,
   ModelSpeed,
+  ProviderId,
   ProviderInfo,
   ReasoningEffort,
   ReviewerFallback,
   SetupCheck,
 } from "@codeden/contracts";
-import { type ReactNode, useId } from "react";
+import { Fragment, type ReactNode, useId } from "react";
 import { ModelListEditor } from "@/components/common/model-list-editor";
 import { DEFAULT_MODEL_ID } from "@/components/composer/model-picker/alias";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
@@ -16,6 +18,8 @@ import {
   TOO_OLD,
 } from "@/components/composer/model-picker/logic";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { FactoryGroup, FactoryRow, SELECT } from "./settings-rows";
 
@@ -31,6 +35,10 @@ export type AgentsDraft = Pick<
   | "docsBuilderModel"
   | "docsBuilderEffort"
   | "docsBuilderSpeed"
+  | "splitIssues"
+  | "splitGuidance"
+  | "builderLabelRules"
+  | "labelClassifiers"
   | "reviewerProvider"
   | "reviewerModel"
   | "reviewerModels"
@@ -131,6 +139,189 @@ export function AgentsTuning({
           })
         }
       />
+      <FactoryRow
+        label="When to split mixed issues"
+        help="Your rule for splitting, in your words. Only used when splitting is on (Basics)."
+        hint="Given to the factory when it plans a split: which pieces are worth splitting out (for example UI and backend work when each has its own acceptance criteria) and what should stay one task (for example a form change that calls an existing API)."
+        stacked
+      >
+        <Textarea
+          value={value.splitGuidance}
+          placeholder="Split UI and backend work when each has its own acceptance criteria; a form change on an existing API stays one task."
+          onChange={(e) => onChange({ ...value, splitGuidance: e.target.value })}
+          className="min-h-14 text-[12.5px]"
+        />
+      </FactoryRow>
+      {value.labelClassifiers.map((c, i) => (
+        <Fragment
+          // biome-ignore lint/suspicious/noArrayIndexKey: rows are edited in place by position and have no ids.
+          key={i}
+        >
+          <FactoryRow
+            label={i === 0 ? "Labels the factory applies" : "Label"}
+            help={
+              i === 0
+                ? "A split child gets this label when its criterion is true of that child alone."
+                : undefined
+            }
+            hint={
+              i === 0
+                ? "Judged per split child, never inherited from the parent issue: a backend piece does not get the ui label just because the parent mentions a screen. Leave this empty to label by hand."
+                : undefined
+            }
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                value={c.label}
+                placeholder="ui"
+                aria-label="Label the factory applies"
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    labelClassifiers: value.labelClassifiers.map((x, n) =>
+                      n === i ? { ...x, label: e.target.value } : x,
+                    ),
+                  })
+                }
+                className="h-8 font-mono text-[12.5px]"
+              />
+              <RemoveButton
+                label={`Remove label ${c.label || i + 1}`}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    labelClassifiers: value.labelClassifiers.filter((_, n) => n !== i),
+                  })
+                }
+              />
+            </div>
+          </FactoryRow>
+          <FactoryRow label="Criterion for this label" stacked>
+            <Input
+              value={c.criterion}
+              placeholder="The primary deliverable changes what users see or how they interact."
+              aria-label="Criterion for this label"
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  labelClassifiers: value.labelClassifiers.map((x, n) =>
+                    n === i ? { ...x, criterion: e.target.value } : x,
+                  ),
+                })
+              }
+              className="h-8 text-[12.5px]"
+            />
+          </FactoryRow>
+        </Fragment>
+      ))}
+      <FactoryRow
+        label="Apply a label automatically"
+        help="For split children, judged on the child alone."
+      >
+        <AddButton
+          label="Add a label"
+          disabled={value.labelClassifiers.length >= 20}
+          onClick={() =>
+            onChange({
+              ...value,
+              labelClassifiers: [...value.labelClassifiers, { label: "", criterion: "" }],
+            })
+          }
+        />
+      </FactoryRow>
+      {value.builderLabelRules.map((rule, i) => (
+        <Fragment
+          // biome-ignore lint/suspicious/noArrayIndexKey: rows are edited in place by position and have no ids.
+          key={i}
+        >
+          <FactoryRow
+            label={i === 0 ? "Builder for a label" : "Builder for another label"}
+            help={
+              i === 0
+                ? "Work whose issue carries this label builds here. First matching rule wins."
+                : undefined
+            }
+            hint={
+              i === 0
+                ? "Read from the issue's labels when the build starts, so correcting a label while work is queued changes who builds it. If the chosen builder can't run, the usual selection takes over."
+                : undefined
+            }
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                value={rule.label}
+                placeholder="ui"
+                aria-label="Label routing to a builder"
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    builderLabelRules: value.builderLabelRules.map((x, n) =>
+                      n === i ? { ...x, label: e.target.value } : x,
+                    ),
+                  })
+                }
+                className="h-8 font-mono text-[12.5px]"
+              />
+              <RemoveButton
+                label={`Remove the ${rule.label || "label"} rule`}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    builderLabelRules: value.builderLabelRules.filter((_, n) => n !== i),
+                  })
+                }
+              />
+            </div>
+          </FactoryRow>
+          <AgentPicker
+            label={
+              rule.label.trim() ? `Builder for “${rule.label.trim()}”` : "Builder for this label"
+            }
+            hint={`Work labelled “${rule.label.trim() || "…"}” builds on this provider and model. ${EFFORT_NOTE}`}
+            projectId={projectId}
+            provider={rule.provider}
+            model={rule.model}
+            effort={rule.effort}
+            speed={rule.speed ?? null}
+            autoValue="__rule__"
+            autoLabel="Choose a builder"
+            autoDescription="Choose a builder"
+            meanwhile="its builds start on another available provider"
+            onChange={(provider, model, effort, speed) => {
+              if (provider === "__rule__" || provider === "auto") return;
+              onChange({
+                ...value,
+                builderLabelRules: value.builderLabelRules.map((x, n) =>
+                  n === i ? { ...x, provider: provider as ProviderId, model, effort, speed } : x,
+                ),
+              });
+            }}
+          />
+        </Fragment>
+      ))}
+      <FactoryRow
+        label="Route a label to a builder"
+        help="For example ui work to a stronger model."
+      >
+        <AddButton
+          label="Add a builder rule"
+          disabled={value.builderLabelRules.length >= 20}
+          onClick={() =>
+            onChange({
+              ...value,
+              builderLabelRules: [
+                ...value.builderLabelRules,
+                {
+                  label: "",
+                  provider: (providers[0]?.id ?? "claude") as ProviderId,
+                  model: null,
+                  effort: null,
+                } satisfies FactoryBuilderLabelRule,
+              ],
+            })
+          }
+        />
+      </FactoryRow>
       <AgentPicker
         label="Reviewer"
         help="Checks each pull request. Best on a different provider."
@@ -268,6 +459,42 @@ export function AgentPicker({
         )}
       />
     </FactoryRow>
+  );
+}
+
+/** A small text button that takes one label rule or classifier out of the list. */
+function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="shrink-0 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+    >
+      Remove
+    </button>
+  );
+}
+
+/** A small text button that adds one label rule or classifier to the list. */
+function AddButton({
+  label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="rounded-md border border-border px-2 py-1 text-[12px] transition-colors hover:bg-muted disabled:opacity-50"
+    >
+      {label}
+    </button>
   );
 }
 
