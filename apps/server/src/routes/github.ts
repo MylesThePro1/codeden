@@ -77,7 +77,7 @@ export function prRoutes(s: AppServices) {
     .get("/:id", async (c) => c.json(await s.github.getPrDetails(c.req.param("id"))))
     .get("/:id/diff", async (c) => c.json(await s.github.getPrDiff(c.req.param("id"))))
     .post("/:id/merge", jsonBody(MergePrRequest), async (c) =>
-      c.json(await s.github.mergePr(c.req.param("id"), c.req.valid("json"))),
+      c.json(await s.github.requestMerge(c.req.param("id"), c.req.valid("json"))),
     );
 }
 

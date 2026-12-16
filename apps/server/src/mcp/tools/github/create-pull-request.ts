@@ -50,6 +50,9 @@ export const createPullRequestTool = defineTool({
     const result = await services.github.createPullRequest(sessionId, input);
     const verb = result.created ? "Opened" : "Updated";
     const commit = result.commit ? ` Committed ${result.commit.slice(0, 7)} first.` : "";
-    return `${verb} pull request #${result.number} (${result.state}) from ${result.branch} into ${result.base}: ${result.url}.${commit} Attach evidence with attach_evidence.`;
+    const force = result.forcePushed
+      ? " This push rewrote the remote branch (force-push with lease after a rebase); it is disclosed on the pull request."
+      : "";
+    return `${verb} pull request #${result.number} (${result.state}) from ${result.branch} into ${result.base}: ${result.url}.${commit}${force} Attach evidence with attach_evidence.`;
   },
 });

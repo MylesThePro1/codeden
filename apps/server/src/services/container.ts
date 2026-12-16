@@ -451,6 +451,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    // Merge-fix fixer sessions go through the normal session rails (#130).
+    mergeFixSessions: {
+      start: (req) => sessions.start(req),
+      send: (id, text) =>
+        sessions.send(
+          id,
+          { input: { text, attachments: [], from: "codeden" }, whenBusy: "queue" },
+          "codeden",
+        ),
+    },
     // The work queue's row actions ride the PM notice rail and the factory, both created
     // below; the getters run only when an action is taken (the automations pattern).
     pmRail: () => services.orchestration,

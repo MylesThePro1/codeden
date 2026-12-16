@@ -276,6 +276,7 @@ describe("runner protocol", () => {
       },
       { name: "workspace.remove", repoPath: "/repo", path: "/wt/demo/s1", deleteBranch: "b" },
       { name: "git.branches", cwd: "/repo" },
+      { name: "git.conflicts", cwd: "/repo", baseRef: "origin/main", headRef: "abc1234" },
       { name: "git.commit", cwd: "/repo", message: "feat: x", paths: ["a.ts"] },
       { name: "git.push", cwd: "/repo", setUpstream: true },
       { name: "checkpoint.list", cwd: "/repo", sessionId: "s1" },
@@ -409,6 +410,35 @@ describe("runner protocol", () => {
       ts,
       event: { kind: "checkpoint.created", sessionId: "s1", index: 1, ref: "r", commit: "c" },
     });
+  });
+
+  it("round-trips the git.conflicts command and result (#130 merge-fix enumeration)", () => {
+    roundTrip(RunnerCommand, {
+      name: "git.conflicts",
+      cwd: "/repo",
+      baseRef: "origin/main",
+      headRef: "abc1234",
+    });
+    // Conflicted and clean results both round-trip; an empty list is a clean merge.
+    roundTrip(RunnerCommandResults["git.conflicts"], {
+      paths: ["src/app.ts", "docs/DESIGN.md"],
+    });
+    roundTrip(RunnerCommandResults["git.conflicts"], { paths: [] });
+    // Both refs are required and non-empty: the enumeration must name what it compares.
+    expect(
+      RunnerCommand.safeParse({ name: "git.conflicts", cwd: "/repo", headRef: "abc" }).success,
+    ).toBe(false);
+    expect(
+      RunnerCommand.safeParse({ name: "git.conflicts", cwd: "/repo", baseRef: "origin/main" })
+        .success,
+    ).toBe(false);
+    expect(
+      RunnerCommand.safeParse({ name: "git.conflicts", cwd: "/repo", baseRef: "", headRef: "abc" })
+        .success,
+    ).toBe(false);
+    expect(RunnerCommandResults["git.conflicts"].safeParse({ paths: "app.ts" }).success).toBe(
+      false,
+    );
   });
 
   it("parses .codeden/project.json", () => {

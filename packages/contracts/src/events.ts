@@ -200,6 +200,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("pr.merged", GITHUB_EVENT_PAYLOADS["pr.merged"]),
   globalEvent("pr.closed", GITHUB_EVENT_PAYLOADS["pr.closed"]),
   globalEvent("review.submitted", GITHUB_EVENT_PAYLOADS["review.submitted"]),
+  /** A merge-fix run changed state (#130); the latest one per PR is its projection. */
+  globalEvent("merge_fix.updated", GITHUB_EVENT_PAYLOADS["merge_fix.updated"]),
   // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests and the
   // lessons its reviewers recorded.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),

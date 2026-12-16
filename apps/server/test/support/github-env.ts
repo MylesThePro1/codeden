@@ -7,12 +7,15 @@ import type {
   RunnerCommandName,
   RunnerCommandOf,
   Session,
+  StartSessionRequest,
+  StartSessionResponse,
 } from "@codeden/contracts";
 import { type Database, openDatabase } from "../../src/db/client";
 import { EventStore } from "../../src/events/store";
 import { ArtifactService } from "../../src/services/artifacts";
 import type { Exec } from "../../src/services/exec";
 import { GithubService, type GithubServiceDeps } from "../../src/services/github/github-service";
+import { MergeFixService } from "../../src/services/github/merge-fix-service";
 import { InboxService } from "../../src/services/inbox-service";
 import { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
@@ -41,10 +44,23 @@ export interface GithubEnv {
   dirtyFiles: string[];
   /** When set, a `git.push` without a lease fails with this git error (as after a rebase). */
   pushRejection: string | null;
+  /** Merge-fix fixer starts/scripted sends (#130): the starter records and creates a session. */
+  mergeFixStarts: StartSessionRequest[];
+  mergeFixSends: Array<{ sessionId: string; text: string }>;
+  /** Scripted `git.diff` patches by `fromRef` (merge-fix worktree inspection fixtures). */
+  gitDiffs: Record<string, string>;
+  /** Scripted `git.conflicts` enumeration (merge-fix actual-conflict fixtures). */
+  mergeConflictPaths: string[];
+  /** When set, `git.conflicts` fails with this git error (fail-closed fixtures, #149 delta). */
+  conflictsError: string | null;
+  /** Scripted `git.status` files (porcelain XY included); null: from `dirtyFiles`. */
+  statusFiles: Array<{ path: string; status: string }> | null;
   events: RawEventEnvelope[];
   githubProject: Project;
   localProject: Project;
   addSession: (patch?: Partial<Session>) => Session;
+  /** A cold `MergeFixService` over the same DB/store (restart simulation for #130 review). */
+  coldMergeFix: () => MergeFixService;
   /**
    * `gh` signs in as another account: every earlier token is revoked (the next request gets a
    * 401) and `gh auth token` prints `token`, which GitHub knows as `login`.
@@ -75,6 +91,12 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     runnerCalls: [],
     dirtyFiles: [],
     pushRejection: null,
+    mergeFixStarts: [],
+    mergeFixSends: [],
+    gitDiffs: {},
+    mergeConflictPaths: [],
+    conflictsError: null,
+    statusFiles: null,
   } as unknown as GithubEnv;
   let ghCalls = 0;
   const exec: Exec = async (command, args) => {
@@ -104,8 +126,17 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
           branch: "x",
           ahead: 0,
           behind: 0,
-          files: env.dirtyFiles.map((path) => ({ path, status: " M" })),
+          files: env.statusFiles ?? env.dirtyFiles.map((path) => ({ path, status: " M" })),
         };
+      }
+      if (command.name === "git.conflicts") {
+        if (env.conflictsError) {
+          throw Object.assign(new Error(env.conflictsError), { code: "git_failed" });
+        }
+        return { paths: env.mergeConflictPaths };
+      }
+      if (command.name === "git.diff") {
+        return { diff: env.gitDiffs[command.fromRef] ?? "" };
       }
       if (command.name === "git.commit") {
         env.dirtyFiles = [];
@@ -190,6 +221,23 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     home: dir,
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
+    // Scripted merge-fix starter (#130): records the brief and creates the fixer session row;
+    // the test then plays the agent (reports, result, GitHub state) deterministically.
+    mergeFixSessions: {
+      start: async (req: StartSessionRequest): Promise<StartSessionResponse> => {
+        env.mergeFixStarts.push(req);
+        const session = env.addSession({
+          workKey: req.workKey,
+          purpose: req.purpose,
+          ...(req.workspace?.branch ? { branch: req.workspace.branch } : {}),
+        });
+        return { status: "started", sessionId: session.id };
+      },
+      send: async (sessionId: string, text: string) => {
+        env.mergeFixSends.push({ sessionId, text });
+        return { status: "queued" };
+      },
+    },
     pmRail: opts.pmRail,
     factoryRail: opts.factoryRail,
   });
@@ -227,6 +275,20 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
       });
       return session;
     },
+    coldMergeFix: () =>
+      new MergeFixService({
+        db: db.db,
+        store,
+        repo,
+        projects,
+        runner,
+        github: {
+          getPrStatus: (projectId, number) => service.getPrStatus(projectId, number),
+          mergePr: (id, req) => service.mergePr(id, req),
+          commentOnIssue: (projectId, number, body) =>
+            service.commentOnIssue(projectId, number, body),
+        },
+      }),
     switchAccount: (token: string, login: string) => {
       gh.validTokens = new Set([token]);
       gh.accounts.set(token, login);
