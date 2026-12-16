@@ -80,6 +80,15 @@ export function runnerEventToNewEvents(
           payload: { ...(recordId ? { id: recordId } : {}), runnerId, reason: event.reason },
         },
       ];
+    case "background.completed":
+      if (!reader.getSession(event.sessionId)) return [];
+      return [
+        {
+          type: "background.completed",
+          sessionId: event.sessionId,
+          payload: { command: event.command, output: event.output },
+        },
+      ];
   }
 }
 
@@ -90,6 +99,7 @@ export function runnerEventSessionId(event: RunnerEvent): string | null {
     case "session.process":
     case "workspace.setup":
     case "checkpoint.created":
+    case "background.completed":
       return event.sessionId;
     case "pty.exited":
     case "runner.draining":

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentEvent } from "../agent-events";
+import { BACKGROUND_FULL_LIMIT, BackgroundCommand } from "../background";
 import { ErrorInfo, Id } from "../common";
 import {
   BrowserDialog,
@@ -56,6 +57,18 @@ export const RunnerEvent = z.discriminatedUnion("kind", [
   }),
   /** The runner started draining (upgrade/shutdown). */
   z.object({ kind: z.literal("runner.draining"), reason: z.string() }),
+  /**
+   * A background command ended, whenever that is (#86): its final snapshot plus the full output
+   * the runner held (at most `BACKGROUND_FULL_LIMIT` characters, the end of it), which the
+   * server stores as an artifact while the transcript keeps the snapshot's tail. Journaled like
+   * every durable event, so a command that ends while the server is away is not lost.
+   */
+  z.object({
+    kind: z.literal("background.completed"),
+    sessionId: Id,
+    command: BackgroundCommand,
+    output: z.string().max(BACKGROUND_FULL_LIMIT),
+  }),
 ]);
 export type RunnerEvent = z.infer<typeof RunnerEvent>;
 export type RunnerEventKind = RunnerEvent["kind"];

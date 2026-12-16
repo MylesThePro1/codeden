@@ -5,9 +5,11 @@ import {
   type CheckResult,
   CheckRunData,
   type CheckRunOutcome,
+  checkLabel,
   checkRunItemId,
   checkTimeoutMs,
   type Item,
+  isMinecraftCheck,
   type Project,
   type RawEventEnvelope,
   type Session,
@@ -162,7 +164,7 @@ export class ChecksLoop {
         round: checks.round ?? 0,
         maxRounds: checks.maxRounds,
         checks: checks.commands.map((c) => ({
-          command: c.command,
+          command: checkLabel(c),
           status: "pending",
           exitCode: null,
         })),
@@ -202,14 +204,17 @@ export class ChecksLoop {
               name: "check.run",
               sessionId,
               cwd: session.cwd,
-              command: check.command,
+              // A Minecraft smoke check (#104) carries its config; a command check its shell line.
+              ...(isMinecraftCheck(check)
+                ? { minecraft: check.minecraft }
+                : { command: check.command }),
               timeoutMs,
               ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
             },
             timeoutMs + RUNNER_MARGIN_MS,
           );
           result = {
-            command: check.command,
+            command: checkLabel(check),
             status: r.cancelled
               ? "cancelled"
               : r.timedOut

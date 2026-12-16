@@ -39,6 +39,7 @@ import { McpToolCache } from "./mcp/tool-cache";
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
+import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
@@ -317,6 +318,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     browser,
     files,
     checks: new CheckRunner(supervisor),
+    backgrounds: new BackgroundRegistry(supervisor, emit),
     docker:
       opts.docker !== undefined
         ? opts.docker
@@ -471,6 +473,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       const graceful = (async () => {
         await host.closeAll();
         await lazyHost?.closeAll().catch((error: unknown) => log(`lazy MCP: ${String(error)}`));
+        await core.backgrounds
+          .killAll()
+          .catch((error: unknown) => log(`background: ${String(error)}`));
         await terminals.closeAll();
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));

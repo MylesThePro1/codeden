@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { IncomeGoal } from "./income-goal";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -433,6 +434,12 @@ export const Settings = z.object({
       nativeBrowser: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * The Control page income goal (#37): the owner's target and the latest figure they pasted
+   * from their source. Non-secret (amounts and a source name, never a credential), changed
+   * only through the owner's HTTP endpoints; no agent tool reaches it.
+   */
+  incomeGoal: IncomeGoal.prefault({}),
   /** First-run setup (§14): set once the user finishes the detection checklist. */
   setup: z
     .object({

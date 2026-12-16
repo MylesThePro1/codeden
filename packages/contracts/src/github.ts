@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, Timestamp } from "./common";
+import { MergeFixRun } from "./merge-fix";
 
 /**
  * GitHub issue and pull request flow (§9): projections synced from GitHub, the events the
@@ -228,6 +229,11 @@ export const GithubPrDetails = GithubPr.extend({
   changedFiles: z.int().nonnegative(),
   /** GitHub's merge state when it was read (see `PrMergeState`); absent from older servers. */
   mergeState: PrMergeState.optional(),
+  /**
+   * The latest merge-fix run for this PR (#130), when the owner's Merge click started (or
+   * queued) one; null when none ever ran. Absent from older servers.
+   */
+  mergeFix: MergeFixRun.nullable().optional(),
   /** Every changed file GitHub lists (up to 3000), without patches (see `/api/prs/:id/diff`). */
   files: z.array(GithubPrFile),
 });
@@ -324,6 +330,11 @@ export const GITHUB_EVENT_PAYLOADS = {
     review: GithubReview,
     viewer: z.string().nullable().optional(),
   }),
+  /**
+   * A merge-fix run changed state (#130): the payload is the whole run, so the latest event
+   * for a PR is its merge-fix projection (rebuilt from the log like every other projection).
+   */
+  "merge_fix.updated": z.object({ mergeFix: MergeFixRun }),
 } as const;
 export type GithubEventType = keyof typeof GITHUB_EVENT_PAYLOADS;
 export const GITHUB_EVENT_TYPES = Object.keys(GITHUB_EVENT_PAYLOADS) as GithubEventType[];
@@ -378,7 +389,16 @@ export const MergePrRequest = z.object({
 });
 export type MergePrRequest = z.infer<typeof MergePrRequest>;
 
-export const MergePrResponse = z.object({ merged: z.boolean(), sha: z.string().nullable() });
+export const MergePrResponse = z.object({
+  merged: z.boolean(),
+  sha: z.string().nullable(),
+  /**
+   * Present when the PR was conflicting and the merge click started (or rejoined) a merge-fix
+   * run instead of merging (#130): `merged` is then false and this run is the live state.
+   * Absent on a plain merge.
+   */
+  mergeFix: MergeFixRun.optional(),
+});
 export type MergePrResponse = z.infer<typeof MergePrResponse>;
 
 /** A comment on an issue or PR conversation. */
