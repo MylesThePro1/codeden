@@ -41,6 +41,8 @@ import {
 import { ts } from "./fixtures";
 
 const item: FactoryItem = {
+  parentItemId: null,
+  builderLabelRule: null,
   id: "i1",
   projectId: "p1",
   workKey: "issue:3",
@@ -403,6 +405,44 @@ describe("factory API contracts (§10.1)", () => {
     // An effort level that doesn't exist is refused.
     expect(FactoryTuning.safeParse({ builderEffort: "extreme" }).success).toBe(false);
     expect(FactoryTuningPatch.safeParse({ reviewerEffort: "turbo" }).success).toBe(false);
+  });
+
+  it("round-trips split settings, label classifiers and builder label rules (#649)", () => {
+    // Tuning saved before splitting existed keeps issues whole and routes by type alone.
+    const saved = FactoryTuning.parse({});
+    expect(saved).toMatchObject({
+      splitIssues: "keep",
+      splitGuidance: "",
+      builderLabelRules: [],
+      labelClassifiers: [],
+    });
+    const tuned = FactoryTuning.parse({
+      splitIssues: "auto",
+      splitGuidance: "Split UI and backend work when each has its own acceptance criteria.",
+      builderLabelRules: [
+        { label: "ui", provider: "claude", model: "claude-opus-5-5", effort: "high", speed: null },
+        { label: "docs", provider: "codex" },
+      ],
+      labelClassifiers: [
+        {
+          label: "ui",
+          criterion: "The primary deliverable changes what users see or how they interact.",
+        },
+      ],
+    });
+    expect(tuned.builderLabelRules[0]).toMatchObject({ label: "ui", effort: "high" });
+    expect(tuned.builderLabelRules[1]).toMatchObject({ label: "docs", model: null, effort: null });
+    expect(FactoryTuning.parse(JSON.parse(JSON.stringify(tuned)))).toEqual(tuned);
+    // A patch carries only the split knobs it sets, so saving them never resets the rest.
+    expect(FactoryTuningPatch.parse({ splitIssues: "auto" })).toEqual({ splitIssues: "auto" });
+    expect(FactoryTuningPatch.parse({ builderLabelRules: [] })).toEqual({ builderLabelRules: [] });
+    expect(FactoryTuning.safeParse({ splitIssues: "propose" }).success).toBe(false);
+    expect(
+      FactoryItem.parse({ ...item, parentItemId: "i0", builderLabelRule: "ui" }),
+    ).toMatchObject({
+      parentItemId: "i0",
+      builderLabelRule: "ui",
+    });
   });
 
   it("round-trips how the merge queue merged an item and the fast-merge hold (#301)", () => {

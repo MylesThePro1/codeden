@@ -6,7 +6,7 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { builderWanted, chooseAgent } from "./agent-choice";
+import { builderWanted, chooseAgent, currentIssueLabels } from "./agent-choice";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
@@ -31,6 +31,7 @@ import { advanceScout } from "./scout";
 import { claimSlot } from "./slots";
 import { settleSpecInbox } from "./spec-approval";
 import { closeEarlyPrs } from "./spec-early-pr";
+import { settleSplitParents, splitParentIds } from "./split";
 import { settleSpotCheckInbox } from "./spot-checks";
 import { mayAutoMerge } from "./trust";
 import { recoverTurnRaceFailures } from "./turn-race";
@@ -94,6 +95,8 @@ export async function runTick(
   // Failed items whose issue was closed on GitHub have nothing left to decide: they settle
   // first, so none of them is put back or waits on a person.
   settleClosedIssues(ctx, project);
+  // Split parents track their children (`split.ts`): done once every child merged.
+  settleSplitParents(ctx, projectId);
   // Records of holds whose label is gone (or whose issue closed) are dropped (`hold.ts`).
   loop = settleHolds(ctx, projectId, loop);
   // Sessions that started after their runner left the start unanswered are adopted by the work
@@ -252,10 +255,18 @@ async function assignAgents(
 ) {
   const wip = wipOf(ctx, project, loop);
   let building = unopenedBuilds(ctx, project.id);
+  // A split parent only tracks its children (`split.ts`): no builder ever starts for it.
+  const parents = splitParentIds(ctx, project.id);
   const queued = ctx.store
     .items(project.id, ["backlog"])
     // A held item stays parked until its issue is released (`hold.ts`).
-    .filter((i) => i.source !== "revert" && (!only || only.has(i.id)) && !itemHeld(ctx, i));
+    .filter(
+      (i) =>
+        i.source !== "revert" &&
+        !parents.has(i.id) &&
+        (!only || only.has(i.id)) &&
+        !itemHeld(ctx, i),
+    );
   const queue = scheduleOrder(
     queued.sort((a, b) => queueOrder(a, b, ctx.now())),
     openPrFiles(ctx, project),
@@ -314,10 +325,11 @@ async function startBuilder(
   vision: string,
   loop: FactoryLoop,
 ): Promise<boolean> {
+  const wanted = builderWanted(item, loop.tuning, currentIssueLabels(ctx, item));
   const choice = chooseAgent(
     ctx,
     project,
-    builderWanted(item, loop.tuning),
+    wanted,
     "build",
     item.trust === "trusted" && !!item.issue,
   );
@@ -344,6 +356,7 @@ async function startBuilder(
       stage: "building",
       builderSessionId: res.sessionId,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
+      builderLabelRule: wanted.labelRule ?? null,
       note: null,
     }));
     return true;

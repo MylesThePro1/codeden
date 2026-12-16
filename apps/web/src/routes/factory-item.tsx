@@ -302,6 +302,12 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
             </Fact>
             <Fact label="Builder">
               <SessionLink id={item.builderSessionId} label={item.builderProvider ?? "session"} />
+              {item.builderLabelRule && (
+                <span className="text-2xs text-muted-foreground">
+                  {" "}
+                  via label “{item.builderLabelRule}”
+                </span>
+              )}
             </Fact>
             <Fact label="Reviewer">
               <SessionLink id={item.reviewerSessionId} label={item.reviewerProvider ?? "session"} />

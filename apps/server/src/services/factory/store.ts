@@ -473,6 +473,8 @@ const ITEM_DEFAULTS = {
   stop: null,
   agentReview: null,
   dueAt: null,
+  parentItemId: null,
+  builderLabelRule: null,
 } satisfies Partial<FactoryItem>;
 
 /** An item as read from the projection, with the fields newer versions added. */

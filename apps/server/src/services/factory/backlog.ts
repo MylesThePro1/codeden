@@ -3,6 +3,7 @@ import { type FactoryContext, raiseInbox } from "./context";
 import { itemHeld } from "./hold";
 import { legacyCiWait } from "./legacy-ci";
 import { busySlots } from "./slots";
+import { splitParentIds } from "./split";
 import { WAITING_STAGES } from "./store";
 
 /** A dependency is an earlier issue in this project. Closing or rejecting it
@@ -26,7 +27,11 @@ export function nextDiscovery(ctx: FactoryContext, loop: FactoryLoop): number | 
   const { projectId, tuning, scout } = loop;
   if (scout.round || !tuning.minBacklog) return null;
   const index = issueIndex(ctx, projectId);
-  const queued = ctx.store.items(projectId, WAITING_STAGES).filter((i) => !itemHeld(ctx, i));
+  // Split parents only track their children (`split.ts`); the children are the waiting work.
+  const parents = splitParentIds(ctx, projectId);
+  const queued = ctx.store
+    .items(projectId, WAITING_STAGES)
+    .filter((i) => !parents.has(i.id) && !itemHeld(ctx, i));
   const available = queued.filter((i) => !blockedBy(i, index).length).length;
   if (available >= tuning.minBacklog) return null;
   const last = scout.lastRoundAt;
@@ -70,7 +75,10 @@ export function diagnoseStall(
       i.stage === "failed" &&
       !legacyCiWait(i),
   );
-  const waiting = items.filter((i) => i.stage === "backlog" && !itemHeld(ctx, i));
+  const parents = splitParentIds(ctx, project.id);
+  const waiting = items.filter(
+    (i) => i.stage === "backlog" && !parents.has(i.id) && !itemHeld(ctx, i),
+  );
   const index = issueIndex(ctx, project.id);
   const blocked = waiting.map((i) => blockedBy(i, index));
   const shared = blocked[0]?.find((n) => blocked.every((b) => b.includes(n)));

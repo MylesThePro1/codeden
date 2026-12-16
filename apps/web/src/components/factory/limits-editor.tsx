@@ -67,6 +67,10 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     reviewerSpeed: t.reviewerSpeed,
     reviewerEffort: t.reviewerEffort,
     reviewerFallback: t.reviewerFallback,
+    splitIssues: t.splitIssues,
+    splitGuidance: t.splitGuidance,
+    builderLabelRules: t.builderLabelRules,
+    labelClassifiers: t.labelClassifiers,
   };
 }
 
@@ -149,6 +153,15 @@ export function LimitsEditor({
           checked={limits.autoMerge}
           onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
         />
+        {tuning && onTuningChange && (
+          <SwitchRow
+            label="Split mixed issues automatically"
+            help="An issue with separately deliverable pieces becomes one tracked issue per piece."
+            hint="With it on, an issue that mixes pipelines — a bug and its docs, a feature's backend and its UI — is split at Identify type into one typed child issue per piece, each with its own acceptance criteria. The parent issue only tracks its children. A piece that depends on another waits for it. Only issues the factory already takes on are split, and a held issue never is. Off (the default): every issue builds whole."
+            checked={tuning.splitIssues === "auto"}
+            onChange={(on) => onTuningChange({ ...tuning, splitIssues: on ? "auto" : "keep" })}
+          />
+        )}
         {!dark && tuning && onTuningChange && (
           <SwitchRow
             label="Approve specs before building"

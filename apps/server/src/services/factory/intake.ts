@@ -7,10 +7,11 @@ import type {
   WorkType,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { classifyIssue, TYPE_LABEL } from "./classify";
+import { classifyIssue, FACTORY_LABEL, TYPE_LABEL } from "./classify";
 import type { FactoryContext } from "./context";
 import { issueHeld, itemHeld } from "./hold";
 import { slugify } from "./policy";
+import { maySplit, splitMixedIssue } from "./split";
 import { isTrustedAuthor, trustedLogins } from "./trust";
 
 /**
@@ -20,8 +21,7 @@ import { isTrustedAuthor, trustedLogins } from "./trust";
  * until a person lets them in. A failed check on the default branch becomes a bug by itself.
  */
 
-/** Label on issues the factory created or took on. */
-export const FACTORY_LABEL = "codeden-factory";
+export { FACTORY_LABEL } from "./classify";
 
 /** Classifications per tick (each may call the utility model). */
 const CLASSIFY_PER_TICK = 3;
@@ -171,6 +171,14 @@ async function classifyOne(ctx: FactoryContext, project: Project, item: FactoryI
   );
   const { type } = classification;
   const issue = item.issue ?? (await createIssueFor(ctx, project, item, type));
+  // A mixed issue planned into typed children (`split.ts`): the parent only tracks them, so it
+  // is queued as a tracker and hears about its children instead of a pipeline. A filing failure
+  // throws before the parent is queued, so identification retries and reuses filed children.
+  const tuning = ctx.store.loopOrNew(project.id, ctx.now()).tuning;
+  if (tuning.splitIssues === "auto" && maySplit(ctx, item)) {
+    const split = await splitMixedIssue(ctx, project, tuning, item, classification);
+    if (split) return;
+  }
   const updated = ctx.store.updateItem(item.id, (i) => ({
     ...i,
     stage: "backlog",

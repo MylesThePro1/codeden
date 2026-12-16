@@ -1,0 +1,5 @@
+---
+section: added
+---
+
+- **Split mixed issues and route builders by label.** Turn on **Split mixed issues automatically** in a project's factory settings and an issue that mixes pipelines — a bug and its docs, a feature's backend and its UI — is planned at Identify type into one typed child issue per piece, each with its own acceptance criteria; the parent issue only tracks its children, and a child that depends on another waits for it. Your own guideline for when a split is worthwhile is given to the planner, and only work the factory already takes on is ever split: issues are split only for trusted or admitted authors, a held issue is never split or started, and children of a held parent stay parked until it is released. Builder label rules in the factory's Agents settings route work by the label its issue carries when the build starts — first matching rule wins, and a rule whose builder can't run falls back to the usual selection — with the routing label shown on the work item. Label classifiers let the factory apply a routing label to a split child judged on that child alone, never inherited from its parent.

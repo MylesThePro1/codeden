@@ -228,6 +228,18 @@ export type ReviewVerdictSubmission = z.infer<typeof ReviewVerdictSubmission>;
 export const FactoryItem = z.object({
   /** Earlier GitHub issues this work needs to land first. */
   dependsOn: z.array(z.int().positive()).max(12).optional(),
+  /**
+   * The parent item this one was split from (`split.ts`): a mixed issue split into typed
+   * children at Identify type. Null for ordinary work. The parent tracks its children and
+   * never gets a builder of its own.
+   */
+  parentItemId: Id.nullable().default(null),
+  /**
+   * The GitHub label whose builder rule (`FactoryTuning.builderLabelRules`) routed this item's
+   * builder, when one matched at the moment the build started. Null when the usual builder (or
+   * the docs builder) was used. Items saved before label rules existed have none.
+   */
+  builderLabelRule: z.string().nullable().default(null),
   id: Id,
   projectId: Id,
   /** `issue:<n>` once its issue exists (`factory:<slug>` before). */
@@ -409,6 +421,38 @@ export const LEGACY_SIZE_LIMITS = { maxChangedLines: 800, maxChangedFiles: 40 } 
 export const ReviewerFallback = z.enum(["builder", "any", "wait"]);
 export type ReviewerFallback = z.infer<typeof ReviewerFallback>;
 
+/**
+ * One ordered builder rule (`FactoryTuning.builderLabelRules`): work whose issue currently
+ * carries `label` builds on this provider and model. The first matching rule wins; a rule
+ * whose provider or model can't run falls back to the usual builder selection, as a chosen
+ * `builderProvider` does today.
+ */
+export const FactoryBuilderLabelRule = z.object({
+  /** The GitHub label that routes the work (matched trimmed, case-insensitively). */
+  label: z.string().trim().min(1).max(100),
+  /** Provider for the matching work. */
+  provider: ProviderId,
+  /** Model on that provider; null (the default): its default model. */
+  model: z.string().min(1).nullable().default(null),
+  /** Reasoning effort on that model; null: the model's default. */
+  effort: ReasoningEffort.nullable().default(null),
+  /** Speed only on the selected model. */
+  speed: ModelSpeed.nullable().optional(),
+});
+export type FactoryBuilderLabelRule = z.infer<typeof FactoryBuilderLabelRule>;
+
+/**
+ * When the factory itself applies a repository label (`FactoryTuning.labelClassifiers`): at
+ * Identify type, a split child gets `label` when the model judges `criterion` true of that
+ * child alone. Teams that label by hand can leave this empty and skip automatic labelling.
+ */
+export const FactoryLabelClassifier = z.object({
+  label: z.string().trim().min(1).max(100),
+  /** What must be true of the work for the label to apply, in the team's own words. */
+  criterion: z.string().trim().min(1).max(1_000),
+});
+export type FactoryLabelClassifier = z.infer<typeof FactoryLabelClassifier>;
+
 /** The knobs of `FactoryTuning`, as stored today. */
 const FactoryTuningFields = z.object({
   /**
@@ -509,6 +553,33 @@ const FactoryTuningFields = z.object({
    * another provider or the model doesn't offer that level.
    */
   docsBuilderEffort: ReasoningEffort.nullable().default(null),
+  /**
+   * Split mixed issues (`split.ts`, #649): at Identify type, an issue that contains independently
+   * deliverable pieces (a bug and its docs, a feature's backend and its UI) becomes one typed
+   * child issue per piece and the parent only tracks them. `keep` (the default): every issue
+   * builds whole, as before. `auto`: the factory plans the split itself; only trusted work is
+   * ever split, and a held issue is never split or started.
+   */
+  splitIssues: z.enum(["keep", "auto"]).default("keep"),
+  /**
+   * The team's own rule for when a split is worthwhile, given to the planning model verbatim
+   * (for example: "split UI and backend work when each has its own acceptance criteria; a form
+   * change that calls an existing API stays one task"). Empty: the model's judgement alone.
+   */
+  splitGuidance: z.string().max(2_000).default(""),
+  /**
+   * Ordered builder rules by GitHub label (`FactoryBuilderLabelRule`): the first rule whose
+   * label the issue carries when its build starts routes that build. Read live at dispatch, so
+   * a maintainer correcting a label while work is queued changes who builds it. Empty (the
+   * default): routing is by work type alone (the builder, and the docs builder for docs).
+   */
+  builderLabelRules: z.array(FactoryBuilderLabelRule).max(20).default([]),
+  /**
+   * When the factory applies a label itself (`FactoryLabelClassifier`), judged per split child
+   * on its own merits: a child never inherits a label just because the parent issue mentions it.
+   * Empty (the default): the factory applies no routing labels of its own.
+   */
+  labelClassifiers: z.array(FactoryLabelClassifier).max(20).default([]),
   /**
    * Dark factory: provider for the scout and its area reviewers, long-lived sessions that read a
    * lot of code each round. `auto` (the default): the project's provider, else the agent role's.

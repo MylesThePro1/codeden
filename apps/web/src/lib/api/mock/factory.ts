@@ -356,6 +356,8 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         : ["Behaviour covered by tests", "No visual regressions"],
       builderSessionId: w.sessionId,
       builderProvider: "claude",
+      parentItemId: null,
+      builderLabelRule: null,
       reviewerSessionId: null,
       reviewerProvider: "codex",
       reviewerNote: null,

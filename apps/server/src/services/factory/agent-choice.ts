@@ -16,8 +16,9 @@ import type { FactoryContext } from "./context";
 
 /**
  * Model routing (§10.1, Provider availability): which provider, model and reasoning effort start
- * a builder or the scout. Feature and bug builds use `builderProvider`/`builderModel`/
- * `builderEffort`; docs builds use the `docsBuilder*` ones when a docs builder is chosen; the scout
+ * a builder or the scout. A builder label rule matching the issue's current labels comes first;
+ * then feature and bug builds use `builderProvider`/`builderModel`/`builderEffort` and docs
+ * builds the `docsBuilder*` ones when a docs builder is chosen; the scout
  * and its area reviewers use `scoutProvider`/`scoutModel`. Reviewers have their own choice
  * (`reviewer-choice.ts`).
  */
@@ -34,6 +35,8 @@ export interface AgentWanted {
   models?: readonly ModelRef[];
   /** Which of them a new session starts on: they take turns by this number. */
   turn?: number;
+  /** The label whose builder rule asked for this routing, when one matched; else null/absent. */
+  labelRule?: string | null;
 }
 
 /** Where a session starts: `auto` lets the session service pick, as it always has. */
@@ -54,7 +57,29 @@ export interface AgentWait {
   waiting: string;
 }
 
-/** Who builds an item: docs on the docs builder when one is chosen, the rest on the builder. */
+/** The first builder label rule whose label the work carries (trimmed, case-insensitive). */
+export function builderLabelRuleFor(
+  labels: readonly string[],
+  rules: FactoryTuning["builderLabelRules"],
+): FactoryTuning["builderLabelRules"][number] | null {
+  const carried = new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean));
+  return rules.find((r) => carried.has(r.label.trim().toLowerCase())) ?? null;
+}
+
+/** The labels the item's issue carries right now (its own issue only; never a parent's). */
+export function currentIssueLabels(
+  ctx: FactoryContext,
+  item: Pick<FactoryItem, "projectId" | "issue">,
+): string[] {
+  if (!item.issue) return [];
+  return ctx.github.issue(item.projectId, item.issue.number)?.labels ?? [];
+}
+
+/**
+ * Who builds an item: a matching builder label rule first (the issue's current labels, so a
+ * maintainer's correction while queued counts), then docs on the docs builder when one is
+ * chosen, the rest on the builder.
+ */
 export function builderWanted(
   item: Pick<FactoryItem, "type"> & { id?: string },
   tuning: Pick<
@@ -68,8 +93,20 @@ export function builderWanted(
     | "docsBuilderModel"
     | "docsBuilderEffort"
     | "docsBuilderSpeed"
+    | "builderLabelRules"
   >,
+  labels: readonly string[] = [],
 ): AgentWanted {
+  const rule = builderLabelRuleFor(labels, tuning.builderLabelRules ?? []);
+  if (rule) {
+    return {
+      provider: rule.provider,
+      model: rule.model,
+      effort: rule.effort,
+      speed: rule.speed,
+      labelRule: rule.label,
+    };
+  }
   if (item.type === "docs" && tuning.docsBuilderProvider) {
     return {
       provider: tuning.docsBuilderProvider,
