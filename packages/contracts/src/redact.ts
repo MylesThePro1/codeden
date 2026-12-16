@@ -235,6 +235,28 @@ const keyValues: Rule = (text, mask) => {
 };
 
 /**
+ * An extension that reads as a file's: a word starting with a letter (`ts`, `js`, `json5`,
+ * `svelte`, `service`). Any length counts; the secret check below keeps config keys hidden.
+ */
+const FILE_EXTENSION = /^[a-z][a-z0-9]*$/i;
+
+/**
+ * Whether a dotted key names a file (`token.ts`, `auth.svelte`) rather than a config entry
+ * (`db.password`): its last dot is followed by an extension-like word, and its last word
+ * doesn't name a secret (`api.token`, `secret.key`).
+ */
+function fileKey(key: string): boolean {
+  const dot = key.lastIndexOf(".");
+  if (dot < 0 || !FILE_EXTENSION.test(key.slice(dot + 1))) return false;
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return !secretWord(words.at(-1) ?? "", words.at(-2));
+}
+
+/**
  * Whether `key: value` is a source location rather than a secret: a stack frame reads
  * `at token.ts:123:45`, so the key is a file name and the value a line and column. A
  * `line:column` pair is never a secret; a bare number only after a file name, since

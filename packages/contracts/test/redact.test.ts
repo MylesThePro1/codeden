@@ -265,6 +265,47 @@ describe("redactAndCount: no false positives", () => {
     expect(hide("token: 1234567")).toBe(`token: ${REDACTED}`);
   });
 
+  it("hides a numeric secret under a dotted key instead of reading it as a location", () => {
+    // `db.password: 123456` is a config value, not a stack frame, even though the key has a dot.
+    for (const [input, output] of [
+      ["db.password: 123456", `db.password: ${REDACTED}`],
+      ["spring.datasource.password: 1234", `spring.datasource.password: ${REDACTED}`],
+      ["api.token: 1234567", `api.token: ${REDACTED}`],
+      ["secret.key: 1234567", `secret.key: ${REDACTED}`],
+    ]) {
+      expect(hide(input as string), input).toBe(output);
+    }
+    // A key that is a file name still makes a bare number a line number.
+    for (const frame of [
+      "    at token.ts:123",
+      "    at token.ts:123:45",
+      "    at token.ts:1234567",
+      "    at password.js:1234567",
+    ]) {
+      expect(redactAndCount(frame), frame).toEqual({ text: frame, count: 0 });
+    }
+  });
+
+  it("keeps a stack frame's line number when the file has a long extension", () => {
+    // A file name can carry a secret word and an extension over five letters.
+    for (const frame of [
+      "    at auth.svelte:1234",
+      "    at token.service:1234",
+      "    at /app/src/auth.svelte:1234",
+      "    at Object.<anonymous> (/app/src/token.service:1234)",
+    ]) {
+      expect(redactAndCount(frame), frame).toEqual({ text: frame, count: 0 });
+    }
+    // A dotted key whose last word names a secret is still a config entry, not a file.
+    for (const [input, output] of [
+      ["db.password: 123456", `db.password: ${REDACTED}`],
+      ["api.token: 123456", `api.token: ${REDACTED}`],
+      ["token: 123456", `token: ${REDACTED}`],
+    ]) {
+      expect(hide(input as string), input).toBe(output);
+    }
+  });
+
   it("masks long opaque strings only when asked (the pixel scene)", () => {
     const sha = "3f786850e387550fdab836ed7e6dc881de23001b";
     expect(redactAndCount(`sha ${sha}`).text).toBe(`sha ${sha}`);
