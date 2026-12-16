@@ -15,6 +15,14 @@ import { runnerForSession } from "../runner-port";
 import { free, inventory, type StorageMeter } from "./storage-meter";
 import type { WorktreeCleanup } from "./worktree-cleanup";
 
+/**
+ * How long a finished storage report is reused. The storage page polls every 2 s while the
+ * meter says it is still measuring, and every scan re-runs a git inspect per workspace on
+ * the runner (seconds each on a loaded machine) — repeats inside this window answer from
+ * the last finished scan instead. `act` clears the cache, so a refresh after a workspace
+ * action always rescans.
+ */
+const REPORT_CACHE_MS = 10_000;
 const git = promisify(execFile);
 const ok = (message: string): WorkspaceResult => ({ ok: true, message });
 const fail = (message: string): WorkspaceResult => ({ ok: false, message });
@@ -30,6 +38,7 @@ function inventoryPath(home: string, path: string) {
 }
 export class StorageService {
   private pending?: Promise<StorageReport>;
+  private cachedReport: { at: number; report: StorageReport } | undefined;
   constructor(
     private readonly cleanup: WorktreeCleanup,
     readonly meter: StorageMeter,
@@ -116,9 +125,17 @@ export class StorageService {
     }
   }
   report() {
-    this.pending ??= this.scan().finally(() => {
-      this.pending = undefined;
-    });
+    if (this.pending) return this.pending;
+    const cached = this.cachedReport;
+    if (cached && Date.now() - cached.at < REPORT_CACHE_MS) return Promise.resolve(cached.report);
+    this.pending = this.scan()
+      .then((report) => {
+        this.cachedReport = { at: Date.now(), report };
+        return report;
+      })
+      .finally(() => {
+        this.pending = undefined;
+      });
     return this.pending;
   }
   private async scan(): Promise<StorageReport> {
@@ -226,6 +243,8 @@ export class StorageService {
     { sessionId: id, action }: WorkspaceAction,
     cleanOnly = false,
   ): Promise<WorkspaceResult> {
+    // A workspace action changes what the cached report describes; the next report rescans.
+    this.cachedReport = undefined;
     const { repo, projects, restore, sandboxes } = this.deps;
     const s = repo.get(id);
     if (s.workspace?.owner && s.workspace.owner !== id) return fail("Use the original workspace");
