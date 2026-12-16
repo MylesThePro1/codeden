@@ -2,6 +2,7 @@ import {
   type ArchiveSessionResponse,
   describeUnpushedWork,
   type HandoffSessionRequest,
+  type RewindScope,
   type Session,
   type UnpushedWork,
 } from "@codeden/contracts";
@@ -20,6 +21,7 @@ import {
   forkBlocked,
   forkSupported,
   notARepoReason,
+  rewindBlocked,
   useHandoffBlocked,
   useReviewBlocked,
 } from "./session-availability";
@@ -32,6 +34,8 @@ export {
   handoffBlocked,
   NOT_A_REPO_ACTION_REASON,
   reviewBlocked,
+  rewindBlocked,
+  rewindConversationSupported,
   useHandoffBlocked,
   useReviewBlocked,
   useTurnCount,
@@ -184,6 +188,55 @@ export function useForkSession(session: Session) {
     pending: fork.isPending,
     /** Fork at the latest moment, or through the end of `turnId`. */
     fork: (turnId?: string) => fork.mutate(turnId),
+  };
+}
+
+/**
+ * In-place rewind (§9): this session continues from the end of a turn — code only,
+ * conversation only, or both — with a guided summary after it when a focus was given.
+ * `blockedFor(scope)` is why that option is disabled right now (an unsupported provider says
+ * so), the same reason the server answers with.
+ */
+export function useRewindSession(session: Session) {
+  const client = useClient();
+  const provider = useSnapshotData(
+    (s) => s.runner.providers.find((p) => p.id === session.provider),
+    undefined,
+  );
+  const project = useProject(session.projectId);
+  const rewind = useMutation({
+    mutationFn: (req: { turnId: string; scope: RewindScope; summarizeFocus?: string }) =>
+      client.rewindSession(session.id, req),
+    onMutate: () => ({ toastId: toast.loading("Rewinding the session…") }),
+    onSuccess: (result, req, context) => {
+      const what =
+        req.scope === "code"
+          ? "Code rewound to after that turn. Every message stays."
+          : req.scope === "conversation"
+            ? "Conversation rewound to after that turn. The files are unchanged."
+            : "Code and conversation rewound to after that turn.";
+      toast.success(what, {
+        id: context?.toastId,
+        description:
+          result.summarizeMode === "focused"
+            ? "Then summarized, keeping what your focus named."
+            : result.summarizeMode === "whole"
+              ? "Then summarized as a whole conversation: this provider can't focus a compaction."
+              : undefined,
+      });
+    },
+    onError: (error, _vars, context) => toast.error(message(error), { id: context?.toastId }),
+  });
+  return {
+    /** Whether the run is in flight (its toast is showing). */
+    pending: rewind.isPending,
+    /** Why rewinding in `scope` can't run right now (null when it can). */
+    blockedFor: (scope: RewindScope) => rewindBlocked(session, provider, scope, project),
+    /** The provider as loaded by the runner (its capabilities say what a rewind can do). */
+    provider,
+    /** Await a rewind (the dialog closes on success). */
+    rewindAsync: (req: { turnId: string; scope: RewindScope; summarizeFocus?: string }) =>
+      rewind.mutateAsync(req),
   };
 }
 

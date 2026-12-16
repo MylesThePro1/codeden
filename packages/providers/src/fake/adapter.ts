@@ -49,6 +49,10 @@ const capabilities: ProviderCapabilities = {
   liveAutonomy: true,
   readOnly: true,
   compact: true,
+  // Scripted: a root turn's fork point is its own id, and `forkConversation({ upTo })` names it.
+  rewind: true,
+  // Scripted: the compaction turn records the focus it was given (`lastCompactFocus`).
+  compactFocus: true,
   // Scripted: it needs no sign-in, so a sandbox's runner can host it (`credentialFree`).
   credentialFree: true,
 };
@@ -106,8 +110,15 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
-    return new FakeSession(await withFork(this, opts), this.options);
+    // One id counter per CodeDen session, kept across resumes: a resumed session's turns and
+    // items must not reuse the ids its earlier turns already took in the same transcript
+    // (real providers use fresh ids; an in-place rewind resumes the same session).
+    const counter = this.counters.get(opts.sessionId) ?? { n: 0 };
+    this.counters.set(opts.sessionId, counter);
+    return new FakeSession(await withFork(this, opts), this.options, counter);
   }
+
+  private readonly counters = new Map<string, { n: number }>();
 
   /**
    * A fork gets a conversation of its own, named after the one it copies and, with `upTo`,

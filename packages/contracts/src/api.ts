@@ -444,6 +444,50 @@ export type SendMessageResponse = z.infer<typeof SendMessageResponse>;
 export const CompactSessionResponse = z.object({ status: z.literal("compacting") });
 export type CompactSessionResponse = z.infer<typeof CompactSessionResponse>;
 
+/** What an in-place rewind (`POST /api/sessions/:id/rewind`) turns back. */
+export const RewindScope = z.enum(["code", "conversation", "both"]);
+export type RewindScope = z.infer<typeof RewindScope>;
+
+/**
+ * `POST /api/sessions/:id/rewind`: rewind this session, in place, to the end of `turnId` (the
+ * same moment "Fork from here" takes). `code` only restores the turn's checkpoint, keeping
+ * every message; `conversation` only swaps the provider conversation for a copy ending with
+ * that turn (the files keep what later turns made), and `both` does both. The CodeDen session,
+ * its transcript, event log and usage ledger keep the later turns; a `rewound` notice marks
+ * the point in the transcript. 409 `turn_running` while a turn runs or messages wait,
+ * `checks_running` while checks run, `unsupported` when the provider can't rewind a
+ * conversation (`ProviderCapabilities.rewind`) or can't compact for a guided summary,
+ * `not_started` and `archived` as for compaction.
+ */
+export const RewindSessionRequest = z.object({
+  /** A finished turn of the session's root thread; the rewind lands at its end. */
+  turnId: Id,
+  scope: RewindScope,
+  /**
+   * Summarize the conversation keeping what this names ("keep the auth discussion"), as a
+   * compaction right after the rewind. Where the provider accepts a compaction focus
+   * (`ProviderCapabilities.compactFocus`) it is passed through; elsewhere the whole
+   * conversation is compacted and the response (and transcript notice) says so.
+   */
+  summarizeFocus: z.string().trim().min(1).max(2_000).optional(),
+});
+export type RewindSessionRequest = z.infer<typeof RewindSessionRequest>;
+
+/** `POST /api/sessions/:id/rewind` response. */
+export const RewindSessionResponse = z.object({
+  /** The turn rewound to (its end is the landing point). */
+  turnId: Id,
+  scope: RewindScope,
+  /** The checkpoint the code was restored to; null for a conversation-only rewind. */
+  checkpointIndex: z.int().nonnegative().nullable(),
+  /**
+   * How a requested `summarizeFocus` ran: `focused` with the focus string, `whole` as a
+   * labelled whole-conversation compaction, `none` when none was asked for.
+   */
+  summarizeMode: z.enum(["focused", "whole", "none"]),
+});
+export type RewindSessionResponse = z.infer<typeof RewindSessionResponse>;
+
 /** `POST /api/sessions/:id/steer`. */
 export const SteerRequest = z.object({ input: UserInput });
 export type SteerRequest = z.infer<typeof SteerRequest>;

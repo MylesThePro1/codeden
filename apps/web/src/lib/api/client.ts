@@ -45,6 +45,8 @@ import type {
   RestoreInboxResponse,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindSessionRequest,
+  RewindSessionResponse,
   Role,
   RuntimeResponse,
   Session,
@@ -177,6 +179,12 @@ export interface CodeDenClient {
    * (`ProviderCapabilities.compact`). Rejects with 409 while a turn runs or messages wait.
    */
   compactSession(sessionId: string): Promise<CompactSessionResponse>;
+  /**
+   * In-place rewind to the end of a turn: code, conversation, or both, keeping the same
+   * session. Rejects with 409 while a turn runs and when the provider can't rewind a
+   * conversation (`ProviderCapabilities.rewind`).
+   */
+  rewindSession(sessionId: string, req: RewindSessionRequest): Promise<RewindSessionResponse>;
   respond(sessionId: string, requestId: string, response: RuntimeResponse): Promise<void>;
   startSession(input: StartSessionRequestInit): Promise<StartSessionResponse>;
   stopSession(sessionId: string): Promise<void>;

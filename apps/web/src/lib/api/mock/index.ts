@@ -201,6 +201,42 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       running.set(sessionId, script.start());
       return { status: "compacting" as const };
     },
+    async rewindSession(sessionId, req) {
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (
+        running.has(sessionId) ||
+        session?.status === "running" ||
+        session?.status === "waiting"
+      ) {
+        throw new ApiRequestError(409, "turn_running", "A turn is running: rewind once it ends.");
+      }
+      const threadId = world.transcript(sessionId).rootThreadId ?? `t-${sessionId}`;
+      world.emitAgent(sessionId, {
+        type: "item.completed",
+        threadId,
+        turnId: req.turnId,
+        item: {
+          id: uid("n"),
+          kind: "notice",
+          status: "completed",
+          level: "info",
+          code: "rewound",
+          message: `Rewound (${req.scope}) to the end of that turn.`,
+          data: { turnId: req.turnId, scope: req.scope },
+        },
+      });
+      const summarizeMode = req.summarizeFocus ? ("whole" as const) : ("none" as const);
+      if (req.summarizeFocus) {
+        const script = scriptedCompaction(world, sessionId, () => running.delete(sessionId));
+        running.set(sessionId, script.start());
+      }
+      return {
+        turnId: req.turnId,
+        scope: req.scope,
+        checkpointIndex: req.scope === "conversation" ? null : 0,
+        summarizeMode,
+      };
+    },
     async respond(sessionId, requestId, response) {
       const script = respond(world, sessionId, requestId, response);
       if (script) running.set(sessionId, script.start());

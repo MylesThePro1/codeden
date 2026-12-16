@@ -54,7 +54,7 @@ function ForkButton({ session, turnId }: { session: Session; turnId: string }) {
           // Already forking: its "Forking the session…" toast says so.
           else if (!fork.pending) toast(blocked, { id: `fork-blocked:${session.id}` });
         }}
-        className="absolute right-0 flex shrink-0 items-center gap-1 bg-background pl-2 whitespace-nowrap text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 touch:static touch:pl-0 touch:opacity-100 aria-disabled:cursor-not-allowed aria-disabled:hover:text-muted-foreground"
+        className="flex shrink-0 items-center gap-1 bg-background pl-2 whitespace-nowrap text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 touch:static touch:pl-0 touch:opacity-100 aria-disabled:cursor-not-allowed aria-disabled:hover:text-muted-foreground"
       >
         <GitFork className="size-3" /> Fork from here
       </button>

@@ -27,7 +27,7 @@ interface Hosted {
   /** Serializes checkpoint writes for this session. */
   checkpointChain: Promise<void>;
   /** Why the session is closing, reported with its exit event. */
-  closeReason?: "stopped" | "runner_exit";
+  closeReason?: "stopped" | "runner_exit" | "rewound";
   /** A running turn was interrupted by a drain: report it as a runner restart. */
   drainInterrupted: boolean;
   /** A root turn was running when the runner started closing the session. */
@@ -198,15 +198,18 @@ export class SessionHost {
    * Compact the conversation now, as a turn of its own (`capabilities.compact`). The turn it
    * starts goes out marked `kind: "compact"`, whichever provider runs it.
    */
-  async compact(sessionId: string): Promise<void> {
+  async compact(sessionId: string, focus?: string): Promise<void> {
     const hosted = this.get(sessionId);
     if (!hosted.session.compact) {
       throw new CommandError("unsupported", "This provider cannot compact a conversation");
     }
+    // A guided summary's focus reaches only a provider that accepts one; elsewhere the
+    // compaction is the whole conversation (the server labels it so).
+    const focused = focus && this.registry.get(hosted.providerId)?.capabilities().compactFocus;
     await hosted.checkpointChain;
     hosted.compactPending = true;
     try {
-      await hosted.session.compact();
+      await hosted.session.compact(focused ? { focus } : undefined);
     } catch (error) {
       // As for a message: the server tells the user a turn is running. Refused before it
       // started, so the next turn isn't the compaction.
@@ -260,6 +263,23 @@ export class SessionHost {
       }
       throw error;
     }
+  }
+
+  /**
+   * Close the hosted session for an in-place rewind: the server has stored a rewound copy's
+   * resume token, so the next send resumes that copy (`session.send` then finds nothing hosted
+   * and the server reopens it). The exit goes out as `rewound`, leaving the CodeDen session's
+   * status alone, unlike a stop.
+   */
+  async rewind(sessionId: string): Promise<void> {
+    const hosted = this.get(sessionId);
+    if (hosted.state === "running") {
+      throw new CommandError("turn_running", "A turn is running on this session");
+    }
+    hosted.closeReason = "rewound";
+    hosted.state = "closing";
+    await hosted.session.close();
+    await hosted.checkpointChain;
   }
 
   async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {

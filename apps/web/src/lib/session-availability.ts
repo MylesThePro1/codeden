@@ -1,4 +1,4 @@
-import type { Project, ProviderInfo, Session } from "@codeden/contracts";
+import type { Project, ProviderInfo, RewindScope, Session } from "@codeden/contracts";
 import { isReview } from "@/lib/fork-origin";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import { useProject } from "./queries";
@@ -51,6 +51,46 @@ export function forkBlocked(session: Session, project?: ProjectFacts): string | 
   if (NOT_STARTED.has(session.status)) return "The session hasn't started yet";
   if (!session.resumeToken) return "No conversation to fork yet";
   if (!session.branch) return "Only sessions on a git branch can be forked";
+  return null;
+}
+
+/**
+ * Whether a conversation rewind applies to a session at all: the provider reports
+ * `capabilities.rewind` (Principle 5: never the provider's name). Code-only rewinds need no
+ * provider support (CodeDen checkpoints), so they never read this.
+ */
+export const rewindConversationSupported = (provider: ProviderInfo | undefined) =>
+  provider?.capabilities.rewind === true;
+
+/**
+ * Why a session can't be rewound (in the given scope) right now, or null when it can (the
+ * server checks the same). An unsupported provider's reason is the option's disabled text:
+ * the conversation options say the provider can't rewind a conversation, never simulated.
+ * `project` is the session's project, when known. Code scopes need a git repository (their
+ * checkpoints); a conversation-only rewind does not.
+ */
+export function rewindBlocked(
+  session: Session,
+  provider: ProviderInfo | undefined,
+  scope: RewindScope,
+  project?: ProjectFacts,
+): string | null {
+  if (scope !== "conversation") {
+    const reason = notARepoReason(project);
+    if (reason) return reason;
+  }
+  if (session.archivedAt) return "The session is archived";
+  if (session.status === "waiting") return "Answer what it's waiting on first";
+  if (canStop(session)) return "Wait for the running turn to finish";
+  if (NOT_STARTED.has(session.status)) return "The session hasn't started yet";
+  if (scope !== "code") {
+    if (!session.resumeToken) return "No conversation to rewind yet";
+    if (!rewindConversationSupported(provider)) {
+      return provider
+        ? `${provider.displayName} can't rewind a conversation`
+        : "This provider can't rewind a conversation";
+    }
+  }
   return null;
 }
 

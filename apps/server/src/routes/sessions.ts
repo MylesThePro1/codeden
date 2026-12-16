@@ -11,6 +11,8 @@ import {
   RespondRequest,
   ReviewSessionRequest,
   type ReviewSessionResponse,
+  RewindSessionRequest,
+  type RewindSessionResponse,
   SendMessageRequest,
   type SessionTranscriptExport,
   StartSessionRequest,
@@ -66,6 +68,14 @@ export function sessionRoutes(s: AppServices, installToken: string) {
       // "Compact now": the provider compacts the conversation as a turn of its own; 409 when it can't.
       .post("/:id/compact", async (c) => {
         const body: CompactSessionResponse = await s.sessions.compact(c.req.param("id"));
+        return c.json(body);
+      })
+      // In-place rewind to the end of a turn: code, conversation, or both (§9); 409 when it can't.
+      .post("/:id/rewind", jsonBody(RewindSessionRequest), async (c) => {
+        const body: RewindSessionResponse = await s.sessions.rewind(
+          c.req.param("id"),
+          c.req.valid("json"),
+        );
         return c.json(body);
       })
       .post("/:id/respond", jsonBody(RespondRequest), async (c) => {
