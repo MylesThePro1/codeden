@@ -297,7 +297,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
-    allocated: (path) => meter.invalidate(path),
+    allocated: (path) => {
+      meter.invalidate(path);
+      worktreeCleanup.storage.invalidateReport();
+    },
     beforeAllocate: async () => {
       const policy = opts.settings.get().worktrees;
       if (!(await meter.blocked(policy))) return;

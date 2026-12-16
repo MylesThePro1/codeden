@@ -430,6 +430,7 @@ export class WorktreeCleanup {
       workspace: { ...s.workspace, releasing: false },
     }));
     this.storage.meter.invalidate(session.worktreePath);
+    this.storage.invalidateReport();
     this.forced.delete(id);
     this.clearFailure(id);
     this.deps.log?.(`worktree cleanup: removed ${session.worktreePath}`);
