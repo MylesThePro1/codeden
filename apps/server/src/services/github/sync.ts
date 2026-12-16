@@ -423,13 +423,20 @@ export class GithubSync {
     return this.deps.activeIntervalMs ?? ACTIVE_INTERVAL_MS;
   }
 
-  /** Current quota pace from the client's last reported headers (1 = unstretched). */
+  /**
+   * Current quota pace from the client's per-bucket snapshots: the binding bucket (worst
+   * remaining fraction among core/graphql) stretches, so a healthy bucket reported by the
+   * most recent response can never mask an exhausted one (1 = unstretched).
+   */
   private pace(): number {
-    const snapshot =
-      typeof this.deps.client.rateLimitState === "function"
-        ? this.deps.client.rateLimitState()
-        : null;
-    return paceMultiplier(snapshot, this.now());
+    const client = this.deps.client as Partial<GithubClient>;
+    const snapshots =
+      typeof client.rateLimitStates === "function"
+        ? client.rateLimitStates()
+        : typeof client.rateLimitState === "function"
+          ? client.rateLimitState()
+          : null;
+    return paceMultiplier(snapshots ?? null, this.now());
   }
 
   private stretchedIdleMs(): number {

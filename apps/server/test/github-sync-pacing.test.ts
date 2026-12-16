@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GithubRateLimitError } from "../src/services/github/client";
+import type { GithubAuth } from "../src/services/github/auth";
+import { GithubClient, GithubRateLimitError } from "../src/services/github/client";
 import {
   ACTIVE_INTERVAL_MS,
+  bindingRateLimit,
   deterministicJitterMs,
   paceMultiplier,
   parseRateLimitHeaders,
+  type RateLimitSnapshot,
   RESET_STAGGER_WINDOW_MS,
   refreshEveryPolls,
   SESSION_LINKED_REFRESH_EVERY_POLLS,
@@ -43,7 +46,7 @@ describe("sync pacing constants (#168 quota math)", () => {
 
   it("stretches intervals proportionally as the remaining quota falls", () => {
     const at = (remaining: number, resetAt: number | null = 2_000_000) =>
-      paceMultiplier({ limit: 5000, remaining, resetAt }, 1_000_000);
+      paceMultiplier({ resource: "core", limit: 5000, remaining, resetAt }, 1_000_000);
     expect(at(5000)).toBe(1);
     expect(at(2500)).toBe(1);
     expect(at(2499)).toBe(2);
@@ -55,7 +58,88 @@ describe("sync pacing constants (#168 quota math)", () => {
     // A window whose reset has passed is refilled; the stale snapshot stretches nothing.
     expect(at(0, 999_999)).toBe(1);
     expect(paceMultiplier(null, 1_000_000)).toBe(1);
-    expect(paceMultiplier({ limit: null, remaining: null, resetAt: null }, 1_000_000)).toBe(1);
+    expect(
+      paceMultiplier({ resource: "core", limit: null, remaining: null, resetAt: null }, 1_000_000),
+    ).toBe(1);
+  });
+
+  it("paces on the binding bucket: a healthy bucket never masks an exhausted one (#169 review)", () => {
+    const now = 1_000_000;
+    const core = (remaining: number, resetAt = 2_000_000): RateLimitSnapshot => ({
+      resource: "core",
+      limit: 5000,
+      remaining,
+      resetAt,
+    });
+    const graphql = (remaining: number, resetAt = 1_500_000): RateLimitSnapshot => ({
+      resource: "graphql",
+      limit: 5000,
+      remaining,
+      resetAt,
+    });
+    // GraphQL nearly exhausted while core is healthy — and the reverse.
+    expect(paceMultiplier([core(5000), graphql(10)], now)).toBe(8);
+    expect(paceMultiplier([core(10), graphql(5000)], now)).toBe(8);
+    expect(paceMultiplier([core(2400), graphql(2400)], now)).toBe(2);
+    // Buckets sync never draws from do not bind pacing.
+    expect(
+      paceMultiplier([{ resource: "search", limit: 5000, remaining: 0, resetAt: 2_000_000 }], now),
+    ).toBe(1);
+    // The binding bucket is the worst remaining fraction, with its own reset.
+    const binding = bindingRateLimit([core(5000, 3_000_000), graphql(10, 1_800_000)], now);
+    expect(binding).toMatchObject({ resource: "graphql", remaining: 10, resetAt: 1_800_000 });
+    // Equal fractions: the earliest reset binds.
+    expect(bindingRateLimit([core(100, 2_500_000), graphql(100, 1_900_000)], now)).toMatchObject({
+      resource: "graphql",
+      resetAt: 1_900_000,
+    });
+    // An exhausted bucket whose window already reset no longer binds.
+    expect(paceMultiplier([core(5000), graphql(0, 999_999)], now)).toBe(1);
+  });
+
+  it("a healthy core response never overwrites an exhausted graphql snapshot in the client", async () => {
+    const reset = Math.floor(Date.now() / 1000) + 1800;
+    const scripted: Array<Record<string, string>> = [
+      {
+        "x-ratelimit-resource": "core",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "4990",
+        "x-ratelimit-reset": String(reset),
+      },
+      {
+        "x-ratelimit-resource": "graphql",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "10",
+        "x-ratelimit-reset": String(reset),
+      },
+      {
+        "x-ratelimit-resource": "core",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "4980",
+        "x-ratelimit-reset": String(reset),
+      },
+    ];
+    const fetchStub = (async () =>
+      new Response(JSON.stringify({ login: "octo" }), {
+        status: 200,
+        headers: { "content-type": "application/json", ...scripted.shift() },
+      })) as typeof fetch;
+    const auth = {
+      token: async () => ({ value: "tok", source: "gh" as const }),
+      invalidate: () => {},
+      lastReason: () => null,
+    } as unknown as GithubAuth;
+    const client = new GithubClient({ auth, fetch: fetchStub });
+    for (let i = 0; i < 3; i++) await client.run((octokit) => octokit.request("GET /user"));
+    const states = client.rateLimitStates();
+    expect(states).toHaveLength(2);
+    expect(paceMultiplier(states, Date.now())).toBe(8);
+    expect(bindingRateLimit(states, Date.now())).toMatchObject({
+      resource: "graphql",
+      remaining: 10,
+      resetAt: reset * 1000,
+    });
+    expect(client.rateLimitState()).toMatchObject({ resource: "graphql" });
   });
 
   it("sheds the lowest tiers first as the pace stretches", () => {
@@ -76,11 +160,21 @@ describe("sync pacing constants (#168 quota math)", () => {
       "x-ratelimit-reset": "1790000000",
     });
     expect(parseRateLimitHeaders(headers)).toEqual({
+      resource: "core",
       limit: 5000,
       remaining: 42,
       resetAt: 1790000000 * 1000,
     });
+    expect(
+      parseRateLimitHeaders({
+        "x-ratelimit-resource": "graphql",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "3",
+        "x-ratelimit-reset": "1790000000",
+      }),
+    ).toEqual({ resource: "graphql", limit: 5000, remaining: 3, resetAt: 1790000000 * 1000 });
     expect(parseRateLimitHeaders({ "x-ratelimit-remaining": 7 })).toEqual({
+      resource: "core",
       limit: null,
       remaining: 7,
       resetAt: null,
@@ -163,6 +257,44 @@ describe("sync pacing with a counting fake GitHub (#168)", () => {
     const types = env.events.slice(mark).map((e) => e.type);
     expect(types).toContain("issue.updated");
     expect(types).not.toContain("issue.commented");
+  });
+
+  it("graphql near-zero with a healthy core still stretches intervals (binding bucket)", async () => {
+    env.gh.addPr("codeden/task-1");
+    env.addSession({ branch: "codeden/task-1" });
+    await env.service.syncNow(P);
+
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    env.gh.rateLimitRemaining = 5000; // core healthy
+    env.gh.rateLimitResetSeconds = reset;
+    env.gh.graphqlRateLimitRemaining = 10; // graphql nearly exhausted
+    env.gh.graphqlRateLimitResetSeconds = reset;
+    // A listing-changed PR forces a GraphQL fetch this poll, so the graphql bucket reports.
+    env.gh.touch(1, (i) => {
+      if (i.pr) i.pr.checks = [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+    });
+    await env.service.syncNow(P);
+    expect(env.service.sync.status(P).intervalMs).toBe(ACTIVE_INTERVAL_MS * 8);
+    // A later healthy core listing must not un-stretch: the graphql bucket still binds.
+    await env.service.syncNow(P);
+    expect(env.service.sync.status(P).intervalMs).toBe(ACTIVE_INTERVAL_MS * 8);
+  });
+
+  it("core near-zero with a healthy graphql still stretches intervals (binding bucket)", async () => {
+    env.gh.addPr("codeden/task-1");
+    env.addSession({ branch: "codeden/task-1" });
+    await env.service.syncNow(P);
+
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    env.gh.rateLimitRemaining = 10; // core nearly exhausted
+    env.gh.rateLimitResetSeconds = reset;
+    env.gh.graphqlRateLimitRemaining = 5000; // graphql healthy
+    env.gh.graphqlRateLimitResetSeconds = reset;
+    env.gh.touch(1, (i) => {
+      if (i.pr) i.pr.checks = [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+    });
+    await env.service.syncNow(P);
+    expect(env.service.sync.status(P).intervalMs).toBe(ACTIVE_INTERVAL_MS * 8);
   });
 
   it("a rate-limit error surfaces the pause and reset, keeps last success, and staggers the retry", async () => {

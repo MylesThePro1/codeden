@@ -2,7 +2,7 @@ import { CODEDEN_VERSION } from "@codeden/contracts";
 import { Octokit } from "@octokit/rest";
 import { errorMessage, ServiceError } from "../errors";
 import type { GithubAuth, GithubToken } from "./auth";
-import { parseRateLimitHeaders, type RateLimitSnapshot } from "./pacing";
+import { bindingRateLimit, parseRateLimitHeaders, type RateLimitSnapshot } from "./pacing";
 
 /** GitHub is not connected (no `gh` login and no keychain token), or rejected the token. */
 export class GithubNotConnectedError extends ServiceError {
@@ -61,17 +61,24 @@ const silentLog = { debug: () => {}, info: () => {}, warn: () => {}, error: () =
  */
 export class GithubClient {
   private current: { token: string; octokit: Octokit } | null = null;
-  private rateLimit: RateLimitSnapshot | null = null;
+  /** Latest snapshot per rate-limit bucket (`core`, `graphql`, …), keyed by resource. */
+  private readonly rateLimits = new Map<string, RateLimitSnapshot>();
 
   constructor(private readonly deps: GithubClientDeps) {}
 
   /**
-   * The `x-ratelimit-*` headers of the most recent response (REST or GraphQL — the quota is
-   * per account, and every project syncs through this one client), or null before GitHub has
-   * reported any. Read by the sync scheduler to stretch its intervals before the limit hits.
+   * The latest `x-ratelimit-*` snapshot of every bucket GitHub has reported (REST `core`,
+   * `graphql`, … — separate quotas, and every project syncs through this one client, so the
+   * buckets are account-wide). A bucket's snapshot is only replaced by a newer response from
+   * that same bucket. Read by the sync scheduler to stretch its intervals before a limit hits.
    */
+  rateLimitStates(): RateLimitSnapshot[] {
+    return [...this.rateLimits.values()];
+  }
+
+  /** The bucket currently binding pacing (worst remaining fraction), or null before any report. */
   rateLimitState(): RateLimitSnapshot | null {
-    return this.rateLimit;
+    return bindingRateLimit(this.rateLimitStates(), Date.now());
   }
 
   /** Run `fn` with an authenticated Octokit. */
@@ -140,7 +147,7 @@ export class GithubClient {
     return async (input, init) => {
       const res = await inner(input, init);
       const snapshot = parseRateLimitHeaders(res.headers);
-      if (snapshot) this.rateLimit = snapshot;
+      if (snapshot) this.rateLimits.set(snapshot.resource, snapshot);
       return res;
     };
   }

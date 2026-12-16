@@ -114,13 +114,23 @@ export function deterministicJitterMs(
   return stableHash(`${projectId}:jitter:${sequence}`) % windowMs;
 }
 
-/** The rate-limit headers GitHub reported on the most recent response, when it reported any. */
+/**
+ * The rate-limit headers GitHub reported on the most recent response of one bucket, when it
+ * reported any. Buckets are separate quotas (`core`, `graphql`, `search`, `integration`, …):
+ * a healthy bucket must never mask an exhausted one, so snapshots are tracked per resource
+ * and pacing reads the binding (worst) bucket CodeDen actually draws from.
+ */
 export interface RateLimitSnapshot {
+  /** The `x-ratelimit-resource` bucket (`core` when GitHub does not say). */
+  resource: string;
   limit: number | null;
   remaining: number | null;
   /** Epoch ms when the current window resets. */
   resetAt: number | null;
 }
+
+/** Buckets sync draws from, and therefore paces on. Others are tracked but never bind pacing. */
+export const PACING_RESOURCES: ReadonlySet<string> = new Set(["core", "graphql"]);
 
 /** Parse `x-ratelimit-*` headers (a `Headers` instance or a plain record); null when absent. */
 export function parseRateLimitHeaders(
@@ -139,7 +149,13 @@ export function parseRateLimitHeaders(
   const remaining = numberHeader(get("x-ratelimit-remaining"));
   const resetSeconds = numberHeader(get("x-ratelimit-reset"));
   if (limit === null && remaining === null && resetSeconds === null) return null;
-  return { limit, remaining, resetAt: resetSeconds === null ? null : resetSeconds * 1000 };
+  const resource = get("x-ratelimit-resource")?.trim().toLowerCase() || "core";
+  return {
+    resource,
+    limit,
+    remaining,
+    resetAt: resetSeconds === null ? null : resetSeconds * 1000,
+  };
 }
 
 function numberHeader(value: string | null): number | null {
@@ -149,15 +165,44 @@ function numberHeader(value: string | null): number | null {
 }
 
 /**
- * How far to stretch intervals for the quota left. Nothing above half left; then 2×–8× as
- * the remaining fraction falls, so sync slows proportionally instead of hitting zero. A
- * snapshot whose window already reset is stale (GitHub refills it) and stretches nothing.
+ * The bucket that binds pacing: among the buckets sync draws from, the lowest remaining
+ * fraction (ties go to the earliest reset). A snapshot whose window already reset is stale
+ * (GitHub refills it) and binds nothing. Null when no drawn-from bucket has reported yet.
  */
-export function paceMultiplier(snapshot: RateLimitSnapshot | null, nowMs: number): number {
-  if (!snapshot || snapshot.remaining === null || snapshot.limit === null || snapshot.limit <= 0)
-    return 1;
-  if (snapshot.resetAt !== null && snapshot.resetAt <= nowMs) return 1;
-  const fraction = snapshot.remaining / snapshot.limit;
+export function bindingRateLimit(
+  snapshots: RateLimitSnapshot[] | RateLimitSnapshot | null,
+  nowMs: number,
+): RateLimitSnapshot | null {
+  const list = snapshots === null ? [] : Array.isArray(snapshots) ? snapshots : [snapshots];
+  let binding: RateLimitSnapshot | null = null;
+  for (const snapshot of list) {
+    if (!PACING_RESOURCES.has(snapshot.resource)) continue;
+    if (snapshot.remaining === null || snapshot.limit === null || snapshot.limit <= 0) continue;
+    if (snapshot.resetAt !== null && snapshot.resetAt <= nowMs) continue;
+    if (!binding || bindsBefore(snapshot, binding)) binding = snapshot;
+  }
+  return binding;
+}
+
+function bindsBefore(a: RateLimitSnapshot, b: RateLimitSnapshot): boolean {
+  const fractionA = (a.remaining ?? 0) / (a.limit ?? 1);
+  const fractionB = (b.remaining ?? 0) / (b.limit ?? 1);
+  if (fractionA !== fractionB) return fractionA < fractionB;
+  return (a.resetAt ?? Infinity) < (b.resetAt ?? Infinity);
+}
+
+/**
+ * How far to stretch intervals for the quota left in the binding bucket. Nothing above half
+ * left; then 2×–8× as the remaining fraction falls, so sync slows proportionally instead of
+ * hitting zero. A healthy bucket never overwrites an exhausted one: the worst bucket wins.
+ */
+export function paceMultiplier(
+  snapshots: RateLimitSnapshot[] | RateLimitSnapshot | null,
+  nowMs: number,
+): number {
+  const binding = bindingRateLimit(snapshots, nowMs);
+  if (!binding || binding.remaining === null || binding.limit === null) return 1;
+  const fraction = binding.remaining / binding.limit;
   if (fraction >= 0.5) return 1;
   if (fraction >= 0.25) return 2;
   if (fraction >= 0.1) return 4;
