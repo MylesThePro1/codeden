@@ -1,0 +1,13 @@
+[demo] fake-server fixture run for #104 evidence (stub only, not Paper)
+[demo] spawned stub pid 54372
+FAKE_MC_PID 54372
+[Server thread/INFO]: Starting fake Minecraft server
+[Server thread/INFO]: Preparing level "world" (fake)
+[Server thread/INFO]: Done (0.42s)! For help, type "help"
+[demo] saw "Done ("; sending "stop"
+[Server thread/INFO]: [fake] got: stop
+[Server thread/INFO]: Stopping the server
+[Server thread/INFO]: Saving players
+[Server thread/INFO]: Saving worlds
+[demo] stub exited code=0 pid=54372 aliveAfter=false
+[demo] log filed at C:\Users\mstud\AppData\Local\Temp\opencode\mc104-demo\logs\codeden-minecraft-smoke.log
