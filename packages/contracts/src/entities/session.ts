@@ -110,6 +110,34 @@ export const ForkOrigin = z.object({
 });
 export type ForkOrigin = z.infer<typeof ForkOrigin>;
 
+/** What the user chose for a session in the limited state (#89). */
+export const LimitedChoice = z.enum(["snooze", "resume_at_reset"]);
+export type LimitedChoice = z.infer<typeof LimitedChoice>;
+
+/**
+ * A single-model agent session whose automatic retries ran out, are off, or have no known
+ * reset (#89): shown as Limited instead of a generic failure, with the reason and the reset
+ * time when known, until the user snoozes it, resumes it (at the reset or now), or stops it.
+ * Completed/resumed clears it (null). Persisted on the session, so it survives a restart.
+ */
+export const SessionLimited = z.object({
+  /** The failed root turn that put the session into the limited state. */
+  turnId: Id,
+  /** Why it stopped: the provider's error (its `retryAt`, when known, is the reset). */
+  error: ErrorInfo,
+  /** When the limited state began. */
+  since: Timestamp,
+  /** When the limit resets (or the provider's back-off ends), when known; null: unknown. */
+  resetsAt: Timestamp.nullable(),
+  /** The user's choice; null while none was made. */
+  choice: LimitedChoice.nullable(),
+  /** Snooze: sends are held until this moment; null: held until the user resumes or stops. */
+  snoozedUntil: Timestamp.nullable(),
+  /** Why the last resume attempt was refused (data policy or provider health). */
+  blockedReason: z.string().nullable().optional(),
+});
+export type SessionLimited = z.infer<typeof SessionLimited>;
+
 /** An agent session of any role (§8.1). */
 export const Session = z.object({
   id: Id,
@@ -189,6 +217,12 @@ export const Session = z.object({
    * run, `auth` for one that isn't signed in. Absent or null when no open failed.
    */
   startError: ErrorInfo.nullable().optional(),
+  /**
+   * The limited state (#89): automatic retries exhausted, off, or reset unknown. The session
+   * stays `idle` with this set (shown as Limited, not Failed) until the user chooses. Absent
+   * or null when not limited.
+   */
+  limited: SessionLimited.nullable().optional(),
   /**
    * The session's MCP servers and their live state, as its provider last reported them
    * (`capabilities.mcpStatus`, `session.updated.mcpServers`). Absent or null: not reported, e.g.
