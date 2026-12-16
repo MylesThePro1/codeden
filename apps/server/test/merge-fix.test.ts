@@ -316,14 +316,8 @@ describe("autogo merge-conflict fixing (#130)", () => {
       step: "resolving",
       conflictedPaths: ["src/app.ts"],
     });
-    // …but the worktree shows the snapshot differing from both the start head and main.
-    const section = (path: string, body: string) =>
-      `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n ${body}\n`;
-    env.gitDiffs = {
-      [first.mergeFix?.startHeadSha ?? ""]:
-        section(drizzle, "+resolved-by-fixer") + section("src/app.ts", "+fixer"),
-      "origin/main": section(drizzle, "+main-version") + section("src/app.ts", "+fixer"),
-    };
+    // …but merge-tree enumerates the snapshot in the actual conflict set.
+    env.mergeConflictPaths = ["src/app.ts", drizzle];
 
     await expect(
       env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
@@ -336,19 +330,18 @@ describe("autogo merge-conflict fixing (#130)", () => {
     expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(0);
   });
 
-  it("one-sided main-side protected touch stops pre-push: snapshot changed on main only, conflict elsewhere", async () => {
+  it("protected path touched cleanly on main only does not stop: fixer resolves elsewhere, pushes, merges", async () => {
     const n = await conflictingPr();
     const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
     const sessionId = first.mergeFix?.sessionId as string;
     const drizzle = "apps/server/drizzle/meta/0007_snapshot.json";
-    const headBefore = env.gh.issues.get(n)?.pr?.headSha;
     await env.service.reportMergeFix(sessionId, {
       step: "resolving",
       conflictedPaths: ["src/app.ts"],
     });
-    // Main changed the snapshot (auto-merged into the result: present vs the start head,
-    // absent vs the base); the branch conflicted only on src/app.ts. One-sided protected
-    // touch must still stop — the touched set is evaluated against either parent.
+    // Main changed the snapshot and it auto-merges cleanly (merge-tree does not list it);
+    // the only actual conflict is the ordinary src/app.ts. A clean protected touch merges
+    // by normal semantics — no fixer judgment involved — so it must not stop the run.
     const section = (path: string, body: string) =>
       `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n ${body}\n`;
     env.gitDiffs = {
@@ -356,22 +349,36 @@ describe("autogo merge-conflict fixing (#130)", () => {
         section(drizzle, "+main-snapshot") + section("src/app.ts", "+resolved"),
       "origin/main": section("src/app.ts", "+main-side"),
     };
+    env.mergeConflictPaths = ["src/app.ts"];
 
-    await expect(
-      env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
-    ).rejects.toMatchObject({ code: "merge_fix_protected" });
-    expect(runOf(n)).toMatchObject({
-      state: "still_conflicting",
-      reason: "protected",
-      protectedStop: { paths: [drizzle] },
+    expect(await env.service.mergeFix.pushRefusal(sessionId)).toBeNull();
+    const pushed = await env.service.createPullRequest(sessionId, {
+      title: "Fix conflicts",
+      body: "Resolved src/app.ts; the snapshot came in cleanly from main.",
     });
-    // The reported ordinary conflict stays recorded alongside the protected detection.
-    expect(runOf(n)?.conflictedPaths).toEqual(expect.arrayContaining(["src/app.ts", drizzle]));
-    expect(env.gh.issues.get(n)?.pr?.headSha).toBe(headBefore);
-    expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(0);
+    expect(pushed).toMatchObject({ number: n, forcePushed: false });
+    expect(env.runnerCalls.filter((c) => c.name === "git.push")).toHaveLength(1);
+
+    env.gh.touch(n, (i) => {
+      if (!i.pr) return;
+      i.pr.mergeable = "MERGEABLE";
+      i.pr.headSha = "sha-resolved";
+      i.pr.checks = [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+    });
+    finish(
+      sessionId,
+      "success",
+      "Resolved src/app.ts; snapshot auto-merged cleanly; checks passed.",
+    );
+    await env.service.mergeFix.settle(first.mergeFix?.id as string);
+
+    expect(runOf(n)).toMatchObject({ state: "merged", protectedStop: null });
+    expect(runOf(n)?.conflictedPaths).toEqual(["src/app.ts"]);
+    expect(mergeRequests()).toHaveLength(1);
+    expect(mergeRequests()[0]?.body).toMatchObject({ sha: "sha-resolved" });
   });
 
-  it("one-sided branch-side protected touch stops pre-push: DESIGN.md changed on the branch only", async () => {
+  it("one-sided protected path in the actual conflict set still stops: DESIGN.md modify/delete conflict", async () => {
     const n = await conflictingPr();
     const first = await env.service.requestMerge(`${P}:${n}`, { method: "squash" });
     const sessionId = first.mergeFix?.sessionId as string;
@@ -380,15 +387,10 @@ describe("autogo merge-conflict fixing (#130)", () => {
       step: "resolving",
       conflictedPaths: ["src/app.ts"],
     });
-    // The branch's own DESIGN.md change is in the result vs the base, absent vs the start
-    // head (the result kept the branch side untouched there); conflict was elsewhere.
-    const section = (path: string, body: string) =>
-      `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n ${body}\n`;
-    env.gitDiffs = {
-      [first.mergeFix?.startHeadSha ?? ""]: section("src/app.ts", "+resolved"),
-      "origin/main":
-        section("docs/DESIGN.md", "+branch-design") + section("src/app.ts", "+main-side"),
-    };
+    // One-sided in origin (modified on the branch, deleted on main) — but a real conflict:
+    // merge-tree enumerates DESIGN.md, so the stop fires even though the agent only
+    // reported the ordinary src/app.ts conflict.
+    env.mergeConflictPaths = ["src/app.ts", "docs/DESIGN.md"];
 
     await expect(
       env.service.createPullRequest(sessionId, { title: "Fix conflicts" }),
@@ -412,10 +414,11 @@ describe("autogo merge-conflict fixing (#130)", () => {
         section("src/from-branch.ts", "+branch-only") + section("src/app.ts", "+main-side"),
     };
 
+    env.mergeConflictPaths = ["src/app.ts"];
     expect(await env.service.mergeFix.pushRefusal(sessionId)).toBeNull();
     expect(runOf(n)).toMatchObject({ state: "fixing", protectedStop: null });
-    // Auto-merged/branch-only ordinary files are touched, not recorded as conflicts.
-    expect(runOf(n)?.conflictedPaths).toEqual([]);
+    // The enumerated ordinary conflict is recorded; clean one-sided touches are not.
+    expect(runOf(n)?.conflictedPaths).toEqual(["src/app.ts"]);
   });
 
   it("an unmerged protected path in the index stops the push gate even with no report at all", async () => {

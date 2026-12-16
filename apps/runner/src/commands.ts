@@ -285,6 +285,8 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return gitOps.diff(command);
     case "git.branches":
       return gitOps.branches(command);
+    case "git.conflicts":
+      return gitOps.mergeConflicts(command);
     case "git.commit":
       return gitOps.commit(command);
     case "git.push":

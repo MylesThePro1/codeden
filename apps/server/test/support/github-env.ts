@@ -49,6 +49,8 @@ export interface GithubEnv {
   mergeFixSends: Array<{ sessionId: string; text: string }>;
   /** Scripted `git.diff` patches by `fromRef` (merge-fix worktree inspection fixtures). */
   gitDiffs: Record<string, string>;
+  /** Scripted `git.conflicts` enumeration (merge-fix actual-conflict fixtures). */
+  mergeConflictPaths: string[];
   /** Scripted `git.status` files (porcelain XY included); null: from `dirtyFiles`. */
   statusFiles: Array<{ path: string; status: string }> | null;
   events: RawEventEnvelope[];
@@ -87,6 +89,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     mergeFixStarts: [],
     mergeFixSends: [],
     gitDiffs: {},
+    mergeConflictPaths: [],
     statusFiles: null,
   } as unknown as GithubEnv;
   let ghCalls = 0;
@@ -119,6 +122,9 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
           behind: 0,
           files: env.statusFiles ?? env.dirtyFiles.map((path) => ({ path, status: " M" })),
         };
+      }
+      if (command.name === "git.conflicts") {
+        return { paths: env.mergeConflictPaths };
       }
       if (command.name === "git.diff") {
         return { diff: env.gitDiffs[command.fromRef] ?? "" };

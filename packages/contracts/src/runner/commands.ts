@@ -347,6 +347,21 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     cwd: z.string(),
     includeRemote: z.boolean().optional(),
   }),
+  /**
+   * The paths `git merge` would conflict on between two refs, computed without touching the
+   * working tree (`git merge-tree --write-tree --name-only`, exit 1 = conflicts exist). This
+   * is an actual conflict enumeration, not a diff: a path changed cleanly on one side only
+   * (auto-mergeable) is not listed, while content, modify/delete and rename conflicts are.
+   * Merge-fix (#130) uses it so its protected stop fires only on real conflicts.
+   */
+  z.object({
+    name: z.literal("git.conflicts"),
+    cwd: z.string(),
+    /** The base ref (e.g. `origin/main`). */
+    baseRef: z.string().min(1),
+    /** The head ref merged into the base for the enumeration (e.g. the PR's start head). */
+    headRef: z.string().min(1),
+  }),
   /** Stage (all changes, or `paths`) and commit. */
   z.object({
     name: z.literal("git.commit"),
@@ -554,6 +569,8 @@ export const RunnerCommandResults = {
       }),
     ),
   }),
+  /** Paths with merge conflicts between the two refs (empty when the merge is clean). */
+  "git.conflicts": z.object({ paths: z.array(z.string()) }),
   /** `commit` is null when there was nothing to commit. */
   "git.commit": z.object({ commit: z.string().nullable() }),
   "git.push": z.object({ remote: z.string(), branch: z.string() }),
