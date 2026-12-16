@@ -6,7 +6,9 @@
  * Quota math (worked example). GitHub allows 5,000 GraphQL points/hour and 5,000 REST
  * requests/hour per account; a batched GraphQL request costs at least 1 point, and one poll
  * of one project issues at most `ceil(open PRs / PR_BATCH_SIZE)` such requests for the PRs it
- * refreshes. Old cadence, steady state with 9 projects whose sessions hold open PRs (the
+ * refreshes. The numbers below assume at most `PR_BATCH_SIZE` (20) due PRs per poll, so a
+ * poll with anything due costs one batched request; a larger due set scales by
+ * `ceil(due / 20)`. Old cadence, steady state with 9 projects whose sessions hold open PRs (the
  * 15 s active interval, 240 polls/project/hour, GraphQL refresh of every session-linked PR
  * on every poll): 9 × 240 = 2,160 GraphQL requests/hour, plus 2,160 conditional REST
  * listings (a 304 costs no quota, so the GraphQL requests were the budget killer, together
@@ -14,10 +16,19 @@
  * New cadence, same steady state: a settled session-linked PR refreshes every
  * `SESSION_LINKED_REFRESH_EVERY_POLLS` polls (60 s at the active interval), an idle linked
  * PR every 8, an unlinked settled PR every 16, while changed, linkable and unsettled
- * (checks pending / mergeability unknown) PRs still refresh on the next poll. The settled
- * tiers therefore cost at most 9 × 240 / 4 = 540 GraphQL requests/hour for session-linked
- * PRs — a 4× cut — and less for the lower tiers. When the quota runs low, `paceMultiplier`
- * stretches every interval (and the settled tiers further) before the limit is hit.
+ * (checks pending / mergeability unknown) PRs still refresh on the next poll. What that
+ * bounds, honestly: 540/hour (9 × 240 / 4) is the bound for the settled tiers only — the
+ * session-linked settled tier is the tightest settled tier, and idle-linked (270/hour for
+ * 9) and unlinked (135/hour) cost less. It is NOT a bound on total sync: the every-poll
+ * tiers (changed, linkable, unsettled-linked, and unsettled-unlinked at pace 1) still cost
+ * up to 240/hour per project while they last, i.e. up to 2,160/hour for 9 projects when
+ * every open PR is in an every-poll tier (transient: checks pending, a listing change, or
+ * a branch a session just started on). A mixed example at pace 1 — 3 projects unsettled-linked
+ * (240/hr each), 3 session-linked settled (60/hr), 3 unlinked settled (15/hr) — costs
+ * 720 + 180 + 45 = 945 GraphQL requests/hour; the measured-reduction tests assert these
+ * figures from the constants below (`refreshEveryPolls`). When the quota runs low,
+ * `paceMultiplier` stretches every interval (and the settled tiers further) before the
+ * limit is hit.
  */
 
 /** How often the scheduler checks for due projects. */
@@ -121,7 +132,7 @@ export function deterministicJitterMs(
  * and pacing reads the binding (worst) bucket CodeDen actually draws from.
  */
 export interface RateLimitSnapshot {
-  /** The `x-ratelimit-resource` bucket (`core` when GitHub does not say). */
+  /** The `x-ratelimit-resource` bucket (the call-site hint when GitHub does not say; else `core`). */
   resource: string;
   limit: number | null;
   remaining: number | null;
@@ -132,9 +143,17 @@ export interface RateLimitSnapshot {
 /** Buckets sync draws from, and therefore paces on. Others are tracked but never bind pacing. */
 export const PACING_RESOURCES: ReadonlySet<string> = new Set(["core", "graphql"]);
 
-/** Parse `x-ratelimit-*` headers (a `Headers` instance or a plain record); null when absent. */
+/**
+ * Parse `x-ratelimit-*` headers (a `Headers` instance or a plain record); null when absent.
+ * `resourceHint` is the bucket the call site knows it drew from (the GraphQL PR fetch knows
+ * it is `graphql`): it takes precedence over a MISSING `x-ratelimit-resource` header, so a
+ * headerless GraphQL response lands in the graphql bucket instead of polluting core. An
+ * explicit resource header always wins over the hint; with neither, the bucket is `core`
+ * (only correct for REST paths, which is why REST call sites pass that hint explicitly).
+ */
 export function parseRateLimitHeaders(
   headers: { get(name: string): string | null } | Record<string, string | number | undefined>,
+  resourceHint?: string,
 ): RateLimitSnapshot | null {
   const getMethod = (headers as { get?: unknown }).get;
   const get =
@@ -149,13 +168,34 @@ export function parseRateLimitHeaders(
   const remaining = numberHeader(get("x-ratelimit-remaining"));
   const resetSeconds = numberHeader(get("x-ratelimit-reset"));
   if (limit === null && remaining === null && resetSeconds === null) return null;
-  const resource = get("x-ratelimit-resource")?.trim().toLowerCase() || "core";
+  const resource =
+    get("x-ratelimit-resource")?.trim().toLowerCase() ||
+    resourceHint?.trim().toLowerCase() ||
+    "core";
   return {
     resource,
     limit,
     remaining,
     resetAt: resetSeconds === null ? null : resetSeconds * 1000,
   };
+}
+
+/**
+ * Whether `incoming` may replace the stored snapshot of its bucket. Responses settle bucket
+ * state out of order (a slow poll's response lands after a fresher one), so a snapshot whose
+ * window resets EARLIER than the stored one is stale and must not overwrite it — e.g. a late
+ * healthy core report must not resurrect quota, and a late exhausted one must not re-pause a
+ * bucket whose window already rolled. A dateless incoming snapshot never replaces a dated
+ * stored one; equal resets are the same window, so the newer remaining figure wins.
+ */
+export function acceptsRateLimitSnapshot(
+  stored: RateLimitSnapshot | undefined,
+  incoming: RateLimitSnapshot,
+): boolean {
+  if (!stored) return true;
+  if (incoming.resetAt === null) return stored.resetAt === null;
+  if (stored.resetAt === null) return true;
+  return incoming.resetAt >= stored.resetAt;
 }
 
 function numberHeader(value: string | null): number | null {

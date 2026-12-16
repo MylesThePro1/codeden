@@ -3,8 +3,10 @@ import type { GithubAuth } from "../src/services/github/auth";
 import { GithubClient, GithubRateLimitError } from "../src/services/github/client";
 import {
   ACTIVE_INTERVAL_MS,
+  acceptsRateLimitSnapshot,
   bindingRateLimit,
   deterministicJitterMs,
+  IDLE_LINKED_REFRESH_EVERY_POLLS,
   paceMultiplier,
   parseRateLimitHeaders,
   type RateLimitSnapshot,
@@ -13,6 +15,7 @@ import {
   SESSION_LINKED_REFRESH_EVERY_POLLS,
   UNLINKED_REFRESH_EVERY_POLLS,
 } from "../src/services/github/pacing";
+import { GithubSync } from "../src/services/github/sync";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
 
 let env: GithubEnv;
@@ -34,13 +37,28 @@ async function poll(count: number): Promise<number> {
 }
 
 describe("sync pacing constants (#168 quota math)", () => {
-  it("keeps the worked example honest: 9 active projects go from 2160 to 540 GraphQL requests/hour", () => {
+  it("keeps the quota math honest: 540/hr bounds the settled tiers only, not total sync", () => {
     const pollsPerHour = 3_600_000 / ACTIVE_INTERVAL_MS; // 240 at the 15 s active interval
     const projects = 9;
+    const perHour = (tier: Parameters<typeof refreshEveryPolls>[0]) =>
+      pollsPerHour / refreshEveryPolls(tier, 1);
     // Before: every session-linked PR refreshed on every poll, one batched request per poll.
     expect(projects * pollsPerHour).toBe(2160);
-    // After: settled session-linked PRs refresh every 4th poll.
-    expect(projects * (pollsPerHour / SESSION_LINKED_REFRESH_EVERY_POLLS)).toBe(540);
+    // Settled tiers at pace 1 — the documented bound is these, and only these.
+    expect(refreshEveryPolls("session-linked", 1)).toBe(SESSION_LINKED_REFRESH_EVERY_POLLS);
+    expect(projects * perHour("session-linked")).toBe(540);
+    expect(projects * perHour("idle-linked")).toBe(
+      9 * (pollsPerHour / IDLE_LINKED_REFRESH_EVERY_POLLS),
+    );
+    expect(projects * perHour("unlinked")).toBe(9 * (pollsPerHour / UNLINKED_REFRESH_EVERY_POLLS));
+    // Every-poll tiers (changed/linkable/unsettled) are freshness-critical and transient:
+    // nine projects whose PRs are all unsettled still cost the old 2,160/hour until checks settle.
+    expect(perHour("unsettled-linked")).toBe(pollsPerHour);
+    expect(projects * perHour("unsettled-linked")).toBe(2160);
+    // Mixed example from pacing.ts: 3 unsettled-linked + 3 session-linked settled + 3 unlinked.
+    expect(
+      3 * perHour("unsettled-linked") + 3 * perHour("session-linked") + 3 * perHour("unlinked"),
+    ).toBe(945);
     expect(UNLINKED_REFRESH_EVERY_POLLS).toBeGreaterThan(SESSION_LINKED_REFRESH_EVERY_POLLS);
   });
 
@@ -181,6 +199,126 @@ describe("sync pacing constants (#168 quota math)", () => {
     });
     expect(parseRateLimitHeaders({})).toBeNull();
     expect(parseRateLimitHeaders(new Headers())).toBeNull();
+    // The call-site hint fills a MISSING resource header (a headerless GraphQL response
+    // must not land in core); an explicit header always wins over the hint.
+    const noResource = { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "10" };
+    expect(parseRateLimitHeaders(noResource, "graphql")).toMatchObject({
+      resource: "graphql",
+      remaining: 10,
+    });
+    expect(parseRateLimitHeaders(noResource)).toMatchObject({ resource: "core" });
+    expect(
+      parseRateLimitHeaders({ ...noResource, "x-ratelimit-resource": "search" }, "graphql"),
+    ).toMatchObject({
+      resource: "search",
+    });
+  });
+
+  it("ignores a same-bucket snapshot whose window resets earlier than the stored one", () => {
+    const snap = (resetAt: number | null): RateLimitSnapshot => ({
+      resource: "graphql",
+      limit: 5000,
+      remaining: 10,
+      resetAt,
+    });
+    expect(acceptsRateLimitSnapshot(undefined, snap(2_000_000))).toBe(true);
+    const stored = snap(2_000_000);
+    expect(acceptsRateLimitSnapshot(stored, snap(1_000_000))).toBe(false); // stale window
+    expect(acceptsRateLimitSnapshot(stored, snap(2_000_000))).toBe(true); // same window: newer remaining wins
+    expect(acceptsRateLimitSnapshot(stored, snap(3_000_000))).toBe(true); // window rolled
+    expect(acceptsRateLimitSnapshot(stored, snap(null))).toBe(false); // dateless never replaces dated
+    expect(acceptsRateLimitSnapshot(snap(null), snap(1_000_000))).toBe(true);
+    expect(acceptsRateLimitSnapshot(snap(null), snap(null))).toBe(true);
+  });
+
+  it("a headerless GraphQL response lands in the graphql bucket, a headerless REST one in core", async () => {
+    const mkClient = (fetchStub: typeof fetch) =>
+      new GithubClient({
+        auth: {
+          token: async () => ({ value: "tok", source: "gh" as const }),
+          invalidate: () => {},
+          lastReason: () => null,
+        } as unknown as GithubAuth,
+        fetch: fetchStub,
+      });
+    const reset = Math.floor(Date.now() / 1000) + 1800;
+    const noResource = (remaining: string) =>
+      new Response(JSON.stringify({ data: { viewer: { login: "octo" } }, login: "octo" }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": remaining,
+          "x-ratelimit-reset": String(reset),
+        },
+      });
+    const graphqlClient = mkClient((async () => noResource("10")) as typeof fetch);
+    await graphqlClient.graphql("query { viewer { login } }", {});
+    expect(graphqlClient.rateLimitStates()).toEqual([
+      { resource: "graphql", limit: 5000, remaining: 10, resetAt: reset * 1000 },
+    ]);
+    expect(paceMultiplier(graphqlClient.rateLimitStates(), Date.now())).toBe(8);
+
+    const restClient = mkClient((async () => noResource("4990")) as typeof fetch);
+    await restClient.run((octokit) => octokit.request("GET /user"));
+    expect(restClient.rateLimitStates()).toEqual([
+      { resource: "core", limit: 5000, remaining: 4990, resetAt: reset * 1000 },
+    ]);
+  });
+
+  it("a late out-of-order response never overwrites a fresher same-bucket snapshot in the client", async () => {
+    const base = Math.floor(Date.now() / 1000);
+    const scripted: Array<Record<string, string>> = [
+      // graphql nearly exhausted, window resetting last
+      {
+        "x-ratelimit-resource": "graphql",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "10",
+        "x-ratelimit-reset": String(base + 3600),
+      },
+      // a slow earlier poll settles late, healthy but from an earlier window: ignored
+      {
+        "x-ratelimit-resource": "graphql",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "4990",
+        "x-ratelimit-reset": String(base + 1800),
+      },
+      // the window rolls: a fresher healthy snapshot replaces the exhausted one
+      {
+        "x-ratelimit-resource": "graphql",
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "4000",
+        "x-ratelimit-reset": String(base + 7200),
+      },
+    ];
+    const fetchStub = (async () =>
+      new Response(JSON.stringify({ login: "octo" }), {
+        status: 200,
+        headers: { "content-type": "application/json", ...scripted.shift() },
+      })) as typeof fetch;
+    const client = new GithubClient({
+      auth: {
+        token: async () => ({ value: "tok", source: "gh" as const }),
+        invalidate: () => {},
+        lastReason: () => null,
+      } as unknown as GithubAuth,
+      fetch: fetchStub,
+    });
+    await client.run((octokit) => octokit.request("GET /user"));
+    await client.run((octokit) => octokit.request("GET /user"));
+    expect(bindingRateLimit(client.rateLimitStates(), Date.now())).toMatchObject({
+      resource: "graphql",
+      remaining: 10,
+      resetAt: (base + 3600) * 1000,
+    });
+    expect(paceMultiplier(client.rateLimitStates(), Date.now())).toBe(8);
+    await client.run((octokit) => octokit.request("GET /user"));
+    expect(bindingRateLimit(client.rateLimitStates(), Date.now())).toMatchObject({
+      resource: "graphql",
+      remaining: 4000,
+      resetAt: (base + 7200) * 1000,
+    });
+    expect(paceMultiplier(client.rateLimitStates(), Date.now())).toBe(1);
   });
 
   it("spreads nine projects' post-reset retries instead of one stampede (deterministically)", () => {
@@ -315,5 +453,120 @@ describe("sync pacing with a counting fake GitHub (#168)", () => {
     expect(nextAt - resetAt).toBeLessThan(RESET_STAGGER_WINDOW_MS);
     expect(status.lastSuccessfulSyncAt).toBe(succeeded);
     expect(env.service.sync.status(P).nextSyncAt).toBe(status.nextSyncAt);
+  });
+
+  it("graphql quota without an x-ratelimit-resource header still lands in the graphql bucket", async () => {
+    env.gh.addPr("codeden/task-1");
+    env.addSession({ branch: "codeden/task-1" });
+    await env.service.syncNow(P);
+
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    env.gh.omitRateLimitResourceHeader = true; // neither bucket names itself
+    env.gh.rateLimitRemaining = 5000; // core healthy
+    env.gh.rateLimitResetSeconds = reset;
+    env.gh.graphqlRateLimitRemaining = 10; // graphql nearly exhausted
+    env.gh.graphqlRateLimitResetSeconds = reset;
+    env.gh.touch(1, (i) => {
+      if (i.pr) i.pr.checks = [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+    });
+    await env.service.syncNow(P);
+    expect(env.service.sync.status(P).intervalMs).toBe(ACTIVE_INTERVAL_MS * 8);
+    const byResource = new Map(
+      env.service.client.rateLimitStates().map((s) => [s.resource, s.remaining]),
+    );
+    expect(byResource.get("graphql")).toBe(10);
+    expect(byResource.get("core")).toBe(5000);
+  });
+
+  it("a restarted sync honors the persisted pause instead of polling at once", async () => {
+    env.gh.addPr("codeden/task-1");
+    env.addSession({ branch: "codeden/task-1" });
+    await env.service.syncNow(P);
+    const reset = new Date(Date.now() + 3_600_000).toISOString();
+    const state = env.service.data.syncState(P);
+    env.service.data.saveSyncState(P, { ...state, rateLimitedUntil: reset });
+
+    // A cold sync over the same database is a restart: only `github_sync_state` survived.
+    const fresh = new GithubSync({
+      client: env.service.client,
+      store: env.service.data,
+      events: env.store,
+      projects: () => [env.githubProject],
+    });
+    try {
+      const status = fresh.status(P);
+      expect(status.rateLimited).toBe(true);
+      expect(status.rateLimitResetAt).toBe(reset);
+      const nextAt = Date.parse(status.nextSyncAt ?? "");
+      expect(nextAt).toBeGreaterThanOrEqual(Date.parse(reset));
+      expect(nextAt - Date.parse(reset)).toBeLessThan(RESET_STAGGER_WINDOW_MS);
+      const before = env.gh.requests.length;
+      fresh.start();
+      // Let the immediate tick run: it must not poll while the persisted pause is in force.
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      expect(env.gh.requests.length).toBe(before);
+    } finally {
+      fresh.stop();
+    }
+  });
+
+  it("the pause is held past the reset until the first successful post-reset sync", async () => {
+    env.gh.addPr("codeden/task-1");
+    env.addSession({ branch: "codeden/task-1" });
+    await env.service.syncNow(P);
+    const state = env.service.data.syncState(P);
+    const past = Date.now() - 1000;
+    env.service.data.saveSyncState(P, {
+      ...state,
+      lastSyncAt: new Date(past - 60_000).toISOString(),
+      rateLimitedUntil: new Date(past).toISOString(),
+    });
+    // The reset is in the past, but no poll has succeeded since: the banner (and the
+    // stale marking it drives) must still show.
+    const held = env.service.sync.status(P);
+    expect(held.rateLimited).toBe(true);
+    expect(held.rateLimitResetAt).toBe(new Date(past).toISOString());
+
+    await env.service.syncNow(P); // manual sync succeeds after the reset
+    const cleared = env.service.sync.status(P);
+    expect(cleared.rateLimited).toBe(false);
+    expect(cleared.rateLimitResetAt).toBeNull();
+    expect(Date.parse(cleared.lastSuccessfulSyncAt ?? "")).toBeGreaterThan(past);
+  });
+
+  it("a rate-limit 403 while filling new comments arms the pause and degrades the event", async () => {
+    const issue = env.gh.addIssue({ title: "Bug" });
+    await env.service.syncNow(P);
+    const succeeded = env.service.sync.status(P).lastSuccessfulSyncAt;
+    env.gh.touch(issue.number, (i) =>
+      i.comments.push({ id: 7, body: "Still broken", author: "lee", createdAt: env.gh.tick() }),
+    );
+    env.gh.commentFillRateLimited = true;
+    const mark = env.events.length;
+    await expect(env.service.syncNow(P)).rejects.toBeInstanceOf(GithubRateLimitError);
+    const types = env.events.slice(mark).map((e) => e.type);
+    expect(types).toContain("issue.updated");
+    expect(types).not.toContain("issue.commented");
+    const status = env.service.sync.status(P);
+    expect(status.rateLimited).toBe(true);
+    expect(status.lastSuccessfulSyncAt).toBe(succeeded);
+    expect(env.logs.some((l) => l.includes("1 comment fill(s) failed"))).toBe(true);
+  });
+
+  it("a forbidden comment fill is counted and logged, degrades the event, and the poll still succeeds", async () => {
+    const issue = env.gh.addIssue({ title: "Bug" });
+    await env.service.syncNow(P);
+    env.gh.touch(issue.number, (i) =>
+      i.comments.push({ id: 7, body: "Still broken", author: "lee", createdAt: env.gh.tick() }),
+    );
+    env.gh.commentFillForbidden = true;
+    const mark = env.events.length;
+    await env.service.syncNow(P);
+    const types = env.events.slice(mark).map((e) => e.type);
+    expect(types).toContain("issue.updated");
+    expect(types).not.toContain("issue.commented");
+    expect(env.service.sync.status(P).rateLimited).toBe(false);
+    expect(env.logs.some((l) => l.includes("1 comment fill(s) failed"))).toBe(true);
   });
 });

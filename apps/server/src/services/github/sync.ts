@@ -54,6 +54,24 @@ interface Schedule {
   ticks: number;
 }
 
+/**
+ * Whether sync is paused for a rate limit: a reset is persisted and no successful poll has
+ * landed at or after it yet. The pause does NOT lapse when the reset time passes — in the
+ * window between the reset and the first successful post-reset poll (the reset stagger, or
+ * a restarted process) the projections are still the pre-limit ones, so surfaces keep
+ * showing the pause and the stale marking until that poll succeeds and clears it.
+ */
+export function rateLimitPause(state: Pick<SyncState, "lastSyncAt" | "rateLimitedUntil">): {
+  active: boolean;
+  resetAtMs: number | null;
+} {
+  const resetAtMs = state.rateLimitedUntil ? Date.parse(state.rateLimitedUntil) : NaN;
+  if (!Number.isFinite(resetAtMs)) return { active: false, resetAtMs: null };
+  const lastMs = state.lastSyncAt ? Date.parse(state.lastSyncAt) : NaN;
+  if (Number.isFinite(lastMs) && lastMs >= resetAtMs) return { active: false, resetAtMs: null };
+  return { active: true, resetAtMs };
+}
+
 const ENDED = new Set(["completed", "failed", "stopped"]);
 const MAX_BACKOFF_MS = 15 * 60_000;
 const BASELINE_OPEN_PAGES = 5;
@@ -105,25 +123,31 @@ export class GithubSync {
    * that just became a GitHub project (or moved to another repository) is polled right away.
    */
   soon(projectId: string, opts: { now?: boolean } = {}): void {
-    const schedule = this.schedules.get(projectId);
-    if (schedule) schedule.nextAt = 0;
+    const schedule = this.schedule(projectId);
+    // Automatic nudges (a PR was created, a session linked) never pull a poll into a
+    // persisted rate-limit pause; the manual Sync button (`syncProject`) still overrides.
+    const pause = rateLimitPause(this.deps.store.syncState(projectId));
+    if (pause.active && pause.resetAtMs !== null) {
+      schedule.nextAt = Math.max(schedule.nextAt, this.pausedNextAt(projectId, pause.resetAtMs));
+      return;
+    }
+    schedule.nextAt = 0;
     if (opts.now && this.timer) setImmediate(() => this.tick());
   }
 
   status(projectId: string): GithubSyncStatus {
     const state = this.deps.store.syncState(projectId);
-    const schedule = this.schedules.get(projectId);
-    const resetAt = state.rateLimitedUntil ? Date.parse(state.rateLimitedUntil) : NaN;
-    const rateLimited = Number.isFinite(resetAt) && resetAt > this.now();
+    const schedule = this.schedule(projectId);
+    const pause = rateLimitPause(state);
     return {
       projectId,
       lastSyncAt: state.lastSyncAt,
       lastSuccessfulSyncAt: state.lastSyncAt,
       lastError: state.lastError,
-      intervalMs: schedule?.intervalMs ?? this.stretchedIdleMs(),
-      nextSyncAt: schedule ? new Date(Math.max(schedule.nextAt, this.now())).toISOString() : null,
-      rateLimited,
-      rateLimitResetAt: rateLimited ? state.rateLimitedUntil : null,
+      intervalMs: schedule.intervalMs,
+      nextSyncAt: new Date(Math.max(schedule.nextAt, this.now())).toISOString(),
+      rateLimited: pause.active,
+      rateLimitResetAt: pause.active ? state.rateLimitedUntil : null,
     };
   }
 
@@ -145,10 +169,29 @@ export class GithubSync {
   private schedule(projectId: string): Schedule {
     let schedule = this.schedules.get(projectId);
     if (!schedule) {
-      schedule = { nextAt: 0, intervalMs: this.idleMs(), failures: 0, ticks: 0 };
+      // A restart must honor a persisted pause: the in-memory post-reset time is gone, but
+      // `github_sync_state` still says when the limit resets (and that no poll has succeeded
+      // since), so the first schedule waits until the staggered reset instead of polling now.
+      const pause = rateLimitPause(this.deps.store.syncState(projectId));
+      schedule = {
+        nextAt:
+          pause.active && pause.resetAtMs !== null
+            ? this.pausedNextAt(projectId, pause.resetAtMs)
+            : 0,
+        intervalMs: this.idleMs() * this.pace(),
+        failures: 0,
+        ticks: 0,
+      };
       this.schedules.set(projectId, schedule);
     }
     return schedule;
+  }
+
+  /** First poll after a persisted reset, staggered per project like the in-memory backoff. */
+  private pausedNextAt(projectId: string, resetAtMs: number): number {
+    return (
+      resetAtMs + this.jitter(projectId, Math.floor(resetAtMs / 1000), RESET_STAGGER_WINDOW_MS)
+    );
   }
 
   private async runSync(projectId: string, repo: GitHubRepo): Promise<void> {
@@ -363,11 +406,21 @@ export class GithubSync {
     }
     // Under quota pressure the comment bodies are shed first: as on a fill error, the event
     // degrades to an `issue.updated` carrying the new count.
-    await fillNewComments(this.deps, repo, events, { skip: pace > 1 });
+    const fills = await fillNewComments(this.deps, repo, events, { skip: pace > 1 });
     const fresh = unapplied(this.deps.store, events);
     // No await between the check and the append: a repository change can't slip in between.
     if (stale()) return;
     if (fresh.length > 0) this.deps.events.append(fresh);
+    // A fill failure is counted and surfaced, never swallowed: the degraded events above
+    // are already applied, but a rate limit found while filling must still arm the pause
+    // (and keep this poll from counting as fully successful), and any other failure is
+    // logged with its count instead of vanishing into the degraded events.
+    if (fills.failed > 0) {
+      this.deps.log?.(
+        `github sync ${repo.owner}/${repo.repo}: ${fills.failed} comment fill(s) failed; events degraded to comment counts`,
+      );
+    }
+    if (fills.rateLimitedUntil !== null) throw new GithubRateLimitError(fills.rateLimitedUntil);
   }
 
   private issueOf(projectId: string, raw: RestIssue): GithubIssue {
@@ -437,10 +490,6 @@ export class GithubSync {
           ? client.rateLimitState()
           : null;
     return paceMultiplier(snapshots ?? null, this.now());
-  }
-
-  private stretchedIdleMs(): number {
-    return this.idleMs() * this.pace();
   }
 
   private jitter(projectId: string, sequence: number, windowMs: number): number {

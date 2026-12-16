@@ -2,7 +2,12 @@ import { CODEDEN_VERSION } from "@codeden/contracts";
 import { Octokit } from "@octokit/rest";
 import { errorMessage, ServiceError } from "../errors";
 import type { GithubAuth, GithubToken } from "./auth";
-import { bindingRateLimit, parseRateLimitHeaders, type RateLimitSnapshot } from "./pacing";
+import {
+  acceptsRateLimitSnapshot,
+  bindingRateLimit,
+  parseRateLimitHeaders,
+  type RateLimitSnapshot,
+} from "./pacing";
 
 /** GitHub is not connected (no `gh` login and no keychain token), or rejected the token. */
 export class GithubNotConnectedError extends ServiceError {
@@ -54,6 +59,16 @@ function httpError(error: unknown): HttpErrorLike | null {
 
 const silentLog = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
+/** The rate-limit bucket a request draws from, by its path: GraphQL vs REST (`core`). */
+function resourceHintFor(input: string | URL | Request): string {
+  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  try {
+    return new URL(raw).pathname.endsWith("/graphql") ? "graphql" : "core";
+  } catch {
+    return raw.includes("/graphql") ? "graphql" : "core";
+  }
+}
+
 /**
  * Octokit with CodeDen's auth handling (§9): the token comes from `GithubAuth` on every call
  * (never stored), a 401 refreshes it once, rate limits become `GithubRateLimitError`, and other
@@ -69,8 +84,9 @@ export class GithubClient {
   /**
    * The latest `x-ratelimit-*` snapshot of every bucket GitHub has reported (REST `core`,
    * `graphql`, … — separate quotas, and every project syncs through this one client, so the
-   * buckets are account-wide). A bucket's snapshot is only replaced by a newer response from
-   * that same bucket. Read by the sync scheduler to stretch its intervals before a limit hits.
+   * buckets are account-wide). A bucket's snapshot is only replaced by a response from that
+   * same bucket whose window resets no earlier than the stored one. Read by the sync
+   * scheduler to stretch its intervals before a limit hits.
    */
   rateLimitStates(): RateLimitSnapshot[] {
     return [...this.rateLimits.values()];
@@ -133,21 +149,30 @@ export class GithubClient {
     });
   }
 
-  /** A GraphQL query or mutation. */
+  /**
+   * A GraphQL query or mutation. Its requests go to `/graphql`, so the capturing fetch hints
+   * the `graphql` bucket for their rate-limit headers when GitHub omits `x-ratelimit-resource`
+   * (see `parseRateLimitHeaders`); REST paths hint `core`.
+   */
   graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     return this.run((octokit) => octokit.graphql<T>(query, variables));
   }
 
   /**
    * Octokit's fetch, wrapped so every response's rate-limit headers are remembered for pacing
-   * (Octokit's GraphQL helper discards them, and error mapping only sees failures).
+   * (Octokit's GraphQL helper discards them, and error mapping only sees failures). The bucket
+   * hint comes from the request path — the call site that knows whether it drew GraphQL or
+   * REST quota — and a snapshot only replaces its bucket's stored one when its window does
+   * not reset earlier (responses can settle out of order).
    */
   private capturingFetch(): typeof fetch {
     const inner = this.deps.fetch ?? fetch;
     return async (input, init) => {
       const res = await inner(input, init);
-      const snapshot = parseRateLimitHeaders(res.headers);
-      if (snapshot) this.rateLimits.set(snapshot.resource, snapshot);
+      const snapshot = parseRateLimitHeaders(res.headers, resourceHintFor(input));
+      if (snapshot && acceptsRateLimitSnapshot(this.rateLimits.get(snapshot.resource), snapshot)) {
+        this.rateLimits.set(snapshot.resource, snapshot);
+      }
       return res;
     };
   }
