@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ProviderInfo, Session } from "@codeden/contracts";
 import {
   CheckpointList,
+  DiffResult,
   RewindPreviewResponse,
   RewindSessionResponse,
   SessionSnapshot,
@@ -377,6 +378,21 @@ describe("in-place rewind (Fake provider)", () => {
         const cps = await checkpointsOf(sessionId);
         const safety = cps.filter((c) => c.index > maxBefore && c.turnId === null).at(-1);
         expect(safety).toBeTruthy();
+        // The safety checkpoint is selectable: the Diff panel's checkpoint list offers it
+        // by index, and restoring that index works (a no-op here — the tree already matches).
+        const diff = DiffResult.parse(
+          (await h.api("POST", `/sessions/${sessionId}/diff`, { kind: "session" })).body,
+        );
+        expect(diff.turns).toContainEqual(
+          expect.objectContaining({
+            id: `checkpoint-${safety?.index}`,
+            label: `Checkpoint ${safety?.index}`,
+          }),
+        );
+        const recovered = await h.api("POST", `/sessions/${sessionId}/restore`, {
+          index: safety?.index,
+        });
+        expect(recovered.status).toBe(200);
       } finally {
         locker.kill();
       }

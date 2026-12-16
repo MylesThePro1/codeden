@@ -459,7 +459,7 @@ export async function performRewind(
       throw conflict(
         rolledBack
           ? `Restoring the code failed (${messageOf(error)}). The tree was put back from the safety checkpoint taken just before, so nothing was lost. Close whatever holds the files open and try again.`
-          : `Restoring the code failed (${messageOf(error)}) and putting the tree back also failed (${rollbackFailure}). The tree may be part-restored; safety checkpoint ${safetyIndex} (taken just before) holds the tree as it was — restore it from the Diff panel's checkpoints.`,
+          : `Restoring the code failed (${messageOf(error)}) and putting the tree back also failed (${rollbackFailure}). The tree may be part-restored; safety checkpoint ${safetyIndex} (taken just before) holds the tree as it was — pick "Checkpoint ${safetyIndex}" in the Diff panel's checkpoint list to put it back.`,
         "restore_failed",
       );
     }

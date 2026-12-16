@@ -17,6 +17,7 @@ import type {
   SessionAppTest,
   SessionChecks,
   SessionGoal,
+  SessionLimited,
   SessionResult,
   StartedBy,
   TurnKind,
@@ -156,6 +157,8 @@ export const sessions = sqliteTable(
     result: json<SessionResult>("result"),
     /** Why the provider last refused to open the session (`Session.startError`). */
     startError: json<ErrorInfo>("start_error"),
+    /** The limited state (#89): retries exhausted/off/unknown reset (`Session.limited`). */
+    limited: json<SessionLimited>("limited"),
     /** The MCP servers' live state as the provider last reported it (`Session.mcpServers`). */
     mcpServers: json<McpServerState[]>("mcp_servers"),
   },

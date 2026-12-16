@@ -326,6 +326,7 @@ async function startOwnedServer(
   services.prFeedback.start();
   services.prWatch.start();
   services.autoRetry.start();
+  services.limited.start();
   services.checksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
@@ -504,6 +505,7 @@ async function startOwnedServer(
       services.prFeedback.stop();
       services.prWatch.stop();
       services.autoRetry.stop();
+      services.limited.stop();
       services.checksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();

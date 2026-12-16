@@ -61,6 +61,7 @@ import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
+import { createResumeGate, SessionLimited } from "./sessions/limited";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { PrWatchService } from "./sessions/pr-watch";
@@ -238,6 +239,8 @@ export interface AppServices {
   autoRetry: AutoRetry;
   /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
   autoCompact: AutoCompact;
+  /** The visible Limited state when those retries give up (#89): snooze / resume-at-reset / stop. */
+  limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
@@ -287,6 +290,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
   });
   let sessions: SessionService | undefined;
+  let limited: SessionLimited | undefined;
   const inbox = new InboxService(
     opts.db,
     opts.store,
@@ -367,6 +371,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
   });
   const checksLoop = new ChecksLoop({
@@ -631,6 +636,38 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: () => opts.settings.get(),
     log: opts.log,
   });
+  // The limited state (#89): its resume gate re-checks the data policy, the factory's
+  // provider availability and the model health registry (#80) before anything is sent again.
+  const factoryNow = opts.factory?.now;
+  limited = new SessionLimited({
+    store: opts.store,
+    repo: sessionRepo,
+    gate: createResumeGate({
+      projects,
+      providerInfo: (session) =>
+        runners
+          .forSession(session.id)
+          .providers()
+          .find((p) => p.id === session.provider),
+      providerUnavailable: (provider, model) => factory.modelUnavailable(provider, model),
+      healthBenched: (provider, model) => {
+        if (!modelHealth.isBenched({ provider, model })) return null;
+        const record = modelHealth.get({ provider, model });
+        if (!record?.benchedUntil) return null;
+        return {
+          reason: record.reason || "benched by the health registry",
+          until: record.benchedUntil,
+        };
+      },
+    }),
+    send: (id, input) =>
+      (sessions as SessionService).send(id, { input, whenBusy: "queue" }, "codeden"),
+    flush: (id) => (sessions as SessionService).flushOutbox(id),
+    stopSession: (id) => (sessions as SessionService).stop(id),
+    ...(factoryNow ? { now: () => factoryNow().getTime() } : {}),
+    log: opts.log,
+  });
+  const limitedService = limited;
   const services: AppServices = {
     db: opts.db,
     store: opts.store,
@@ -760,6 +797,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
+      enterLimited: (id, entry) => limitedService.enter(id, entry),
       log: opts.log,
     }),
     autoCompact: new AutoCompact({
@@ -772,6 +810,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       ...opts.autoCompact,
       log: opts.log,
     }),
+    limited: limitedService,
     configFiles: new ConfigFiles({
       projects,
       home: userHome,
