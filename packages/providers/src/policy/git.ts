@@ -14,11 +14,12 @@ export interface GitContext {
  * Git rules of the risk classifier (§11.2): force pushes, deleting refs, global config. `args`
  * keep their case (`-D` is not `-d`, branch names are case-sensitive).
  */
-export function classifyGit(
-  args: string[],
-  ctx: GitContext = { inWorktree: false },
-): RiskAssessment {
-  // Skip global options like `-C dir` / `-c k=v`; another directory is not the worktree.
+/** A git command's subcommand and its words, skipping global options (`-C dir`, `-c k=v`). */
+function subcommandOf(args: string[]): {
+  sub: string | undefined;
+  raw: string[];
+  elsewhere: boolean;
+} {
   let i = 0;
   let elsewhere = false;
   while (i < args.length && args[i]?.startsWith("-")) {
@@ -31,8 +32,14 @@ export function classifyGit(
         ? 2
         : 1;
   }
-  const sub = args[i]?.toLowerCase();
-  const raw = args.slice(i + 1);
+  return { sub: args[i]?.toLowerCase(), raw: args.slice(i + 1), elsewhere };
+}
+
+export function classifyGit(
+  args: string[],
+  ctx: GitContext = { inWorktree: false },
+): RiskAssessment {
+  const { sub, raw, elsewhere } = subcommandOf(args);
   const rest = raw.map((a) => a.toLowerCase());
   if (sub === "push") {
     return classifyPush(raw, { ...ctx, inWorktree: ctx.inWorktree && !elsewhere });
@@ -48,6 +55,30 @@ export function classifyGit(
     if (writesConfig(rest)) return risky("outside_worktree", "Changes global git configuration");
   }
   return SAFE;
+}
+
+/**
+ * True when `args` runs a git command that discards uncommitted work: `reset --hard`,
+ * `clean`, a `checkout`/`restore` of paths (or a forced checkout), `switch --discard-changes`.
+ * In the session's own worktree these run as before; outside it — another session's worktree
+ * included — they ask at Full like other destructive git (#50 follow-up to #70, whose
+ * dangerous set keeps a sibling `reset --hard` asking).
+ */
+export function discardsWork(args: string[]): boolean {
+  const { sub, raw } = subcommandOf(args);
+  const rest = raw.map((a) => a.toLowerCase());
+  if (sub === "reset") return rest.includes("--hard");
+  if (sub === "clean") return true;
+  if (sub === "restore") return !rest.includes("--staged") || rest.includes("--worktree");
+  if (sub === "switch") return rest.includes("--discard-changes");
+  if (sub === "checkout") {
+    return (
+      rest.includes("--") ||
+      rest.some((a) => /^-[a-z]*f/.test(a) || a === "--force") ||
+      raw.some((a) => a === "." || a === ".." || a.startsWith("./") || a.startsWith("../"))
+    );
+  }
+  return false;
 }
 
 /**

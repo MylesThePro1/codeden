@@ -15,12 +15,13 @@ import {
   isFactoryMode,
   lessonKey,
   parseVision,
+  proofDelivery,
   type ReviewVerdict,
   type SpecApproval,
 } from "@codeden/contracts";
 import type { FactoryApi } from "../factory-api";
 import { demoHeldFollowUps, withoutHeld } from "./factory-follow-ups";
-import { demoScorecard } from "./factory-scorecard";
+import { demoModelScores, demoScorecard } from "./factory-scorecard";
 import {
   assertSpecVersion,
   isRevised,
@@ -169,6 +170,7 @@ function work(w: FixtureWorkItem, limits?: Pick<FactoryLimits, "itemBudget">): F
         ? "Ready to merge: every check passed (auto-merge is off)"
         : null),
     failureKind: w.failureKind ?? null,
+    dueAt: w.dueAt ?? null,
     // Owned while open, in the stages the factory keeps its PRs.
     ownedPr:
       OWNING.includes(w.stage) && (w.pr?.state === "open" || w.pr?.state === "draft") ? w.pr : null,
@@ -354,6 +356,9 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         : ["Behaviour covered by tests", "No visual regressions"],
       builderSessionId: w.sessionId,
       builderProvider: "claude",
+      parentItemId: null,
+      builderLabelRule: null,
+      splitProposal: null,
       reviewerSessionId: null,
       reviewerProvider: "codex",
       reviewerNote: null,
@@ -441,6 +446,41 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       output: "",
     }),
     item: (id, itemId) => delay({ item: item(id, itemId), cost: find(id, itemId).cost }),
+    proof: () =>
+      delay({
+        entries: world.snapshot.projects
+          .filter((p) => isFactoryMode(p.autonomyMode))
+          .flatMap((p) => {
+            const s = status(p.id);
+            return [...s.recent, ...s.inProgress.filter((w) => w.stage === "watching")].map((w) => {
+              const full = item(p.id, w.id);
+              return {
+                projectId: p.id,
+                projectName: p.name,
+                itemId: w.id,
+                title: w.title,
+                stage: w.stage,
+                delivery: proofDelivery(full),
+                note: w.note,
+                reason: w.reason,
+                issue: w.issue,
+                pr: w.pr,
+                checks: full.checks,
+                verdict: full.review?.verdict ?? null,
+                sessionIds: full.sessionIds,
+                mergedAt: w.mergedAt,
+                finishedAt: w.finishedAt,
+                updatedAt: w.updatedAt,
+              };
+            });
+          })
+          .sort((a, b) =>
+            (b.finishedAt ?? b.mergedAt ?? b.updatedAt).localeCompare(
+              a.finishedAt ?? a.mergedAt ?? a.updatedAt,
+            ),
+          )
+          .slice(0, 30),
+      }),
     screenshots: (id) =>
       delay(
         id === "p-storefront"
@@ -464,6 +504,13 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       ),
     scorecard: (id, days) =>
       delay(demoScorecard(id, days, isFactoryMode(project(id)?.autonomyMode ?? "assisted"))),
+    modelScores: (days) =>
+      delay(
+        demoModelScores(
+          days,
+          world.snapshot.projects.find((p) => isFactoryMode(p.autonomyMode))?.id ?? null,
+        ),
+      ),
     stepTimes: (id, range) =>
       delay(demoStepTimes(id, range, isFactoryMode(project(id)?.autonomyMode ?? "assisted"))),
     itemStepTimes: (id, itemId) => {
@@ -699,6 +746,14 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       stage: "rejected",
       reason: req?.reason ? `Dismissed by you: ${req.reason}` : "Dismissed by you",
     }),
+    decideSplit: async (id, itemId, req) => ({
+      ...item(id, itemId),
+      splitProposal: null,
+      note:
+        req.decision === "confirm"
+          ? "Split confirmed (mock)"
+          : "Split rejected: builds whole (mock)",
+    }),
     async decideSpec(id, itemId, req) {
       const current = item(id, itemId).specApproval;
       if (current?.state !== "pending") throw new Error("This spec doesn't wait for approval");
@@ -765,6 +820,20 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       if (filedFollowUps.has(key)) throw new Error("Already filed");
       dismissedFollowUps.add(key);
       world.factory.set(id, withoutHeld(status(id), itemId, index));
+      return delay(item(id, itemId));
+    },
+    async setDue(id, itemId, req) {
+      const s = status(id);
+      const withDue = (list: FactoryWorkItem[]) =>
+        list.map((w) => (w.id === itemId ? { ...w, dueAt: req.dueAt } : w));
+      world.factory.set(id, {
+        ...s,
+        backlog: withDue(s.backlog),
+        inProgress: withDue(s.inProgress),
+        recent: withDue(s.recent),
+        viewRecent: withDue(s.viewRecent),
+        ignored: withDue(s.ignored),
+      });
       return delay(item(id, itemId));
     },
     async spotCheck(id, itemId, req) {

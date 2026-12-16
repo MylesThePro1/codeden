@@ -1,5 +1,5 @@
 import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@codeden/contracts";
-import { asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
+import { allowsAtFull, asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
   classifyCommand,
@@ -30,6 +30,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
       extraRoots: opts.additionalDirectories,
       ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
       ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
+      ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
     },
     opts.readOnly ?? false,
@@ -215,7 +216,9 @@ export class AcpPolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
-    if (this.autonomy === "full" && !(alwaysRisky || asksAtFull(risk))) return ALLOW;
+    // A verdict Full allows (#50) runs even for a read/search, which otherwise asks when risky.
+    const always = (alwaysRisky && !allowsAtFull(risk)) || asksAtFull(risk);
+    if (this.autonomy === "full" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };
   }
 

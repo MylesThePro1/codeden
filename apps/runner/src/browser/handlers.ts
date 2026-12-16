@@ -5,6 +5,7 @@ import type {
   RunnerCommandResult,
 } from "@codeden/contracts";
 import * as agent from "./agent";
+import { runAppTest } from "./app-test";
 import * as forms from "./forms";
 import type { BrowserManager } from "./manager";
 import * as pointer from "./pointer";
@@ -134,6 +135,11 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
     "browser.dialog": async ({ name: _name, sessionId, ...answer }) => ({
       dialog: await agent.answerDialog(manager.get(sessionId), answer),
     }),
+    "browser.appTest": (c) =>
+      runAppTest(manager.get(c.sessionId), c.url, c.steps, {
+        timeoutMs: c.timeoutMs,
+        screenshotDir: c.screenshotDir,
+      }),
   };
 
   return {

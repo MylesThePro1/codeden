@@ -7,9 +7,12 @@
  * finishes and the statement runs again, so these are retried instead of failed (#16).
  */
 
-/** SQLite contention messages, as OpenCode reports them (see above). */
+/**
+ * SQLite contention messages, as OpenCode reports them (see above). The bare "Failed to
+ * execute statement" prefix alone is not enough - it must carry the contention cause.
+ */
 const CONTENTION =
-  /failed to execute statement|storage is in use|database (table )?is (locked|busy)|sqlite_busy/i;
+  /failed to execute statement.*(locked|busy|in use|already exists)|storage is in use|database (table )?is (locked|busy)|sqlite_busy/i;
 
 /** Whether a failure is the shared database being busy, which clears on its own. */
 export function isDatabaseContention(error: unknown): boolean {
@@ -24,18 +27,42 @@ export const DATABASE_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000, 10_000
  * Run `work`, retrying it while it fails on database contention: after a short wait the other
  * writer has finished and the same step succeeds. Anything else, and contention past the last
  * delay, is thrown as it is. Only steps OpenCode refused (nothing was queued or written) may
- * be wrapped, so a retry never repeats work that already ran.
+ * be wrapped, so a retry never repeats work that already ran. A `signal` abort ends the waits
+ * at once instead of sleeping through them.
  */
 export async function retryOnDatabaseContention<T>(
   work: () => Promise<T>,
   delaysMs: readonly number[] = DATABASE_RETRY_DELAYS_MS,
+  signal?: AbortSignal,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await work();
     } catch (error) {
       if (attempt >= delaysMs.length || !isDatabaseContention(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+      await sleep(delaysMs[attempt] ?? 0, signal);
+      if (signal?.aborted) throw abortReason(signal);
     }
   }
+}
+
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error("Aborted");
+}
+
+/** Wait `ms`, or less when `signal` aborts. Leaves no listener behind. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (ms <= 0 || signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }

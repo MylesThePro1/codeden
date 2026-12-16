@@ -6,6 +6,7 @@ import {
   CliUpdateStatus,
   CompactSessionResponse,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DisconnectGithubResponse,
   DismissInboxResponse,
@@ -31,6 +32,8 @@ import {
   RestoreInboxResponse,
   RetryInboxResponse,
   ReviewSessionResponse,
+  RewindPreviewResponse,
+  RewindSessionResponse,
   remoteImagePath,
   type SendMessageRequestInit,
   Session,
@@ -147,6 +150,14 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     compactSession: (id) =>
       post(`/sessions/${enc(id)}/compact`, {}, (v) => CompactSessionResponse.parse(v)),
+    rewindSession: (id, req) =>
+      post(`/sessions/${enc(id)}/rewind`, req, (v) => RewindSessionResponse.parse(v)),
+    rewindPreview: (id, turnId) =>
+      get(`/sessions/${enc(id)}/rewind-preview?turnId=${enc(turnId)}`, (v) =>
+        RewindPreviewResponse.parse(v),
+      ),
+    limitedAction: (id, action) =>
+      post(`/sessions/${enc(id)}/limited`, { action }, (v) => Session.parse(v)),
     async respond(id, requestId, response) {
       await post(`/sessions/${enc(id)}/respond`, { requestId, response });
     },
@@ -164,10 +175,27 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     exportSession: (id) =>
       get(`/sessions/${enc(id)}/export`, (v) => SessionTranscriptExport.parse(v)),
     queue: httpQueueApi(http),
-    searchTranscripts: ({ q, projectId, role, includeArchived, cursor, limit }) => {
+    searchTranscripts: ({
+      q,
+      projectId,
+      sessionId,
+      role,
+      kinds,
+      toolKinds,
+      from,
+      to,
+      includeArchived,
+      cursor,
+      limit,
+    }) => {
       const params = new URLSearchParams({ q });
       if (projectId) params.set("projectId", projectId);
+      if (sessionId) params.set("sessionId", sessionId);
       if (role) params.set("role", role);
+      if (kinds?.length) params.set("kinds", kinds.join(","));
+      if (toolKinds?.length) params.set("toolKinds", toolKinds.join(","));
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (includeArchived === false) params.set("includeArchived", "false");
       if (cursor) params.set("cursor", cursor);
       if (limit) params.set("limit", String(limit));
@@ -212,6 +240,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
+    dailyControlSummary: () => get("/control/daily-summary", (v) => DailyControlSummary.parse(v)),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),

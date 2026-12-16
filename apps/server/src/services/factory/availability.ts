@@ -16,13 +16,17 @@ import {
  * service window is `limited` until a reset still ahead, or a factory session on it failed
  * because of the provider. Detection is cached and refreshed in the background every few
  * minutes; a tick never waits for it, and a provider not detected yet counts as available.
+ * A detection that could not verify a copy it found is not an absence: it stays available
+ * for a person's Retry to surface the real error, and a provider serving sessions now is
+ * installed however a fresh detection fails (#123).
  *
  * After such a failure the provider is backed off, and the back-off survives a restart
  * (`provider_backoffs`). A usage limit lasts until its reset, a CLI too old or a failed start a
  * fixed while. A sign-in failure doesn't fix itself on a timer: it lasts until detection reports
- * a different login (signed out and in again, another account or method, a new expiry), until
- * a person asks to try again (Check now, Retry), or the safety re-try every few hours in case
- * detection can't see the change.
+ * a different login (signed out and in again, another account or method, a new expiry, a
+ * sub-provider newly connected or its credential replaced, #63), until a person asks to try
+ * again (Check now, Retry), or the safety re-try every few hours in case detection can't see
+ * the change.
  */
 
 /** Why a provider can't take new work, and until when (null: not known). */
@@ -56,6 +60,12 @@ export type RateLimitReading = Pick<
 
 export interface ProviderAvailabilityDeps {
   runner: RunnerPort;
+  /**
+   * Whether the provider is serving sessions right now (#123): live session state. A provider
+   * running sessions is installed however a fresh detection fails, so it is consulted before
+   * any absence verdict.
+   */
+  serving?: (provider: string) => boolean;
   /** Latest rate-limit window of every provider (`UsageService.rateLimitWindows`). */
   rateLimits?: () => RateLimitReading[];
   now: () => Date;
@@ -93,7 +103,12 @@ export const PROVIDER_FAILURE_BACKOFF_MS = 30 * 60_000;
  */
 export const SIGNIN_RETRY_MS = 6 * 60 * 60_000;
 
-/** The login detection reports, to tell a new one: signed in, method, account, expiry. */
+/**
+ * The login detection reports, to tell a new one: signed in, method, account, expiry,
+ * the connected sub-providers and the credential fingerprint (#63). The last two catch
+ * a same-integration re-login whose method/account/expiry look unchanged: the
+ * sub-provider appears in the connected list, or its credential entry was replaced.
+ */
 function loginOf(status: ProviderStatus | undefined): string | null {
   // A detection that couldn't tell says nothing about the login.
   if (!status || status.loggedIn === null) return null;
@@ -102,7 +117,26 @@ function loginOf(status: ProviderStatus | undefined): string | null {
     status.authMethod,
     status.account,
     status.loginExpiresAt,
+    [...(status.connectedSubProviders ?? [])].sort(),
+    status.loginFingerprint ?? null,
   ]);
+}
+
+/** The connected sub-providers and credential fingerprint a stored login string carries. */
+function snapshotOf(login: string | null): { subs: string[]; fingerprint: string | null } | null {
+  if (!login) return null;
+  try {
+    const parsed = JSON.parse(login) as unknown;
+    // A login stored before #63 has no sub-provider/fingerprint elements: adopt the
+    // current one as its baseline instead of clearing a back-off on the format change.
+    if (!Array.isArray(parsed) || parsed.length < 6 || !Array.isArray(parsed[4])) return null;
+    return {
+      subs: parsed[4].filter((s): s is string => typeof s === "string"),
+      fingerprint: typeof parsed[5] === "string" ? parsed[5] : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export class ProviderAvailability {
@@ -202,18 +236,36 @@ export class ProviderAvailability {
    * After a detection: a provider backed off for its sign-in whose login is now different (it
    * was signed out and in again, another account, a new expiry) can take new work again. The
    * first login seen after a failure detection hadn't seen yet is the one to compare with.
+   *
+   * A sub-provider back-off (#61/#74) ends only for its own sub-provider: a fresh detection
+   * showing it newly connected, or its credential fingerprint replaced by signing in
+   * again (#63), even when the rest of the login string looks the same. Another
+   * sub-provider appearing, or an identical detection, leaves it in place.
    */
   private noticeLogins(): void {
-    for (const [key, backoff] of this.failures) {
-      if (!backoff.signin) continue;
-      const provider = splitBackoffKey(key).provider;
-      const login = loginOf(this.statuses.get(provider));
-      if (login === null || login === backoff.login) continue;
-      if (backoff.login === null) {
+    for (const [key, backoff] of [...this.failures]) {
+      if (!backoff.signin || !this.failures.has(key)) continue;
+      const { provider, model: sub } = splitBackoffKey(key);
+      const status = this.statuses.get(provider);
+      const login = loginOf(status);
+      if (login === null || !status || login === backoff.login) continue;
+      const before = snapshotOf(backoff.login);
+      if (backoff.login === null || before === null) {
         this.setFailure(key, { ...backoff, login });
-      } else {
+        continue;
+      }
+      if (!sub) {
         this.deps.log?.(`factory: ${provider} has a new login; new work can use it again`);
         this.clearSignin(provider);
+        continue;
+      }
+      const connected = status.connectedSubProviders ?? [];
+      const newlyConnected = connected.includes(sub) && !before.subs.includes(sub);
+      const fingerprintChanged =
+        Boolean(status.loginFingerprint) && status.loginFingerprint !== before.fingerprint;
+      if (status.loggedIn && connected.includes(sub) && (newlyConnected || fingerprintChanged)) {
+        this.deps.log?.(`factory: ${provider} (${sub}) has a new login; new work can use it again`);
+        this.clearFailure(key);
       }
     }
   }
@@ -395,8 +447,18 @@ export class ProviderAvailability {
       unavailable: { reason, until },
       issue: found,
     });
-    if (status && !status.installed) {
-      return because("not installed", issue("not_installed", "broken_install"));
+    if (status && !status.installed && !this.deps.serving?.(provider)) {
+      // Absence only when detection found no copy at all. A copy that exists but does not run
+      // is "installed but broken" (its issue says why), never "not installed" (#123).
+      const found = issue("not_installed", "broken_install");
+      return because(
+        found?.code === "broken_install"
+          ? "installed but broken"
+          : found?.code === "not_installed"
+            ? "not installed"
+            : "not ready",
+        found,
+      );
     }
     const tooOld = status?.issues.find((i) => i.code === "version_unsupported" && i.minVersion);
     if (tooOld) {

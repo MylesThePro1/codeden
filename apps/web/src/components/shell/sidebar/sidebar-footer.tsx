@@ -45,18 +45,23 @@ function ProviderStatus({ count }: { count: number }) {
   const { data } = useSetupStatus({ staleTime: 60_000 });
   const disabled = useSnapshotData((s) => s.settings.providers.disabled, []);
   const runner = useConnectionStore((s) => s.runner);
-  const socketOpen = useConnectionStore((s) => s.socket === "open");
+  const socket = useConnectionStore((s) => s.socket);
   const enabled = (runner?.providers ?? []).filter((p) => !disabled.includes(p.id));
   const ready = enabled.filter((p) => providerAvailability(p.id, data?.checks).ready);
-  // Name what is actually missing: a realtime socket still connecting, or the runner, rather
-  // than calling the providers "Offline" for either.
-  const summary = !socketOpen
-    ? "Connecting…"
-    : runner && runner.state !== "connected"
-      ? `Runner ${runner.state}`
-      : data
-        ? `${ready.length}/${enabled.length} ready`
-        : `${enabled.length} enabled`;
+  // Name what is actually missing: a realtime socket still connecting (or reconnecting after
+  // a drop), or the runner, rather than calling the providers "Offline" for either.
+  const summary =
+    socket === "closed"
+      ? "Reconnecting…"
+      : socket !== "open"
+        ? "Connecting…"
+        : runner?.state === "draining"
+          ? "Runner draining for restart…"
+          : runner && runner.state !== "connected"
+            ? `Runner ${runner.state}`
+            : data
+              ? `${ready.length}/${enabled.length} ready`
+              : `${enabled.length} enabled`;
   return (
     <Link
       to="/settings/$section"

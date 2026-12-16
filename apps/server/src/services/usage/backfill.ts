@@ -1,5 +1,6 @@
 import type { Usage } from "@codeden/contracts";
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { turns } from "../../db/schema";
 import { usageLedger } from "../../db/schema-usage";
@@ -62,44 +63,47 @@ export function backfillUsageLedger(db: Db): number {
     .orderBy(asc(turns.sessionId), asc(turns.startedAt))
     .all();
   if (rows.length === 0) return 0;
-  let added = 0;
-  db.transaction((tx) => {
-    let previous: { sessionId: string; usage: Usage } | undefined;
-    for (const { turn } of rows) {
-      if (!hasTokens(turn.usage)) continue;
-      const who = attribution(tx, turn.sessionId);
-      if (!who) continue;
-      const mode = RUNNING_TOTALS[who.provider];
-      let usage = turn.usage;
-      if (mode) {
-        const prev = previous?.sessionId === turn.sessionId ? previous.usage : undefined;
-        usage = deltaFromTotals(turn.usage, prev);
-        previous = { sessionId: turn.sessionId, usage: turn.usage };
-        if (mode.cachedInInput && usage.inputTokens !== undefined) {
-          usage = {
-            ...usage,
-            inputTokens: Math.max(
-              0,
-              usage.inputTokens - (usage.cachedInputTokens ?? 0) - (usage.cacheWriteTokens ?? 0),
-            ),
-          };
+  // The count lives inside the transaction so a contention retry cannot double it.
+  return retryOnDatabaseBusy(() =>
+    db.transaction((tx) => {
+      let added = 0;
+      let previous: { sessionId: string; usage: Usage } | undefined;
+      for (const { turn } of rows) {
+        if (!hasTokens(turn.usage)) continue;
+        const who = attribution(tx, turn.sessionId);
+        if (!who) continue;
+        const mode = RUNNING_TOTALS[who.provider];
+        let usage = turn.usage;
+        if (mode) {
+          const prev = previous?.sessionId === turn.sessionId ? previous.usage : undefined;
+          usage = deltaFromTotals(turn.usage, prev);
+          previous = { sessionId: turn.sessionId, usage: turn.usage };
+          if (mode.cachedInInput && usage.inputTokens !== undefined) {
+            usage = {
+              ...usage,
+              inputTokens: Math.max(
+                0,
+                usage.inputTokens - (usage.cachedInputTokens ?? 0) - (usage.cacheWriteTokens ?? 0),
+              ),
+            };
+          }
         }
+        tx.insert(usageLedger)
+          .values({
+            sessionId: turn.sessionId,
+            turnId: turn.id,
+            threadId: turn.threadId,
+            ...who,
+            ...ledgerTokens(usage),
+            reportedCostUsd: reportedCost(usage),
+            ts: turn.startedAt,
+            updatedAt: turn.completedAt ?? turn.startedAt,
+          })
+          .onConflictDoNothing()
+          .run();
+        added++;
       }
-      tx.insert(usageLedger)
-        .values({
-          sessionId: turn.sessionId,
-          turnId: turn.id,
-          threadId: turn.threadId,
-          ...who,
-          ...ledgerTokens(usage),
-          reportedCostUsd: reportedCost(usage),
-          ts: turn.startedAt,
-          updatedAt: turn.completedAt ?? turn.startedAt,
-        })
-        .onConflictDoNothing()
-        .run();
-      added++;
-    }
-  });
-  return added;
+      return added;
+    }),
+  );
 }

@@ -83,7 +83,9 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     ...s,
     speed: s.speed ?? null,
     planMode: s.planMode ?? false,
+    prWatch: s.prWatch ?? false,
     checks: s.checks ?? null,
+    appTest: s.appTest ?? null,
     result: s.result ?? null,
     archivedAt: s.archivedAt ?? null,
     worktreeRemovedAt: s.worktreeRemovedAt ?? null,
@@ -91,6 +93,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     workspace: s.workspace ?? null,
     forkedFrom: s.forkedFrom ?? null,
     startError: s.startError ?? null,
+    limited: s.limited ?? null,
     mcpServers: s.mcpServers ?? null,
   };
 }

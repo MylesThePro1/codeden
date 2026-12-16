@@ -1,5 +1,6 @@
 import { type FactoryItem, factoryTimeStep } from "@codeden/contracts";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { events } from "../../db/schema-core";
 import { factoryItemSteps } from "../../db/schema-factory";
@@ -67,26 +68,29 @@ export function fillStepSpans(db: Db): number {
     .limit(1)
     .get();
   if (!any) return 0;
-  let replayed = 0;
-  db.transaction((tx) => {
-    let after = 0;
-    for (;;) {
-      const batch = tx
-        .select({ seq: events.seq, ts: events.ts, payload: events.payload })
-        .from(events)
-        .where(and(eq(events.type, "factory.item.updated"), gt(events.seq, after)))
-        .orderBy(asc(events.seq))
-        .limit(BATCH)
-        .all();
-      for (const e of batch) {
-        const item = (e.payload as { item?: FactoryItem }).item;
-        if (item?.id && item.projectId) applyStepSpan(tx, item, e.ts);
-        replayed++;
+  // The count lives inside the transaction so a contention retry cannot double it.
+  return retryOnDatabaseBusy(() =>
+    db.transaction((tx) => {
+      let replayed = 0;
+      let after = 0;
+      for (;;) {
+        const batch = tx
+          .select({ seq: events.seq, ts: events.ts, payload: events.payload })
+          .from(events)
+          .where(and(eq(events.type, "factory.item.updated"), gt(events.seq, after)))
+          .orderBy(asc(events.seq))
+          .limit(BATCH)
+          .all();
+        for (const e of batch) {
+          const item = (e.payload as { item?: FactoryItem }).item;
+          if (item?.id && item.projectId) applyStepSpan(tx, item, e.ts);
+          replayed++;
+        }
+        const last = batch.at(-1);
+        if (!last || batch.length < BATCH) break;
+        after = last.seq;
       }
-      const last = batch.at(-1);
-      if (!last || batch.length < BATCH) break;
-      after = last.seq;
-    }
-  });
-  return replayed;
+      return replayed;
+    }),
+  );
 }

@@ -14,7 +14,9 @@ import type {
   ProjectRemoteWarning,
   QueueSender,
   ReasoningEffort,
+  SessionAppTest,
   SessionChecks,
+  SessionLimited,
   SessionResult,
   StartedBy,
   TurnKind,
@@ -118,8 +120,12 @@ export const sessions = sqliteTable(
     speed: text("speed"),
     autonomy: text("autonomy").notNull(),
     planMode: integer("plan_mode", { mode: "boolean" }).notNull().default(false),
+    /** The opt-in per-session PR watch (`Session.prWatch`, #93); off unless the user turned it on. */
+    prWatch: integer("pr_watch", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */
     checks: json<SessionChecks>("checks"),
+    /** The project's app test and dev server frozen at creation (`Session.appTest`, #96). */
+    appTest: json<SessionAppTest>("app_test"),
     status: text("status").notNull(),
     cwd: text("cwd").notNull(),
     worktreePath: text("worktree_path"),
@@ -148,6 +154,8 @@ export const sessions = sqliteTable(
     result: json<SessionResult>("result"),
     /** Why the provider last refused to open the session (`Session.startError`). */
     startError: json<ErrorInfo>("start_error"),
+    /** The limited state (#89): retries exhausted/off/unknown reset (`Session.limited`). */
+    limited: json<SessionLimited>("limited"),
     /** The MCP servers' live state as the provider last reported it (`Session.mcpServers`). */
     mcpServers: json<McpServerState[]>("mcp_servers"),
   },

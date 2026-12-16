@@ -6,7 +6,10 @@
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "no-archive" (PATCH
 // rejects `archived`, like an OpenCode without archiving), "database-busy-once" (the first
 // prompt is refused like a busy shared database, then works), "database-busy-at-start" (the
-// first server started against this state exits like one that lost the migration race).
+// first server started against this state exits like one that lost the migration race),
+// "hang-after-start" (the first server started against this state answers normally until its
+// first prompt/generate succeeds, then hangs every later request while staying alive, like a
+// wedged `opencode serve`; later servers behave normally, so restarting recovers, #64).
 // FAKE_OPENCODE_MODELS_DELAY_MS: the provider and model lists stay empty that long after start,
 // like a real OpenCode still loading them; generate/text fails an unknown model as it does.
 // FAKE_OPENCODE_URL_DELAY_MS: the URL line is printed that late, like a server on a busy machine.
@@ -63,6 +66,14 @@ log({
 const sessions = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
 const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(sessions));
 let databaseBusyOnce = mode === "database-busy-once";
+// Hang-after-start (#64): only the first server against this state wedges, after its first
+// successful prompt/generate; a restarted server (marker present) answers normally.
+let hangArmed = false;
+if (mode === "hang-after-start") {
+  hangArmed = !(stateFile && existsSync(`${stateFile}.hang-after-start`));
+  if (hangArmed && stateFile) writeFileSync(`${stateFile}.hang-after-start`, "1");
+}
+let wedged = false;
 const clients = new Set();
 const waiters = new Map(); // permission/form id -> resolve(reply)
 const running = new Map(); // session id -> { interrupted, steers: [] }
@@ -335,6 +346,8 @@ const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     const path = url.pathname;
     log({ kind: "request", method: req.method, path, ...(url.search ? { query: url.search } : {}), body });
+    // Wedged (#64): the process is alive but never answers again.
+    if (wedged) return;
     const m = (re) => re.exec(path);
     let p;
     if (path === "/api/event") {
@@ -381,7 +394,9 @@ const server = createServer((req, res) => {
           return send(res, 404, { _tag: "ProviderModelNotFoundError", message: `Model not found: ${body.model.providerID}/${body.model.id}` });
         }
       }
-      return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
+      send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
+      if (hangArmed) wedged = true;
+      return;
     }
     if (path === "/api/session" && req.method === "POST") {
       const sid = id("ses");
@@ -423,14 +438,19 @@ const server = createServer((req, res) => {
       // A shared database busy with another server's write: the request never ran (#16).
       if (databaseBusyOnce) {
         databaseBusyOnce = false;
-        return send(res, 500, { _tag: "StorageError", message: "Failed to execute statement" });
+        return send(res, 500, {
+          _tag: "StorageError",
+          message: "Failed to execute statement (cause: database is locked)",
+        });
       }
       const unknown = (body.skills ?? []).find((s) => !SKILLS.some((k) => k.id === s.id));
       if (unknown) return send(res, 400, { _tag: "InvalidRequestError", message: `Skill not found: ${unknown.id}`, field: "skills" });
       const run = running.get(sid);
       if (run && body.delivery === "steer") run.steers.push(body.text);
       else setTimeout(() => execute(sid, body.text), 5);
-      return send(res, 200, { data: { id: id("msg"), sessionID: sid, type: "user", delivery: body.delivery ?? "steer" } });
+      send(res, 200, { data: { id: id("msg"), sessionID: sid, type: "user", delivery: body.delivery ?? "steer" } });
+      if (hangArmed) wedged = true;
+      return;
     }
     if ((p = m(/^\/api\/session\/([^/]+)\/interrupt$/))) {
       const run = running.get(decodeURIComponent(p[1]));

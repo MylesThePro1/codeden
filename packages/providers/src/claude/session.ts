@@ -130,6 +130,7 @@ export class ClaudeSession implements ProviderSession {
         ...(opts.ownBranch ? { ownBranch: opts.ownBranch } : {}),
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
+        ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
         notesRoots:
           config.notesRoots ?? claudeNotesDirs({ cwd: opts.cwd, ...claudeHomes(opts.env) }),

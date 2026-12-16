@@ -176,7 +176,7 @@ export function compareCore(a: string, b: string): number {
     if (d !== 0) return d;
   }
   if (x.pre === y.pre) return 0;
-  // Fork `mine.N` builds order around the plain release of the same base, as in contracts.
+  // Fork `mine.N` builds outrank the plain release and every other prerelease, as in contracts.
   const mine = (pre: string) => {
     const match = /^mine\.(\d+)$/.exec(pre);
     return match ? Number(match[1]) : null;
@@ -184,10 +184,12 @@ export function compareCore(a: string, b: string): number {
   const xm = mine(x.pre);
   const ym = mine(y.pre);
   if (xm !== null && ym !== null) return xm - ym;
-  if (xm !== null && !y.pre) return xm >= 2 ? 1 : -1;
-  if (ym !== null && !x.pre) return ym >= 2 ? -1 : 1;
+  if (xm !== null && !y.pre) return xm >= 1 ? 1 : -1;
+  if (ym !== null && !x.pre) return ym >= 1 ? -1 : 1;
   if (!x.pre) return 1;
   if (!y.pre) return -1;
+  if (xm !== null) return 1;
+  if (ym !== null) return -1;
   const xs = x.pre.split(".");
   const ys = y.pre.split(".");
   for (let i = 0; i < Math.max(xs.length, ys.length); i++) {

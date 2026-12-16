@@ -15,6 +15,12 @@ import { FakeSession } from "./session";
 
 /** Options for the scripted Fake provider. */
 export interface FakeProviderOptions {
+  /** Provider id (default `fake`); a second scripted provider (`fake-alt`) exercises cross-provider flows. */
+  id?: string;
+  /** Display name (default derived from the id). */
+  displayName?: string;
+  /** Model list (default `fake-1`/`fake-2`); tests script data-use labels here. */
+  models?: ModelInfo[];
   /** Delay between emitted events in ms (0 = yield only). Default 0. */
   delayMs?: number;
   /** Always raise an approval request before the tool call. Also triggered by `[approval]` in the prompt. */
@@ -49,8 +55,14 @@ const capabilities: ProviderCapabilities = {
   liveAutonomy: true,
   readOnly: true,
   compact: true,
+  // Scripted: a root turn's fork point is its own id, and `forkConversation({ upTo })` names it.
+  rewind: true,
+  // Scripted: the compaction turn records the focus it was given (`lastCompactFocus`).
+  compactFocus: true,
   // Scripted: it needs no sign-in, so a sandbox's runner can host it (`credentialFree`).
   credentialFree: true,
+  // Scripted list only: a listed model counts as answering a health probe (#80).
+  healthProbe: "catalog",
 };
 
 /**
@@ -62,10 +74,13 @@ const capabilities: ProviderCapabilities = {
  * turn first proposes a plan and waits for its approval (`./plan`).
  */
 export class FakeProvider implements ProviderAdapter {
-  readonly id = "fake";
-  readonly displayName = "Fake (scripted)";
+  readonly id: string;
+  readonly displayName: string;
 
-  constructor(private readonly options: FakeProviderOptions = {}) {}
+  constructor(private readonly options: FakeProviderOptions = {}) {
+    this.id = options.id ?? "fake";
+    this.displayName = options.displayName ?? (this.id === "fake" ? "Fake (scripted)" : this.id);
+  }
 
   async detect(): Promise<ProviderStatus> {
     return {
@@ -88,6 +103,7 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   models(): ModelInfo[] {
+    if (this.options.models) return this.options.models;
     return [
       {
         id: "fake-1",
@@ -106,8 +122,15 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
-    return new FakeSession(await withFork(this, opts), this.options);
+    // One id counter per CodeDen session, kept across resumes: a resumed session's turns and
+    // items must not reuse the ids its earlier turns already took in the same transcript
+    // (real providers use fresh ids; an in-place rewind resumes the same session).
+    const counter = this.counters.get(opts.sessionId) ?? { n: 0 };
+    this.counters.set(opts.sessionId, counter);
+    return new FakeSession(await withFork(this, opts), this.options, counter);
   }
+
+  private readonly counters = new Map<string, { n: number }>();
 
   /**
    * A fork gets a conversation of its own, named after the one it copies and, with `upTo`,

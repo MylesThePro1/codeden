@@ -1,5 +1,6 @@
 import type { GithubIssue, GithubPr, Session } from "@codeden/contracts";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, lt, or, type SQLWrapper, sql } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
 import { githubIssues, githubPrs, githubSyncState, sessions } from "../../db/schema";
@@ -65,6 +66,138 @@ export class GithubStore {
       .map(rowToPr);
   }
 
+  /**
+   * One page of the all-projects work queue from `github_issues`: open issues in `projectIds`,
+   * most recently updated first, continuing strictly after `after` (the queue cursor's row:
+   * `(updatedAt, projectId, number)`, each descending, is unique across both projection tables
+   * because a repo's issue and PR numbers share one namespace). The caller asks for `limit + 1`
+   * per table and merges the two streams, so a page never reads more than a page per table.
+   */
+  queueIssues(
+    projectIds: string[],
+    after: WorkQueueCursor | null,
+    limit: number,
+    filters: { label?: string; olderThanIso?: string } = {},
+  ) {
+    if (projectIds.length === 0) return [];
+    return this.db
+      .select()
+      .from(githubIssues)
+      .where(
+        and(
+          inArray(githubIssues.projectId, projectIds),
+          eq(githubIssues.state, "open"),
+          filters.label ? hasLabel(filters.label) : undefined,
+          filters.olderThanIso ? lt(githubIssues.updatedAt, filters.olderThanIso) : undefined,
+          after
+            ? queueAfter(githubIssues.updatedAt, githubIssues.projectId, githubIssues.number, after)
+            : undefined,
+        ),
+      )
+      .orderBy(
+        desc(githubIssues.updatedAt),
+        desc(githubIssues.projectId),
+        desc(githubIssues.number),
+      )
+      .limit(limit)
+      .all();
+  }
+
+  /** The work queue's PR page: open and draft PRs in `projectIds`, failing checks only when asked. */
+  queuePrs(
+    projectIds: string[],
+    after: WorkQueueCursor | null,
+    limit: number,
+    failingOnly: boolean,
+    olderThanIso?: string,
+  ) {
+    if (projectIds.length === 0) return [];
+    return this.db
+      .select()
+      .from(githubPrs)
+      .where(
+        and(
+          inArray(githubPrs.projectId, projectIds),
+          inArray(githubPrs.state, ["open", "draft"]),
+          failingOnly ? checksFailed() : undefined,
+          olderThanIso ? lt(githubPrs.updatedAt, olderThanIso) : undefined,
+          after
+            ? queueAfter(githubPrs.updatedAt, githubPrs.projectId, githubPrs.number, after)
+            : undefined,
+        ),
+      )
+      .orderBy(desc(githubPrs.updatedAt), desc(githubPrs.projectId), desc(githubPrs.number))
+      .limit(limit)
+      .all();
+  }
+
+  /**
+   * Open-work counts over the queue's scope: open issues, open PRs, and PRs with failing checks.
+   * Three `count()` queries per page (the projections have no (project, state, updated_at)
+   * index yet, so these scan — noted as a minor; counts are per-request and cheap at project
+   * scale, and folding them into the page query would couple the counts to the page's filters).
+   */
+  queueCounts(projectIds: string[]): { issues: number; prs: number; failingChecks: number } {
+    if (projectIds.length === 0) return { issues: 0, prs: 0, failingChecks: 0 };
+    const n = (rows: Array<{ n: number }>) => rows[0]?.n ?? 0;
+    const issues = n(
+      this.db
+        .select({ n: count() })
+        .from(githubIssues)
+        .where(and(inArray(githubIssues.projectId, projectIds), eq(githubIssues.state, "open")))
+        .all(),
+    );
+    const prScope = and(
+      inArray(githubPrs.projectId, projectIds),
+      inArray(githubPrs.state, ["open", "draft"]),
+    );
+    const prs = n(this.db.select({ n: count() }).from(githubPrs).where(prScope).all());
+    const failing = n(
+      this.db.select({ n: count() }).from(githubPrs).where(and(prScope, checksFailed())).all(),
+    );
+    return { issues, prs, failingChecks: failing };
+  }
+
+  /**
+   * Sessions linked to one page of queue entries: only sessions whose issue (or PR) number is
+   * on the page, per project — a page never loads every session of every project.
+   */
+  sessionsForQueue(
+    issueKeys: Array<{ projectId: string; number: number }>,
+    prKeys: Array<{ projectId: string; number: number }>,
+  ) {
+    const conditions: Array<ReturnType<typeof and>> = [];
+    const byProject = (
+      keys: Array<{ projectId: string; number: number }>,
+      column: typeof sessions.issue | typeof sessions.pr,
+    ) => {
+      const numbers = new Map<string, number[]>();
+      for (const k of keys)
+        numbers.set(k.projectId, [...(numbers.get(k.projectId) ?? []), k.number]);
+      for (const [projectId, nums] of numbers) {
+        conditions.push(
+          and(
+            eq(sessions.projectId, projectId),
+            inArray(sql<number>`json_extract(${column}, '$.number')`, nums),
+          ),
+        );
+      }
+    };
+    byProject(issueKeys, sessions.issue);
+    byProject(prKeys, sessions.pr);
+    if (conditions.length === 0) return [];
+    return this.db
+      .select({
+        id: sessions.id,
+        projectId: sessions.projectId,
+        issue: sessions.issue,
+        pr: sessions.pr,
+      })
+      .from(sessions)
+      .where(or(...conditions))
+      .all();
+  }
+
   pr(projectId: string, number: number): GithubPr | undefined {
     const row = this.db
       .select()
@@ -101,11 +234,13 @@ export class GithubStore {
 
   saveSyncState(projectId: string, state: SyncState): void {
     const row = { projectId, ...state, updatedAt: new Date().toISOString() };
-    this.db
-      .insert(githubSyncState)
-      .values(row)
-      .onConflictDoUpdate({ target: githubSyncState.projectId, set: row })
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .insert(githubSyncState)
+        .values(row)
+        .onConflictDoUpdate({ target: githubSyncState.projectId, set: row })
+        .run(),
+    );
   }
 
   private sessionsByIssue(projectId: string): Map<number, string[]> {
@@ -116,4 +251,36 @@ export class GithubStore {
     }
     return map;
   }
+}
+
+/** The row a work-queue cursor continues after: its place in the descending queue order. */
+export interface WorkQueueCursor {
+  at: string;
+  projectId: string;
+  number: number;
+}
+
+/**
+ * Strictly after `after` in (updatedAt, projectId, number)-descending order. Text compares
+ * binary (SQLite's default collation); the service merges with the same code-unit order.
+ */
+function queueAfter(
+  updatedAt: SQLWrapper,
+  projectId: SQLWrapper,
+  number: SQLWrapper,
+  after: WorkQueueCursor,
+) {
+  return sql<boolean>`(${updatedAt} < ${after.at}
+    OR (${updatedAt} = ${after.at} AND ${projectId} < ${after.projectId})
+    OR (${updatedAt} = ${after.at} AND ${projectId} = ${after.projectId} AND ${number} < ${after.number}))`;
+}
+
+/** PRs whose head-commit checks failed (red CI), read from the checks JSON. */
+function checksFailed() {
+  return sql<boolean>`json_extract(${githubPrs.checks}, '$.state') = 'failure'`;
+}
+
+/** Issues carrying `label` (exact), read from the labels JSON. */
+function hasLabel(label: string) {
+  return sql<boolean>`EXISTS (SELECT 1 FROM json_each(${githubIssues.labels}) AS je WHERE je.value = ${label})`;
 }

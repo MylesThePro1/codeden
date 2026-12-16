@@ -195,6 +195,7 @@ export const BrowserAgentAction = z.enum([
   "wait",
   "evaluate",
   "logs",
+  "app_test",
 ]);
 export type BrowserAgentAction = z.infer<typeof BrowserAgentAction>;
 

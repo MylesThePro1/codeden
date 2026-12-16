@@ -35,19 +35,27 @@ export function isSecretPath(target: string): boolean {
     .trim()
     .replace(/^["']|["']$/g, "")
     .replace(/\\/g, "/");
-  const base = normalized.split("/").pop()?.toLowerCase() ?? "";
-  if (!base) return false;
+  const raw = normalized.split("/").pop()?.toLowerCase() ?? "";
+  if (!raw) return false;
   if (PROC_ENVIRON.test(normalized)) return true;
-  if (base === ".env" || base.startsWith(".env.")) {
-    return !SAFE_ENV_SUFFIXES.some((s) => base.endsWith(s));
-  }
-  if (base.endsWith(".env") && base !== ".env") {
-    // `process.env`, `import.meta.env`, `Deno.env` and `Bun.env` are code, not files.
-    if (/^(process|deno|bun|(.+\.)?meta)\.env$/.test(base)) return false;
-    return !base.includes("example");
-  }
-  if (SECRET_BASENAMES.has(base)) return true;
-  if (SECRET_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
-  if (isLoginFileName(normalized)) return true;
-  return /(^|\/)\.(ssh|aws|gnupg|docker)\//i.test(normalized) && !base.endsWith(".pub");
+  // Win32 aliases name the same file (`id_rsa.` trailing dot, `key.pem::$DATA` stream, #70
+  // review): check the name as written and with its stream stripped.
+  const matches = (base: string): boolean => {
+    if (base === ".env" || base.startsWith(".env.")) {
+      return !SAFE_ENV_SUFFIXES.some((s) => base.endsWith(s));
+    }
+    if (base.endsWith(".env") && base !== ".env") {
+      // `process.env`, `import.meta.env`, `Deno.env` and `Bun.env` are code, not files.
+      if (/^(process|deno|bun|(.+\.)?meta)\.env$/.test(base)) return false;
+      return !base.includes("example");
+    }
+    if (SECRET_BASENAMES.has(base)) return true;
+    if (SECRET_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
+    if (isLoginFileName(normalized)) return true;
+    return /(^|\/)\.(ssh|aws|gnupg|docker)\//i.test(normalized) && !base.endsWith(".pub");
+  };
+  const trimmed = raw.replace(/[. ]+$/, "");
+  if (matches(trimmed)) return true;
+  const streamed = trimmed.split(":")[0] ?? trimmed;
+  return streamed !== trimmed && matches(streamed);
 }

@@ -61,24 +61,36 @@ export function secretArgument(
   isSecret: (path: string) => boolean = isSecretPath,
   paths: WordPaths = (word, from) => [word.slice(from)],
 ): string | undefined {
-  if (DATA.has(bin)) return undefined;
-  if (LISTS.has(bin) && !runsOnFound(bin, args)) return undefined;
+  return secretArguments(bin, args, written, isSecret, paths)[0];
+}
+
+/** Every argument that reads a credentials file, in order (see `secretArgument`). */
+export function secretArguments(
+  bin: string,
+  args: string[],
+  written: readonly string[] = [],
+  isSecret: (path: string) => boolean = isSecretPath,
+  paths: WordPaths = (word, from) => [word.slice(from)],
+): string[] {
+  if (DATA.has(bin)) return [];
+  if (LISTS.has(bin) && !runsOnFound(bin, args)) return [];
   const words: Pick<SearchWord, "text" | "arg" | "from" | "pattern">[] = SEARCHES.has(bin)
     ? parseSearch(bin, args)
     : args.map((text, arg) => ({ text, arg, from: 0, pattern: false }));
-  const found = words.find((w) => {
-    if (w.pattern || written.includes(w.text)) return false;
-    const candidates = w.arg >= 0 ? paths(args[w.arg] as string, w.from) : [w.text];
-    return candidates.some((word) =>
-      braceAlternatives(word).some((alt) =>
-        [alt, uploaded(alt)].some((form) => {
-          const value = asPath(form);
-          return value !== undefined && isSecret(value);
-        }),
-      ),
-    );
-  });
-  return found?.text;
+  return words
+    .filter((w) => {
+      if (w.pattern || written.includes(w.text)) return false;
+      const candidates = w.arg >= 0 ? paths(args[w.arg] as string, w.from) : [w.text];
+      return candidates.some((word) =>
+        braceAlternatives(word).some((alt) =>
+          [alt, uploaded(alt)].some((form) => {
+            const value = asPath(form);
+            return value !== undefined && isSecret(value);
+          }),
+        ),
+      );
+    })
+    .map((w) => w.text);
 }
 
 /**

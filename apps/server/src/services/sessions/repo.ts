@@ -1,5 +1,6 @@
 import {
   agentEventToNewEvent,
+  type DelegateRecord,
   type Item,
   type ItemOf,
   type ItemRecord,
@@ -33,6 +34,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToInbox, rowToItemRecord, rowToSession, rowToTurn } from "../../db/rows";
 import { automationRuns, checkpoints, inboxItems, items, sessions, turns } from "../../db/schema";
@@ -70,6 +72,12 @@ export type StoredStartMeta = SessionStartMeta & {
   pending?: PendingStart | null;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;
   /**
+   * Per-PR watch state for the opt-in PR watch (`PrWatchService`, #93): notice keys already
+   * recorded (so a restart never re-wakes a transition), whether the watch stopped (PR
+   * merged or closed), and whether a conflict is currently open.
+   */
+  prWatch?: Record<string, { keys: string[]; stopped?: boolean; conflictOpen?: boolean }>;
+  /**
    * Whether the turn this role session's last accepted delivery started carries the user's
    * request (false while a delivery is in flight), so a turn that outlives a server restart
    * keeps it. Absent: never recorded, treated as not the user's.
@@ -93,6 +101,12 @@ export type StoredStartMeta = SessionStartMeta & {
    * notice per model, kept across restarts (`RoleLimitSwitch.noticeRemoved`).
    */
   noticedRemovedModels?: string[];
+  /**
+   * When this session landed on its current provider+model by an automatic switch (#80
+   * health, or a limit/endpoint switch): the minimum dwell before it may switch back up
+   * starts here. Absent: stamped on first sight, so a restart restarts the dwell.
+   */
+  modelSince?: string;
   /** A fork's workspace plan (§9): prepared before any start until the worktree exists. */
   forkStart?: ForkStart | null;
   /**
@@ -120,6 +134,12 @@ export type StoredStartMeta = SessionStartMeta & {
    * resume of it is answered.
    */
   startUnanswered?: UnansweredStart | null;
+  /**
+   * A `delegate_task` delegation (#88): the child's link to its parent and how its result
+   * reporting is going (schema check, correction, stall levels, delivery). Updated by
+   * `DelegateService` as the child reports; internal only, never in the public start meta.
+   */
+  delegate?: DelegateRecord | null;
 };
 
 /**
@@ -216,7 +236,10 @@ export class SessionRepo {
 
   setStartMeta(id: string, change: (meta: StoredStartMeta | null) => StoredStartMeta): void {
     const meta = change(this.find(id)?.startMeta ?? null);
-    this.db.update(sessions).set({ startMeta: meta }).where(eq(sessions.id, id)).run();
+    // Not an event-log write, so it retries the one statement itself on contention.
+    retryOnDatabaseBusy(() =>
+      this.db.update(sessions).set({ startMeta: meta }).where(eq(sessions.id, id)).run(),
+    );
   }
 
   /** Public view of the start metadata. */
@@ -401,6 +424,26 @@ export class SessionRepo {
       .all()
       .map(rowToSession)
       .filter((s) => s.workspace?.waiting?.kind === "turn");
+  }
+
+  /**
+   * Whether `provider` is serving sessions now (#123): a non-terminal, unarchived session on it
+   * (working, waiting, or between turns on a runner). Live evidence the provider runs here,
+   * whatever a fresh binary lookup or probe concludes.
+   */
+  servingProvider(provider: string): boolean {
+    const row = this.db
+      .select({ n: count() })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.provider, provider),
+          isNull(sessions.archivedAt),
+          inArray(sessions.status, [...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]),
+        ),
+      )
+      .get();
+    return (row?.n ?? 0) > 0;
   }
 
   /** Running or queued work in a project: sessions and automation runs (§8.4). */

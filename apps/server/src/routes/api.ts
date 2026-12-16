@@ -23,6 +23,7 @@ import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
 import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
+import { controlRoutes } from "./control";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
@@ -100,6 +101,7 @@ export function createApi(ctx: ApiContext) {
       .route("/sessions", sessionFileRoutes(s))
       .route("/utility", utilityRoutes(s))
       .route("/inbox", inboxRoutes(s))
+      .route("/control", controlRoutes(s))
       .route("/orchestration", orchestrationRoutes(s))
       .route("/conflicts", conflictRoutes(s))
       .route("/automations", automationRoutes(s))

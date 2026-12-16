@@ -3,16 +3,18 @@ import { Link } from "@tanstack/react-router";
 import { Brain, FoldVertical } from "lucide-react";
 import type { ReactNode } from "react";
 import { ProviderMark } from "@/components/common/bits";
+import { useSettings } from "@/components/settings/settings-ui";
 import { AutonomyBadge } from "@/components/thread/autonomy";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SessionCostText } from "@/components/usage/session-cost";
 import { useCompactSession } from "@/lib/compact-session";
 import { forkOriginLabel, forkOriginText } from "@/lib/fork-origin";
-import { ago, compact, duration, statusLabel } from "@/lib/format";
+import { ago, compact, duration, sessionStatusLabel } from "@/lib/format";
 import { useSession } from "@/lib/queries";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import { useVoiceStore } from "@/stores/voice";
+import { LimitedPanel } from "./limited-panel";
 import { LoadedConfig } from "./loaded-config";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -29,6 +31,7 @@ const startedByLabel = {
   orchestrator: "Orchestrator",
   pm: "Project manager",
   automation: "Automation",
+  agent: "Delegated by another agent",
 };
 
 /**
@@ -119,6 +122,8 @@ function CompactNow({ session }: { session: Session }) {
  */
 function ContextWindow({ session }: { session: Session }) {
   const usage = useTranscriptsStore((s) => s.byId[session.id]?.usage ?? null);
+  const { settings } = useSettings();
+  const threshold = settings.sessions.autoCompact.thresholdPercent;
   const used = usage?.contextTokens;
   const size = usage?.contextWindow;
   const pct = used !== undefined && size ? Math.min(100, (used / size) * 100) : null;
@@ -135,12 +140,22 @@ function ContextWindow({ session }: { session: Session }) {
         <CompactNow session={session} />
       </div>
       {pct !== null && (
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="relative h-1.5 overflow-hidden rounded-full bg-muted">
           <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+          {threshold != null && (
+            <div
+              className="absolute inset-y-0 w-px bg-foreground/70"
+              style={{ left: `${threshold}%` }}
+              title={`Auto-compacts at ${threshold}%`}
+            />
+          )}
         </div>
       )}
       <div className="flex justify-between gap-3 text-2xs text-muted-foreground tabular-nums">
-        <span title={pct === null ? "Not reported by the provider yet" : undefined}>{reading}</span>
+        <span title={pct === null ? "Not reported by the provider yet" : undefined}>
+          {reading}
+          {threshold != null && <> · auto-compacts at {threshold}%</>}
+        </span>
         <SessionCostText sessionId={session.id} />
       </div>
     </section>
@@ -156,7 +171,7 @@ export function DetailsPanel({ session }: { session: Session }) {
     <div className="h-full space-y-5 overflow-y-auto p-4 scroll-thin">
       <section className="divide-y divide-border/60">
         <Row label="Status">
-          {statusLabel[session.status]}
+          {sessionStatusLabel(session)}
           {session.progress && (
             <span className="block text-2xs text-muted-foreground">{session.progress.text}</span>
           )}
@@ -206,6 +221,8 @@ export function DetailsPanel({ session }: { session: Session }) {
           </Row>
         )}
       </section>
+
+      <LimitedPanel session={session} />
 
       <ContextWindow session={session} />
 

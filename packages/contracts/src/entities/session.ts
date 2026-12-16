@@ -15,6 +15,7 @@ import {
 } from "../common";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
+import { SessionAppTest } from "../project-config";
 import { StartedBy, workFields } from "../work";
 import { SessionResult } from "../workbench";
 import { WorkspaceState } from "../workspaces";
@@ -109,6 +110,34 @@ export const ForkOrigin = z.object({
 });
 export type ForkOrigin = z.infer<typeof ForkOrigin>;
 
+/** What the user chose for a session in the limited state (#89). */
+export const LimitedChoice = z.enum(["snooze", "resume_at_reset"]);
+export type LimitedChoice = z.infer<typeof LimitedChoice>;
+
+/**
+ * A single-model agent session whose automatic retries ran out, are off, or have no known
+ * reset (#89): shown as Limited instead of a generic failure, with the reason and the reset
+ * time when known, until the user snoozes it, resumes it (at the reset or now), or stops it.
+ * Completed/resumed clears it (null). Persisted on the session, so it survives a restart.
+ */
+export const SessionLimited = z.object({
+  /** The failed root turn that put the session into the limited state. */
+  turnId: Id,
+  /** Why it stopped: the provider's error (its `retryAt`, when known, is the reset). */
+  error: ErrorInfo,
+  /** When the limited state began. */
+  since: Timestamp,
+  /** When the limit resets (or the provider's back-off ends), when known; null: unknown. */
+  resetsAt: Timestamp.nullable(),
+  /** The user's choice; null while none was made. */
+  choice: LimitedChoice.nullable(),
+  /** Snooze: sends are held until this moment; null: held until the user resumes or stops. */
+  snoozedUntil: Timestamp.nullable(),
+  /** Why the last resume attempt was refused (data policy or provider health). */
+  blockedReason: z.string().nullable().optional(),
+});
+export type SessionLimited = z.infer<typeof SessionLimited>;
+
 /** An agent session of any role (§8.1). */
 export const Session = z.object({
   id: Id,
@@ -133,11 +162,24 @@ export const Session = z.object({
    */
   planMode: z.boolean().optional(),
   /**
+   * Opt-in pull-request watch (#93): CodeDen watches the session's PR and wakes the session
+   * with a notice (never an instruction, merge or comment) when its checks or review state
+   * change or it conflicts, merges or closes. Absent means off, so a session is watched only
+   * when the user turned it on; while on, it replaces `prFeedback` for this session.
+   */
+  prWatch: z.boolean().optional(),
+  /**
    * The project's checks, frozen when the session was created, and whether it keeps going
    * until they pass (§9 Project checks). Absent or null: the project had no checks then (or the
    * session predates them), so there is nothing to run.
    */
   checks: SessionChecks.nullable().optional(),
+  /**
+   * The project's app test and dev server, frozen when the session was created from the
+   * project's own folder (never its worktree), like `checks` (#96). Absent or null: the project
+   * had neither then (or the session predates them).
+   */
+  appTest: SessionAppTest.nullable().optional(),
   status: SessionStatus,
   /** Directory the agent runs in. */
   cwd: z.string(),
@@ -175,6 +217,12 @@ export const Session = z.object({
    * run, `auth` for one that isn't signed in. Absent or null when no open failed.
    */
   startError: ErrorInfo.nullable().optional(),
+  /**
+   * The limited state (#89): automatic retries exhausted, off, or reset unknown. The session
+   * stays `idle` with this set (shown as Limited, not Failed) until the user chooses. Absent
+   * or null when not limited.
+   */
+  limited: SessionLimited.nullable().optional(),
   /**
    * The session's MCP servers and their live state, as its provider last reported them
    * (`capabilities.mcpStatus`, `session.updated.mcpServers`). Absent or null: not reported, e.g.

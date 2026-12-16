@@ -1,10 +1,10 @@
-import type { ConflictRecord, Notice, SendOnceBatch } from "@codeden/contracts";
-import { index, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { ConflictRecord, Notice, ProjectGroup, SendOnceBatch } from "@codeden/contracts";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
- * Orchestration projections (§8): typed notices, persisted conflicts and Send once batches.
- * Written in the same transaction as their events (`notice.created`, `notice.delivered`,
- * `conflict.created`, `send_once.sent`).
+ * Orchestration projections (§8): typed notices, persisted conflicts, Send once batches and
+ * project groups. Written in the same transaction as their events (`notice.created`,
+ * `notice.delivered`, `conflict.created`, `send_once.sent`, `project_group.*`).
  */
 
 const json = <T>(name: string) => text(name, { mode: "json" }).$type<T>();
@@ -42,6 +42,35 @@ export const conflicts = sqliteTable(
 );
 
 /**
+ * Per provider+model health (#80): whether a model is healthy, suspect or benched (and until
+ * when), how many failures in a row it has had, and its last health probe. Written directly by
+ * `ModelHealthStore` like `provider_backoffs`, so a restart keeps a bench instead of instantly
+ * re-trying a dead endpoint. An empty `model` is the provider's default model.
+ */
+export const modelHealth = sqliteTable(
+  "model_health",
+  {
+    provider: text("provider").notNull(),
+    /** The model id; empty: the provider's default model. */
+    model: text("model").notNull().default(""),
+    /** `healthy`, `suspect` (failed, not yet benched) or `benched`. */
+    state: text("state").notNull(),
+    /** Until when a benched model is skipped; null when not benched. */
+    benchedUntil: text("benched_until"),
+    /** Failures in a row; only a real turn's success resets this. */
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    lastFailureAt: text("last_failure_at"),
+    lastProbeAt: text("last_probe_at"),
+    /** The last probe's answer; null: never probed. */
+    lastProbeOk: integer("last_probe_ok", { mode: "boolean" }),
+    /** Why it was last benched or probed, in words ("endpoint unavailable", "usage limit"). */
+    reason: text("reason").notNull().default(""),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.model] })],
+);
+
+/**
  * Send once batches: the parts of one sent instruction and the sessions they started. Their
  * live status is read from those sessions; the row is what survives a restart.
  */
@@ -54,4 +83,20 @@ export const sendOnceBatches = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("send_once_batches_created").on(t.createdAt)],
+);
+
+/**
+ * Project groups (#34): the owner's organisation only — a name and its project ids. Nothing
+ * about a project reads this table; a row changing never touches projects, sessions or history.
+ */
+export const projectGroups = sqliteTable(
+  "project_groups",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    group: json<ProjectGroup>("group").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("project_groups_created").on(t.createdAt)],
 );

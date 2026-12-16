@@ -215,19 +215,20 @@ describe("ordinary work in a worktree under CodeDen's home asks at no level (#66
   it("still asks at every level for CodeDen's home outside the worktree", () => {
     for (const level of LEVELS) {
       const p = new ClaudePolicy(level, win);
-      for (const command of [
-        "cat /c/Users/me/.codeden/runner/runner.json",
-        'rm -rf "$(pwd)/../other"',
-      ]) {
+      for (const command of ["cat /c/Users/me/.codeden/runner/runner.json"]) {
         expect(p.gate("Bash", { command }), `${level} ${command}`).toMatchObject({ ask: true });
       }
       expect(
         p.gate("Write", { file_path: "C:\\Users\\me\\.codeden\\settings.json" }),
       ).toMatchObject({ ask: true });
     }
-    // #50: reading a sibling worktree runs at Full; Auto still asks.
-    const sibling = 'cd "C:\\Users\\me\\.codeden\\wt\\proj\\other" && git status';
-    expect(new ClaudePolicy("auto", win).gate("Bash", { command: sibling }).ask).toBe(true);
-    expect(new ClaudePolicy("full", win).gate("Bash", { command: sibling }).ask).toBe(false);
+    // #50: work in a sibling worktree runs at Full; Auto still asks.
+    for (const sibling of [
+      'cd "C:\\Users\\me\\.codeden\\wt\\proj\\other" && git status',
+      'rm -rf "$(pwd)/../other"',
+    ]) {
+      expect(new ClaudePolicy("auto", win).gate("Bash", { command: sibling }).ask).toBe(true);
+      expect(new ClaudePolicy("full", win).gate("Bash", { command: sibling }).ask).toBe(false);
+    }
   });
 });

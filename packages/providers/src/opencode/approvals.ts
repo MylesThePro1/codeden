@@ -3,6 +3,7 @@ import type { ItemOf, RuntimeResponse, UserQuestion } from "@codeden/contracts";
 import type { ApprovalBroker } from "../approvals";
 import { shorten, toJson } from "../util/text";
 import { type OpenCodeClient, seg } from "./client";
+import { retryOnDatabaseContention } from "./database";
 import type { OpenCodeEventMapper } from "./mapper";
 import {
   commandOf,
@@ -64,9 +65,13 @@ async function reply(
   body: { decision: "once" | "reject"; message?: string },
 ): Promise<void> {
   try {
-    await deps
-      .client()
-      ?.post(`/api/session/${seg(req.sessionID)}/permission/${seg(req.id)}/reply`, body);
+    const client = deps.client();
+    // A busy shared database refused the reply before OpenCode saw it: retry, or the session
+    // waits on a permission nobody will answer (#16).
+    if (client)
+      await retryOnDatabaseContention(() =>
+        client.post(`/api/session/${seg(req.sessionID)}/permission/${seg(req.id)}/reply`, body),
+      );
   } catch {
     // The request is gone (turn interrupted, server restarted); nothing waits for it.
   }
@@ -148,9 +153,12 @@ export async function handleForm(form: OcForm, deps: ApprovalDeps): Promise<void
   });
   if (response.kind !== "answer") return cancelForm(deps, form);
   try {
-    await deps.client()?.post(`/api/session/${seg(form.sessionID)}/form/${seg(form.id)}/reply`, {
-      answer: formAnswer(fields, response),
-    });
+    const client = deps.client();
+    const answer = { answer: formAnswer(fields, response) };
+    if (client)
+      await retryOnDatabaseContention(() =>
+        client.post(`/api/session/${seg(form.sessionID)}/form/${seg(form.id)}/reply`, answer),
+      );
   } catch {
     // The form is gone (turn interrupted, server restarted).
   }

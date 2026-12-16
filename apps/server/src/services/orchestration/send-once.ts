@@ -15,7 +15,7 @@ import type {
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { sendOnceBatches } from "../../db/schema-orchestration";
+import { projectGroups, sendOnceBatches } from "../../db/schema-orchestration";
 import type { EventStore } from "../../events/store";
 import { badRequest, errorMessage, notFound } from "../errors";
 import type { ProjectService } from "../projects/project-service";
@@ -46,6 +46,9 @@ const SETTLED: ReadonlySet<SendOncePartStatus> = new Set([
 export function partDone(status: SendOncePartStatus): boolean {
   return SETTLED.has(status) || status === "idle" || status === "conflict";
 }
+
+/** Part statuses that are not a tracked session of their own; reads keep what the send recorded. */
+const NOT_TRACKED: ReadonlySet<SendOncePartStatus> = new Set(["conflict", "skipped", "unassigned"]);
 
 const MAX_TITLE = 80;
 
@@ -178,6 +181,41 @@ export class SendOnceService {
       id: `so_${randomUUID()}`,
       originalText: trimmed,
       parts: splitInstruction(trimmed, this.activeProjects()),
+      groupId: null,
+      createdAt: new Date().toISOString(),
+    };
+    this.previews.set(preview.id, preview);
+    return preview;
+  }
+
+  /**
+   * A preview planned from a project group (#34): the brief goes to each project as its own
+   * part, in the order given — no splitting by mention. Sent through {@link send}, so its batch
+   * carries the group and is tracked like any Send once batch.
+   */
+  previewForProjects(
+    text: string,
+    projects: { id: string; name: string }[],
+    groupId: string,
+  ): SendOncePreview {
+    const trimmed = text.trim();
+    if (!trimmed) throw badRequest("Write a brief for the cross-project change", "empty_brief");
+    if (!projects.length) {
+      throw badRequest("This group has no active projects to send to", "group_has_no_projects");
+    }
+    const preview: SendOncePreview = {
+      id: `so_${randomUUID()}`,
+      originalText: trimmed,
+      parts: projects.map((project) => ({
+        id: `sop_${randomUUID()}`,
+        projectId: project.id,
+        projectName: project.name,
+        text: trimmed,
+        title: titleOf(trimmed),
+        assigned: true,
+        reason: null,
+      })),
+      groupId,
       createdAt: new Date().toISOString(),
     };
     this.previews.set(preview.id, preview);
@@ -212,12 +250,22 @@ export class SendOnceService {
 
   /**
    * Send the edited preview: start one agent session per assigned part and record the batch.
-   * A part that cannot start reports why and does not stop the others.
+   * A part that cannot start reports why and does not stop the others. `groupId`, when given
+   * (a cross-project change, #34), must be the group the preview was planned from. A preview
+   * planned from a group enforces that group's membership here, whichever endpoint sends it
+   * (the plain Send once endpoint can send a group preview too, and its batch records the
+   * group), checked before the preview is claimed so a refused send leaves it sendable.
    */
-  async send(previewId: string, parts: SendOncePart[]): Promise<SendOnceResult> {
+  async send(previewId: string, parts: SendOncePart[], groupId?: string): Promise<SendOnceResult> {
     const preview = this.previews.get(previewId);
     if (!preview) throw notFound("Preview not found", "preview_not_found");
+    if (groupId !== undefined && preview.groupId !== groupId) {
+      throw badRequest("This preview was not planned from that group", "preview_not_for_group");
+    }
+    if (preview.groupId) this.assertGroupMembership(preview.groupId, parts);
     if (!parts.length) throw badRequest("Keep at least one part", "no_parts");
+    // Claim the preview before the first await, so a second send of it finds nothing to send.
+    this.previews.delete(previewId);
     const projects = new Map(this.activeProjects().map((p) => [p.id, p]));
     const items: SendOnceResultItem[] = [];
     const unassigned: SendOnceUnassigned[] = [];
@@ -240,13 +288,34 @@ export class SendOnceService {
     const batch: SendOnceBatch = {
       id: `sob_${randomUUID()}`,
       originalText: preview.originalText,
+      // A cross-project change keeps its group (#34); a plain Send once batch has none.
+      ...(preview.groupId ? { groupId: preview.groupId } : {}),
       createdAt: new Date().toISOString(),
       items,
       unassigned,
     };
     this.deps.store.append([{ sessionId: null, type: "send_once.sent", payload: { batch } }]);
-    this.previews.delete(previewId);
     return { previewId, batchId: batch.id, items, unassigned };
+  }
+
+  /**
+   * Every part of a group preview must target a current member of its group (membership as it
+   * is now, not when the preview was made). A part with no project stays allowed: it reports
+   * unassigned below instead of starting.
+   */
+  private assertGroupMembership(groupId: string, parts: SendOncePart[]): void {
+    const row = this.deps.db
+      .select()
+      .from(projectGroups)
+      .where(eq(projectGroups.id, groupId))
+      .get();
+    if (!row) throw notFound("Group not found", "group_not_found");
+    const member = new Set(row.group.projectIds);
+    for (const part of parts) {
+      if (part.projectId && !member.has(part.projectId)) {
+        throw badRequest("A part's project is not in this group", "project_not_in_group");
+      }
+    }
   }
 
   private async startPart(part: {
@@ -327,6 +396,16 @@ export class SendOnceService {
     return this.refresh(row.batch);
   }
 
+  /** The batches sent from one project group (#34), newest first, statuses refreshed. */
+  listForGroup(groupId: string, limit = 5): SendOnceBatch[] {
+    const rows = this.deps.db.select().from(sendOnceBatches).all();
+    return rows
+      .filter((r) => r.batch.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit)
+      .map((r) => this.refresh(r.batch));
+  }
+
   /** Recent batches, newest first, with statuses refreshed from their sessions. */
   list(limit = 20): SendOnceBatchesResponse {
     const rows = this.deps.db.select().from(sendOnceBatches).all();
@@ -338,7 +417,9 @@ export class SendOnceService {
     return {
       ...batch,
       items: batch.items.map((item) => {
-        if (!item.sessionId) return item;
+        // Not a session of its own: a conflict points at other work (link only), a skipped
+        // part never started. Their status is what the send recorded, not the other session's.
+        if (!item.sessionId || NOT_TRACKED.has(item.status)) return item;
         const session: Session | undefined = this.deps.repo.find(item.sessionId)?.session;
         if (!session) {
           return {

@@ -14,6 +14,7 @@ import { ErrorCard, NoticeCard, PlanCard, TodoCard } from "./cards/simple-cards"
 import { SubagentCard } from "./cards/subagent-card";
 import { ForkFromHere } from "./fork-from-here";
 import { AssistantMessage, UserMessage } from "./messages";
+import { RewindButton } from "./rewind";
 import { HookRow } from "./work/hook-row";
 import { WorkGroup } from "./work/work-group";
 
@@ -95,6 +96,7 @@ function TurnFooter({
       </time>
       <div className="h-px flex-1 bg-border/70" />
       <ForkFromHere sessionId={sessionId} row={row} />
+      <RewindButton sessionId={sessionId} row={row} />
     </div>
   );
 }

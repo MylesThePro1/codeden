@@ -171,4 +171,63 @@ describe("send once end to end (Control page)", () => {
     });
     expect(again.status).toBe(404);
   });
+
+  it("keeps a conflicted part's status when the conflicting session moves on", async () => {
+    // Work already running with the key the part will derive from its title.
+    const existing = await h.api("POST", "/sessions", {
+      projectId: h.projectId,
+      provider: "fake",
+      workKey: "request:conflict-part",
+      purpose: "Conflict part",
+      title: "Conflict part",
+      input: { text: "hold [approval]" },
+    });
+    const existingId = (existing.body as { sessionId: string }).sessionId;
+    await waitUntil(async () => {
+      const d = await h.detail(existingId);
+      return d.session.status === "waiting" ? d : undefined;
+    });
+
+    const preview = SendOncePreview.parse(
+      (
+        await h.api("POST", "/orchestration/orchestrator/preview-send-once", {
+          text: "Conflict part",
+        })
+      ).body,
+    );
+    // The title is the work key's source: "Conflict part" derives request:conflict-part.
+    const result = SendOnceResult.parse(
+      (
+        await h.api("POST", "/orchestration/orchestrator/send-once", {
+          previewId: preview.id,
+          parts: [
+            {
+              id: preview.parts[0]?.id ?? "conflict-part",
+              projectId: h.projectId,
+              projectName: "repo",
+              text: "Conflict part",
+              title: "Conflict part",
+            },
+          ],
+        })
+      ).body,
+    );
+    expect(result.items[0]).toMatchObject({
+      status: "conflict",
+      done: true,
+      sessionId: existingId,
+      link: `/sessions/${existingId}`,
+    });
+
+    // The other session finishes: the part still reads conflict, never its session's status.
+    await h.api("POST", `/sessions/${existingId}/stop`);
+    await waitUntil(async () => {
+      const d = await h.detail(existingId);
+      return d.session.status === "stopped" ? d : undefined;
+    });
+    const batch = SendOnceBatch.parse(
+      (await h.api("GET", `/orchestration/orchestrator/send-once/${result.batchId}`)).body,
+    );
+    expect(batch.items[0]).toMatchObject({ status: "conflict", done: true });
+  });
 });

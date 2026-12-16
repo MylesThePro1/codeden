@@ -10,6 +10,37 @@ import {
 import { join } from "node:path";
 import { type RunnerEvent, RunnerEventMessage } from "@codeden/contracts";
 
+/**
+ * Transient file contention: another process (antivirus, indexer) briefly holds a journal file
+ * on Windows. The journal is the only writer by lock, so these clear on their own; retrying
+ * keeps a momentary lock from throwing into the session pump, which would drop the session.
+ * `appendFileSync` opens the file per append, so open-time failures retry here too; a partial
+ * write followed by a retry could duplicate a line's bytes, which load tolerates (the torn
+ * line is skipped and the file rewritten) - accepted over losing the event to a crash.
+ */
+const TRANSIENT_FS = new Set(["EBUSY", "EPERM", "EACCES", "ENFILE", "EMFILE"]);
+const FS_RETRY_DELAYS_MS: readonly number[] = [10, 30, 90, 250];
+const LOCK = new Int32Array(new SharedArrayBuffer(4));
+
+function retryTransientFs<T>(work: () => T): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return work();
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      if (
+        attempt >= FS_RETRY_DELAYS_MS.length ||
+        typeof code !== "string" ||
+        !TRANSIENT_FS.has(code)
+      ) {
+        throw error;
+      }
+      const base = FS_RETRY_DELAYS_MS[attempt] ?? 0;
+      Atomics.wait(LOCK, 0, 0, base + Math.floor(Math.random() * base * 0.5));
+    }
+  }
+}
+
 interface JournalState {
   runnerId: string;
   /** Highest seq ever assigned. */
@@ -36,6 +67,8 @@ export interface JournalOptions {
    * before every save, including the one at `close`: the journal then stops writing for good.
    */
   owned?: () => boolean;
+  /** Called once when a failed append requires recovery from disk. */
+  onAppendError?: (error: Error) => void;
 }
 
 /**
@@ -59,6 +92,7 @@ export class Journal {
   private readonly compactBytes: number;
   private readonly persistMs: number;
   private readonly owned: () => boolean;
+  private readonly onAppendError: ((error: Error) => void) | undefined;
   /** Another runner took the files over: nothing is written to them any more. */
   private handedOver = false;
   private state: JournalState;
@@ -68,6 +102,7 @@ export class Journal {
   private fileBytes = 0;
   private ackedBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
+  private appendError: Error | undefined;
 
   constructor(dir: string, opts: JournalOptions = {}) {
     mkdirSync(dir, { recursive: true });
@@ -77,6 +112,7 @@ export class Journal {
     this.compactBytes = opts.compactBytes ?? 1024 * 1024;
     this.persistMs = opts.persistMs ?? 250;
     this.owned = opts.owned ?? (() => true);
+    this.onAppendError = opts.onAppendError;
     this.state = this.loadState();
     const { entries, torn } = this.loadEntries();
     this.entries = entries;
@@ -104,6 +140,7 @@ export class Journal {
 
   /** Assign the next seq, persist the event, and return the wire message. */
   append(event: RunnerEvent): RunnerEventMessage {
+    if (this.appendError) throw this.appendError;
     this.state.lastSeq += 1;
     const msg: RunnerEventMessage = {
       type: "event",
@@ -112,7 +149,18 @@ export class Journal {
       event,
     };
     const line = `${JSON.stringify(msg)}\n`;
-    if (!this.handedOver) appendFileSync(this.file, line);
+    if (!this.handedOver) {
+      try {
+        retryTransientFs(() => appendFileSync(this.file, line));
+      } catch (error) {
+        // A partial write can contain whole records. Only restart may recover their sequence
+        // numbers from disk. Stop writing and compacting until then.
+        this.appendError = error instanceof Error ? error : new Error(String(error));
+        this.cancelPersist();
+        this.onAppendError?.(this.appendError);
+        throw this.appendError;
+      }
+    }
     const bytes = Buffer.byteLength(line);
     this.entries.push({ msg, bytes });
     this.fileBytes += bytes;
@@ -121,7 +169,7 @@ export class Journal {
 
   /** Acknowledge everything with `seq <= seq` (cumulative ack). */
   ack(seq: number): void {
-    if (this.handedOver) return;
+    if (this.handedOver || this.appendError) return;
     const upTo = Math.min(seq, this.state.lastSeq);
     if (upTo <= this.state.ackedSeq) return;
     this.state.ackedSeq = upTo;
@@ -150,8 +198,7 @@ export class Journal {
    */
   handOver(): void {
     this.handedOver = true;
-    if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = undefined;
+    this.cancelPersist();
   }
 
   private advanceHead(ackedSeq: number): void {
@@ -182,35 +229,44 @@ export class Journal {
     this.persistTimer.unref();
   }
 
+  private cancelPersist(): void {
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = undefined;
+  }
+
   /**
    * Write the acked position, then compact when it is due (`all`: whenever anything is acked).
    * State first, so `lastSeq` outlives the events the compaction drops.
    */
   private persist(all: boolean): void {
-    if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = undefined;
+    this.cancelPersist();
     if (!this.handedOver && !this.owned()) this.handOver();
-    if (this.handedOver) return;
+    if (this.handedOver || this.appendError) return;
     this.writeState(this.state);
     if (all ? this.head > 0 : this.compactDue()) this.compact();
   }
 
   /** Rewrite the file without its acked events. Callers write the state first. */
   private compact(): void {
-    const live = this.entries.slice(this.head);
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, live.map((e) => `${JSON.stringify(e.msg)}\n`).join(""));
-    renameSync(tmp, this.file);
-    this.entries = live;
-    this.head = 0;
-    this.fileBytes -= this.ackedBytes;
-    this.ackedBytes = 0;
+    // Entries only change after the rename, so retrying the rewrite is safe.
+    retryTransientFs(() => {
+      const live = this.entries.slice(this.head);
+      const tmp = `${this.file}.tmp`;
+      writeFileSync(tmp, live.map((e) => `${JSON.stringify(e.msg)}\n`).join(""));
+      renameSync(tmp, this.file);
+      this.entries = live;
+      this.head = 0;
+      this.fileBytes -= this.ackedBytes;
+      this.ackedBytes = 0;
+    });
   }
 
   private writeState(state: JournalState): void {
-    const tmp = `${this.stateFile}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-    renameSync(tmp, this.stateFile);
+    retryTransientFs(() => {
+      const tmp = `${this.stateFile}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+      renameSync(tmp, this.stateFile);
+    });
   }
 
   private loadState(): JournalState {

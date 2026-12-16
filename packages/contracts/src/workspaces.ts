@@ -92,6 +92,20 @@ export const WorkspaceState = z.object({
   dormant: z.boolean().optional(),
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
+  /**
+   * Bounded automatic worktree-removal retries (#128): how many removal runs have failed since
+   * the last manual retry, when the next automatic one is due (absent once retries stop), the
+   * last error, and whether the user cancelled automatic retries. Absent when no removal is
+   * failing; cleared on success and on a manual retry.
+   */
+  cleanup: z
+    .object({
+      attempts: z.int().nonnegative(),
+      nextRetryAt: z.iso.datetime().optional(),
+      lastError: z.string().optional(),
+      cancelled: z.boolean().optional(),
+    })
+    .optional(),
   /** Admission refused before a provider received the request. */
   waiting: z
     .object({

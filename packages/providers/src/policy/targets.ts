@@ -1,11 +1,12 @@
 import { agentPermissionsWrite } from "./agent-permissions";
-import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { type RiskAssessment, risky, SAFE, worktreeRisk } from "./assessment";
 import type { FunctionTable } from "./blocks";
 import { CODEDEN_WHAT } from "./codeden-command";
 import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  inWorktrees,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
@@ -64,7 +65,19 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
     return risky("outside_worktree", `Writes ${target}, outside the worktree`);
   }
   const access = codedenAccess(target, ctx);
-  if (access) return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
+  if (access) {
+    // Ordinary work in another worktree under `<home>/wt/` runs at Full (#50); a secrets
+    // file or credential-looking name there keeps the every-level verdict.
+    if (
+      access === "home" &&
+      inWorktrees(target, ctx) &&
+      !isSecretPath(target) &&
+      !looksCredential(target, ctx)
+    ) {
+      return worktreeRisk(`Writes ${target}, in another worktree`);
+    }
+    return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
+  }
   const permissions = agentPermissionsWrite(target, ctx);
   if (permissions) return permissions;
   if (!isWritable(target, ctx))
@@ -81,15 +94,18 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
  * the agent CLIs' logins (or a folder holding them), ask at every level.
  */
 export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
-  const access = codedenAccess(target, forReading(ctx));
+  const homeCtx = forReading(ctx);
+  const access = codedenAccess(target, homeCtx);
   if (access === "credentials") {
     return credentialsRisk(`Reads ${CODEDEN_WHAT.credentials}: ${target}`);
   }
   if (access === "home") {
-    // Full may read CodeDen's home and other sessions' worktrees (#50); Auto still asks, and
-    // read-only sessions refuse it like any access to CodeDen's home. A secret-looking name
-    // stays a credentials read.
-    if (isSecretPath(target) || looksCredential(target, ctx)) {
+    // Full may read project/worktree files in other sessions' worktrees under `<home>/wt/`
+    // (#50, narrowed on #70 review); the rest of the home — its database, settings and logs
+    // included — still asks at every level. Auto still asks for worktree reads, and
+    // read-only sessions refuse them like any access to CodeDen's home. A secret-looking
+    // name stays a credentials read.
+    if (isSecretPath(target) || looksCredential(target, ctx) || !inWorktrees(target, homeCtx)) {
       return credentialsRisk(`Reads ${CODEDEN_WHAT.home}: ${target}`);
     }
     return {
@@ -122,8 +138,29 @@ export function classifyGlob(
   if (alts.some((alt) => touchesCodedenCredentials(alt, { ...ctx, dir }))) {
     return credentialsRisk(`Lists CodeDen's own credential files: ${pattern}`);
   }
-  const reaches = alts.some((alt) => touchesCodedenHome(alt, forReading({ ...ctx, dir })));
-  return reaches ? credentialsRisk(`Lists CodeDen's own home: ${pattern}`) : SAFE;
+  const reading = forReading({ ...ctx, dir });
+  const reaching = alts.filter((alt) => touchesCodedenHome(alt, reading));
+  if (reaching.length === 0) return SAFE;
+  // Listing only another worktree under `<home>/wt/` is a read Full allows (#50, narrowed
+  // on #70 review: the rest of the home keeps asking), refused for read-only sessions like
+  // the home reads in `classifyRead`.
+  if (
+    reaching.every(
+      (alt) =>
+        inWorktrees(alt, reading) &&
+        !looksCredential(alt, reading) &&
+        !touchesCodedenCredentials(alt, reading),
+    )
+  ) {
+    return {
+      risky: true,
+      action: "outside_worktree",
+      reason: `Lists another worktree: ${pattern}`,
+      codeden: true,
+      fullAllows: true,
+    };
+  }
+  return credentialsRisk(`Lists CodeDen's own home: ${pattern}`);
 }
 
 /** Classify a web fetch. Only flagged when the context has an allowlist of hosts. */

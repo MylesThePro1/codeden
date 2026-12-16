@@ -1,8 +1,14 @@
 import type { ProviderIssue, ProviderStatus } from "@codeden/contracts";
-import { brokenInstallMessage, type DetectExeOptions, lookupForDetect } from "../util/detect-exe";
+import {
+  brokenInstallMessage,
+  type DetectExeOptions,
+  lookupForDetect,
+  unverifiedMessage,
+} from "../util/detect-exe";
 import type { ResolvedCommand } from "../util/exec";
 import { compareVersions } from "../util/version";
 import { nativeBehindShim } from "./locate";
+import { usableSubProviders } from "./models";
 import type { OpenCodeProbe } from "./probe";
 
 /**
@@ -53,6 +59,20 @@ export async function detectOpenCode(opts: OpenCodeDetectOptions = {}): Promise<
   });
   const broken = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   if (!lookup.command) {
+    // Found on disk but its check timed out: present, with the real failure (#123).
+    if (lookup.unverified?.length) {
+      issues.push({
+        code: "detect_failed",
+        message: unverifiedMessage("OpenCode", lookup.unverified),
+      });
+      return {
+        ...status,
+        ...broken,
+        installed: true,
+        executablePath: lookup.unverified[0]?.path ?? null,
+        issues,
+      };
+    }
     issues.push(
       lookup.broken.length > 0
         ? {
@@ -114,21 +134,36 @@ export async function detectOpenCode(opts: OpenCodeDetectOptions = {}): Promise<
     loggedIn: auth.loggedIn,
     authMethod: auth.authMethod,
     account: auth.account,
+    connectedSubProviders: auth.connectedSubProviders,
+    ...(auth.loginFingerprint ? { loginFingerprint: auth.loginFingerprint } : {}),
     issues,
   };
 }
 
-/** Login state from a probe. */
-export function authFromProbe(probe: Pick<OpenCodeProbe, "providers" | "connected">): {
+/**
+ * Login state from a probe. `loggedIn` stays provider-level (any usable sub-provider
+ * makes the provider signed in), while `connectedSubProviders` names the sub-providers
+ * whose models can run (#61) so callers can tell anthropic-connected from
+ * openai-connected instead of treating every listed model as ready.
+ */
+export function authFromProbe(
+  probe: Pick<OpenCodeProbe, "providers" | "connected" | "loginFingerprint">,
+): {
   loggedIn: boolean;
   authMethod: string | null;
   account: string | null;
+  connectedSubProviders: string[];
+  loginFingerprint?: string;
 } {
+  const connectedSubProviders = usableSubProviders(probe.providers, probe.connected);
+  const fingerprint = probe.loginFingerprint ? { loginFingerprint: probe.loginFingerprint } : {};
   if (probe.connected.length) {
     return {
       loggedIn: true,
       authMethod: "credentials",
       account: probe.connected.join(", "),
+      connectedSubProviders,
+      ...fingerprint,
     };
   }
   const others = probe.providers.filter((p) => p.id !== FREE_TIER_PROVIDER);
@@ -137,10 +172,25 @@ export function authFromProbe(probe: Pick<OpenCodeProbe, "providers" | "connecte
       loggedIn: true,
       authMethod: "environment",
       account: others.map((p) => p.id).join(", "),
+      connectedSubProviders,
+      ...fingerprint,
     };
   }
-  if (probe.providers.length) return { loggedIn: true, authMethod: "free", account: null };
-  return { loggedIn: false, authMethod: null, account: null };
+  if (probe.providers.length)
+    return {
+      loggedIn: true,
+      authMethod: "free",
+      account: null,
+      connectedSubProviders,
+      ...fingerprint,
+    };
+  return {
+    loggedIn: false,
+    authMethod: null,
+    account: null,
+    connectedSubProviders,
+    ...fingerprint,
+  };
 }
 
 async function readAuth(
@@ -150,6 +200,8 @@ async function readAuth(
   loggedIn: boolean | null;
   authMethod: string | null;
   account: string | null;
+  connectedSubProviders?: string[];
+  loginFingerprint?: string;
   error?: string;
 }> {
   if (!opts.probe) return { loggedIn: null, authMethod: null, account: null, error: "no probe" };

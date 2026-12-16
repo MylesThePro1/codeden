@@ -1,4 +1,5 @@
 import type { ErrorInfo, ErrorKind } from "@codeden/contracts";
+import { isAccessDenied } from "../util/access-denied";
 import { str, unixToIso } from "../util/text";
 
 type Raw = Record<string, unknown>;
@@ -61,7 +62,10 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (reason === "prompt_too_long" || /prompt is too long|context (window|length)/i.test(text)) {
     return "context_full";
   }
-  if ((error && AUTH_ERRORS.has(error)) || status === 401 || status === 403) return "auth";
+  if (error && AUTH_ERRORS.has(error)) return "auth";
+  // A 403 denying access to the model is not a missing sign-in (#62, shared with OpenCode).
+  if (isAccessDenied(status, text)) return "fatal";
+  if (status === 401) return "auth";
   if (reason && LIMIT_REASONS.has(reason)) return "usage_limit";
   if (error === "rate_limit" || status === 429) {
     // A rejected usage window is a usage limit; otherwise it is short-lived throttling.
@@ -70,6 +74,15 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (subtype === "error_max_turns" || subtype === "error_max_budget_usd") return "fatal";
   if (reason && FATAL_REASONS.has(reason)) return "fatal";
   if (error && TRANSIENT_ERRORS.has(error)) return "transient";
+  // Its own store held by another process clears on its own (#16). The bare "Failed to
+  // execute statement" prefix alone is not enough - it needs the contention cause.
+  if (
+    /failed to execute statement.*(locked|busy|in use|already exists)|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i.test(
+      text,
+    )
+  ) {
+    return "transient";
+  }
   if (status !== undefined && status >= 500) return "transient";
   if (reason === "api_error" || reason === "aborted_streaming") return "transient";
   if (subtype === "error_during_execution" && !error) return "transient";

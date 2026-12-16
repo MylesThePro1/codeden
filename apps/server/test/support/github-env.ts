@@ -12,7 +12,7 @@ import { type Database, openDatabase } from "../../src/db/client";
 import { EventStore } from "../../src/events/store";
 import { ArtifactService } from "../../src/services/artifacts";
 import type { Exec } from "../../src/services/exec";
-import { GithubService } from "../../src/services/github/github-service";
+import { GithubService, type GithubServiceDeps } from "../../src/services/github/github-service";
 import { InboxService } from "../../src/services/inbox-service";
 import { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
@@ -58,6 +58,9 @@ const ts = "2026-11-07T10:00:00.000Z";
 export interface GithubEnvOptions {
   /** Make `artifacts` a junction (a folder symlink elsewhere) to `artifacts-real`. */
   aliasArtifacts?: boolean;
+  /** Rails for the work queue's send-to-PM / start-factory-item actions. */
+  pmRail?: GithubServiceDeps["pmRail"];
+  factoryRail?: GithubServiceDeps["factoryRail"];
 }
 
 export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
@@ -187,6 +190,8 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     home: dir,
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
+    pmRail: opts.pmRail,
+    factoryRail: opts.factoryRail,
   });
   let n = 0;
   Object.assign(env, {

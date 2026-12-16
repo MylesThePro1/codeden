@@ -210,6 +210,7 @@ describe("a risk Full allows doesn't hide a later one it asks about (#627)", () 
       "rm -rf /home/me/projects; cat /home/me/.codeden/install.json",
       "cat /home/me/.codeden/install.json; rm -rf /home/me/projects",
     ]) {
+      // A home read outside `wt/` asks at every level again (#70 review narrowing).
       expect(classifyCommand(command, home), command).toMatchObject({ codeden: true });
     }
   });

@@ -67,7 +67,7 @@ describe("realtime runner status", () => {
     expect(useConnectionStore.getState().runner).toEqual(runner);
   });
 
-  it("retries the snapshot reload after a resync instead of staying closed", async () => {
+  it("retries the snapshot reload after a resync and restores the open socket state", async () => {
     const snapshot = await createMockClient().getSnapshot();
     let calls = 0;
     let subscribes = 0;
@@ -75,8 +75,11 @@ describe("realtime runner status", () => {
     const client = {
       getSnapshot: async () => {
         calls++;
-        // The reload a resync asks for fails once (the server is mid-restart); the retry works.
-        if (calls === 2) throw new Error("server restarting");
+        // `load()` retries once internally (react-query `retry: 1`), so failing only call 2
+        // is absorbed inside the resync reload itself. Fail both attempts of the resync load
+        // (2, 3) and both of loadAndConnect's first retry load (4, 5): the server is
+        // mid-restart for both loads, then answers (6).
+        if (calls >= 2 && calls <= 5) throw new Error("server restarting");
         return snapshot;
       },
       subscribe: (_fromSeq: number, onMessage: (msg: UiServerMessage) => void) => {
@@ -84,17 +87,26 @@ describe("realtime runner status", () => {
         push = onMessage;
         return () => {};
       },
-      onConnectionChange: () => () => {},
+      // A healthy, already-greeted socket (e.g. kept alive by a transcript watch).
+      onConnectionChange: (listener: (state: "open") => void) => {
+        listener("open");
+        return () => {};
+      },
     } as unknown as CodeDenClient;
     const queryClient = new QueryClient();
     stop = startRealtime(client, queryClient);
     await expect.poll(() => subscribes).toBe(1);
+    expect(useConnectionStore.getState().socket).toBe("open");
 
     push({ type: "resync", reason: "server_restarted", seq: snapshot.seq });
 
-    // The failed reload is retried (after the usual pause) and resubscribes, rather than
-    // leaving the store "closed" while the socket itself is fine.
-    await expect.poll(() => subscribes, { timeout: 6_000, interval: 100 }).toBe(2);
-    expect(calls).toBeGreaterThanOrEqual(3);
+    // The doubly-failed reload retries through loadAndConnect (after the usual pause) and
+    // resubscribes; the store's socket must be restored to "open" (the failed retry marked
+    // it "closed", and no new `hello` arrives on an already-open socket to correct it).
+    await expect.poll(() => subscribes, { timeout: 8_000, interval: 100 }).toBe(2);
+    await expect
+      .poll(() => useConnectionStore.getState().socket, { timeout: 8_000, interval: 100 })
+      .toBe("open");
+    expect(calls).toBeGreaterThanOrEqual(6);
   });
 });

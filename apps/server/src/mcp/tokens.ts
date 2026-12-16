@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { McpTokenClaims, Role } from "@codeden/contracts";
 import { and, eq, isNull, ne } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../db/busy";
 import type { Db } from "../db/client";
 import { mcpTokens } from "../db/schema";
 
@@ -26,18 +27,20 @@ export class McpTokenStore {
   /** Issue a token for a session; returns the secret (store it only in the agent config). */
   mint(claims: { role: Role; sessionId: string; projectId: string | null }): string {
     const token = `${PREFIX}${randomBytes(32).toString("base64url")}`;
-    this.db
-      .insert(mcpTokens)
-      .values({
-        id: randomUUID(),
-        tokenHash: hash(token),
-        role: claims.role,
-        sessionId: claims.sessionId,
-        projectId: claims.projectId,
-        createdAt: new Date().toISOString(),
-        revokedAt: null,
-      })
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .insert(mcpTokens)
+        .values({
+          id: randomUUID(),
+          tokenHash: hash(token),
+          role: claims.role,
+          sessionId: claims.sessionId,
+          projectId: claims.projectId,
+          createdAt: new Date().toISOString(),
+          revokedAt: null,
+        })
+        .run(),
+    );
     return token;
   }
 
@@ -60,11 +63,13 @@ export class McpTokenStore {
 
   /** Revoke one token (the provider process it was minted for never started). */
   revoke(token: string): void {
-    this.db
-      .update(mcpTokens)
-      .set({ revokedAt: new Date().toISOString() })
-      .where(and(eq(mcpTokens.tokenHash, hash(token)), isNull(mcpTokens.revokedAt)))
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .update(mcpTokens)
+        .set({ revokedAt: new Date().toISOString() })
+        .where(and(eq(mcpTokens.tokenHash, hash(token)), isNull(mcpTokens.revokedAt)))
+        .run(),
+    );
   }
 
   /**
@@ -72,16 +77,18 @@ export class McpTokenStore {
    * (the session was reopened with it, so the processes the others were given are gone).
    */
   revokeSession(sessionId: string, except?: string): void {
-    this.db
-      .update(mcpTokens)
-      .set({ revokedAt: new Date().toISOString() })
-      .where(
-        and(
-          eq(mcpTokens.sessionId, sessionId),
-          isNull(mcpTokens.revokedAt),
-          except === undefined ? undefined : ne(mcpTokens.tokenHash, hash(except)),
-        ),
-      )
-      .run();
+    retryOnDatabaseBusy(() =>
+      this.db
+        .update(mcpTokens)
+        .set({ revokedAt: new Date().toISOString() })
+        .where(
+          and(
+            eq(mcpTokens.sessionId, sessionId),
+            isNull(mcpTokens.revokedAt),
+            except === undefined ? undefined : ne(mcpTokens.tokenHash, hash(except)),
+          ),
+        )
+        .run(),
+    );
   }
 }

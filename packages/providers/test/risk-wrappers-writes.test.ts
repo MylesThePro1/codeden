@@ -65,8 +65,8 @@ describe("wrappers", () => {
       "/usr/bin/env FOO=1 rm -rf /home/me/p",
       "timeout 9 nice nohup bash -c 'cd /other && git clean -fdx'",
     ]);
-    // #50: reading CodeDen's home (not its credentials) runs at Full, asks at Auto.
-    expect(levels("timeout 9 bash -c 'cat /home/me/.codeden/install.json'")).toBe("auto/-");
+    // Reading CodeDen's home outside `wt/` asks at every level (#70 review narrowing).
+    expect(levels("timeout 9 bash -c 'cat /home/me/.codeden/install.json'")).toBe("auto/full");
   });
 
   it("skips every sudo option and classifies the command", () => {

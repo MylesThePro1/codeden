@@ -49,12 +49,16 @@ const capabilities: ProviderCapabilities = {
   liveAutonomy: true,
   readOnly: true,
   compact: true,
+  // A root turn's end records its fork point, so a conversation can be rewound through it.
+  rewind: true,
   // `system/init` and `mcpServerStatus()` report each server's state.
   mcpStatus: true,
   // `includeHookEvents`: the settings hooks that ran show as `hook_run` items.
   hookRuns: true,
   // `--append-system-prompt` is sent on every start and resume and survives compaction.
   systemPrompt: true,
+  // The utility model makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];

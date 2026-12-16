@@ -1,5 +1,6 @@
 import type { EventEnvelope, NewEvent, RawEventEnvelope } from "@codeden/contracts";
 import { and, asc, gt, inArray, isNull, max, or } from "drizzle-orm";
+import { retryOnDatabaseBusy } from "../db/busy";
 import type { Db } from "../db/client";
 import { events } from "../db/schema";
 import { DbProjectionReader, type Tx } from "./projection-db";
@@ -58,15 +59,19 @@ export class EventStore {
   ): RawEventEnvelope[] {
     if (builds.length === 0 && !extra) return [];
     const ts = new Date().toISOString();
-    const stored = this.db.transaction((tx) => {
-      const out: RawEventEnvelope[] = [];
-      const reader = new DbProjectionReader(tx);
-      for (const build of builds) {
-        for (const event of build(reader)) insertAndProject(tx, event, ts, out);
-      }
-      extra?.(tx);
-      return out;
-    });
+    // The whole transaction retries on database contention, builds included, so a retry
+    // re-runs them from the rolled-back state; builds must not keep state across attempts.
+    const stored = retryOnDatabaseBusy(() =>
+      this.db.transaction((tx) => {
+        const out: RawEventEnvelope[] = [];
+        const reader = new DbProjectionReader(tx);
+        for (const build of builds) {
+          for (const event of build(reader)) insertAndProject(tx, event, ts, out);
+        }
+        extra?.(tx);
+        return out;
+      }),
+    );
     this.notify(stored);
     return stored;
   }
@@ -94,12 +99,16 @@ export class EventStore {
 
   private transact(build: (tx: Tx) => NewEvent[], extra?: (tx: Tx) => void): RawEventEnvelope[] {
     const ts = new Date().toISOString();
-    const stored = this.db.transaction((tx) => {
-      const out: RawEventEnvelope[] = [];
-      for (const event of build(tx)) insertAndProject(tx, event, ts, out);
-      extra?.(tx);
-      return out;
-    });
+    // The whole transaction retries on database contention, so the log, its projections and
+    // `extra` stay atomic; listeners are only notified after a successful commit.
+    const stored = retryOnDatabaseBusy(() =>
+      this.db.transaction((tx) => {
+        const out: RawEventEnvelope[] = [];
+        for (const event of build(tx)) insertAndProject(tx, event, ts, out);
+        extra?.(tx);
+        return out;
+      }),
+    );
     this.notify(stored);
     return stored;
   }

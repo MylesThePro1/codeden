@@ -32,6 +32,7 @@ export function mockSearch(
   }
   const sessions = world.snapshot.sessions.filter(
     (s) =>
+      (!req.sessionId || s.id === req.sessionId) &&
       (!req.projectId || s.projectId === req.projectId) &&
       (!req.role || s.role === req.role) &&
       (req.includeArchived !== false || !s.archivedAt),
@@ -44,6 +45,18 @@ export function mockSearch(
       const text = searchableText(entry.item);
       const all = foldSearchText(text);
       if (!text || !folded.every((term) => all.includes(term))) continue;
+      // The item filters, as the server applies them after its candidate scan.
+      const ts = t.turns[entry.turnId]?.startedAt ?? session.updatedAt;
+      if (req.kinds?.length && !(req.kinds as readonly string[]).includes(entry.item.kind))
+        continue;
+      if (
+        req.toolKinds?.length &&
+        (entry.item.kind !== "tool_call" || !req.toolKinds.includes(entry.item.toolKind))
+      ) {
+        continue;
+      }
+      if (req.from && Date.parse(ts) < Date.parse(req.from)) continue;
+      if (req.to && Date.parse(ts) > Date.parse(req.to)) continue;
       hits.push({
         sessionId: session.id,
         threadId: entry.threadId,
@@ -52,7 +65,7 @@ export function mockSearch(
         kind: entry.item.kind,
         ...(entry.item.kind === "tool_call" ? { toolKind: entry.item.toolKind } : {}),
         snippet: snippet(text, terms),
-        ts: t.turns[entry.turnId]?.startedAt ?? session.updatedAt,
+        ts,
       });
     }
   }

@@ -6,7 +6,7 @@ import {
   type Snapshot,
 } from "@codeden/contracts";
 import type { QueryClient } from "@tanstack/react-query";
-import { useConnectionStore } from "@/stores/connection";
+import { type SocketState, useConnectionStore } from "@/stores/connection";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import type { CodeDenClient } from "./api/client";
 import { syncSessionQueries } from "./archived-sessions";
@@ -73,8 +73,13 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
   let stopped = false;
   /** A snapshot reload is running (or retrying): a second resync must not start another. */
   let reloading = false;
+  /** The socket's last reported state, to restore after a reload marked the store closed. */
+  let socketState: SocketState = "connecting";
   conn().setSocket("connecting");
-  const offState = client.onConnectionChange((state) => conn().setSocket(state));
+  const offState = client.onConnectionChange((state) => {
+    socketState = state;
+    conn().setSocket(state);
+  });
 
   const apply = (raw: unknown) => {
     const parsed = EventEnvelopeSchema.safeParse(raw);
@@ -133,6 +138,7 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
             .then((snap) => {
               reloading = false;
               if (stopped) return;
+              conn().setSocket(socketState);
               conn().setSeq(snap.seq);
               void queryClient.invalidateQueries({
                 predicate: (q) => q.queryKey[0] !== "snapshot",
@@ -162,6 +168,9 @@ export function startRealtime(client: CodeDenClient, queryClient: QueryClient): 
         conn().setAuth("ok");
         conn().setSeq(snap.seq);
         conn().setRunner(snap.runner, snap.runners);
+        // A failed attempt marked the store "closed"; an already-open socket sends no new
+        // `hello` to correct it, so restore the state it last reported.
+        conn().setSocket(socketState);
         reloading = false;
         connect(snap.seq);
         return;

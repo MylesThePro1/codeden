@@ -163,16 +163,14 @@ describe("PowerShell path lists", () => {
       ]) {
         expect(action(cmd, ctx), `${shell}: ${cmd}`).toBeNull();
       }
-      // Other files in the home ask as the home (#320), never as CodeDen's credentials.
-      for (const cmd of [
-        "Get-Content 'C:\\Users\\me\\.codeden\\install-token,x'",
-        'Get-Content "C:\\Users\\me\\.codeden\\runner\\runner.json,bak"',
-      ]) {
-        expect(classifyCommand(cmd, ctx), `${shell}: ${cmd}`).toMatchObject({
-          codeden: true,
-          reason: expect.stringMatching(/own home/),
-        });
-      }
+      // A same-named file in the home root asks as the home (#320); one inside the runner
+      // folder asks as credentials, whatever its name (#70 review).
+      expect(
+        classifyCommand("Get-Content 'C:\\Users\\me\\.codeden\\install-token,x'", ctx),
+      ).toMatchObject({ codeden: true, reason: expect.stringMatching(/own home/) });
+      expect(
+        classifyCommand('Get-Content "C:\\Users\\me\\.codeden\\runner\\runner.json,bak"', ctx),
+      ).toMatchObject({ codeden: true, reason: expect.stringMatching(/own credentials/) });
     }
   });
 });

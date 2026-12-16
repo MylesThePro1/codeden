@@ -4,6 +4,7 @@ import {
   type DiscoveryArea,
   type FactoryItem,
   isActiveSession,
+  modelUnavailable as listedModelUnavailable,
   type ModelInfo,
   type ProviderInfo,
   type ReasoningEffort,
@@ -14,6 +15,7 @@ import {
   type UserInput,
 } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../errors";
+import { findModel } from "../providers/model-choice";
 import { supportedSpeed } from "../providers/model-speed";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -161,6 +163,13 @@ export class FactorySessions {
     if (this.deps.disabled().includes(provider)) return TURNED_OFF;
     const remote = this.deps.remoteReady?.(provider, projectId);
     if (remote === false) return { reason: "missing a supported runner credential", until: null };
+    // A listed model whose sub-provider is not connected (#61) can't take new work; other
+    // models of the same provider still can, so choice skips only this one (as it skips a
+    // backed-off model, agent-choice/reviewer-choice).
+    const listed = model
+      ? listedModelUnavailable(findModel(this.provider(provider), model))
+      : undefined;
+    if (listed) return { reason: listed.reason, until: null };
     return this.deps.availability.unavailable(provider, { remote, model });
   }
 

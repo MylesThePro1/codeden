@@ -6,10 +6,16 @@ import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useArchivedSessions } from "@/lib/archived-sessions";
-import { ageShort, statusLabel } from "@/lib/format";
+import { ageShort, sessionStatusLabel } from "@/lib/format";
 import { useSessionActions } from "@/lib/session-actions";
 
-const startedBy = { user: "You", orchestrator: "Orchestrator", pm: "PM", automation: "Automation" };
+const startedBy = {
+  user: "You",
+  orchestrator: "Orchestrator",
+  pm: "PM",
+  automation: "Automation",
+  agent: "Agent",
+};
 
 /** Unarchive from the list; sits above the row's stretched link. */
 function UnarchiveButton({ session }: { session: Session }) {
@@ -98,7 +104,7 @@ export function SessionsList({ sessions }: { sessions: Session[] }) {
               {s.branch && ` · ${s.branch}`}
             </span>
           </span>
-          <span className="text-2xs text-muted-foreground">{statusLabel[s.status]}</span>
+          <span className="text-2xs text-muted-foreground">{sessionStatusLabel(s)}</span>
           <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <ProviderMark provider={s.provider} /> {startedBy[s.startedBy.kind]}
           </span>

@@ -7,6 +7,7 @@ import {
   type FactoryDecisionRequest,
   type FactoryDigest,
   type FactoryDismissRequest,
+  type FactoryDueRequest,
   type FactoryFileIssueRequest,
   type FactoryFinding,
   type FactoryHoldBy,
@@ -18,13 +19,16 @@ import {
   type FactoryLesson,
   type FactoryLoop,
   type FactoryLoopState,
+  type FactoryModelScores,
   type FactoryPlanRoundRequest,
+  type FactoryProofResponse,
   type FactoryReleaseRequest,
   type FactoryReproductionReport,
   type FactoryRetryMode,
   type FactoryScorecard,
   type FactorySetTypeRequest,
   type FactorySpecDecisionRequest,
+  type FactorySplitDecisionRequest,
   type FactorySpotCheckRequest,
   type FactorySpotCheckResponse,
   type FactoryStatus,
@@ -57,11 +61,12 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { flagAllowList, isAllowListNotice } from "./allow-lists";
-import { ProviderAvailability, type ProviderRunnable } from "./availability";
+import { ProviderAvailability, type ProviderRunnable, type Unavailable } from "./availability";
 import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { assertCanEnter, haltProject } from "./controls";
+import { setDue } from "./deadlines";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
 import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
@@ -79,9 +84,10 @@ import { PrFiles } from "./overlap";
 import { reportReproduction, submitAnalysis } from "./pipeline";
 import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
+import { buildProof } from "./proof";
 import { ProviderBackoffStore } from "./provider-backoffs";
 import { revertsOnResume } from "./revert";
-import { buildScorecard } from "./scorecard";
+import { buildModelScores, buildScorecard } from "./scorecard";
 import { runScoutNow } from "./scout";
 import { fileIssue, planRound, reportFindings } from "./scout-reports";
 import {
@@ -93,6 +99,7 @@ import {
 } from "./sessions";
 import { SlotBoard } from "./slots";
 import { assertSpecAllowsPr, decideSpec } from "./spec-approval";
+import { decideSplit } from "./split";
 import { decideSpotCheck, fileSpotCheckIssue } from "./spot-checks";
 import { buildStatus } from "./status";
 import { buildItemStepTimes, buildStepTimes } from "./step-times-read";
@@ -168,6 +175,7 @@ export class FactoryService {
   private interval: NodeJS.Timeout | undefined;
   private resumeTimer: NodeJS.Timeout | undefined;
   private unsubscribe: (() => void) | undefined;
+  private readonly factorySessions: FactorySessions;
 
   constructor(private readonly deps: FactoryServiceDeps) {
     this.data = new FactoryStore(deps.db, deps.store);
@@ -176,36 +184,39 @@ export class FactoryService {
       archive: deps.archiveSession,
       log: deps.log,
     });
+    this.factorySessions = new FactorySessions({
+      placement: deps.placement,
+      remoteReady: (id, projectId) => {
+        const required = deps.settings.get().worktrees.remoteOnly;
+        const backend =
+          required === "off"
+            ? projectId
+              ? deps.projects.get(projectId).execution?.backend
+              : "local"
+            : required;
+        if (!backend || backend === "local") return undefined;
+        const capabilities = deps.runner.providers().find((p) => p.id === id)?.capabilities;
+        return !!capabilities?.credentialFree || !!remoteEnv(id, capabilities);
+      },
+      sessions: deps.sessions,
+      repo: deps.repo,
+      runner: deps.runner,
+      availability: new ProviderAvailability({
+        runner: deps.runner,
+        // Live serving state overrides a fresh detection's absence verdict (#123).
+        serving: (provider) => deps.repo.servingProvider(provider),
+        rateLimits: () => deps.usage.rateLimitWindows?.() ?? [],
+        now: deps.options?.now ?? (() => new Date()),
+        backoffs: new ProviderBackoffStore(deps.db),
+        log: deps.log,
+      }),
+      disabled: () => deps.settings.get().providers.disabled,
+      log: deps.log,
+    });
     this.ctx = {
       store: this.data,
       github: deps.github,
-      sessions: new FactorySessions({
-        placement: deps.placement,
-        remoteReady: (id, projectId) => {
-          const required = deps.settings.get().worktrees.remoteOnly;
-          const backend =
-            required === "off"
-              ? projectId
-                ? deps.projects.get(projectId).execution?.backend
-                : "local"
-              : required;
-          if (!backend || backend === "local") return undefined;
-          const capabilities = deps.runner.providers().find((p) => p.id === id)?.capabilities;
-          return !!capabilities?.credentialFree || !!remoteEnv(id, capabilities);
-        },
-        sessions: deps.sessions,
-        repo: deps.repo,
-        runner: deps.runner,
-        availability: new ProviderAvailability({
-          runner: deps.runner,
-          rateLimits: () => deps.usage.rateLimitWindows?.() ?? [],
-          now: deps.options?.now ?? (() => new Date()),
-          backoffs: new ProviderBackoffStore(deps.db),
-          log: deps.log,
-        }),
-        disabled: () => deps.settings.get().providers.disabled,
-        log: deps.log,
-      }),
+      sessions: this.factorySessions,
       projects: deps.projects,
       repo: deps.repo,
       usage: deps.usage,
@@ -231,6 +242,11 @@ export class FactoryService {
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
       log: deps.log,
     };
+  }
+
+  /** Why `model` of `provider` can't take new work now (the limited state's resume gate, #89). */
+  modelUnavailable(provider: string, model: string | null): Unavailable | null {
+    return this.factorySessions.modelUnavailable(provider, model);
   }
 
   start(): void {
@@ -359,6 +375,11 @@ export class FactoryService {
 
   status(projectId: string): Promise<FactoryStatus> {
     return buildStatus(this.ctx, projectId);
+  }
+
+  /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live state. */
+  proof(): FactoryProofResponse {
+    return buildProof(this.data, this.deps.projects.list());
   }
 
   vision(projectId: string): VisionResponse {
@@ -699,6 +720,15 @@ export class FactoryService {
     return buildScorecard(this.ctx, projectId, days);
   }
 
+  /**
+   * The Control page's model scores (#35, `scorecard.ts`): accepted, sent back and failed per
+   * provider and model across every project, builder and reviewer separate, over the work
+   * that finished in the last `days`.
+   */
+  modelScores(days: ScorecardDays): FactoryModelScores {
+    return buildModelScores(this.ctx, days);
+  }
+
   /** Time per step (`step-times.ts`): where the project's factory time went over `range`. */
   stepTimes(projectId: string, range: StepTimeRange): FactoryStepTimes {
     this.deps.projects.get(projectId);
@@ -722,6 +752,18 @@ export class FactoryService {
   }
 
   // ------------------------------------------------------------ decisions (UI, PM)
+
+  /** The factory item for one issue or PR of a project, if the loop has made one. */
+  itemForWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): { id: string; stage: FactoryItem["stage"] } | null {
+    const item = this.data
+      .items(projectId)
+      .find((i) => (kind === "issue" ? i.issue?.number === number : i.pr?.number === number));
+    return item ? { id: item.id, stage: item.stage } : null;
+  }
 
   /** Let an ignored issue from an untrusted author in (never merged automatically). */
   async admit(
@@ -865,12 +907,32 @@ export class FactoryService {
    * Approve a feature's spec that waits for approval, or ask for changes to it; the loop sends the
    * decision to the builder (`spec-approval.ts`).
    */
+  /** The owner sets or clears an item's due date (#31); clearing also clears its due warning. */
+  async setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem> {
+    const item = await this.serialize(projectId, "set due date", () =>
+      setDue(this.ctx, projectId, itemId, req),
+    );
+    this.soon(projectId);
+    return item;
+  }
+
   async decideSpec(
     projectId: string,
     itemId: string,
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem> {
     const item = await decideSpec(this.ctx, projectId, itemId, req);
+    this.soon(projectId);
+    return item;
+  }
+
+  /** Confirm or reject a proposed split (#649): confirming files the children, rejecting keeps the issue whole. */
+  async decideSplit(
+    projectId: string,
+    itemId: string,
+    req: FactorySplitDecisionRequest,
+  ): Promise<FactoryItem> {
+    const item = await decideSplit(this.ctx, projectId, itemId, req);
     this.soon(projectId);
     return item;
   }

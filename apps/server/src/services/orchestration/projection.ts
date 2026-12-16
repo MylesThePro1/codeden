@@ -1,10 +1,17 @@
 import type { EventOf } from "@codeden/contracts";
 import { eq, inArray } from "drizzle-orm";
-import { conflicts, notices, sendOnceBatches } from "../../db/schema-orchestration";
+import { conflicts, notices, projectGroups, sendOnceBatches } from "../../db/schema-orchestration";
 import type { Tx } from "../../events/projection-db";
 
 type OrchestrationEvent = EventOf<
-  "notice.created" | "notice.delivered" | "notice.returned" | "conflict.created" | "send_once.sent"
+  | "notice.created"
+  | "notice.delivered"
+  | "notice.returned"
+  | "conflict.created"
+  | "send_once.sent"
+  | "project_group.created"
+  | "project_group.updated"
+  | "project_group.deleted"
 >;
 
 /** Project orchestration events (§8) inside the append transaction, so they can be rebuilt. */
@@ -77,5 +84,25 @@ export function applyOrchestrationProjection(tx: Tx, e: OrchestrationEvent): voi
         .run();
       return;
     }
+    case "project_group.created":
+    case "project_group.updated": {
+      const { group } = e.payload;
+      const row = {
+        id: group.id,
+        name: group.name,
+        group,
+        createdAt: group.createdAt,
+        updatedAt: group.updatedAt,
+      };
+      tx.insert(projectGroups)
+        .values(row)
+        .onConflictDoUpdate({ target: projectGroups.id, set: row })
+        .run();
+      return;
+    }
+    case "project_group.deleted":
+      // Only the group row goes: its projects, sessions and history are untouched.
+      tx.delete(projectGroups).where(eq(projectGroups.id, e.payload.groupId)).run();
+      return;
   }
 }

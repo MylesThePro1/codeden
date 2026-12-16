@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  FACTORY_DONE_STAGES,
   type FactoryDigest,
   type FactoryItem,
   type FactoryItemStage,
@@ -49,14 +50,8 @@ export const AFTER_REVERT = "after_revert";
 /** The newest items the Factory view lists (`status.ts`); the loop itself reads them all. */
 export const VIEW_ITEMS = 500;
 
-/** Final stages. */
-export const DONE_STAGES: FactoryItemStage[] = [
-  "merged",
-  "reverted",
-  "rejected",
-  "failed",
-  "escalated",
-];
+/** Final stages: the contracts' list (`FACTORY_DONE_STAGES`), copied for callers that mutate. */
+export const DONE_STAGES: FactoryItemStage[] = [...FACTORY_DONE_STAGES];
 
 /**
  * Factory state (§10.1) over the event log: reads come from the `factory_*` projections,
@@ -472,6 +467,10 @@ const ITEM_DEFAULTS = {
   lessonsNote: null,
   stop: null,
   agentReview: null,
+  dueAt: null,
+  parentItemId: null,
+  builderLabelRule: null,
+  splitProposal: null,
 } satisfies Partial<FactoryItem>;
 
 /** An item as read from the projection, with the fields newer versions added. */

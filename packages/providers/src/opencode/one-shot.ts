@@ -2,7 +2,9 @@ import { tmpdir } from "node:os";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
+import { isOpenCodeTransportFailure } from "./client";
 import { modelRef } from "./config";
+import { retryOnDatabaseContention } from "./database";
 import { cheapUtilityModel } from "./models";
 import { type CatalogPolling, type OcCatalog, readProviderCatalog } from "./ready";
 import { OpenCodeServer } from "./server";
@@ -18,6 +20,8 @@ export interface OpenCodeUtilityOptions {
   catalog?: CatalogPolling;
   /** How long the server is kept after its last job (tests shorten it). */
   idleCloseMs?: number;
+  /** Timeout of each HTTP request to the server (tests shorten it). */
+  requestTimeoutMs?: number;
 }
 
 /**
@@ -53,8 +57,10 @@ export class OpenCodeUtilityModel implements UtilityModel {
     const { signal, dispose } = oneShotSignal(request);
     this.jobs++;
     this.cancelIdleClose();
+    let used: OpenCodeServer | undefined;
     try {
       const server = await this.acquire();
+      used = server;
       const catalog = await this.readCatalog(server, signal);
       const model = explicitModel(request.model)
         ? modelRef(request.model)
@@ -64,13 +70,24 @@ export class OpenCodeUtilityModel implements UtilityModel {
       const prompt = request.system
         ? `${request.system.trim()}\n\n---\n\n${request.prompt}`
         : request.prompt;
-      const res = await server.client.post<{ data?: { text?: string } }>(
-        "/api/experimental/generate/text",
-        { prompt, ...(model ? { model } : {}) },
+      // A generation OpenCode refused on its busy shared database generated nothing, so the
+      // same request is retried (#16).
+      const res = await retryOnDatabaseContention(
+        () =>
+          server.client.post<{ data?: { text?: string } }>(
+            "/api/experimental/generate/text",
+            { prompt, ...(model ? { model } : {}) },
+            signal,
+          ),
+        undefined,
         signal,
       );
       return (res?.data?.text ?? "").trim();
     } catch (error) {
+      // A server that never answered (status 0: a fetch timeout, an aborted catalog read)
+      // may be wedged while its process lives (#64): drop it so the next job starts a fresh
+      // one. An HTTP answer (a model-level 4xx included) leaves the server in place.
+      if (used && isOpenCodeTransportFailure(error)) await this.dropServer(used);
       if (signal.aborted) {
         throw signal.reason instanceof Error ? signal.reason : new Error("Aborted");
       }
@@ -91,7 +108,15 @@ export class OpenCodeUtilityModel implements UtilityModel {
     this.starting ??= (async () => {
       const exe = this.resolveExecutable();
       if (!exe) throw new Error("OpenCode is not installed");
-      const server = await OpenCodeServer.start(exe, { cwd: tmpdir() });
+      // Servers started together can race the shared database's migration (#16).
+      const server = await retryOnDatabaseContention(() =>
+        OpenCodeServer.start(exe, {
+          cwd: tmpdir(),
+          ...(this.options.requestTimeoutMs !== undefined
+            ? { requestTimeoutMs: this.options.requestTimeoutMs }
+            : {}),
+        }),
+      );
       this.server = server;
       return server;
     })().finally(() => {
@@ -135,6 +160,15 @@ export class OpenCodeUtilityModel implements UtilityModel {
   private cancelIdleClose(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
+  }
+
+  /** Forget a wedged server and close it, so the next job starts a fresh one (#64). */
+  private async dropServer(server: OpenCodeServer): Promise<void> {
+    if (this.server !== server) return;
+    this.cancelIdleClose();
+    this.server = undefined;
+    this.catalog = undefined;
+    await server.close();
   }
 
   /** Close the shared server now (idle, or the process is going away). */

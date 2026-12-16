@@ -6,6 +6,9 @@ import type { Classification, Confidence, WorkType } from "@codeden/contracts";
  * utility model; otherwise keywords. Pure, apart from the model call the caller passes in.
  */
 
+/** Label on issues the factory created or took on. */
+export const FACTORY_LABEL = "codeden-factory";
+
 /** Labels the factory puts on issues once it knows their type. */
 export const TYPE_LABEL: Record<WorkType, string> = {
   bug: "factory:bug",

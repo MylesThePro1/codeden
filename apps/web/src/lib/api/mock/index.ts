@@ -201,6 +201,70 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       running.set(sessionId, script.start());
       return { status: "compacting" as const };
     },
+    async rewindSession(sessionId, req) {
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (
+        running.has(sessionId) ||
+        session?.status === "running" ||
+        session?.status === "waiting"
+      ) {
+        throw new ApiRequestError(409, "turn_running", "A turn is running: rewind once it ends.");
+      }
+      const threadId = world.transcript(sessionId).rootThreadId ?? `t-${sessionId}`;
+      world.emitAgent(sessionId, {
+        type: "item.completed",
+        threadId,
+        turnId: req.turnId,
+        item: {
+          id: uid("n"),
+          kind: "notice",
+          status: "completed",
+          level: "info",
+          code: "rewound",
+          message: `Rewound (${req.scope}) to the end of that turn.`,
+          data: { turnId: req.turnId, scope: req.scope },
+        },
+      });
+      const summarizeMode = req.summarizeFocus ? ("whole" as const) : ("none" as const);
+      if (req.summarizeFocus) {
+        const script = scriptedCompaction(world, sessionId, () => running.delete(sessionId));
+        running.set(sessionId, script.start());
+      }
+      return {
+        turnId: req.turnId,
+        scope: req.scope,
+        checkpointIndex: req.scope === "conversation" ? null : 0,
+        restored: [],
+        deleted: [],
+        summarizeMode,
+      };
+    },
+    async limitedAction(sessionId, action) {
+      const session = world.session(sessionId);
+      if (!session?.limited) {
+        throw new ApiRequestError(409, "not_limited", "This session is not limited.");
+      }
+      if (action === "stop") {
+        world.updateSession(sessionId, { status: "stopped", limited: null });
+      } else if (action === "resume_now") {
+        world.updateSession(sessionId, { limited: null });
+      } else {
+        world.updateSession(sessionId, {
+          limited: {
+            ...session.limited,
+            choice: action,
+            snoozedUntil: action === "snooze" ? session.limited.resetsAt : null,
+          },
+        });
+      }
+      return world.session(sessionId) ?? session;
+    },
+    async rewindPreview(sessionId, turnId) {
+      if (!world.snapshot.sessions.some((s) => s.id === sessionId)) {
+        throw new Error("Session not found");
+      }
+      return { turnId, checkpointIndex: 0, losses: [], dirty: [] };
+    },
     async respond(sessionId, requestId, response) {
       const script = respond(world, sessionId, requestId, response);
       if (script) running.set(sessionId, script.start());
@@ -419,6 +483,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       if (!session) throw new Error("Session not found");
       return session;
     },
+    async cancelWorktreeRemoval(sessionId) {
+      const before = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!before) throw new Error("Session not found");
+      const cleanup = before.workspace?.cleanup;
+      world.updateSession(sessionId, {
+        workspace: {
+          ...before.workspace,
+          cleanup: {
+            attempts: cleanup?.attempts ?? 0,
+            ...(cleanup?.lastError ? { lastError: cleanup.lastError } : {}),
+            cancelled: true,
+          },
+        },
+      });
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!session) throw new Error("Session not found");
+      return session;
+    },
 
     async resolveInbox(itemId, resolution) {
       const item = world.snapshot.inbox.find((i) => i.id === itemId);
@@ -481,6 +563,12 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
+    // The mock carries no cross-project day state: a quiet day, said plainly.
+    async dailyControlSummary() {
+      const now = new Date();
+      const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      return { day, generatedAt: now.toISOString(), projects: [] };
+    },
 
     async updateSettings(patch: SettingsPatch) {
       const settings = Settings.parse(deepMerge(world.snapshot.settings, patch));

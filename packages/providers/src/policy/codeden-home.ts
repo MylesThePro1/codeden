@@ -5,7 +5,15 @@ import {
 } from "@codeden/contracts";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
-import { isInside, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
+import {
+  isInside,
+  isWin,
+  type PathContext,
+  pathApi,
+  providerPath,
+  resolveAgainst,
+  samePath,
+} from "./paths";
 import {
   WILDCARD,
   wildcardMatchesNumbered,
@@ -26,8 +34,12 @@ export { wildcardPattern } from "./wildcard";
  * session's role. The rest
  * of the home holds the database (other sessions' transcripts, inbox items, MCP token hashes),
  * settings, logs, backups and other sessions' worktrees. Touching anything there asks at every
- * level, Full included, and is refused for read-only sessions (§11.2); agents get CodeDen state
- * through its MCP tools. The exceptions are the session's own folders under the home: its
+ * level, Full included — the database (with its `-wal`, `-shm` and `.owner` files), `logs/`,
+ * `settings.json`, `backups/`, `orchestrator/`, `runner/` and `server.json` included — and is
+ * refused for read-only sessions (§11.2); agents get CodeDen state through its MCP tools. The
+ * one allowance is a read (and ordinary work) in another session's worktree under `<home>/wt/`
+ * at Full (#50), and even that is withdrawn when the session's model may train
+ * (`ctx.modelMayTrain`, #10, #94). The exceptions are the session's own folders under the home: its
  * worktree in `<home>/wt/` (the orchestrator's folder), and, for reading only, its artifacts
  * folder `<home>/artifacts/<session id>` (`SessionOptions.artifactsDir`, `forReading`), so it can
  * look at its own screenshots (#338). The data directory comes from the session
@@ -83,7 +95,7 @@ function isCredentialCopy(abs: string, ctx: PathContext): boolean {
   return codedenCredentialCopies(ctx).some(
     (copy) =>
       fold(p.basename(abs)).startsWith(fold(p.basename(copy))) &&
-      samePath(p.dirname(abs), p.dirname(copy), ctx),
+      sameLike(p.dirname(abs), p.dirname(copy), ctx),
   );
 }
 
@@ -146,15 +158,173 @@ export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined 
  * that matches any of them. `~`, `$HOME`, `$CODEDEN_HOME` (and its PowerShell and cmd forms) and
  * relative paths resolve as in the shell. The home itself is always compared literally.
  */
+/**
+ * `abs` as Win32 resolves it before comparing credential files (#70 review): trailing dots
+ * and spaces come off each component, and an NTFS stream (`runner.json::$DATA`,
+ * `runner.json:stream`) names the file itself. The drive component and `.`/`..` are kept.
+ */
+function winAliases(abs: string, ctx: PathContext): string {
+  if (!isWin(ctx)) return abs;
+  const p = pathApi(ctx);
+  const parts = abs
+    .split(/[\\/]+/)
+    .map((part, i) =>
+      i === 0 && /^[a-z]:$/i.test(part)
+        ? part
+        : part === "." || part === ".."
+          ? part
+          : part.replace(/[. ]+$/, ""),
+    );
+  const joined = p.join(...parts.filter((part) => part !== ""));
+  const base = p.basename(joined);
+  const stream = base.indexOf(":");
+  return stream < 0 ? joined : p.join(p.dirname(joined), base.slice(0, stream));
+}
+
+/** True when `abs` is the 8.3 short name (`RUNNER~1.JSO`, `INSTAL~1`) of guarded `file`. */
+function matchesShortName(abs: string, file: string, ctx: PathContext): boolean {
+  if (!isWin(ctx)) return false;
+  const p = pathApi(ctx);
+  if (!samePath(p.dirname(abs), p.dirname(file), ctx)) return false;
+  const base = p.basename(abs).toUpperCase();
+  const match = /^([A-Z0-9]{1,8})~[0-9]+(?:\.([A-Z0-9]{1,4}))?$/.exec(base);
+  if (!match?.[1]) return false;
+  const fold = (s: string) => s.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+  const stem = fold(p.basename(file).replace(/\.[^.]*$/, ""));
+  const ext = fold(p.extname(file));
+  return stem.startsWith(match[1]) && (match[2] ? ext.startsWith(match[2]) : ext === "");
+}
+
+/** An NTFS 8.3 short name (`CODEDE~1`, `RUNNER~1.JSO`). */
+const SHORT_NAME = /^([A-Z0-9]{1,8})~[0-9]+(?:\.([A-Z0-9]{1,4}))?$/;
+
+/**
+ * True when one path segment `actual` names the same folder or file as `expected` on Windows:
+ * the same name in any case, with Win32's trailing dots and spaces off, or the 8.3 short name
+ * of `expected` (`CODEDE~1` for `.codeden`, `INSTAL~1` for `install-token`). POSIX has no
+ * short names, so only an exact segment matches there.
+ */
+function segmentIs(actual: string, expected: string, ctx: PathContext): boolean {
+  if (!isWin(ctx)) return actual === expected;
+  const clean = (s: string) => (s === "." || s === ".." ? s : s.replace(/[. ]+$/, ""));
+  const a = clean(actual);
+  const e = clean(expected);
+  if (a.toLowerCase() === e.toLowerCase()) return true;
+  // Either spelling may be the short one (a search root named `CODEDE~1` holds the long home).
+  return shortOf(a, e) || shortOf(e, a);
+}
+
+/** True when `short` is the 8.3 short name of `long` (`CODEDE~1` of `.codeden`). */
+function shortOf(short: string, long: string): boolean {
+  const match = SHORT_NAME.exec(short.toUpperCase());
+  if (!match?.[1]) return false;
+  const dotfile = long.startsWith(".") && long.indexOf(".", 1) < 0;
+  const dot = dotfile ? -1 : long.lastIndexOf(".");
+  const stem = dot > 0 ? long.slice(0, dot) : long;
+  const ext = dot > 0 ? long.slice(dot + 1) : "";
+  const fold = (s: string) => s.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+  return (
+    fold(stem).startsWith(match[1]) &&
+    (match[2] ? fold(ext).startsWith(match[2]) : fold(ext) === "")
+  );
+}
+
+/**
+ * `abs` (already resolved) split into segments, an NTFS stream off the last one
+ * (`codename.db::$DATA` is the file). Trailing dots and spaces are left for `segmentIs`,
+ * which takes them off both sides.
+ */
+function segments(abs: string): string[] {
+  const parts = abs.split(/[\\/]+/).filter((part) => part !== "");
+  const last = parts.length - 1;
+  if (last >= 0) {
+    const part = parts[last] as string;
+    if (!/^[a-z]:$/i.test(part) && part.includes(":")) parts[last] = part.split(":")[0] as string;
+  }
+  return parts;
+}
+
+/** `root` split into segments, resolved first only when it is not already absolute. */
+function rootSegments(root: string, ctx: PathContext): string[] {
+  const p = pathApi(ctx);
+  return (p.isAbsolute(root) ? root : p.resolve(root))
+    .split(/[\\/]+/)
+    .filter((part) => part !== "");
+}
+
+/**
+ * True when `target` is `root` or inside it, comparing segment by segment with Win32 aliases
+ * and 8.3 short names taken as the names they stand for (`CODEDE~1\codeden.db` is inside the
+ * home, `.codeden.\codeden.db` is the database). `isInside` on POSIX, where none of that
+ * exists. A wildcard segment matches none of its root's segments, so a pattern from above the
+ * root is decided by its fixed folder, as before.
+ */
+export function insideLike(target: string, root: string, ctx: PathContext): boolean {
+  if (!isWin(ctx)) return isInside(target, root, ctx);
+  // The common spelling first: only an alias or short name needs the segment walk.
+  if (isInside(target, root, ctx)) return true;
+  const parts = segments(target);
+  const wanted = rootSegments(root, ctx);
+  return (
+    parts.length >= wanted.length &&
+    wanted.every((seg, i) => segmentIs(parts[i] as string, seg, ctx))
+  );
+}
+
+/** True when `target` and `root` name the same path, segment by segment (`insideLike`). */
+export function sameLike(target: string, root: string, ctx: PathContext): boolean {
+  if (!isWin(ctx)) return samePath(target, root, ctx);
+  if (samePath(target, root, ctx)) return true;
+  const parts = segments(target);
+  const wanted = rootSegments(root, ctx);
+  return (
+    parts.length === wanted.length &&
+    wanted.every((seg, i) => segmentIs(parts[i] as string, seg, ctx))
+  );
+}
+
+/**
+ * True when `target` is a literal path inside a credential folder (`<home>/runner`, its
+ * `mcp`): listing or naming such a folder asks like a credential access (#70 review minor),
+ * unlike the home itself, whose listing asks as a home access. Patterns are not folder paths:
+ * `touchesCodedenCredentials` decides those by what they can match, as before.
+ */
+export function inCredentialFolder(target: string, ctx: PathContext): boolean {
+  if (!ctx.codedenHome || !target.trim()) return false;
+  const abs = resolvePattern(target, ctx);
+  if (agentPattern(abs, ctx) !== undefined) return false;
+  const aliased = winAliases(abs, ctx);
+  return credentialFolders(ctx).some((folder) => insideLike(aliased, folder, ctx));
+}
+
+/** Folders holding credential files, below the home itself (`<home>/runner`, its `mcp`). */
+function credentialFolders(ctx: PathContext): string[] {
+  if (!ctx.codedenHome) return [];
+  return guardedPaths(ctx).filter((folder) => !samePath(folder, ctx.codedenHome as string, ctx));
+}
+
 export function touchesCodedenCredentials(target: string, ctx: PathContext): boolean {
   if (!ctx.codedenHome || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
+  // Win32 aliases of a credential file are the file: `runner.json.`, `runner.json::$DATA`,
+  // `RUNNER~1.JSO`, `INSTAL~1` (#70 review), and anything under a credential folder is a
+  // credential path whatever its name (below).
+  const aliased = winAliases(abs, ctx);
   const guarded = guardedPaths(ctx);
-  if (guarded.some((p) => samePath(p, abs, ctx))) return true;
+  // `sameLike` also takes the short name of a folder in the path (`CODEDE~1\runner\…`, #94).
+  if (guarded.some((p) => sameLike(aliased, p, ctx))) return true;
+  if (codedenCredentialFiles(ctx).some((file) => matchesShortName(aliased, file, ctx))) {
+    return true;
+  }
+  // Everything under a credential folder (`<home>/runner`, its `mcp`) is a credential path,
+  // whatever its name (#70 review): the folder before any wildcard decides patterns, as a
+  // literal path decides files. Other home folders keep their name/pattern matching (#320).
+  const fixed = fixedFolder(abs, ctx) ?? aliased;
+  if (credentialFolders(ctx).some((folder) => insideLike(fixed, folder, ctx))) return true;
   const folders = codedenSecretFolders(ctx);
-  if (folders.some((folder) => isInside(abs, folder, ctx))) return true;
+  if (folders.some((folder) => insideLike(abs, folder, ctx))) return true;
   const pattern = agentPattern(abs, ctx);
-  if (pattern === undefined) return isCredentialCopy(abs, ctx);
+  if (pattern === undefined) return isCredentialCopy(aliased, ctx);
   if (guarded.some((p) => pattern.test(slashes(p, ctx)))) return true;
   const glob = slashes(abs, ctx);
   const literal = literalPrefix(abs, ctx);
@@ -182,7 +352,7 @@ function ownFolders(ctx: PathContext): string[] {
   const home = ctx.codedenHome;
   if (!home) return [];
   const p = pathApi(ctx);
-  const below = (root: string) => isInside(root, home, ctx) && !samePath(root, home, ctx);
+  const below = (root: string) => insideLike(root, home, ctx) && !samePath(root, home, ctx);
   const artifacts =
     ctx.reading && ctx.artifactsDir && below(p.dirname(p.resolve(ctx.artifactsDir)))
       ? [ctx.artifactsDir]
@@ -224,8 +394,11 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
   const abs = resolvePattern(target, ctx);
   const folder = fixedFolder(abs, ctx);
   const fixed = folder ?? abs;
-  if (ownFolders(ctx).some((root) => isInside(fixed, root, ctx))) return false;
-  if (isInside(fixed, home, ctx)) return true;
+  // `insideLike`: Win32 aliases and 8.3 short names of the home's own folders are the home
+  // (`CODEDE~1\codeden.db`, `.codeden.\settings.json`, #94), and so is a session's own
+  // worktree named that way.
+  if (ownFolders(ctx).some((root) => insideLike(fixed, root, ctx))) return false;
+  if (insideLike(fixed, home, ctx)) return true;
   if (folder === undefined) return false;
   const glob = slashes(abs, ctx);
   const homeGlob = slashes(pathApi(ctx).resolve(home), ctx);
@@ -237,10 +410,47 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
  * files (`token`, `secrets.json`): such a read still asks at every level (#50).
  */
 export function looksCredential(target: string, ctx: PathContext): boolean {
-  const base = pathApi(ctx).basename(target.trim().replace(/^["']|["']$/g, ""));
-  return /(?:^|[._-])(?:token|secret|credential|auth|password|passwd|key|private)(?:[._-]|$)/i.test(
+  // Win32 aliases of the name (`token.` trailing dot, `token.txt:stream` ADS) are the name.
+  const named = pathApi(ctx)
+    .basename(target.trim().replace(/^["']|["']$/g, ""))
+    .replace(/[. ]+$/, "");
+  const base = isWin(ctx) ? (named.split(":")[0] ?? named) : named;
+  return /(?:^|[._-])(?:token|secret|credential|auth|password|passwd|key|private)s?(?:[._-]|$)/i.test(
     base,
   );
+}
+
+/** The worktrees folder in CodeDen's home (`homePaths.worktrees` on the server). */
+const WORKTREES_DIR = "wt";
+
+/**
+ * True when `target` (or the folder before its first wildcard, which holds every path it
+ * matches) is inside `<home>/wt`, where every session's worktree lives (`wt/<project>/<id>`).
+ * Those worktrees are the wider local workspace (#50): ordinary reads there run at Full
+ * (`fullAllows` on the verdict), and ordinary work — writes, edits, deletes and dev commands
+ * — runs at Full too (`worktreeRisk` in `./assessment`). The home itself, a pattern from above
+ * it (`<home>/**`), and anything else in the home (the database, settings, logs, another
+ * session's artifacts) are not in it, and credential files are judged before this is
+ * consulted. None without a home, and none for a session whose model may train (#10, #94):
+ * the classifier cannot tell a sibling project's training block from its worktree folder, so
+ * a may-train session gets no sibling allowance (its own folders, checked first elsewhere and
+ * here, still count as its own).
+ */
+export function inWorktrees(target: string, ctx: PathContext): boolean {
+  const home = ctx.codedenHome;
+  if (!home || !target.trim()) return false;
+  // A PowerShell drive that isn't the filesystem (`HKCU:\…`, or a relative name after a `cd`
+  // there) names registry items, not files under `wt/` — even though relative paths would
+  // resolve against the worktree folder the shell came from.
+  const provider = providerPath(target, ctx);
+  if (provider) return provider.path !== undefined ? inWorktrees(provider.path, ctx) : false;
+  const root = pathApi(ctx).join(pathApi(ctx).resolve(home), WORKTREES_DIR);
+  const abs = resolvePattern(target, ctx);
+  const fixed = fixedFolder(abs, ctx) ?? abs;
+  if (ctx.modelMayTrain && !ownFolders(ctx).some((own) => insideLike(fixed, own, ctx))) {
+    return false;
+  }
+  return insideLike(fixed, root, ctx);
 }
 
 /**

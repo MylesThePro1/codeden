@@ -71,6 +71,10 @@ export interface StartServerOptions {
   runnerRequestTimeoutFloorMs?: number;
   /** Load the scripted Fake provider in the runner (development and tests). */
   enableFakeProvider?: boolean;
+  /** Also load the second scripted Fake provider (`fake-alt`, tests for cross-provider delegation #88). */
+  enableFakeAltProvider?: boolean;
+  /** Cross-provider delegation timings/cap (#88); tests shorten the stall thresholds. */
+  delegate?: ServicesOptions["delegate"];
   /**
    * Load the real Claude Code, Codex and OpenCode adapters in a runner this server starts.
    * Default true, unless `CODEDEN_BUILTIN_PROVIDERS=0` (the server test suite sets it).
@@ -149,6 +153,8 @@ export interface StartServerOptions {
   autoRetry?: ServicesOptions["autoRetry"];
   /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
   turnLimit?: ServicesOptions["turnLimit"];
+  /** Auto-compact waits (tests). */
+  autoCompact?: ServicesOptions["autoCompact"];
   /** Clone URLs and brokered git credentials for sandbox runners (tests inject one). */
   gitBroker?: ServicesOptions["gitBroker"];
   /**
@@ -300,8 +306,10 @@ async function startOwnedServer(
     worktreeCleanup: opts.worktreeCleanup,
     autoRetry: opts.autoRetry,
     turnLimit: opts.turnLimit,
+    autoCompact: opts.autoCompact,
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
+    delegate: opts.delegate,
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.
@@ -320,8 +328,14 @@ async function startOwnedServer(
   // Also shows the images of tool calls stored while the server stopped mid-copy.
   void services.generatedImages.start();
   services.prFeedback.start();
+  services.prWatch.start();
   services.autoRetry.start();
+  services.limited.start();
   services.checksLoop.start();
+  // After the checks loop: its deferred turn handling registers a check run first, so an
+  // auto-compaction judged right after a turn defers to it instead of racing it.
+  services.autoCompact.start();
+  services.delegate.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
@@ -455,6 +469,7 @@ async function startOwnedServer(
   if (opts.runner !== false) {
     const args = [
       ...(opts.enableFakeProvider ? ["--fake"] : []),
+      ...(opts.enableFakeAltProvider ? ["--fake-alt"] : []),
       ...(builtin ? [] : ["--no-builtin"]),
       ...(opts.openCodeExecutable ? ["--opencode", opts.openCodeExecutable] : []),
     ];
@@ -492,8 +507,12 @@ async function startOwnedServer(
       services.unwatchedApprovals.stop();
       services.generatedImages.stop();
       services.prFeedback.stop();
+      services.prWatch.stop();
       services.autoRetry.stop();
+      services.limited.stop();
       services.checksLoop.stop();
+      services.autoCompact.stop();
+      services.delegate.stop();
       services.inboxSettler.stop();
       services.updates.stop();
       await searchBackfill.stop();
