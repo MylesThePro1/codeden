@@ -87,6 +87,30 @@ describe("github contracts", () => {
     expect(GithubIssue.safeParse({ ...closed, stateReason: "reopened" }).success).toBe(false);
   });
 
+  it("round-trips a check's timing, and reads checks stored without it", () => {
+    const timed = {
+      ...pr,
+      checks: {
+        ...pr.checks,
+        checks: [
+          {
+            name: "ci",
+            status: "completed",
+            conclusion: "failure",
+            url: null,
+            startedAt: "2026-11-07T10:00:00.000Z",
+            completedAt: "2026-11-07T10:09:41.000Z",
+          },
+        ],
+      },
+    };
+    expect(GithubPr.parse(JSON.parse(JSON.stringify(timed)))).toEqual(timed);
+    // Synced before timing was tracked: the fields are absent, not required.
+    const stored = GithubPr.parse(JSON.parse(JSON.stringify(pr)));
+    expect(stored.checks.checks[0]?.startedAt).toBeUndefined();
+    expect(stored.checks.checks[0]?.completedAt).toBeUndefined();
+  });
+
   it("round-trips a review's author association, and reads reviews stored without it", () => {
     const review: GithubReview = {
       id: "r1",

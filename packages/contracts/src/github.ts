@@ -80,6 +80,13 @@ export const GithubCheck = z.object({
   /** `success`, `failure`, `neutral`, `skipped`, `cancelled`, `timed_out`, ... once completed. */
   conclusion: z.string().nullable(),
   url: z.string().nullable(),
+  /**
+   * When the check run started executing; null until it leaves the queue, and absent on
+   * commit statuses and on checks synced before timing was tracked.
+   */
+  startedAt: Timestamp.nullable().optional(),
+  /** When the check run finished; null while queued or running, likewise absent before tracking. */
+  completedAt: Timestamp.nullable().optional(),
 });
 export type GithubCheck = z.infer<typeof GithubCheck>;
 
