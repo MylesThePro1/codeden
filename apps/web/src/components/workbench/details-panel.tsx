@@ -1,4 +1,4 @@
-import type { ForkOrigin, Session, SessionChecks } from "@codeden/contracts";
+import { checkLabel, type ForkOrigin, type Session, type SessionChecks } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { Brain, FoldVertical } from "lucide-react";
 import type { ReactNode } from "react";
@@ -10,10 +10,11 @@ import { Switch } from "@/components/ui/switch";
 import { SessionCostText } from "@/components/usage/session-cost";
 import { useCompactSession } from "@/lib/compact-session";
 import { forkOriginLabel, forkOriginText } from "@/lib/fork-origin";
-import { ago, compact, duration, statusLabel } from "@/lib/format";
+import { ago, compact, duration, sessionStatusLabel } from "@/lib/format";
 import { useSession } from "@/lib/queries";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import { useVoiceStore } from "@/stores/voice";
+import { LimitedPanel } from "./limited-panel";
 import { LoadedConfig } from "./loaded-config";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -44,8 +45,8 @@ function ChecksRow({ checks }: { checks: SessionChecks }) {
         {checks.commands.map((c, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the frozen list never changes
           <li key={i} className="flex items-baseline gap-1.5">
-            <code className="min-w-0 truncate font-mono text-[12px]" title={c.command}>
-              {c.command}
+            <code className="min-w-0 truncate font-mono text-[12px]" title={checkLabel(c)}>
+              {checkLabel(c)}
             </code>
             {c.timeoutSec !== undefined && (
               <span className="shrink-0 text-2xs text-muted-foreground">
@@ -170,7 +171,7 @@ export function DetailsPanel({ session }: { session: Session }) {
     <div className="h-full space-y-5 overflow-y-auto p-4 scroll-thin">
       <section className="divide-y divide-border/60">
         <Row label="Status">
-          {statusLabel[session.status]}
+          {sessionStatusLabel(session)}
           {session.progress && (
             <span className="block text-2xs text-muted-foreground">{session.progress.text}</span>
           )}
@@ -220,6 +221,8 @@ export function DetailsPanel({ session }: { session: Session }) {
           </Row>
         )}
       </section>
+
+      <LimitedPanel session={session} />
 
       <ContextWindow session={session} />
 

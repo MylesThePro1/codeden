@@ -61,6 +61,8 @@ const capabilities: ProviderCapabilities = {
   resumable: true,
   // The utility model makes a minimal tool-less request to a named model (#80).
   healthProbe: "one-shot",
+  // Sessions reach CodeDen's MCP tools, so `run_background` is available (runner-owned trees).
+  backgroundShell: true,
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];

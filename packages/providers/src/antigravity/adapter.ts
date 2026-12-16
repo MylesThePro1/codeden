@@ -55,6 +55,8 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   readOnly: true,
   // Refined by the handshake below: suspension resumes through `session/load` (#99).
   resumable: false,
+  // Follows the reported MCP reach below, like `mcp`.
+  backgroundShell: true,
 };
 
 export interface AntigravityAdapterOptions {
@@ -121,6 +123,7 @@ export class AntigravityAdapter implements ProviderAdapter {
             resumable: caps.loadSession === true,
             images: caps.promptCapabilities?.image === true,
             mcp: caps.mcpCapabilities?.http === true,
+            backgroundShell: caps.mcpCapabilities?.http === true,
           }
         : {}),
       ...(this.planListed === false ? { planMode: false } : {}),

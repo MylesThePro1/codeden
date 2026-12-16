@@ -12,6 +12,7 @@ import {
   GithubPrDiff,
   GithubPrsResponse,
   GithubSyncStatus,
+  IncomeGoalProgress,
   MergePrResponse,
   Notice,
   Overview,
@@ -83,6 +84,24 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
       get("/orchestration/orchestrator/send-once", (v) => SendOnceBatchesResponse.parse(v)),
     sendOnceBatch: (batchId) =>
       get(`/orchestration/orchestrator/send-once/${enc(batchId)}`, (v) => SendOnceBatch.parse(v)),
+    incomeGoal: () =>
+      get("/orchestration/orchestrator/income-goal", (v) => IncomeGoalProgress.parse(v)),
+    setIncomeGoal: (req) =>
+      http.call("PUT", "/orchestration/orchestrator/income-goal", req, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    updateIncomeFigure: (req) =>
+      post("/orchestration/orchestrator/income-goal/figure", req, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    clearIncomeFigure: () =>
+      http.call("DELETE", "/orchestration/orchestrator/income-goal/figure", undefined, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    clearIncomeGoal: () =>
+      http.call("DELETE", "/orchestration/orchestrator/income-goal", undefined, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
     projectGroups: () =>
       get("/orchestration/project-groups", (v) => ProjectGroupsResponse.parse(v)),
     createProjectGroup: (request) =>

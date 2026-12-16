@@ -1,4 +1,4 @@
-import type { SessionStatus, SubagentStats } from "@codeden/contracts";
+import type { Session, SessionStatus, SubagentStats } from "@codeden/contracts";
 
 /** "now", "3m", "2h", "4d" — compact age for dense lists. */
 export function ageShort(iso: string, now = Date.now()): string {
@@ -148,6 +148,14 @@ export const statusLabel: Record<SessionStatus, string> = {
   failed: "Failed",
   stopped: "Stopped",
 };
+
+/**
+ * The label shown for a session: "Limited" while the limited state stands (#89 — retries
+ * exhausted, off, or reset unknown), else its status's label. The status itself stays `idle`.
+ */
+export function sessionStatusLabel(session: Pick<Session, "status" | "limited">): string {
+  return session.limited ? "Limited" : statusLabel[session.status];
+}
 
 /** Sessions that count as live work for Now / Next. */
 export function isActive(status: SessionStatus): boolean {

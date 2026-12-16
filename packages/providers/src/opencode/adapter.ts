@@ -65,6 +65,9 @@ const capabilities: ProviderCapabilities = {
   resumable: true,
   // The shared utility server makes a minimal tool-less request to a named model (#80).
   healthProbe: "one-shot",
+  // OpenCode moves a timed-out shell command to the background itself, and sessions reach
+  // CodeDen's MCP tools for `run_background` (runner-owned trees).
+  backgroundShell: true,
 };
 
 export interface OpenCodeAdapterOptions {

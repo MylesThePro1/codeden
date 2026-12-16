@@ -2,7 +2,7 @@ import type { Session } from "@codeden/contracts";
 import { useEffect, useRef, useState } from "react";
 import { IssueBadge, PrBadge } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
-import { ageShort, statusLabel, statusTone } from "@/lib/format";
+import { ageShort, sessionStatusLabel, statusTone } from "@/lib/format";
 import { useSessionActions } from "@/lib/session-actions";
 import { cn } from "@/lib/utils";
 import { childRow, NavRow, rowBase } from "./nav-row";
@@ -86,7 +86,7 @@ export function SessionRow({ session }: { session: Session }) {
             title={[
               title,
               // Why a queued session waits (a draining runner, a limit, a sign-in).
-              session.workspace?.waiting?.reason ?? statusLabel[session.status],
+              session.workspace?.waiting?.reason ?? sessionStatusLabel(session),
               session.progress?.text,
               ageShort(session.updatedAt),
             ]
@@ -101,7 +101,7 @@ export function SessionRow({ session }: { session: Session }) {
               )}
             >
               {title}
-              <span className="sr-only"> · {statusLabel[session.status]}</span>
+              <span className="sr-only"> · {sessionStatusLabel(session)}</span>
             </span>
             {session.pr ? (
               <PrBadge pr={session.pr} />

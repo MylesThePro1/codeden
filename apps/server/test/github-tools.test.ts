@@ -70,7 +70,7 @@ describe("create pull request", () => {
     env.pushRejection = rejected;
     const session = env.addSession();
     const result = await env.service.createPullRequest(session.id, { title: "fix: bug" });
-    expect(result).toMatchObject({ created: true, branch: session.branch });
+    expect(result).toMatchObject({ created: true, branch: session.branch, forcePushed: true });
     const pushes = env.runnerCalls.filter((c) => c.name === "git.push");
     expect(pushes).toHaveLength(2);
     expect(pushes[0]).not.toHaveProperty("forceWithLease");

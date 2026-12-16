@@ -3,6 +3,7 @@ import {
   agentEventToNewEvent,
   defaultSettings,
   type ErrorInfo,
+  FACTORY_STARTER,
   type Settings,
   type UserInput,
 } from "@codeden/contracts";
@@ -14,6 +15,7 @@ import {
   inAbout,
   planRetry,
 } from "../src/services/sessions/auto-retry";
+import { SessionLimited } from "../src/services/sessions/limited";
 import { sampleSession } from "./helpers";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
 import { MemoryProjection } from "./support/memory-projection";
@@ -145,6 +147,24 @@ describe("planRetry", () => {
     });
   });
 
+  it("does nothing for a session already Limited (the limited service owns it)", () => {
+    const limitedSession = {
+      ...session,
+      limited: {
+        turnId: "u1",
+        error: transient,
+        since: at,
+        resetsAt: null,
+        choice: null,
+        snoozedUntil: null,
+      },
+    };
+    expect(planRetry(limitedSession, [turn("u2", at, transient)], opts).action).toBe("none");
+    expect(
+      planRetry(limitedSession, [turn("u2", at, transient)], { ...opts, enabled: false }).action,
+    ).toBe("none");
+  });
+
   it("fails as before when switched off", () => {
     expect(
       planRetry(session, [turn("u2", at, transient)], { ...opts, enabled: false }),
@@ -171,8 +191,22 @@ describe("AutoRetry", () => {
   let retry: AutoRetry;
   let turnNo = 0;
 
-  const make = () =>
-    new AutoRetry({
+  let limited: SessionLimited;
+
+  const make = () => {
+    limited = new SessionLimited({
+      store: env.store,
+      repo: env.repo,
+      gate: { check: () => ({ ok: true }) },
+      send: async (sessionId, input) => {
+        sent.push({ sessionId, input });
+      },
+      flush: async () => {},
+      stopSession: async (id) => {
+        env.repo.update(id, (s) => ({ ...s, status: "stopped", limited: null }));
+      },
+    });
+    return new AutoRetry({
       db: env.db.db,
       store: env.store,
       repo: env.repo,
@@ -183,7 +217,14 @@ describe("AutoRetry", () => {
       },
       delaysMs: [30, 30, 30],
       usageMarginMs: 10,
+      enterLimited: (sessionId, entry) => limited.enter(sessionId, entry),
     });
+  };
+
+  const limitedNotice = (id: string, turnId: string) => {
+    const item = env.repo.item(id, `limited-${turnId}`)?.item;
+    return item?.kind === "notice" ? item : undefined;
+  };
 
   beforeEach(() => {
     env = createGithubEnv();
@@ -192,9 +233,11 @@ describe("AutoRetry", () => {
     turnNo = 0;
     retry = make();
     retry.start();
+    limited.start();
   });
   afterEach(async () => {
     retry.stop();
+    limited.stop();
     await env.close();
   });
 
@@ -247,18 +290,50 @@ describe("AutoRetry", () => {
     expect(runFailed()).toEqual([]);
   });
 
-  it("gives up after three retries in a row and fails the session as before", async () => {
+  it("gives up after three retries in a row and goes Limited instead of failing", async () => {
     const id = newSession();
     for (let n = 1; n <= 3; n++) {
       failTurn(id, transient);
       await until(() => sent.length === n);
     }
     const last = failTurn(id, transient);
-    await until(() => env.repo.get(id).status === "failed");
+    await until(() => env.repo.get(id).limited !== null && env.repo.get(id).limited !== undefined);
     expect(sent).toHaveLength(3);
-    expect(runFailed()).toMatchObject([
-      { id: `inbox:${id}:${last}:failed`, body: transient.message },
-    ]);
+    // Not a generic failure (#89): idle with the limited state, reason and no run_failed.
+    const session = env.repo.get(id);
+    expect(session.status).toBe("idle");
+    expect(session.limited).toMatchObject({
+      turnId: last,
+      error: { message: transient.message, kind: "transient" },
+      resetsAt: null,
+      choice: null,
+    });
+    expect(runFailed()).toEqual([]);
+    expect(notice(id, last)).toBeUndefined();
+    expect(limitedNotice(id, last)?.message).toMatch(
+      /^Stopped after 3 automatic retries .* The session is Limited \(no reset time known\)\./,
+    );
+  });
+
+  it("still fails a factory session the usual way when its retries run out", async () => {
+    const s = env.addSession({ status: "running", startedBy: FACTORY_STARTER });
+    agent(s.id, { type: "thread.started", thread: { id: T } });
+    const id = s.id;
+    const base = sent.length;
+    for (let n = 1; n <= 3; n++) {
+      failTurn(id, transient);
+      await until(() => sent.length === base + n);
+    }
+    const last = failTurn(id, transient);
+    await until(() => env.repo.get(id).status === "failed");
+    expect(env.repo.get(id).limited ?? null).toBeNull();
+    // The factory's run_failed is raised resolved (the factory handles it itself).
+    expect(env.inbox.find(`inbox:${id}:${last}:failed`)).toMatchObject({
+      kind: "run_failed",
+      status: "resolved",
+      notify: "factory",
+      body: transient.message,
+    });
     expect(notice(id, last)?.message).toBe("Stopped retrying after 3 automatic retries.");
   });
 
@@ -309,14 +384,30 @@ describe("AutoRetry", () => {
     expect(runFailed()).toEqual([]);
   });
 
-  it("fails at once when switched off", async () => {
+  it("goes Limited at once when automatic retry is switched off", async () => {
     settings = { ...settings, sessions: { ...settings.sessions, autoRetry: false } };
     const id = newSession();
     const turnId = failTurn(id, transient);
-    await until(() => env.repo.get(id).status === "failed");
-    expect(runFailed()).toMatchObject([{ id: `inbox:${id}:${turnId}:failed` }]);
+    await until(() => env.repo.get(id).limited?.turnId === turnId);
+    const session = env.repo.get(id);
+    expect(session.status).toBe("idle");
+    expect(session.limited?.error.message).toBe(transient.message);
+    expect(runFailed()).toEqual([]);
     expect(sent).toHaveLength(0);
     expect(notice(id, turnId)).toBeUndefined();
+    expect(limitedNotice(id, turnId)?.message).toMatch(/^Automatic retry is off/);
+  });
+
+  it("goes Limited with no reset time when a usage limit gives none", async () => {
+    const id = newSession();
+    const turnId = failTurn(id, { message: "limit hit", kind: "usage_limit" });
+    await until(() => env.repo.get(id).limited?.turnId === turnId);
+    expect(env.repo.get(id).limited?.resetsAt).toBeNull();
+    expect(limitedNotice(id, turnId)?.message).toMatch(
+      /^Usage limit reached and the provider gave no reset time/,
+    );
+    expect(runFailed()).toEqual([]);
+    expect(sent).toHaveLength(0);
   });
 
   it("picks pending retries up again after a restart", async () => {

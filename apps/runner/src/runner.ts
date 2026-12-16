@@ -37,6 +37,7 @@ import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
+import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
@@ -255,6 +256,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   });
   const supervisor = new ProcessSupervisor();
   const checks = new CheckRunner(supervisor);
+  const backgrounds = new BackgroundRegistry(supervisor, emit);
   const host = new SessionHost(registry, emit, {
     log,
     ...(opts.idleSuspendMs !== undefined ? { idleSuspendMs: opts.idleSuspendMs } : {}),
@@ -268,8 +270,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     ...(opts.idleSuspendFreeMemoryBytes
       ? { freeMemoryBytes: opts.idleSuspendFreeMemoryBytes }
       : {}),
-    // A running check is background work: an idle session under one never suspends (#99).
-    backgroundBusy: (sessionId) => checks.isBusy(sessionId),
+    // A running check or background command (#86) is work: an idle session under one never
+    // suspends (#99).
+    backgroundBusy: (sessionId) => checks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
   });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
@@ -316,6 +319,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     browser,
     files,
     checks,
+    backgrounds,
     docker:
       opts.docker !== undefined
         ? opts.docker
@@ -465,6 +469,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       stopProviderUpdates();
       const graceful = (async () => {
         await host.closeAll();
+        await core.backgrounds
+          .killAll()
+          .catch((error: unknown) => log(`background: ${String(error)}`));
         await terminals.closeAll();
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));

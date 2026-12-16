@@ -31,6 +31,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { GithubServicePort } from "./orchestration/github-port";
+import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
 import { ModelHealthStore } from "./orchestration/model-health-store";
 import {
@@ -54,10 +55,12 @@ import {
 import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
+import { BackgroundCommands } from "./sessions/background-commands";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
+import { createResumeGate, SessionLimited } from "./sessions/limited";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { PrWatchService } from "./sessions/pr-watch";
@@ -212,6 +215,8 @@ export interface AppServices {
   agentConfig: AgentConfigService;
   /** Orchestrator and PM sessions, digests, notices, conflicts (§8). */
   orchestration: OrchestrationService;
+  /** The Control page income goal (#37): the owner's target and pasted figure. Owner-only. */
+  incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
@@ -235,8 +240,12 @@ export interface AppServices {
   autoRetry: AutoRetry;
   /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
   autoCompact: AutoCompact;
+  /** The visible Limited state when those retries give up (#89): snooze / resume-at-reset / stop. */
+  limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
+  backgrounds: BackgroundCommands;
   /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
@@ -282,6 +291,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
   });
   let sessions: SessionService | undefined;
+  let limited: SessionLimited | undefined;
   const inbox = new InboxService(
     opts.db,
     opts.store,
@@ -369,6 +379,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
   });
   const checksLoop = new ChecksLoop({
@@ -388,6 +399,24 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const backgrounds = new BackgroundCommands({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    // Performance mode (#8): while session starts occupy the machine, background caps drop.
+    busy: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
+    artifacts,
+    log: opts.log,
+  });
+  sessions.setBackgrounds(backgrounds);
   const delegate = new DelegateService({
     db: opts.db,
     store: opts.store,
@@ -429,6 +458,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    // Merge-fix fixer sessions go through the normal session rails (#130).
+    mergeFixSessions: {
+      start: (req) => sessions.start(req),
+      send: (id, text) =>
+        sessions.send(
+          id,
+          { input: { text, attachments: [], from: "codeden" }, whenBusy: "queue" },
+          "codeden",
+        ),
+    },
     // The work queue's row actions ride the PM notice rail and the factory, both created
     // below; the getters run only when an action is taken (the automations pattern).
     pmRail: () => services.orchestration,
@@ -539,6 +578,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.orchestration,
     log: opts.log,
   });
+  const incomeGoal = new IncomeGoalService({
+    settings: opts.settings,
+    publish: (settings) =>
+      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
+  });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
@@ -599,6 +643,38 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: () => opts.settings.get(),
     log: opts.log,
   });
+  // The limited state (#89): its resume gate re-checks the data policy, the factory's
+  // provider availability and the model health registry (#80) before anything is sent again.
+  const factoryNow = opts.factory?.now;
+  limited = new SessionLimited({
+    store: opts.store,
+    repo: sessionRepo,
+    gate: createResumeGate({
+      projects,
+      providerInfo: (session) =>
+        runners
+          .forSession(session.id)
+          .providers()
+          .find((p) => p.id === session.provider),
+      providerUnavailable: (provider, model) => factory.modelUnavailable(provider, model),
+      healthBenched: (provider, model) => {
+        if (!modelHealth.isBenched({ provider, model })) return null;
+        const record = modelHealth.get({ provider, model });
+        if (!record?.benchedUntil) return null;
+        return {
+          reason: record.reason || "benched by the health registry",
+          until: record.benchedUntil,
+        };
+      },
+    }),
+    send: (id, input) =>
+      (sessions as SessionService).send(id, { input, whenBusy: "queue" }, "codeden"),
+    flush: (id) => (sessions as SessionService).flushOutbox(id),
+    stopSession: (id) => (sessions as SessionService).stop(id),
+    ...(factoryNow ? { now: () => factoryNow().getTime() } : {}),
+    log: opts.log,
+  });
+  const limitedService = limited;
   const services: AppServices = {
     db: opts.db,
     store: opts.store,
@@ -718,6 +794,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     checksLoop,
+    backgrounds,
     delegate,
     autoRetry: new AutoRetry({
       db: opts.db,
@@ -727,6 +804,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
+      enterLimited: (id, entry) => limitedService.enter(id, entry),
       log: opts.log,
     }),
     autoCompact: new AutoCompact({
@@ -739,6 +817,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       ...opts.autoCompact,
       log: opts.log,
     }),
+    limited: limitedService,
     configFiles: new ConfigFiles({
       projects,
       home: userHome,
@@ -758,6 +837,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     github,
     orchestration,
+    incomeGoal,
     automations,
     userHome,
     questions,
