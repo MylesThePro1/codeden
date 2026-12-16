@@ -10,13 +10,13 @@ import { layerConfig, substituteEnv } from "./project-config";
 export { mergeConfig } from "./project-config";
 
 /** How long `opencode serve` may take to print its URL. It usually takes 200-400 ms. */
-export const OPENCODE_START_TIMEOUT_MS = 20_000;
+export const OPENCODE_START_TIMEOUT_MS = 60_000;
 /**
  * How much longer the start waits after the first limit ran out, once. An overloaded machine
  * can take a minute to start the server, and a start that is merely slow must not fail the
  * session: the same process is given more time, never a second one.
  */
-export const OPENCODE_START_RETRY_TIMEOUT_MS = 60_000;
+export const OPENCODE_START_RETRY_TIMEOUT_MS = 5 * 60_000;
 
 export interface OpenCodeServerOptions {
   /** The server's working directory (sessions still name their own directory). */

@@ -107,7 +107,6 @@ const PREPARE_TIMEOUT_MS = 10 * 60_000;
  * (20 s, then one longer 60 s wait on an overloaded machine, `OPENCODE_START_TIMEOUT_MS`), so a
  * merely slow start is never reported as a failed run (#5).
  */
-const START_TIMEOUT_MS = 3 * 60_000;
 /**
  * `session.start` refusals after which no provider process of the session runs on the runner:
  * it was neither hosted nor being opened (those answer `session_exists`), and this open failed.
@@ -291,7 +290,14 @@ export class SessionLauncher {
     const sessionId = session.id;
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
+    const slotStart = Date.now();
     const release = await this.takeStartSlot(runner, sessionId);
+    // A start that waited too long for a slot (an overloaded machine) fails with a retry
+    // affordance instead of silently burning its whole budget in the queue (#114).
+    if (Date.now() - slotStart > 5 * 60_000) {
+      release();
+      throw new ServiceError(503, "start_timeout", "Waiting for a start slot took too long");
+    }
     try {
       setStartStep(repo, sessionId, "workspace");
       const runnerEnv = await this.credentials(runner, session);
@@ -607,7 +613,7 @@ export class SessionLauncher {
           },
           input,
         },
-        START_TIMEOUT_MS,
+        adaptiveStartTimeoutMs(this.slots, runner),
       );
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
@@ -871,6 +877,13 @@ export class SessionLauncher {
 /** Start slots are per machine: the runner that will host the agent. */
 function slotKey(runner: RunnerPort): string {
   return runner.runnerId() ?? "home";
+}
+
+/** Adaptive start budget from load signals (#114): more waiters => more time, capped. */
+// Note: method added below via prototype? Instead inline as private? Need class method.
+function adaptiveStartTimeoutMs(slots: StartSlots, runner: RunnerPort): number {
+  const waiting = slots.waitingFor(slotKey(runner));
+  return Math.min(10 * 60_000, 3 * 60_000 + waiting * 60_000);
 }
 
 function plain(cwd: string): PreparedWorkspace {

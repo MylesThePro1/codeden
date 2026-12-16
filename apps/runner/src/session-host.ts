@@ -16,6 +16,9 @@ import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
 import { agentSessionOptions } from "./session-env";
 
+/** A provider that never opens within this is treated as hung, freeing the boot slot. */
+const RUNNER_OPEN_TIMEOUT_MS = 2 * 60_000;
+
 export { CommandError };
 
 interface Hosted {
@@ -59,6 +62,8 @@ export class SessionHost {
   private readonly sessions = new Map<string, Hosted>();
   /** Sessions a `start` is opening, until they are hosted. */
   private readonly opening = new Set<string>();
+  /** Starts cancelled while queued or opening (stop/drain/closeAll). */
+  private readonly cancelled = new Set<string>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
   /** Bounded concurrent boots (#114): a start waits its turn instead of colliding. */
@@ -108,6 +113,12 @@ export class SessionHost {
     return this.bootWaiting.length;
   }
 
+  /** Cancel a start that is queued or opening. It throws `cancelled` and frees its slot. */
+  cancelStart(sessionId: string): void {
+    if (!this.opening.has(sessionId)) return;
+    this.cancelled.add(sessionId);
+  }
+
   /** Take a boot slot, waiting in line when all are held. The release is idempotent. */
   private async acquireBoot(): Promise<() => void> {
     if (this.bootActive < this.bootLimit && this.bootWaiting.length === 0) {
@@ -143,6 +154,10 @@ export class SessionHost {
     if (this.sessions.has(cmd.sessionId) || this.opening.has(cmd.sessionId)) {
       throw new CommandError("session_exists", `Session ${cmd.sessionId} is already running`);
     }
+    if (this.cancelled.has(cmd.sessionId)) {
+      this.cancelled.delete(cmd.sessionId);
+      throw new CommandError("cancelled", `Session ${cmd.sessionId} was cancelled`);
+    }
     const adapter = this.registry.get(cmd.providerId);
     if (!adapter) {
       const available = this.registry.list().map((a) => a.id);
@@ -159,12 +174,26 @@ export class SessionHost {
     // (`session_exists`) instead of waiting for the queue and opening a duplicate (#114).
     this.opening.add(cmd.sessionId);
     const releaseBoot = await this.acquireBoot();
+    if (this.cancelled.has(cmd.sessionId)) {
+      this.cancelled.delete(cmd.sessionId);
+      this.opening.delete(cmd.sessionId);
+      releaseBoot();
+      throw new CommandError("cancelled", `Session ${cmd.sessionId} was cancelled`);
+    }
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options));
+        opened = await Promise.race([
+          adapter.openSession(agentSessionOptions(cmd.options)),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new CommandError("open_timeout", "Opening the agent timed out")),
+              RUNNER_OPEN_TIMEOUT_MS,
+            ),
+          ),
+        ]);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
@@ -193,6 +222,7 @@ export class SessionHost {
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
       this.opening.delete(cmd.sessionId);
+      this.cancelled.delete(cmd.sessionId);
       releaseBoot();
     }
     const { session, checkpoints } = hosted;
@@ -317,6 +347,10 @@ export class SessionHost {
   }
 
   async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
+    if (this.opening.has(sessionId)) {
+      this.cancelStart(sessionId);
+      return;
+    }
     const hosted = this.get(sessionId);
     if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
     hosted.closeReason ??= reason;
@@ -334,6 +368,7 @@ export class SessionHost {
   }
 
   async closeAll(): Promise<void> {
+    for (const id of this.opening) this.cancelStart(id);
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.stop(id, "runner_exit").catch(() => undefined)),
     );
@@ -344,6 +379,7 @@ export class SessionHost {
    * and wait for pending checkpoints. Sessions stay open (resumable) until `closeAll`.
    */
   async drain(timeoutMs: number): Promise<void> {
+    for (const id of this.opening) this.cancelStart(id);
     const deadline = Date.now() + timeoutMs;
     while (this.running > 0 && Date.now() < deadline) await sleep(100);
     const stuck = [...this.sessions.values()].filter((h) => h.state === "running");
