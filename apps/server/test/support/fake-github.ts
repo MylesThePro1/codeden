@@ -351,6 +351,8 @@ export class FakeGithub {
                 status: c.status,
                 conclusion: c.conclusion,
                 detailsUrl: `https://ci/${c.name}`,
+                startedAt: c.startedAt ?? null,
+                completedAt: c.completedAt ?? null,
               })),
             },
           };
