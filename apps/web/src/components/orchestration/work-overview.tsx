@@ -3,7 +3,7 @@ import { CalendarClock, ChevronDown, CircleCheck, Inbox, Radio } from "lucide-re
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useUpcomingRuns } from "@/lib/automations";
-import { ageShort, isActive, statusLabel, until } from "@/lib/format";
+import { ageShort, isActive, sessionStatusLabel, until } from "@/lib/format";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
@@ -128,7 +128,7 @@ export function WorkOverview() {
                   summary={[project(s.projectId), s.progress?.text, s.pr && `PR #${s.pr.number}`]
                     .filter(Boolean)
                     .join(" · ")}
-                  meta={active === "recent" ? ageShort(s.updatedAt) : statusLabel[s.status]}
+                  meta={active === "recent" ? ageShort(s.updatedAt) : sessionStatusLabel(s)}
                 />
               </Link>
             ))}
