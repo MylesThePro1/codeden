@@ -6,6 +6,9 @@ import {
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
+  type IncomeGoal,
+  IncomeGoal as IncomeGoalSchema,
+  incomeGoalProgress,
   isFactoryMode,
   newSessionGoal,
   type ProjectGroup,
@@ -147,6 +150,7 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
   const activeProjects = () => world.snapshot.projects.filter((p) => !p.archivedAt);
   const previews = new Map<string, SendOncePreview>();
   let batches: SendOnceBatch[] = [];
+  let income: IncomeGoal = IncomeGoalSchema.parse({});
   const partStatus = (sessionId: string | null) =>
     sessionId
       ? (world.snapshot.sessions.find((s) => s.id === sessionId)?.status ?? "failed")
@@ -411,6 +415,46 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         const batch = batches.find((b) => b.id === batchId);
         if (!batch) throw new Error("Batch not found");
         return delay(refresh(batch));
+      },
+      // The income goal (#37), in memory like the server's settings copy, judged at call time.
+      incomeGoal: () => delay(incomeGoalProgress(income, Date.now())),
+      async setIncomeGoal(req) {
+        income = {
+          ...income,
+          goalAmount: req.goalAmount,
+          period: req.period,
+          currency: req.currency,
+        };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async updateIncomeFigure(req) {
+        if (income.goalAmount === null) throw new Error("Set a goal before pasting a figure");
+        income =
+          req.currentAmount === null
+            ? { ...income, currentAmount: null, sourceLabel: null, updatedAt: null }
+            : {
+                ...income,
+                currentAmount: req.currentAmount,
+                sourceKind: "manual",
+                sourceLabel: req.sourceLabel?.trim() || income.sourceLabel || "Manual entry",
+                updatedAt: new Date().toISOString(),
+              };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async clearIncomeFigure() {
+        income = { ...income, currentAmount: null, sourceLabel: null, updatedAt: null };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async clearIncomeGoal() {
+        income = {
+          ...income,
+          goalAmount: null,
+          currency: null,
+          currentAmount: null,
+          sourceLabel: null,
+          updatedAt: null,
+        };
+        return delay(incomeGoalProgress(income, Date.now()));
       },
       async projectGroups() {
         return delay({ groups });

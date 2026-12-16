@@ -53,6 +53,8 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: true,
   liveAutonomy: true,
   readOnly: true,
+  // Follows the reported MCP reach below, like `mcp`.
+  backgroundShell: true,
 };
 
 export interface AntigravityAdapterOptions {
@@ -118,6 +120,7 @@ export class AntigravityAdapter implements ProviderAdapter {
             resume: caps.loadSession === true,
             images: caps.promptCapabilities?.image === true,
             mcp: caps.mcpCapabilities?.http === true,
+            backgroundShell: caps.mcpCapabilities?.http === true,
           }
         : {}),
       ...(this.planListed === false ? { planMode: false } : {}),

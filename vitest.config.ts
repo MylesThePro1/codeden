@@ -40,7 +40,7 @@ for (const name of [
  * their waits time out on a loaded machine, so they only run with `pnpm test:slow`, one file at
  * a time per package.
  */
-const RUNNER_PROCESS_TESTS = ["test/sessions.test.ts"];
+const RUNNER_PROCESS_TESTS = ["test/sessions.test.ts", "test/minecraft-smoke-live.test.ts"];
 const SERVER_PROCESS_TESTS = ["test/runner-lifecycle.test.ts", "test/restart-recovery.test.ts"];
 
 /**

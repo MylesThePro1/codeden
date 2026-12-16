@@ -11,8 +11,10 @@ import {
   type RoleMessageResponse,
   type RoleSessionResponse,
   SendOnceRequest,
+  SetIncomeGoalRequest,
   StartFreshRoleRequest,
   type StartFreshRoleResponse,
+  UpdateIncomeFigureRequest,
   UpdateProjectGroupRequest,
   UpdateSendOncePreviewRequest,
 } from "@codeden/contracts";
@@ -75,6 +77,18 @@ export function orchestrationRoutes(s: AppServices) {
       .get("/orchestrator/send-once/:batchId", (c) =>
         c.json(o.sendOnce.batch(c.req.param("batchId"))),
       )
+      // The income goal (#37): the owner's action only, like "Start fresh" above — no MCP tool
+      // reaches it, so no agent can edit the goal or the figure. The figure is a value the
+      // owner pastes from their source; no secret travels with these routes.
+      .get("/orchestrator/income-goal", (c) => c.json(s.incomeGoal.status()))
+      .put("/orchestrator/income-goal", jsonBody(SetIncomeGoalRequest), async (c) =>
+        c.json(s.incomeGoal.setGoal(c.req.valid("json"))),
+      )
+      .post("/orchestrator/income-goal/figure", jsonBody(UpdateIncomeFigureRequest), async (c) =>
+        c.json(s.incomeGoal.updateFigure(c.req.valid("json"))),
+      )
+      .delete("/orchestrator/income-goal/figure", (c) => c.json(s.incomeGoal.clearFigure()))
+      .delete("/orchestrator/income-goal", (c) => c.json(s.incomeGoal.clearGoal()))
       // Project groups (#34): the owner's organisation only — see ProjectGroupsService.
       .get("/project-groups", (c) => c.json({ groups: o.groups.list() }))
       .post("/project-groups", jsonBody(CreateProjectGroupRequest), async (c) => {

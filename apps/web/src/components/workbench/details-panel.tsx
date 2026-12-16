@@ -1,4 +1,4 @@
-import type { ForkOrigin, Session, SessionChecks } from "@codeden/contracts";
+import { checkLabel, type ForkOrigin, type Session, type SessionChecks } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { Brain, FoldVertical } from "lucide-react";
 import type { ReactNode } from "react";
@@ -45,8 +45,8 @@ function ChecksRow({ checks }: { checks: SessionChecks }) {
         {checks.commands.map((c, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the frozen list never changes
           <li key={i} className="flex items-baseline gap-1.5">
-            <code className="min-w-0 truncate font-mono text-[12px]" title={c.command}>
-              {c.command}
+            <code className="min-w-0 truncate font-mono text-[12px]" title={checkLabel(c)}>
+              {checkLabel(c)}
             </code>
             {c.timeoutSec !== undefined && (
               <span className="shrink-0 text-2xs text-muted-foreground">

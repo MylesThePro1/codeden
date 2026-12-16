@@ -33,6 +33,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { GithubServicePort } from "./orchestration/github-port";
+import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
 import { ModelHealthStore } from "./orchestration/model-health-store";
 import {
@@ -56,6 +57,7 @@ import {
 import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
+import { BackgroundCommands } from "./sessions/background-commands";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
@@ -216,6 +218,8 @@ export interface AppServices {
   agentConfig: AgentConfigService;
   /** Orchestrator and PM sessions, digests, notices, conflicts (§8). */
   orchestration: OrchestrationService;
+  /** The Control page income goal (#37): the owner's target and pasted figure. Owner-only. */
+  incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
@@ -245,6 +249,8 @@ export interface AppServices {
   checksLoop: ChecksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
+  /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
+  backgrounds: BackgroundCommands;
   /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
@@ -391,6 +397,24 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const backgrounds = new BackgroundCommands({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    // Performance mode (#8): while session starts occupy the machine, background caps drop.
+    busy: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
+    artifacts,
+    log: opts.log,
+  });
+  sessions.setBackgrounds(backgrounds);
   const delegate = new DelegateService({
     db: opts.db,
     store: opts.store,
@@ -432,6 +456,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    // Merge-fix fixer sessions go through the normal session rails (#130).
+    mergeFixSessions: {
+      start: (req) => sessions.start(req),
+      send: (id, text) =>
+        sessions.send(
+          id,
+          { input: { text, attachments: [], from: "codeden" }, whenBusy: "queue" },
+          "codeden",
+        ),
+    },
     // The work queue's row actions ride the PM notice rail and the factory, both created
     // below; the getters run only when an action is taken (the automations pattern).
     pmRail: () => services.orchestration,
@@ -541,6 +575,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     options: opts.orchestration,
     log: opts.log,
+  });
+  const incomeGoal = new IncomeGoalService({
+    settings: opts.settings,
+    publish: (settings) =>
+      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
   const worktreeCleanup = new WorktreeCleanup({
@@ -788,6 +827,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     providerHistory,
     checksLoop,
     goalLoop,
+    backgrounds,
     delegate,
     autoRetry: new AutoRetry({
       db: opts.db,
@@ -830,6 +870,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     github,
     orchestration,
+    incomeGoal,
     automations,
     userHome,
     questions,

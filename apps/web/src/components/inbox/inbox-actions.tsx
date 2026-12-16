@@ -90,12 +90,19 @@ export function InboxActions({ item }: { item: InboxItem }) {
       const prId = prIdOf(item);
       if (!prId) throw new Error("This item has no pull request");
       const res = await client.github.merge(prId, { method: "squash" });
+      if (res.mergeFix) return res;
       if (!res.merged) throw new Error("GitHub did not merge the pull request");
       return res;
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
-    onSuccess: () => {
-      toast.success(`Merged #${item.pr?.number}`);
+    onSuccess: (res) => {
+      if (res.mergeFix) {
+        toast.info(`Fixing conflicts of #${item.pr?.number}`, {
+          description: `Round ${res.mergeFix.attempts} of ${res.mergeFix.maxRounds}.`,
+        });
+      } else {
+        toast.success(`Merged #${item.pr?.number}`);
+      }
       void queryClient.invalidateQueries({ queryKey: ["github"] });
     },
   });
