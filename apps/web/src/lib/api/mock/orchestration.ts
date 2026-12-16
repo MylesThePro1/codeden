@@ -1,9 +1,14 @@
 import {
   ConflictDecision,
+  type CrossProjectChangePreview,
+  type CrossProjectChangeResult,
+  type DeleteProjectGroupResponse,
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
   newSessionGoal,
+  type ProjectGroup,
+  type ProjectGroupStatus,
   type ProjectStatus,
   type SendOnceBatch,
   type SendOnceBatchesResponse,
@@ -142,6 +147,7 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     sessionId
       ? (world.snapshot.sessions.find((s) => s.id === sessionId)?.status ?? "failed")
       : null;
+  let groups: ProjectGroup[] = [];
   const refresh = (batch: SendOnceBatch): SendOnceBatch => ({
     ...batch,
     items: batch.items.map((item) => {
@@ -151,6 +157,59 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         : item;
     }),
   });
+  /** Start one mock session per part that `unassignedReason` lets through; shared by both sends. */
+  const startParts = (
+    parts: SendOncePart[],
+    unassignedReason: (part: SendOncePart) => string | null,
+  ) => {
+    const items: SendOnceBatch["items"] = [];
+    const unassigned: SendOnceBatch["unassigned"] = [];
+    for (const part of parts) {
+      const reason = unassignedReason(part);
+      if (reason || !part.projectId) {
+        unassigned.push({
+          partId: part.id,
+          text: part.text,
+          reason: reason ?? "No project assigned",
+        });
+        continue;
+      }
+      const sessionId = deps.createSession(
+        part.projectId,
+        part.text,
+        `request:${part.title ?? part.text.slice(0, 40)}`,
+      );
+      const status = partStatus(sessionId) ?? "queued";
+      items.push({
+        partId: part.id,
+        projectId: part.projectId,
+        projectName: part.projectName ?? null,
+        text: part.text,
+        title: part.title ?? null,
+        sessionId,
+        link: `/sessions/${sessionId}`,
+        status,
+        done: ["idle", "completed", "failed", "stopped"].includes(status),
+        error: null,
+      });
+    }
+    return { items, unassigned };
+  };
+  const groupOf = (groupId: string): ProjectGroup => {
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) throw new Error("Group not found");
+    return group;
+  };
+  const activeProjectOf = (projectId: string) => {
+    const project = activeProjects().find((p) => p.id === projectId);
+    if (!project) throw new Error(`No project ${projectId}`);
+    return project;
+  };
+  const assertGroupNameFree = (name: string, exceptId?: string) => {
+    if (groups.some((g) => g.id !== exceptId && g.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`A group named “${name}” already exists`);
+    }
+  };
 
   return {
     async updateSession(id, patch) {
@@ -304,35 +363,13 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
       async sendOnce(previewId, parts: SendOncePart[]) {
         const preview = previews.get(previewId);
         if (!preview) throw new Error("Preview not found");
-        const items: SendOnceBatch["items"] = [];
-        const unassigned: SendOnceBatch["unassigned"] = [];
-        for (const part of parts) {
-          if (!part.projectId) {
-            unassigned.push({ partId: part.id, text: part.text, reason: "No project assigned" });
-            continue;
-          }
-          const sessionId = deps.createSession(
-            part.projectId,
-            part.text,
-            `request:${part.title ?? part.text.slice(0, 40)}`,
-          );
-          const status = partStatus(sessionId) ?? "queued";
-          items.push({
-            partId: part.id,
-            projectId: part.projectId,
-            projectName: part.projectName ?? null,
-            text: part.text,
-            title: part.title ?? null,
-            sessionId,
-            link: `/sessions/${sessionId}`,
-            status,
-            done: ["idle", "completed", "failed", "stopped"].includes(status),
-            error: null,
-          });
-        }
+        const { items, unassigned } = startParts(parts, (part) =>
+          part.projectId ? null : "No project assigned",
+        );
         const batch: SendOnceBatch = {
           id: uid("sob"),
           originalText: preview.originalText,
+          ...(preview.groupId ? { groupId: preview.groupId } : {}),
           createdAt: now(),
           items,
           unassigned,
@@ -355,6 +392,154 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         const batch = batches.find((b) => b.id === batchId);
         if (!batch) throw new Error("Batch not found");
         return delay(refresh(batch));
+      },
+      async projectGroups() {
+        return delay({ groups });
+      },
+      async createProjectGroup(request) {
+        const name = request.name.trim();
+        assertGroupNameFree(name);
+        const projectIds = [...new Set(request.projectIds ?? [])];
+        for (const projectId of projectIds) activeProjectOf(projectId);
+        const group: ProjectGroup = {
+          id: uid("pg"),
+          name,
+          projectIds,
+          createdAt: now(),
+          updatedAt: now(),
+        };
+        groups = [...groups, group];
+        return delay(group);
+      },
+      async renameProjectGroup(groupId, name) {
+        const group = groupOf(groupId);
+        const clean = name.trim();
+        if (clean === group.name) return delay(group);
+        assertGroupNameFree(clean, groupId);
+        const next: ProjectGroup = { ...group, name: clean, updatedAt: now() };
+        groups = groups.map((g) => (g.id === groupId ? next : g));
+        return delay(next);
+      },
+      async deleteProjectGroup(groupId): Promise<DeleteProjectGroupResponse> {
+        groupOf(groupId);
+        groups = groups.filter((g) => g.id !== groupId);
+        return delay({ groupId, deleted: true });
+      },
+      async addProjectToGroup(groupId, projectId) {
+        const group = groupOf(groupId);
+        activeProjectOf(projectId);
+        if (group.projectIds.includes(projectId)) return delay(group);
+        const next: ProjectGroup = {
+          ...group,
+          projectIds: [...group.projectIds, projectId],
+          updatedAt: now(),
+        };
+        groups = groups.map((g) => (g.id === groupId ? next : g));
+        return delay(next);
+      },
+      async removeProjectFromGroup(groupId, projectId) {
+        const group = groupOf(groupId);
+        if (!group.projectIds.includes(projectId)) return delay(group);
+        const next: ProjectGroup = {
+          ...group,
+          projectIds: group.projectIds.filter((p) => p !== projectId),
+          updatedAt: now(),
+        };
+        groups = groups.map((g) => (g.id === groupId ? next : g));
+        return delay(next);
+      },
+      async projectGroupStatus(groupId): Promise<ProjectGroupStatus> {
+        const group = groupOf(groupId);
+        const all = new Map(world.snapshot.projects.map((p) => [p.id, p]));
+        const entries = group.projectIds.map((projectId) => {
+          const project = all.get(projectId);
+          if (!project) {
+            return {
+              projectId,
+              projectName: projectId,
+              archivedAt: null,
+              needsYouCount: 0,
+              status: null,
+            };
+          }
+          const status = projectStatus(projectId);
+          return {
+            projectId,
+            projectName: project.name,
+            archivedAt: project.archivedAt,
+            needsYouCount: status.inbox.open,
+            status,
+          };
+        });
+        return delay({
+          group,
+          projects: entries,
+          needsYouCount: entries.reduce((n, e) => n + e.needsYouCount, 0),
+          workingCount: entries.reduce(
+            (n, e) => n + (e.status ? e.status.running.length + e.status.queued.length : 0),
+            0,
+          ),
+          crossProjectBatches: batches
+            .filter((b) => b.groupId === groupId)
+            .slice(0, 5)
+            .map(refresh),
+        });
+      },
+      async previewCrossProjectChange(groupId, brief): Promise<CrossProjectChangePreview> {
+        const group = groupOf(groupId);
+        const active = group.projectIds.flatMap((projectId) => {
+          const project = activeProjects().find((p) => p.id === projectId);
+          return project ? [{ id: project.id, name: project.name }] : [];
+        });
+        if (!active.length) throw new Error("This group has no active projects to send to");
+        const preview: SendOncePreview = {
+          id: uid("so"),
+          originalText: brief,
+          parts: active.map((project) => ({
+            id: uid("sop"),
+            projectId: project.id,
+            projectName: project.name,
+            text: brief,
+            title: brief.slice(0, 80),
+            assigned: true,
+            reason: null,
+          })),
+          groupId,
+          createdAt: now(),
+        };
+        previews.set(preview.id, preview);
+        return delay({ groupId, groupName: group.name, preview });
+      },
+      async sendCrossProjectChange(groupId, previewId, parts): Promise<CrossProjectChangeResult> {
+        const group = groupOf(groupId);
+        const preview = previews.get(previewId);
+        if (!preview) throw new Error("Preview not found");
+        if (preview.groupId !== groupId) {
+          throw new Error("This preview was not planned from that group");
+        }
+        for (const part of parts) {
+          if (part.projectId && !group.projectIds.includes(part.projectId)) {
+            throw new Error("A part's project is not in this group");
+          }
+        }
+        const { items, unassigned } = startParts(parts, (part) =>
+          !part.projectId
+            ? "No project assigned"
+            : activeProjects().some((p) => p.id === part.projectId)
+              ? null
+              : "The project is gone or archived",
+        );
+        const batch: SendOnceBatch = {
+          id: uid("sob"),
+          originalText: preview.originalText,
+          groupId,
+          createdAt: now(),
+          items,
+          unassigned,
+        };
+        batches = [batch, ...batches];
+        previews.delete(previewId);
+        return delay({ groupId, previewId, batchId: batch.id, items, unassigned });
       },
     },
     github: {

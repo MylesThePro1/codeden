@@ -1,5 +1,6 @@
 import type { Session, Usage } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import { overThreshold } from "../sessions/auto-compact";
 import type { FactoryContext } from "./context";
 import { isBusy } from "./sessions";
 
@@ -17,10 +18,17 @@ export const ROUND_COMPACT_TOKENS = 60_000;
 
 /**
  * Whether a session whose provider last reported `usage` should be compacted before its next
- * round: its context is at least `ROUND_COMPACT_TOKENS`, or half its window when that is smaller.
- * Never when the provider reported no context size.
+ * round. With a user auto-compact threshold (`sessions.autoCompact`, #90) it is that share of the
+ * window — the user's rule replaces this one wherever CodeDen decides. Without one, the standing
+ * rule: its context is at least `ROUND_COMPACT_TOKENS`, or half its window when that is smaller.
+ * Never when the provider reported no context size (and, with a threshold, no window to take a
+ * share of).
  */
-export function compactBeforeRound(usage: Usage | null | undefined): boolean {
+export function compactBeforeRound(
+  usage: Usage | null | undefined,
+  thresholdPercent?: number | null,
+): boolean {
+  if (thresholdPercent != null) return overThreshold(usage, thresholdPercent);
   const used = usage?.contextTokens;
   if (used === undefined) return false;
   const window = usage?.contextWindow;
@@ -43,7 +51,8 @@ export async function wakeForRound(
   who: string,
 ): Promise<void> {
   const usage = ctx.repo.find(session.id)?.usage;
-  if (!isBusy(session) && compactBeforeRound(usage)) {
+  const thresholdPercent = ctx.settings.get().sessions.autoCompact.thresholdPercent;
+  if (!isBusy(session) && compactBeforeRound(usage, thresholdPercent)) {
     if (await ctx.sessions.compact(session.id)) {
       ctx.log?.(`factory: ${who}: compacting its context (${usage?.contextTokens} tokens) first`);
     }

@@ -31,6 +31,8 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { GithubServicePort } from "./orchestration/github-port";
+import { ModelHealth } from "./orchestration/model-health";
+import { ModelHealthStore } from "./orchestration/model-health-store";
 import {
   type OrchestrationOptions,
   OrchestrationService,
@@ -41,6 +43,7 @@ import { FactoryPreviews } from "./preview/preview";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
+import { findModel } from "./providers/model-choice";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -49,6 +52,7 @@ import {
   singleRunner,
 } from "./runner-port";
 import type { SecretStore } from "./secrets";
+import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
@@ -57,6 +61,7 @@ import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
+import { PrWatchService } from "./sessions/pr-watch";
 import { QuestionBroker } from "./sessions/questions";
 import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
@@ -143,6 +148,8 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** Shorter auto-compact waits and clock (tests). */
+  autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
   log?: (message: string) => void;
@@ -216,8 +223,12 @@ export interface AppServices {
   generatedImages: GeneratedImages;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
+  /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
+  prWatch: PrWatchService;
   /** Continues agent sessions after transient failures and usage limits. */
   autoRetry: AutoRetry;
+  /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
+  autoCompact: AutoCompact;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
@@ -341,6 +352,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    log: opts.log,
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -435,6 +447,37 @@ export function createServices(opts: ServicesOptions): AppServices {
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
   });
+  // Model health (#80): one registry for the whole server, persisted in `model_health`.
+  // The probe honours `capabilities.healthProbe`: a minimal one-shot request (OpenCode's
+  // shares its one utility server) or, where that is all there is, the provider's catalog.
+  // A provider with neither is never declared recovered on a guess.
+  const modelHealth = new ModelHealth({ store: new ModelHealthStore(opts.db) });
+  const healthOneShot = runnerOneShot(opts.runner);
+  const healthProbe = async (target: {
+    provider: string;
+    model: string | null;
+  }): Promise<boolean> => {
+    const provider = opts.runner.providers().find((p) => p.id === target.provider);
+    if (!provider) return false;
+    if (provider.capabilities.healthProbe === "one-shot") {
+      try {
+        const text = await healthOneShot.oneShot(target.provider, {
+          prompt: "Reply with OK.",
+          model: target.model ?? undefined,
+          timeoutMs: 15_000,
+        });
+        return text.trim().length > 0;
+      } catch {
+        return false;
+      }
+    }
+    if (provider.capabilities.healthProbe === "catalog") {
+      return target.model
+        ? findModel(provider, target.model) !== undefined
+        : provider.models.length > 0;
+    }
+    return false;
+  };
   const orchestration = new OrchestrationService({
     db: opts.db,
     store: opts.store,
@@ -452,6 +495,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The factory is created below; a role's fallback and the digest ask it when needed.
     readyProviders: async () =>
       (await factory.providerChoices()).flatMap((c) => (c.runnable ? [c.id] : [])),
+    modelHealth,
+    healthProbe,
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     options: opts.orchestration,
     log: opts.log,
@@ -645,6 +690,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       trustedAuthors,
       log: opts.log,
     }),
+    prWatch: new PrWatchService({
+      store: opts.store,
+      repo: sessionRepo,
+      send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      trustedAuthors,
+      log: opts.log,
+    }),
     providerHistory,
     checksLoop,
     goalLoop,
@@ -656,6 +708,16 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
+      log: opts.log,
+    }),
+    autoCompact: new AutoCompact({
+      store: opts.store,
+      repo: sessionRepo,
+      settings: () => opts.settings.get(),
+      compact: (id) => sessions.compact(id),
+      hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      isChecking: (id) => checksLoop.isRunning(id),
+      ...opts.autoCompact,
       log: opts.log,
     }),
     configFiles: new ConfigFiles({

@@ -23,7 +23,12 @@ export {
 export { classifyOpenCodeError } from "./errors";
 export { locateOpenCode, nativeBehindShim } from "./locate";
 export { OpenCodeEventMapper } from "./mapper";
-export { fallbackOpenCodeModels, modelInfoFromOpenCode, openCodeModelList } from "./models";
+export {
+  fallbackOpenCodeModels,
+  modelInfoFromOpenCode,
+  openCodeModelList,
+  usableSubProviders,
+} from "./models";
 export { OPENCODE_UTILITY_MODEL, OpenCodeUtilityModel } from "./one-shot";
 export { guardPluginSource, HIDDEN_ENV_VARS } from "./plugin";
 export { OpenCodePolicy } from "./policy";

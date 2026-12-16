@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import type { ModelInfo } from "@codeden/contracts";
 import type { ResolvedCommand } from "../util/exec";
@@ -16,6 +17,12 @@ export interface OpenCodeProbe {
   providers: OcProvider[];
   /** Integrations with a saved, active credential (`opencode auth login`). */
   connected: string[];
+  /**
+   * Fingerprint of the active credential entries (#63): hashed ids, never secrets.
+   * Changes when a credential entry is replaced (signing in again for the same
+   * integration), even though the integration id stays the same.
+   */
+  loginFingerprint?: string;
   models: ModelInfo[];
 }
 
@@ -84,16 +91,20 @@ async function run(
         deadlineMs: Math.min(opts.catalog?.deadlineMs ?? CATALOG_DEADLINE_MS, left),
       }),
     ]);
-    const connected = [
-      ...new Set(
-        (credentials.data ?? []).filter((x) => x.active !== false).map((x) => x.integrationID),
-      ),
-    ];
+    const active = (credentials.data ?? []).filter((x) => x.active !== false);
+    const connected = [...new Set(active.map((x) => x.integrationID))];
+    const fingerprintInput = active
+      .map((x) => `${x.integrationID}:${x.id}`)
+      .sort()
+      .join(",");
     return {
       version: typeof info?.version === "string" ? info.version : null,
       providers: catalog.providers,
       connected,
-      models: openCodeModelList(catalog.models, catalog.providers, catalog.defaultModel),
+      ...(fingerprintInput
+        ? { loginFingerprint: createHash("sha256").update(fingerprintInput).digest("hex") }
+        : {}),
+      models: openCodeModelList(catalog.models, catalog.providers, catalog.defaultModel, connected),
     };
   } finally {
     await server.close();

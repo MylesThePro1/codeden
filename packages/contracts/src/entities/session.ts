@@ -134,6 +134,13 @@ export const Session = z.object({
    */
   planMode: z.boolean().optional(),
   /**
+   * Opt-in pull-request watch (#93): CodeDen watches the session's PR and wakes the session
+   * with a notice (never an instruction, merge or comment) when its checks or review state
+   * change or it conflicts, merges or closes. Absent means off, so a session is watched only
+   * when the user turned it on; while on, it replaces `prFeedback` for this session.
+   */
+  prWatch: z.boolean().optional(),
+  /**
    * The project's checks, frozen when the session was created, and whether it keeps going
    * until they pass (§9 Project checks). Absent or null: the project had no checks then (or the
    * session predates them), so there is nothing to run.

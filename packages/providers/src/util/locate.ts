@@ -22,6 +22,12 @@ export interface ExecutableLookup {
   version: string | null;
   /** Copies found before the working one (or all of them) that do not run. */
   broken: BrokenExecutable[];
+  /**
+   * Copies found on disk whose check could not finish (a `--version` timeout, #123): present,
+   * but neither proven running nor proven broken. Absent when every copy was settled. A lookup
+   * with no `command` and only these proves nothing about absence.
+   */
+  unverified?: BrokenExecutable[];
 }
 
 /** Result of checking that a copy runs. */
@@ -103,6 +109,7 @@ export async function findExecutable(
 ): Promise<ExecutableLookup> {
   const win = (opts.platform ?? process.platform) === "win32";
   const broken: BrokenExecutable[] = [];
+  const unverified: BrokenExecutable[] = [];
   /** Copies that run but are older than `minVersion`, in the order found. */
   const outdated: { command: ResolvedCommand; version: string | null; key?: string }[] = [];
   for (const file of candidateFiles(name, opts)) {
@@ -115,7 +122,9 @@ export async function findExecutable(
     const command = classify(file, win);
     const result = await validateCached(command, [file, seen.target], opts);
     if (!result.ok) {
-      broken.push({ path: file, reason: result.reason });
+      // A check that could not finish (a timeout) leaves the copy present but unverified:
+      // under load or wedged, that is no proof the copy is broken, let alone absent (#123).
+      (result.retry ? unverified : broken).push({ path: file, reason: result.reason });
       continue;
     }
     const key = cacheKey([file, seen.target]);
@@ -125,14 +134,21 @@ export async function findExecutable(
     }
     if (key !== undefined) passedOver.delete(key);
     for (const old of outdated) if (old.key !== undefined) passedOver.add(old.key);
-    return { command, version: result.version, broken };
+    return { command, version: result.version, broken, ...unverifiedField(unverified) };
   }
   // Nothing meets the minimum: the first old copy is all there is, and callers report it.
   for (const old of outdated) if (old.key !== undefined) passedOver.delete(old.key);
   const [first] = outdated;
   return first
-    ? { command: first.command, version: first.version, broken }
-    : { version: null, broken };
+    ? { command: first.command, version: first.version, broken, ...unverifiedField(unverified) }
+    : { version: null, broken, ...unverifiedField(unverified) };
+}
+
+/** The `unverified` field, present only when a copy could not be checked. */
+function unverifiedField(unverified: readonly BrokenExecutable[]): {
+  unverified?: BrokenExecutable[];
+} {
+  return unverified.length > 0 ? { unverified: [...unverified] } : {};
 }
 
 function meets(version: string | null, min: string): boolean {

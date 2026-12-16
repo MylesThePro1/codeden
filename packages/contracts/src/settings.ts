@@ -151,6 +151,15 @@ export const Settings = z.object({
        */
       autoSwitchOnLimit: z.boolean().default(true),
       /**
+       * Automatic model health checks (#80): a model that failed (usage limit or unavailable
+       * endpoint) is benched, probed cheaply once its cooldown expires, and a working higher
+       * model in the role's ordered list takes the session back at a turn boundary, after a
+       * minimum dwell on the current model. Off: no probing and no switching back up this way
+       * (the down-switch above still applies, and a role still returns once a usage limit
+       * resets). Health never overrides the data policy, per-model limits or read-only gates.
+       */
+      autoHealthSwitch: z.boolean().default(true),
+      /**
        * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
        * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
        * them, and starting a session on one is refused. Sessions already on one keep working.
@@ -349,6 +358,30 @@ export const Settings = z.object({
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.
        */
       autoRetry: z.boolean().default(true),
+      /**
+       * Compact a session by itself when its context grows too large (#90, §7.1 Compaction): the
+       * compaction is an ordinary turn of its own, so its cost lands in the usage ledger like any
+       * other. Both parts are off until the user sets them, so nothing changes for sessions whose
+       * settings predate this.
+       */
+      autoCompact: z
+        .object({
+          /**
+           * After a turn, compact when the context the provider last reported is at least this
+           * share of its window (a percent, 1–100). Null (default): the provider's own
+           * compaction, and CodeDen compacts only where it already did (a factory's scout rounds
+           * keep their existing rule). Set: this share replaces that rule wherever CodeDen
+           * decides when to compact.
+           */
+          thresholdPercent: z.int().min(1).max(100).nullable().default(null),
+          /**
+           * Also compact a session that has sat idle this long (minutes) — at or over the
+           * threshold above, or at any reported size when no threshold is set. Null (default):
+           * never compact an idle session by itself; an unused summary still costs tokens.
+           */
+          idleMinutes: z.int().min(1).max(1440).nullable().default(null),
+        })
+        .prefault({}),
     })
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */

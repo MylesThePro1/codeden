@@ -115,7 +115,7 @@ export const UpdateProjectRequest = z.object({
   pinned: z.boolean().optional(),
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
-  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10). */
+  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10; `false` is the #81 open/free-models opt-in). */
   blockTrainingModels: z.boolean().optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
@@ -193,6 +193,12 @@ export const StartSessionRequest = z.object({
    * plan is approved. Agent sessions on a provider with `capabilities.planMode` only.
    */
   planMode: z.boolean().optional(),
+  /**
+   * Watch the session's pull request (#93): a notice wakes the session when its checks,
+   * review or conflict state changes, and when it merges or closes. Notice only: the watch
+   * never merges, comments or pushes. Agent sessions the user started only.
+   */
+  prWatch: z.boolean().optional(),
   /**
    * Keep going until checks pass (§9 Project checks): after each turn CodeDen runs the project's
    * checks and sends failures back to the agent. Agent sessions in a project with checks only;
@@ -361,6 +367,22 @@ export const SessionStartMeta = z.object({
    * Absent: recorded before labels existed (counts as not `may-train`).
    */
   modelTraining: ModelTraining.optional(),
+  /**
+   * Audit record (#81): present when this session runs (or was switched onto) a model known to
+   * may train because the project opted in ("Allow open/free models on private projects",
+   * `blockTrainingModels: false`). Identifiers only — never prompt or config data. Absent: the
+   * model does not may-train, the project blocks it, or the start predates the record.
+   */
+  mayTrainAllowed: z
+    .object({
+      projectId: Id,
+      projectName: z.string(),
+      provider: z.string(),
+      /** The resolved model id run (the provider default's id when the choice followed it). */
+      model: z.string().nullable(),
+      at: Timestamp,
+    })
+    .optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
 });

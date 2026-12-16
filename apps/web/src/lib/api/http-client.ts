@@ -6,6 +6,7 @@ import {
   CliUpdateStatus,
   CompactSessionResponse,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DisconnectGithubResponse,
   DismissInboxResponse,
@@ -164,9 +165,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     exportSession: (id) =>
       get(`/sessions/${enc(id)}/export`, (v) => SessionTranscriptExport.parse(v)),
     queue: httpQueueApi(http),
-    searchTranscripts: ({ q, projectId, role, includeArchived, cursor, limit }) => {
+    searchTranscripts: ({ q, projectId, sessionId, role, includeArchived, cursor, limit }) => {
       const params = new URLSearchParams({ q });
       if (projectId) params.set("projectId", projectId);
+      if (sessionId) params.set("sessionId", sessionId);
       if (role) params.set("role", role);
       if (includeArchived === false) params.set("includeArchived", "false");
       if (cursor) params.set("cursor", cursor);
@@ -212,6 +214,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
+    dailyControlSummary: () => get("/control/daily-summary", (v) => DailyControlSummary.parse(v)),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),

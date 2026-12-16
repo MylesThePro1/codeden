@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useLayoutStore } from "@/stores/layout";
+import { PromptJump } from "./prompt-jump";
 import { SessionGithubBadges } from "./session-github-badges";
 
 function Chip({
@@ -251,6 +252,7 @@ export const ThreadHeader = memo(function ThreadHeader({
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <PromptJump sessionId={session.id} />
         {running && (
           <Tooltip>
             <TooltipTrigger asChild>

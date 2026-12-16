@@ -2,6 +2,7 @@ import {
   type FactoryAdmitRequest,
   FactoryDigest,
   type FactoryDismissRequest,
+  type FactoryDueRequest,
   type FactoryFileFollowUpRequest,
   type FactoryItem,
   FactoryItemResponse,
@@ -9,7 +10,9 @@ import {
   type FactoryLesson,
   FactoryLessonResponse,
   FactoryLoop,
+  FactoryModelScores,
   FactoryPreview,
+  FactoryProofResponse,
   type FactoryRetryOptions,
   FactoryScorecard,
   FactoryScreenshots,
@@ -44,11 +47,18 @@ export interface FactoryApi {
   item(projectId: string, itemId: string): Promise<FactoryItemResponse>;
   /** Recent browser captures for the factory floor. */
   screenshots(projectId: string): Promise<FactoryScreenshots>;
+  /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live. */
+  proof(): Promise<FactoryProofResponse>;
   /**
    * The scorecard: first-pass merges, revise rounds, reverts, cost and time to merge by builder
    * and reviewer (provider and model) over the work that finished in the last `days`.
    */
   scorecard(projectId: string, days: ScorecardDays): Promise<FactoryScorecard>;
+  /**
+   * The Control page's model scores (#35): accepted, sent back and failed per provider and
+   * model across every project, builder and reviewer separate, over the last `days`.
+   */
+  modelScores(days: ScorecardDays): Promise<FactoryModelScores>;
   /** Time per step of each pipeline (elapsed and agent time) over the last 7 or 30 days or all time. */
   stepTimes(projectId: string, range: StepTimeRange): Promise<FactoryStepTimes>;
   /** Where one item's time went, step by step, all time. */
@@ -119,6 +129,8 @@ export interface FactoryApi {
     itemId: string,
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem>;
+  /** Set or clear an item's due date (#31): `dueAt: null` clears it (and its due warning). */
+  setDue(projectId: string, itemId: string, req: FactoryDueRequest): Promise<FactoryItem>;
   /**
    * Forget one of the lessons the factory's reviewers recorded: it leaves the briefs and is never
    * learned again. 404 `lesson_not_found`.
@@ -167,8 +179,11 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     item: (id, itemId) =>
       get(`${p(id)}/factory/items/${enc(itemId)}`, (v) => FactoryItemResponse.parse(v)),
     screenshots: (id) => get(`${p(id)}/factory/screenshots`, (v) => FactoryScreenshots.parse(v)),
+    proof: () => get("/factory/proof", (v) => FactoryProofResponse.parse(v)),
     scorecard: (id, days) =>
       get(`${p(id)}/factory/scorecard?days=${days}`, (v) => FactoryScorecard.parse(v)),
+    modelScores: (days) =>
+      get(`/factory/model-scores?days=${days}`, (v) => FactoryModelScores.parse(v)),
     stepTimes: (id, range) =>
       get(`${p(id)}/factory/step-times?range=${range}`, (v) => FactoryStepTimes.parse(v)),
     itemStepTimes: (id, itemId) =>
@@ -198,6 +213,7 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     dismiss: (id, itemId, req = {}) =>
       post(`${p(id)}/factory/items/${enc(itemId)}/dismiss`, req, item),
     decideSpec: (id, itemId, req) => post(`${p(id)}/factory/items/${enc(itemId)}/spec`, req, item),
+    setDue: (id, itemId, req) => post(`${p(id)}/factory/items/${enc(itemId)}/due`, req, item),
     forgetLesson: (id, lessonId) =>
       call(
         "DELETE",

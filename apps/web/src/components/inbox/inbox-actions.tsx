@@ -200,6 +200,30 @@ export function InboxActions({ item }: { item: InboxItem }) {
           {dismissButton}
         </>
       );
+    case "due_warning": {
+      // One item's due-date warning (`inbox:factory-due:<itemId>`): open the item, where its
+      // due date is shown and can be set or cleared.
+      const itemId = item.id.replace(/^inbox:factory-due:/, "");
+      return (
+        <>
+          {item.projectId && itemId !== item.id && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void navigate({
+                  to: "/projects/$projectId/factory/$itemId",
+                  params: { projectId: item.projectId as string, itemId },
+                })
+              }
+            >
+              <Eye /> Open item
+            </Button>
+          )}
+          {dismissButton}
+        </>
+      );
+    }
     case "setup_change":
       return (
         <>

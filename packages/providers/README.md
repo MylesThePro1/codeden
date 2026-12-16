@@ -104,7 +104,7 @@ OpenCode has no OS sandbox. Its sessions get permission rules that make every `e
 
 ## Image generation (`src/image/`, §12.5)
 
-`ImageEngine` (`id`, `detect()`, `generate()`) with three engines. Each writes the files itself and throws only `ImageGenerationError` (`code`: `unavailable`, `invalid_request`, `auth`, `rate_limited`, `content_policy`, `timeout`, `aborted`, `no_image`, `provider_error`, `io`; plus `retryable` and `details.retryAfter`). Every call takes an `AbortSignal` and a `timeoutMs`.
+`ImageEngine` (`id`, `detect()`, `generate()`) with three engines. Each writes the files itself and throws only `ImageGenerationError` (`code`: `unavailable`, `invalid_request`, `auth`, `forbidden`, `rate_limited`, `content_policy`, `timeout`, `aborted`, `no_image`, `provider_error`, `io`; plus `retryable` and `details.retryAfter`). Every call takes an `AbortSignal` and a `timeoutMs`.
 
 | Engine | How | Default model | References |
 |---|---|---|---|

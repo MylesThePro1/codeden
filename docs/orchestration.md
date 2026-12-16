@@ -46,6 +46,16 @@ The **Control** page (in the sidebar) sends one instruction to several projects 
 
 Sending starts one agent session per assigned part in its project and returns the session ids, so every part is tracked work with its own link. The Control page keeps the batch in one place and follows each part's status (queued, working, needs you, done, failed) until it is done. Batches are stored in CodeDen's event log, so a restart or a reload keeps them; the preview itself is a draft until it is sent.
 
+## Project groups
+
+The Control page also groups related projects. A group is your own organisation: a name and an ordered list of projects that you create, rename and add projects to or remove them from. A group changes nothing about how each project's factory or sessions run — no project reads its groups. Removing a project from a group deletes no work, sessions or history in it, and deleting a group likewise leaves its projects untouched.
+
+Each group shows its projects together: every project's status and open inbox count (what needs you there), running and queued work, and recent outcomes, without opening each project. A project archived after it joined the group stays in the list, marked archived.
+
+From a group you can plan a cross-project change: write one brief and CodeDen makes one part per active project in the group, each carrying the brief. Edit any part, then send — exactly as Send once sends, with one tracked session per part followed until done. The sent batch carries the group's id, so the group's view lists the changes sent from it with every part's live status. A part can only go to a project in the group; one whose project was archived since the preview is reported unassigned instead of started, as Send once reports it.
+
+Below Send once, **Model scores** shows factory work accepted, sent back and failed per provider and model across every project, builders and reviewers separate, over a selectable 7, 30 or 90 day window. See [the scorecard](software-factory.md#the-scorecard).
+
 ## Status digests
 
 Every time the orchestrator or a PM wakes (you message it, a notice arrives, another role asks it something), CodeDen prepends a fresh, compact status block to its input, so it knows the current state without spending a tool call:

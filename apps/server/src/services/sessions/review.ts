@@ -190,6 +190,8 @@ export function reviewPlan(
     // A reviewer reads and runs checks; it never edits, commits or pushes (§11.2).
     autonomy: "read_only",
     planMode: false,
+    // A reviewer never babysits the source's PR (#93).
+    prWatch: false,
     // A reviewer runs checks itself; it has nothing to fix, so the loop stays off.
     checks: freezeChecks(project.path, "agent", { untilPass: false }),
     status: "starting",

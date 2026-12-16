@@ -69,6 +69,7 @@ export function workItem(
     note: i.note,
     failureKind: i.failureKind,
     stepSince: i.stepSince,
+    dueAt: i.dueAt,
     mergedAt: i.mergedAt,
     finishedAt: i.finishedAt,
     ownedPr: owned,
@@ -115,7 +116,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   // In the order free agents take them; parked ones are listed as held instead (`hold.ts`).
   const waiting = all
     .filter((i) => WAITING_STAGES.includes(i.stage) && !itemHeld(ctx, i))
-    .sort(queueOrder);
+    .sort((a, b) => queueOrder(a, b, ctx.now()));
   const active = all.filter((i) => ACTIVE_STAGES.includes(i.stage));
   const done = all.filter((i) => DONE_STAGES.includes(i.stage)).slice(0, 30);
   const ignored = all.filter((i) => i.stage === "ignored").slice(0, 30);

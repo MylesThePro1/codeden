@@ -1,6 +1,7 @@
 import type { WorkType } from "@codeden/contracts";
 import { AlertTriangle, Coins, ListChecks, RotateCcw, ShieldAlert, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
+import { DuePill } from "@/components/factory/due-date";
 import { capText, costText, costTitle, hasCost, nearCap } from "@/components/factory/item-cost";
 import { PR_STATE_LABEL, TYPE_LABEL } from "@/components/factory/meta";
 import { ageShort } from "@/lib/format";
@@ -166,8 +167,13 @@ export function ViewCardButton({
       <div className="mt-2 line-clamp-3 text-sm leading-snug font-medium wrap-anywhere">
         {w.title}
       </div>
-      {(w.attempts > 0 || pr || checks || cost) && (
+      {(w.attempts > 0 || pr || checks || cost || w.dueAt) && (
         <div className="mt-1 flex flex-wrap items-center gap-1">
+          <DuePill
+            dueAt={w.dueAt}
+            now={now}
+            finished={["merged", "reverted", "rejected", "failed", "escalated"].includes(w.stage)}
+          />
           {w.attempts > 0 && (
             <Pill tone="person" title={`Revise round ${w.attempts}`}>
               <RotateCcw className="size-2.5" aria-hidden /> {w.attempts}

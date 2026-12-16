@@ -29,6 +29,12 @@ export const InboxItemKind = z.enum([
    */
   "spot_check",
   /**
+   * A factory work item whose due date (#31) is within 24 hours or past: one notice per item and
+   * due date ("Due soon: …", then "Overdue: …" in the same item), resolved when the due date is
+   * cleared or the item finishes. Nothing waits on it.
+   */
+  "due_warning",
+  /**
    * `.codeden/project.json` setup commands that changed since a person last saw them (§9 setup
    * scripts): held in new worktrees until the user allows them. One item per project and command
    * list, so a change asks once. Resolved: allowed, they run in new worktrees from then on.

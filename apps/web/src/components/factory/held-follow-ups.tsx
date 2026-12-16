@@ -65,7 +65,7 @@ export function HeldFollowUps({
           {label}
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-96 gap-0 p-0">
+      <PopoverContent className="w-96 max-w-[calc(100vw-2rem)] gap-0 p-0">
         <div className="border-b border-border px-3 py-2">
           <div className="text-[13px] font-medium">Held review follow-ups</div>
           <p className="mt-0.5 text-2xs text-muted-foreground">{HELD_FOLLOW_UPS_HELP}</p>
