@@ -1,0 +1,33 @@
+PR #143 review fixes (6fdf13a5) — evidence summary
+
+Rebased onto current main (session-host conflict: lazyMcp + bootLimit both kept; conversion runs inside main's boot slot).
+
+BLOCKING fixed + tested: LazyMcpHost owns the process from spawn (pid + startedAt recorded pre-handshake,
+supervised at spawn); any start failure/timeout kills the whole tree. Test: handshake-hanging fixture
+spawning a grandchild — after connect timeout, server pid AND grandchild pid are dead, pidOf null.
+
+Minors:
+- Surrogate-safe cuts (sliceToolTextForBudget in contracts): emoji straddling the 32k cut is dropped whole;
+  CJK cuts clean. Tests in contracts + runner (edge tool).
+- Total-result cap MCP_TOOL_OUTPUT_TOTAL_CHARS=262,144 incl. non-text: many-blocks and 300k-image tests
+  return notice-only with full payload in file. No unbounded path.
+- Cache: keyed by runner id + resolved spec hash; config change = miss, Test re-warm overwrites,
+  persists across restart — all tested. Stated in tool-cache.ts, DESIGN, agent-config.md.
+- No .codeden fallback: outputs go to artifacts/<session>/mcp-output/ (session artifactsDir or
+  <runnerHome>/artifacts/<sessionId>/mcp-output), same retention as other session artifacts.
+- Notice trust: McpOutputs only stores files inside the session mcp-output folder whose bytes match
+  the host manifest (name+SHA-256). Tests: forged path outside folder refused; swapped content refused.
+- Release in finally: SessionHost.stop releases lazy servers even when close() throws (tested, pid dead).
+- Missing tests added: busy refcount (single + concurrent slow calls past idle timeout, same pid),
+  started-server release on stop (SessionHost stub), pid/start-time ownership (stopTree spy: pid +
+  startedAt inside spawn window).
+- Multi-runner scoping: cache hash includes runner scope (journal runnerId in production wiring);
+  cross-scope miss tested on same home.
+- Fake honesty: mcpLazyStart/mcpOutputBudget removed from Fake (mcp:false); tests use an honest stub
+  adapter declaring the flags with mcp:true.
+
+Exact counts (post-rebase):
+- packages/contracts/test: 73 files, 516 tests passed
+- Targeted combined: mcp-lazy 17 + mcp-proxy 3 + mcp-outputs 5 + mcp-output 4 + fake 10 = 39 passed
+- opencode-session (#53): 42/42 with raised timeouts
+- typecheck: all packages pass; lint: pass (1 pre-existing warning in main prompt-jump.ts)
