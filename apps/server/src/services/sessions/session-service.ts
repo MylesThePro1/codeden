@@ -14,6 +14,8 @@ import type {
   RespondRequest,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindSessionRequest,
+  RewindSessionResponse,
   RoleDefaults,
   SendMessageRequest,
   SendMessageResponse,
@@ -31,6 +33,7 @@ import {
   type Project,
   projectBlocksTraining,
 } from "@codeden/contracts";
+import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -60,7 +63,7 @@ import {
 import type { UtilityService } from "../utility";
 import { assertProjectActive, inArchivedProject } from "./archived-project";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
-import { freezeChecks, roundAfter, withRound } from "./checks";
+import { freezeAppTest, freezeChecks, roundAfter, withRound } from "./checks";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
 import { planFork } from "./fork";
@@ -76,11 +79,14 @@ import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
+import { performRewind, rewindRefusal } from "./rewind";
 import { sweepStalledStarts as sweepStarts } from "./start-progress";
 import { startWorkspace } from "./start-workspace";
 
 export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
+  /** The event log: a rewind's divider notice is written into the turn it landed on. */
+  store: EventStore;
   projects: ProjectService;
   inbox: InboxService;
   artifacts: ArtifactService;
@@ -658,6 +664,46 @@ export class SessionService {
       if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
     }
     return { status: "compacting" };
+  }
+
+  /**
+   * In-place rewind (`./rewind`): this session continues from the end of an earlier turn —
+   * code, conversation, or both — with a guided summary compaction after it when
+   * `summarizeFocus` was asked for. Refused while a turn runs, checks run or messages wait,
+   * and on providers that can't rewind a conversation (disabled with that reason, never
+   * simulated). Messages sent meanwhile queue and go to the rewound conversation.
+   */
+  async rewind(id: string, req: RewindSessionRequest): Promise<RewindSessionResponse> {
+    const session = this.deps.repo.get(id);
+    assertProjectActive(this.deps.projects, session);
+    if (this.deps.repo.moving(id)) {
+      throw conflict("Workspace transition in progress. Retry when it finishes.", "workspace_busy");
+    }
+    const provider = this.provider(session.provider, id);
+    const refusal = rewindRefusal(session, provider, req, {
+      delivering: this.delivering.has(id),
+      queued: this.deps.outbox.count(id),
+      checking: this.checkRuns?.isRunning(id) ?? false,
+    });
+    if (refusal) throw refusal;
+    this.delivering.add(id);
+    try {
+      return await performRewind(
+        {
+          repo: this.deps.repo,
+          store: this.deps.store,
+          projects: this.deps.projects,
+          launcher: this.deps.launcher,
+          runnerOf: (s) => this.runnerOf(s),
+          provider,
+        },
+        session,
+        req,
+      );
+    } finally {
+      this.delivering.delete(id);
+      if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
+    }
   }
 
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
@@ -1317,6 +1363,7 @@ export class SessionService {
       }),
       // A verified goal from the first turn on (#85).
       ...(req.goal ? { goal: newSessionGoal(req.goal, now) } : {}),
+      appTest: freezeAppTest(project?.path, req.role),
       status: work.queued ? "queued" : "starting",
       cwd: project?.path ?? ".",
       worktreePath: null,

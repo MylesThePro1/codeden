@@ -30,6 +30,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
       extraRoots: opts.additionalDirectories,
       ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
       ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
+      ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
     },
     opts.readOnly ?? false,

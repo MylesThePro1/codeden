@@ -261,6 +261,11 @@ export interface ModelScoreChoices {
  * seeds a row for each model a project's settings currently choose, so one with no finished
  * work in the window is present with `finished` 0 (no data), not absent or read as a row of
  * work with no failures.
+ *
+ * `resolveModel` canonicalizes a model id through the provider's catalog (an alias and the
+ * full id it runs are one model). It is applied to both sides — the model a session reported
+ * and the model a project's settings choose — so alias variants of one model never split
+ * into two rows or duplicate a choice as a no-data row. The default leaves ids as reported.
  */
 export function modelScores(
   items: FactoryItem[],
@@ -268,21 +273,30 @@ export function modelScores(
   now: Date,
   days: ScorecardDays,
   choices: ModelScoreChoices = { builders: [], reviewers: [] },
+  resolveModel: (provider: string, model: string | null) => string | null = (_provider, model) =>
+    model,
 ): FactoryModelScores {
   const end = now.getTime();
   const since = end - days * DAY_MS;
+  const canonical = (a: ScorecardAgent | null): ScorecardAgent | null =>
+    a ? { ...a, model: resolveModel(a.provider, a.model) } : a;
   const builders = new Map<string, ModelTally>();
   const reviewers = new Map<string, ModelTally>();
-  for (const c of choices.builders) modelTally(builders, c.agent).projectIds.add(c.projectId);
-  for (const c of choices.reviewers) modelTally(reviewers, c.agent).projectIds.add(c.projectId);
+  for (const c of choices.builders)
+    modelTally(builders, canonical(c.agent)).projectIds.add(c.projectId);
+  for (const c of choices.reviewers)
+    modelTally(reviewers, canonical(c.agent)).projectIds.add(c.projectId);
   let finished = 0;
   for (const item of items) {
     const outcome = scorecardOutcome(item, since, end);
     if (!outcome) continue;
     finished++;
     const rows = [
-      modelTally(builders, agent(item.builderProvider, item.builderSessionId, models)),
-      modelTally(reviewers, agent(item.reviewerProvider, item.reviewerSessionId, models)),
+      modelTally(builders, canonical(agent(item.builderProvider, item.builderSessionId, models))),
+      modelTally(
+        reviewers,
+        canonical(agent(item.reviewerProvider, item.reviewerSessionId, models)),
+      ),
     ];
     for (const row of rows) {
       row.reviseRounds += item.attempts;
@@ -320,17 +334,19 @@ export function modelScores(
 }
 
 /**
- * `GET /api/factory/model-scores`: every project's counted items and the models of their
- * builder and reviewer sessions (looked up by id, as `buildScorecard`), plus the builder and
- * reviewer models each project's saved tuning currently chooses — the primary choice and the
- * fallback models new work may start on — so a chosen model with no finished work in the
- * window still has a row to read as no data.
+ * `GET /api/factory/model-scores`: every non-archived project's counted items and the models
+ * of their builder and reviewer sessions (looked up by id, as `buildScorecard`), plus the
+ * builder and reviewer models each project's saved tuning currently chooses — the primary
+ * choice and the fallback models new work may start on — so a chosen model with no finished
+ * work in the window still has a row to read as no data. Archived projects are excluded, as
+ * they are from the snapshot the Control page reads its project names from: their ids would
+ * otherwise surface with no name to show.
  */
 export function buildModelScores(
   ctx: Pick<FactoryContext, "projects" | "now" | "store" | "repo" | "sessions">,
   days: ScorecardDays,
 ): FactoryModelScores {
-  const projects = ctx.projects.list({ includeArchived: true });
+  const projects = ctx.projects.list();
   const now = ctx.now();
   const end = now.getTime();
   const since = end - days * DAY_MS;
@@ -342,24 +358,10 @@ export function buildModelScores(
     );
     const tuning = ctx.store.loop(project.id)?.tuning;
     if (!tuning) continue;
-    // A chosen alias (`opus`) and the full id its sessions report (`claude-opus-4-5`) are one
-    // model: seed the row under the id sessions report, or it would read as no data beside
-    // the same model's finished work.
-    const resolved = (provider: string, model: string | null): string | null => {
-      if (!model) return model;
-      const entry = ctx.sessions.models(provider).find((m) => m.id === model);
-      return entry?.resolvedId ?? model;
-    };
     const builder = (agentFields: ScorecardAgent) =>
-      choices.builders.push({
-        agent: { ...agentFields, model: resolved(agentFields.provider, agentFields.model) },
-        projectId: project.id,
-      });
+      choices.builders.push({ agent: agentFields, projectId: project.id });
     const reviewer = (agentFields: ScorecardAgent) =>
-      choices.reviewers.push({
-        agent: { ...agentFields, model: resolved(agentFields.provider, agentFields.model) },
-        projectId: project.id,
-      });
+      choices.reviewers.push({ agent: agentFields, projectId: project.id });
     if (tuning.builderProvider !== "auto")
       builder({ provider: tuning.builderProvider, model: tuning.builderModel });
     if (tuning.docsBuilderProvider)
@@ -372,5 +374,19 @@ export function buildModelScores(
   const models = ctx.repo.modelsOf(
     counted.flatMap((i) => [i.builderSessionId, i.reviewerSessionId].filter((id) => id !== null)),
   );
-  return modelScores(counted, models, now, days, choices);
+  // One model, whichever id names it: a catalog entry's alias and the full id it runs
+  // (`opus` and `claude-opus-4-5`) canonicalize to the full id, on the session side and the
+  // choice side alike (`modelScores`), so the variants never split into two rows.
+  const catalogs = new Map<string, ReturnType<FactoryContext["sessions"]["models"]>>();
+  const resolveModel = (provider: string, model: string | null): string | null => {
+    if (!model) return model;
+    let list = catalogs.get(provider);
+    if (!list) {
+      list = ctx.sessions.models(provider);
+      catalogs.set(provider, list);
+    }
+    const entry = list.find((m) => m.id === model) ?? list.find((m) => m.resolvedId === model);
+    return entry ? (entry.resolvedId ?? entry.id) : model;
+  };
+  return modelScores(counted, models, now, days, choices, resolveModel);
 }

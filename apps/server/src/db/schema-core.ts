@@ -14,6 +14,7 @@ import type {
   ProjectRemoteWarning,
   QueueSender,
   ReasoningEffort,
+  SessionAppTest,
   SessionChecks,
   SessionGoal,
   SessionResult,
@@ -125,6 +126,8 @@ export const sessions = sqliteTable(
     checks: json<SessionChecks>("checks"),
     /** The session's verified goal (`Session.goal`, #85); null when none is set. */
     goal: json<SessionGoal>("goal"),
+    /** The project's app test and dev server frozen at creation (`Session.appTest`, #96). */
+    appTest: json<SessionAppTest>("app_test"),
     status: text("status").notNull(),
     cwd: text("cwd").notNull(),
     worktreePath: text("worktree_path"),

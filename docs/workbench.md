@@ -94,6 +94,16 @@ Did the agent go the wrong way a few turns ago? Hover the line under that turn's
 
 The original session is unchanged. The fork's empty transcript and **Details** say which turn it was forked from. You can fork from turns that ran in this version of CodeDen or later; for older turns, only the latest one offers it, and forking from it is the same as **Fork session**. If the agent's own record of the conversation changed since that turn (it was replaced or deleted), CodeDen says it can't fork from there and creates nothing, rather than copying the whole conversation.
 
+### Rewind in place instead
+
+Don't want a second session? Choose **Rewind…** under a turn's summary (next to **Fork from here**) and this session continues from the end of that turn:
+
+- **Code only** restores the files to how they were after that turn (its checkpoint) and keeps every message.
+- **Conversation only** keeps the files as later turns left them; the agent resumes from a copy of its conversation ending with that turn on your next message.
+- **Both** does the two together.
+
+Either way it's the same session: the later turns stay in the transcript, the event log and the usage ledger, with a divider notice at the turn you rewound to. An optional **Summarize, keeping…** note then compacts the conversation around what you name ("keep the auth discussion") where the provider accepts a focus for its compaction; where it doesn't, the whole conversation is summarized and the divider and the confirmation say so. The conversation options need a provider that can copy its conversation through an earlier turn (Claude and Codex do; the Fake provider does too): where it can't, they are disabled with that reason, and code-only — CodeDen's own checkpoints — still works. Like a fork, a rewind can't run while a turn runs, messages wait, or the session hasn't started.
+
 ## Hand a session off
 
 Hit a usage limit, want a second opinion, or want another model's strengths? Hand the work to another provider (or to a fresh conversation on the same one) without losing the code. Open the session's **⋯** menu and choose **Hand off…**, or use **Hand off this session…** in the command palette (**Ctrl/Cmd+K**). In the session's model picker, the other providers' tiles do the same: hover one and it says **Continue in a new … session**.

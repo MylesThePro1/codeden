@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, WhisperModelId } from "./voice-api";
@@ -386,6 +387,12 @@ export const Settings = z.object({
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** Transcript search (§13): the searches the user saved to re-run. */
+  search: z
+    .object({
+      saved: SavedTranscriptSearches.default([]),
+    })
+    .prefault({}),
   /** Master switch; individual automations are still off by default (§10). */
   automations: z
     .object({

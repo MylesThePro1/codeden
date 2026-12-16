@@ -11,8 +11,10 @@ import type { RunnerPort } from "../src/services/runner-port";
 import { PrFeedbackService } from "../src/services/sessions/pr-feedback";
 import {
   PrWatchService,
+  prWatchApplies,
   prWatchNoticesFor,
   receivesPrWatch,
+  watchDeliverable,
 } from "../src/services/sessions/pr-watch";
 import { updateSession } from "../src/services/sessions/reconfigure";
 import { sampleSession } from "./helpers";
@@ -45,14 +47,23 @@ afterEach(async () => {
   await env.close();
 });
 
-function makeService(): PrWatchService {
+function makeService(
+  overrides: {
+    send?: (sessionId: string, input: UserInput) => Promise<unknown>;
+    trustedAuthors?: () => string[];
+    log?: (message: string) => void;
+  } = {},
+): PrWatchService {
   return new PrWatchService({
     store: env.store,
     repo: env.repo,
-    send: async (sessionId, input) => {
-      sent.push({ sessionId, input });
-    },
-    trustedAuthors: () => [],
+    send:
+      overrides.send ??
+      (async (sessionId, input) => {
+        sent.push({ sessionId, input });
+      }),
+    trustedAuthors: overrides.trustedAuthors ?? (() => []),
+    log: overrides.log,
     wake: {
       debounceMs: 1_000,
       maxWaitMs: 5_000,
@@ -243,6 +254,125 @@ describe("per-session PR watch (#93)", () => {
     expect(sent[2]?.input.text).toContain("has merge conflicts with `main`");
   });
 
+  it("does not read GitHub's transient mergeable=unknown as a cleared conflict", async () => {
+    await watchedSessionWithPr();
+    env.gh.touch(1, (i) => {
+      if (i.pr) i.pr.mergeable = "CONFLICTING";
+    });
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(1);
+
+    // GitHub recalculates mergeability after a push: unknown is not "cleared".
+    env.gh.touch(1, (i) => {
+      if (i.pr) i.pr.mergeable = "UNKNOWN";
+    });
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(1);
+
+    env.gh.touch(1, (i) => {
+      if (i.pr) i.pr.mergeable = "MERGEABLE";
+    });
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.input.text).toContain("no longer has merge conflicts with `main`");
+  });
+
+  it("records transitions for a queued session and sends through the enqueue path", async () => {
+    // The test's send stands in for `SessionService.send`, which enqueues for
+    // created/queued/starting sessions instead of delivering: the notice is not lost.
+    const session = await watchedSessionWithPr({ status: "queued" });
+    failChecks("sha-2");
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.input.text).toContain("Checks failed on PR #1 (commit sha-2)");
+    expect(env.repo.find(session.id)?.startMeta?.prWatch?.["1"]?.keys).toContain(
+      "checks_failed:sha-2",
+    );
+
+    // A merge in the same window is recorded as the stop, not left armed forever.
+    env.gh.touch(1, (i) => {
+      if (!i.pr) return;
+      i.pr.merged = true;
+      i.pr.mergedAt = "2026-11-02T01:00:00Z";
+      i.state = "closed";
+      i.closedAt = i.pr.mergedAt;
+    });
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.input.text).toContain("PR #1 merged");
+    expect(env.repo.find(session.id)?.startMeta?.prWatch?.["1"]?.stopped).toBe(true);
+  });
+
+  it("disarms silently when the PR already merged before the watch was opted in", async () => {
+    const session = env.addSession({ branch: "codeden/task-1" });
+    env.gh.addPr("codeden/task-1");
+    await sync(); // baseline imports the open PR; the watch is still off
+    env.gh.touch(1, (i) => {
+      if (!i.pr) return;
+      i.pr.merged = true;
+      i.pr.mergedAt = "2026-11-02T01:00:00Z";
+      i.state = "closed";
+      i.closedAt = i.pr.mergedAt;
+    });
+    await sync(); // the terminal event passes with the watch off: nothing recorded or sent
+    await flushWakes();
+    expect(sent).toHaveLength(0);
+    env.repo.update(session.id, (s) => ({ ...s, prWatch: true }));
+
+    // First evaluation after opting in: an ordinary update for the finished PR disarms it.
+    const mergedPr = (
+      [...env.events].reverse().find((e) => (e.payload as { pr?: GithubPr }).pr)?.payload as
+        | { pr: GithubPr }
+        | undefined
+    )?.pr;
+    if (!mergedPr) throw new Error("the merge sync should carry PR #1");
+    env.store.append([
+      {
+        type: "pr.updated",
+        sessionId: session.id,
+        payload: { pr: mergedPr, changes: ["title"] },
+      },
+    ]);
+    await service.idle();
+    await flushWakes();
+    expect(sent).toHaveLength(0);
+    const record = env.repo.find(session.id)?.startMeta?.prWatch?.["1"];
+    expect(record?.stopped).toBe(true);
+    expect(record?.keys).toContain("merged");
+
+    env.store.append([
+      { type: "pr.checks_failed", sessionId: session.id, payload: { pr: mergedPr } },
+    ]);
+    await service.idle();
+    await flushWakes();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("records the terminal stop for a completed session without waking it", async () => {
+    // Deliberate (#122 review): a finished session is never force-woken for the terminal
+    // notice. The stop is recorded (the watch disarms); delivery is best-effort only.
+    const session = await watchedSessionWithPr();
+    env.repo.update(session.id, (s) => ({ ...s, status: "completed" }));
+    env.gh.touch(1, (i) => {
+      if (!i.pr) return;
+      i.pr.merged = true;
+      i.pr.mergedAt = "2026-11-02T01:00:00Z";
+      i.state = "closed";
+      i.closedAt = i.pr.mergedAt;
+    });
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(0);
+    const record = env.repo.find(session.id)?.startMeta?.prWatch?.["1"];
+    expect(record?.stopped).toBe(true);
+    expect(record?.keys).toContain("merged");
+  });
+
   it("stops the watch when the PR closes, across a restart, with one terminal notice", async () => {
     const session = await watchedSessionWithPr();
     env.gh.touch(1, (i) => {
@@ -277,7 +407,68 @@ describe("per-session PR watch (#93)", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("re-arms the watch when a closed PR reopens", async () => {
+    const session = await watchedSessionWithPr();
+    env.gh.touch(1, (i) => {
+      i.state = "closed";
+      i.closedAt = "2026-11-02T01:00:00Z";
+    });
+    await sync();
+    await flushWakes();
+    expect(sent).toHaveLength(1);
+    expect(env.repo.find(session.id)?.startMeta?.prWatch?.["1"]?.stopped).toBe(true);
+
+    const closedPr = [...env.events].reverse().find((e) => (e.payload as { pr?: GithubPr }).pr)
+      ?.payload as { pr: GithubPr };
+    const reopenedPr: GithubPr = { ...closedPr.pr, state: "open", closedAt: null };
+    env.store.append([
+      {
+        type: "pr.updated",
+        sessionId: session.id,
+        payload: { pr: reopenedPr, changes: ["state"] },
+      },
+    ]);
+    await service.idle();
+    await flushWakes();
+    expect(sent).toHaveLength(1); // reopening itself is silent; the watch is armed again
+    expect(env.repo.find(session.id)?.startMeta?.prWatch?.["1"]?.stopped).toBeUndefined();
+
+    env.store.append([
+      {
+        type: "pr.checks_failed",
+        sessionId: session.id,
+        payload: {
+          pr: {
+            ...reopenedPr,
+            headSha: "sha-9",
+            checks: {
+              state: "failure",
+              total: 1,
+              passed: 0,
+              failed: 1,
+              pending: 0,
+              checks: [
+                {
+                  name: "test",
+                  status: "completed",
+                  conclusion: "failure",
+                  url: "https://ci/test",
+                },
+              ],
+            },
+          },
+        },
+      },
+    ]);
+    await service.idle();
+    await flushWakes();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.input.text).toContain("Checks failed on PR #1 (commit sha-9)");
+  });
+
   it("stops the watch when the PR merges", async () => {
+    // The session is open here, so the terminal notice is delivered; the completed-session
+    // case (recorded, not delivered) is covered above.
     await watchedSessionWithPr();
     env.gh.touch(1, (i) => {
       if (!i.pr) return;
@@ -301,11 +492,15 @@ describe("per-session PR watch (#93)", () => {
     await flushWakes();
     expect(sent).toHaveLength(0);
 
-    // And transitions after the archive are not even recorded as wakes.
+    // Transitions after the archive are still recorded (so they can't flood a later
+    // unarchive), but never sent while archived.
     failChecks("sha-3");
     await sync();
     await flushWakes();
     expect(sent).toHaveLength(0);
+    expect(env.repo.find(session.id)?.startMeta?.prWatch?.["1"]?.keys).toContain(
+      "checks_failed:sha-3",
+    );
   });
 
   it("never instructs: a read-only session gets the notice and nothing beyond it", async () => {
@@ -357,6 +552,38 @@ describe("per-session PR watch (#93)", () => {
     }
   });
 
+  it("keeps handling later events after one event throws", async () => {
+    service.stop();
+    const logs: string[] = [];
+    const localSent: Array<{ sessionId: string; input: UserInput }> = [];
+    let calls = 0;
+    service = makeService({
+      send: async (sessionId, input) => {
+        localSent.push({ sessionId, input });
+      },
+      trustedAuthors: () => {
+        calls += 1;
+        if (calls === 1) throw new Error("boom");
+        return [];
+      },
+      log: (message) => logs.push(message),
+    });
+    service.start();
+    try {
+      await watchedSessionWithPr();
+      failChecks("sha-2");
+      await sync();
+      await flushWakes();
+      expect(localSent).toHaveLength(1);
+      expect(localSent[0]?.input.text).toContain("Checks failed on PR #1 (commit sha-2)");
+      expect(logs.some((m) => m.includes("boom"))).toBe(true);
+    } finally {
+      service.stop();
+      service = makeService();
+      service.start();
+    }
+  });
+
   it("turns the watch on and off through the session update, without the runner", async () => {
     const session = env.addSession({ branch: "codeden/task-1" });
     const runner = {
@@ -387,6 +614,22 @@ describe("who the watch applies to", () => {
     expect(receivesPrWatch({ ...user, status: "stopped" })).toBe(false);
     expect(receivesPrWatch({ ...user, role: "pm" })).toBe(false);
     expect(receivesPrWatch({ ...user, startedBy: { kind: "pm", id: "pm-1" } })).toBe(false);
+  });
+
+  it("applies for recording beyond deliverable statuses, and delivers only where send can", () => {
+    // Recording (not-started, archived, completed) is wider than delivery by design.
+    expect(prWatchApplies({ ...user, status: "queued" })).toBe(true);
+    expect(watchDeliverable({ ...user, status: "queued" })).toBe(true);
+    expect(watchDeliverable({ ...user, status: "starting" })).toBe(true);
+    expect(prWatchApplies({ ...user, status: "completed" })).toBe(true);
+    expect(watchDeliverable({ ...user, status: "completed" })).toBe(false);
+    expect(prWatchApplies({ ...user, archivedAt: "2026-11-01T00:00:00.000Z" })).toBe(true);
+    expect(
+      watchDeliverable({ ...user, status: "queued", archivedAt: "2026-11-01T00:00:00.000Z" }),
+    ).toBe(false);
+    expect(prWatchApplies({ ...user, prWatch: false })).toBe(false);
+    expect(prWatchApplies({ ...user, parentSessionId: "pm-1" })).toBe(false);
+    expect(prWatchApplies({ ...user, startedBy: { kind: "automation", id: "a1" } })).toBe(false);
   });
 });
 
@@ -434,6 +677,14 @@ describe("watch notices from one event", () => {
     );
     expect(prWatchNoticesFor(ev("pr.updated", conflicting))).toEqual([
       expect.objectContaining({ kind: "conflicts", key: "conflicts:sha-1" }),
+    ]);
+  });
+
+  it("clears a conflict only on mergeable, never on GitHub's transient unknown", () => {
+    const unknown = { ...openPr, mergeable: "unknown" as const };
+    expect(prWatchNoticesFor(ev("pr.updated", unknown), [], { conflictOpen: true })).toEqual([]);
+    expect(prWatchNoticesFor(ev("pr.updated", openPr), [], { conflictOpen: true })).toEqual([
+      expect.objectContaining({ kind: "conflict_cleared", key: "conflict_cleared:sha-1" }),
     ]);
   });
 

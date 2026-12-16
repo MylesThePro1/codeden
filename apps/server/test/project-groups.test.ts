@@ -244,25 +244,36 @@ describe("project groups end to end (Control page, #34)", () => {
     expect(planned.preview.parts.map((p) => p.projectId)).toEqual([h.projectId, p2]);
     expect(planned.preview.parts.every((p) => p.assigned && p.text === brief)).toBe(true);
 
-    // Edit one part before sending, as in Send once.
-    const parts = planned.preview.parts.map((part, i) =>
-      i === 0
-        ? { ...part, text: `${brief} (storefront note)` }
-        : {
-            id: part.id,
-            projectId: part.projectId,
-            projectName: part.projectName,
-            text: part.text,
-            title: part.title,
+    // Edit one part before sending, as the Control page now does: save the edits through the
+    // preview update, which re-derives each part's title from its edited text.
+    const editedText = `${brief} (storefront note)`;
+    const saved = SendOncePreview.parse(
+      (
+        await h.api(
+          "PATCH",
+          `/orchestration/orchestrator/preview-send-once/${planned.preview.id}`,
+          {
+            parts: planned.preview.parts.map((part, i) =>
+              i === 0 ? { ...part, text: editedText } : part,
+            ),
           },
+        )
+      ).body,
     );
+    expect(saved.groupId).toBe(familyId);
+    expect(saved.parts[0]?.text).toBe(editedText);
+    expect(saved.parts[0]?.title).toBe(editedText);
+    const parts = saved.parts.map(({ assigned: _a, reason: _r, ...part }) => part);
     const sent = await h.api(
       "POST",
       `/orchestration/project-groups/${familyId}/cross-project-change`,
-      { previewId: planned.preview.id, parts },
+      { previewId: saved.id, parts },
     );
     expect(sent.status).toBe(200);
     const result = CrossProjectChangeResult.parse(sent.body);
+    // The edited title, not the preview's original one, is what the part is tracked and titled by.
+    expect(result.items[0]?.title).toBe(editedText);
+    expect(result.items[1]?.title).toBe(brief);
     expect(result.groupId).toBe(familyId);
     expect(result.items).toHaveLength(2);
     expect(result.unassigned).toHaveLength(0);
@@ -283,7 +294,9 @@ describe("project groups end to end (Control page, #34)", () => {
     expect(done.items.map((i) => i.projectId)).toEqual([h.projectId, p2]);
     for (const item of done.items) {
       if (!item.sessionId) throw new Error("a cross-project part has no session");
-      expect((await h.detail(item.sessionId)).session.projectId).toBe(item.projectId);
+      const detail = await h.detail(item.sessionId);
+      expect(detail.session.projectId).toBe(item.projectId);
+      expect(detail.session.purpose).toContain(item.title?.slice(0, 30) ?? "");
     }
 
     // The group's together view lists the change it sent.
@@ -357,6 +370,92 @@ describe("project groups end to end (Control page, #34)", () => {
     );
     expect(wrongPreview.status).toBe(400);
     expect(code(wrongPreview.body)).toBe("preview_not_for_group");
+  });
+
+  it("refuses a non-member part sent through the plain send-once endpoint, without consuming the preview", async () => {
+    const planned = CrossProjectChangePreview.parse(
+      (
+        await h.api(
+          "POST",
+          `/orchestration/project-groups/${familyId}/cross-project-change/preview`,
+          { brief: "Sent the plain way" },
+        )
+      ).body,
+    );
+    const batchesBefore = h.server.services.store
+      .listAfter(0, 10_000)
+      .filter((e) => e.type === "send_once.sent").length;
+
+    // The same preview, sent through POST /orchestrator/send-once with a part reassigned to a
+    // project outside the group: refused, and no batch is recorded for it.
+    const bypass = await h.api("POST", "/orchestration/orchestrator/send-once", {
+      previewId: planned.preview.id,
+      parts: [
+        {
+          id: planned.preview.parts[0]?.id,
+          projectId: p3,
+          projectName: "docs-site",
+          text: "Sent the plain way",
+          title: "Sent the plain way",
+        },
+      ],
+    });
+    expect(bypass.status).toBe(400);
+    expect(code(bypass.body)).toBe("project_not_in_group");
+    expect(
+      h.server.services.store.listAfter(0, 10_000).filter((e) => e.type === "send_once.sent")
+        .length,
+    ).toBe(batchesBefore);
+
+    // The preview was not consumed: sending a member part through the group endpoint works.
+    const memberPart = planned.preview.parts[0];
+    if (!memberPart) throw new Error("preview has no parts");
+    const sent = await h.api(
+      "POST",
+      `/orchestration/project-groups/${familyId}/cross-project-change`,
+      {
+        previewId: planned.preview.id,
+        parts: [
+          {
+            id: memberPart.id,
+            projectId: memberPart.projectId,
+            projectName: memberPart.projectName,
+            text: memberPart.text,
+            title: memberPart.title,
+          },
+        ],
+      },
+    );
+    expect(sent.status).toBe(200);
+    expect(CrossProjectChangeResult.parse(sent.body).items).toHaveLength(1);
+
+    // A member part through the plain endpoint still works — and its batch keeps the group.
+    const planned2 = CrossProjectChangePreview.parse(
+      (
+        await h.api(
+          "POST",
+          `/orchestration/project-groups/${familyId}/cross-project-change/preview`,
+          { brief: "Member the plain way" },
+        )
+      ).body,
+    );
+    const plainMember = await h.api("POST", "/orchestration/orchestrator/send-once", {
+      previewId: planned2.preview.id,
+      parts: planned2.preview.parts.map((part) => ({
+        id: part.id,
+        projectId: part.projectId,
+        projectName: part.projectName,
+        text: part.text,
+        title: part.title,
+      })),
+    });
+    expect(plainMember.status).toBe(200);
+    const result = plainMember.body as { batchId: string };
+    const batch = SendOnceBatch.parse(
+      (await h.api("GET", `/orchestration/orchestrator/send-once/${result.batchId}`)).body,
+    );
+    expect(batch.groupId).toBe(familyId);
+    expect(batch.items.map((i) => i.projectId)).toEqual([h.projectId, p2]);
   });
 
   it("keeps an archived project in the group, marked archived, and sends it no part", async () => {

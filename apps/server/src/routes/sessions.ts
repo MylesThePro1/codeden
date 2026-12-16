@@ -11,6 +11,8 @@ import {
   RespondRequest,
   ReviewSessionRequest,
   type ReviewSessionResponse,
+  RewindSessionRequest,
+  type RewindSessionResponse,
   SendMessageRequest,
   type SessionTranscriptExport,
   StartSessionRequest,
@@ -68,6 +70,14 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         const body: CompactSessionResponse = await s.sessions.compact(c.req.param("id"));
         return c.json(body);
       })
+      // In-place rewind to the end of a turn: code, conversation, or both (§9); 409 when it can't.
+      .post("/:id/rewind", jsonBody(RewindSessionRequest), async (c) => {
+        const body: RewindSessionResponse = await s.sessions.rewind(
+          c.req.param("id"),
+          c.req.valid("json"),
+        );
+        return c.json(body);
+      })
       .post("/:id/respond", jsonBody(RespondRequest), async (c) => {
         await s.sessions.respond(c.req.param("id"), c.req.valid("json"));
         return c.json({ ok: true as const });
@@ -108,6 +118,11 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         c.json(await s.worktreeCleanup.archive(c.req.param("id"), c.req.valid("json"))),
       )
       .post("/:id/unarchive", (c) => c.json(s.worktreeCleanup.unarchive(c.req.param("id"))))
+      // Stop automatic retries of a failing worktree removal (#128); the session is returned
+      // with its persisted cleanup state (cancelled, no next retry).
+      .post("/:id/worktree-cleanup/cancel", (c) =>
+        c.json(s.worktreeCleanup.cancelRemoval(c.req.param("id"))),
+      )
       // The queued-message tray. Each answers 409 `already_sent` once delivery took the message.
       .get("/:id/queue", (c) => {
         const body: QueuedMessageList = { messages: s.queue.list(c.req.param("id")) };

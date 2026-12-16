@@ -70,6 +70,13 @@ export interface PathContext {
    */
   artifactsDir?: string;
   /**
+   * True when the session's model is known to may train on what it is sent
+   * (`SessionOptions.modelMayTrain`, #10, #94): another session's worktree under the home
+   * then gets no allowance at Full (`./codeden-home`'s `inWorktrees`). The session's own
+   * folders are unaffected.
+   */
+  modelMayTrain?: boolean;
+  /**
    * Set by `forReading` (`./codeden-home`) on the context of a call that only reads: the session's
    * own artifacts folder then counts as one of its own folders in CodeDen's home.
    */
