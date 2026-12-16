@@ -80,26 +80,15 @@ export interface MergeFixPushRefusal {
   message: string;
 }
 
-/** Split a unified diff into per-file sections keyed by the new path (for content comparison). */
-function diffSectionsByPath(diff: string): Map<string, string> {
-  const sections = new Map<string, string>();
-  let path: string | null = null;
-  let body: string[] = [];
-  const flush = () => {
-    if (path) sections.set(path, body.join("\n"));
-  };
+/** The paths a unified diff touches (its `diff --git` targets), in order, deduped. */
+function diffTouchedPaths(diff: string): string[] {
+  const paths: string[] = [];
   for (const line of diff.split(/\r?\n/)) {
     const header = /^diff --git a\/.+ b\/(.+)$/.exec(line);
-    if (header) {
-      flush();
-      path = header[1] ?? null;
-      body = [line];
-    } else if (path) {
-      body.push(line);
-    }
+    const path = header?.[1];
+    if (path && !paths.includes(path)) paths.push(path);
   }
-  flush();
-  return sections;
+  return paths;
 }
 
 /** Porcelain XY codes that mean a path is unmerged (still conflicted) in the index. */
@@ -398,20 +387,24 @@ export class MergeFixService {
 
   /**
    * Independent worktree inspection (not the fixer's prose): paths still unmerged in the
-   * index, plus paths whose content differs from *both* the run's start head and the base
-   * branch — the signature of a conflict resolution (a file merely auto-merged from the base
-   * matches the base side and is not a candidate). Candidates feed the same stop-list.
+   * index, plus the full touched set of the merge result against *either* parent — every
+   * path the result changes relative to the run's start head or relative to the base branch.
+   * The union (not the intersection) is deliberate (#149 delta recheck): a one-sided touch —
+   * a protected path changed on the base side only and auto-merged in, changed on the branch
+   * side only, deleted on one side, or resolved by taking one side without a both-sided
+   * conflict — is still a touched protected path and stops the run. Candidates feed the
+   * same stop-list.
    */
   private async worktreeInspection(
     run: MergeFixRun,
     session: Session,
-  ): Promise<{ unmerged: string[]; candidates: string[] }> {
-    if (session.worktreeRemovedAt) return { unmerged: [], candidates: [] };
+  ): Promise<{ unmerged: string[]; touched: string[] }> {
+    if (session.worktreeRemovedAt) return { unmerged: [], touched: [] };
     let cwd: string;
     try {
       cwd = sessionWorkdir(session);
     } catch {
-      return { unmerged: [], candidates: [] };
+      return { unmerged: [], touched: [] };
     }
     const runner = runnerForSession(this.deps, session.id);
     const unmerged: string[] = [];
@@ -419,38 +412,47 @@ export class MergeFixService {
       const status = await runner.request({ name: "git.status", cwd }, 30_000);
       for (const file of status.files) if (isUnmergedStatus(file.status)) unmerged.push(file.path);
     } catch {
-      return { unmerged, candidates: [...unmerged] };
+      return { unmerged, touched: [...unmerged] };
     }
-    const candidates = [...unmerged];
+    const touched: string[] = [];
     if (run.startHeadSha) {
       try {
         const [fromStart, fromBase] = await Promise.all([
           runner.request({ name: "git.diff", cwd, fromRef: run.startHeadSha }, 60_000),
           runner.request({ name: "git.diff", cwd, fromRef: `origin/${run.baseBranch}` }, 60_000),
         ]);
-        const startSections = diffSectionsByPath(fromStart.diff);
-        const baseSections = diffSectionsByPath(fromBase.diff);
-        for (const [path, body] of startSections) {
-          const baseBody = baseSections.get(path);
-          if (baseBody !== undefined && baseBody !== body && !candidates.includes(path)) {
-            candidates.push(path);
-          }
+        for (const path of [
+          ...diffTouchedPaths(fromStart.diff),
+          ...diffTouchedPaths(fromBase.diff),
+        ]) {
+          if (!touched.includes(path)) touched.push(path);
         }
       } catch {
         // Diff unavailable (no origin ref locally): unmerged paths above still stand.
       }
     }
-    return { unmerged, candidates };
+    return { unmerged, touched };
   }
 
-  /** Record server-detected conflicted paths on the run; returns the updated run + stop. */
+  /**
+   * Record server-detected paths on the run. The stop-list is evaluated over the full
+   * touched set (either parent, one-sided included), but only unmerged paths and actual
+   * protected matches are recorded as conflicted — an ordinary file auto-merged from the
+   * base is touched, not conflicted, and must not be labeled as one.
+   */
   private recordDetected(
     run: MergeFixRun,
-    candidates: string[],
+    unmerged: string[],
+    touched: string[],
   ): { run: MergeFixRun; stop: MergeFixProtectedStop | null } {
-    const mergedPaths = [...new Set([...run.conflictedPaths, ...candidates])];
-    const stop = mergeFixProtectedStop(mergedPaths);
-    const changed = mergedPaths.length !== run.conflictedPaths.length || stop !== null;
+    const stop =
+      mergeFixProtectedStop([...run.conflictedPaths, ...unmerged, ...touched]) ??
+      run.protectedStop ??
+      null;
+    const mergedPaths = [...new Set([...run.conflictedPaths, ...unmerged, ...(stop?.paths ?? [])])];
+    const changed =
+      mergedPaths.length !== run.conflictedPaths.length ||
+      JSON.stringify(stop) !== JSON.stringify(run.protectedStop ?? null);
     const next = changed
       ? this.save({ ...run, conflictedPaths: mergedPaths, protectedStop: stop })
       : run;
@@ -459,8 +461,9 @@ export class MergeFixService {
 
   /**
    * The push gate for a fixer session (`create_pull_request`), independent of its reports:
-   * a closed/merged PR, a protected path the *worktree* shows was conflict-resolved, or paths
-   * still unmerged refuse the push. A protected detection ends the run here, before any push.
+   * a closed/merged PR, a protected path anywhere in the merge result's touched set (either
+   * parent, one-sided included), or paths still unmerged refuse the push. A protected
+   * detection ends the run here, before any push.
    */
   async pushRefusal(sessionId: string): Promise<MergeFixPushRefusal | null> {
     const run = this.runForSession(sessionId);
@@ -505,8 +508,8 @@ export class MergeFixService {
     }
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session) return null;
-    const { unmerged, candidates } = await this.worktreeInspection(run, session);
-    const recorded = this.recordDetected(run, candidates);
+    const { unmerged, touched } = await this.worktreeInspection(run, session);
+    const recorded = this.recordDetected(run, unmerged, touched);
     if (recorded.stop) {
       const stopped = this.finish(recorded.run, {
         state: "still_conflicting",
@@ -640,14 +643,15 @@ export class MergeFixService {
     }
 
     // Independent of the fixer's reports: what the worktree itself shows (still-unmerged
-    // paths, and paths whose content differs from both parents — a resolution's signature).
-    // A protected detection stops the run here even when the agent misreported its files.
+    // paths, and every path the merge result touches against either parent — one-sided
+    // protected touches included). A protected detection stops the run here even when the
+    // agent misreported its files.
     let detectedUnmerged: string[] = [];
     if (session) {
       const inspection = await this.worktreeInspection(run, session);
       detectedUnmerged = inspection.unmerged;
-      if (inspection.candidates.length > 0) {
-        const recorded = this.recordDetected(run, inspection.candidates);
+      if (inspection.touched.length > 0 || inspection.unmerged.length > 0) {
+        const recorded = this.recordDetected(run, inspection.unmerged, inspection.touched);
         run = recorded.run;
         if (recorded.stop) {
           const moved =
