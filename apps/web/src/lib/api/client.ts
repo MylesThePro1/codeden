@@ -46,6 +46,7 @@ import type {
   RestoreInboxResponse,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindPreviewResponse,
   RewindSessionRequest,
   RewindSessionResponse,
   Role,
@@ -198,6 +199,8 @@ export interface CodeDenClient {
    * conversation (`ProviderCapabilities.rewind`).
    */
   rewindSession(sessionId: string, req: RewindSessionRequest): Promise<RewindSessionResponse>;
+  /** What a code rewind to `turnId` would lose, for the confirmation dialog's list. */
+  rewindPreview(sessionId: string, turnId: string): Promise<RewindPreviewResponse>;
   respond(sessionId: string, requestId: string, response: RuntimeResponse): Promise<void>;
   startSession(input: StartSessionRequestInit): Promise<StartSessionResponse>;
   stopSession(sessionId: string): Promise<void>;

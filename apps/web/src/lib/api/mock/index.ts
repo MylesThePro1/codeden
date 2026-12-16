@@ -234,8 +234,16 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
         turnId: req.turnId,
         scope: req.scope,
         checkpointIndex: req.scope === "conversation" ? null : 0,
+        restored: [],
+        deleted: [],
         summarizeMode,
       };
+    },
+    async rewindPreview(sessionId, turnId) {
+      if (!world.snapshot.sessions.some((s) => s.id === sessionId)) {
+        throw new Error("Session not found");
+      }
+      return { turnId, checkpointIndex: 0, losses: [], dirty: [] };
     },
     async respond(sessionId, requestId, response) {
       const script = respond(world, sessionId, requestId, response);

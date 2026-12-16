@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ProviderCapabilities,
+  RewindPreviewResponse,
   RewindScope,
   RewindSessionRequest,
   RewindSessionResponse,
@@ -70,8 +71,42 @@ describe("rewind contracts", () => {
       turnId: "u1",
       scope: "conversation",
       checkpointIndex: null,
+      restored: [],
+      deleted: [],
       summarizeMode: "whole",
     });
+    expect(
+      roundTrip(RewindSessionResponse, {
+        turnId: "u1",
+        scope: "both",
+        checkpointIndex: 2,
+        restored: ["a.txt"],
+        deleted: ["b.txt", "untracked.txt"],
+        summarizeMode: "focused",
+      }).deleted,
+    ).toEqual(["b.txt", "untracked.txt"]);
+    expect(
+      roundTrip(RewindPreviewResponse, {
+        turnId: "u1",
+        checkpointIndex: 1,
+        losses: [
+          { path: "a.txt", change: "restore" },
+          { path: "b.txt", change: "delete" },
+        ],
+        dirty: ["manual.txt"],
+      }).losses,
+    ).toEqual([
+      { path: "a.txt", change: "restore" },
+      { path: "b.txt", change: "delete" },
+    ]);
+    expect(
+      RewindPreviewResponse.safeParse({
+        turnId: "u1",
+        checkpointIndex: 1,
+        losses: [{ path: "a.txt", change: "keep" }],
+        dirty: [],
+      }).success,
+    ).toBe(false);
   });
 
   it("round-trips the runner commands: focused compaction and the rewind close", () => {

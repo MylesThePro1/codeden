@@ -37,6 +37,9 @@ interface Hosted {
   compactPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
+  /** Resolves when the pump has ended this session (a rewind waits for it before returning). */
+  done: Promise<void>;
+  resolveDone: () => void;
 }
 
 /** A steer during a compaction (the server answers the same when it knows first). */
@@ -179,6 +182,8 @@ export class SessionHost {
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
       const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
+      let resolveDone: () => void = () => undefined;
+      const done = new Promise<void>((resolve) => (resolveDone = resolve));
       hosted = {
         providerId: cmd.providerId,
         session: opened,
@@ -189,6 +194,8 @@ export class SessionHost {
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
+        done,
+        resolveDone,
       };
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
@@ -254,6 +261,11 @@ export class SessionHost {
    */
   async compact(sessionId: string, focus?: string): Promise<void> {
     const hosted = this.get(sessionId);
+    // Closing for a rewind: report it as not hosted, so the server resumes the rewound copy
+    // and compacts that instead of racing the closing provider process.
+    if (hosted.state === "closing") {
+      throw new CommandError("unknown_session", `Session ${sessionId} is closing`);
+    }
     if (!hosted.session.compact) {
       throw new CommandError("unsupported", "This provider cannot compact a conversation");
     }
@@ -334,6 +346,9 @@ export class SessionHost {
     hosted.state = "closing";
     await hosted.session.close();
     await hosted.checkpointChain;
+    // Wait until the pump has taken the session out of the host map: the server may compact
+    // (resume the rewound copy) as soon as this command answers.
+    await Promise.race([hosted.done, sleep(10_000)]);
   }
 
   async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
@@ -449,6 +464,7 @@ export class SessionHost {
       });
     } finally {
       this.sessions.delete(sessionId);
+      hosted.resolveDone();
     }
   }
 
