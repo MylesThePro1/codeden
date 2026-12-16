@@ -72,6 +72,27 @@ describe("check timing (#102)", () => {
     expect(slowestCheck([], NOW)).toBeNull();
   });
 
+  it("names the current attempt, not the superseded slow one a re-run replaced", () => {
+    // summarizeChecks keeps only the latest attempt per name (#144 follow-up), so the
+    // old 30m ci attempt never reaches this list; the re-run took 5m.
+    const current = [
+      check({
+        name: "ci",
+        startedAt: "2026-11-07T11:00:00.000Z",
+        completedAt: "2026-11-07T11:05:00.000Z",
+      }),
+      check({
+        name: "lint",
+        startedAt: "2026-11-07T11:00:00.000Z",
+        completedAt: "2026-11-07T11:03:00.000Z",
+      }),
+    ];
+    const slowest = slowestCheck(current, NOW);
+    expect(slowest?.check.name).toBe("ci");
+    expect(slowest?.check.startedAt).toBe("2026-11-07T11:00:00.000Z");
+    expect(slowest?.elapsedMs).toBe(5 * 60_000);
+  });
+
   it("names the queued and running counts and the longest-running check in one line", () => {
     const summary: GithubChecksSummary = {
       state: "pending",

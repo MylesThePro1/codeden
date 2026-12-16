@@ -159,23 +159,31 @@ const FAILED = new Set([
   "ERROR",
 ]);
 
-/** Summarise a head commit's check runs and commit statuses. */
+/**
+ * Summarise a head commit's check runs and commit statuses.
+ *
+ * Re-runs are deduped here, at the projection layer, so the stored counts, the badge and
+ * every view see only the current attempt of each check: GitHub lists every attempt of a
+ * same-named check, and keeping them all would inflate the totals and let a superseded
+ * attempt be named the slowest. The latest attempt wins — newest start/finish first,
+ * then the more advanced state (completed over running over queued), then the later
+ * entry in the rollup. A queued re-run has no timestamps, so against a timed completed
+ * attempt it loses on recency; GitHub reports no queue time to do better.
+ */
 export function summarizeChecks(
   rollup: { state: string; contexts: { nodes: Array<GqlContext | null> } } | null,
 ): GithubChecksSummary {
-  const checks: GithubCheck[] = [];
-  let passed = 0;
-  let failed = 0;
-  let pending = 0;
+  const byName = new Map<
+    string,
+    { check: GithubCheck; recency: number; rank: number; order: number }
+  >();
+  let order = 0;
   for (const c of rollup?.contexts.nodes ?? []) {
     if (!c) continue;
+    let check: GithubCheck;
     if (c.__typename === "CheckRun") {
-      const done = c.status === "COMPLETED";
       const conclusion = c.conclusion ?? null;
-      if (!done) pending++;
-      else if (conclusion && FAILED.has(conclusion)) failed++;
-      else passed++;
-      checks.push({
+      check = {
         name: c.name ?? "check",
         status: (c.status ?? "").toLowerCase(),
         conclusion: conclusion ? conclusion.toLowerCase() : null,
@@ -183,20 +191,36 @@ export function summarizeChecks(
         // Check runs carry their timing; a queued run has not started, so its start is null.
         startedAt: c.startedAt ?? null,
         completedAt: c.completedAt ?? null,
-      });
+      };
     } else {
       const state = c.state ?? "PENDING";
       const done = state !== "PENDING" && state !== "EXPECTED";
-      if (!done) pending++;
-      else if (FAILED.has(state)) failed++;
-      else passed++;
-      checks.push({
+      check = {
         name: c.context ?? "status",
         status: done ? "completed" : "pending",
         conclusion: done ? state.toLowerCase() : null,
         url: c.targetUrl ?? null,
-      });
+      };
     }
+    const entry = { check, recency: checkRecency(check), rank: checkRank(check), order: order++ };
+    const prev = byName.get(check.name);
+    if (
+      !prev ||
+      entry.recency > prev.recency ||
+      (entry.recency === prev.recency && entry.rank >= prev.rank)
+    ) {
+      // Keep the name's first-seen position so rows don't jump around on a re-run.
+      byName.set(check.name, { ...entry, order: prev?.order ?? entry.order });
+    }
+  }
+  const checks = [...byName.values()].sort((a, b) => a.order - b.order).map((e) => e.check);
+  let passed = 0;
+  let failed = 0;
+  let pending = 0;
+  for (const check of checks) {
+    if (check.status !== "completed") pending++;
+    else if (check.conclusion && FAILED.has(check.conclusion.toUpperCase())) failed++;
+    else passed++;
   }
   return {
     state: rollupState(rollup?.state, checks.length),
@@ -206,6 +230,24 @@ export function summarizeChecks(
     pending,
     checks,
   };
+}
+
+/** Latest activity time of an attempt (its finish when it has one, else its start). */
+function checkRecency(check: GithubCheck): number {
+  let recency = Number.NEGATIVE_INFINITY;
+  for (const at of [check.startedAt, check.completedAt]) {
+    if (!at) continue;
+    const t = Date.parse(at);
+    if (!Number.isNaN(t) && t > recency) recency = t;
+  }
+  return recency;
+}
+
+/** How far an attempt has got: completed over running over queued. */
+function checkRank(check: GithubCheck): number {
+  if (check.status === "completed") return 2;
+  if (check.status === "in_progress" || check.status === "pending") return 1;
+  return 0;
 }
 
 function rollupState(state: string | undefined, count: number): ChecksState {
