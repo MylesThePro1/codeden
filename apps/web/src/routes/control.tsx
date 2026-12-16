@@ -18,7 +18,7 @@ export function ControlPage() {
       <PageHeader
         icon={<Send />}
         title="Control"
-<        meta="Today across your projects · Income goal · Project groups · Send once · Proof · Model scores"
+        meta="Today across your projects · Income goal · Project groups · Send once · Proof · Model scores"
       />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <DailySummary />
