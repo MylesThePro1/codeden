@@ -22,6 +22,7 @@ import {
 import {
   Classification,
   DiscoveryArea,
+  FactorySplitProposal,
   Investigation,
   PipelineStep,
   ScoutState,
@@ -240,6 +241,13 @@ export const FactoryItem = z.object({
    * the docs builder) was used. Items saved before label rules existed have none.
    */
   builderLabelRule: z.string().nullable().default(null),
+  /**
+   * A split proposed for a person's confirmation (`FactoryTuning.splitIssues` "propose", #649):
+   * while it waits, nothing is filed and no builder starts for this item. Confirming files the
+   * children and clears it; rejecting clears it and the item builds whole. Null in `auto` and
+   * `keep` modes, and on items saved before proposals existed.
+   */
+  splitProposal: FactorySplitProposal.nullable().default(null),
   id: Id,
   projectId: Id,
   /** `issue:<n>` once its issue exists (`factory:<slug>` before). */
@@ -555,12 +563,14 @@ const FactoryTuningFields = z.object({
   docsBuilderEffort: ReasoningEffort.nullable().default(null),
   /**
    * Split mixed issues (`split.ts`, #649): at Identify type, an issue that contains independently
-   * deliverable pieces (a bug and its docs, a feature's backend and its UI) becomes one typed
-   * child issue per piece and the parent only tracks them. `keep` (the default): every issue
-   * builds whole, as before. `auto`: the factory plans the split itself; only trusted work is
-   * ever split, and a held issue is never split or started.
+   * deliverable pieces (a bug and its docs, a feature's backend and its UI) can become one typed
+   * child issue per piece, tracked by the parent. `propose` (the default): the factory proposes
+   * the split (`FactoryItem.splitProposal`, an inbox decision) and files nothing until a person
+   * confirms it; rejecting keeps the issue whole. `auto`: the factory files the children itself.
+   * `keep`: every issue builds whole, as before. Only trusted work is ever split, only labels a
+   * trusted actor applied may steer it, and a held issue is never split or started.
    */
-  splitIssues: z.enum(["keep", "auto"]).default("keep"),
+  splitIssues: z.enum(["keep", "propose", "auto"]).default("propose"),
   /**
    * The team's own rule for when a split is worthwhile, given to the planning model verbatim
    * (for example: "split UI and backend work when each has its own acceptance criteria; a form

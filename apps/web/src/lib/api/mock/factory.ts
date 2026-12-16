@@ -358,6 +358,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       builderProvider: "claude",
       parentItemId: null,
       builderLabelRule: null,
+      splitProposal: null,
       reviewerSessionId: null,
       reviewerProvider: "codex",
       reviewerNote: null,
@@ -744,6 +745,14 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       ...item(id, itemId),
       stage: "rejected",
       reason: req?.reason ? `Dismissed by you: ${req.reason}` : "Dismissed by you",
+    }),
+    decideSplit: async (id, itemId, req) => ({
+      ...item(id, itemId),
+      splitProposal: null,
+      note:
+        req.decision === "confirm"
+          ? "Split confirmed (mock)"
+          : "Split rejected: builds whole (mock)",
     }),
     async decideSpec(id, itemId, req) {
       const current = item(id, itemId).specApproval;

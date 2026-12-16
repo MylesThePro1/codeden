@@ -6,7 +6,7 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { builderWanted, chooseAgent, currentIssueLabels } from "./agent-choice";
+import { chooseBuilderForItem } from "./agent-choice";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
@@ -31,7 +31,7 @@ import { advanceScout } from "./scout";
 import { claimSlot } from "./slots";
 import { settleSpecInbox } from "./spec-approval";
 import { closeEarlyPrs } from "./spec-early-pr";
-import { settleSplitParents, splitParentIds } from "./split";
+import { settleSplitInbox, settleSplitParents, splitParentIds } from "./split";
 import { settleSpotCheckInbox } from "./spot-checks";
 import { mayAutoMerge } from "./trust";
 import { recoverTurnRaceFailures } from "./turn-race";
@@ -96,7 +96,7 @@ export async function runTick(
   // first, so none of them is put back or waits on a person.
   settleClosedIssues(ctx, project);
   // Split parents track their children (`split.ts`): done once every child merged.
-  settleSplitParents(ctx, projectId);
+  await settleSplitParents(ctx, projectId);
   // Records of holds whose label is gone (or whose issue closed) are dropped (`hold.ts`).
   loop = settleHolds(ctx, projectId, loop);
   // Sessions that started after their runner left the start unanswered are adopted by the work
@@ -145,6 +145,8 @@ export async function runTick(
   loop = sweepFailedSessions(ctx, projectId, loop);
   // Requests to approve a spec that waits for nothing any more are resolved.
   settleSpecInbox(ctx, projectId);
+  // Split proposals that were decided some other way (or whose item went on) close theirs too.
+  settleSplitInbox(ctx, projectId);
   // The one "N merges to spot-check" item follows the merges set aside and the checks recorded.
   settleSpotCheckInbox(ctx, project);
   // Due warnings of finished or cleared work are resolved here (also while paused, where the
@@ -255,7 +257,8 @@ async function assignAgents(
 ) {
   const wip = wipOf(ctx, project, loop);
   let building = unopenedBuilds(ctx, project.id);
-  // A split parent only tracks its children (`split.ts`): no builder ever starts for it.
+  // A split parent only tracks its children, and a proposed split waits unbuilt for its
+  // confirmation (`split.ts`): no builder ever starts for either.
   const parents = splitParentIds(ctx, project.id);
   const queued = ctx.store
     .items(project.id, ["backlog"])
@@ -264,6 +267,7 @@ async function assignAgents(
       (i) =>
         i.source !== "revert" &&
         !parents.has(i.id) &&
+        !i.splitProposal &&
         (!only || only.has(i.id)) &&
         !itemHeld(ctx, i),
     );
@@ -325,11 +329,11 @@ async function startBuilder(
   vision: string,
   loop: FactoryLoop,
 ): Promise<boolean> {
-  const wanted = builderWanted(item, loop.tuning, currentIssueLabels(ctx, item));
-  const choice = chooseAgent(
+  const { choice, routedLabel, notice } = await chooseBuilderForItem(
     ctx,
     project,
-    wanted,
+    item,
+    loop.tuning,
     "build",
     item.trust === "trusted" && !!item.issue,
   );
@@ -356,8 +360,8 @@ async function startBuilder(
       stage: "building",
       builderSessionId: res.sessionId,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
-      builderLabelRule: wanted.labelRule ?? null,
-      note: null,
+      builderLabelRule: routedLabel,
+      note: notice,
     }));
     return true;
   } catch (error) {

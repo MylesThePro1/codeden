@@ -114,6 +114,24 @@ export const GithubAuthorAssociation = z.enum([
 ]);
 export type GithubAuthorAssociation = z.infer<typeof GithubAuthorAssociation>;
 
+/**
+ * One label application on an issue, from GitHub's issue events: who put the label on (or took
+ * it off) and how they relate to the repository. Labels are input a stranger can supply on a
+ * public repository (their own issue, or one they can label), so the factory only routes or
+ * plans from a label whose latest applier is trusted (see the factory's label trust).
+ */
+export const GithubLabelApplication = z.object({
+  /** The label's name, as applied. */
+  label: z.string().min(1),
+  /** True: the label was applied. False: it was removed. */
+  applied: z.boolean(),
+  /** The applier's login; null for a deleted account (GitHub shows no actor). */
+  login: z.string().nullable(),
+  /** How the applier relates to the repository when they acted. */
+  association: GithubAuthorAssociation,
+});
+export type GithubLabelApplication = z.infer<typeof GithubLabelApplication>;
+
 export const GithubReview = z.object({
   id: z.string(),
   author: z.string().nullable(),

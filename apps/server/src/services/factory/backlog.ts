@@ -27,11 +27,11 @@ export function nextDiscovery(ctx: FactoryContext, loop: FactoryLoop): number | 
   const { projectId, tuning, scout } = loop;
   if (scout.round || !tuning.minBacklog) return null;
   const index = issueIndex(ctx, projectId);
-  // Split parents only track their children (`split.ts`); the children are the waiting work.
+  // Split parents only track their children, and proposed splits wait unbuilt (`split.ts`).
   const parents = splitParentIds(ctx, projectId);
   const queued = ctx.store
     .items(projectId, WAITING_STAGES)
-    .filter((i) => !parents.has(i.id) && !itemHeld(ctx, i));
+    .filter((i) => !parents.has(i.id) && !i.splitProposal && !itemHeld(ctx, i));
   const available = queued.filter((i) => !blockedBy(i, index).length).length;
   if (available >= tuning.minBacklog) return null;
   const last = scout.lastRoundAt;
@@ -77,7 +77,7 @@ export function diagnoseStall(
   );
   const parents = splitParentIds(ctx, project.id);
   const waiting = items.filter(
-    (i) => i.stage === "backlog" && !parents.has(i.id) && !itemHeld(ctx, i),
+    (i) => i.stage === "backlog" && !parents.has(i.id) && !i.splitProposal && !itemHeld(ctx, i),
   );
   const index = issueIndex(ctx, project.id);
   const blocked = waiting.map((i) => blockedBy(i, index));

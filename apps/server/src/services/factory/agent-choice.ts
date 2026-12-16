@@ -9,10 +9,17 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
-import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
+import { errorMessage } from "../errors";
+import {
+  findModel,
+  highestEffort,
+  modelNeedingProvider,
+  resolveModelList,
+} from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
 import { type Unavailable, unavailableText } from "./availability";
 import type { FactoryContext } from "./context";
+import { trustedIssueLabels } from "./label-trust";
 
 /**
  * Model routing (§10.1, Provider availability): which provider, model and reasoning effort start
@@ -66,13 +73,86 @@ export function builderLabelRuleFor(
   return rules.find((r) => carried.has(r.label.trim().toLowerCase())) ?? null;
 }
 
-/** The labels the item's issue carries right now (its own issue only; never a parent's). */
-export function currentIssueLabels(
+/**
+ * Builder label rules as saved is not enough: a rule naming a provider the runner doesn't offer,
+ * or a model it doesn't list, is refused at save time (named, with what is offered), like the
+ * fallback model lists. Each rule's model is resolved to the full id the runner lists. With no
+ * providers loaded the rules pass unchanged: there is nothing to judge them against yet.
+ */
+export function resolveLabelRules(
+  providers: readonly ProviderInfo[],
+  rules: FactoryTuning["builderLabelRules"],
+): FactoryTuning["builderLabelRules"] {
+  if (providers.length === 0) return rules;
+  const offered = providers.map((p) => p.id);
+  return rules.map((rule) => {
+    if (!offered.includes(rule.provider)) {
+      throw Object.assign(
+        new Error(
+          `Builder label rule “${rule.label}”: provider “${rule.provider}” is not offered by the runner (offered: ${offered.join(", ")})`,
+        ),
+        { code: "unknown_provider" },
+      );
+    }
+    if (!rule.model) return rule;
+    let resolved: { model: string } | undefined;
+    try {
+      resolved = resolveModelList(providers, [{ provider: rule.provider, model: rule.model }])[0];
+    } catch (error) {
+      throw Object.assign(new Error(`Builder label rule “${rule.label}”: ${errorMessage(error)}`), {
+        code: "unknown_model",
+      });
+    }
+    return resolved ? { ...rule, model: resolved.model } : rule;
+  });
+}
+
+/** The outcome of choosing who builds an item: the choice, the routing label actually used, and any fallback notice. */
+export interface BuilderChoice {
+  choice: AgentChoice | AgentWait;
+  wanted: AgentWanted;
+  /** The label whose rule routed this build, only when that provider and model actually run. */
+  routedLabel: string | null;
+  /** What to tell the user when a routed builder couldn't run and the build fell back. */
+  notice: string | null;
+}
+
+/**
+ * Who builds an item, with label routing done honestly (#649): only labels a trusted actor
+ * applied count (`label-trust.ts`); a matching rule routes the build, and when its provider or
+ * model can't run the build falls back to the unrouted choice (the docs builder for docs items,
+ * else the builder) with a notice naming the label — never silently recorded as routed.
+ */
+export async function chooseBuilderForItem(
   ctx: FactoryContext,
-  item: Pick<FactoryItem, "projectId" | "issue">,
-): string[] {
-  if (!item.issue) return [];
-  return ctx.github.issue(item.projectId, item.issue.number)?.labels ?? [];
+  project: Project,
+  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue">,
+  tuning: FactoryTuning,
+  what: string,
+  trustedBuilder = false,
+): Promise<BuilderChoice> {
+  const labels = await trustedIssueLabels(ctx, item);
+  const wanted = builderWanted(item, tuning, labels);
+  const choice = chooseAgent(ctx, project, wanted, what, trustedBuilder);
+  if (!wanted.labelRule) return { choice, wanted, routedLabel: null, notice: null };
+  const routed =
+    !("waiting" in choice) &&
+    choice.provider === wanted.provider &&
+    (wanted.model === null || choice.model === wanted.model);
+  if (routed) return { choice, wanted, routedLabel: wanted.labelRule, notice: null };
+  const fallbackWanted = builderWanted(item, tuning, []);
+  const fallback = chooseAgent(ctx, project, fallbackWanted, what, trustedBuilder);
+  if ("waiting" in fallback)
+    return { choice: fallback, wanted: fallbackWanted, routedLabel: null, notice: null };
+  const name = (w: AgentWanted, c: AgentChoice) =>
+    `${ctx.sessions.displayName(c.provider)} (${c.model ?? w.model ?? "its default model"})`;
+  const asked = `${ctx.sessions.displayName(wanted.provider)} (${wanted.model ?? "its default model"})`;
+  return {
+    choice: fallback,
+    wanted: fallbackWanted,
+    routedLabel: null,
+    notice: `Label “${wanted.labelRule}” routes to ${asked}, which can't run now: building on ${name(fallbackWanted, fallback)} instead`,
+  };
 }
 
 /**

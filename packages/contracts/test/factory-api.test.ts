@@ -43,6 +43,7 @@ import { ts } from "./fixtures";
 const item: FactoryItem = {
   parentItemId: null,
   builderLabelRule: null,
+  splitProposal: null,
   id: "i1",
   projectId: "p1",
   workKey: "issue:3",
@@ -408,10 +409,11 @@ describe("factory API contracts (§10.1)", () => {
   });
 
   it("round-trips split settings, label classifiers and builder label rules (#649)", () => {
-    // Tuning saved before splitting existed keeps issues whole and routes by type alone.
+    // Tuning saved before splitting existed proposes first (nothing is filed unconfirmed) and
+    // routes by type alone.
     const saved = FactoryTuning.parse({});
     expect(saved).toMatchObject({
-      splitIssues: "keep",
+      splitIssues: "propose",
       splitGuidance: "",
       builderLabelRules: [],
       labelClassifiers: [],
@@ -436,13 +438,37 @@ describe("factory API contracts (§10.1)", () => {
     // A patch carries only the split knobs it sets, so saving them never resets the rest.
     expect(FactoryTuningPatch.parse({ splitIssues: "auto" })).toEqual({ splitIssues: "auto" });
     expect(FactoryTuningPatch.parse({ builderLabelRules: [] })).toEqual({ builderLabelRules: [] });
-    expect(FactoryTuning.safeParse({ splitIssues: "propose" }).success).toBe(false);
+    expect(FactoryTuning.safeParse({ splitIssues: "file" }).success).toBe(false);
     expect(
       FactoryItem.parse({ ...item, parentItemId: "i0", builderLabelRule: "ui" }),
     ).toMatchObject({
       parentItemId: "i0",
       builderLabelRule: "ui",
     });
+    const proposed = FactoryItem.parse({
+      ...item,
+      splitProposal: {
+        proposedAt: ts,
+        parts: [
+          {
+            title: "API work",
+            summary: "The API.",
+            type: "feature",
+            acceptanceCriteria: ["API works"],
+          },
+          {
+            title: "Picker work",
+            summary: "The picker.",
+            type: "feature",
+            acceptanceCriteria: ["Picker works"],
+            labels: ["ui"],
+            dependsOn: [0],
+          },
+        ],
+      },
+    });
+    expect(proposed.splitProposal?.parts[1]?.dependsOn).toEqual([0]);
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(proposed)))).toEqual(proposed);
   });
 
   it("round-trips how the merge queue merged an item and the fast-merge hold (#301)", () => {

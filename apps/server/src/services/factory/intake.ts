@@ -11,7 +11,7 @@ import { classifyIssue, FACTORY_LABEL, TYPE_LABEL } from "./classify";
 import type { FactoryContext } from "./context";
 import { issueHeld, itemHeld } from "./hold";
 import { slugify } from "./policy";
-import { maySplit, splitMixedIssue } from "./split";
+import { maySplit, SPLIT_CHECKED, splitMixedIssue, splitParentOf } from "./split";
 import { isTrustedAuthor, trustedLogins } from "./trust";
 
 /**
@@ -97,19 +97,33 @@ export async function intakeIssues(
     const ok = isTrustedAuthor(issue.author, trusted);
     if (!ok && viewer === null) continue;
     const by = issue.author ? `@${issue.author}` : "an unknown author";
+    // An orphaned split child (its issue was filed but its item never recorded, e.g. a crash in
+    // between) is adopted under its parent's trust and author, not trusted as factory-authored
+    // work — an admitted parent's child must not upgrade by taking this path (`split.ts`).
+    const parentId = splitParentOf(issue.body);
+    const parent = parentId ? ctx.store.item(parentId) : undefined;
+    const splitParent = parent?.projectId === project.id ? parent : undefined;
     ctx.store.createItem({
       projectId: project.id,
       workKey: `issue:${issue.number}`,
       title: issue.title,
       summary: (issue.body ?? "").slice(0, 8_000),
       source: "issue",
-      stage: ok ? "candidate" : "ignored",
-      trust: ok ? "trusted" : "untrusted",
-      author: issue.author,
+      stage: splitParent ? "candidate" : ok ? "candidate" : "ignored",
+      trust: splitParent ? splitParent.trust : ok ? "trusted" : "untrusted",
+      author: splitParent ? splitParent.author : issue.author,
+      ...(splitParent
+        ? {
+            admittedBy: splitParent.admittedBy,
+            parentItemId: splitParent.id,
+            nudges: { [SPLIT_CHECKED]: ctx.now().toISOString() },
+            note: splitParent.issue ? `Split from #${splitParent.issue.number}` : null,
+          }
+        : {}),
       // A `Due:` line in the issue sets its deadline; the owner can change or clear it later.
       dueAt: parseIssueDueAt(issue.body),
       issue: { number: issue.number, url: issue.url, title: issue.title },
-      reason: ok ? null : `Opened by ${by}, who is not a trusted author`,
+      reason: splitParent || ok ? null : `Opened by ${by}, who is not a trusted author`,
     });
   }
 
@@ -175,7 +189,7 @@ async function classifyOne(ctx: FactoryContext, project: Project, item: FactoryI
   // is queued as a tracker and hears about its children instead of a pipeline. A filing failure
   // throws before the parent is queued, so identification retries and reuses filed children.
   const tuning = ctx.store.loopOrNew(project.id, ctx.now()).tuning;
-  if (tuning.splitIssues === "auto" && maySplit(ctx, item)) {
+  if (tuning.splitIssues !== "keep" && maySplit(ctx, item)) {
     const split = await splitMixedIssue(ctx, project, tuning, item, classification);
     if (split) return;
   }

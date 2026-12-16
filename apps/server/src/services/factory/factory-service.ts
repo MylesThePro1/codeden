@@ -28,6 +28,7 @@ import {
   type FactoryScorecard,
   type FactorySetTypeRequest,
   type FactorySpecDecisionRequest,
+  type FactorySplitDecisionRequest,
   type FactorySpotCheckRequest,
   type FactorySpotCheckResponse,
   type FactoryStatus,
@@ -98,6 +99,7 @@ import {
 } from "./sessions";
 import { SlotBoard } from "./slots";
 import { assertSpecAllowsPr, decideSpec } from "./spec-approval";
+import { decideSplit } from "./split";
 import { decideSpotCheck, fileSpotCheckIssue } from "./spot-checks";
 import { buildStatus } from "./status";
 import { buildItemStepTimes, buildStepTimes } from "./step-times-read";
@@ -901,6 +903,17 @@ export class FactoryService {
     req: FactorySpecDecisionRequest,
   ): Promise<FactoryItem> {
     const item = await decideSpec(this.ctx, projectId, itemId, req);
+    this.soon(projectId);
+    return item;
+  }
+
+  /** Confirm or reject a proposed split (#649): confirming files the children, rejecting keeps the issue whole. */
+  async decideSplit(
+    projectId: string,
+    itemId: string,
+    req: FactorySplitDecisionRequest,
+  ): Promise<FactoryItem> {
+    const item = await decideSplit(this.ctx, projectId, itemId, req);
     this.soon(projectId);
     return item;
   }

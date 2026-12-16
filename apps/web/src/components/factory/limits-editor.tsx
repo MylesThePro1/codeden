@@ -7,7 +7,7 @@ import { DailyBudgetRow } from "./budget-fields";
 import { AdvancedSettings } from "./limits-advanced";
 import type { ReviewDraft } from "./review-tuning";
 import type { ScoutDraft } from "./scout-tuning";
-import { AdvancedToggle, FactoryGroup, FactoryRow, SwitchRow } from "./settings-rows";
+import { AdvancedToggle, FactoryGroup, FactoryRow, SELECT, SwitchRow } from "./settings-rows";
 import { SpotCheckField } from "./spot-check-tuning";
 
 /**
@@ -154,13 +154,28 @@ export function LimitsEditor({
           onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
         />
         {tuning && onTuningChange && (
-          <SwitchRow
-            label="Split mixed issues automatically"
-            help="An issue with separately deliverable pieces becomes one tracked issue per piece."
-            hint="With it on, an issue that mixes pipelines — a bug and its docs, a feature's backend and its UI — is split at Identify type into one typed child issue per piece, each with its own acceptance criteria. The parent issue only tracks its children. A piece that depends on another waits for it. Only issues the factory already takes on are split, and a held issue never is. Off (the default): every issue builds whole."
-            checked={tuning.splitIssues === "auto"}
-            onChange={(on) => onTuningChange({ ...tuning, splitIssues: on ? "auto" : "keep" })}
-          />
+          <FactoryRow
+            label="Split mixed issues"
+            htmlFor={`${id}-split`}
+            help="An issue with separately deliverable pieces can become one tracked issue per piece."
+            hint="Propose first (the default): the factory plans the split into typed child issues and waits for you to confirm — nothing is filed and the issue does not build until you do; rejecting keeps it whole. Split automatically files the children at once. Keep whole never splits. Only issues the factory already takes on are split, only labels a trusted person applied may steer it, and a held issue never is."
+          >
+            <select
+              id={`${id}-split`}
+              className={SELECT}
+              value={tuning.splitIssues}
+              onChange={(e) =>
+                onTuningChange({
+                  ...tuning,
+                  splitIssues: e.target.value as typeof tuning.splitIssues,
+                })
+              }
+            >
+              <option value="propose">Propose first</option>
+              <option value="auto">Split automatically</option>
+              <option value="keep">Keep whole</option>
+            </select>
+          </FactoryRow>
         )}
         {!dark && tuning && onTuningChange && (
           <SwitchRow

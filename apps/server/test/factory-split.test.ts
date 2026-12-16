@@ -3,10 +3,12 @@ import {
   FactoryTuning,
   type FactoryTuningPatch,
   ModelInfo,
+  type ProviderInfo,
 } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { builderWanted } from "../src/services/factory/agent-choice";
+import { builderWanted, resolveLabelRules } from "../src/services/factory/agent-choice";
 import { parseSplit, SPLIT_SYSTEM } from "../src/services/factory/split";
+import { trustedLabels, trustedLogins } from "../src/services/factory/trust";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
 
@@ -141,13 +143,15 @@ describe("splitting mixed issues (#649)", () => {
     expect(item(ui.id)).toMatchObject({ stage: "building", builderLabelRule: "ui" });
     expect(env.starts.some((s) => s.issue?.number === docs.issue?.number)).toBe(true);
 
-    // Every child merged: the parent settles as done.
+    // Every child merged: the parent settles as done — with no mergedAt (it never had a PR, so
+    // merge counts stay honest) and its issue closed on GitHub.
     for (const child of [ui, docs]) {
       env.factory.data.updateItem(child.id, (i) => ({ ...i, stage: "watching" }));
     }
     await tick();
     expect(item(parentItem.id)).toMatchObject({ stage: "merged" });
-    expect(item(parentItem.id).mergedAt).toBeTruthy();
+    expect(item(parentItem.id).mergedAt).toBeNull();
+    expect(env.gh.issue(env.project.id, parent.number)?.state).toBe("closed");
   });
 
   it("parks split children while the parent issue is held, and starts none of an untrusted issue", async () => {
@@ -226,7 +230,9 @@ describe("splitting mixed issues (#649)", () => {
     const { enable, tick } = factorySteps(() => env);
     models();
     const splitCalls = scriptModel();
-    await enable("software_factory", { tuning: { builderProvider: "claude" } });
+    await enable("software_factory", {
+      tuning: { builderProvider: "claude", splitIssues: "keep" },
+    });
     const issue = env.gh.openIssue({
       projectId: env.project.id,
       title: "Add saved searches",
@@ -324,8 +330,8 @@ describe("builder routing by label (#649)", () => {
       projectId: env.project.id,
       title: "Picker polish",
       author: "codeden",
-      labels: ["ui"],
     });
+    env.gh.applyLabelBy(issue.number, "ui", "codeden", "none");
     await tick();
     await tick();
     const started = env.factory.data
@@ -333,6 +339,9 @@ describe("builder routing by label (#649)", () => {
       .find((i) => i.issue?.number === issue.number) as FactoryItem;
     expect(item(started.id).stage).toBe("building");
     expect(env.starts[0]?.provider).toBe("claude");
+    // The rule matched but did not run: no routing label is recorded, and the fallback is named.
+    expect(item(started.id).builderLabelRule).toBeNull();
+    expect(item(started.id).note).toMatch(/Label “ui” routes to codex.*can't run now/);
   });
 
   it("picks the first matching rule, ahead of the docs builder, case-insensitively", () => {
@@ -402,5 +411,351 @@ describe("the split plan itself", () => {
     ).toBeNull();
     expect(parseSplit("not json")).toBeNull();
     expect(parseSplit(null)).toBeNull();
+  });
+});
+
+describe("label trust (#649 review)", () => {
+  it("counts only labels whose latest applier is trusted", () => {
+    const trusted = trustedLogins({ trustedAuthors: ["alice"] }, "codeden");
+    const app = (
+      label: string,
+      login: string | null,
+      association: "none" | "collaborator" | "owner",
+      applied = true,
+    ) => ({
+      label,
+      applied,
+      login,
+      association,
+    });
+    expect(
+      trustedLabels(
+        ["ui", "perf", "backend", "docs"],
+        [
+          app("ui", "mallory", "none"),
+          app("perf", "sam", "collaborator"),
+          app("backend", "alice", "none"),
+          app("docs", "codeden", "none"),
+        ],
+        trusted,
+      ),
+    ).toEqual(["perf", "backend", "docs"]);
+    // A stranger taking a trusted label off, or re-applying it, has the last word.
+    expect(
+      trustedLabels(["ui"], [app("ui", "alice", "none"), app("ui", "mallory", "none")], trusted),
+    ).toEqual([]);
+    expect(
+      trustedLabels(
+        ["ui"],
+        [app("ui", "alice", "none"), app("ui", "mallory", "none", false)],
+        trusted,
+      ),
+    ).toEqual([]);
+    // No application explains the label: fail closed.
+    expect(trustedLabels(["ui"], [], trusted)).toEqual([]);
+  });
+
+  it("never lets a stranger's label steer the builder model choice", async () => {
+    env = createFactoryEnv();
+    const { enable, tick, item } = factorySteps(() => env);
+    models();
+    await enable("software_factory", {
+      tuning: {
+        builderProvider: "claude",
+        builderLabelRules: [{ label: "ui", provider: "codex", model: "opus-5-5", effort: null }],
+      },
+    });
+    const issue = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Picker polish",
+      author: "codeden",
+    });
+    env.gh.applyLabelBy(issue.number, "ui", "mallory", "none");
+    await tick();
+    await tick();
+    const started = env.factory.data
+      .items(env.project.id)
+      .find((i) => i.issue?.number === issue.number) as FactoryItem;
+    expect(item(started.id).stage).toBe("building");
+    expect(env.starts[0]).toMatchObject({ provider: "claude" });
+    expect(item(started.id).builderLabelRule).toBeNull();
+    expect(item(started.id).note).toBeNull();
+  });
+
+  it("routes by a collaborator's label", async () => {
+    env = createFactoryEnv();
+    const { enable, tick, item } = factorySteps(() => env);
+    models();
+    await enable("software_factory", {
+      tuning: {
+        builderProvider: "claude",
+        builderLabelRules: [{ label: "ui", provider: "codex", model: "opus-5-5", effort: null }],
+      },
+    });
+    const issue = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Picker polish",
+      author: "codeden",
+    });
+    env.gh.applyLabelBy(issue.number, "ui", "sam", "collaborator");
+    await tick();
+    await tick();
+    const started = env.factory.data
+      .items(env.project.id)
+      .find((i) => i.issue?.number === issue.number) as FactoryItem;
+    expect(env.starts[0]).toMatchObject({ provider: "codex", model: "opus-5-5" });
+    expect(item(started.id).builderLabelRule).toBe("ui");
+  });
+
+  it("falls back to the docs builder (not the general builder) when a docs item's rule can't run", async () => {
+    env = createFactoryEnv({ providers: ["claude", "codex"] });
+    const { enable, tick, item } = factorySteps(() => env);
+    models();
+    env.models.codex = [ModelInfo.parse({ id: "mini", label: "Mini", isDefault: true })];
+    await enable("software_factory", {
+      tuning: {
+        builderProvider: "claude",
+        docsBuilderProvider: "codex",
+        docsBuilderModel: "mini",
+        builderLabelRules: [{ label: "ui", provider: "opencode", model: "big", effort: null }],
+      },
+    });
+    const issue = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Document the picker",
+      author: "codeden",
+    });
+    env.gh.applyLabelBy(issue.number, "ui", "codeden", "none");
+    const queued = env.factory.data.createItem({
+      projectId: env.project.id,
+      workKey: `issue:${issue.number}`,
+      title: issue.title,
+      summary: "Document the picker.",
+      source: "issue",
+      stage: "backlog",
+      type: "docs",
+      issue: { number: issue.number, url: issue.url, title: issue.title },
+    });
+    await tick();
+    expect(env.starts[0]).toMatchObject({ provider: "codex", model: "mini" });
+    expect(item(queued.id).builderLabelRule).toBeNull();
+    expect(item(queued.id).note).toMatch(/Label “ui” routes to/);
+  });
+
+  it("refuses an unknown rule provider or model at save time, by name", () => {
+    const providers = [
+      {
+        id: "opencode",
+        models: [ModelInfo.parse({ id: "9router/Worker", label: "Worker" })],
+      },
+      { id: "physician", models: [] },
+    ] as unknown as ProviderInfo[];
+    expect(() =>
+      resolveLabelRules(providers, [{ label: "ui", provider: "nope", model: null, effort: null }]),
+    ).toThrow(/Builder label rule “ui”: provider “nope” is not offered/);
+    expect(() =>
+      resolveLabelRules(providers, [
+        { label: "ui", provider: "opencode", model: "no-such-model", effort: null },
+      ]),
+    ).toThrow(/Builder label rule “ui”: /);
+    // A bare model name resolves to the full id the runner lists.
+    expect(
+      resolveLabelRules(providers, [
+        { label: "ui", provider: "opencode", model: "Worker", effort: null },
+      ]),
+    ).toMatchObject([{ label: "ui", model: "9router/Worker" }]);
+  });
+});
+
+describe("proposed splits (#649 review)", () => {
+  const proposeTuning = { ...TUNING, splitIssues: "propose" as const };
+
+  it("proposes first: nothing is filed or built until confirmed, then children run independently", async () => {
+    env = createFactoryEnv({ limits: { trustedAuthors: ["alice"] } });
+    const { enable, tick, item } = factorySteps(() => env);
+    models();
+    scriptModel();
+    await enable("software_factory", { tuning: proposeTuning });
+    const parent = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Add saved searches",
+      author: "alice",
+      body: "Storage, picker and docs.",
+    });
+    await tick();
+    await tick();
+    const parentItem = env.factory.data
+      .items(env.project.id)
+      .find((i) => i.issue?.number === parent.number) as FactoryItem;
+    expect(item(parentItem.id).stage).toBe("backlog");
+    expect(item(parentItem.id).splitProposal?.parts).toHaveLength(3);
+    expect(item(parentItem.id).note).toMatch(/waiting for your confirmation/);
+    // Nothing filed, nothing built.
+    expect(env.gh.issues.filter((i) => i.body?.includes("codeden:factory-split"))).toHaveLength(0);
+    expect(env.starts).toHaveLength(0);
+    const proposals = env.inbox
+      .list({ projectId: env.project.id })
+      .filter((i) => i.kind === "split_proposal" && i.status === "open");
+    expect(proposals).toHaveLength(1);
+
+    await env.factory.decideSplit(env.project.id, parentItem.id, { decision: "confirm" });
+    const children = env.factory.data
+      .items(env.project.id)
+      .filter((i) => i.parentItemId === parentItem.id);
+    expect(children).toHaveLength(3);
+    expect(item(parentItem.id).splitProposal).toBeNull();
+    expect(item(parentItem.id).note).toMatch(/^Split into/);
+    await tick();
+    // The prerequisite child builds; dependents wait for it.
+    const backend = children.find((c) => c.title.startsWith("Store")) as FactoryItem;
+    expect(env.starts.map((s) => s.issue?.number)).toContain(backend.issue?.number);
+  });
+
+  it("rejecting a proposal leaves the original unchanged and building whole", async () => {
+    env = createFactoryEnv();
+    const { enable, tick, item } = factorySteps(() => env);
+    models();
+    scriptModel();
+    await enable("software_factory", { tuning: proposeTuning });
+    const parent = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Add saved searches",
+      author: "codeden",
+      body: "Storage, picker and docs.",
+    });
+    await tick();
+    const parentItem = env.factory.data
+      .items(env.project.id)
+      .find((i) => i.issue?.number === parent.number) as FactoryItem;
+    expect(item(parentItem.id).splitProposal).not.toBeNull();
+    await env.factory.decideSplit(env.project.id, parentItem.id, { decision: "reject" });
+    expect(item(parentItem.id).splitProposal).toBeNull();
+    expect(env.gh.issues.filter((i) => i.body?.includes("codeden:factory-split"))).toHaveLength(0);
+    expect(
+      env.factory.data.items(env.project.id).some((i) => i.parentItemId === parentItem.id),
+    ).toBe(false);
+    await tick();
+    expect(item(parentItem.id).stage).toBe("building");
+  });
+
+  it("refuses a decision made on a stale proposal version", async () => {
+    env = createFactoryEnv();
+    const { enable, tick, item } = factorySteps(() => env);
+    models();
+    scriptModel();
+    await enable("software_factory", { tuning: proposeTuning });
+    const parent = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Add saved searches",
+      author: "codeden",
+      body: "Storage, picker and docs.",
+    });
+    await tick();
+    const parentItem = env.factory.data
+      .items(env.project.id)
+      .find((i) => i.issue?.number === parent.number) as FactoryItem;
+    expect(item(parentItem.id).splitProposal).not.toBeNull();
+    await expect(
+      env.factory.decideSplit(env.project.id, parentItem.id, {
+        decision: "confirm",
+        version: "2000-01-01T00:00:00.000Z",
+      }),
+    ).rejects.toMatchObject({ code: "split_changed" });
+    expect(env.gh.issues.filter((i) => i.body?.includes("codeden:factory-split"))).toHaveLength(0);
+  });
+
+  it("keeps planner labels to the configured classifiers, and never shows a stranger's label to the planner", async () => {
+    env = createFactoryEnv({ limits: { trustedAuthors: ["alice"] } });
+    const { enable, tick } = factorySteps(() => env);
+    models();
+    const prompts: string[] = [];
+    env.model = async (system, prompt) => {
+      if (system === SPLIT_SYSTEM) {
+        prompts.push(prompt);
+        return JSON.stringify({
+          parts: [
+            {
+              title: "API work",
+              summary: "The API.",
+              type: "feature",
+              acceptanceCriteria: ["API works"],
+              labels: ["perf", "backend"],
+              dependsOn: [],
+            },
+            {
+              title: "Picker work",
+              summary: "The picker.",
+              type: "feature",
+              acceptanceCriteria: ["Picker works"],
+              labels: ["ui", "perf"],
+              dependsOn: [0],
+            },
+          ],
+        });
+      }
+      return '{"type":"feature","confidence":"high","rationale":"New behaviour"}';
+    };
+    await enable("software_factory", { tuning: TUNING });
+    const parent = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Add saved searches",
+      author: "alice",
+      body: "Storage and a picker.",
+    });
+    env.gh.applyLabelBy(parent.number, "ui", "mallory", "none");
+    await tick();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("Labels:");
+    const picker = env.gh.issues.find((i) => i.title === "Picker work");
+    expect(picker?.labels).toContain("ui");
+    expect(picker?.labels).not.toContain("perf");
+    const api = env.gh.issues.find((i) => i.title === "API work");
+    expect(api?.labels).not.toContain("perf");
+    expect(api?.labels).not.toContain("backend");
+  });
+
+  it("adopts an orphaned split child under an admitted parent's trust, not the factory account's", async () => {
+    env = createFactoryEnv();
+    const { enable, tick } = factorySteps(() => env);
+    models();
+    await enable("software_factory", { tuning: { splitIssues: "keep" } });
+    const parentIssue = env.gh.openIssue({
+      projectId: env.project.id,
+      title: "Add saved searches",
+      author: "mallory",
+      body: "Storage and a picker.",
+    });
+    const parent = env.factory.data.createItem({
+      projectId: env.project.id,
+      workKey: `issue:${parentIssue.number}`,
+      title: parentIssue.title,
+      summary: parentIssue.body ?? "",
+      source: "issue",
+      stage: "backlog",
+      type: "feature",
+      trust: "admitted",
+      author: "mallory",
+      admittedBy: "pm",
+      issue: { number: parentIssue.number, url: parentIssue.url, title: parentIssue.title },
+    });
+    const orphan = await env.gh.createIssue(env.project.id, {
+      title: "Store saved searches and expose the API",
+      body: [
+        "Persist saved searches.",
+        "",
+        `<!-- codeden:factory-split parent-item=${parent.id} part=0 -->`,
+      ].join("\n"),
+      labels: ["codeden-factory", "factory:feature"],
+    });
+    await tick();
+    const adopted = env.factory.data
+      .items(env.project.id)
+      .find((i) => i.issue?.number === orphan.number) as FactoryItem;
+    expect(adopted).toMatchObject({
+      trust: "admitted",
+      admittedBy: "pm",
+      author: "mallory",
+      parentItemId: parent.id,
+    });
   });
 });
