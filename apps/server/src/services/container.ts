@@ -404,6 +404,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    // The work queue's row actions ride the PM notice rail and the factory, both created
+    // below; the getters run only when an action is taken (the automations pattern).
+    pmRail: () => services.orchestration,
+    factoryRail: () => ({
+      itemForWork: (projectId, kind, number) =>
+        services.factory.itemForWork(projectId, kind, number),
+      admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
+      tick: (projectId) => services.factory.checkNow(projectId),
+    }),
     ...opts.github,
     log: opts.log,
   });

@@ -56,6 +56,7 @@ const SessionPage = lazyRouteComponent(() => import("@/routes/session"), "Sessio
 const SettingsPage = lazyRouteComponent(() => import("@/routes/settings"), "SettingsPage");
 const SetupPage = lazyRouteComponent(() => import("@/routes/setup"), "SetupPage");
 const VisionPage = lazyRouteComponent(() => import("@/routes/vision"), "VisionPage");
+const WorkQueuePage = lazyRouteComponent(() => import("@/routes/work-queue"), "WorkQueuePage");
 
 /**
  * A route component that renders the lazy `page` with the route's params. Passing on the page's
@@ -390,6 +391,14 @@ const inboxRoute = createRoute({
   }),
 });
 
+const workQueueRoute = createRoute({
+  getParentRoute: () => shell,
+  path: "/work-queue",
+  component: withPage(WorkQueuePage, function WorkQueue() {
+    return <WorkQueuePage />;
+  }),
+});
+
 const reportsRoute = createRoute({
   getParentRoute: () => shell,
   path: "/reports",
@@ -406,6 +415,7 @@ const routeTree = rootRoute.addChildren([
     createRoute({ getParentRoute: () => shell, path: "/", component: HomePage }),
     createRoute({ getParentRoute: () => shell, path: "/control", component: ControlPage }),
     inboxRoute,
+    workQueueRoute,
     reportsRoute,
     searchRoute,
     sessionRoute,

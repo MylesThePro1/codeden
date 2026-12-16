@@ -68,12 +68,16 @@ import type {
   SendOncePreview,
   SendOncePreviewPart,
   SendOnceResult,
+  SendWorkQueueItemToPmRequest,
+  SendWorkQueueItemToPmResponse,
   Session,
   SessionGithubResponse,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
   StartFreshRoleResponse,
+  StartWorkQueueFactoryItemRequest,
+  StartWorkQueueFactoryItemResponse,
   SttQuery,
   SttResponse,
   TriageIssueRequest,
@@ -82,6 +86,8 @@ import type {
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
+  WorkQueueQueryInit,
+  WorkQueueResponse,
 } from "@codeden/contracts";
 
 /**
@@ -286,9 +292,17 @@ export interface OrchestrationApi {
 
 export type GithubState = GithubListQuery["state"];
 
-/** `/api/github/connection`, `/api/projects/:id/github/*`, `/api/prs/:id`, session GitHub. */
+/** `/api/github/connection`, `/api/github/work-queue`, `/api/projects/:id/github/*`, `/api/prs/:id`. */
 export interface GithubApi {
   connection(): Promise<GithubConnection>;
+  /** The all-projects work queue: one paged list of open issues, PRs and red CI. */
+  workQueue(query?: WorkQueueQueryInit): Promise<WorkQueueResponse>;
+  /** Hand one queue entry to its project's PM (once while pending; see the contract). */
+  sendToPm(req: SendWorkQueueItemToPmRequest): Promise<SendWorkQueueItemToPmResponse>;
+  /** Start factory work on one queue entry in a project whose factory runs. */
+  startFactoryItem(
+    req: StartWorkQueueFactoryItemRequest,
+  ): Promise<StartWorkQueueFactoryItemResponse>;
   issues(projectId: string, state?: GithubState): Promise<GithubIssuesResponse>;
   prs(projectId: string, state?: GithubState): Promise<GithubPrsResponse>;
   /** One issue, fresh from GitHub, with its latest comments. */

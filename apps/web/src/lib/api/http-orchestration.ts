@@ -26,10 +26,13 @@ import {
   SendOnceBatchesResponse,
   SendOncePreview,
   SendOnceResult,
+  SendWorkQueueItemToPmResponse,
   Session,
   SessionGithubResponse,
   StartFreshRoleResponse,
+  StartWorkQueueFactoryItemResponse,
   TriageIssueResult,
+  WorkQueueResponse,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "./client";
 import type { GithubApi, OrchestrationApi, OrchestrationRole } from "./feature-apis";
@@ -128,6 +131,17 @@ export function httpGithubApi(http: Fetcher): GithubApi {
   const project = (id: string) => `/projects/${enc(id)}/github`;
   return {
     connection: () => get("/github/connection", (v) => GithubConnection.parse(v)),
+    workQueue: (q = {}) =>
+      get(
+        `/github/work-queue${qs({ kind: q.kind, projectId: q.projectId, label: q.label, olderThanDays: typeof q.olderThanDays === "number" ? q.olderThanDays : undefined, cursor: q.cursor, limit: typeof q.limit === "number" ? q.limit : undefined })}`,
+        (v) => WorkQueueResponse.parse(v),
+      ),
+    sendToPm: (req) =>
+      post(`/github/work-queue/send-to-pm`, req, (v) => SendWorkQueueItemToPmResponse.parse(v)),
+    startFactoryItem: (req) =>
+      post(`/github/work-queue/start-factory-item`, req, (v) =>
+        StartWorkQueueFactoryItemResponse.parse(v),
+      ),
     issues: (id, state = "open") =>
       get(`${project(id)}/issues${qs({ state })}`, (v) => GithubIssuesResponse.parse(v)),
     prs: (id, state = "open") =>
