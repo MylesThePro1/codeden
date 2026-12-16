@@ -179,7 +179,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return { ...listed, models: withDataPolicy(OPENCODE_PROVIDER_ID, listed.models) };
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(
+    opts: SessionOptions,
+    ctx?: { signal?: AbortSignal },
+  ): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
@@ -203,6 +206,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(this.options.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.options.requestTimeoutMs }
         : {}),
+      ...(ctx?.signal ? { signal: ctx.signal } : {}),
     });
     try {
       await session.start();

@@ -1,10 +1,15 @@
 import { existsSync, mkdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
+  adaptiveStartBudgetMs,
   type McpServerConfig,
   type Project,
+  remainingStartBudgetMs,
   type Session,
   SessionOptions,
+  StartLatencyWindow,
+  startTimeoutDetail,
   type TokenSaverSettings,
   tokenSaverLevel,
   type UserInput,
@@ -84,6 +89,13 @@ export interface LauncherDeps extends RunnerDeps {
    * yield while the machine is busy.
    */
   startSlots?: StartSlots;
+  /**
+   * Pins the `session.start` budget (#114): tests set it so a timeout is quick. Without
+   * it the budget is adaptive — floor {@link START_BUDGET_FLOOR_MS}, cap
+   * {@link START_BUDGET_CAP_MS}, grown by measured start latency, starts active/waiting
+   * on the runner and core count, measured from when the start's slot was taken.
+   */
+  startTimeoutMs?: number;
 }
 
 /**
@@ -109,11 +121,23 @@ export interface LaunchOptions {
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
 /**
- * How long the server waits for `session.start`. It outlasts the provider's own start limits
- * (20 s, then one longer 60 s wait on an overloaded machine, `OPENCODE_START_TIMEOUT_MS`), so a
- * merely slow start is never reported as a failed run (#5).
+ * The `session.start` budget floor and cap (#114): the budget is adaptive between them
+ * (measured start latency, slots active/waiting on the runner, cores) and its clock starts
+ * when the start's slot is taken — queue time behind other boots never charges against it.
+ * The floor outlasts the runner's own open budget, so the runner's step/elapsed verdict
+ * normally lands first; a merely slow start is never reported as a failed run (#5).
  */
-const START_TIMEOUT_MS = 3 * 60_000;
+export const START_BUDGET_FLOOR_MS = 5 * 60_000;
+export const START_BUDGET_CAP_MS = 15 * 60_000;
+
+/** A start whose session was stopped (or archived) while it waited or prepared: not a failure. */
+class StartCancelled extends Error {
+  readonly code = "start_cancelled";
+  constructor(sessionId: string) {
+    super(`Start of ${sessionId} cancelled: the session was stopped`);
+    this.name = "StartCancelled";
+  }
+}
 /**
  * `session.start` refusals after which no provider process of the session runs on the runner:
  * it was neither hosted nor being opened (those answer `session_exists`), and this open failed.
@@ -128,6 +152,8 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
  */
 export class SessionLauncher {
   private readonly slots: StartSlots;
+  /** Measured `session.start` durations: the latency signal for the next start's budget. */
+  private readonly startLatencies = new StartLatencyWindow();
 
   constructor(private readonly deps: LauncherDeps) {
     this.slots = deps.startSlots ?? new StartSlots();
@@ -141,6 +167,12 @@ export class SessionLauncher {
     try {
       await this.start(sessionId, opts);
     } catch (error) {
+      // Stopped while it waited or prepared (here or on the runner): the stop already
+      // said so; no failure, no inbox item, and nothing was opened (#114).
+      if (error instanceof StartCancelled || runnerErrorCode(error) === "cancelled") {
+        this.deps.log?.(`session ${sessionId}: start cancelled`);
+        return;
+      }
       // A runner that is draining (an upgrade or shutdown is finishing its turns) or not
       // connected yet takes no new work. The start waits in the queue for it, with backoff,
       // instead of failing: the runner comes back and the session starts then (#27).
@@ -298,6 +330,8 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
     const release = await this.takeStartSlot(runner, sessionId);
+    // The start's budget clock begins here, at its slot: queue time is not charged (§114).
+    const bootBegan = Date.now();
     try {
       setStartStep(repo, sessionId, "workspace");
       const runnerEnv = await this.credentials(runner, session);
@@ -352,6 +386,8 @@ export class SessionLauncher {
       }));
       const brief = this.pendingBrief(sessionId);
       const input = brief ? withHandoffBrief(brief, opts.input) : opts.input;
+      // Stopped while it queued or prepared: never send the start (#114).
+      this.throwIfStopped(sessionId);
       setStartStep(repo, sessionId, "opening");
       const result = await this.open(
         runner,
@@ -364,6 +400,7 @@ export class SessionLauncher {
         },
         withSetupNote(input, ws.setupNote),
         runnerEnv,
+        bootBegan,
       );
       if (brief) this.briefDelivered(sessionId);
       repo.update(sessionId, (s) => ({
@@ -376,6 +413,17 @@ export class SessionLauncher {
       release();
       clearStartStep(repo, sessionId);
     }
+  }
+
+  /**
+   * A session stopped (or archived) while its start queued for a slot or prepared its
+   * workspace must never open (#114): checked at the last moment before `session.start`
+   * is sent. The runner cancels the same race one step later, while the open is in flight.
+   */
+  private throwIfStopped(sessionId: string): void {
+    const current = this.deps.repo.find(sessionId)?.session;
+    if (current && (current.status === "stopped" || current.archivedAt))
+      throw new StartCancelled(sessionId);
   }
 
   /**
@@ -402,6 +450,16 @@ export class SessionLauncher {
    * now, ahead of `input`.
    */
   async resume(session: Session, input?: UserInput): Promise<void> {
+    try {
+      await this.resumeInner(session, input);
+    } catch (error) {
+      // Stopped while queued/preparing (see `throwIfStopped`): a silent no-open, not a failure.
+      if (error instanceof StartCancelled) return;
+      throw error;
+    }
+  }
+
+  private async resumeInner(session: Session, input?: UserInput): Promise<void> {
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
     if (unprepared) {
       await this.start(session.id, { ...unprepared, ...(input ? { input } : {}) });
@@ -422,13 +480,21 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, session.id);
     await this.requireRunner(runner);
     const release = await this.takeStartSlot(runner, session.id);
+    const bootBegan = Date.now();
     try {
       setStartStep(this.deps.repo, session.id, "workspace");
       const { session: current, setupNote } = await this.restoreWorktree(session);
       const brief = this.pendingBrief(session.id);
       const first = brief ? withHandoffBrief(brief, input) : input;
+      this.throwIfStopped(session.id);
       setStartStep(this.deps.repo, session.id, "opening");
-      const result = await this.open(runner, current, withSetupNote(first, setupNote));
+      const result = await this.open(
+        runner,
+        current,
+        withSetupNote(first, setupNote),
+        undefined,
+        bootBegan,
+      );
       if (brief) this.briefDelivered(session.id);
       this.deps.repo.update(session.id, (s) => ({
         ...s,
@@ -594,6 +660,7 @@ export class SessionLauncher {
     session: Session,
     input: UserInput | undefined,
     supplied?: Record<string, string>,
+    bootBegan: number = Date.now(),
   ) {
     const env = supplied ?? (await this.credentials(runner, session));
     const token = runner.mcpProxyUrl()
@@ -606,6 +673,22 @@ export class SessionLauncher {
     this.markVendorHistory(runner, session);
     session = this.repairModel(runner, session);
     const turnsBefore = this.deps.repo.turnCount(session.id);
+    // Adaptive, queue-aware budget (#114): sized from measured `session.start` latency,
+    // the slots active and waiting on this runner, and the core count; its clock runs
+    // from the slot being taken (`bootBegan`), so queue time is not charged against it.
+    // The same remaining budget goes to the runner, whose own open watchdog is slightly
+    // shorter, so its step/elapsed verdict normally lands first.
+    const pinned = this.deps.startTimeoutMs;
+    const budgetMs = adaptiveStartBudgetMs({
+      floorMs: pinned ?? START_BUDGET_FLOOR_MS,
+      capMs: pinned ?? START_BUDGET_CAP_MS,
+      measuredP95Ms: this.startLatencies.p95(),
+      activeStarts: this.slots.activeFor(slotKey(runner)),
+      waitingStarts: this.slots.waitingFor(slotKey(runner)),
+      cores: availableParallelism(),
+    });
+    const timeoutMs = remainingStartBudgetMs(budgetMs, Date.now() - bootBegan);
+    const openBegan = Date.now();
     try {
       const result = await runner.request(
         {
@@ -617,14 +700,29 @@ export class SessionLauncher {
             ...(env ? { env } : {}),
           },
           input,
+          timeoutMs,
         },
-        START_TIMEOUT_MS,
+        timeoutMs,
       );
+      this.startLatencies.push(Date.now() - openBegan);
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
       return result;
     } catch (error) {
       const code = runnerErrorCode(error);
+      // A start the runner did not answer in its budget says which step, how long and
+      // what it gave up with (#114) — appended to the runner's own words, code intact,
+      // so the unanswered-start recording below still recognizes it.
+      if (unansweredCode(error) && error instanceof Error && !error.message.includes("step=")) {
+        const detail = startTimeoutDetail({
+          step: "opening",
+          elapsedMs: Date.now() - openBegan,
+          budgetMs: timeoutMs,
+          attempt: 1,
+          maxAttempts: 1,
+        });
+        error.message += ` (${detail}; retry: start the session again — it continues the same session)`;
+      }
       if (token && code === "session_exists") this.deps.tokens.revoke(token);
       if (token && NOTHING_RUNS.has(code ?? "")) this.deps.tokens.revokeSession(session.id);
       if (unansweredCode(error) && this.deps.repo.turnCount(session.id) > turnsBefore) {
