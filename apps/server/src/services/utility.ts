@@ -42,9 +42,16 @@ export interface UtilityService {
   handoffSummary(transcript: string): Promise<string | null>;
   /**
    * A one-shot answer from the utility model for a server-side job, such as the software
-   * factory's "Identify type" step; null when no model answered.
+   * factory's "Identify type" step; null when no model answered. `opts.gate` admits or
+   * refuses each candidate provider/model before it is called (the goal verifier's data
+   * policy, #85): a refused candidate is skipped, never called.
    */
-  complete(job: string, system: string, prompt: string): Promise<string | null>;
+  complete(
+    job: string,
+    system: string,
+    prompt: string,
+    opts?: { gate?: (providerId: string, model: string | null) => boolean },
+  ): Promise<string | null>;
 }
 
 /** A `UtilityService` that never calls a model (tests, no providers). */
@@ -275,8 +282,13 @@ export class ProviderUtilityService implements UtilityService {
     return out ? out.slice(0, 4_000) : null;
   }
 
-  complete(job: string, system: string, prompt: string): Promise<string | null> {
-    return this.run(job, system, prompt);
+  complete(
+    job: string,
+    system: string,
+    prompt: string,
+    opts?: { gate?: (providerId: string, model: string | null) => boolean },
+  ): Promise<string | null> {
+    return this.run(job, system, prompt, opts);
   }
 
   /** One-shot on the configured provider, falling back to the next; null on failure. */
@@ -284,7 +296,7 @@ export class ProviderUtilityService implements UtilityService {
     job: string,
     system: string,
     prompt: string,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; gate?: (providerId: string, model: string | null) => boolean } = {},
   ): Promise<string | null> {
     if (this.paused()) return null;
     const { utilityModel, providers } = this.deps.settings();
@@ -292,8 +304,14 @@ export class ProviderUtilityService implements UtilityService {
       .available()
       .filter((id) => !providers.disabled.includes(id));
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
+    const modelOf = (providerId: string): string | null =>
+      providerId === chosen ? (utilityModel.model ?? null) : null;
     const order = [chosen, ...PREFERENCE].filter(
-      (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
+      (id, i, all): id is string =>
+        !!id &&
+        available.includes(id) &&
+        all.indexOf(id) === i &&
+        (!opts.gate || opts.gate(id, modelOf(id))),
     );
     if (order.length === 0) {
       if (!this.reportedNoProvider) {

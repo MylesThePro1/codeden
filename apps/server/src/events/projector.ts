@@ -139,6 +139,13 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "runner.disconnected":
       applyRunnerProjection(tx, e);
       return [];
+    case "goal.set":
+    case "goal.verified":
+    case "goal.completed":
+    case "goal.budget_spent":
+    case "goal.failed":
+      // Audit only (#85): the goal itself rides on the session row via `session.updated`.
+      return [];
     case "settings.updated":
     case "automation.updated":
     case "runner.draining":

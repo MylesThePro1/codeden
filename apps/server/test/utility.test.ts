@@ -58,6 +58,31 @@ describe("ProviderUtilityService", () => {
     expect(env.warnings.filter((w) => w.includes("pausing"))).toHaveLength(0);
   });
 
+  it("never calls a provider the gate refuses, and falls through to the next", async () => {
+    const called: string[] = [];
+    const service = new ProviderUtilityService({
+      settings: () => Settings.parse({}),
+      oneShot: {
+        oneShot: async (providerId) => {
+          called.push(providerId);
+          return "answer";
+        },
+        available: () => ["claude", "opencode"],
+      },
+      warn: () => undefined,
+    });
+    // The goal verifier's data-policy gate (#85): claude is refused, opencode answers.
+    const gated = await service.complete("goal verifier", "s", "p", {
+      gate: (providerId) => providerId !== "claude",
+    });
+    expect(gated).toBe("answer");
+    expect(called).toEqual(["opencode"]);
+    // Refusing every candidate calls nobody.
+    called.length = 0;
+    expect(await service.complete("goal verifier", "s", "p", { gate: () => false })).toBeNull();
+    expect(called).toEqual([]);
+  });
+
   it("skips titles and follow-up suggestions while the machine is busy", async () => {
     let busy = true;
     const env = setup(undefined, () => busy);

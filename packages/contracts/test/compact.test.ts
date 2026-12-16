@@ -66,7 +66,7 @@ describe("compaction contracts", () => {
     expect(roundTrip(Turn, turn).kind).toBeUndefined();
     expect(roundTrip(Turn, { ...turn, kind: null }).kind).toBeNull();
     expect(roundTrip(Turn, { ...turn, kind: "compact" }).kind).toBe("compact");
-    expect(TurnKind.options).toEqual(["work", "compact"]);
+    expect(TurnKind.options).toEqual(["work", "compact", "goal"]);
   });
 
   it("round-trips the API response", () => {

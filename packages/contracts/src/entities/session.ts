@@ -13,6 +13,7 @@ import {
   Role,
   Timestamp,
 } from "../common";
+import { SessionGoal } from "../goal";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
 import { StartedBy, workFields } from "../work";
@@ -138,6 +139,12 @@ export const Session = z.object({
    * session predates them), so there is nothing to run.
    */
   checks: SessionChecks.nullable().optional(),
+  /**
+   * The session's verified goal (#85), when one is set: after each turn CodeDen verifies
+   * the objective against evidence and continues the session until it is met or a cap
+   * stops the loop. Absent or null: no goal.
+   */
+  goal: SessionGoal.nullable().optional(),
   status: SessionStatus,
   /** Directory the agent runs in. */
   cwd: z.string(),

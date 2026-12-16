@@ -15,6 +15,7 @@ import type {
   QueueSender,
   ReasoningEffort,
   SessionChecks,
+  SessionGoal,
   SessionResult,
   StartedBy,
   TurnKind,
@@ -120,6 +121,8 @@ export const sessions = sqliteTable(
     planMode: integer("plan_mode", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */
     checks: json<SessionChecks>("checks"),
+    /** The session's verified goal (`Session.goal`, #85); null when none is set. */
+    goal: json<SessionGoal>("goal"),
     status: text("status").notNull(),
     cwd: text("cwd").notNull(),
     worktreePath: text("worktree_path"),

@@ -25,7 +25,12 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@codeden/contracts";
-import { isActiveSession, type Project, projectBlocksTraining } from "@codeden/contracts";
+import {
+  isActiveSession,
+  newSessionGoal,
+  type Project,
+  projectBlocksTraining,
+} from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -155,6 +160,15 @@ export class SessionService {
    * or title.
    */
   async update(id: string, req: UpdateSessionRequest): Promise<Session> {
+    if (req.goal !== undefined || req.goalState !== undefined) {
+      const session = this.deps.repo.get(id);
+      if (session.role !== "agent") {
+        throw badRequest("A verified goal can only be set on an agent session", "goal_not_agent");
+      }
+      if (req.goalState !== undefined && req.goal === undefined && !session.goal) {
+        throw badRequest("This session has no goal to change", "no_goal");
+      }
+    }
     if (req.untilChecksPass !== undefined || req.checkRounds !== undefined) {
       const session = this.deps.repo.get(id);
       if (session.role !== "agent" || !session.checks?.commands.length) {
@@ -185,6 +199,13 @@ export class SessionService {
       }
     }
     const updated = await updateSession(this.deps.repo, this.runnerOf(id), id, req);
+    if (req.goal !== undefined && updated.goal) {
+      this.deps.repo.appendGoalEvent({
+        type: "goal.set",
+        sessionId: id,
+        payload: { sessionId: id, goal: updated.goal },
+      });
+    }
     if (req.model !== undefined) {
       // The label the new model was chosen under (#10), and queued messages may go again.
       this.deps.repo.setStartMeta(id, (m) => ({
@@ -256,6 +277,9 @@ export class SessionService {
     if (!project && req.role !== "orchestrator") {
       throw badRequest("projectId is required for this role", "project_required");
     }
+    if (req.goal !== undefined && req.role !== "agent") {
+      throw badRequest("A verified goal can only be set on an agent session", "goal_not_agent");
+    }
     // Refused before the conflict check: a worktree that can't be made is never queued either.
     const workspace = startWorkspace(req.workspace, project);
     const purpose = derivePurpose(req.purpose, req.input?.text);
@@ -313,6 +337,13 @@ export class SessionService {
       }),
     };
     repo.create(session, meta);
+    if (session.goal) {
+      this.deps.repo.appendGoalEvent({
+        type: "goal.set",
+        sessionId: session.id,
+        payload: { sessionId: session.id, goal: session.goal },
+      });
+    }
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
     }
@@ -593,9 +624,21 @@ export class SessionService {
     // live-looking approval card survives in the transcript either.
     this.deps.repo.cancelOpenRequests(id, true);
     this.deps.inbox.dismissRequestsForSession(id, "session stopped");
-    return this.deps.repo.update(id, (s) =>
-      FINISHED.has(s.status) ? s : { ...s, status: "stopped", endedAt: new Date().toISOString() },
-    );
+    return this.deps.repo.update(id, (s) => {
+      // A stopped session's goal stops with it (#85): nothing verifies or continues it.
+      const goal =
+        s.goal &&
+        (s.goal.state === "active" || s.goal.state === "paused" || s.goal.state === "verifying")
+          ? (() => {
+              const { pausedReason: _reason, ...rest } = s.goal;
+              return { ...rest, state: "stopped" as const };
+            })()
+          : s.goal;
+      const withGoal = goal !== s.goal ? { ...s, goal } : s;
+      return FINISHED.has(s.status)
+        ? withGoal
+        : { ...withGoal, status: "stopped", endedAt: new Date().toISOString() };
+    });
   }
 
   /**
@@ -813,6 +856,7 @@ export class SessionService {
       // A new message takes over from a check run; the loop's own message comes after its run.
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
+      this.countGoalRound(session.id, raw);
       const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
       try {
         await this.deliver(session, this.forRunner(session, decorated.input));
@@ -827,6 +871,16 @@ export class SessionService {
       // this delivery in flight and skipped, so nothing else would send what queued up.
       if (this.deps.outbox.count(session.id) > 0) this.flushIfSettled(session.id);
     }
+  }
+
+  /** The goal loop's round count follows its own message on its way to the session (#85). */
+  private countGoalRound(id: string, input: UserInput): void {
+    if (input.goalRound === undefined) return;
+    this.deps.repo.update(id, (s) =>
+      s.goal && s.goal.round !== input.goalRound
+        ? { ...s, goal: { ...s.goal, round: input.goalRound as number } }
+        : s,
+    );
   }
 
   /** The checks loop's round count follows a message on its way to the session (`roundAfter`). */
@@ -1166,6 +1220,8 @@ export class SessionService {
         untilPass: req.untilChecksPass,
         maxRounds: req.checkRounds,
       }),
+      // A verified goal from the first turn on (#85).
+      ...(req.goal ? { goal: newSessionGoal(req.goal, now) } : {}),
       status: work.queued ? "queued" : "starting",
       cwd: project?.path ?? ".",
       worktreePath: null,

@@ -3,6 +3,7 @@ import {
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
+  newSessionGoal,
   type ProjectStatus,
   type SendOnceBatch,
   type SendOnceBatchesResponse,
@@ -155,7 +156,22 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     async updateSession(id, patch) {
       const session = world.snapshot.sessions.find((s) => s.id === id);
       if (!session) throw new Error("Session not found");
-      const next = { ...session, ...patch, updatedAt: new Date().toISOString() } as Session;
+      const { goal: setGoal, goalState, ...rest } = patch;
+      const goal = setGoal
+        ? newSessionGoal(setGoal, now())
+        : goalState && session.goal
+          ? goalState === "paused"
+            ? { ...session.goal, state: "paused" as const, pausedReason: "user" as const }
+            : goalState === "stopped"
+              ? { ...session.goal, state: "stopped" as const }
+              : { ...session.goal, state: "active" as const }
+          : session.goal;
+      const next = {
+        ...session,
+        ...rest,
+        ...(goal !== undefined ? { goal } : {}),
+        updatedAt: now(),
+      } as Session;
       world.emitDomain({ type: "session.updated", sessionId: id, payload: { session: next } });
       return next;
     },

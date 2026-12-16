@@ -212,6 +212,11 @@ export class SessionRepo {
     return session;
   }
 
+  /** Append a goal audit event (#85) beside the `session.updated` its change already wrote. */
+  appendGoalEvent(event: NewEvent): void {
+    this.store.append([event]);
+  }
+
   setStartMeta(id: string, change: (meta: StoredStartMeta | null) => StoredStartMeta): void {
     const meta = change(this.find(id)?.startMeta ?? null);
     // Not an event-log write, so it retries the one statement itself on contention.

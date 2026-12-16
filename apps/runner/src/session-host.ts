@@ -34,6 +34,8 @@ interface Hosted {
   turnCutOff: boolean;
   /** `compact` asked for a compaction: the next root turn to start is it (`kind: "compact"`). */
   compactPending?: boolean;
+  /** A goal continue message (#85) is on its way: the next root turn is it (`kind: "goal"`). */
+  goalPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
 }
@@ -136,6 +138,7 @@ export class SessionHost {
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
+        ...(cmd.input?.goalRound !== undefined ? { goalPending: true } : {}),
       };
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
@@ -156,15 +159,18 @@ export class SessionHost {
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
     await hosted.checkpointChain;
-    // A message's turn is work, never a compaction.
+    // A message's turn is work, never a compaction; a goal continue turn is a goal turn.
     const compactPending = hosted.compactPending;
+    const goalPending = hosted.goalPending;
     hosted.compactPending = false;
+    hosted.goalPending = cmd.input.goalRound !== undefined;
     try {
       await hosted.session.send(cmd.input);
     } catch (error) {
       // The server queues the message behind the running turn instead of failing the session.
       if (error instanceof ProviderSessionError && error.code === "turn_running") {
         hosted.compactPending = compactPending;
+        hosted.goalPending = goalPending;
         throw new CommandError("turn_running", error.message);
       }
       throw error;
@@ -391,6 +397,14 @@ export class SessionHost {
       hosted.compactPending = false;
       hosted.compactTurnId = event.turnId;
       return { ...event, kind: "compact" };
+    }
+    if (
+      hosted.goalPending &&
+      event.type === "turn.started" &&
+      event.threadId === hosted.rootThreadId
+    ) {
+      hosted.goalPending = false;
+      return { ...event, kind: "goal" };
     }
     if (
       hosted.drainInterrupted &&

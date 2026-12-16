@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@codeden/contracts";
+import { messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -19,7 +19,9 @@ import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { budgetExceeded } from "./factory/policy";
 import { runnerAudit } from "./factory/runner-audit";
+import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -50,6 +52,7 @@ import type { SecretStore } from "./secrets";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
+import { GoalLoop } from "./sessions/goal-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { Outbox } from "./sessions/outbox";
@@ -217,6 +220,8 @@ export interface AppServices {
   autoRetry: AutoRetry;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
+  goalLoop: GoalLoop;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
   userHome: string;
@@ -495,6 +500,38 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  const goalLoop = new GoalLoop({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    providers: () => opts.runner.providers(),
+    settings: () => opts.settings.get(),
+    utility,
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // A factory session's goal stops with the project's daily factory budget (#85):
+    // the same spend and limits the factory loop pauses on.
+    factoryOverBudget: async (session) => {
+      if (!session.projectId || !isFactorySession(session)) return null;
+      let project: Project;
+      try {
+        project = projects.get(session.projectId);
+      } catch {
+        return null;
+      }
+      if (!project.factoryLimits) return null;
+      const status = await factory.status(session.projectId);
+      return budgetExceeded(status.spendToday, project.factoryLimits);
+    },
+    log: opts.log,
+  });
   const unwatchedApprovals = new UnwatchedApprovals({
     store: opts.store,
     repo: sessionRepo,
@@ -610,6 +647,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     checksLoop,
+    goalLoop,
     autoRetry: new AutoRetry({
       db: opts.db,
       store: opts.store,

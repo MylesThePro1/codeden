@@ -98,6 +98,12 @@ export const UserInput = z.object({
    * else's starts it again. Absent on every other message.
    */
   checksRound: z.int().positive().optional(),
+  /**
+   * Set by CodeDen on the message that sends a goal verifier's next step back to the agent
+   * (#85): the automatic goal round it starts, counted from 1, saved on the session goal
+   * when it is sent, and marking the turn it starts as a `goal` turn. Absent elsewhere.
+   */
+  goalRound: z.int().positive().optional(),
 });
 export type UserInput = z.infer<typeof UserInput>;
 /** Input shape accepted before defaults are applied (`attachments` optional). */

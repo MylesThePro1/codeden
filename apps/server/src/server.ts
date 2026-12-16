@@ -318,6 +318,7 @@ async function startOwnedServer(
   services.prFeedback.start();
   services.autoRetry.start();
   services.checksLoop.start();
+  services.goalLoop.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
@@ -489,6 +490,7 @@ async function startOwnedServer(
       services.prFeedback.stop();
       services.autoRetry.stop();
       services.checksLoop.stop();
+      services.goalLoop.stop();
       services.inboxSettler.stop();
       services.updates.stop();
       await searchBackfill.stop();

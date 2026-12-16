@@ -16,6 +16,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import {
@@ -200,6 +201,12 @@ export const StartSessionRequest = z.object({
   untilChecksPass: z.boolean().optional(),
   /** Automatic rounds for `untilChecksPass`; default `DEFAULT_CHECK_ROUNDS`. */
   checkRounds: CheckRounds.optional(),
+  /**
+   * Verified Goal mode (#85): a checkable objective verified against evidence after each
+   * turn, continued automatically until it is met or a cap stops the loop. Agent sessions
+   * only; the caps default when omitted.
+   */
+  goal: SetSessionGoal.optional(),
   workspace: StartWorkspaceRequest.prefault({}),
   /** One line describing the work; defaults to the first line of the input. */
   purpose: z.string().trim().min(1).max(300).optional(),
