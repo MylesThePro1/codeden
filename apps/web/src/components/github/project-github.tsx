@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import type { GithubState } from "@/lib/api/feature-apis";
-import { ago } from "@/lib/format";
+import { ago, until } from "@/lib/format";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ChecksBadge, GithubUnavailable, LabelChip, ReviewDecisionBadge } from "./github-bits";
@@ -19,7 +19,16 @@ import { CheckRemoteButton, RemoteWarningBanner } from "./remote-check";
 
 const STATES: GithubState[] = ["open", "closed", "all"];
 
-function PrRow({ pr, onOpen }: { pr: GithubPr; onOpen: () => void }) {
+function PrRow({
+  pr,
+  onOpen,
+  staleSince,
+}: {
+  pr: GithubPr;
+  onOpen: () => void;
+  /** Set while sync is rate-limited: the row's badges are frozen at this sync, not live. */
+  staleSince?: string | null;
+}) {
   return (
     <button
       type="button"
@@ -32,6 +41,7 @@ function PrRow({ pr, onOpen }: { pr: GithubPr; onOpen: () => void }) {
         <span className="block truncate text-[13px] font-medium">{pr.title}</span>
         <span className="block truncate text-3xs text-muted-foreground">
           {pr.author ?? "unknown"} · {pr.headBranch} · updated {ago(pr.updatedAt)}
+          {staleSince && <span data-testid="github-pr-stale"> · stale since {staleSince}</span>}
         </span>
       </span>
       <ReviewDecisionBadge decision={pr.reviewDecision} />
@@ -130,10 +140,24 @@ export function ProjectGithub({ project }: { project: Project }) {
   const connection = prs.data?.connection ?? issues.data?.connection;
   if (connection && !connection.connected) return <GithubUnavailable connection={connection} />;
   const syncStatus = prs.data?.sync;
+  const lastSuccess = syncStatus?.lastSuccessfulSyncAt ?? syncStatus?.lastSyncAt ?? null;
+  const staleSince = syncStatus?.rateLimited && lastSuccess ? ago(lastSuccess) : null;
 
   return (
     <div className="space-y-6" data-testid="project-github">
       <RemoteWarningBanner project={project} />
+      {syncStatus?.rateLimited && (
+        <p
+          className="rounded-lg border border-status-waiting/40 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="github-sync-rate-limited"
+        >
+          GitHub rate limited — sync paused until{" "}
+          {syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "the reset"}
+          {syncStatus.rateLimitResetAt && ` (${syncStatus.rateLimitResetAt})`}.
+          {lastSuccess && <> Last successful sync {ago(lastSuccess)}.</>} PR state below is from
+          that sync and may be stale.
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card/50 p-0.5 text-xs">
           {STATES.map((s) => (
@@ -151,11 +175,13 @@ export function ProjectGithub({ project }: { project: Project }) {
           ))}
         </div>
         <span className="ml-auto text-3xs text-muted-foreground">
-          {syncStatus?.lastError
-            ? `Sync error: ${syncStatus.lastError}`
-            : syncStatus?.lastSyncAt
-              ? `Synced ${ago(syncStatus.lastSyncAt)}`
-              : "Not synced yet"}
+          {syncStatus?.rateLimited
+            ? `Paused until ${syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "reset"}`
+            : syncStatus?.lastError
+              ? `Sync error: ${syncStatus.lastError}`
+              : lastSuccess
+                ? `Synced ${ago(lastSuccess)}`
+                : "Not synced yet"}
         </span>
         <Button size="xs" variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}>
           <RefreshCw className={cn(sync.isPending && "animate-spin")} /> Sync
@@ -168,7 +194,7 @@ export function ProjectGithub({ project }: { project: Project }) {
         ) : (
           <ListBox empty="No pull requests.">
             {(prs.data?.prs ?? []).map((pr) => (
-              <PrRow key={pr.id} pr={pr} onOpen={() => setOpenPr(pr)} />
+              <PrRow key={pr.id} pr={pr} onOpen={() => setOpenPr(pr)} staleSince={staleSince} />
             ))}
           </ListBox>
         )}

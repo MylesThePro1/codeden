@@ -27,6 +27,11 @@ export class FakeGithub {
   /** The account each token signs in as (`/user`, GraphQL `viewer`); default `octo`. */
   accounts = new Map<string, string>();
   rateLimited = false;
+  /** When set, every response carries these `x-ratelimit-*` headers (pacing fixtures). */
+  rateLimitRemaining: number | null = null;
+  rateLimitLimit = 5000;
+  /** Epoch seconds for `x-ratelimit-reset`; null omits the header. */
+  rateLimitResetSeconds: number | null = null;
   /** Issues the issues listing leaves out for now (GitHub listing them late). */
   readonly unlisted = new Set<number>();
   /** Git objects created through the Git Data API. */
@@ -111,9 +116,19 @@ export class FakeGithub {
     const respond = (status: number, data: unknown, extra: Record<string, string> = {}) => {
       record.status = status;
       const text = data === null ? null : JSON.stringify(data);
+      const quota: Record<string, string> =
+        this.rateLimitRemaining === null
+          ? {}
+          : {
+              "x-ratelimit-limit": String(this.rateLimitLimit),
+              "x-ratelimit-remaining": String(this.rateLimitRemaining),
+              ...(this.rateLimitResetSeconds === null
+                ? {}
+                : { "x-ratelimit-reset": String(this.rateLimitResetSeconds) }),
+            };
       return new Response(status === 304 ? null : text, {
         status,
-        headers: { "content-type": "application/json; charset=utf-8", ...extra },
+        headers: { "content-type": "application/json; charset=utf-8", ...quota, ...extra },
       });
     };
     const token = (headers.get("authorization") ?? "").replace(/^(token|bearer)\s+/i, "");

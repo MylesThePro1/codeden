@@ -2,6 +2,7 @@ import { CODEDEN_VERSION } from "@codeden/contracts";
 import { Octokit } from "@octokit/rest";
 import { errorMessage, ServiceError } from "../errors";
 import type { GithubAuth, GithubToken } from "./auth";
+import { parseRateLimitHeaders, type RateLimitSnapshot } from "./pacing";
 
 /** GitHub is not connected (no `gh` login and no keychain token), or rejected the token. */
 export class GithubNotConnectedError extends ServiceError {
@@ -60,8 +61,18 @@ const silentLog = { debug: () => {}, info: () => {}, warn: () => {}, error: () =
  */
 export class GithubClient {
   private current: { token: string; octokit: Octokit } | null = null;
+  private rateLimit: RateLimitSnapshot | null = null;
 
   constructor(private readonly deps: GithubClientDeps) {}
+
+  /**
+   * The `x-ratelimit-*` headers of the most recent response (REST or GraphQL — the quota is
+   * per account, and every project syncs through this one client), or null before GitHub has
+   * reported any. Read by the sync scheduler to stretch its intervals before the limit hits.
+   */
+  rateLimitState(): RateLimitSnapshot | null {
+    return this.rateLimit;
+  }
 
   /** Run `fn` with an authenticated Octokit. */
   async run<T>(fn: (octokit: Octokit) => Promise<T>): Promise<T> {
@@ -120,6 +131,20 @@ export class GithubClient {
     return this.run((octokit) => octokit.graphql<T>(query, variables));
   }
 
+  /**
+   * Octokit's fetch, wrapped so every response's rate-limit headers are remembered for pacing
+   * (Octokit's GraphQL helper discards them, and error mapping only sees failures).
+   */
+  private capturingFetch(): typeof fetch {
+    const inner = this.deps.fetch ?? fetch;
+    return async (input, init) => {
+      const res = await inner(input, init);
+      const snapshot = parseRateLimitHeaders(res.headers);
+      if (snapshot) this.rateLimit = snapshot;
+      return res;
+    };
+  }
+
   private octokit(token: GithubToken): Octokit {
     if (this.current?.token !== token.value) {
       this.current = {
@@ -130,7 +155,7 @@ export class GithubClient {
           baseUrl: this.deps.baseUrl,
           log: silentLog,
           // `request.log` silences @octokit/request's deprecation warnings too.
-          request: { log: silentLog, ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}) },
+          request: { log: silentLog, fetch: this.capturingFetch() },
         }),
       };
     }

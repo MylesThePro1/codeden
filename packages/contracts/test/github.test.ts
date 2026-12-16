@@ -8,6 +8,7 @@ import {
   GithubPrDetails,
   GithubPrDiff,
   GithubReview,
+  GithubSyncStatus,
   githubPrId,
   MergePrRequest,
   parseGithubPrId,
@@ -73,6 +74,26 @@ describe("github contracts", () => {
   it("round-trips entities", () => {
     expect(GithubIssue.parse(JSON.parse(JSON.stringify(issue)))).toEqual(issue);
     expect(GithubPr.parse(JSON.parse(JSON.stringify(pr)))).toEqual(pr);
+  });
+
+  it("round-trips sync status with its rate-limit pause, and defaults it when absent (#168)", () => {
+    const status: GithubSyncStatus = {
+      projectId: "p1",
+      lastSyncAt: ts,
+      lastSuccessfulSyncAt: ts,
+      lastError: "GitHub rate limit reached until 2026-11-07T11:00:00.000Z",
+      intervalMs: 15_000,
+      nextSyncAt: "2026-11-07T11:00:00.000Z",
+      rateLimited: true,
+      rateLimitResetAt: "2026-11-07T11:00:00.000Z",
+    };
+    expect(GithubSyncStatus.parse(JSON.parse(JSON.stringify(status)))).toEqual(status);
+    const { lastSuccessfulSyncAt: _s, rateLimited: _r, rateLimitResetAt: _t, ...stored } = status;
+    expect(GithubSyncStatus.parse(stored)).toMatchObject({
+      lastSuccessfulSyncAt: null,
+      rateLimited: false,
+      rateLimitResetAt: null,
+    });
   });
 
   it("round-trips why an issue was closed, and reads issues stored without it (#265)", () => {

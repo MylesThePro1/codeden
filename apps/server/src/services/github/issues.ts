@@ -69,9 +69,22 @@ export async function fillNewComments(
   deps: Pick<IssueDeps, "client" | "store"> & { log?: (message: string) => void },
   repo: GitHubRepo,
   events: NewEvent[],
+  opts: { skip?: boolean } = {},
 ): Promise<void> {
   for (const [index, e] of events.entries()) {
     if (e.type !== "issue.commented") continue;
+    if (opts.skip) {
+      // Quota pressure: no request; the event degrades to a count update instead.
+      events[index] = {
+        type: "issue.updated",
+        sessionId: e.sessionId,
+        payload: {
+          issue: (e.payload as { issue: GithubIssue }).issue,
+          changes: ["comments"],
+        },
+      };
+      continue;
+    }
     const payload = e.payload as { issue: GithubIssue; comments: GithubNewComment[] };
     const prev = deps.store.issue(payload.issue.projectId, payload.issue.number);
     const added = Math.max(1, payload.issue.comments - (prev?.comments ?? 0));
