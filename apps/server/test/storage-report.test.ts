@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Session, Settings } from "@codeden/contracts";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StorageService } from "../src/services/sessions/storage";
 import { StorageMeter } from "../src/services/sessions/storage-meter";
 import type { WorktreeCleanup } from "../src/services/sessions/worktree-cleanup";
@@ -57,6 +57,35 @@ test("an external invalidation (allocation/removal) clears the cached report", a
   storage.invalidateReport();
   await storage.report();
   expect(sizeCalls).toBe(6);
+});
+
+test("an action during an in-flight scan is not lost when the scan completes", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let gatedCalls = 0;
+  const size = meter.size.bind(meter);
+  meter.size = async (path: string) => {
+    gatedCalls++;
+    await gate;
+    return size(path);
+  };
+  const inFlight = storage.report();
+  // Wait until the scan is actually inside the gated meter calls (one per measured path).
+  await vi.waitFor(() => expect(gatedCalls).toBe(3));
+  expect(await storage.act({ sessionId: "s1", action: "pin" })).toEqual({
+    ok: true,
+    message: "Workspace pinned",
+  });
+  release();
+  await inFlight;
+  // The pre-action scan result must not have been cached: the next report rescans...
+  await storage.report();
+  expect(gatedCalls).toBe(6);
+  // ...and that fresh result is cached normally.
+  await storage.report();
+  expect(gatedCalls).toBe(6);
 });
 
 test("a workspace action clears the cached report, so the next report scans again", async () => {

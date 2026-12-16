@@ -39,6 +39,8 @@ function inventoryPath(home: string, path: string) {
 export class StorageService {
   private pending?: Promise<StorageReport>;
   private cachedReport: { at: number; report: StorageReport } | undefined;
+  /** Bumped by every `invalidateReport`; a scan caches its result only if unchanged since it started. */
+  private reportGeneration = 0;
   constructor(
     private readonly cleanup: WorktreeCleanup,
     readonly meter: StorageMeter,
@@ -129,6 +131,7 @@ export class StorageService {
    * worktree removal invalidates the meter at the same moment), so the next report rescans.
    */
   invalidateReport(): void {
+    this.reportGeneration++;
     this.cachedReport = undefined;
   }
 
@@ -136,9 +139,12 @@ export class StorageService {
     if (this.pending) return this.pending;
     const cached = this.cachedReport;
     if (cached && Date.now() - cached.at < REPORT_CACHE_MS) return Promise.resolve(cached.report);
+    // Captured before the scan: an act/invalidation landing mid-scan bumps the generation,
+    // and this scan's (pre-change) result must not be cached for the next 10 s.
+    const generation = this.reportGeneration;
     this.pending = this.scan()
       .then((report) => {
-        this.cachedReport = { at: Date.now(), report };
+        if (this.reportGeneration === generation) this.cachedReport = { at: Date.now(), report };
         return report;
       })
       .finally(() => {
