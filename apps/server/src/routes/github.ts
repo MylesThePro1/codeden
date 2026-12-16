@@ -4,6 +4,8 @@ import {
   GithubLabelRequest,
   GithubListQuery,
   MergePrRequest,
+  SendWorkQueueItemToPmRequest,
+  StartWorkQueueFactoryItemRequest,
   TriageIssueRequest,
   WorkQueueQuery,
 } from "@codeden/contracts";
@@ -95,5 +97,11 @@ export function githubRoutes(s: AppServices) {
     .get("/connection", async (c) => c.json(await s.github.connection()))
     .get("/work-queue", queryOf(WorkQueueQuery), async (c) =>
       c.json(await s.github.workQueue(c.req.valid("query"))),
+    )
+    .post("/work-queue/send-to-pm", jsonBody(SendWorkQueueItemToPmRequest), async (c) =>
+      c.json(await s.github.sendWorkQueueItemToPm(c.req.valid("json"))),
+    )
+    .post("/work-queue/start-factory-item", jsonBody(StartWorkQueueFactoryItemRequest), async (c) =>
+      c.json(await s.github.startWorkQueueFactoryItem(c.req.valid("json"))),
     );
 }

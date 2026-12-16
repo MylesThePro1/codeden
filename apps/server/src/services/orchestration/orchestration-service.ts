@@ -412,6 +412,16 @@ export class OrchestrationService {
     return created;
   }
 
+  /** Whether a project's undelivered notice with this id prefix exists (a sender's dedupe key). */
+  hasUndeliveredNotice(projectId: string, idPrefix: string): boolean {
+    return this.notices.byIdPrefix(projectId, idPrefix).some((n) => n.deliveredAt === null);
+  }
+
+  /** A project's notices with this id prefix, oldest first (a dedupe key family's history). */
+  noticesWithIdPrefix(projectId: string, idPrefix: string): Notice[] {
+    return this.notices.byIdPrefix(projectId, idPrefix);
+  }
+
   // ---------------------------------------------------------------- internals
 
   private postToOrchestrator(

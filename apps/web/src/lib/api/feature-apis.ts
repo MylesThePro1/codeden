@@ -65,12 +65,16 @@ import type {
   SendOncePreview,
   SendOncePreviewPart,
   SendOnceResult,
+  SendWorkQueueItemToPmRequest,
+  SendWorkQueueItemToPmResponse,
   Session,
   SessionGithubResponse,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
   StartFreshRoleResponse,
+  StartWorkQueueFactoryItemRequest,
+  StartWorkQueueFactoryItemResponse,
   SttQuery,
   SttResponse,
   TriageIssueRequest,
@@ -286,6 +290,12 @@ export interface GithubApi {
   connection(): Promise<GithubConnection>;
   /** The all-projects work queue: one paged list of open issues, PRs and red CI. */
   workQueue(query?: WorkQueueQueryInit): Promise<WorkQueueResponse>;
+  /** Hand one queue entry to its project's PM (once while pending; see the contract). */
+  sendToPm(req: SendWorkQueueItemToPmRequest): Promise<SendWorkQueueItemToPmResponse>;
+  /** Start factory work on one queue entry in a project whose factory runs. */
+  startFactoryItem(
+    req: StartWorkQueueFactoryItemRequest,
+  ): Promise<StartWorkQueueFactoryItemResponse>;
   issues(projectId: string, state?: GithubState): Promise<GithubIssuesResponse>;
   prs(projectId: string, state?: GithubState): Promise<GithubPrsResponse>;
   /** One issue, fresh from GitHub, with its latest comments. */

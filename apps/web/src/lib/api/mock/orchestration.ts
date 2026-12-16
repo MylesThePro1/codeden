@@ -6,6 +6,7 @@ import {
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
+  isFactoryMode,
   type ProjectGroup,
   type ProjectGroupStatus,
   type ProjectStatus,
@@ -68,6 +69,8 @@ function summary(s: Session): WorkSummary {
 
 /** Orchestration, conflicts and GitHub for the mock client. */
 export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationParts {
+  /** Work-queue entries sent to a PM and still pending in the mock (never delivered). */
+  const sentToPm = new Set<string>();
   const roleSession = (role: "orchestrator" | "pm", projectId: string | null) =>
     world.snapshot.sessions.find(
       (s) =>
@@ -532,20 +535,25 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
       async workQueue(q = {}) {
         const kind = q.kind ?? "all";
         const limit = typeof q.limit === "number" ? q.limit : 50;
+        const scoped = world.snapshot.projects.filter((p) => !q.projectId || p.id === q.projectId);
         const byId = new Map(
-          world.snapshot.projects
-            .filter((p) => p.kind === "github" && (!q.projectId || p.id === q.projectId))
-            .map((p) => [p.id, p] as const),
+          scoped.filter((p) => p.kind === "github").map((p) => [p.id, p] as const),
         );
         const openIssues = mockIssues.filter((i) => i.state === "open" && byId.has(i.projectId));
         const openPrs = mockPrs.filter(
           (p) => (p.state === "open" || p.state === "draft") && byId.has(p.projectId),
         );
+        const olderIsos =
+          typeof q.olderThanDays === "number"
+            ? new Date(Date.now() - q.olderThanDays * 86_400_000).toISOString()
+            : undefined;
         const entries: WorkQueueEntry[] = [];
         if (kind === "all" || kind === "issue") {
           for (const issue of openIssues) {
             const project = byId.get(issue.projectId);
             if (project?.kind !== "github") continue;
+            if (q.label && !issue.labels.includes(q.label)) continue;
+            if (olderIsos && issue.updatedAt >= olderIsos) continue;
             entries.push({
               kind: "issue",
               projectId: issue.projectId,
@@ -556,6 +564,8 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
               url: issue.url,
               author: issue.author,
               updatedAt: issue.updatedAt,
+              waitingSince: issue.updatedAt,
+              linkedSessionIds: issue.sessionIds,
               labels: issue.labels,
               comments: issue.comments,
               createdAt: issue.createdAt,
@@ -563,9 +573,10 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
             });
           }
         }
-        if (kind !== "issue") {
+        if (kind !== "issue" && !q.label) {
           for (const pr of openPrs) {
             if (kind === "failing_checks" && pr.checks.state !== "failure") continue;
+            if (olderIsos && pr.updatedAt >= olderIsos) continue;
             const project = byId.get(pr.projectId);
             if (project?.kind !== "github") continue;
             const { state, total, passed, failed, pending } = pr.checks;
@@ -579,21 +590,34 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
               url: pr.url,
               author: pr.author,
               updatedAt: pr.updatedAt,
+              waitingSince: pr.updatedAt,
+              linkedSessionIds: pr.sessionId ? [pr.sessionId] : [],
               id: pr.id,
               state: pr.state === "draft" ? "draft" : "open",
               headBranch: pr.headBranch,
               baseBranch: pr.baseBranch,
-              checks: { state, total, passed, failed, pending },
+              checks: {
+                state,
+                total,
+                passed,
+                failed,
+                pending,
+                failingChecks: pr.checks.checks
+                  .filter(
+                    (c) =>
+                      c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion),
+                  )
+                  .map((c) => c.name),
+              },
               reviewDecision: pr.reviewDecision,
               sessionId: pr.sessionId,
             });
           }
         }
+        const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
         entries.sort(
           (a, b) =>
-            b.updatedAt.localeCompare(a.updatedAt) ||
-            b.projectId.localeCompare(a.projectId) ||
-            b.number - a.number,
+            cmp(b.updatedAt, a.updatedAt) || cmp(b.projectId, a.projectId) || b.number - a.number,
         );
         let rest = entries;
         if (q.cursor) {
@@ -622,8 +646,67 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
             issues: openIssues.length,
             prs: openPrs.length,
             failingChecks: openPrs.filter((p) => p.checks.state === "failure").length,
-            projects: byId.size,
+            projects: scoped.length,
           },
+          projects: world.snapshot.projects.map((p) => {
+            const factoryBlockedBy =
+              p.kind !== "github"
+                ? "Local-only project: the factory needs a GitHub project"
+                : p.archivedAt
+                  ? "Project is archived"
+                  : !isFactoryMode(p.autonomyMode)
+                    ? "Factory is off for this project"
+                    : p.killSwitch
+                      ? "Factory kill switch is on"
+                      : null;
+            return {
+              id: p.id,
+              name: p.name,
+              kind: p.kind === "github" ? ("github" as const) : ("local" as const),
+              repo: p.kind === "github" ? `${p.github.owner}/${p.github.repo}` : null,
+              lastSyncAt: null,
+              sync: p.kind === "github" ? ("never_synced" as const) : ("local_only" as const),
+              lastError: null,
+              factoryEnabled: factoryBlockedBy === null,
+              factoryBlockedBy,
+            };
+          }),
+        });
+      },
+      sendToPm: (req) => {
+        const key = `${req.projectId}:${req.kind}:${req.number}`;
+        const noticeId = `work-queue.send-to-pm:${key}`;
+        if (sentToPm.has(key)) {
+          return delay({
+            status: "already_pending" as const,
+            noticeId,
+            reason:
+              "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+          });
+        }
+        sentToPm.add(key);
+        return delay({ status: "sent" as const, noticeId, reason: null });
+      },
+      startFactoryItem: (req) => {
+        const project = world.snapshot.projects.find((p) => p.id === req.projectId);
+        if (!project) return Promise.reject(new Error("Project not found"));
+        if (project.kind !== "github") {
+          return Promise.reject(
+            new Error("Local-only project: the factory needs a GitHub project"),
+          );
+        }
+        if (project.archivedAt) return Promise.reject(new Error("Project is archived"));
+        if (!isFactoryMode(project.autonomyMode)) {
+          return Promise.reject(new Error("Factory is off for this project"));
+        }
+        if (project.killSwitch) {
+          return Promise.reject(new Error("Factory kill switch is on"));
+        }
+        return delay({
+          status: "tick_requested" as const,
+          itemId: null,
+          reason:
+            "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
         });
       },
       issues: (projectId) =>

@@ -12,6 +12,8 @@ import {
   MergePrRequest,
   parseGithubPrId,
   SecretKey,
+  SendWorkQueueItemToPmResponse,
+  StartWorkQueueFactoryItemResponse,
   TriageIssueRequest,
   type WorkQueueEntry,
   WorkQueueQuery,
@@ -224,6 +226,8 @@ describe("github contracts", () => {
       url: "https://github.com/acme/widgets/issues/3",
       author: "octo",
       updatedAt: ts,
+      waitingSince: ts,
+      linkedSessionIds: ["s1"],
       labels: ["bug"],
       comments: 2,
       createdAt: ts,
@@ -239,11 +243,20 @@ describe("github contracts", () => {
       url: "https://github.com/acme/widgets/pull/4",
       author: "octo",
       updatedAt: ts,
+      waitingSince: ts,
+      linkedSessionIds: ["s1"],
       id: "p1:4",
       state: "draft",
       headBranch: "codeden/fix",
       baseBranch: "main",
-      checks: { state: "failure", total: 1, passed: 0, failed: 1, pending: 0 },
+      checks: {
+        state: "failure",
+        total: 1,
+        passed: 0,
+        failed: 1,
+        pending: 0,
+        failingChecks: ["ci / unit"],
+      },
       reviewDecision: "review_required",
       sessionId: "s1",
     };
@@ -251,7 +264,31 @@ describe("github contracts", () => {
       connection: { connected: true, source: "gh", login: "octo", message: null },
       entries: [issueEntry, prEntry],
       nextCursor: `${ts}|4|p1`,
-      counts: { issues: 1, prs: 1, failingChecks: 1, projects: 1 },
+      counts: { issues: 1, prs: 1, failingChecks: 1, projects: 2 },
+      projects: [
+        {
+          id: "p1",
+          name: "widgets",
+          kind: "github",
+          repo: "acme/widgets",
+          lastSyncAt: ts,
+          sync: "synced",
+          lastError: null,
+          factoryEnabled: true,
+          factoryBlockedBy: null,
+        },
+        {
+          id: "p2",
+          name: "notes",
+          kind: "local",
+          repo: null,
+          lastSyncAt: null,
+          sync: "local_only",
+          lastError: null,
+          factoryEnabled: false,
+          factoryBlockedBy: "Local-only project: the factory needs a GitHub project",
+        },
+      ],
     };
     expect(WorkQueueResponse.parse(JSON.parse(JSON.stringify(response)))).toEqual(response);
     // A closed PR is not queue work.
@@ -265,7 +302,27 @@ describe("github contracts", () => {
       kind: "failing_checks",
       limit: 5,
     });
+    expect(WorkQueueQuery.parse({ label: " bug ", olderThanDays: "7" })).toEqual({
+      kind: "all",
+      limit: 50,
+      label: "bug",
+      olderThanDays: 7,
+    });
     expect(WorkQueueQuery.safeParse({ limit: 101 }).success).toBe(false);
+    expect(WorkQueueQuery.safeParse({ olderThanDays: -1 }).success).toBe(false);
+
+    const sent: SendWorkQueueItemToPmResponse = {
+      status: "already_pending",
+      noticeId: "work-queue.send-to-pm:p1:pr:4",
+      reason: "Already sent",
+    };
+    expect(SendWorkQueueItemToPmResponse.parse(sent)).toEqual(sent);
+    const started: StartWorkQueueFactoryItemResponse = {
+      status: "tick_requested",
+      itemId: null,
+      reason: "No factory item yet",
+    };
+    expect(StartWorkQueueFactoryItemResponse.parse(started)).toEqual(started);
   });
 
   it("applies request defaults", () => {

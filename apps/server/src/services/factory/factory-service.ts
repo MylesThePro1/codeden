@@ -744,6 +744,18 @@ export class FactoryService {
 
   // ------------------------------------------------------------ decisions (UI, PM)
 
+  /** The factory item for one issue or PR of a project, if the loop has made one. */
+  itemForWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): { id: string; stage: FactoryItem["stage"] } | null {
+    const item = this.data
+      .items(projectId)
+      .find((i) => (kind === "issue" ? i.issue?.number === number : i.pr?.number === number));
+    return item ? { id: item.id, stage: item.stage } : null;
+  }
+
   /** Let an ignored issue from an untrusted author in (never merged automatically). */
   async admit(
     projectId: string,

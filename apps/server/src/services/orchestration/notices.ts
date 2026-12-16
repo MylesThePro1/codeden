@@ -10,7 +10,7 @@ import {
   type Session,
   type TurnKind,
 } from "@codeden/contracts";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { notices } from "../../db/schema-orchestration";
 import type { EventStore } from "../../events/store";
@@ -303,6 +303,22 @@ export class NoticeStore {
       )
       .orderBy(asc(notices.notBefore))
       .limit(due ? 200 : 1)
+      .all()
+      .map((r) => r.notice);
+  }
+
+  /** A project's notices whose id starts with `prefix` (a sender's dedupe key family). */
+  byIdPrefix(projectId: string, prefix: string): Notice[] {
+    return this.db
+      .select()
+      .from(notices)
+      .where(
+        and(
+          eq(notices.projectId, projectId),
+          sql<boolean>`substr(${notices.id}, 1, ${prefix.length}) = ${prefix}`,
+        ),
+      )
+      .orderBy(asc(notices.createdAt))
       .all()
       .map((r) => r.notice);
   }

@@ -10,28 +10,37 @@ import {
   type GithubPrDetails,
   type GithubPrDiff,
   type GithubPrsResponse,
+  isFactoryMode,
   type MergePrRequest,
   type MergePrResponse,
+  type Notice,
   PrMergeState,
   type Project,
   parseGithubPrId,
   type RawEventEnvelope,
+  type SendWorkQueueItemToPmRequest,
+  type SendWorkQueueItemToPmResponse,
   type Session,
   type SessionGithubResponse,
+  type StartWorkQueueFactoryItemRequest,
+  type StartWorkQueueFactoryItemResponse,
   type TriageIssueRequest,
   type TriageIssueResult,
+  WORK_QUEUE_STALE_AFTER_MS,
   type WorkQueueChecks,
   type WorkQueueEntry,
+  type WorkQueueProject,
   type WorkQueueQuery,
   type WorkQueueResponse,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
 import type { SecretStore } from "../secrets";
@@ -63,6 +72,28 @@ import {
   triagedIssues,
 } from "./triage-inbox";
 
+/**
+ * The PM notice rail the work queue's send-to-PM action uses: the orchestration service's
+ * notice store + wake scheduler, structurally. Lazy because orchestration is created after
+ * GitHub in the container (the same pattern automations use).
+ */
+export interface WorkQueuePmRail {
+  notify(draft: NoticeDraft, wake: boolean): Notice | undefined;
+  hasUndeliveredNotice(projectId: string, idPrefix: string): boolean;
+  noticesWithIdPrefix(projectId: string, idPrefix: string): Notice[];
+}
+
+/** The factory rail the work queue's start action uses: item lookup, admit and tick. */
+export interface WorkQueueFactoryRail {
+  itemForWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): { id: string; stage: string } | null;
+  admit(projectId: string, itemId: string): Promise<unknown>;
+  tick(projectId: string): Promise<unknown>;
+}
+
 export interface GithubServiceDeps extends RunnerDeps {
   db: Db;
   store: EventStore;
@@ -82,6 +113,10 @@ export interface GithubServiceDeps extends RunnerDeps {
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
+  /** The PM notice rail for the work queue's send-to-PM action (created after GitHub). */
+  pmRail?: () => WorkQueuePmRail;
+  /** The factory rail for the work queue's start-factory-item action. */
+  factoryRail?: () => WorkQueueFactoryRail;
   log?: (message: string) => void;
 }
 
@@ -445,33 +480,72 @@ export class GithubService {
 
   /**
    * The all-projects work queue: open issues and PRs (red CI included, filterable) from every
-   * GitHub project in one list, most recently updated first, a page at a time. Reads only the
-   * projections — each table is asked for at most `limit + 1` rows after the cursor and the two
-   * streams merge in memory, so the cost of a page is a page, however many projects there are.
+   * project in one list, newest updated first (the recorded ranking decision — see the
+   * contracts), a page at a time. Reads only the projections — each table is asked for at most
+   * `limit + 1` rows after the cursor and the two streams merge in memory, so the cost of a
+   * page is a page, however many projects there are. Local-only projects contribute no
+   * entries but are always listed in `projects`, labelled, never silently absent.
    */
-  async workQueue(query: WorkQueueQuery): Promise<WorkQueueResponse> {
+  async workQueue(
+    query: WorkQueueQuery,
+    opts: { now?: () => number } = {},
+  ): Promise<WorkQueueResponse> {
+    const now = opts.now ?? Date.now;
     const scoped = this.deps.projects
       .list()
-      .filter((p) => p.kind === "github" && (!query.projectId || p.id === query.projectId));
+      .filter((p) => !query.projectId || p.id === query.projectId);
     const byId = new Map(scoped.map((p) => [p.id, p] as const));
-    const ids = [...byId.keys()];
+    const githubIds = scoped.filter((p) => p.kind === "github").map((p) => p.id);
     const after = query.cursor ? parseQueueCursor(query.cursor) : null;
     const wantIssues = query.kind === "all" || query.kind === "issue";
-    const wantPrs = query.kind !== "issue";
+    // A label filter matches issues only: PRs carry no labels in the projection.
+    const wantPrs = query.kind !== "issue" && !query.label;
+    const olderThanIso =
+      query.olderThanDays === undefined
+        ? undefined
+        : new Date(now() - query.olderThanDays * 86_400_000).toISOString();
 
-    const issueRows = wantIssues ? this.data.queueIssues(ids, after, query.limit + 1) : [];
-    const prRows = wantPrs
-      ? this.data.queuePrs(ids, after, query.limit + 1, query.kind === "failing_checks")
+    const issueRows = wantIssues
+      ? this.data.queueIssues(githubIds, after, query.limit + 1, {
+          label: query.label,
+          olderThanIso,
+        })
       : [];
-    const issueSessions = wantIssues
-      ? this.data.sessionsByIssueAcross(ids)
-      : new Map<string, string[]>();
+    const prRows = wantPrs
+      ? this.data.queuePrs(
+          githubIds,
+          after,
+          query.limit + 1,
+          query.kind === "failing_checks",
+          olderThanIso,
+        )
+      : [];
+
+    // Sessions linked to this page's entries only (by issue/PR number per project).
+    const sessionRows = this.data.sessionsForQueue(
+      issueRows.map((r) => ({ projectId: r.projectId, number: r.number })),
+      prRows.map((r) => ({ projectId: r.projectId, number: r.number })),
+    );
+    const issueSessions = new Map<string, string[]>();
+    const prSessions = new Map<string, string[]>();
+    for (const s of sessionRows) {
+      if (!s.projectId) continue;
+      if (s.issue) {
+        const key = `${s.projectId}:${s.issue.number}`;
+        issueSessions.set(key, [...(issueSessions.get(key) ?? []), s.id]);
+      }
+      if (s.pr) {
+        const key = `${s.projectId}:${s.pr.number}`;
+        prSessions.set(key, [...(prSessions.get(key) ?? []), s.id]);
+      }
+    }
 
     const entries: WorkQueueEntry[] = [];
     for (const row of issueRows) {
       const project = byId.get(row.projectId);
       if (project?.kind !== "github") continue;
-      const issue = rowToIssue(row, issueSessions.get(`${row.projectId}:${row.number}`) ?? []);
+      const sessionIds = issueSessions.get(`${row.projectId}:${row.number}`) ?? [];
+      const issue = rowToIssue(row, sessionIds);
       entries.push({
         kind: "issue",
         projectId: issue.projectId,
@@ -482,6 +556,8 @@ export class GithubService {
         url: issue.url,
         author: issue.author,
         updatedAt: issue.updatedAt,
+        waitingSince: issue.updatedAt,
+        linkedSessionIds: sessionIds,
         labels: issue.labels,
         comments: issue.comments,
         createdAt: issue.createdAt,
@@ -492,6 +568,13 @@ export class GithubService {
       const project = byId.get(row.projectId);
       if (project?.kind !== "github") continue;
       const pr = rowToPr(row);
+      const linked = [
+        ...(prSessions.get(`${row.projectId}:${row.number}`) ?? []),
+        ...(pr.sessionId &&
+        !(prSessions.get(`${row.projectId}:${row.number}`) ?? []).includes(pr.sessionId)
+          ? [pr.sessionId]
+          : []),
+      ];
       entries.push({
         kind: "pr",
         projectId: pr.projectId,
@@ -502,6 +585,8 @@ export class GithubService {
         url: pr.url,
         author: pr.author,
         updatedAt: pr.updatedAt,
+        waitingSince: pr.updatedAt,
+        linkedSessionIds: linked,
         id: pr.id,
         state: pr.state === "draft" ? "draft" : "open",
         headBranch: pr.headBranch,
@@ -511,10 +596,12 @@ export class GithubService {
         sessionId: pr.sessionId,
       });
     }
+    // Binary (code-unit) order, matching SQLite's text collation in the page queries.
+    const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     entries.sort(
       (a, b) =>
-        b.updatedAt.localeCompare(a.updatedAt) ||
-        b.projectId.localeCompare(a.projectId) ||
+        cmpText(b.updatedAt, a.updatedAt) ||
+        cmpText(b.projectId, a.projectId) ||
         b.number - a.number,
     );
     const page = entries.slice(0, query.limit);
@@ -523,7 +610,197 @@ export class GithubService {
       connection: await this.connection(),
       entries: page,
       nextCursor: entries.length > query.limit && last ? queueCursorOf(last) : null,
-      counts: { ...this.data.queueCounts(ids), projects: ids.length },
+      counts: { ...this.data.queueCounts(githubIds), projects: scoped.length },
+      // The full directory (not just the filter scope) so the page's project filter never
+      // collapses to the one selected project; local-only projects are labelled, not absent.
+      projects: this.deps.projects.list().map((p) => this.workQueueProject(p, now())),
+    };
+  }
+
+  /** One project's queue facet: kind, repo, sync freshness and factory eligibility. */
+  private workQueueProject(project: Project, nowMs: number): WorkQueueProject {
+    const factory = factoryEligibility(project);
+    if (project.kind !== "github") {
+      return {
+        id: project.id,
+        name: project.name,
+        kind: "local",
+        repo: null,
+        lastSyncAt: null,
+        sync: "local_only",
+        lastError: null,
+        factoryEnabled: false,
+        factoryBlockedBy: factory.blockedBy,
+      };
+    }
+    const sync = this.data.syncState(project.id);
+    const syncState =
+      sync.lastSyncAt === null
+        ? "never_synced"
+        : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+          ? "stale"
+          : "synced";
+    return {
+      id: project.id,
+      name: project.name,
+      kind: "github",
+      repo: `${project.github.owner}/${project.github.repo}`,
+      lastSyncAt: sync.lastSyncAt,
+      sync: syncState,
+      lastError: sync.lastError,
+      factoryEnabled: factory.enabled,
+      factoryBlockedBy: factory.blockedBy,
+    };
+  }
+
+  /**
+   * Hand one queue entry to its project's PM through the notice rail (one pending notice per
+   * entry; see the contract for the dedupe semantics). The message is the rail's free-text
+   * to-PM notice (`orchestrator.message`, `fromSessionId: null` for a user's queue action).
+   */
+  async sendWorkQueueItemToPm(
+    req: SendWorkQueueItemToPmRequest,
+  ): Promise<SendWorkQueueItemToPmResponse> {
+    const rail = this.deps.pmRail?.();
+    if (!rail) throw conflict("PM messaging is unavailable here", "pm_unavailable");
+    const entry = this.workQueueEntryOrThrow(req.projectId, req.kind, req.number);
+    const prefix = `work-queue.send-to-pm:${req.projectId}:${req.kind}:${req.number}`;
+    if (rail.hasUndeliveredNotice(req.projectId, prefix)) {
+      const pending = rail
+        .noticesWithIdPrefix(req.projectId, prefix)
+        .find((n) => n.deliveredAt === null);
+      return {
+        status: "already_pending",
+        noticeId: pending?.id ?? prefix,
+        reason:
+          "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+      };
+    }
+    const sent = rail.noticesWithIdPrefix(req.projectId, prefix).length;
+    const text = [
+      `From the Work queue: please look at ${req.kind === "issue" ? "issue" : "pull request"} #${req.number} in ${entry.projectName} — ${entry.title}`,
+      entry.url,
+      ...(entry.kind === "pr" && entry.checks.failingChecks.length > 0
+        ? [`Failing checks: ${entry.checks.failingChecks.join(", ")}`]
+        : []),
+    ].join("\n");
+    const created = rail.notify(
+      {
+        id: sent === 0 ? prefix : `${prefix}:${sent + 1}`,
+        type: "orchestrator.message",
+        projectId: req.projectId,
+        target: "pm",
+        sessionId: entry.kind === "pr" ? entry.sessionId : null,
+        title: `Work queue: ${req.kind === "issue" ? "issue" : "PR"} #${req.number} in ${entry.projectName} — please look`,
+        data: { fromSessionId: null, text },
+      },
+      true,
+    );
+    if (!created) {
+      return {
+        status: "already_pending",
+        noticeId: prefix,
+        reason:
+          "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+      };
+    }
+    return { status: "sent", noticeId: created.id, reason: null };
+  }
+
+  /** Start factory work on one queue entry, where the project's factory runs. */
+  async startWorkQueueFactoryItem(
+    req: StartWorkQueueFactoryItemRequest,
+  ): Promise<StartWorkQueueFactoryItemResponse> {
+    const rail = this.deps.factoryRail?.();
+    if (!rail) throw conflict("The factory is unavailable here", "factory_unavailable");
+    const project = this.deps.projects.get(req.projectId);
+    const eligibility = factoryEligibility(project);
+    if (!eligibility.enabled) {
+      throw conflict(eligibility.blockedBy ?? "The factory is unavailable", "factory_disabled");
+    }
+    this.workQueueEntryOrThrow(req.projectId, req.kind, req.number);
+    const item = rail.itemForWork(req.projectId, req.kind, req.number);
+    if (item) {
+      if (item.stage === "ignored") {
+        await rail.admit(req.projectId, item.id);
+        return {
+          status: "admitted",
+          itemId: item.id,
+          reason: "Factory item let in; it runs through the pipeline and a person merges it.",
+        };
+      }
+      return {
+        status: "already_in_factory",
+        itemId: item.id,
+        reason: `Already a factory item at stage ${item.stage}.`,
+      };
+    }
+    await rail.tick(req.projectId);
+    return {
+      status: "tick_requested",
+      itemId: null,
+      reason: "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
+    };
+  }
+
+  /** A queue entry by project/kind/number from the projections, or a 404. */
+  private workQueueEntryOrThrow(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): WorkQueueEntry {
+    const project = this.deps.projects.get(projectId);
+    if (project.kind !== "github") {
+      throw notFound(
+        `${project.name} is a local-only project; it has no GitHub work queue entries`,
+        "work_queue_entry_not_found",
+      );
+    }
+    const repo = `${project.github.owner}/${project.github.repo}`;
+    if (kind === "issue") {
+      const raw = this.data.issue(projectId, number);
+      if (!raw)
+        throw notFound(`No open issue #${number} in ${project.name}`, "work_queue_entry_not_found");
+      return {
+        kind: "issue",
+        projectId,
+        projectName: project.name,
+        repo,
+        number: raw.number,
+        title: raw.title,
+        url: raw.url,
+        author: raw.author,
+        updatedAt: raw.updatedAt,
+        waitingSince: raw.updatedAt,
+        linkedSessionIds: raw.sessionIds,
+        labels: raw.labels,
+        comments: raw.comments,
+        createdAt: raw.createdAt,
+        sessionIds: raw.sessionIds,
+      };
+    }
+    const row = this.data.pr(projectId, number);
+    if (!row)
+      throw notFound(`No open PR #${number} in ${project.name}`, "work_queue_entry_not_found");
+    return {
+      kind: "pr",
+      projectId,
+      projectName: project.name,
+      repo,
+      number: row.number,
+      title: row.title,
+      url: row.url,
+      author: row.author,
+      updatedAt: row.updatedAt,
+      waitingSince: row.updatedAt,
+      linkedSessionIds: row.sessionId ? [row.sessionId] : [],
+      id: row.id,
+      state: row.state === "draft" ? "draft" : "open",
+      headBranch: row.headBranch,
+      baseBranch: row.baseBranch,
+      checks: slimChecks(row.checks),
+      reviewDecision: row.reviewDecision,
+      sessionId: row.sessionId,
     };
   }
 
@@ -576,16 +853,39 @@ export class GithubService {
   }
 }
 
-/** A PR's checks without the per-check list, for a queue entry. */
+/** Names of a PR's failing checks (the same derivation as the PM's checks-failed notice). */
+function failedCheckNames(checks: GithubPr["checks"]): string[] {
+  return (checks ?? EMPTY_CHECKS).checks
+    .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
+    .map((c) => c.name);
+}
+
+/** A PR's checks roll-up without the per-check list, for a queue entry. */
 function slimChecks(checks: GithubPr["checks"]): WorkQueueChecks {
   const { state, total, passed, failed, pending } = checks ?? EMPTY_CHECKS;
-  return { state, total, passed, failed, pending };
+  return { state, total, passed, failed, pending, failingChecks: failedCheckNames(checks) };
+}
+
+/** Whether a project's factory runs, and why not when it doesn't (plain words). */
+function factoryEligibility(project: Project): { enabled: boolean; blockedBy: string | null } {
+  if (project.kind !== "github") {
+    return { enabled: false, blockedBy: "Local-only project: the factory needs a GitHub project" };
+  }
+  if (project.archivedAt) return { enabled: false, blockedBy: "Project is archived" };
+  if (!isFactoryMode(project.autonomyMode)) {
+    return { enabled: false, blockedBy: "Factory is off for this project" };
+  }
+  if (project.killSwitch) return { enabled: false, blockedBy: "Factory kill switch is on" };
+  return { enabled: true, blockedBy: null };
 }
 
 /** The cursor after `entry`: its place in the queue order (ids break updated-at ties). */
 function queueCursorOf(entry: WorkQueueEntry): string {
   return `${entry.updatedAt}|${entry.number}|${entry.projectId}`;
 }
+
+/** ISO-8601 timestamps only: a cursor date must round-trip through `Date.parse` exactly. */
+const QUEUE_CURSOR_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 function parseQueueCursor(cursor: string): WorkQueueCursor {
   const first = cursor.indexOf("|");
@@ -599,6 +899,7 @@ function parseQueueCursor(cursor: string): WorkQueueCursor {
     !projectId ||
     !Number.isInteger(number) ||
     number <= 0 ||
+    !QUEUE_CURSOR_AT.test(at) ||
     Number.isNaN(Date.parse(at))
   ) {
     throw badRequest("Invalid cursor", "invalid_cursor");
