@@ -1,0 +1,43 @@
+The machine is busy (0% idle): 3 test workers.
+
+ RUN  v5.1.0 C:/Users/mstud/.codeden/wt/codeden/d59a9a68
+
+ Γ¥» |@codeden/providers| test/full-autonomy-workspace.test.ts (13 tests | 2 failed) 24376ms
+
+ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ» Failed Tests 2 ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»
+
+ FAIL  |@codeden/providers| test/full-autonomy-workspace.test.ts > Full autonomy covers sibling worktrees (#50, following #70) > Claude: git inspect, reads, writes, deletes and dev commands in a sibling run at Full
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ Γ¥» test/full-autonomy-workspace.test.ts:129:3
+    127|   });
+    128|
+    129|   it("Claude: git inspect, reads, writes, deletes and dev commands in ΓÇª
+       |   ^
+    130|     for (const command of WORKSPACE_WIN) {
+    131|       expect(powerShell("full").gate("PowerShell", { command }).ask, cΓÇª
+
+ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»[1/2]ΓÄ»
+
+   Γ¥» Full autonomy covers sibling worktrees (#50, following #70) (13)
+     ├ù Claude: git inspect, reads, writes, deletes and dev commands in a sibling run at Full 5206ms
+     ├ù OpenCode, ACP and Codex: the same workspace work runs at Full 8440ms
+ FAIL  |@codeden/providers| test/full-autonomy-workspace.test.ts > Full autonomy covers sibling worktrees (#50, following #70) > OpenCode, ACP and Codex: the same workspace work runs at Full
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ Γ¥» test/full-autonomy-workspace.test.ts:149:3
+    147|   });
+    148|
+    149|   it("OpenCode, ACP and Codex: the same workspace work runs at Full", ΓÇª
+       |   ^
+    150|     const shell = (command: string): PermissionCall => ({
+    151|       request: { id: "p", sessionID: "s", action: "shell", resources: ΓÇª
+
+ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»ΓÄ»[2/2]ΓÄ»
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 21 passed (23)
+   Start at  17:31:03
+   Duration  34.85s (tests 71%, import 23%, transform 7%)
+
