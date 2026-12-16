@@ -48,7 +48,10 @@ export const HEALTH_BASE_COOLDOWN_MS = 2 * 60_000;
 export const HEALTH_MAX_COOLDOWN_MS = 30 * 60_000;
 /** How often the probe loop wakes (each due model is also staggered by its key). */
 export const HEALTH_PROBE_INTERVAL_MS = 30_000;
-/** A cheap probe is one minimal request; at most this many per tick, one in flight per model. */
+/**
+ * Recorded probes per tick at most, one in flight per model. A provider that cannot be
+ * probed at all (probe resolves undefined) spends none of this budget.
+ */
 export const HEALTH_MAX_PROBES_PER_TICK = 3;
 /** A session stays on the model it switched to at least this long before moving back up. */
 export const HEALTH_DWELL_MS = 5 * 60_000;

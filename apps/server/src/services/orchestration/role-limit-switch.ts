@@ -353,15 +353,17 @@ export class RoleLimitSwitch {
     const health = this.deps.health as ModelHealth;
     const probe = this.deps.probe as NonNullable<RoleLimitSwitchDeps["probe"]>;
     const now = this.deps.now?.() ?? Date.now();
-    const due = health
-      .dueForProbe(now)
-      .filter((record) => !this.probing.has(targetKey(record)))
-      .slice(0, HEALTH_MAX_PROBES_PER_TICK);
+    const due = health.dueForProbe(now).filter((record) => !this.probing.has(targetKey(record)));
     if (due.length === 0) return;
     this.work = this.work
       .then(async () => {
         let recovered = false;
+        // The budget counts *recorded* probes only: an unprobeable record (undefined) is
+        // skipped past within the tick, so oldest-first unprobeable benches can never
+        // permanently occupy the budget slots and starve later targets (#158 recheck).
+        let attempted = 0;
         for (const record of due) {
+          if (attempted >= HEALTH_MAX_PROBES_PER_TICK) break;
           const target: ModelTarget = { provider: record.provider, model: record.model };
           const key = targetKey(target);
           if (this.probing.has(key)) continue;
@@ -374,9 +376,10 @@ export class RoleLimitSwitch {
           } finally {
             this.probing.delete(key);
           }
-          // Undefined: the provider cannot be probed at all — record nothing, so the bench
-          // neither extends nor clears on non-attempts (it is rechecked next tick, cheaply).
+          // Undefined: the provider cannot be probed at all — record nothing (and spend no
+          // budget), so the bench neither extends nor clears on non-attempts.
           if (ok === undefined) continue;
+          attempted += 1;
           health.recordProbe(target, ok);
           recovered ||= ok;
         }

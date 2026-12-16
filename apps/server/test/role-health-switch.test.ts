@@ -73,6 +73,7 @@ function env(
     meta?: StoredStartMeta | null;
     startModel?: string;
     startProvider?: string;
+    probeByProvider?: Record<string, boolean | undefined>;
     role?: "pm" | "agent";
     defaultProvider?: string;
     modelList?: { provider: string; model: string }[];
@@ -105,7 +106,8 @@ function env(
   });
   let probeResult: boolean | undefined = "probeResult" in opts ? opts.probeResult : true;
   const probe = vi.fn(async (target: { provider: string; model: string | null }) => {
-    void target;
+    if (opts.probeByProvider && target.provider in opts.probeByProvider)
+      return opts.probeByProvider[target.provider];
     return probeResult;
   });
   const fallBack = vi.fn(async () => ({ id: "s3" }) as Session);
@@ -590,6 +592,46 @@ describe("automatic model health switching (#80)", () => {
       lastProbeAt: null,
       lastProbeOk: null,
     });
+  });
+
+  it("unprobeable benches do not starve the probe budget: the 4th target is probed the same tick", async () => {
+    const e = env({
+      probeByProvider: { u1: undefined, u2: undefined, u3: undefined, good: true },
+    });
+    e.switcher.startHealth();
+    for (const provider of ["u1", "u2", "u3", "good"]) {
+      e.health.recordFailure(
+        { provider, model: "m" },
+        { bench: true, reason: "endpoint unavailable" },
+      );
+    }
+    e.setClock(now + HEALTH_BASE_COOLDOWN_MS + 60_000);
+    await e.fireProbeTick();
+    // All four were considered this tick; the probeable 4th was actually probed and recorded.
+    expect(e.probe.mock.calls.map((c) => c[0].provider)).toEqual(["u1", "u2", "u3", "good"]);
+    expect(e.health.get({ provider: "good", model: "m" })?.lastProbeOk).toBe(true);
+    for (const provider of ["u1", "u2", "u3"]) {
+      expect(e.health.get({ provider, model: "m" })).toMatchObject({
+        state: "benched",
+        lastProbeAt: null,
+        lastProbeOk: null,
+      });
+    }
+  });
+
+  it("the probe budget still caps recorded probes at three per tick", async () => {
+    const e = env();
+    e.switcher.startHealth();
+    for (const provider of ["p1", "p2", "p3", "p4", "p5"]) {
+      e.health.recordFailure(
+        { provider, model: "m" },
+        { bench: true, reason: "endpoint unavailable" },
+      );
+    }
+    e.setClock(now + HEALTH_BASE_COOLDOWN_MS + 60_000);
+    await e.fireProbeTick();
+    expect(e.probe.mock.calls.map((c) => c[0].provider)).toEqual(["p1", "p2", "p3"]);
+    expect(e.health.get({ provider: "p4", model: "m" })?.lastProbeAt).toBeNull();
   });
 
   it("a person's own model change restarts the switch-up dwell", async () => {
