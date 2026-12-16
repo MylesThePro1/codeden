@@ -49,6 +49,16 @@ test("an immediate repeat report answers from the last scan instead of rescannin
   expect(sizeCalls).toBe(3);
 });
 
+test("an external invalidation (allocation/removal) clears the cached report", async () => {
+  await storage.report();
+  expect(sizeCalls).toBe(3);
+  await storage.report();
+  expect(sizeCalls).toBe(3);
+  storage.invalidateReport();
+  await storage.report();
+  expect(sizeCalls).toBe(6);
+});
+
 test("a workspace action clears the cached report, so the next report scans again", async () => {
   await storage.report();
   expect(sizeCalls).toBe(3);

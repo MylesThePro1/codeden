@@ -124,6 +124,14 @@ export class StorageService {
       return state("blocked", "Could not inspect this checkout");
     }
   }
+  /**
+   * Drop the cached report: the workspace set changed outside `act` (an allocation or a
+   * worktree removal invalidates the meter at the same moment), so the next report rescans.
+   */
+  invalidateReport(): void {
+    this.cachedReport = undefined;
+  }
+
   report() {
     if (this.pending) return this.pending;
     const cached = this.cachedReport;
@@ -244,7 +252,7 @@ export class StorageService {
     cleanOnly = false,
   ): Promise<WorkspaceResult> {
     // A workspace action changes what the cached report describes; the next report rescans.
-    this.cachedReport = undefined;
+    this.invalidateReport();
     const { repo, projects, restore, sandboxes } = this.deps;
     const s = repo.get(id);
     if (s.workspace?.owner && s.workspace.owner !== id) return fail("Use the original workspace");

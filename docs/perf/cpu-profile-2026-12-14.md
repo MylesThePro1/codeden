@@ -352,7 +352,18 @@ post-action refreshes rescan. The storage page polls every 2 s while `measuring`
 repeat scans drop from once-per-poll to at most once per 10 s. Guard:
 `apps/server/test/storage-report.test.ts` (operation-count: a repeat within the window
 makes zero new `meter.size` calls/scans; an action forces a rescan) — fail-before
-1 failed/1 passed, post-fix **storage-report + storage-meter 9/9 passed**.
+1 failed/1 passed, post-fix **storage-report + storage-meter 10/10 passed**.
+Cache invalidation beyond `act()`: the two structural workspace-set mutations clear it
+too — allocation (`container.ts` allocated callback beside `meter.invalidate`) and
+worktree removal (`worktree-cleanup.ts` beside its `meter.invalidate`) call
+`invalidateReport()`. Remaining report-affecting writes are metadata-only and bounded by
+the 10 s TTL: routine `session.updated` writes (`repo.ts:218` — subscribing to them
+would clear the cache constantly during active sessions and nullify it), archive
+(`archivedAt` is not read by `row()`), and `workspaceUpdate` metadata (paused/backend/
+login flags, e.g. `box-transfer.ts`, `runner-audit.ts:50`). None can make a mutation
+unsafe: every storage action re-reads fresh session/runner state (`storage.ts` act
+branches, `removeWorktree`'s busy/held checks), so a ≤10 s stale *display* row can only
+be corrected by the action's own result, never acted on blindly.
 
 | Metric (bench, Fake, 30 sessions) | Baseline (attempt 3) | After (attempt 4) |
 |---|---:|---:|
