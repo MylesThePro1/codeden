@@ -12,6 +12,8 @@ export function sourceOf(
   const factory = autonomyMode === "software_factory" || autonomyMode === "dark_factory";
   if (startedBy === "user") return "user";
   if (factory) return "factory";
+  // A delegate child (#88) spends as its parent session's work does.
+  if (startedBy === "agent") return "user";
   return startedBy;
 }
 

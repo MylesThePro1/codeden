@@ -21,6 +21,7 @@ const startedBy = {
   orchestrator: "The orchestrator",
   pm: "The PM",
   automation: "An automation",
+  agent: "Another agent",
 };
 
 const doneText: Record<ConflictDecision["resolution"], string> = {

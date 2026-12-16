@@ -11,6 +11,8 @@ const { values } = parseArgs({
   options: {
     home: { type: "string" },
     fake: { type: "boolean", default: false },
+    /** Also load the second scripted provider (`fake-alt`; cross-provider tests #88). */
+    "fake-alt": { type: "boolean", default: false },
     /** Skip the real Claude Code / Codex adapters (tests that only use Fake or Replay). */
     "no-builtin": { type: "boolean", default: false },
     /** Serve a recorded fixture as the `replay` provider (repeatable). */
@@ -42,6 +44,7 @@ try {
     home,
     backend: backend.data,
     enableFakeProvider: values.fake,
+    enableFakeAltProvider: values["fake-alt"],
     builtinProviders: !values["no-builtin"],
     replayFixtures: values.replay,
     openCodeExecutable: values.opencode,

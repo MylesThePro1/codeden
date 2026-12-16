@@ -1,5 +1,6 @@
 import {
   agentEventToNewEvent,
+  type DelegateRecord,
   type Item,
   type ItemOf,
   type ItemRecord,
@@ -130,6 +131,12 @@ export type StoredStartMeta = SessionStartMeta & {
    * resume of it is answered.
    */
   startUnanswered?: UnansweredStart | null;
+  /**
+   * A `delegate_task` delegation (#88): the child's link to its parent and how its result
+   * reporting is going (schema check, correction, stall levels, delivery). Updated by
+   * `DelegateService` as the child reports; internal only, never in the public start meta.
+   */
+  delegate?: DelegateRecord | null;
 };
 
 /**

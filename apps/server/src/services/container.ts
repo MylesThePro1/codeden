@@ -16,6 +16,7 @@ import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
+import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
@@ -153,6 +154,11 @@ export interface ServicesOptions {
   autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
+  /** Cross-provider delegation from a session (#88): cap and stall thresholds (defaults in contracts). */
+  delegate?: Pick<
+    DelegateServiceDeps,
+    "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
+  >;
   log?: (message: string) => void;
 }
 
@@ -236,6 +242,8 @@ export interface AppServices {
   checksLoop: ChecksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
+  /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
+  delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
   userHome: string;
@@ -378,6 +386,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const delegate = new DelegateService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    sessions,
+    providersOf: (sessionId) => runners.forSession(sessionId).providers(),
+    ...opts.delegate,
+    log: opts.log,
+  });
   const queue = new QueueService({
     outbox,
     repo: sessionRepo,
@@ -733,6 +751,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     providerHistory,
     checksLoop,
     goalLoop,
+    delegate,
     autoRetry: new AutoRetry({
       db: opts.db,
       store: opts.store,

@@ -1,0 +1,153 @@
+import { z } from "zod";
+import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Timestamp } from "./common";
+
+/**
+ * Cross-provider delegation from a coding session (#88): an agent session hands a bounded piece
+ * of work to an ordinary child session (any provider/model), linked by `parentSessionId`, and
+ * receives the results back as one batched message per group. The child is a normal session in
+ * every other respect: its turns are ledger rows, its approvals wait in the user's inbox, and
+ * nothing it does approves itself.
+ */
+
+/** How many delegate children one parent may have working at once on this class of box. */
+export const DELEGATE_CAP_DEFAULT = 3;
+
+/** Quiet for this long about a delegate child: the parent is told it may have stalled. */
+export const DELEGATE_STALL_WARN_MS = 450_000;
+/** Quiet for this long: the parent is told again, more strongly. */
+export const DELEGATE_STALL_CRITICAL_MS = 1_200_000;
+
+/** Named delegation shapes: an architect proposes, an editor implements, a review only reads. */
+export const DelegatePreset = z.enum(["architect", "editor", "review"]);
+export type DelegatePreset = z.infer<typeof DelegatePreset>;
+
+/**
+ * Where a delegate child works: `none` shares the parent session's folder (so its edits and the
+ * changes it reviews are the parent's own), `copy` gets a fresh worktree of its own.
+ */
+export const DelegateWorktree = z.enum(["none", "copy"]);
+export type DelegateWorktree = z.infer<typeof DelegateWorktree>;
+
+/** Bound on a caller-supplied output schema (serialized JSON), so a brief stays a brief. */
+export const DELEGATE_SCHEMA_MAX_CHARS = 16_000;
+
+/**
+ * `delegate_task` input: the goal and context for one child session. `group` batches results:
+ * children in one group come back as a single message to the parent, held until `groupSize`
+ * children of the group have reported (or, without a size, until the group's completions go
+ * quiet). Without a group the child is a group of one.
+ */
+export const DelegateTaskRequest = z.object({
+  goal: z.string().trim().min(1).max(10_000),
+  context: z.string().max(40_000).optional(),
+  /** Provider id; omitted (or `auto`) delegates on the parent session's own provider. */
+  provider: ProviderId.optional(),
+  /**
+   * Model on that provider, by its full id exactly as the provider lists it (never a bare
+   * shorthand); omitted: the parent's model on its own provider, else the provider's
+   * default. Still subject to the project's data-use block (#10).
+   */
+  model: z.string().trim().min(1).optional(),
+  effort: ReasoningEffort.optional(),
+  /**
+   * The child's permission level. The effective level is the lower of this, the parent's and
+   * any preset's cap: a delegate child never holds more permission than its parent.
+   */
+  autonomy: AutonomyLevel.optional(),
+  /** `none` (the parent's folder; the default) or `copy` (the child's own worktree). */
+  worktree: DelegateWorktree.optional(),
+  /** A named shape (`architect` / `editor` / `review`); presets cap permissions (see above). */
+  preset: DelegatePreset.optional(),
+  /**
+   * A JSON Schema the child's result must match. One bounded correction turn tries to fix a
+   * mismatch; after that the raw result is kept and flagged `schema_valid: false`.
+   */
+  outputSchema: z.json().optional(),
+  /** Batch name for grouped results (per parent). */
+  group: z.string().trim().min(1).max(100).optional(),
+  /** How many children this group waits for before its one message is sent. */
+  groupSize: z.int().min(1).max(20).optional(),
+  /** Narrows overlap detection for the child start, as `start_session`'s `scope`. */
+  scope: z
+    .object({ paths: z.array(z.string()).optional(), area: z.string().optional() })
+    .optional(),
+});
+export type DelegateTaskRequest = z.infer<typeof DelegateTaskRequest>;
+
+/** The harder cap a preset puts on a child's permissions; null means the preset caps nothing. */
+export function delegatePresetCap(preset: DelegatePreset | undefined): AutonomyLevel | null {
+  return preset === "architect" || preset === "review" ? "read_only" : null;
+}
+
+/** Permission levels from least to most powerful (§11.2), for `minAutonomy`. */
+const AUTONOMY_ORDER: readonly AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];
+
+/** The lower of two permission levels: a delegate child never exceeds its parent. */
+export function minAutonomy(a: AutonomyLevel, b: AutonomyLevel): AutonomyLevel {
+  return AUTONOMY_ORDER.indexOf(a) <= AUTONOMY_ORDER.indexOf(b) ? a : b;
+}
+
+/** What a delegate start records with the child at spawn (kept in its start metadata). */
+export const DelegateLink = z.object({
+  /** This delegation's id, generated before the child session exists (its work key carries it). */
+  id: Id,
+  /** The session that delegated this child. */
+  parentSessionId: Id,
+  /** The batch this child's result belongs to (the delegation id when the caller named none). */
+  group: z.string().min(1).max(100),
+  groupSize: z.int().min(1).max(20).optional(),
+  preset: DelegatePreset.optional(),
+  goal: z.string().min(1),
+  outputSchema: z.json().optional(),
+});
+export type DelegateLink = z.infer<typeof DelegateLink>;
+
+/** Where a delegate child's reporting has got to. */
+export const DelegateState = z.enum(["running", "done", "delivered"]);
+export type DelegateState = z.infer<typeof DelegateState>;
+
+/**
+ * A delegate child's record, kept with its start metadata and updated as it reports: whether
+ * its result matched the requested schema, how many correction turns it was given, how far its
+ * stall signal has gone, and when its group result reached the parent.
+ */
+export const DelegateRecord = DelegateLink.extend({
+  state: DelegateState.default("running"),
+  /** Correction turns sent for a schema mismatch (at most one, ever). */
+  corrections: z.int().nonnegative().default(0),
+  /** Whether the kept result matched `outputSchema`; absent until the child first reports. */
+  schemaValid: z.boolean().optional(),
+  /** Why the kept result is flagged invalid (also set when the child failed or was stopped). */
+  schemaErrors: z.array(z.string()).optional(),
+  /** The result text kept for the grouped message (bounded), once the child has reported. */
+  resultText: z.string().optional(),
+  /** The child's last recorded activity, for the quiet (stall) signal. */
+  lastActivityAt: Timestamp.optional(),
+  /** Stall levels already signalled to the parent (1 warn, 2 critical). */
+  stalledLevel: z.int().nonnegative().default(0),
+  /** Inbox item ids the parent has already been told about (approvals and questions). */
+  approvalNotified: z.array(Id).default([]),
+  deliveredAt: Timestamp.nullable().optional(),
+});
+export type DelegateRecord = z.infer<typeof DelegateRecord>;
+
+/** A bounded slug for a group or goal: lowercase words joined by `-`. */
+export function delegateSlug(text: string, maxLength = 40): string {
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, maxLength)
+    .replace(/-+$/, "");
+  return slug || "group";
+}
+
+/** The work key a delegate child starts with: unique per delegation, grouped by its batch. */
+export function delegateWorkKey(group: string, delegationId: string): string {
+  return `delegate:${delegateSlug(group)}:${delegationId.slice(0, 8).toLowerCase()}`;
+}
+
+/** Whether a work key belongs to a delegate child (`delegate:<group>:<id>`). */
+export function isDelegateWorkKey(workKey: string): boolean {
+  return workKey.startsWith("delegate:");
+}

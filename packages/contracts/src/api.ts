@@ -12,6 +12,7 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { DelegateLink } from "./delegate";
 import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
@@ -225,6 +226,12 @@ export const StartSessionRequest = z.object({
   startedBy: StartedBy.prefault({ kind: "user" }),
   title: z.string().trim().min(1).max(200).optional(),
   parentSessionId: Id.optional(),
+  /**
+   * A `delegate_task` delegation (#88): recorded with the child's start metadata so its
+   * results can be validated, grouped and reported to the parent. Internal starts only;
+   * the session API leaves it to the delegate service.
+   */
+  delegate: DelegateLink.optional(),
   issue: GitHubIssueRef.optional(),
   /** First message; the session starts idle when omitted. */
   input: UserInput.optional(),

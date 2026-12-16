@@ -59,6 +59,8 @@ const clip = (text: string, max = 300) =>
  * started (and is watching) only produce notices that show up in the PM's next digest.
  */
 export function wakesPm(session: Session): boolean {
+  // A delegate child (#88) reports to its parent agent session, never to the PM.
+  if (session.startedBy.kind === "agent") return false;
   return session.startedBy.kind !== "user" || session.parentSessionId !== null;
 }
 
@@ -104,7 +106,8 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
   const out: DerivedNotice[] = [];
   const agentSession = (id: string | null | undefined) => {
     const s = id ? lookup.session(id) : undefined;
-    return s && s.role === "agent" && s.projectId ? s : undefined;
+    // Delegate children (#88) report grouped results to their parent agent, not PM notices.
+    return s && s.role === "agent" && s.projectId && s.startedBy.kind !== "agent" ? s : undefined;
   };
   for (const e of events) {
     if (e.type === "agent.turn.completed") {
@@ -179,7 +182,13 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
       }
     } else if (e.type === "session.updated") {
       const { session } = e.payload as { session: Session };
-      if (session.role !== "agent" || !session.projectId || !session.pr) continue;
+      if (
+        session.role !== "agent" ||
+        !session.projectId ||
+        !session.pr ||
+        session.startedBy.kind === "agent"
+      )
+        continue;
       out.push({
         wake: wakesPm(session),
         notice: {
