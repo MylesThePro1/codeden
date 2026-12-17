@@ -180,7 +180,13 @@ describe("MCP from a sandbox runner, over its link", () => {
     await waitUntil(() => client.mcpProxyUrl !== null);
     // The runner was told to tunnel, and was never given the server's address.
     const configure = sentCommand("runner.configure");
-    expect(configure).toEqual({ name: "runner.configure", mcpUpstreamUrl: null, mcpLink: true });
+    expect(configure).toEqual({
+      name: "runner.configure",
+      mcpUpstreamUrl: null,
+      mcpLink: true,
+      // The idle-suspension memory reserve rides along (#99).
+      idleSuspendMemoryReserveMiB: 4096,
+    });
     expect(client.mcpProxyUrl).toBe(runner.mcpUrl);
 
     const fetches: string[] = [];

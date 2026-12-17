@@ -21,13 +21,13 @@ import { type Harness, startHarness, waitUntil } from "./support/harness";
 import { removeTree } from "./support/remove-tree";
 
 /** A runner stand-in that records commands and fails with `failWith` when set. */
-function stubRunner() {
+function stubRunner(providers: ProviderInfo[] = []) {
   const commands: RunnerCommand[] = [];
   const state: { failWith?: string } = {};
   const port: RunnerPort = {
     isConnected: () => true,
     runnerId: () => "r1",
-    providers: () => [],
+    providers: () => providers,
     mcpProxyUrl: () => null,
     waitForConnection: async () => true,
     request: (async (command: RunnerCommand) => {
@@ -127,10 +127,48 @@ describe("updateSession with autonomy", () => {
     const runner = stubRunner();
     runner.state.failWith = "timeout";
     await updateSession(repo, runner.port, session.id, { autonomy: "full", model: "m" });
-    expect(pending()).toEqual({ model: "m", autonomy: "full" });
+    expect(pending()).toEqual({ model: "m", autonomy: "full", modelMayTrain: false });
     runner.state.failWith = undefined;
     await updateSession(repo, runner.port, session.id, { autonomy: "auto" });
-    expect(pending()).toEqual({ model: "m" });
+    expect(pending()).toEqual({ model: "m", modelMayTrain: false });
+  });
+
+  it("rechecks the may-train label on a live model switch (#94 review, #10/#81)", async () => {
+    const model = (id: string, training: "may-train" | "no-train") =>
+      ({
+        id,
+        label: id,
+        dataPolicy: { training, retention: "unknown", source: null, checkedAt: null },
+      }) as unknown as ProviderInfo["models"][number];
+    const runner = stubRunner([
+      {
+        id: "fake",
+        displayName: "Fake",
+        capabilities: {} as ProviderInfo["capabilities"],
+        models: [model("safe", "no-train"), model("trainy", "may-train")],
+      },
+    ]);
+    // The owner opts in (#81) and the session switches to a may-train model mid-session:
+    // the pending change carries the refreshed label, and applying it sends both.
+    await updateSession(repo, runner.port, session.id, { model: "trainy" });
+    expect(pending()).toEqual({ model: "trainy", modelMayTrain: true });
+    await applyPendingConfig(repo, runner.port, repo.get(session.id));
+    expect(runner.commands.at(-1)).toEqual({
+      name: "session.configure",
+      sessionId: session.id,
+      model: "trainy",
+      modelMayTrain: true,
+    });
+    // Switching back to a safe model clears it explicitly, so no stale label survives.
+    await updateSession(repo, runner.port, session.id, { model: "safe" });
+    expect(pending()).toEqual({ model: "safe", modelMayTrain: false });
+    await applyPendingConfig(repo, runner.port, repo.get(session.id));
+    expect(runner.commands.at(-1)).toEqual({
+      name: "session.configure",
+      sessionId: session.id,
+      model: "safe",
+      modelMayTrain: false,
+    });
   });
 });
 

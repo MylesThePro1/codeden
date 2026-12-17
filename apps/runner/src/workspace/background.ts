@@ -170,6 +170,11 @@ export class BackgroundRegistry {
     return entry;
   }
 
+  /** Whether a command runs for this session now (idle suspension must not cut under it, #99). */
+  isBusy(sessionId: string): boolean {
+    return this.runningCount(sessionId) > 0;
+  }
+
   private runningCount(sessionId: string): number {
     let n = 0;
     for (const entry of this.entries.values()) {

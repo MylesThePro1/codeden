@@ -371,6 +371,12 @@ export const NoticeItem = z.object({
  */
 export const AGENT_ALLOW_LIST_NOTICE = "agent_allow_list";
 
+/** NoticeItem.code when a session's process was suspended while idle (#99) and resumed for the turn it sits in. */
+export const PROVIDER_SUSPENDED_NOTICE = "provider_suspended";
+
+/** The suspension notice's text, shown in the first turn after a resume (#99). */
+export const PROVIDER_SUSPENDED_MESSAGE = "Suspended while idle; resumed on your next message.";
+
 /**
  * How a hook run ended (`running` until it does). `blocked`: the hook stopped what it guards (a
  * `PreToolUse` hook that refused the tool with exit code 2 or a `deny`, a `Stop` hook that kept

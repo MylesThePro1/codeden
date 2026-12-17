@@ -1,0 +1,1 @@
+ALTER TABLE `github_sync_state` ADD `rate_limited_until` text;

@@ -125,6 +125,16 @@ export class ClaudeEventMapper {
     return this.claudeSessionId;
   }
 
+  /** Whether this tool use is a subagent run's (#99: its background task is tracked there). */
+  isSubagentTool(toolUseId: string): boolean {
+    return this.subagents.ctx(toolUseId) !== undefined;
+  }
+
+  /** Whether a subagent run or a hook is still going (never suspend underneath them, #99). */
+  get hasRunningWork(): boolean {
+    return this.subagents.running || this.hookRuns.running;
+  }
+
   /**
    * Report the session's `/` commands (from `supportedCommands()` or a `commands_changed`
    * push) as `session.updated { commands }`, when they differ from the last list reported.

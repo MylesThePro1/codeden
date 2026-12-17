@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   ACTIVE_SESSION_STATUSES,
-  checkLabel,
   checksOf,
   type GithubPr,
   githubPrId,
@@ -1087,9 +1086,9 @@ export class MergeFixService {
   private checkCommands(projectId: string): string[] {
     try {
       const project: Project = this.deps.projects.get(projectId);
-      // Every frozen check by its label: a shell command as written, a Minecraft smoke
-      // check by its launch line (it has no `command` to run verbatim).
-      return checksOf(readProjectConfig(project.path)).map((c) => checkLabel(c));
+      return checksOf(readProjectConfig(project.path)).flatMap((c) =>
+        "command" in c ? [c.command] : [],
+      );
     } catch {
       return [];
     }

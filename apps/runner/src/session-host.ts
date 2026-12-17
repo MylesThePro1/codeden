@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, freemem } from "node:os";
 import type {
   AgentEvent,
+  Role,
   RunnerCommandOf,
   RunnerEvent,
   RunnerSessionInfo,
@@ -39,6 +40,12 @@ interface Hosted {
   goalPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
+  /** Its process was released while idle (#99); the next send reopens it through resume. */
+  suspended: boolean;
+  /** When it last turned, was sent to, or was configured (idle-suspension clock, #99). */
+  lastActivityAt: number;
+  /** Idle this long before suspending (0: never), from its start options or the host default. */
+  idleSuspendMs: number;
   /** Resolves when the pump has ended this session (a rewind waits for it before returning). */
   done: Promise<void>;
   resolveDone: () => void;
@@ -50,9 +57,36 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /**
+   * Idle time after which a hosted session suspends (#99), when its start options don't say.
+   * Default 15 minutes. The server sends `SessionOptions.idleSuspendMs` per session (0 for
+   * exempt roles, from Settings), which wins.
+   */
+  idleSuspendMs?: number;
+  /** Roles never suspended when their start options don't say (default orchestrator, pm). */
+  idleSuspendExemptRoles?: readonly Role[];
+  /** How often idle sessions are checked for suspension; 0 turns the sweep off. Default 30 s. */
+  idleSuspendSweepMs?: number;
+  /**
+   * Free memory (MiB) kept in reserve on this machine (#99): below it, idle sessions suspend
+   * longest-idle first, ahead of their idle time. 0/absent turns the pressure trigger off.
+   * A function is re-read each sweep, so a pushed setting takes effect without a restart.
+   */
+  idleSuspendMemoryReserveMiB?: number | (() => number | undefined);
+  /** Free memory of this machine in bytes (tests inject a reading). Default `os.freemem()`. */
+  freeMemoryBytes?: () => number;
+  /** Runner-owned background work for a session (a running check, a #86 tree): never suspend under it. */
+  backgroundBusy?: (sessionId: string) => boolean;
+  /** Clock for idle accounting (tests). Default `Date.now`. */
+  now?: () => number;
   /** How many sessions may be opened at once on this runner (boot queue). */
   bootLimit?: number;
 }
+
+/** Idle before suspending when nothing says otherwise (#99): the Settings default's twin. */
+const DEFAULT_IDLE_SUSPEND_MS = 15 * 60_000;
+const DEFAULT_SUSPEND_EXEMPT_ROLES: readonly Role[] = ["orchestrator", "pm"];
+const IDLE_SWEEP_MS = 30_000;
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -66,6 +100,10 @@ export class SessionHost {
   private readonly opening = new Set<string>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
+  /** A memory reserve pushed by `runner.configure`, over the constructor's (#99). */
+  private memoryReserveMiB: number | undefined;
+  private sweeping: Promise<void> | undefined;
+  private sweepTimer: NodeJS.Timeout | undefined;
   /** Bounded concurrent boots (#114): a start waits its turn instead of colliding. */
   private readonly bootLimit: number;
   private bootActive = 0;
@@ -76,12 +114,34 @@ export class SessionHost {
     private readonly emit: (event: RunnerEvent) => void,
     private readonly opts: SessionHostOptions = {},
   ) {
+    const sweepMs = opts.idleSuspendSweepMs ?? IDLE_SWEEP_MS;
+    if (sweepMs > 0) {
+      this.sweepTimer = setInterval(() => {
+        void this.suspendIdle().catch(() => undefined);
+      }, sweepMs);
+      this.sweepTimer.unref();
+    }
     const fromEnv = Number(process.env.CODEDEN_PARALLEL_STARTS);
     this.bootLimit =
       opts.bootLimit ??
       (Number.isInteger(fromEnv) && fromEnv > 0
         ? fromEnv
         : Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))));
+  }
+
+  /** Stop the idle-suspension sweep (runner closing; tests). */
+  stopIdleSweep(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+  }
+
+  /** A free-memory reserve pushed by the server (#99); `undefined` keeps the constructor's. */
+  setIdleSuspendMemoryReserveMiB(mib: number | undefined): void {
+    if (mib !== undefined) this.memoryReserveMiB = mib;
+  }
+
+  private now(): number {
+    return this.opts.now?.() ?? Date.now();
   }
 
   list(): RunnerSessionInfo[] {
@@ -197,6 +257,9 @@ export class SessionHost {
         drainInterrupted: false,
         turnCutOff: false,
         ...(cmd.input?.goalRound !== undefined ? { goalPending: true } : {}),
+        suspended: false,
+        lastActivityAt: this.now(),
+        idleSuspendMs: this.idleSuspendMsFor(cmd.options),
         done,
         resolveDone,
       };
@@ -217,8 +280,23 @@ export class SessionHost {
     return { resumeToken: session.resumeToken() ?? null };
   }
 
+  /** Its suspend threshold: the start options' own, else the host default unless its role is exempt. */
+  private idleSuspendMsFor(options: RunnerCommandOf<"session.start">["options"]): number {
+    if (options.idleSuspendMs !== undefined) return options.idleSuspendMs;
+    const exempt = this.opts.idleSuspendExemptRoles ?? DEFAULT_SUSPEND_EXEMPT_ROLES;
+    if (exempt.includes(options.role)) return 0;
+    return this.opts.idleSuspendMs ?? DEFAULT_IDLE_SUSPEND_MS;
+  }
+
+  private touch(hosted: Hosted): void {
+    hosted.lastActivityAt = this.now();
+  }
+
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
+    // A send reopens a suspended process through the provider's resume path (#99).
+    hosted.suspended = false;
+    this.touch(hosted);
     await hosted.checkpointChain;
     // A message's turn is work, never a compaction; a goal continue turn is a goal turn.
     const compactPending = hosted.compactPending;
@@ -240,6 +318,7 @@ export class SessionHost {
 
   async steer(cmd: RunnerCommandOf<"session.steer">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
+    this.touch(hosted);
     const { session } = hosted;
     if (!session.steer) throw new CommandError("unsupported", "This provider cannot steer turns");
     // A compaction has no conversation turn to fold a message into (Codex refuses outright).
@@ -258,7 +337,9 @@ export class SessionHost {
   }
 
   async interrupt(sessionId: string): Promise<void> {
-    await this.get(sessionId).session.interrupt();
+    const hosted = this.get(sessionId);
+    this.touch(hosted);
+    await hosted.session.interrupt();
   }
 
   /**
@@ -279,6 +360,7 @@ export class SessionHost {
     // compaction is the whole conversation (the server labels it so).
     const focused = focus && this.registry.get(hosted.providerId)?.capabilities().compactFocus;
     await hosted.checkpointChain;
+    this.touch(hosted);
     hosted.compactPending = true;
     try {
       await hosted.session.compact(focused ? { focus } : undefined);
@@ -303,12 +385,19 @@ export class SessionHost {
    * change them live. Checks every requested setting before applying any.
    */
   async configure(cmd: RunnerCommandOf<"session.configure">): Promise<void> {
-    const { session } = this.get(cmd.sessionId);
-    const change: { model?: string | null; effort?: typeof cmd.effort; speed?: typeof cmd.speed } =
-      {};
+    const hosted = this.get(cmd.sessionId);
+    this.touch(hosted);
+    const { session } = hosted;
+    const change: {
+      model?: string | null;
+      effort?: typeof cmd.effort;
+      speed?: typeof cmd.speed;
+      modelMayTrain?: boolean;
+    } = {};
     if (cmd.model !== undefined) change.model = cmd.model;
     if (cmd.effort !== undefined) change.effort = cmd.effort;
     if (cmd.speed !== undefined) change.speed = cmd.speed;
+    if (cmd.modelMayTrain !== undefined) change.modelMayTrain = cmd.modelMayTrain;
     const turnSettings = Object.keys(change).length > 0;
     if (turnSettings && !session.configure) {
       throw new CommandError("unsupported", "This provider cannot change turn settings live");
@@ -325,6 +414,7 @@ export class SessionHost {
   }
 
   async respond(cmd: RunnerCommandOf<"session.respond">): Promise<void> {
+    this.touch(this.get(cmd.sessionId));
     try {
       await this.get(cmd.sessionId).session.respond(cmd.requestId, cmd.response);
     } catch (error) {
@@ -407,6 +497,79 @@ export class SessionHost {
       await chain;
       if (this.sessions.get(sessionId)?.checkpointChain === chain) return;
     }
+  }
+
+  /**
+   * Suspend every idle session past its threshold (#99), and — while this machine's free
+   * memory is under the reserve — idle ones longest-first ahead of their threshold. A session
+   * suspends only when its provider reports it resumable, can suspend, and says it is not busy
+   * (no turn, open approval or question, running subagent or background work); a refusal leaves
+   * it hosted and the next sweep asks again. Concurrent sweeps share one run.
+   */
+  async suspendIdle(at: number = this.now()): Promise<void> {
+    this.sweeping ??= this.sweep(at).finally(() => {
+      this.sweeping = undefined;
+    });
+    return this.sweeping;
+  }
+
+  private async sweep(at: number): Promise<void> {
+    const eligible = [...this.sessions.entries()]
+      .map(([sessionId, hosted]) => ({ sessionId, hosted }))
+      .filter(({ sessionId, hosted }) => this.suspendable(sessionId, hosted))
+      .sort((a, b) => a.hosted.lastActivityAt - b.hosted.lastActivityAt);
+    for (const { hosted } of eligible) {
+      if (hosted.idleSuspendMs > 0 && at - hosted.lastActivityAt >= hosted.idleSuspendMs) {
+        await this.trySuspend(hosted);
+      }
+    }
+    const reserveMiB = this.memoryReserveMiBValue();
+    if (!reserveMiB) return;
+    const reserveBytes = reserveMiB * 1024 * 1024;
+    const free = this.opts.freeMemoryBytes ?? freemem;
+    for (const { hosted } of eligible) {
+      if (hosted.suspended || hosted.idleSuspendMs <= 0) continue;
+      if (free() >= reserveBytes) break;
+      await this.trySuspend(hosted);
+    }
+  }
+
+  /** Whether the runner may ask this session to suspend (its provider still gets the last word). */
+  private suspendable(sessionId: string, hosted: Hosted): boolean {
+    if (hosted.suspended || hosted.state !== "idle") return false;
+    if (hosted.compactPending || hosted.compactTurnId) return false;
+    if (this.opts.backgroundBusy?.(sessionId)) return false;
+    const adapter = this.registry.get(hosted.providerId);
+    if (!adapter?.capabilities().resumable) return false;
+    return typeof hosted.session.suspend === "function";
+  }
+
+  private async trySuspend(hosted: Hosted): Promise<boolean> {
+    try {
+      await hosted.session.suspend?.();
+    } catch (error) {
+      // Busy is the provider's everyday refusal; anything else is worth one log line a sweep.
+      if (!(error instanceof ProviderSessionError && error.code === "busy")) {
+        this.opts.log?.(`suspend failed for a session: ${(error as Error).message}`);
+      }
+      return false;
+    }
+    hosted.suspended = true;
+    if (hosted.state === "idle") hosted.state = "suspended";
+    if (this.sessionsHas(hosted)) hosted.lastActivityAt = this.now();
+    return true;
+  }
+
+  /** Whether this exact hosted entry is still the runner's (it didn't end while suspending). */
+  private sessionsHas(hosted: Hosted): boolean {
+    for (const current of this.sessions.values()) if (current === hosted) return true;
+    return false;
+  }
+
+  private memoryReserveMiBValue(): number | undefined {
+    if (this.memoryReserveMiB !== undefined) return this.memoryReserveMiB;
+    const reserve = this.opts.idleSuspendMemoryReserveMiB;
+    return typeof reserve === "function" ? reserve() : reserve;
   }
 
   private get(sessionId: string): Hosted {
@@ -512,13 +675,20 @@ export class SessionHost {
     }
     const onRoot = "threadId" in event && event.threadId === hosted.rootThreadId;
     if (!onRoot) return;
-    if (event.type === "turn.started" && hosted.state !== "closing") hosted.state = "running";
+    if (event.type === "turn.started" && hosted.state !== "closing") {
+      hosted.state = "running";
+      hosted.suspended = false;
+      this.touch(hosted);
+    }
     if (
       event.type === "turn.completed" ||
       event.type === "turn.failed" ||
       event.type === "turn.interrupted"
     ) {
       if (hosted.state !== "closing") hosted.state = "idle";
+      // A turn ran, so its process was up: any suspended flag from a racing sweep is stale.
+      hosted.suspended = false;
+      this.touch(hosted);
       if (hosted.compactTurnId === event.turnId) hosted.compactTurnId = undefined;
       if (hosted.checkpoints) this.checkpoint(sessionId, hosted, event.turnId);
     }

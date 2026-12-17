@@ -27,6 +27,19 @@ export class FakeGithub {
   /** The account each token signs in as (`/user`, GraphQL `viewer`); default `octo`. */
   accounts = new Map<string, string>();
   rateLimited = false;
+  /** When set, `core` responses carry these `x-ratelimit-*` headers (pacing fixtures). */
+  rateLimitRemaining: number | null = null;
+  rateLimitLimit = 5000;
+  /** Epoch seconds for `x-ratelimit-reset`; null omits the header. */
+  rateLimitResetSeconds: number | null = null;
+  /** GraphQL bucket override; falls back to the core values above when null. */
+  graphqlRateLimitRemaining: number | null = null;
+  graphqlRateLimitResetSeconds: number | null = null;
+  /** When set, quota headers omit `x-ratelimit-resource` (call-site hint fixtures). */
+  omitRateLimitResourceHeader = false;
+  /** Comment-listing fixtures: a plain 403, or a rate-limit 403, on `GET .../comments`. */
+  commentFillForbidden = false;
+  commentFillRateLimited = false;
   /** Issues the issues listing leaves out for now (GitHub listing them late). */
   readonly unlisted = new Set<number>();
   /** Git objects created through the Git Data API. */
@@ -111,9 +124,29 @@ export class FakeGithub {
     const respond = (status: number, data: unknown, extra: Record<string, string> = {}) => {
       record.status = status;
       const text = data === null ? null : JSON.stringify(data);
+      const graphql = record.path.endsWith("/graphql");
+      const remaining =
+        graphql && this.graphqlRateLimitRemaining !== null
+          ? this.graphqlRateLimitRemaining
+          : this.rateLimitRemaining;
+      const resetSeconds =
+        graphql && this.graphqlRateLimitResetSeconds !== null
+          ? this.graphqlRateLimitResetSeconds
+          : this.rateLimitResetSeconds;
+      const quota: Record<string, string> =
+        remaining === null
+          ? {}
+          : {
+              "x-ratelimit-limit": String(this.rateLimitLimit),
+              "x-ratelimit-remaining": String(remaining),
+              ...(this.omitRateLimitResourceHeader
+                ? {}
+                : { "x-ratelimit-resource": graphql ? "graphql" : "core" }),
+              ...(resetSeconds === null ? {} : { "x-ratelimit-reset": String(resetSeconds) }),
+            };
       return new Response(status === 304 ? null : text, {
         status,
-        headers: { "content-type": "application/json; charset=utf-8", ...extra },
+        headers: { "content-type": "application/json; charset=utf-8", ...quota, ...extra },
       });
     };
     const token = (headers.get("authorization") ?? "").replace(/^(token|bearer)\s+/i, "");
@@ -128,6 +161,19 @@ export class FakeGithub {
         },
       );
     }
+    const commentGet =
+      method === "GET" && /^\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/.test(record.path);
+    if (commentGet && this.commentFillRateLimited) {
+      return respond(
+        403,
+        { message: "API rate limit exceeded" },
+        {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 600),
+        },
+      );
+    }
+    if (commentGet && this.commentFillForbidden) return respond(403, { message: "Forbidden" });
     const result = this.route(method, record.path, url.searchParams, body, token);
     if (result.status === 200 && method === "GET") {
       const etag = `"${createHash("sha1").update(JSON.stringify(result.data)).digest("hex")}"`;

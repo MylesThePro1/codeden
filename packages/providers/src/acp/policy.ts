@@ -88,6 +88,11 @@ export class AcpPolicy {
     if (level === "read_only") this.sessionAllow.clear();
   }
 
+  /** Whether the session's model may train (#10, #94), refreshed on a live model switch. */
+  setModelMayTrain(mayTrain: boolean): void {
+    this.ctx.modelMayTrain = mayTrain;
+  }
+
   decide(call: AcpToolState): AcpPolicyDecision {
     // Only calls of kind `other` can be MCP calls (`mcpOf`): a command or an edit is judged
     // as one, whatever the agent titled it.

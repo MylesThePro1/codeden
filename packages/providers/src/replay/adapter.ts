@@ -178,9 +178,9 @@ export class ReplayProvider implements ProviderAdapter {
     };
   }
 
-  /** The recorded provider's capabilities, minus steering (replay can't inject input). */
+  /** The recorded provider's capabilities, minus steering (replay can't inject input) and suspending (it has no process/state to release, #99). */
   capabilities(): ProviderCapabilities {
-    return { ...this.fixture.capabilities, steer: false };
+    return { ...this.fixture.capabilities, steer: false, resumable: false };
   }
 
   models(): ModelInfo[] {

@@ -38,6 +38,8 @@ export interface GithubEnv {
   secrets: MemorySecretStore;
   /** Tokens `gh auth token` prints, in order (the last one repeats). */
   ghTokens: string[];
+  /** Log lines the services emitted (sync logs: backoffs, degraded comment fills). */
+  logs: string[];
   /** Runner commands received. */
   runnerCalls: Array<RunnerCommandOf<RunnerCommandName>>;
   /** Uncommitted files `git.status` reports. */
@@ -88,6 +90,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
   const gh = new FakeGithub();
   const env = {
     ghTokens: ["tok-1"],
+    logs: [] as string[],
     runnerCalls: [],
     dirtyFiles: [],
     pushRejection: null,
@@ -221,6 +224,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     home: dir,
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
+    log: (message: string) => env.logs.push(message),
     // Scripted merge-fix starter (#130): records the brief and creates the fixer session row;
     // the test then plays the agent (reports, result, GitHub state) deterministically.
     mergeFixSessions: {

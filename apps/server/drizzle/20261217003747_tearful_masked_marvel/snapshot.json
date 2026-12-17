@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "49572108-2c29-4847-84d4-2f818565c59c",
+  "id": "c18e67be-f2b6-4866-ac44-8c3add3c7aef",
   "prevIds": [
-    "b9870df4-da41-45f2-bcad-e64a4709bec5"
+    "9f066709-d4f5-4e4b-a399-8daba12ff0f6"
   ],
   "ddl": [
     {
@@ -3053,6 +3053,16 @@
     {
       "table": "github_sync_state",
       "name": "last_error",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "github_sync_state",
+      "name": "rate_limited_until",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
