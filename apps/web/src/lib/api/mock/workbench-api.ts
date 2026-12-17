@@ -33,6 +33,12 @@ import type { MockWorld } from "./world";
 const delay = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
+/** Same separator style as the path the mock fixtures use. */
+const joinPath = (parent: string, name: string): string => {
+  const sep = parent.includes("\\") ? "\\" : "/";
+  return `${parent.replace(/[\\/]$/, "")}${sep}${name}`;
+};
+
 /** Providers whose (mock) history was hidden in this page load. */
 const hiddenHistory = new Set<string>();
 
@@ -71,6 +77,7 @@ type WorkbenchApi = Pick<
   | "installClaudeSdk"
   | "completeSetup"
   | "listDirectory"
+  | "createDirectory"
   | "getDiff"
   | "restoreFiles"
   | "gitStatus"
@@ -92,6 +99,7 @@ type WorkbenchApi = Pick<
 
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
+  const createdFolders = new Map<string, string[]>();
   let codexFixed = false;
   let setupCompleted = false;
   const upgraded = new Map<string, string>();
@@ -334,7 +342,30 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       setupCompleted = true;
       return delay(undefined);
     },
-    listDirectory: (path, opts) => delay(listDir(path, opts?.showHidden), 90),
+    listDirectory: (path, opts) => {
+      const result = listDir(path, opts?.showHidden);
+      for (const name of createdFolders.get(result.path ?? "") ?? []) {
+        if (!opts?.showHidden && name.startsWith(".")) continue;
+        result.entries.push({
+          name,
+          path: joinPath(result.path ?? "", name),
+          hidden: name.startsWith("."),
+          isGitRepo: false,
+        });
+      }
+      return delay(result, 90);
+    },
+    createDirectory: async ({ parent, name }) => {
+      const existing = [
+        ...(createdFolders.get(parent) ?? []),
+        ...listDir(parent, true).entries.map((e) => e.name),
+      ];
+      if (existing.some((n) => n.toLowerCase() === name.toLowerCase())) {
+        throw new Error("That name is already in use");
+      }
+      createdFolders.set(parent, [...(createdFolders.get(parent) ?? []), name]);
+      return delay({ path: joinPath(parent, name) });
+    },
 
     getDiff: (sessionId, scope) => {
       const files = sessionDiffs[sessionId] ?? [];

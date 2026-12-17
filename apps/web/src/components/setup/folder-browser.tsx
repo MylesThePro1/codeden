@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { ArrowUp, ChevronRight, Folder, FolderGit2, Home } from "lucide-react";
+import { FolderName } from "@codeden/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUp, ChevronRight, Folder, FolderGit2, FolderPlus, Home } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,11 +20,22 @@ export function FolderBrowser({
   onChange: (path: string) => void;
 }) {
   const client = useClient();
+  const queryClient = useQueryClient();
   const { coarse } = useViewport();
   const [path, setPath] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
-  const { data, isLoading, error } = useQuery({
+  const [newName, setNewName] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: (input: { parent: string; name: string }) => client.createDirectory(input),
+    onSuccess: ({ path: created }, input) => {
+      setNewName(null);
+      setPath(input.parent);
+      onChange(created);
+      void queryClient.invalidateQueries({ queryKey: ["fs"] });
+    },
+  });
+  const { data, isLoading, isPlaceholderData, error } = useQuery({
     queryKey: ["fs", path, showHidden],
     queryFn: () => client.listDirectory(path, { showHidden }),
     placeholderData: (prev) => prev,
@@ -79,6 +91,20 @@ export function FolderBrowser({
             );
           })}
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="New folder"
+          title="New folder"
+          disabled={!data?.path || isPlaceholderData || Boolean(error) || create.isPending}
+          onClick={() => {
+            create.reset();
+            setNewName("");
+          }}
+        >
+          <FolderPlus />
+        </Button>
         <label className="flex shrink-0 items-center gap-1 text-3xs text-muted-foreground">
           <input
             type="checkbox"
@@ -89,6 +115,56 @@ export function FolderBrowser({
           hidden
         </label>
       </div>
+      {newName !== null && (
+        <div className="space-y-1 border-b border-border p-2">
+          <div className="flex items-center gap-2">
+            <input
+              aria-label="New folder name"
+              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs"
+              placeholder="Folder name"
+              value={newName}
+              disabled={create.isPending}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <Button
+              type="button"
+              size="xs"
+              className="shrink-0"
+              disabled={
+                !data?.path ||
+                isPlaceholderData ||
+                Boolean(error) ||
+                !FolderName.safeParse(newName).success ||
+                create.isPending
+              }
+              onClick={() => {
+                if (data?.path) create.mutate({ parent: data.path, name: newName });
+              }}
+            >
+              {create.isPending ? "Creating…" : "Create"}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="shrink-0"
+              disabled={create.isPending}
+              onClick={() => {
+                create.reset();
+                setNewName(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+          <div className="break-all text-2xs text-muted-foreground">Create in: {current}</div>
+          {create.error && (
+            <div role="alert" className="text-xs text-status-failed">
+              {create.error.message}
+            </div>
+          )}
+        </div>
+      )}
       {/* Phones: the places become a row above the list instead of a side column. */}
       <div className="flex flex-col sm:flex-row">
         <div className="flex gap-1 overflow-x-auto border-b border-border p-1.5 scroll-thin sm:block sm:w-32 sm:shrink-0 sm:space-y-0.5 sm:border-r sm:border-b-0">
