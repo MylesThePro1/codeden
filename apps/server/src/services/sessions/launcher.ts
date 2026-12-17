@@ -80,6 +80,11 @@ export interface LauncherDeps extends RunnerDeps {
    */
   projectMemory?: (projectId: string) => string | null;
   /**
+   * Idle suspension (#99, `Settings.sessions.providerIdle*`): minutes a session's process is
+   * kept idle, and the roles never suspended. Absent: the runner's own defaults stand.
+   */
+  idleSuspend?: () => { minutes: number; exemptRoles: readonly string[] };
+  /**
    * How many sessions may open at once per runner (#5). Shared with the utility jobs, which
    * yield while the machine is busy.
    */
@@ -699,6 +704,8 @@ export class SessionLauncher {
       autonomy: session.autonomy,
       planMode: session.planMode ?? false,
       resumeToken: session.resumeToken ?? undefined,
+      // Idle suspension (#99): 0 for an exempt role (or the setting off), so its process stays.
+      ...(this.deps.idleSuspend ? { idleSuspendMs: this.idleSuspendMs(session.role) } : {}),
       systemPrompt: this.systemPrompt(session, project),
       // The orchestrator and PMs never write project code (§11.2). Agent sessions at the
       // `read_only` level carry it in `autonomy`, so it can change live.
@@ -745,6 +752,13 @@ export class SessionLauncher {
     if (!provider?.capabilities.systemPrompt) return withMemory;
     const note = tokenSaverNote(tokenSaverLevel(settings, session.role, session.projectId));
     return note ? `${withMemory}\n\n${note}` : withMemory;
+  }
+
+  /** This role's idle-suspension threshold in ms (0: exempt, or the setting is off). */
+  private idleSuspendMs(role: Session["role"]): number {
+    const settings = this.deps.idleSuspend?.();
+    if (!settings || settings.exemptRoles.includes(role)) return 0;
+    return settings.minutes * 60_000;
   }
 
   /** A fork's workspace plan while its worktree doesn't exist yet (`ForkStart`). */

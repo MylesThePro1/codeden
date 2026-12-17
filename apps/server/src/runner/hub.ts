@@ -56,6 +56,8 @@ export interface RunnerHubOptions {
    * can't reach the loopback endpoint, so its proxy tunnels over its link to this instead.
    */
   mcpLink?: McpHandler;
+  /** Idle-suspension memory reserve (MiB) pushed to each runner on connect (#99). */
+  idleSuspendMemoryReserveMiB?: () => number | undefined;
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -160,6 +162,7 @@ export class RunnerHub implements RunnerRouter {
       launch: spec.launch,
       mcpUpstreamUrl: mcpOverLink ? undefined : this.opts.mcpUpstreamUrl?.(),
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
+      idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
       requestTimeoutFloorMs: this.opts.requestTimeoutFloorMs,

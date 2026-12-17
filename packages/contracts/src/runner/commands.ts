@@ -72,6 +72,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * runner that can't reach the server's loopback); `mcpUpstreamUrl` is then `null`.
      */
     mcpLink: z.boolean().optional(),
+    /**
+     * Free memory (MiB) the runner keeps in reserve on its own machine (#99): below it the
+     * runner suspends idle provider sessions, longest-idle first. Absent: the runner's own
+     * setting stands. 0 turns the memory-pressure trigger off.
+     */
+    idleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),
@@ -287,6 +293,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     effort: ReasoningEffort.nullable().optional(),
     /** Explicit speed on a model that offers speed selection. */
     speed: ModelSpeed.nullable().optional(),
+    /**
+     * Whether the new model is known to may train (#10, #94): sent with a model change so the
+     * live session's policy rechecks it at decision time instead of the value from session open.
+     */
+    modelMayTrain: z.boolean().optional(),
     autonomy: AutonomyLevel.optional(),
     planMode: z.boolean().optional(),
   }),
@@ -497,7 +508,7 @@ export type RunnerCommandOf<N extends RunnerCommandName> = Extract<RunnerCommand
 export const RunnerSessionInfo = z.object({
   sessionId: Id,
   providerId: ProviderId,
-  state: z.enum(["idle", "running", "closing"]),
+  state: z.enum(["idle", "running", "closing", "suspended"]),
   resumeToken: z.string().nullable(),
 });
 export type RunnerSessionInfo = z.infer<typeof RunnerSessionInfo>;

@@ -70,6 +70,11 @@ export class OpenCodePolicy {
     if (level === "read_only") this.sessionAllow.clear();
   }
 
+  /** Whether the session's model may train (#10, #94), refreshed on a live model switch. */
+  setModelMayTrain(mayTrain: boolean): void {
+    this.ctx.modelMayTrain = mayTrain;
+  }
+
   decide(call: PermissionCall): PolicyDecision {
     const { request } = call;
     // A remembered approval never overrides read-only.

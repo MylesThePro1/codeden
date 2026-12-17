@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AgentEvent,
-  AutonomyLevel,
-  ReasoningEffort,
-  RuntimeResponse,
-  SessionOptions,
-  UserInput,
+import {
+  type AgentEvent,
+  type AutonomyLevel,
+  PROVIDER_SUSPENDED_MESSAGE,
+  PROVIDER_SUSPENDED_NOTICE,
+  type ReasoningEffort,
+  type RuntimeResponse,
+  type SessionOptions,
+  type UserInput,
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
@@ -61,6 +63,8 @@ export class OpenCodeSession implements ProviderSession {
   private readonly commands: OpenCodeCommands;
   private server: OpenCodeServer | undefined;
   private starting: Promise<OpenCodeServer> | undefined;
+  /** A suspension still closing the old server: the next boot waits for it (#99). */
+  private suspending: Promise<void> | undefined;
   private stream: AbortController | undefined;
   private idleTimer: NodeJS.Timeout | undefined;
   /** Background shells (`shell.created`–`shell.exited`) still running on this server. */
@@ -144,6 +148,7 @@ export class OpenCodeSession implements ProviderSession {
   /** Model/effort for the next turn on; OpenCode switches the session's model. */
   async configure(change: SessionConfigChange): Promise<void> {
     this.models.queue(change);
+    if (change.modelMayTrain !== undefined) this.policy.setModelMayTrain(change.modelMayTrain);
   }
 
   /** Applies from the next permission request, inside a running turn too (`liveAutonomy`). */
@@ -265,6 +270,39 @@ export class OpenCodeSession implements ProviderSession {
     this.broker.respond(requestId, response);
   }
 
+  /**
+   * Release the server while idle (#99): the resume token is already recorded, so the next
+   * `send()` starts a new server and resumes the same OpenCode session. The internal idle timer
+   * (`armIdleClose`) calls this too; the runner's sweep calls it for every provider alike.
+   */
+  async suspend(): Promise<void> {
+    if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+    if (this.suspending) return this.suspending;
+    const server = this.server;
+    if (!server || server.exited) return;
+    if (this.busy || !this.mapper.rootSession) {
+      throw new ProviderSessionError("busy", "Session is busy");
+    }
+    this.cancelIdleClose();
+    this.server = undefined;
+    this.liveShells.clear();
+    this.stream?.abort();
+    this.stream = undefined;
+    const done = (async () => {
+      await server.close();
+      this.notices.pending.push({
+        code: PROVIDER_SUSPENDED_NOTICE,
+        message: PROVIDER_SUSPENDED_MESSAGE,
+      });
+    })();
+    this.suspending = done;
+    try {
+      await done;
+    } finally {
+      if (this.suspending === done) this.suspending = undefined;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -325,6 +363,8 @@ export class OpenCodeSession implements ProviderSession {
   }
 
   private async boot(): Promise<OpenCodeServer> {
+    // A suspension still closing the old server finishes first (#99).
+    await this.suspending?.catch(() => undefined);
     // A new server has none of the old one's background shells.
     this.liveShells.clear();
     // The project's own config that the worktree lacks (git doesn't track it there), #643.
@@ -494,7 +534,7 @@ export class OpenCodeSession implements ProviderSession {
   private armIdleClose(): void {
     this.cancelIdleClose();
     if (this.closed || !this.server || this.server.exited) return;
-    const ms = this.config.idleTimeoutMs ?? OPENCODE_IDLE_CLOSE_MS;
+    const ms = this.config.idleTimeoutMs ?? this.opts.idleSuspendMs ?? OPENCODE_IDLE_CLOSE_MS;
     if (ms <= 0) return;
     const timer = setTimeout(() => {
       this.idleTimer = undefined;
@@ -535,19 +575,13 @@ export class OpenCodeSession implements ProviderSession {
    * (and its MCP children) never outlive the close even if this process then dies.
    */
   private async closeIdleServer(): Promise<void> {
-    if (this.busy) {
+    try {
+      await this.suspend();
+    } catch {
       // Work started without going through send() (a late execution, a background shell):
       // check again after another spell instead of closing underneath it.
       this.armIdleClose();
-      return;
     }
-    const server = this.server;
-    if (!server || server.exited || !this.mapper.rootSession) return;
-    this.server = undefined;
-    this.liveShells.clear();
-    this.stream?.abort();
-    this.stream = undefined;
-    await server.close();
   }
 
   private onExit(server: OpenCodeServer, code: number | null, stderr: string): void {

@@ -364,6 +364,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
     projectMemory: (projectId) => memory.memoryNote(projectId),
+    idleSuspend: () => {
+      const sessions = opts.settings.get().sessions;
+      return {
+        minutes: sessions.providerIdleSuspendMinutes,
+        exemptRoles: sessions.providerIdleSuspendExemptRoles,
+      };
+    },
     startSlots,
     log: opts.log,
   });

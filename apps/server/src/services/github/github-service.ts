@@ -66,7 +66,7 @@ import {
 import { PrReviewInbox } from "./review-inbox";
 import { EMPTY_CHECKS, rowToIssue, rowToPr } from "./rows";
 import { GithubStore, type IssueStateFilter, type WorkQueueCursor } from "./store";
-import { GithubSync } from "./sync";
+import { GithubSync, rateLimitPause } from "./sync";
 import {
   decidedIssues,
   resolveClosedDecisions,
@@ -118,6 +118,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
+  /** Reschedule jitter override for tests (default: deterministic per project, see pacing.ts). */
+  syncJitterMs?: (projectId: string, sequence: number, windowMs: number) => number;
   /** The PM notice rail for the work queue's send-to-PM action (created after GitHub). */
   pmRail?: () => WorkQueuePmRail;
   /** The factory rail for the work queue's start-factory-item action. */
@@ -155,6 +157,7 @@ export class GithubService {
       projects: () => deps.projects.list(),
       idleIntervalMs: deps.idleIntervalMs,
       activeIntervalMs: deps.activeIntervalMs,
+      jitterMs: deps.syncJitterMs,
       log: deps.log,
     });
     this.followUp = new PrFollowUp({
@@ -686,8 +689,13 @@ export class GithubService {
       };
     }
     const sync = this.data.syncState(project.id);
-    const syncState =
-      sync.lastSyncAt === null
+    // A rate-limit pause (held until the first successful post-reset poll) reads `stale`
+    // even when no poll has ever succeeded — `never_synced` is only for a project sync has
+    // not reached yet, and labelling a paused first attempt that way hid the pause.
+    const paused = rateLimitPause(sync).active;
+    const syncState = paused
+      ? "stale"
+      : sync.lastSyncAt === null
         ? "never_synced"
         : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
           ? "stale"
