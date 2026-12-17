@@ -1,3 +1,4 @@
+import type { RemoteServer } from "@codeden/contracts";
 import type { MenuItemConstructorOptions } from "electron";
 import type { ZoomCommand } from "./zoom";
 
@@ -11,6 +12,11 @@ export interface MenuActions {
   retryLoading: () => void;
   quit: () => void;
   zoom: (command: ZoomCommand) => void;
+  /** Saved servers besides this computer's, for the Servers menu. */
+  servers: Pick<RemoteServer, "id" | "name" | "url">[];
+  openServer: (id: string) => void;
+  manageServers: () => void;
+  showLocalServer: () => void;
 }
 
 /**
@@ -91,6 +97,25 @@ export function appMenuTemplate(
       mac ? { role: "close" } : quit,
     ],
   });
+  // Other CodeDen servers (§17): the list is rebuilt when one is added or removed.
+  const servers: MenuItemConstructorOptions[] = [
+    { label: "Open This Computer", click: actions.showLocalServer },
+  ];
+  if (actions.servers.length > 0) {
+    servers.push(
+      { type: "separator" },
+      ...actions.servers.map((server) => ({
+        label: server.name,
+        sublabel: server.url,
+        click: () => actions.openServer(server.id),
+      })),
+    );
+  }
+  servers.push(
+    { type: "separator" },
+    { label: "Add or Manage Servers...", click: actions.manageServers },
+  );
+  template.push({ label: "Servers", submenu: servers });
   template.push({ role: "editMenu" });
   template.push({
     label: "View",
