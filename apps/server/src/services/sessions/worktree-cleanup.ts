@@ -18,6 +18,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
+import { withGoalState } from "./goal";
 import { folderKey, type SessionRepo } from "./repo";
 import { StorageService } from "./storage";
 import { StorageMeter } from "./storage-meter";
@@ -279,9 +280,17 @@ export class WorktreeCleanup {
         );
       }
     }
-    this.deps.repo.update(id, (s) =>
-      s.archivedAt ? s : { ...s, archivedAt: this.now().toISOString() },
-    );
+    this.deps.repo.update(id, (s) => {
+      if (s.archivedAt) return s;
+      // Archiving stops a live goal (#85): hidden work must not resume verifying (and
+      // spending) when the session is shown again.
+      const goal =
+        s.goal &&
+        (s.goal.state === "active" || s.goal.state === "paused" || s.goal.state === "verifying")
+          ? withGoalState(s.goal, "stopped")
+          : s.goal;
+      return { ...s, archivedAt: this.now().toISOString(), ...(goal !== s.goal ? { goal } : {}) };
+    });
     // An explicit archive is the manual retry: it resets the bounded automatic-retry state
     // (attempts, nextRetryAt, cancel) so this run starts a fresh, bounded sequence (#128).
     if (this.deps.repo.get(id).workspace?.cleanup) this.clearCleanupState(id);

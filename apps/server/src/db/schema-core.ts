@@ -16,6 +16,7 @@ import type {
   ReasoningEffort,
   SessionAppTest,
   SessionChecks,
+  SessionGoal,
   SessionLimited,
   SessionResult,
   StartedBy,
@@ -124,6 +125,8 @@ export const sessions = sqliteTable(
     prWatch: integer("pr_watch", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */
     checks: json<SessionChecks>("checks"),
+    /** The session's verified goal (`Session.goal`, #85); null when none is set. */
+    goal: json<SessionGoal>("goal"),
     /** The project's app test and dev server frozen at creation (`Session.appTest`, #96). */
     appTest: json<SessionAppTest>("app_test"),
     status: text("status").notNull(),
