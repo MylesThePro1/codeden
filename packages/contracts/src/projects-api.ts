@@ -71,3 +71,13 @@ export const ProjectChecksResponse = z.object({
   problems: z.array(z.string()).default([]),
 });
 export type ProjectChecksResponse = z.infer<typeof ProjectChecksResponse>;
+
+/**
+ * Confirmation for permanently deleting a registered project's on-disk folder
+ * (`POST /api/projects/:id/delete-folder`). The server takes the path from the project row,
+ * never from this request, and only a `local` project can be deleted. `confirmation` must be
+ * the project's exact name; the UI asks for it (and an acknowledgement) after showing the
+ * absolute path and what is lost.
+ */
+export const DeleteProjectFolderRequest = z.object({ confirmation: z.string().min(1) });
+export type DeleteProjectFolderRequest = z.infer<typeof DeleteProjectFolderRequest>;

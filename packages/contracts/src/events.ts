@@ -84,6 +84,22 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("project.updated", z.object({ project: Project })),
   globalEvent("project.archived", z.object({ projectId: Id })),
   /**
+   * Audit of a permanent project-folder deletion (#182). `complete`: the folder is gone and
+   * `project.archived` follows in the same transaction, keeping the sessions' history.
+   * `partial`: `remaining` entries could not be removed; the project stays registered.
+   */
+  globalEvent(
+    "project.folder_deleted",
+    z.object({
+      projectId: Id,
+      /** The absolute folder the user confirmed. */
+      path: z.string().min(1),
+      outcome: z.enum(["complete", "partial"]),
+      /** Entries still on disk after a partial deletion. */
+      remaining: z.int().nonnegative().default(0),
+    }),
+  ),
+  /**
    * The user rearranged the project list (§13). `projectIds` is every non-archived project in
    * its new order; each one's `sortOrder` becomes its index. Archived projects keep theirs.
    */

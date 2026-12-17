@@ -313,6 +313,13 @@ export interface CodeDenClient {
    * while a session of the project is working or about to (`ACTIVE_SESSION_STATUSES`).
    */
   archiveProject(projectId: string): Promise<void>;
+  /**
+   * Permanently delete a `local` project's folder from disk, then archive its record (#182).
+   * `confirmation` must be the project's exact name. Refused (409) for a GitHub project, an
+   * already archived one, an active session (`project_has_active_sessions`), or a folder that
+   * is linked, protected or overlaps another project. Its sessions' history is kept.
+   */
+  deleteProjectFolder(projectId: string, confirmation: string): Promise<void>;
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;

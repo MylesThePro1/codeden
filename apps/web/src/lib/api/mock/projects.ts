@@ -17,6 +17,7 @@ type MockProjectApi = Pick<
   | "refreshProject"
   | "disconnectGithub"
   | "archiveProject"
+  | "deleteProjectFolder"
 >;
 
 const NOT_GITHUB =
@@ -203,6 +204,42 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         );
       }
       world.emitDomain({ type: "project.archived", sessionId: null, payload: { projectId } });
+      return later(undefined, 80);
+    },
+
+    async deleteProjectFolder(id, confirmation) {
+      const project = find(id);
+      // The mock has no disk: these mirror the server's checks, then the folder is "gone".
+      if (project.kind !== "local") {
+        throw new ApiRequestError(
+          409,
+          "project_not_local",
+          `${project.name} is a GitHub project. Disconnect GitHub first, or archive it.`,
+        );
+      }
+      if (project.archivedAt) {
+        throw new ApiRequestError(409, "project_archived", "This project is already archived.");
+      }
+      if (confirmation !== project.name) {
+        throw new ApiRequestError(
+          400,
+          "delete_confirmation_mismatch",
+          "Type the project name exactly to confirm deletion.",
+        );
+      }
+      if (world.snapshot.sessions.some((s) => s.projectId === id && isActiveSession(s))) {
+        throw new ApiRequestError(
+          409,
+          "project_has_active_sessions",
+          "Sessions of this project are still working or waiting to start. Stop them first.",
+        );
+      }
+      world.emitDomain({
+        type: "project.folder_deleted",
+        sessionId: null,
+        payload: { projectId: id, path: project.path, outcome: "complete", remaining: 0 },
+      });
+      world.emitDomain({ type: "project.archived", sessionId: null, payload: { projectId: id } });
       return later(undefined, 80);
     },
   };
