@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createMemoryEnv,
   fakeInfo,
@@ -13,6 +13,10 @@ import {
  * durable memory a new session recalls, and the data-policy gate is consulted at flush time
  * for the model actually chosen. The utility model is the scripted one-shot port.
  */
+
+// Each test drives several real SQLite + event-log compaction cycles. The root config gives
+// the server suites 40 s; this keeps a standalone run on a busy machine the same.
+vi.setConfig({ testTimeout: 40_000 });
 
 const DISTILLED = [
   "- decision: Builds always run with pnpm, never npm (npm would rewrite the lockfile).",
