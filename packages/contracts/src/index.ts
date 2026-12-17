@@ -52,6 +52,7 @@ export * from "./income-goal";
 export * from "./input";
 export * from "./items";
 export * from "./mcp-status";
+export * from "./memory";
 export * from "./merge-fix";
 export * from "./network";
 export * from "./orchestration";

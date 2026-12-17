@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
+import { MemoryFlushSettings } from "./memory";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -418,6 +419,8 @@ export const Settings = z.object({
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** The pre-compaction memory flush (#84); off until the owner turns it on. */
+  memoryFlush: MemoryFlushSettings.prefault({}),
   /** Transcript search (§13): the searches the user saved to re-run. */
   search: z
     .object({
