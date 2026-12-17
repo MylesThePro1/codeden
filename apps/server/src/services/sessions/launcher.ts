@@ -20,6 +20,7 @@ import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
+import type { DecisionsService } from "../decisions";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
@@ -96,11 +97,13 @@ export interface LauncherDeps extends RunnerDeps {
   startSlots?: StartSlots;
   /**
    * Pins the `session.start` budget (#114): tests set it so a timeout is quick. Without
-   * it the budget is adaptive — floor {@link START_BUDGET_FLOOR_MS}, cap
+   * it the budget is adaptive - floor {@link START_BUDGET_FLOOR_MS}, cap
    * {@link START_BUDGET_CAP_MS}, grown by measured start latency, starts active/waiting
    * on the runner and core count, measured from when the start's slot was taken.
    */
   startTimeoutMs?: number;
+  /** Owner decisions (#216) injected into every session's system prompt. */
+  decisions?: Pick<DecisionsService, "activeForSession">;
 }
 
 /**
@@ -842,14 +845,35 @@ export class SessionLauncher {
     // prompt, unlike the token saver note, which must hold for the whole conversation.
     const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
     const withMemory = memory ? `${base}\n\n${memory}` : base;
+    const decisions = this.decisionsPrompt(session.projectId);
+    const withDecisions = decisions ? `${withMemory}\n\n${decisions}` : withMemory;
     const settings = this.deps.tokenSaver?.();
-    if (!settings) return withMemory;
+    if (!settings) return withDecisions;
     const provider = runnerForSession(this.deps, session.id)
       .providers()
       .find((p) => p.id === session.provider);
-    if (!provider?.capabilities.systemPrompt) return withMemory;
+    if (!provider?.capabilities.systemPrompt) return withDecisions;
     const note = tokenSaverNote(tokenSaverLevel(settings, session.role, session.projectId));
-    return note ? `${withMemory}\n\n${note}` : withMemory;
+    return note ? `${withDecisions}\n\n${note}` : withDecisions;
+  }
+
+  /**
+   * Owner decisions active for this session (#216): global + this project, newest per topic.
+   * Injected at start/resume; a running session sees updates on its next resume/restart.
+   */
+  private decisionsPrompt(projectId: string | null): string | null {
+    const active = this.deps.decisions?.activeForSession(projectId) ?? [];
+    if (active.length === 0) return null;
+    const lines = active.map((d) => {
+      const scope = d.scope.kind === "global" ? "global" : "this project";
+      return `- [${scope}] ${d.topic}: ${d.body}`;
+    });
+    return [
+      "## Owner decisions",
+      "",
+      "Follow these decisions. They were recorded by the owner; a newer decision on the same topic replaces an older one. Do not ignore, edit, or delete them.",
+      ...lines,
+    ].join("\n");
   }
 
   /** This role's idle-suspension threshold in ms (0: exempt, or the setting is off). */
