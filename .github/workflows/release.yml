@@ -112,6 +112,45 @@ jobs:
           npm --version
           npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
 
+      # The publish is the point of no return: check the version is really on the registry
+      # (it can lag a publish) and that the packed tarball still installs, starts and stops in
+      # a clean folder, as CI checks it before publishing. A failure here says so: the
+      # version was already published, so it is never retried as if the publish had failed.
+      - name: Check the published package
+        if: env.DRY_RUN != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          for attempt in $(seq 1 20); do
+            if npm view "codeden@$VERSION" version 2>/dev/null | grep -qx "$VERSION"; then break; fi
+            if [ "$attempt" = 20 ]; then
+              echo "::error::codeden@$VERSION WAS published, but it is not on the registry after 5 minutes"
+              exit 1
+            fi
+            sleep 15
+          done
+          dir="$RUNNER_TEMP/published-check"
+          mkdir -p "$dir" && cd "$dir"
+          npm init -y > /dev/null
+          npm install "$TARBALL" --no-audit --no-fund
+          export CODEDEN_HOME="$dir/home" CODEDEN_UPDATE_CHECK=0
+          npx codeden --version > version.txt
+          cat version.txt
+          grep -q "$VERSION" version.txt
+          npx codeden --home "$CODEDEN_HOME" --port 4792 --no-open > server.log 2>&1 &
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:4792/api/health > health.json; then ok=1; break; fi
+            sleep 1
+          done
+          cat health.json || true
+          npx codeden stop --home "$CODEDEN_HOME" || true
+          cat server.log
+          [ "$ok" = 1 ]
+          grep -q '"ok":true' health.json
+
       # Created as a draft: the desktop jobs attach their installers and update files
       # (latest*.yml) to it, and `publish` makes it public only once all of them are there.
       # Desktop apps read the latest *published* release, so they never see a release
