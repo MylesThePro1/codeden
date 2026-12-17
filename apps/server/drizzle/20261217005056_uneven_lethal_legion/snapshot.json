@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "a39cf83e-4c3c-4fdb-87c2-270e379c9fee",
+  "id": "003d4303-bcca-4155-b2f2-0034eea9bcf5",
   "prevIds": [
-    "9f066709-d4f5-4e4b-a399-8daba12ff0f6"
+    "c18e67be-f2b6-4866-ac44-8c3add3c7aef"
   ],
   "ddl": [
     {
@@ -1787,6 +1787,16 @@
     {
       "table": "sessions",
       "name": "checks",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
+      "name": "goal",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -3901,6 +3911,16 @@
       "notNull": true,
       "autoincrement": false,
       "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_ledger",
+      "name": "kind",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'work'",
       "generated": null,
       "entityType": "columns"
     },

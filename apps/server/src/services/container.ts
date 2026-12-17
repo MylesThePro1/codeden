@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@codeden/contracts";
+import { messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -21,7 +21,9 @@ import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { budgetExceeded } from "./factory/policy";
 import { runnerAudit } from "./factory/runner-audit";
+import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -59,9 +61,11 @@ import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { BackgroundCommands } from "./sessions/background-commands";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
+import { GoalLoop } from "./sessions/goal-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
+import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { PrWatchService } from "./sessions/pr-watch";
@@ -235,6 +239,8 @@ export interface AppServices {
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
   generatedImages: GeneratedImages;
+  /** Full outputs of truncated MCP calls (#92): stored as artifacts and shown inline. */
+  mcpOutputs: McpOutputs;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
   /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
@@ -247,6 +253,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
+  goalLoop: GoalLoop;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
   backgrounds: BackgroundCommands;
   /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
@@ -647,6 +655,40 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  const goalLoop = new GoalLoop({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    providers: () => opts.runner.providers(),
+    settings: () => opts.settings.get(),
+    utility,
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // Verify waits for the checks loop's fresh run instead of judging the previous one.
+    checksRunning: (id) => checksLoop.isRunning(id),
+    // A factory session's goal stops with the project's daily factory budget (#85):
+    // the same spend and limits the factory loop pauses on.
+    factoryOverBudget: async (session) => {
+      if (!session.projectId || !isFactorySession(session)) return null;
+      let project: Project;
+      try {
+        project = projects.get(session.projectId);
+      } catch {
+        return null;
+      }
+      if (!project.factoryLimits) return null;
+      const status = await factory.status(session.projectId);
+      return budgetExceeded(status.spendToday, project.factoryLimits);
+    },
+    log: opts.log,
+  });
   const unwatchedApprovals = new UnwatchedApprovals({
     store: opts.store,
     repo: sessionRepo,
@@ -798,6 +840,15 @@ export function createServices(opts: ServicesOptions): AppServices {
       runners,
       log: opts.log,
     }),
+    mcpOutputs: new McpOutputs({
+      db: opts.db,
+      store: opts.store,
+      repo: sessionRepo,
+      artifacts,
+      runner: opts.runner,
+      runners,
+      log: opts.log,
+    }),
     prFeedback: new PrFeedbackService({
       store: opts.store,
       repo: sessionRepo,
@@ -815,6 +866,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     checksLoop,
+    goalLoop,
     backgrounds,
     delegate,
     autoRetry: new AutoRetry({

@@ -12,6 +12,58 @@ export const OUTPUT_PREVIEW_CHARS = 16_000;
  */
 export const STREAMED_OUTPUT_CHARS = 64_000;
 
+/**
+ * Most characters of one MCP text block CodeDen's MCP host lets enter a model's context
+ * (`ProviderCapabilities.mcpOutputBudget`, #92). Longer text keeps its first budget worth of
+ * characters behind a truncation notice; the full text goes to a file the notice names.
+ */
+export const MCP_TOOL_OUTPUT_BUDGET_CHARS = 32_000;
+
+/**
+ * Most characters of one whole MCP tool result (serialized) the host lets enter context after
+ * the per-block budget: non-text content (images, structured content) counts toward it, so no
+ * result shape bypasses the budget. Over the cap, the full result goes to the same file the
+ * notice names and the agent receives only the notice.
+ */
+export const MCP_TOOL_OUTPUT_TOTAL_CHARS = 262_144;
+
+/**
+ * The first `budget` characters of `text`, never splitting a surrogate pair: when the cut would
+ * land between a high and a low surrogate (an emoji or astral character), the pair is left out
+ * whole, so the result never carries a lone surrogate.
+ */
+export function sliceToolTextForBudget(text: string, budget: number): string {
+  if (text.length <= budget) return text;
+  let end = Math.max(0, budget);
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+/**
+ * The notice CodeDen's MCP host puts first in a truncated text block. It states what was cut
+ * and where the full output is, so the agent can read the file when it needs the rest. The
+ * server finds the named file to offer it as an artifact (`mcpTruncatedOutputPath`).
+ */
+export function mcpTruncationNotice(opts: {
+  budgetChars: number;
+  fullChars: number;
+  path: string;
+}): string {
+  return (
+    `[CodeDen truncated this tool result to ${opts.budgetChars} of ${opts.fullChars} characters ` +
+    `(per-tool output budget). Full output: ${opts.path}]`
+  );
+}
+
+const TRUNCATION_PATH = /Full output: (.+)\]/;
+
+/** The file a truncation notice names, or undefined when `text` carries no such notice. */
+export function mcpTruncatedOutputPath(text: string): string | undefined {
+  const path = TRUNCATION_PATH.exec(text)?.[1]?.trim();
+  return path ? path : undefined;
+}
+
 /** Size of `text` in UTF-8 bytes, as Node's `Buffer.byteLength` counts it (works in browsers). */
 export function utf8ByteLength(text: string): number {
   let bytes = 0;

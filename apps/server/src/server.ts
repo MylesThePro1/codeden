@@ -325,11 +325,14 @@ async function startOwnedServer(
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
   void services.generatedImages.start();
+  // Likewise links the full outputs of MCP calls truncated while the server was away (#92).
+  void services.mcpOutputs.start();
   services.prFeedback.start();
   services.prWatch.start();
   services.autoRetry.start();
   services.limited.start();
   services.checksLoop.start();
+  services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
   services.autoCompact.start();
@@ -504,11 +507,13 @@ async function startOwnedServer(
       services.worktreeCleanup.stop();
       services.unwatchedApprovals.stop();
       services.generatedImages.stop();
+      services.mcpOutputs.stop();
       services.prFeedback.stop();
       services.prWatch.stop();
       services.autoRetry.stop();
       services.limited.stop();
       services.checksLoop.stop();
+      services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();
       services.delegate.stop();

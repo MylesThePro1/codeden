@@ -2,6 +2,7 @@ import type {
   CostSource,
   ModelPrice,
   Role,
+  TurnKind,
   UsageDimension,
   UsageQuery,
   UsageSeries,
@@ -20,6 +21,8 @@ export interface PricedRow {
   role: Role;
   source: UsageSource;
   automationId: string | null;
+  /** What the turn was for (`TurnKind`): goal turns are ledgered as `goal` (#85). */
+  kind: TurnKind;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;

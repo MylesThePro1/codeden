@@ -10,6 +10,7 @@ import {
   IncomeGoal as IncomeGoalSchema,
   incomeGoalProgress,
   isFactoryMode,
+  newSessionGoal,
   type ProjectGroup,
   type ProjectGroupStatus,
   type ProjectStatus,
@@ -222,7 +223,25 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     async updateSession(id, patch) {
       const session = world.snapshot.sessions.find((s) => s.id === id);
       if (!session) throw new Error("Session not found");
-      const next = { ...session, ...patch, updatedAt: new Date().toISOString() } as Session;
+      const { goal: setGoal, goalState, ...rest } = patch;
+      const goal = setGoal
+        ? newSessionGoal(setGoal, now())
+        : goalState && session.goal
+          ? goalState === "paused"
+            ? { ...session.goal, state: "paused" as const, pausedReason: "user" as const }
+            : goalState === "stopped"
+              ? { ...session.goal, state: "stopped" as const }
+              : // Resume only from paused/stopped, counters kept; an ended goal stays ended.
+                session.goal.state === "paused" || session.goal.state === "stopped"
+                ? { ...session.goal, state: "active" as const }
+                : session.goal
+          : session.goal;
+      const next = {
+        ...session,
+        ...rest,
+        ...(goal !== undefined ? { goal } : {}),
+        updatedAt: now(),
+      } as Session;
       world.emitDomain({ type: "session.updated", sessionId: id, payload: { session: next } });
       return next;
     },

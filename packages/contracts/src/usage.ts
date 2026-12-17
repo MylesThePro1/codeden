@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TurnKind } from "./agent-events";
 import { GitHubPrRef, Id, ProviderId, Role, Timestamp } from "./common";
 
 /**
@@ -46,6 +47,8 @@ export const UsageEntry = z.object({
   role: Role,
   source: UsageSource,
   automationId: Id.nullable(),
+  /** What the turn was for (`TurnKind`): goal turns are ledgered as `goal` (#85). */
+  kind: TurnKind.default("work"),
   /** USD the provider reported for this turn, when it reports one. */
   reportedCostUsd: z.number().nonnegative().nullable(),
   /** The figure used in reports (reported, else estimated from the price table). */

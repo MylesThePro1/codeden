@@ -38,8 +38,11 @@ export class CodexEventMapper {
    * as a user message (with that id as `clientId`). Codex keeps only the text, so the sender
    * would otherwise be lost.
    */
-  /** Who sent each message on its way, by `clientUserMessageId`, and the checks round it starts. */
-  private readonly senders = new Map<string, { from: MessageSender; checksRound?: number }>();
+  /** Who sent each message on its way, by `clientUserMessageId`, and the round it starts. */
+  private readonly senders = new Map<
+    string,
+    { from: MessageSender; checksRound?: number; goalRound?: number }
+  >();
 
   constructor(
     sessionId: string,
@@ -89,6 +92,7 @@ export class CodexEventMapper {
     this.senders.set(id, {
       from: input.from,
       ...(input.checksRound ? { checksRound: input.checksRound } : {}),
+      ...(input.goalRound ? { goalRound: input.goalRound } : {}),
     });
     return id;
   }

@@ -13,6 +13,7 @@ import { NOT_A_REPO_ACTION_REASON, useHandoffBlocked } from "@/lib/session-actio
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui";
 import { ChecksToggle } from "./checks-toggle";
+import { GoalToggle } from "./goal-toggle";
 import { PickerFooterAction } from "./model-picker/footer";
 import { roleSwitchHint } from "./model-picker/logic";
 import { ModelPicker } from "./model-picker/model-picker";
@@ -20,6 +21,14 @@ import { TRIGGER_CLASS } from "./model-picker/trigger";
 import { AutonomyPicker, PlanToggle } from "./pickers";
 
 function changeSummary(patch: UpdateSessionRequest): string {
+  if (patch.goal !== undefined) return "Goal set";
+  if (patch.goalState !== undefined) {
+    return patch.goalState === "paused"
+      ? "Goal paused"
+      : patch.goalState === "stopped"
+        ? "Goal stopped"
+        : "Goal resumed";
+  }
   if (patch.prWatch !== undefined) return patch.prWatch ? "PR watch on" : "PR watch off";
   if (patch.planMode !== undefined) return patch.planMode ? "Plan mode on" : "Plan mode off";
   if (patch.untilChecksPass === false) return "Keep going until checks pass: off";
@@ -45,7 +54,12 @@ export function appliesFrom(
 ): string | undefined {
   if (patch.prWatch !== undefined) return "Applies from the next pull-request change.";
   if (!running) return undefined;
-  if (patch.untilChecksPass !== undefined || patch.checkRounds !== undefined) {
+  if (
+    patch.untilChecksPass !== undefined ||
+    patch.checkRounds !== undefined ||
+    patch.goal !== undefined ||
+    patch.goalState !== undefined
+  ) {
     return "Applies when this turn ends.";
   }
   const live = patch.autonomy !== undefined || patch.planMode !== undefined;
@@ -196,6 +210,13 @@ export function SessionOptions({ session, running }: { session: Session; running
               : { provider: providerInfo.displayName, wasOn: session.planMode ?? false }
           }
           onChange={(planMode) => save({ planMode })}
+        />
+      )}
+      {session.role === "agent" && session.autonomy !== "read_only" && (
+        <GoalToggle
+          goal={session.goal}
+          onSet={(goal) => save({ goal })}
+          onState={(goalState) => save({ goalState })}
         />
       )}
       {session.role === "agent" &&
