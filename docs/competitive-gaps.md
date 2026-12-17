@@ -296,6 +296,106 @@ vision pipeline of CodeDen's own, and this branch does not invent one.
 - Not done on purpose: no orchestrator rebuild, no hosted marketplace, no fake enterprise auth,
   no new telemetry pipeline, no LSP process, no vision/search tool CodeDen does not have.
 
+## 13. Everything else (part 3)
+
+Equivalence first, then the smallest honest slice. External claims this brief cites (Harbor,
+the 2026 vector-retrieval study, `agentmemory`, `codebase-memory-mcp`) are **unverified here**:
+no primary source was read in this pass, so their rows are marked that way and nothing is built
+on them.
+
+### 13.1 Layer 3 context engineering
+
+| Item | What exists (evidence) | Decision |
+|---|---|---|
+| Tree-sitter repository map | No tree-sitter anywhere; the parsers are regex unified-diff and FTS5 trigram (§7). A bounded map now exists: `apps/server/src/services/sessions/repo-map.ts` (regex symbol outline, 400 files / 20 symbols per file / 6,000 chars / 512 KiB caps), opt-in with `repoMap: true` in `.codeden/project.json`, read in `launcher.ts`'s system prompt for agent sessions | **Built, measured, opt-in.** Measured on this 6-core box under load (0% idle): 826-1,614 ms for the default caps (47 files, 479 symbols, 5,811 chars, truncated); 450 ms at 2,000 chars (16 files); 1,654 ms at 100 files / 20,000 chars; 700 ms for `apps/server/src`; 325 ms for `packages`. Too expensive to ride every start, hence opt-in. Tree-sitter itself is a packaging decision (WASM grammar assets in the CLI bundle), not taken |
+| Hybrid search (BM25 + vector + graph) / semantic index | BM25-ish: FTS5 trigram (`apps/server/src/db/schema-search.ts:6`, `services/search/trigrams.ts:7`). No vector store, no embeddings, no graph index | **Evaluate, don't build.** A measured design row first: index cost on this box (the repo map's measurement above is the first data point: reading a few hundred files already costs ~1 s under load), incremental re-index by content hash, local-only. The brief's caveat (a 2026 study of 11 runtimes finding none use vector retrieval) is unverified here; it supports measuring first either way |
+| Call graph / impact analysis | None. Symbols are outlined, not linked | Design row. A tree-sitter or SCIP index is the prerequisite; no parser dependency today |
+| Change-aware test selection | Project checks run after a turn (`checks-loop.ts`), with no change detection: all checks run. The hooks rail (§3) can run a command after a matching tool call, but nothing maps edits to tests | Design/slice row: a `post_tool` hook can already run an affected-tests command; mapping changed files to tests needs a parser or a test-runner convention. Ties to #105/#238 (checks lane), never replaces it |
+| JIT context assembly | Session start assembles the prompt once (`launcher.ts` `systemPrompt`): memory note, project skills index, optional repo map, token-saver note | **Documented pattern, already the architecture**: the additions are all bounded, ordered before the variable turn text, and none is fetched mid-turn. A JIT fetch tool is a design row |
+
+Ordering note for prompt caching (§13.3): stable content should come first. The current order is
+base prompt, memory, skills index, repo map, token-saver note, then the turn's text, which is
+already stable-prefix-first.
+
+### 13.2 Memory specifics
+
+The durable layer is #84 (§4). These are the fields a fuller memory product would add; all are
+design rows unless marked.
+
+| Item | Mapping |
+|---|---|
+| Auto-capture hooks | Would extend the hooks events: a `turn_end` hook already exists; a memory capture would be a `post_tool`/`turn_end` hook plus the staged-entry writer, never a silent durable write |
+| Structured facts vs raw paste | `MemoryEntry.kind` (`decision`, `fact`, `open_thread`, `file_pointer`) and its 4,000-char cap are the structured shape; raw transcript is never stored, only `inputChars`/`outputChars` |
+| Three-stream recall | Design target over the same entries: FTS5 text + optional local embeddings + a graph of entities. No stream is built |
+| Token-budgeted injection | **Equivalent**: `memoryNote` caps at 20 entries and 4,000 chars (`memory-service.ts:489`) |
+| MCP memory server shape (`memory_context`/`search`/`save`) | Design row: a preset on the existing MCP rails, aligned with the `ide-mcp` session shape |
+| SQLite FTS5 + optional local embeddings (all-MiniLM class, on-device) | Design row. FTS5 is already the search substrate; no embedding runtime is in the tree, and none is added |
+| Knowledge graph (files/functions/decisions) | Design row, shares the parser gap with §13.1 |
+| ADR records | Design row: a `decision` memory entry is the seed; a dedicated ADR file format is not built |
+| Governance (delete/expire/override) | Partial: edit/approve/reject exist; hard delete, expiry and override are design rows (§4) |
+| Per-agent scoped memory views | Design row; ties to scoped MCP tokens (#176). One project's memory is read by every session in it today |
+
+### 13.3 Prompt caching and cost
+
+| Item | Mapping |
+|---|---|
+| Cache hit-rate visibility | Design row. `ProviderCapabilities` has no cache flag; usage contracts have no cache fields (`packages/contracts/src/usage.ts`). Honest where the API doesn't expose it |
+| Stable-prefix prompt structuring | **Documented** (§13.1 ordering note). No code change needed now |
+| Per-task cost attribution | **Equivalent at the ledger level**: the usage ledger is one row per turn with provider, model, project and turn kind (`apps/server/src/db/schema-usage.ts:11`, `packages/contracts/src/usage.ts:6`); session work keys give PR/session attribution. A per-PR rollup is a read-model design row (§13.7) |
+| Budget alerts | **Equivalent**: the factory budget meter reads the ledger (`docs/DESIGN.md:941`) |
+| Model routing by complexity | Design only here; coordinate the model-provider-layer session `8f87733e` and routers `97f15ef7` |
+| Tool search | **Equivalent**: lazy MCP startup already defers tool loading (#92, `docs/DESIGN.md` §7.1; `apps/runner/src/mcp/lazy-host.ts`) |
+
+### 13.4 Evals
+
+Harbor (SWE-bench Pro/Terminal-Bench), custom eval sets, transcript grading, A/B configs and
+regression alerts are a **design section, nothing built**. No benchmark score is claimed
+anywhere in this document without a run.
+
+The smallest honest slice: the factory's builder and reviewer outcomes (verdicts, revise
+rounds, merge results) are a weak eval signal that already exists in the event log and the
+factory tables. Its limits are real: one repository, one user, no held-out set, no ground truth,
+and a passing merge is not a correctness proof. Acceptance for a future issue: a read-only
+report over those outcomes, labelled as a weak signal, and no score presented as a benchmark.
+
+### 13.5 Security depth
+
+Extends §10.
+
+| Item | Mapping |
+|---|---|
+| SAST in the loop | Design row. Semgrep/CodeQL detection plus bounded tool feedback would ride the hooks rail; nothing is installed |
+| SCA / dependency pinning / new-package approval | Design row. The lockfile is pinned (`pnpm-lock.yaml`); no approval gate exists. Coordinate the factory CLI-hardening work (#209), don't duplicate it |
+| Secret scanning before PR | **Coordination row**: the factory's Gitleaks work (#205) is the owner; CodeDen also has the shared redactor (`redactAndCount`) and guarded credential files (§10). No second scanner here |
+| Egress allowlisting, filesystem scoping, command allowlists | Design rows tied to the classifier and the egress policy (§10). Executor enforcement is honest to flag: the runner currently runs hooks/checks with its own user's rights, so these are policy on top, not a sandbox |
+| Policy-as-code format | Design row: one file format for egress, tools and package rules, validated like `project.json` |
+| Prompt-injection / PII / excessive-agency detection | **Documented as planned.** Detector quality is unproven; no fake detector is shipped |
+| SBOM (CycloneDX/SPDX from lockfiles) | Cheap docs row: `pnpm licenses list` already reports the dependency licenses, and a CycloneDX generator is an external tool. No SBOM is committed here |
+| License compliance | Docs row: `pnpm licenses list` is the existing rail; a CI check is a future slice |
+
+### 13.6 Orchestration depth
+
+Extends §5 and §12.1.
+
+| Item | Mapping |
+|---|---|
+| DAG scheduler vs the factory queue | The factory queue already runs items with dependencies (see `docs/software-factory.md` pipeline stages). A general DAG scheduler is a design row; the factory queue is the current equivalence |
+| Job schema + state machine | Design row. Factory item stages are the current state machine (`packages/contracts/src/factory-api.ts:109`) |
+| Tool gateway audit | The runner's command dispatch (`apps/runner/src/commands.ts`) is a de-facto gateway: every tool/process crosses it with contracts. Marked as an audit row, no new gateway |
+| CI agent lane | **Equivalent**: #105 / PR #238 is the checks-in-merge-gate lane; the CI checks are the authority |
+| Selective human-review dashboards | The inbox already risk-tiers (needs-you vs failure, approvals, questions). A dashboard over it is a gap row, not a new system |
+| Agent health monitoring (stuck turns) | Partial: idle/last-activity tracking exists for suspension; stuck-turn detection is a row related to #685 |
+| Merge-conflict agent, work stealing | Design rows, flagged as **owner decisions** if they become architectural |
+
+### 13.7 Analytics
+
+Agent performance, cost, productivity, ROI and CSV/JSON export are a **read-model design** over
+the data that already exists: the event log, the usage ledger (`schema-usage.ts:11`), factory
+item step times (`step-times.ts`) and session work keys. Single-user, local framing: no team,
+seat or org analytics. This is the same read-model family as §8's diagnostics row; the acceptance
+there applies (counts cheap, percentiles only with coverage labels, export as JSON/CSV of the
+same rows). Nothing is built here beyond §8's audit.
+
 ## 12. Deep-dive deltas (part 2)
 
 Primary sources read for these rows (marked **verified** where used; anything else stays the
