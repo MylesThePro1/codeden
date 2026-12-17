@@ -4,11 +4,31 @@ The owner's competitive briefs, one section per owner scope. This file starts wi
 IDE/MCP exposure scope; other scopes append their own sections. The ACP/IDE audit and slice
 plan behind this section is `docs/decisions/ide-acp-mcp-exposure.md`.
 
+Coordination as of 2026-12-16: the reach session (worktree `1a2e5349`) holds the shared
+`competitive-gaps.md` with its reach audit but no MCP section yet, and no `AgentProfile` entity
+is landed, so the per-agent tool rules below wait on its row. The web session (`665c515e`) has
+no MCP preset work in its tree yet, so the one-shape registration contract below is the
+proposal to align on rather than a coordination result.
+
 ## MCP (IDE/MCP exposure scope)
 
 Sources are primary (vendor docs or the server's own repository), read on 2026-12-16 when
 marked *verified*. Everything else is **unverified**: the row names the server and where its
 docs live, but no endpoint or package is asserted. A preset ships only from a verified row.
+
+### Equivalence audit (file:line)
+
+The brief's claims were checked in this fork before cataloguing anything. Three are real and
+one is stale in the useful direction: the MCP surfaces exist, the preset *catalogue* does not.
+
+| Brief's claim | What this fork has (evidence) | Status |
+|---|---|---|
+| #92 lazy MCP exists | `LazyMcpHost` (`apps/runner/src/mcp/lazy-host.ts:80-84`: starts on first tool call, stops after an idle spell, proxies only `tools/list` and `tools/call`), the route (`apps/runner/src/runner.ts:408`), the capability flags (`packages/contracts/src/provider.ts:110` `mcpLazyStart`, `:118` `mcpOutputBudget`), the 32,000-char per-block budget (`packages/contracts/src/tool-output.ts:20`) and `docs/DESIGN.md:883` | Verified |
+| ACP client exists | Generic v1 client (`packages/providers/src/acp/index.ts:1-4`), protocol version 1 (`.../protocol.ts:10`), session adapter (`.../session.ts:52`), Cursor and Antigravity adapters built on it | Verified; v2 surface is partial (`docs/decisions/ide-acp-mcp-exposure.md` §5.1) |
+| PM/orchestrator MCP tools exist | `apps/server/src/mcp/tools/pm/index.ts:23`, `.../orchestrator/index.ts:6`, factory tools (`.../factory/index.ts`), filtered by the caller's role (`apps/server/src/mcp/registry.ts:54-56`) | Verified |
+| Per-provider MCP injection | `SessionOptions.mcpServers` (`packages/contracts/src/provider.ts:465`), ACP conversion (`packages/providers/src/acp/config.ts`), OpenCode inline config (`.../opencode/config.ts:12-21`), Claude/Codex native config paths | Verified |
+| Remote HTTP presets | `McpServerSpec` accepts stdio, http and sse (`packages/contracts/src/agent-config.ts:190-209`); ACP passes HTTP servers when the agent advertises it; the lazy host is stdio-only | Shape verified; no preset catalogue |
+| Streamable HTTP + OAuth | The internal endpoint is Streamable HTTP (`apps/server/src/mcp/endpoint.ts:38-45`); no CodeDen-owned MCP OAuth flow exists (the only `oauth` is `oauth: false` for OpenCode's header auth, `packages/providers/src/opencode/config.ts:32-40`) | Streamable HTTP verified; OAuth is a provider-owned gap |
 
 ### 0. One registration shape
 
@@ -191,3 +211,20 @@ gRPC. Revisit only with a concrete client that cannot speak HTTP.
 | Every other registration in §1 | Not read from a primary source in this session | **Unverified** - verify before shipping a preset |
 | #176's token surface | Fork issue text only | **Unverified** - see the decision doc |
 | Agent-profile entity | Does not exist in this repo yet; the reach session owns it | **Unverified** here |
+
+### 6. IDE transport: VS Code now, JetBrains next
+
+One transport for every IDE: the local CodeDen HTTP API (`/api`) with a bearer token, and the
+UI WebSocket when live updates are added. An IDE plugin owns no server and defines no second
+token model; #176 supplies scoped tokens, and until then a local user can paste the install
+token for testing (stored in the IDE's secret storage, never read from disk by the plugin).
+
+| IDE | Slice | Status |
+|---|---|---|
+| VS Code | `apps/vscode` (TypeScript, `tsc`, CommonJS): connect/status, projects/sessions tree from `/api/snapshot`, open in web UI, send message, approve/deny inbox approvals | First slice, issue #283 |
+| JetBrains | Same REST transport in a JetBrains plugin, or no plugin at all: JetBrains AI Assistant is already an ACP client (verified, 2026.3), so CodeDen-as-ACP-agent covers it | Documented plan; the ACP server depends on #176 |
+| Zed | Already an ACP client for external agents; CodeDen-as-ACP-agent is the plan | `docs/decisions/ide-acp-mcp-exposure.md` §5.2 |
+
+Terminal-threads equivalence (Zed's terminal-backed threads vs CodeDen's worktree-scoped runner
+PTYs) is in `docs/decisions/ide-acp-mcp-exposure.md` §5.3: the core is equivalent; the gap is
+thread presentation and bell notifications, not capability.
