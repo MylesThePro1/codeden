@@ -85,6 +85,7 @@ export * from "./start-budget";
 export * from "./system-usage";
 export * from "./token-saver";
 export * from "./tool-output";
+export * from "./toolchain";
 export * from "./tools";
 export * from "./updates";
 export * from "./usage";

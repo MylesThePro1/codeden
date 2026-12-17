@@ -35,6 +35,7 @@ import type {
   ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
+  MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
   ProjectModelsResponse,
@@ -346,6 +347,14 @@ export interface CodeDenClient {
   // First-run setup (§14).
   /** Detection results; `refresh` re-runs every check instead of using the cache. */
   getSetupStatus(opts?: { refresh?: boolean }): Promise<SetupStatus>;
+  /**
+   * Minecraft toolchain detection (JDK, Gradle wrapper, plugin.yml, server dir, Docker) for
+   * the settings surface. Bounded server probes, cached per project folder until `refresh`.
+   */
+  getMinecraftToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<MinecraftToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */
