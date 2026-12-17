@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { availableParallelism, cpus, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { WeightedSequencer } from "./vitest.shards.ts";
+import { idleShare, maxWorkersForIdle } from "./vitest.workers.ts";
 
 /**
  * Tests make temp folders under `os.tmpdir()` and compare paths the server and runner
@@ -275,23 +276,6 @@ const SLOW = [
   },
 ];
 
-/** The share of the machine's CPU time that was idle over the next `ms` (0 to 1). */
-async function idleShare(ms: number): Promise<number> {
-  const sample = () =>
-    cpus().reduce(
-      (sum, { times: t }) => ({
-        idle: sum.idle + t.idle,
-        all: sum.all + t.user + t.nice + t.sys + t.idle + t.irq,
-      }),
-      { idle: 0, all: 0 },
-    );
-  const before = sample();
-  await new Promise((resolve) => setTimeout(resolve, ms));
-  const after = sample();
-  const all = after.all - before.all;
-  return all > 0 ? (after.idle - before.idle) / all : 1;
-}
-
 /**
  * On a machine other builds already keep busy (factory builders and reviewers running
  * `pnpm test` side by side), run a quarter of the CPUs' worth of workers instead of one per
@@ -302,30 +286,34 @@ async function idleShare(ms: number): Promise<number> {
  * Vitest evaluates this file again for each inline project with its own Vite config (they
  * extend it by default), while the other projects resolve at the same time. So the machine is
  * measured once per process and every evaluation shares that answer: a second measurement could
- * set the variable halfway through, leaving the projects resolved before it with the default
- * worker count, and Vitest refuses projects with different `maxWorkers` in the same group.
+ * cap halfway through, leaving the projects resolved before it with the default worker count,
+ * and Vitest refuses projects with different `maxWorkers` in the same group. The answer is also
+ * returned so the root config can carry the same `maxWorkers` explicitly, not only through the
+ * environment variable.
  */
-function capWorkersWhenBusy(): Promise<void> {
-  const run = globalThis as { codedenBusyCheck?: Promise<void> };
+function capWorkersWhenBusy(): Promise<number | undefined> {
+  const run = globalThis as { codedenBusyCheck?: Promise<number | undefined> };
   run.codedenBusyCheck ??= checkBusy();
   return run.codedenBusyCheck;
 }
 
-async function checkBusy(): Promise<void> {
-  if (process.env.VITEST_MAX_WORKERS) return;
-  if (process.argv.some((arg) => arg.startsWith("--maxWorkers"))) return;
+async function checkBusy(): Promise<number | undefined> {
+  if (process.env.VITEST_MAX_WORKERS) return undefined;
+  if (process.argv.some((arg) => arg.startsWith("--maxWorkers"))) return undefined;
   const idle = await idleShare(300);
-  if (idle >= 0.5) return;
-  const workers = Math.max(2, Math.floor(availableParallelism() / 4));
+  const workers = maxWorkersForIdle(idle);
+  if (workers === undefined) return undefined;
   process.env.VITEST_MAX_WORKERS = String(workers);
   console.log(`The machine is busy (${Math.round(idle * 100)}% idle): ${workers} test workers.`);
+  return workers;
 }
 
 export default defineConfig(async ({ mode }) => {
-  await capWorkersWhenBusy();
+  const maxWorkers = await capWorkersWhenBusy();
   return {
     test: {
       passWithNoTests: true,
+      ...(maxWorkers === undefined ? {} : { maxWorkers }),
       projects: mode === "slow" ? SLOW : FAST,
       // CI's `--shard` split by weight (`vitest.shards.ts`).
       sequence: { sequencer: WeightedSequencer },
