@@ -137,8 +137,8 @@ export interface CheckRuns {
 
 /** What the session service needs from the background registry (`BackgroundCommands`, #86). */
 export interface BackgroundRuns {
-  /** Kill the session's background trees between turns; true when any were running. */
-  stopIfIdle(sessionId: string): Promise<boolean>;
+  /** Kill the session's background trees for a Stop; true when any were running. */
+  stopForInterrupt(sessionId: string): Promise<boolean>;
 }
 
 const BUSY = new Set(["running", "waiting"]);
@@ -679,12 +679,23 @@ export class SessionService {
   }
 
   async interrupt(id: string): Promise<void> {
-    this.deps.repo.get(id);
+    const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
-    // Between turns, Stop ends the session's check run: no turn is running to interrupt.
-    if (await this.checkRuns?.cancel(id, "stopped")) return;
-    // …and its background trees (#86), which stopIfIdle only takes between turns.
-    if (await this.backgrounds?.stopIfIdle(id)) return;
+    // Stop ends the check run AND the background trees (#86 review): neither is skipped for
+    // the other. Between turns that is the whole request — a check run only ever happens
+    // between turns, so cancelling one also settles it. Backgrounds stopped during a turn
+    // fall through to the provider interrupt below, which still runs beside them.
+    let handled = false;
+    if (await this.checkRuns?.cancel(id, "stopped")) handled = true;
+    if (
+      (await this.backgrounds?.stopForInterrupt(id)) &&
+      !handled &&
+      session.status !== "running" &&
+      session.status !== "waiting"
+    ) {
+      handled = true;
+    }
+    if (handled) return;
     await this.runnerOf(id)
       .request({ name: "session.interrupt", sessionId: id })
       .catch((e) => {
