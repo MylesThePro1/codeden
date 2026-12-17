@@ -1,7 +1,11 @@
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../src/services/exec";
-import { type MinecraftProjectRef, MinecraftToolchain } from "../src/services/toolchains/minecraft";
+import {
+  knownPluginNames,
+  type MinecraftProjectRef,
+  MinecraftToolchain,
+} from "../src/services/toolchains/minecraft";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "minecraft-toolchain");
 
@@ -60,7 +64,13 @@ describe("Minecraft toolchain detection", () => {
     expect(report.serverDir?.markers).toEqual(
       expect.arrayContaining(["server.properties", "purpur.yml", "config/paper-global.yml"]),
     );
-    expect(report.serverDir?.plugins).toEqual(["LuckPerms", "ViaVersion", "WorldEdit"]);
+    expect(report.serverDir?.plugins).toEqual([
+      "LuckPerms",
+      "ViaVersion",
+      "WorldEdit",
+      "PayNow",
+      "PayNow GUI",
+    ]);
     expect(report.docker).toEqual({ installed: true, version: "Docker version 27.0.0, build x" });
     expect(report.reasons).toEqual([]);
     expect(report.cached).toBe(false);
@@ -107,6 +117,18 @@ describe("Minecraft toolchain detection", () => {
       plugins: ["Geyser", "Floodgate"],
     });
     expect(report.minecraftBuild).toBe("unavailable");
+  });
+
+  it("labels PayNow's store components from their jar names", () => {
+    expect(
+      knownPluginNames([
+        "LuckPerms-Bukkit-5.5.jar",
+        "PayNow-2.0.0.jar",
+        "PayNowGUI-1.0.0.jar",
+        "PayNow-Velocity-2.0.0.jar",
+      ]),
+    ).toEqual(["LuckPerms", "PayNow", "PayNow GUI", "PayNow (Velocity)"]);
+    expect(knownPluginNames(["not-a-plugin.txt"])).toEqual([]);
   });
 
   it("caches per project folder until a refresh is asked for", async () => {

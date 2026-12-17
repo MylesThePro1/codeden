@@ -57,6 +57,9 @@ Status values:
 | 30 | Mineflayer autonomous testing | **external** (project artifacts) | Documented harness templates and test matrix. Bots run on the dev/CI machine, never on the panel container, and only against the owner's own server. |
 | 31 | MineflayerTestbench HTTP wrapper | **external tool** | `se-fbk/MineflayerTestbench` exists as a third-party project; CodeDen documents the option, does not bundle it. |
 | 32 | Mineflayer ↔ server version gap | **external** | Mineflayer supports up to 26.1; a 26.3/26.4 server needs ViaVersion + ViaBackwards for the older bot client (verified below). |
+| 33 | PayNow.gg monetization | **external** | Documented: plugin presence detection only. Delivery commands, Management API pattern, test environment and a placeholder catalog template. CodeDen never creates the account, stores keys or calls the API. |
+| 34 | Prison game systems (PrisonCore, Pickaxe, Gangs, PvP, BlackMarket, Legal, Events, Seasons) | **external** (project code) | Documented architecture patterns and schemas for agents to scaffold in the owner's plugin; CodeDen ships no prison plugin. |
+| 35 | Community and marketing operations | **external**, manual | Docs-only appendix (Discord, voting, content angles, season timeline). CodeDen detects nothing here. |
 
 ## Verified versions (2026-12-16)
 
@@ -91,6 +94,12 @@ Checked against primary sources. "Latest" moves: re-check before copying into a 
 | ViaBackwards | **Older clients on newer servers**; requires ViaVersion. ViaVersion alone is newer clients on older servers | ViaBackwards/ViaVersion READMEs |
 | `-XX:ActiveProcessorCount` | Overrides CPUs used to size GC and ForkJoinPool threads; explicitly for Docker CPU partitioning; honoured without container support | Oracle Java 25 `java` man page |
 | G1 GC thread ergonomics | `ParallelGCThreads` = N (N ≤ 8), else 8 + 5/8·(N−8); `ConcGCThreads` = `ParallelGCThreads`/4; `G1HeapRegionSize` defaults to ~2048 regions | Oracle Java 25 G1 tuning guide |
+| PayNow.gg fees | **2.5–3.5% platform fee** by plan (Business 2.5%, Pro 3%, Free 3.5%) **+ payment-method fee** | paynow.gg pricing |
+| PayNow.gg methods | **120+ payment methods** | paynow.gg |
+| PayNow.gg test environment | Separate dashboard/API/checkout (`*.canary.pn-builds.xyz`) with documented test cards; no real payments | docs.paynow.gg Test Environment |
+| PayNow.gg API | Management API (orders, subscriptions, gift cards, coupons, ...), Storefront API, Gameserver API, Webhooks; OpenAPI at `api.paynow.gg/swagger/...` | docs.paynow.gg |
+| PayNow.gg delivery | Command stages (purchase/renew/expire/refund/chargeback/trial), `{customer.minecraft.uuid}`-style placeholders, offline commands queue until reconnect, "execute when online" option | docs.paynow.gg Commands & Placeholders |
+| PayNow.gg plugin | Official Paper plugin and GUI; a Velocity plugin is described by the owner. Exact jar file names are **unverified** (downloaded from the dashboard), so detection matches the `PayNow` prefix | docs.paynow.gg Game Servers |
 
 ### Brief claims that did not check out
 
@@ -121,6 +130,13 @@ them:
   **ViaVersion + ViaBackwards**. ViaVersion alone bridges newer clients to older servers.
 - **4-core JVM numbers** - replaced by the derivation in §6. The owner's server is
   **6 logical cores**, and the flags are parameterized by core count and allocation.
+- **PayNow 2.5%** - that is the Business plan's platform fee; the range is **2.5-3.5%**
+  by plan, plus the payment-method fee. `120+ methods` is verified.
+- **"No-sandbox testing via a 100% coupon"** - **unverified**. What PayNow documents is a
+  separate test environment with test cards (`4242 4242 4242 4242`, etc.); use that.
+- **PayNow plugin jar names (`paynow-gui`, Velocity)** - **unverified**: the plugin is
+  downloaded from the dashboard and file names vary. Detection matches the `PayNow`
+  prefix and labels GUI/Velocity jars by the words in their names.
 
 ## 1. JDK detection
 
@@ -441,6 +457,126 @@ separate classes.
   and make them configurable (`effects.yml`).
 - On Folia, spawn from the region that owns the location.
 
+### 4.10 Prison core (`PrisonCore`)
+
+```
+prison/
+  mine/       Mine, MineRegion, RefillScheduler, MineRepository
+  rank/       Rank, Prestige, Rebirth, RankService, LadderRepository
+  season/     SeasonService, ResetVault, CarryOverRules, SeasonArchive
+```
+
+- **Mines A→Z**: each mine is a WorldGuard region plus a weighted block palette,
+  `resetSeconds`, `nextResetAt`, `requiredRank` and `percentMined` trigger. Refill on the
+  region thread (Folia) with a weighted random fill; snapshot the region so a crash
+  mid-refill can resume rather than leave a half-mined pit.
+- **Prestige mines**: a second tier keyed by prestige level; gate by permission/rank, not
+  by a hardcoded list.
+- **Refill timers**: one scheduler per mine, persisted `nextResetAt` so a restart doesn't
+  reset the clock. Announce at 5s/1s if you like, but never busy-wait.
+- **Rank/prestige/rebirth ladders**: data-driven (`rank.yml` or a table)
+  `{ id, cost, multiplier, perks, next }`. Prestige resets the rank ladder for a permanent
+  multiplier; rebirth resets prestige for a meta currency. One service owns each
+  transition and writes an audit row.
+- **Season reset + Reset Vault + carry-over rules**: `ResetVault` is the explicit list of
+  what resets (mines, ranks, balances, gang banks, season currency) and what carries over
+  (cosmetics, purchased ranks, crate keys - decide per item, write it down). The reset is
+  a single transaction: archive to `season_archive`, then apply, then announce. Never
+  delete without an archive.
+
+### 4.11 Pickaxe
+
+- `PickaxeItem` = an `ItemStack` with PDC keys (`pickaxe_id`, `level`, `xp`, `skin`) plus
+  a DB row as the source of truth; the item is a view, re-synced on join.
+- Enchant registry: `Enchant { id, maxLevel, rarity, apply(BlockBreakEvent, ctx) }`.
+  Examples of the *class*: **Nuke** (break a radius), **Meteor** (falling blocks around
+  the target), **Auto-Sell** (route drops through the economy service). Each one is a
+  class, config-driven, with a level curve.
+- Enchant slots come from the tier; rerolling costs **crystals**; **skins** are cosmetic
+  (custom model data / item model), never stats.
+- XP comes from mined blocks; level-ups are a pure function, announced to the player.
+
+### 4.12 Gangs
+
+```sql
+CREATE TABLE gangs (id INTEGER PRIMARY KEY, name TEXT UNIQUE, tag TEXT, owner_uuid TEXT,
+  balance INTEGER DEFAULT 0, xp INTEGER DEFAULT 0, level INTEGER DEFAULT 1,
+  hq_region TEXT, created_at TEXT);
+CREATE TABLE gang_members (gang_id INTEGER, player_uuid TEXT, role TEXT,
+  joined_at TEXT, PRIMARY KEY (gang_id, player_uuid));
+CREATE TABLE gang_wars (id INTEGER PRIMARY KEY, gang_a INTEGER, gang_b INTEGER,
+  started_at TEXT, ends_at TEXT, score_a INTEGER DEFAULT 0, score_b INTEGER DEFAULT 0);
+```
+
+- Bank operations go through one service with a ledger (the same rule as §4.3).
+- HQ is a WorldGuard region owned by the gang; permissions map gang roles to region flags.
+- Missions are data-driven objectives (`MINE_BLOCKS`, `KILLS`, `SELL_VALUE`) with progress
+  on the gang row; wars are time-boxed scores with a settled reward.
+- Leaderboards: read from a projection, cache for a minute, never query per tick.
+
+### 4.13 PvP
+
+- **KOTH**: a capture region (WorldGuard), a scoreboard, a tick task that awards points to
+  the capturing gang/player, a winner payout, then a cooldown.
+- **Envoys**: scheduled airdrops at random safe locations; the chest is a container with a
+  loot table; guard it with a region so only the finder can open it first.
+- **Black-market PvP**: a contested zone where the black market opens; flag the region
+  PvP-on and track kills for contraband.
+- **Tournaments**: a bracket state machine (`WAITING → ROUND → FINAL → DONE`), persisted so
+  a restart resumes; teleport players only through the region scheduler on Folia.
+
+### 4.14 BlackMarket
+
+- **Gems** are a second currency with their own ledger (do not overload the Vault
+  balance); the black market prices in gems.
+- **24h rotation**: a seeded offer set per day (`seed = floor(epochDay)`) persisted on first
+  read, so every server sees the same offers and a restart doesn't reroll them.
+- **Contraband drops**: items with a source tag, confiscatable by wardens (ties into §4.15).
+
+### 4.15 Legal system
+
+```sql
+CREATE TABLE behavior_points (player_uuid TEXT PRIMARY KEY, points INTEGER DEFAULT 0,
+  updated_at TEXT);
+CREATE TABLE legal_records (id INTEGER PRIMARY KEY AUTOINCREMENT, player_uuid TEXT,
+  player_name TEXT, kind TEXT, charge TEXT, points INTEGER, staff_uuid TEXT,
+  created_at TEXT, expires_at TEXT, active INTEGER DEFAULT 1);
+CREATE TABLE sentences (id INTEGER PRIMARY KEY AUTOINCREMENT, player_uuid TEXT,
+  cell_region TEXT, started_at TEXT, ends_at TEXT, reduction_seconds INTEGER DEFAULT 0,
+  parole_at TEXT, status TEXT DEFAULT 'SERVING');
+CREATE TABLE trials (id INTEGER PRIMARY KEY AUTOINCREMENT, player_uuid TEXT,
+  warden_uuid TEXT, verdict TEXT, sentence_seconds INTEGER, held_at TEXT);
+```
+
+- Behavior points rise on crimes (griefing flags, PvP in safe zones, contraband) and decay
+  with clean play; thresholds trigger a wanted state.
+- Arrest: a warden (a player with the permission, and in tests a **warden bot**) jails the
+  target in a cell region, opens a sentence row and teleports through the region scheduler.
+- Sentence reduction: mining/work in jail subtracts seconds (`reduction_seconds`), parole
+  shortens with conditions, release clears the region and the sentence status.
+- Trials: a UI where a warden presents evidence and the accused responds; verdict and
+  sentence are recorded, never computed in the chat listener.
+- Records are append-only; "active" is a projection, and staff edits are audited.
+
+### 4.16 Events
+
+- Daily/weekly quests: a rotating definition list with progress counters per player.
+- Flash mines, bosses, drop parties, payday and frenzies: each an `Event` with
+  `start()`, `tick()`, `cancel()`, a broadcast and a reward, driven by a scheduler.
+- **Raffle/coinflip**: optional, and flagged. Many server-list and payment-processor rules
+  require odds to be displayed and restrict gambling for minors; if you include them,
+  show odds, cap stakes, and consider disabling them entirely. This is a caution, not a
+  recommendation to include them.
+
+### 4.17 Seasons
+
+- A 2-3 month cycle with a published calendar, a `Season` row `{ id, started_at, ends_at,
+  theme, rewards }` and a pre-reset notice.
+- Reset day: stop accepting new season currency, archive, apply `ResetVault` and
+  carry-over rules (§4.10), restart, announce, and run a welcome-back event.
+- Season rewards come from the archive (top ranks, gang standings, legal records), so a
+  player's history survives the reset even when their balance does not.
+
 ## 5. Server configuration hierarchy
 
 Order in which you meet the files on a Paper/Purpur server (later overlays earlier):
@@ -485,12 +621,29 @@ From Oracle's Java 25 G1 tuning guide and `java` man page:
 |---|---|---|---|
 | 2 | 2 | 2 | 1 |
 | 4 | 4 | 4 | 1 |
-| **6 (this server)** | **6** | **6** | **1–2** (6/4 = 1.5; pin 2 and check spark) |
+| **6 (this server)** | **6** | **6** (ergonomic) - the owner's profile pins **3** | **1-2** - pinned **1** |
 | 8 | 8 | 8 | 2 |
-| 12 | 12 | 10 (8 + 5/8·4) | 2–3 |
+| 12 | 12 | 10 (8 + 5/8·4) | 2-3 |
 | 16 | 16 | 13 (8 + 5/8·8) | 3 |
 
-These are ergonomic starting points, not tuning: profile before pinning them.
+These are ergonomic starting points, not tuning: profile before pinning them. On this
+shared 6-core box the owner's profile deliberately pins **half** the GC threads
+(`ParallelGCThreads=3`, `ConcGCThreads=1`) so Netty, async chunk work and plugins keep
+CPU during young collections; the JVM default would have been 6 and 1-2. That profile
+is the worked example below.
+
+### Thread budget on 6 cores
+
+| Pool | Count (guidance) | Notes |
+|---|---|---|
+| Main server tick | 1 | The tick thread |
+| Netty event loop / IO | ~2 | Paper's network workers; too many steals tick time |
+| Async (chunks, plugins, DB) | ~1-2 | Keep DB and file writes here, off the tick |
+| GC | 4 (3 parallel + 1 concurrent) | Runs in pauses and concurrently |
+| **Total runnable** | ~8-9 | Oversubscription is expected: GC and IO don't all run at once |
+
+Set these counts explicitly (`paper-global.yml` chunk-system values, GC flags) instead of
+letting each component size itself from the host's CPU count.
 
 ### Memory: `-Xmx` from the allocation
 
@@ -513,13 +666,14 @@ really reserves the heap: never set `-Xmx` above the allocation.
 
 ### The 6-core / 12 GB worked example
 
-Split: 1G proxy + 2 × 5.5G backends = 12G of allocations.
+Split: 1G proxy + 2 × 5.5G backends = 12G of allocations. **At most 2 backends + 1
+proxy fit on 12GB, regardless of core count** - RAM is the limit, not CPU.
 
 Backend (5.5G allocation, 6 cores):
 
 ```bash
 java -Xms4900M -Xmx4900M \
-  -XX:ActiveProcessorCount=6 -XX:ParallelGCThreads=6 -XX:ConcGCThreads=2 \
+  -XX:ActiveProcessorCount=6 -XX:ParallelGCThreads=3 -XX:ConcGCThreads=1 \
   -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem \
   -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=8M \
   -XX:G1MaxNewSizePercent=40 -XX:G1MixedGCCountTarget=4 \
@@ -531,7 +685,7 @@ java -Xms4900M -Xmx4900M \
   -jar paper.jar --nogui
 ```
 
-Proxy (1G allocation):
+Proxy (1G allocation, 512M-1G heap, 2 cores):
 
 ```bash
 java -Xms768M -Xmx768M -XX:ActiveProcessorCount=2 -XX:+UseG1GC \
@@ -825,7 +979,118 @@ Policy notes:
   `PlayerResourcePackStatusEvent` (declined/failed) yourself. Serve the zip from your
   plugin's HTTP endpoint or a static host; don't ship it in the jar if it is big.
 
-## 10. Mineflayer autonomous testing
+## 10. PayNow.gg monetization (external service)
+
+PayNow (paynow.gg) is a Merchant-of-Record webstore for game servers: it hosts the store,
+handles tax/fraud/chargebacks and delivers purchases to your server through an official
+Minecraft plugin. **CodeDen detects its jars and documents the integration; it never
+creates the account, stores API keys or calls the API in this slice.**
+
+### Detected components
+
+Detection matches jars in `plugins/` by the `PayNow` prefix and labels the components by
+the words in their file names: `PayNow`, `PayNow GUI`, `PayNow (Velocity)`. The exact jar
+file names are **unverified** (the plugin is downloaded from the dashboard and names vary
+by release), so nothing pins them. The GUI and Velocity variants are separate jars in the
+owner's setup.
+
+### Fees and methods (verified 2026-12-16)
+
+- **120+ payment methods** (paynow.gg).
+- Platform fee **2.5–3.5% by plan** (Business 2.5%, Pro 3%, Free 3.5%), **plus** the
+  payment-method fee. The brief's flat "2.5%" is only the Business plan rate.
+- Plans have monthly sales limits; check `/pricing` before sizing a store.
+
+### Delivery commands
+
+Configured per product under **Deliverable Actions → Command Editor**, or globally. The
+command is your server's console command with PayNow's placeholders substituted:
+
+```text
+lp user {customer.minecraft.uuid} parent add vip
+```
+
+- Use `{customer.minecraft.uuid}`, not the name: names change, UUIDs don't.
+- `{customer.*}` is the **recipient**; `{order.customer.*}` is the **buyer**. Using the
+  buyer for delivery breaks gifting - someone buys a rank for a friend and it lands on
+  themselves.
+- One command per line. Pair every grant with its removal on **On Expire** (a revoke runs
+  On Expire, not On Refund), so a chargeback doesn't keep the rank.
+- Stages (verified): On Purchase, On Renew, On Expire, On Refund, On Chargeback, On Trial
+  Started, On Trial Expired. On Purchase does not fire on renewal or trial start.
+- **Offline queue**: if the server is disconnected, commands queue and run on reconnect
+  (verified). "Execute when online" is a per-command option - leave it off for rank and
+  permission changes.
+- The plugin only makes outgoing requests: **no inbound port**, so no firewall rule is
+  needed for PayNow itself (verified).
+- Server token: treat it as a password; reset it if it leaks.
+
+### Product catalog template
+
+**Replace every price with your own.** Nothing here is a default: the table is a shape, not
+the owner's prices, and no code should hardcode them.
+
+| Product | Billing | Placeholder price | Deliverable (example) |
+|---|---|---|---|
+| VIP rank | monthly subscription | `$x.xx` | `lp user {customer.minecraft.uuid} parent add vip` |
+| Elite / Hero | monthly subscription | `$x.xx` | rank group + `/kit` permission |
+| Legend rank | monthly subscription | `$x.xx` | top group + cosmetic tag |
+| Token pack | one-time | `$x.xx` | `tokens give {customer.minecraft.uuid} 100` |
+| Gem pack | one-time | `$x.xx` | gems ledger credit |
+| Crate key | one-time | `$x.xx` | `crates key give ...` |
+| Cosmetic | one-time | `$x.xx` | cosmetic unlock, no stats |
+| Bundle (rank + keys) | one-time | `$x.xx` | several commands, one per line |
+| Event-limited item | one-time | `$x.xx` | seasonal cosmetic |
+| Gang upgrade | one-time | `$x.xx` | gang bank/member cap |
+| Plot upgrade | one-time | `$x.xx` | plot size/permission |
+
+Ranks go VIP → Legend in tiers; monthly subscriptions renew and must remove the perk On
+Expire. Keep a `products.yml` in your plugin mapping product ids to grants instead of
+hardcoding prices in Java.
+
+### Store surfaces
+
+| Surface | Notes |
+|---|---|
+| Hosted storefront | PayNow hosts the store (custom domain on paid plans) |
+| Subscriptions | Renewals, retries, dunning; grant/remove On Renew/On Expire |
+| Gift cards | Sold and redeemed; Management API can issue them (§below) |
+| Coupons | Discount codes; use the test environment to test them |
+| Gifting | Buyer ≠ recipient: deliver to `{customer.*}` |
+| Webhooks | Payment/order events for your own tooling |
+
+### Management API (documented integration pattern)
+
+The Management API (`https://api.paynow.gg`, OpenAPI published by PayNow) has Orders,
+Subscriptions, Gift Cards, Coupons, Customers, Products and more. Pattern only:
+
+```ts
+// Read orders/subscriptions, or issue a gift card, from an owner-run tool.
+// The exact paths are in PayNow's Management API reference; never in this repo.
+const base = process.env.PAYNOW_API_BASE_URL ?? "https://api.paynow.gg";
+const apiKey = process.env.PAYNOW_API_KEY; // secret storage only, never a file in the repo
+const headers = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
+
+export async function readOrders(storeId: string) {
+  const res = await fetch(`${base}/v1/stores/${storeId}/orders`, { headers });
+  if (!res.ok) throw new Error(`PayNow orders: ${res.status}`);
+  return res.json();
+}
+```
+
+Rules: credentials only from env or CodeDen's existing secret patterns; never in the
+repo, a config file, or a transcript; use the test environment (`*.canary.pn-builds.xyz`)
+for development; CodeDen makes no API call in this slice.
+
+### Testing without a sandbox
+
+The verified method is PayNow's **test environment**: a separate dashboard/API/checkout
+with documented test cards (`4242 4242 4242 4242` succeeds, `4000 0000 0000 0002`
+declines, chargeback and 3DS cards exist), and no real money. The brief's "100% coupon"
+method is **unverified** - if you try it, do it in the test environment, never on a live
+store.
+
+## 11. Mineflayer autonomous testing
 
 Bots are **project artifacts**, not something CodeDen runs by default: templates an agent
 scaffolds in your repo, which you run on the dev/CI machine. Never run bots on the panel
@@ -926,9 +1191,10 @@ await run("anti-cheat false positive", async () => {
   bot.setControlState("jump", false);
 });
 
-// Performance: N bots together, then read /spark on the server console.
+// Performance: 15 bots together (supersedes the brief's 10 on 4 cores), then read
+// /spark on the server console.
 if (process.env.MC_BOTS) {
-  // Launch process.env.MC_BOTS copies of this script, then run on the server:
+  // Launch process.env.MC_BOTS (15) copies of this script, then run on the server:
   //   /spark profiler start --timeout 60   (stop after the bots are connected)
 }
 
@@ -947,11 +1213,22 @@ process.exit(failures.length ? 1 : 0);
 | Protection | place/break in a protected region | denied message, block unchanged |
 | Moderation | staff warns/mutes from console | bot sees the message; a temp ban expires |
 | Chat | send and receive | own message echoed once, channel format correct |
+| Prison core loop | mine a block, `/sell`, `/balance`, rank up | balance rises by the sell value, rank changes at the threshold |
+| Legal | behavior points, a record, arrest (needs a **warden bot**), parole | record persists across restart, sentence counts down |
+| Gangs | create, deposit, read the leaderboard | gang bank and leaderboard update |
+| Store GUI | open the store menu, click an item, verify the grant | GUI opens, grant happens exactly once (test-environment purchase or admin grant) |
+| Seasons | `/season`, reset-vault preview | current season shown, carry-over rules listed and applied |
 | **Anti-cheat false positive** | 30 s of walking, jumping, sprinting, attacking, placing | **never kicked**; any kick is a FAIL |
-| Performance | N bots + `/spark profiler start --timeout 60` | TPS stable, no error in the report window |
+| Performance | **15 bots** together on 6 cores + `/spark profiler start --timeout 60` | CPU < 80% of the 6-core cap (480), RAM < 90%, TPS stable, no error in the report window |
 
 An anti-cheat kick is the highest-severity failure: attach the bot's action log and the
 server's kick reason, and treat it like a production false positive.
+
+Performance note: 15 bots on 6 cores **supersedes** the brief's 10 bots on 4 cores.
+Measure with the same resource gates as a deploy (§8) and the same max-3-retry rule: a
+failed performance run is retried at most 3 times, then a human decides. Bots run on the
+dev/CI machine, so also watch the bot process's own CPU: past ~2 bots per core the
+harness can be the bottleneck, not the server.
 
 ### MineflayerTestbench
 
@@ -960,7 +1237,73 @@ third-party HTTP wrapper around bot scripts. It is an **external tool**: CodeDen
 the option and does not bundle it. There is no npm package (verified), so pin a commit and
 review it before running it.
 
-## 11. Security
+## 12. Operations appendix: community, server lists and marketing
+
+**Operating guidance for the server owner. CodeDen detects nothing here**: no code, no
+probes, no automation in this slice. Numbers that could not be verified are omitted
+rather than quoted.
+
+### Discord structure
+
+- Categories: INFORMATION (#rules, #announcements, #server-status), COMMUNITY (#general,
+  #suggestions, #memes), GAMEPLAY (#events, #gang-wars, #trades), SUPPORT (#help,
+  #bug-reports, #appeals), STORE (#store, #purchases, #vote), STAFF (#staff-chat,
+  #mod-logs, #tickets).
+- Roles: Owner, Admin, Warden, Helper, Builder, Player, VIP tiers, muted, jailed. Keep
+  staff roles few and documented.
+- In-game permissions stay in LuckPerms; Discord roles are community-only. Sync one way
+  (game -> Discord embed), never let Discord be the source of truth for in-game access.
+- Moderation sync: a webhook posts punishment embeds to #mod-logs; appeals go through
+  #appeals and are decided in game.
+
+### Bot command surfaces
+
+| Command | Surface |
+|---|---|
+| `/vote` | voting links and the next-reward countdown |
+| `/event` | announce an event (staff only) |
+| `/giveaway` | start/end a giveaway with reaction entry |
+| `/leaderboard` | top balances, gangs or season points |
+| `/moderation` | warn/mute/kick with an in-game sync (staff only) |
+| `/link` | link a Minecraft account to Discord with a one-time code |
+
+The bot is a convenience; the game remains authoritative.
+
+### Server-list submission and voting rewards
+
+- Submit with a banner, a short description and the version, and keep the listing current
+  (a season reset usually changes it).
+- Voting links live in `/vote` and #vote. A vote runs a reward command (crate key,
+  tokens) and is deduplicated per site, per UUID and per IP with a cooldown - otherwise
+  voters farm it.
+- Vote rewards are a retention loop, not revenue: cap them.
+
+### Content angles
+
+- The legal system is the differentiator: trials, wardens, parole, records. Show a
+  courtroom scene, not a feature list.
+- Season resets and gang wars are recurring beats; a 14-day countdown gives people a
+  reason to return.
+- Build tours, patch notes, short KOTH clips and "what happened in court" recaps.
+
+### Season-reset 14-day timeline
+
+| Day | What |
+|---|---|
+| D-14 | Announce the end date and the carry-over rules; pin them |
+| D-10 | Publish balance changes and the next season's theme |
+| D-7 | Double XP / finale events; open feedback |
+| D-5 | Take a backup, rehearse the archive on a staging copy |
+| D-3 | Final events, settle gang wars, freeze the store for season-only items |
+| D-1 | Maintenance window, final archive, announce the restart time |
+| D0 | Reset, restart, launch event, welcome-back rewards |
+| D+1 | Hotfix window, watch the console, post the season recap |
+| D+3 | Feedback poll; write the lessons into the next season's plan |
+
+Declining-niche statistics (a "-12.3% MoM" style number) are **omitted**: no primary
+source could be checked for them, and a made-up number is worse than none.
+
+## 13. Security
 
 - **Velocity forwarding secret**: proxy `forwarding.secret` ↔
   `config/paper-global.yml` `proxies.velocity.secret`, `enabled: true`, and
@@ -985,7 +1328,7 @@ review it before running it.
   passwords, DB credentials and the forwarding secret must not be committed. Use a
   `.env` (gitignored) or your host's secret manager.
 
-## 12. What CodeDen detects, runs and shows
+## 14. What CodeDen detects, runs and shows
 
 ### Detection (this repository)
 
@@ -1026,7 +1369,7 @@ runs:
   (#175) is not on this branch; when it lands, this code reuses its values rather than
   defining new ones.
 
-## 13. Primary sources
+## 15. Primary sources
 
 - Paper docs: getting started (Java 25), project setup (Gradle/paper-api), userdev
   (paperweight), Aikar's flags, profiling (spark), Folia support, plugin.yml,
@@ -1042,6 +1385,8 @@ runs:
   panel requirements (MariaDB/MySQL only).
 - Mineflayer: PrismarineJS/mineflayer `package.json`, README and `docs/api.md`; open PRs
   for 26.2-26.4; `se-fbk/MineflayerTestbench`.
+- PayNow.gg: paynow.gg (pricing, payment methods) and docs.paynow.gg (commands and
+  placeholders, game servers, test environment, Management API).
 - Oracle Java 25: the `java` man page (`ActiveProcessorCount`) and the G1 GC tuning
   guide (thread ergonomics, heap regions).
 

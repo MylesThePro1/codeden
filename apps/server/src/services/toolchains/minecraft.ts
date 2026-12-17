@@ -86,7 +86,11 @@ function isDir(dir: string): boolean {
   }
 }
 
-/** The plugin names of known jars in a server's `plugins/` folder (none when it is absent). */
+/**
+ * The plugin names of known jars in a server's `plugins/` folder (none when it is absent).
+ * PayNow's jars are matched by prefix and labelled by the component in their file name
+ * (exact jar names vary by release, so they are not pinned).
+ */
 function knownPlugins(pluginsDir: string): string[] {
   let entries: string[];
   try {
@@ -94,6 +98,11 @@ function knownPlugins(pluginsDir: string): string[] {
   } catch {
     return [];
   }
+  return knownPluginNames(entries);
+}
+
+/** Known plugin names among `plugins/` entries, stable order (exported for tests). */
+export function knownPluginNames(entries: string[]): string[] {
   const found: string[] = [];
   for (const known of KNOWN_PLUGINS) {
     const jar = entries.find(
@@ -102,6 +111,13 @@ function knownPlugins(pluginsDir: string): string[] {
     );
     if (jar) found.push(known);
   }
+  const jars = entries.filter(
+    (name) => /^paynow/i.test(name) && name.toLowerCase().endsWith(".jar"),
+  );
+  if (jars.length === 0) return found;
+  found.push("PayNow");
+  if (jars.some((name) => /gui/i.test(name))) found.push("PayNow GUI");
+  if (jars.some((name) => /velocity/i.test(name))) found.push("PayNow (Velocity)");
   return found;
 }
 
