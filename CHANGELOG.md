@@ -6,6 +6,23 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.3] - 2026-12-17
+
+### Added
+
+- **Attach photos from a phone's gallery.** On touch screens the composer's attach button, in sessions and in the project manager's and orchestrator's chats, opens a small menu: **Photos** opens the phone's photo picker and **Files** the file chooser as before. With a mouse the button still opens the file dialog straight away.
+- **Create a project folder in CodeDen.** The folder browser can create and select a new folder without opening a terminal or file manager.
+
+### Fixed
+
+- **CodeDen stays responsive while several agents stream long replies.** The server now stores the runner's events that arrive together in one go, joining streamed text for the same message, instead of rewriting a growing message once per streamed chunk. Long replies across several sessions no longer stall the app for seconds.
+- **An event the server fails to store is no longer skipped.** The server used to acknowledge the runner's later events anyway, so the runner dropped the failed one. It now acknowledges nothing after it and reconnects, and the runner sends it again.
+- **The orchestrator and PMs on Cursor can use CodeDen's tools.** They ran in Cursor's read-only `ask` mode, whose instructions tell the model not to call tools that change anything, so it refused `ask_pm`, `message_pm`, `create_project` and the rest and asked you to switch to Agent mode, which these roles can't. They now stay in Cursor's `agent` mode, also when an earlier conversation is resumed. They are still read-only: CodeDen's policy refuses their edits and writing commands as before. Agent sessions at the Read-only level still run in `ask` mode.
+- **Add a project from a phone.** The Add project dialog now fits a phone's screen: the two sources sit side by side as compact choices, the folder browser shows Home and the drives as a row above the list, the path keeps the open folder in view, and the Add project button stays visible above the browser's toolbar. The hint under the list says how to select and open folders by touch.
+- **Archived and finished sessions release their worktrees again.** Since 0.8.0 a release refused any worktree holding a git-ignored file outside a short list of build folders, so a Next.js or TypeScript project's `next-env.d.ts` or `*.tsbuildinfo` kept every worktree forever, retried every five minutes. Build output, dependency folders, tool caches and those generated files no longer count, nor does an ignored file identical to the same file in the project's own checkout, such as an `.env` a setup command copied in. Any other ignored file still keeps the worktree, and the message now names it.
+- **A worktree whose folder is already gone is released.** It used to report "Checkout is missing" on every sweep. CodeDen now drops Git's record of it and saves the branch tip, so the task can still be restored.
+- **Workspace storage counts shared files once.** Files pnpm hard-links into every worktree's `node_modules` were counted again for each worktree, so the total in Storage & runners could be several times the real disk use and hit the storage budget, which refuses new work. Each such file now counts once across the workspaces.
+
 ## [0.13.2] - 2026-12-13
 
 ### Changed
