@@ -57,8 +57,9 @@ group with its items.
 | F | Factory and orchestration | proposed, not delivered | none | repo-derived, brief pending |
 | G | Full game development pipeline | owner | game `1281e6f2` | mapped in this plan |
 | G2 | Roblox pipeline | owner | roblox `…-a4c3` | mapped in this plan |
+| G3 | 3D modeling and texturing pipeline | owner | game `1281e6f2` | mapped in this plan |
 
-Sources E, G and G2 are the owner's. A–D and F are proposed here from the
+Sources E, G, G2 and G3 are the owner's. A–D and F are proposed here from the
 fork's own shape so the plan has a full A–G frame; if the owner's letters
 differ, only the labels change, not the content.
 
@@ -373,6 +374,87 @@ doc `docs/roblox-toolchain.md` planned. Eleven groups, all enumerated.
   anti-exploit, DataStore hygiene, secret handling for Open Cloud keys,
   moderation.
 
+## G3: 3D modeling and texturing pipeline
+
+Owner's source, mapped to the same session request as G:
+`game-toolchain` = `1281e6f2`. Execution core: Blender headless `bpy`
+scripts. Ten groups, all enumerated.
+
+### G3.1 Fixed pipeline order
+
+1. Concept
+2. Blockout
+3. Sculpt
+4. Retopo
+5. UV
+6. Bake
+7. PBR
+8. Rig/LOD
+9. Export
+10. Import
+11. Optimize
+
+The order is fixed; each stage has an exit criterion before the next starts.
+
+### G3.2 DCC tools
+
+- Blender (the execution core), ZBrush, Maya, Houdini, Nomad.
+- Interchange between them: goZ, FBX/OBJ/USD, Houdini HDAs.
+
+### G3.3 Retopology
+
+- Methods by asset type: manual poly modeling, quad draw, automatic
+  (ZRemesher, Quad Remesher), decimate plus cleanup, boolean and kitbash
+  cleanup.
+- Asset types: characters, hard-surface, environment props, vegetation,
+  modular kits.
+
+### G3.4 UV rules
+
+- Two-channel UVs: one set for textures, a second for lightmaps or decals.
+- Rules: no overlaps except mirrored seams, consistent texel density,
+  padding and gutters, UDIMs for large assets.
+
+### G3.5 Baking map set
+
+- Maps: normal (tangent and object), AO, curvature, position, thickness, ID,
+  cavity.
+- Bake from high to low poly: cage and ray distance, skew, one map set per
+  material.
+
+### G3.6 PBR map sets and engine packing
+
+- Sets: base color, metallic, roughness, normal, AO, height, emissive,
+  opacity.
+- Packing per engine: Unreal ORM (occlusion, roughness, metallic); Unity
+  mask map; Godot glTF metallic-roughness (G roughness, B metallic) with
+  occlusion separate.
+
+### G3.7 AI texturing (external)
+
+- Meshy, Tripo, Rodin as external services, outside the execution core.
+- Reference or text prompt to texture, then review and cleanup in the DCC;
+  provenance and licensing recorded.
+
+### G3.8 Compression and VRAM
+
+- BC7 for desktop, ASTC for mobile, BC5 for normals, ETC2 fallback.
+- Mip chains, VRAM budgets per platform, streaming, atlases and texture
+  arrays.
+
+### G3.9 LOD chains
+
+- Decimate (collapse, planar, ratio), LOD groups and screen-size
+  thresholds, impostors, Nanite for dense static meshes, HLOD.
+
+### G3.10 Execution core: Blender headless bpy
+
+- `blender --background --python`: operators versus the data API, `bmesh`,
+  scene setup, Cycles baking, glTF/FBX export, validation, logging and exit
+  codes.
+- Deterministic runs, one script per stage, a driver that runs the fixed
+  order and stops on the first failed exit code.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -382,7 +464,7 @@ doc `docs/roblox-toolchain.md` planned. Eleven groups, all enumerated.
 | linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
 | android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
-| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G, parts 1 and 2 |
+| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 
 ## Completeness counts
@@ -397,6 +479,7 @@ doc `docs/roblox-toolchain.md` planned. Eleven groups, all enumerated.
 | F | 9 (repo-derived) | 9 | pending | same |
 | G | 11 groups (part 1) + 10 areas (part 2) = 21 | 21 | delivered | full enumeration in G.1–G.11 and the part-2 addendum; all mapped to `1281e6f2` |
 | G2 | 11 (Roblox groups) | 11 | delivered | full enumeration in G2.1–G2.11; all mapped to `roblox-toolchain` `…-a4c3` |
+| G3 | 10 (modeling/texturing groups) | 10 | delivered | full enumeration in G3.1–G3.10; mapped to `game-toolchain` `1281e6f2` |
 
 ## Unverified register
 
@@ -408,6 +491,7 @@ doc `docs/roblox-toolchain.md` planned. Eleven groups, all enumerated.
 | G part-2 vendor tools (EAC, BattlEye, DAWs, BlendCap, DeepMotion, Rokoko, Slang/Naga, rating authorities) | unverified | Closed source or vendor-hosted; network checks blocked in this session | Vendor documentation and SDK access |
 | Roblox session id | unverified | Only the branch suffix `a4c3` is known | Session list from CodeDen |
 | G2 vendor anchors (Studio MCP, Open Cloud, MicroProfiler, DevEx, plugins) | unverified | Roblox docs are hosted at create.roblox.com, not GitHub; network checks were blocked in this session | Roblox documentation and Open Cloud keys |
+| G3 vendor tools (ZBrush, Maya, Houdini, Nomad) and AI texturing (Meshy, Tripo, Rodin) | unverified | Closed source or external services; no public repository anchor | Vendor documentation and accounts |
 
 ## GitHub enumeration
 
@@ -478,4 +562,6 @@ Unverified anchors:
   `1281e6f2`; G now enumerates 21 areas.
 - Added Source G2 (Roblox pipeline) as its own source alongside G and mapped
   it to `roblox-toolchain` `…-a4c3`.
+- Added Source G3 (3D modeling and texturing pipeline) and mapped it to
+  `game-toolchain` `1281e6f2`.
 
