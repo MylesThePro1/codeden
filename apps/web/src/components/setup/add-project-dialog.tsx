@@ -44,11 +44,11 @@ export function ProjectSourcePicker({
         s ? withCreatedProject(s, project) : s,
       );
       const facts = [
-        detected.github
-          ? `GitHub ${detected.github.owner}/${detected.github.repo}`
-          : detected.bitbucket
-            ? `Bitbucket ${detected.bitbucket.workspace}/${detected.bitbucket.repo}`
-            : null,
+        detected.github ? `GitHub ${detected.github.owner}/${detected.github.repo}` : null,
+        detected.bitbucket
+          ? `Bitbucket ${detected.bitbucket.workspace}/${detected.bitbucket.repo}`
+          : null,
+        detected.gitlab ? `GitLab ${detected.gitlab.path}` : null,
         detected.packageManager ? `Detected ${detected.packageManager}` : null,
         detected.suggestedSetupCommands.length
           ? `suggested setup: ${detected.suggestedSetupCommands.join(" && ")}`
@@ -64,9 +64,9 @@ export function ProjectSourcePicker({
   const valid =
     source === "folder"
       ? Boolean(folder)
-      : /^((https:\/\/|git@)(github\.com|bitbucket\.org)[:/].+\/.+|[\w.-]+\/[\w.-]+)$/.test(
-          url.trim(),
-        );
+      : // Any git URL the server accepts (GitHub, Bitbucket, GitLab and others), or owner/repo.
+        /^(https?:\/\/|ssh:\/\/|git@[\w.-]+:)\S+$/.test(url.trim()) ||
+        /^[\w.-]+\/[\w.-]+$/.test(url.trim());
 
   return (
     // In a height-capped dialog the sources scroll and the submit row stays in view.

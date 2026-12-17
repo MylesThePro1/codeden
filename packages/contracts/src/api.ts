@@ -18,6 +18,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { GitLabRepo } from "./gitlab";
 import { SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
@@ -85,6 +86,12 @@ export const ProjectDetection = z.object({
   github: GitHubRepo.nullable(),
   /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
   bitbucket: BitbucketRepo.nullable().default(null),
+  /**
+   * GitLab coordinates when `origin` is on GitLab (gitlab.com or a self-hosted host). Additive
+   * to `github`: in this slice GitLab is a read-only forge beside the GitHub flow, not a
+   * project kind of its own (see `docs/gitlab.md`).
+   */
+  gitlab: GitLabRepo.nullable().default(null),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -788,8 +795,8 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser, Node.js
- * and `processes` (process listing, which leftover clean-up depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `glab`, `git`, the browser,
+ * Node.js and `processes` (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -798,6 +805,7 @@ export const SetupToolId = z.enum([
   "cursor",
   "antigravity",
   "gh",
+  "glab",
   "git",
   "browser",
   "node",
@@ -807,9 +815,17 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`).
+ * `agent login`; `antigravity` runs `agy login`; `glab` runs `glab auth login`).
  */
-export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "antigravity", "gh"]);
+export const LoginToolId = z.enum([
+  "claude",
+  "codex",
+  "opencode",
+  "cursor",
+  "antigravity",
+  "gh",
+  "glab",
+]);
 export type LoginToolId = z.infer<typeof LoginToolId>;
 
 /** A command the UI runs in its embedded terminal to fix a check (§14 step 3). */

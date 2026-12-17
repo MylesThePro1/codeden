@@ -47,6 +47,7 @@ export * from "./factory-spot-checks";
 export * from "./factory-step-times";
 export * from "./form-answers";
 export * from "./github";
+export * from "./gitlab";
 export * from "./goal";
 export * from "./hook-output";
 export * from "./hooks";

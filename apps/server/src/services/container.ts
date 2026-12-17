@@ -32,6 +32,8 @@ import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
+import { GitLabService } from "./gitlab/gitlab-service";
+import { Glab } from "./gitlab/glab";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
@@ -124,7 +126,7 @@ export interface ServicesOptions {
   sandboxes?: SandboxService;
   secrets: SecretStore;
   exec?: Exec;
-  /** Finds claude, codex and gh for the setup checks (tests fake it with `exec`). */
+  /** Finds claude, codex, gh and glab for the setup checks (tests fake it with `exec`). */
   locate?: Locate;
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
@@ -258,6 +260,8 @@ export interface AppServices {
   github: GithubService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
   bitbucket: BitbucketService;
+  /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
+  gitlab: GitLabService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -611,6 +615,14 @@ export function createServices(opts: ServicesOptions): AppServices {
       tick: (projectId) => services.factory.checkNow(projectId),
     }),
     ...opts.github,
+    log: opts.log,
+  });
+  // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
+  const gitlab = new GitLabService({
+    glab: new Glab({ exec }),
+    projects: () => projects.list({ includeArchived: true }),
+    exec,
+    env: process.env,
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
@@ -1047,6 +1059,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     github,
     bitbucket,
+    gitlab,
     orchestration,
     incomeGoal,
     automations,

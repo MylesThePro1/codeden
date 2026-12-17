@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@codeden/contracts";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
+import { gitLabRepoFromRemote, gitlabHostsFromEnv } from "../gitlab/detect";
 
 /** Remove credentials embedded in URLs (`https://user:token@host`). */
 export function redactUrls(text: string): string {
@@ -159,6 +160,7 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     remoteUrl: null,
     github: null,
     bitbucket: null,
+    gitlab: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -190,7 +192,7 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
 export async function detectProject(
   exec: Exec,
   dir: string,
-  opts: { askOrigin?: boolean } = {},
+  opts: { askOrigin?: boolean; gitlabHosts?: readonly string[] } = {},
 ): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
   const base = baseDetection(dir, root);
@@ -206,6 +208,7 @@ export async function detectProject(
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
   const bb = remoteUrl ? parseBitbucketRemote(remoteUrl) : null;
+  const gitlabHosts = opts.gitlabHosts ?? gitlabHostsFromEnv();
   return {
     ...base,
     remoteUrl,
@@ -214,5 +217,6 @@ export async function detectProject(
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
     bitbucket:
       bb && remoteUrl ? { ...bb, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    gitlab: remoteUrl ? gitLabRepoFromRemote(remoteUrl, defaultBranch, gitlabHosts) : null,
   };
 }

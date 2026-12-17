@@ -29,6 +29,7 @@ const detected = {
     remoteUrl: "https://github.com/acme/codeden.git",
     defaultBranch: "main",
   },
+  gitlab: null,
   defaultBranch: "main",
   currentBranch: "main",
   packageManager: "pnpm",

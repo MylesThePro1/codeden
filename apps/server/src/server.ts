@@ -104,7 +104,7 @@ export interface StartServerOptions {
   utility?: UtilityService;
   /** Runs CLI tools (detection, git); injectable for tests. */
   exec?: Exec;
-  /** Finds claude, codex and gh for the setup checks; injectable for tests. */
+  /** Finds claude, codex, gh and glab for the setup checks; injectable for tests. */
   locate?: Locate;
   /**
    * Picks up PATH changes before a setup re-check (default: the Windows registry's `Path`).
