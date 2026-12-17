@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checksOf, PROJECT_CONFIG_FORMAT, parseProjectConfig } from "../src";
+import { checksOf, hookMatches, PROJECT_CONFIG_FORMAT, parseProjectConfig } from "../src";
 
 const parse = (value: unknown) => parseProjectConfig(JSON.stringify(value));
 
@@ -33,8 +33,41 @@ describe("parseProjectConfig", () => {
     expect(parseProjectConfig("{ checks: [] }").problems[0]).toMatch(/^not valid JSON/);
   });
 
+  it("reads hooks, and refuses a malformed one", () => {
+    const { config } = parse({
+      hooks: [
+        { event: "post_tool", command: "pnpm lint", matcher: "Edit" },
+        { event: "turn_end", command: "echo done", timeoutSec: 30 },
+      ],
+    });
+    expect(config?.hooks).toEqual([
+      { event: "post_tool", command: "pnpm lint", matcher: "Edit" },
+      { event: "turn_end", command: "echo done", timeoutSec: 30 },
+    ]);
+    // An unknown event, a bad timeout or an unknown key invalidates the whole file, as checks do.
+    expect(parse({ hooks: [{ event: "on_save", command: "x" }] }).config).toBeNull();
+    expect(
+      parse({ hooks: [{ event: "turn_end", command: "x", timeoutSec: 0 }] }).config,
+    ).toBeNull();
+    expect(parse({ hooks: [{ event: "turn_end", command: "x", shell: true }] }).config).toBeNull();
+  });
+
+  it("matches post_tool hooks by tool name", () => {
+    const hook = { event: "post_tool" as const, command: "x" };
+    expect(hookMatches(hook, "Bash")).toBe(true);
+    expect(hookMatches({ ...hook, matcher: "Edit" }, "edit")).toBe(true);
+    expect(hookMatches({ ...hook, matcher: "Edit" }, "Bash")).toBe(false);
+  });
+
   it("describes every key of the format", () => {
-    for (const key of ["setup", "devServer", "defaultProvider", "checks", "maxConcurrentBuilds"]) {
+    for (const key of [
+      "setup",
+      "devServer",
+      "defaultProvider",
+      "checks",
+      "maxConcurrentBuilds",
+      "hooks",
+    ]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }
   });

@@ -30,6 +30,7 @@ import type { BackgroundRegistry } from "./workspace/background";
 import type { CheckRunner } from "./workspace/checks";
 import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
+import type { HookRunner } from "./workspace/hooks";
 import { removeWithLeftovers, stopWithLeftovers } from "./workspace/leftover-processes";
 import { inspectWorkspace } from "./workspace/recovery";
 import { prepareWorkspace } from "./workspace/worktree";
@@ -51,6 +52,8 @@ export interface RunnerCore {
   files: WorkspaceFsHost;
   /** `check.*`: a session's project checks (§9 Project checks). */
   checks: CheckRunner;
+  /** `hook.*`: a session's project hooks (§9.1), with their own slot, never a check's. */
+  hooks: HookRunner;
   /** `background.*`: runner-owned background commands (#86, §7.1). */
   backgrounds: BackgroundRegistry;
   /** The docker CLI, to take down Compose projects agents left in worktrees (#704); null: none. */
@@ -255,6 +258,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "session.stop": {
       core.checks.cancel(command.sessionId);
+      core.hooks.cancel(command.sessionId);
       // The session's background trees go with it, explicitly (#86): no orphans for the
       // leftover sweep to miss on Windows once the provider tree is gone.
       await core.backgrounds.stopSession(command.sessionId);
@@ -285,6 +289,11 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return core.checks.run(command);
     case "check.cancel":
       return { cancelled: core.checks.cancel(command.sessionId) };
+
+    case "hook.run":
+      return core.hooks.run(command);
+    case "hook.cancel":
+      return { cancelled: core.hooks.cancel(command.sessionId) };
 
     case "background.start":
       return core.backgrounds.start(command);

@@ -14,6 +14,7 @@ import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
+import { projectSkillsNote } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
@@ -743,7 +744,8 @@ export class SessionLauncher {
     // Durable project memory (#84) rides the base prompt: it only has to reach the first
     // prompt, unlike the token saver note, which must hold for the whole conversation.
     const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
-    const withMemory = memory ? `${base}\n\n${memory}` : base;
+    const skills = projectSkillsNote(session.cwd);
+    const withMemory = [base, memory, skills].filter(Boolean).join("\n\n");
     const settings = this.deps.tokenSaver?.();
     if (!settings) return withMemory;
     const provider = runnerForSession(this.deps, session.id)

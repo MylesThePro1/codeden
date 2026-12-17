@@ -338,6 +338,7 @@ async function startOwnedServer(
   services.autoRetry.start();
   services.limited.start();
   services.checksLoop.start();
+  services.hooksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
@@ -520,6 +521,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.limited.stop();
       services.checksLoop.stop();
+      services.hooksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();
