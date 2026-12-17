@@ -12,9 +12,10 @@ import { endProcessesInside } from "../process/worktree-processes";
 import { prepareClone } from "./clone";
 import { PROJECT_CONFIG_PATH, readProjectConfig } from "./project-config";
 import { recoverCheckout } from "./recovery";
-import { forgetWorktree, removeWorkspace, worktreeState } from "./removal";
+import { forgetWorktree, removeWorkspace } from "./removal";
 import { runSetup, type SetupStep } from "./setup";
 import { discardFolder, isManagedWorktreePath } from "./trash";
+import { worktreeState } from "./worktree-state";
 
 export interface WorkspaceContext {
   home: string;

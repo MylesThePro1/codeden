@@ -23,6 +23,8 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
+import { GoalVerdict, SessionGoal } from "./goal";
+import { MemoryEntry } from "./memory";
 import { ConflictRecord, Notice } from "./orchestration";
 import { ProjectGroup } from "./project-groups";
 import { PtyId } from "./runner/commands";
@@ -92,6 +94,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("session.updated", z.object({ session: Session })),
   globalEvent("inbox.created", z.object({ item: InboxItem })),
   globalEvent("inbox.updated", z.object({ item: InboxItem })),
+  /** A staged/durable/rejected memory entry (#84), upserted into its projection. */
+  globalEvent("memory.entry", z.object({ entry: MemoryEntry })),
   globalEvent("automation.saved", z.object({ automation: Automation })),
   globalEvent("automation.deleted", z.object({ automationId: Id })),
   globalEvent("automation_run.updated", z.object({ run: AutomationRun })),
@@ -146,6 +150,22 @@ export const EventEnvelope = z.discriminatedUnion("type", [
     "message.dequeued",
     z.object({ sessionId: Id, messageId: Id, reason: z.enum(["sent", "dropped", "deleted"]) }),
   ),
+  /** A verified goal was set on a session (#85); the goal itself is on the session row too. */
+  globalEvent("goal.set", z.object({ sessionId: Id, goal: SessionGoal })),
+  /** The verifier judged a turn's evidence against the goal's objective (#85). */
+  globalEvent(
+    "goal.verified",
+    z.object({ sessionId: Id, goal: SessionGoal, verdict: GoalVerdict }),
+  ),
+  /** The verifier passed the objective on evidence: the goal is complete (#85). */
+  globalEvent("goal.completed", z.object({ sessionId: Id, goal: SessionGoal })),
+  /** A hard cap (tokens, rounds or the factory daily budget) stopped the goal loop (#85). */
+  globalEvent(
+    "goal.budget_spent",
+    z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() }),
+  ),
+  /** The goal could not be verified (no usable verdict, or a data-policy refusal) (#85). */
+  globalEvent("goal.failed", z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() })),
   /** A queued message's text was edited before delivery; its attachments stay. */
   globalEvent(
     "message.edited",

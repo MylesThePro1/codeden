@@ -44,6 +44,7 @@ import { notFound } from "../errors";
 import type { RoleFallback } from "../orchestration/role-fallback";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
+import type { LaunchFork } from "./launcher";
 import type { UnansweredStart } from "./unanswered-start";
 
 /** Session ids per query of `modelsOf`, so no query has too many parameters. */
@@ -58,6 +59,8 @@ export interface PendingStart {
   workspace: WorkspaceRequest;
   /** Starts tried while the runner was draining or away, for the retry backoff (#27). */
   attempts?: number;
+  /** A fork's plan, for a launch held before its worktree was made. */
+  fork?: LaunchFork;
 }
 
 /**
@@ -231,6 +234,11 @@ export class SessionRepo {
     return session;
   }
 
+  /** Append a goal audit event (#85) beside the `session.updated` its change already wrote. */
+  appendGoalEvent(event: NewEvent): void {
+    this.store.append([event]);
+  }
+
   setStartMeta(id: string, change: (meta: StoredStartMeta | null) => StoredStartMeta): void {
     const meta = change(this.find(id)?.startMeta ?? null);
     // Not an event-log write, so it retries the one statement itself on contention.
@@ -387,6 +395,40 @@ export class SessionRepo {
       )
       .get();
     return (row?.n ?? 0) > 0;
+  }
+
+  /**
+   * Agent sessions in a turn right now (running, or blocked on the user), across every
+   * project: what the shared turn limit counts as holding a slot (#3).
+   */
+  inTurn(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.role, "agent"), inArray(sessions.status, ["running", "waiting"])))
+      .orderBy(asc(sessions.createdAt))
+      .all()
+      .map(rowToSession);
+  }
+
+  /** Sessions waiting for a shared turn slot (#3), as a restart left them on their workspace. */
+  waitingForTurn(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(
+        inArray(sessions.status, [
+          "created",
+          "queued",
+          "starting",
+          "idle",
+          "interrupted",
+          "failed",
+        ]),
+      )
+      .all()
+      .map(rowToSession)
+      .filter((s) => s.workspace?.waiting?.kind === "turn");
   }
 
   /**

@@ -2,12 +2,15 @@ import { existsSync } from "node:fs";
 import { availableParallelism, freemem } from "node:os";
 import type {
   AgentEvent,
+  McpServerConfig,
   Role,
   RunnerCommandOf,
   RunnerEvent,
   RunnerSessionInfo,
+  SessionOptions,
 } from "@codeden/contracts";
 import {
+  type ProviderAdapter,
   type ProviderRegistry,
   type ProviderSession,
   ProviderSessionError,
@@ -15,6 +18,7 @@ import {
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
+import type { LazyMcpHost } from "./mcp/lazy-host";
 import { agentSessionOptions } from "./session-env";
 
 export { CommandError };
@@ -36,6 +40,8 @@ interface Hosted {
   turnCutOff: boolean;
   /** `compact` asked for a compaction: the next root turn to start is it (`kind: "compact"`). */
   compactPending?: boolean;
+  /** A goal continue message (#85) is on its way: the next root turn is it (`kind: "goal"`). */
+  goalPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
   /** Its process was released while idle (#99); the next send reopens it through resume. */
@@ -55,6 +61,16 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /**
+   * The lazy MCP host (#92), loaded on first use (its MCP client SDK must not slow runner start),
+   * for providers with `capabilities.mcpLazyStart`: their injected stdio servers are handed to
+   * the host and reach the provider as HTTP endpoints instead, started on first tool call.
+   */
+  lazyMcp?: {
+    load: () => Promise<LazyMcpHost>;
+    peek: () => LazyMcpHost | undefined;
+    baseUrl: () => string;
+  };
   /**
    * Idle time after which a hosted session suspends (#99), when its start options don't say.
    * Default 15 minutes. The server sends `SessionOptions.idleSuspendMs` per session (0 for
@@ -227,7 +243,8 @@ export class SessionHost {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options));
+        const options = await this.sessionOptions(adapter, cmd);
+        opened = await adapter.openSession(options);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
@@ -254,6 +271,7 @@ export class SessionHost {
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
+        ...(cmd.input?.goalRound !== undefined ? { goalPending: true } : {}),
         suspended: false,
         lastActivityAt: this.now(),
         idleSuspendMs: this.idleSuspendMsFor(cmd.options),
@@ -277,6 +295,47 @@ export class SessionHost {
     return { resumeToken: session.resumeToken() ?? null };
   }
 
+  /**
+   * Options for opening a session: the server's (with `CI=true`, see `agentSessionOptions`),
+   * with injected stdio MCP servers handed to the lazy host when the provider declares
+   * `mcpLazyStart` (#92): the provider then sees HTTP endpoints and no server process runs
+   * until a tool is actually called. HTTP servers (CodeDen's own) pass through untouched.
+   */
+  private async sessionOptions(
+    adapter: ProviderAdapter,
+    cmd: RunnerCommandOf<"session.start">,
+  ): Promise<SessionOptions> {
+    const options = agentSessionOptions(cmd.options);
+    const lazy = this.opts.lazyMcp;
+    if (!lazy || !adapter.capabilities().mcpLazyStart) return options;
+    if (!options.mcpServers.some((s) => s.transport === "stdio")) return options;
+    const host = await lazy.load();
+    const budget = adapter.capabilities().mcpOutputBudget ? undefined : Number.POSITIVE_INFINITY;
+    const base = lazy.baseUrl();
+    const mcpServers = options.mcpServers.map((server): McpServerConfig => {
+      if (server.transport === "http") return server;
+      const token = host.register(
+        options.sessionId,
+        {
+          name: server.name,
+          command: server.command,
+          args: server.args,
+          env: server.env ?? {},
+          cwd: options.cwd,
+          artifactsDir: options.artifactsDir,
+        },
+        budget,
+      );
+      return {
+        transport: "http",
+        name: server.name,
+        url: `${base}/${options.sessionId}/${encodeURIComponent(server.name)}`,
+        headers: { Authorization: `Bearer ${token}` },
+      };
+    });
+    return { ...options, mcpServers };
+  }
+
   /** Its suspend threshold: the start options' own, else the host default unless its role is exempt. */
   private idleSuspendMsFor(options: RunnerCommandOf<"session.start">["options"]): number {
     if (options.idleSuspendMs !== undefined) return options.idleSuspendMs;
@@ -295,15 +354,18 @@ export class SessionHost {
     hosted.suspended = false;
     this.touch(hosted);
     await hosted.checkpointChain;
-    // A message's turn is work, never a compaction.
+    // A message's turn is work, never a compaction; a goal continue turn is a goal turn.
     const compactPending = hosted.compactPending;
+    const goalPending = hosted.goalPending;
     hosted.compactPending = false;
+    hosted.goalPending = cmd.input.goalRound !== undefined;
     try {
       await hosted.session.send(cmd.input);
     } catch (error) {
       // The server queues the message behind the running turn instead of failing the session.
       if (error instanceof ProviderSessionError && error.code === "turn_running") {
         hosted.compactPending = compactPending;
+        hosted.goalPending = goalPending;
         throw new CommandError("turn_running", error.message);
       }
       throw error;
@@ -446,7 +508,14 @@ export class SessionHost {
     if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
     hosted.closeReason ??= reason;
     hosted.state = "closing";
-    await hosted.session.close();
+    try {
+      await hosted.session.close();
+    } finally {
+      // The session's lazy MCP servers end with it (#92) even when close() fails: a host never
+      // loaded has nothing to stop, and no started server is left behind either way.
+      const lazy = this.opts.lazyMcp?.peek();
+      if (lazy) await lazy.release(sessionId).catch(() => undefined);
+    }
     await hosted.checkpointChain;
   }
 
@@ -644,6 +713,14 @@ export class SessionHost {
       hosted.compactPending = false;
       hosted.compactTurnId = event.turnId;
       return { ...event, kind: "compact" };
+    }
+    if (
+      hosted.goalPending &&
+      event.type === "turn.started" &&
+      event.threadId === hosted.rootThreadId
+    ) {
+      hosted.goalPending = false;
+      return { ...event, kind: "goal" };
     }
     if (
       hosted.drainInterrupted &&

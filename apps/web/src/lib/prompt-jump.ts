@@ -8,7 +8,7 @@ export function promptJumpMatches<T extends { text: string }>(
   const out: number[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (item && item.text.toLowerCase().includes(q)) out.push(i);
+    if (item?.text.toLowerCase().includes(q)) out.push(i);
   }
   return out;
 }

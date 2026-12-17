@@ -28,7 +28,12 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@codeden/contracts";
-import { isActiveSession, type Project, projectBlocksTraining } from "@codeden/contracts";
+import {
+  isActiveSession,
+  newSessionGoal,
+  type Project,
+  projectBlocksTraining,
+} from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
@@ -36,6 +41,7 @@ import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -63,6 +69,7 @@ import { freezeAppTest, freezeChecks, roundAfter, withRound } from "./checks";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
 import { planFork } from "./fork";
+import { TERMINAL_GOAL_STATES } from "./goal";
 import { planHandoff } from "./handoff";
 import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
@@ -73,11 +80,12 @@ import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
-import type { SessionRepo, StoredStartMeta } from "./repo";
+import type { PendingStart, SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import { performRewind, rewindPreview, rewindRefusal } from "./rewind";
 import { sweepStalledStarts as sweepStarts } from "./start-progress";
 import { startWorkspace } from "./start-workspace";
+import { isTurnLimitError, type SharedTurnLimit, turnLimitError } from "./turn-limit";
 
 export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
@@ -94,6 +102,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   tokens: Pick<McpTokenStore, "revokeSession">;
   /** Writes the summary in a handoff's brief (§7.4); without it the brief quotes the last reply. */
   utility?: Pick<UtilityService, "handoffSummary">;
+  /**
+   * The pre-compaction memory flush (#84): distils staged entries before a compaction runs.
+   * Additive only — a flush that is off, empty or failing never changes compaction.
+   */
+  memory?: Pick<MemoryService, "flushBeforeCompaction">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
   /**
@@ -109,6 +122,8 @@ export interface SessionServiceDeps extends RunnerDeps {
    * hasn't reached it yet (#425). Without it, starts trust the record as it is.
    */
   projectChecks?: Pick<ProjectRedetector, "current">;
+  /** The shared turn limit across all projects (#3); without it every turn starts at once. */
+  turnLimit?: SharedTurnLimit;
   /** Server log sink for the may-train opt-in audit line (#81); stderr when unset. */
   log?: (message: string) => void;
 }
@@ -128,8 +143,8 @@ export interface CheckRuns {
 
 /** What the session service needs from the background registry (`BackgroundCommands`, #86). */
 export interface BackgroundRuns {
-  /** Kill the session's background trees between turns; true when any were running. */
-  stopIfIdle(sessionId: string): Promise<boolean>;
+  /** Kill the session's background trees for a Stop; true when any were running. */
+  stopForInterrupt(sessionId: string): Promise<boolean>;
 }
 
 const BUSY = new Set(["running", "waiting"]);
@@ -190,6 +205,28 @@ export class SessionService {
    * or title.
    */
   async update(id: string, req: UpdateSessionRequest): Promise<Session> {
+    if (req.goal !== undefined || req.goalState !== undefined) {
+      const session = this.deps.repo.get(id);
+      if (session.role !== "agent") {
+        throw badRequest("A verified goal can only be set on an agent session", "goal_not_agent");
+      }
+      if (req.goalState !== undefined && req.goal === undefined && !session.goal) {
+        throw badRequest("This session has no goal to change", "no_goal");
+      }
+      // Resuming an ended goal is refused: it would resurrect spent rounds and budget.
+      // Setting a new goal (req.goal) starts over deliberately instead.
+      if (
+        req.goalState === "active" &&
+        req.goal === undefined &&
+        session.goal &&
+        TERMINAL_GOAL_STATES.includes(session.goal.state)
+      ) {
+        throw badRequest(
+          `This goal has ended (${session.goal.state}); set a new goal instead of resuming it`,
+          "goal_terminal",
+        );
+      }
+    }
     if (req.untilChecksPass !== undefined || req.checkRounds !== undefined) {
       const session = this.deps.repo.get(id);
       if (session.role !== "agent" || !session.checks?.commands.length) {
@@ -220,6 +257,19 @@ export class SessionService {
       }
     }
     const updated = await updateSession(this.deps.repo, this.runnerOf(id), id, req);
+    if (req.goal !== undefined && updated.goal) {
+      this.deps.repo.appendGoalEvent({
+        type: "goal.set",
+        sessionId: id,
+        payload: { sessionId: id, goal: updated.goal },
+      });
+    }
+    if (req.goalState === "stopped" || req.goalState === "paused") {
+      // A goal round already queued must not run one more turn after the stop/pause.
+      for (const queued of this.deps.outbox.list(id)) {
+        if (queued.input.goalRound !== undefined) this.deps.outbox.remove(queued, "dropped");
+      }
+    }
     if (req.model !== undefined) {
       // The label the new model was chosen under (#10), and queued messages may go again.
       this.deps.repo.setStartMeta(id, (m) => ({
@@ -333,6 +383,9 @@ export class SessionService {
     if (!project && req.role !== "orchestrator") {
       throw badRequest("projectId is required for this role", "project_required");
     }
+    if (req.goal !== undefined && req.role !== "agent") {
+      throw badRequest("A verified goal can only be set on an agent session", "goal_not_agent");
+    }
     // Refused before the conflict check: a worktree that can't be made is never queued either.
     const workspace = startWorkspace(req.workspace, project);
     const purpose = derivePurpose(req.purpose, req.input?.text);
@@ -412,6 +465,13 @@ export class SessionService {
         : {}),
     };
     repo.create(session, meta);
+    if (session.goal) {
+      this.deps.repo.appendGoalEvent({
+        type: "goal.set",
+        sessionId: session.id,
+        payload: { sessionId: session.id, goal: session.goal },
+      });
+    }
     if (mayTrain) this.noteMayTrainAllowed(session, { forceLog: true });
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
@@ -505,7 +565,7 @@ export class SessionService {
   /** Start a queued session whose blockers finished (called by the queue). */
   startQueued(session: Session): void {
     const meta = this.deps.repo.find(session.id)?.startMeta;
-    const pending = meta?.pending ?? { workspace: { mode: "worktree" as const } };
+    const pending: PendingStart = meta?.pending ?? { workspace: { mode: "worktree" } };
     this.deps.repo.setStartMeta(session.id, (m) => ({
       ...(m ?? meta ?? fallbackMeta()),
       pending: null,
@@ -523,7 +583,7 @@ export class SessionService {
       session.id,
       pending.input,
       pending.workspace,
-      undefined,
+      pending.fork,
       pending.attempts,
     );
   }
@@ -578,6 +638,12 @@ export class SessionService {
     try {
       await this.sendNow(session, req.input, from);
     } catch (error) {
+      // No shared turn slot yet: the message waits in the queue, in its place, and goes when
+      // one frees (the session already says why and where).
+      if (isTurnLimitError(error)) {
+        if (req.whenBusy === "reject") throw error;
+        return this.enqueue(id, req.input, from, place);
+      }
       if (error instanceof RunnerLoginRequired && from === "user") {
         const queued = this.enqueue(id, req.input, from, place);
         this.waitForLogin(id, error);
@@ -619,12 +685,23 @@ export class SessionService {
   }
 
   async interrupt(id: string): Promise<void> {
-    this.deps.repo.get(id);
+    const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
-    // Between turns, Stop ends the session's check run: no turn is running to interrupt.
-    if (await this.checkRuns?.cancel(id, "stopped")) return;
-    // …and its background trees (#86), which stopIfIdle only takes between turns.
-    if (await this.backgrounds?.stopIfIdle(id)) return;
+    // Stop ends the check run AND the background trees (#86 review): neither is skipped for
+    // the other. Between turns that is the whole request — a check run only ever happens
+    // between turns, so cancelling one also settles it. Backgrounds stopped during a turn
+    // fall through to the provider interrupt below, which still runs beside them.
+    let handled = false;
+    if (await this.checkRuns?.cancel(id, "stopped")) handled = true;
+    if (
+      (await this.backgrounds?.stopForInterrupt(id)) &&
+      !handled &&
+      session.status !== "running" &&
+      session.status !== "waiting"
+    ) {
+      handled = true;
+    }
+    if (handled) return;
     await this.runnerOf(id)
       .request({ name: "session.interrupt", sessionId: id })
       .catch((e) => {
@@ -647,9 +724,14 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // The memory flush runs first (#84): it distils staged entries from the transcript as it
+    // stands, and never throws into the compaction (its own failures are noticed separately).
+    await this.deps.memory?.flushBeforeCompaction(session).catch(() => undefined);
     // A model picked but not yet applied runs this compaction (it runs on the loaded
     // provider session, not through the next message's pending-config step).
     await applyPendingConfig(this.deps.repo, this.runnerOf(id), session);
+    const turnLimit = this.deps.turnLimit;
+    if (turnLimit && !turnLimit.admit(session)) throw turnLimitError(turnLimit.reason(id));
     this.delivering.add(id);
     try {
       await startCompaction(
@@ -658,6 +740,7 @@ export class SessionService {
       );
     } finally {
       this.delivering.delete(id);
+      this.deps.turnLimit?.release(id);
       // Messages that arrived meanwhile go once the compaction is over (or didn't start).
       if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
     }
@@ -787,14 +870,23 @@ export class SessionService {
     // live-looking approval card survives in the transcript either.
     this.deps.repo.cancelOpenRequests(id, true);
     this.deps.inbox.dismissRequestsForSession(id, "session stopped");
-    // A limited session's state ends with the stop (#89), whichever door stops it.
-    return this.deps.repo.update(id, (s) =>
-      FINISHED.has(s.status)
-        ? s.limited
-          ? { ...s, limited: null }
-          : s
-        : { ...s, status: "stopped", endedAt: new Date().toISOString(), limited: null },
-    );
+    return this.deps.repo.update(id, (s) => {
+      // A stopped session's goal stops with it (#85): nothing verifies or continues it.
+      const goal =
+        s.goal &&
+        (s.goal.state === "active" || s.goal.state === "paused" || s.goal.state === "verifying")
+          ? (() => {
+              const { pausedReason: _reason, ...rest } = s.goal;
+              return { ...rest, state: "stopped" as const };
+            })()
+          : s.goal;
+      const withGoal = goal !== s.goal ? { ...s, goal } : s;
+      // A limited session's state ends with the stop (#89), whichever door stops it.
+      const withLimited = withGoal.limited ? { ...withGoal, limited: null } : withGoal;
+      return FINISHED.has(s.status)
+        ? withLimited
+        : { ...withLimited, status: "stopped", endedAt: new Date().toISOString(), limited: null };
+    });
   }
 
   /**
@@ -855,6 +947,11 @@ export class SessionService {
     try {
       await this.sendNow(session, next.input, next.from);
     } catch (error) {
+      if (isTurnLimitError(error)) {
+        // Held behind the line: the wait is on the session, and the slot's release retries it.
+        this.deps.outbox.restore(next);
+        return;
+      }
       if (isTurnRunningError(error)) {
         this.deps.outbox.restore(next);
         this.flushIfSettled(id);
@@ -903,6 +1000,60 @@ export class SessionService {
   }
 
   /**
+   * A shared turn slot is free for this waiting session (#3): start its held launch, or deliver
+   * its queued message. Called by `SharedTurnLimit`; a still-conflicting start keeps waiting.
+   */
+  onTurnSlot(id: string): void {
+    const found = this.deps.repo.find(id);
+    if (!found) return;
+    const session = found.session;
+    if (found.startMeta?.pending) {
+      // A start that waited for conflicting work checks it again; a fork or handoff does not
+      // (it continues its source, whose work key and scope it keeps).
+      if (found.startMeta.queuedBehind.length > 0) {
+        // The queue's own rule: a session later in it doesn't block this one, or two starts
+        // waiting on each other would never begin.
+        const queued = this.deps.repo.queued();
+        const index = queued.findIndex((s) => s.id === id);
+        const later = new Set(queued.slice(index + 1).map((s) => s.id));
+        const others = this.deps.repo
+          .activeWork(session.projectId)
+          .filter((w) => w.id !== id && !later.has(w.id));
+        if (findConflicts({ workKey: session.workKey, scope: session.scope }, others).length > 0)
+          return;
+      }
+      this.startQueued(session);
+      return;
+    }
+    if (this.deps.outbox.count(id) > 0) {
+      void this.flushOutbox(id).catch(() => undefined);
+      return;
+    }
+    this.deps.turnLimit?.forget(id);
+  }
+
+  /** A session's status settled (a turn ended or never started): pass its slot on (#3). */
+  turnSettled(id: string): void {
+    if (this.delivering.has(id) || this.launching.has(id)) return;
+    this.deps.turnLimit?.release(id);
+  }
+
+  /** The shared turn limit setting changed: read the machine again and retry waiting turns. */
+  turnLimitChanged(): void {
+    const limit = this.deps.turnLimit;
+    if (!limit) return;
+    void limit.sample().then(() => limit.pump());
+  }
+
+  /** Drop a turn wait with nothing left to start (its last queued message was deleted). */
+  forgetTurnWait(id: string): void {
+    const found = this.deps.repo.find(id);
+    if (!found || found.startMeta?.pending) return;
+    if (this.deps.outbox.count(id) > 0) return;
+    this.deps.turnLimit?.forget(id);
+  }
+
+  /**
    * Re-open a session whose turn was cut off by a runner restart and tell the agent to carry
    * on (§4.2). Resumes through the provider's resume token. A message already on its way
    * re-opens it (a PM or the factory wrote to it first), so nothing is sent: a second resume
@@ -912,7 +1063,14 @@ export class SessionService {
     if (this.delivering.has(id)) return;
     const session = this.deps.repo.get(id);
     if (inArchivedProject(this.deps.projects, session) || isArchivedRoleSession(session)) return;
-    await this.sendNow(session, { text, attachments: [], from: "codeden" }, "codeden");
+    const input: UserInput = { text, attachments: [], from: "codeden" };
+    try {
+      await this.sendNow(session, input, "codeden");
+    } catch (error) {
+      // No shared turn slot: keep the message in the queue, which the slot's release delivers.
+      if (!isTurnLimitError(error)) throw error;
+      this.deps.outbox.push(id, input, "codeden");
+    }
   }
 
   sessionsWithQueuedMessages(): string[] {
@@ -1014,11 +1172,15 @@ export class SessionService {
         "Another task is using this checkout. Wait for it to finish or fork it.",
         "workspace_busy",
       );
+    // One of the shared slots across every project (#3), or a wait that says why and where.
+    const turnLimit = this.deps.turnLimit;
+    if (turnLimit && !turnLimit.admit(session)) throw turnLimitError(turnLimit.reason(session.id));
     this.delivering.add(session.id);
     try {
       // A new message takes over from a check run; the loop's own message comes after its run.
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
+      this.countGoalRound(session.id, raw, from);
       const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
       try {
         await this.deliver(session, this.forRunner(session, decorated.input));
@@ -1029,10 +1191,26 @@ export class SessionService {
       decorated.delivered?.();
     } finally {
       this.delivering.delete(session.id);
+      // Its slot passes on to the line before this session's own next message tries again.
+      this.deps.turnLimit?.release(session.id);
       // The turn may have ended before the runner's answer: the flush its end triggered found
       // this delivery in flight and skipped, so nothing else would send what queued up.
       if (this.deps.outbox.count(session.id) > 0) this.flushIfSettled(session.id);
     }
+  }
+
+  /**
+   * The goal loop's round count follows its own message on its way to the session (#85).
+   * Only CodeDen's own messages count, and the count never goes down: a crafted
+   * `goalRound` on a client message cannot reset the round cap.
+   */
+  private countGoalRound(id: string, input: UserInput, from: QueueSender): void {
+    if (input.goalRound === undefined) return;
+    if (from !== "codeden" && input.from !== "codeden") return;
+    const round = input.goalRound;
+    this.deps.repo.update(id, (s) =>
+      s.goal && round > s.goal.round ? { ...s, goal: { ...s.goal, round } } : s,
+    );
   }
 
   /** The checks loop's round count follows a message on its way to the session (`roundAfter`). */
@@ -1164,17 +1342,62 @@ export class SessionService {
     fork?: LaunchFork,
     attempts?: number,
   ) {
+    if (this.launching.has(id)) return;
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
-    const promise = this.deps.launcher
-      .launch(id, {
-        input: prepared,
+    const promise = this.launchAdmitted(id, prepared, workspace, fork, attempts).finally(() =>
+      this.launching.delete(id),
+    );
+    this.launching.set(id, promise);
+  }
+
+  /**
+   * Launch once a shared turn slot is free (#3). Without one the start stays queued, with its
+   * plan kept in `pending`, and says why and its place in line; a slot's release starts it.
+   */
+  private async launchAdmitted(
+    id: string,
+    input: UserInput | undefined,
+    workspace: WorkspaceRequest,
+    fork?: LaunchFork,
+    attempts?: number,
+  ): Promise<void> {
+    // A launch with nothing to run (no message, no handoff brief) starts no turn: no slot.
+    const turn = input !== undefined || !!this.deps.repo.find(id)?.startMeta?.handoffBrief;
+    if (turn && !this.deps.turnLimit?.admit(this.deps.repo.get(id))) {
+      this.holdStart(id, input, workspace, fork);
+      return;
+    }
+    try {
+      await this.deps.launcher.launch(id, {
+        input,
         workspace,
         ...(fork ? { fork } : {}),
         ...(attempts ? { attempts } : {}),
-      })
-      .finally(() => this.launching.delete(id));
-    this.launching.set(id, promise);
+      });
+    } finally {
+      if (turn) this.deps.turnLimit?.release(id);
+    }
+  }
+
+  /** Keep a start held by the shared turn limit: its plan waits in `pending` for a slot. */
+  private holdStart(
+    id: string,
+    input: UserInput | undefined,
+    workspace: WorkspaceRequest,
+    fork?: LaunchFork,
+  ): void {
+    const session = this.deps.repo.get(id);
+    this.deps.repo.setStartMeta(id, (m) => ({
+      ...(m ?? fallbackMeta()),
+      pending: {
+        ...m?.pending,
+        ...(input ? { input: this.externalize(session, input) } : {}),
+        workspace,
+        ...(fork ? { fork } : {}),
+      },
+    }));
+    this.deps.repo.update(id, (s) => (s.status === "queued" ? s : { ...s, status: "queued" }));
   }
 
   /** A session of a `docker` project that has no container (its start failed). */
@@ -1375,6 +1598,8 @@ export class SessionService {
         untilPass: req.untilChecksPass,
         maxRounds: req.checkRounds,
       }),
+      // A verified goal from the first turn on (#85).
+      ...(req.goal ? { goal: newSessionGoal(req.goal, now) } : {}),
       appTest: freezeAppTest(project?.path, req.role),
       status: work.queued ? "queued" : "starting",
       cwd: project?.path ?? ".",

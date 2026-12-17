@@ -1,12 +1,20 @@
 import type { EventEnvelope, NewEvent } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
-import { automationToRow, inboxToRow, projectToRow, runToRow, sessionToRow } from "../db/rows";
+import {
+  automationToRow,
+  inboxToRow,
+  memoryToRow,
+  projectToRow,
+  runToRow,
+  sessionToRow,
+} from "../db/rows";
 import {
   appTestRuns,
   artifacts,
   automationRuns,
   automations,
   inboxItems,
+  memoryEntries,
   projects,
   sessions,
 } from "../db/schema";
@@ -66,6 +74,14 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "session.updated": {
       const row = sessionToRow(e.payload.session);
       tx.insert(sessions).values(row).onConflictDoUpdate({ target: sessions.id, set: row }).run();
+      return [];
+    }
+    case "memory.entry": {
+      const row = memoryToRow(e.payload.entry);
+      tx.insert(memoryEntries)
+        .values(row)
+        .onConflictDoUpdate({ target: memoryEntries.id, set: row })
+        .run();
       return [];
     }
     case "inbox.created":
@@ -164,6 +180,13 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "runner.disconnected":
     case "runner.draining":
       applyRunnerProjection(tx, e);
+      return [];
+    case "goal.set":
+    case "goal.verified":
+    case "goal.completed":
+    case "goal.budget_spent":
+    case "goal.failed":
+      // Audit only (#85): the goal itself rides on the session row via `session.updated`.
       return [];
     case "settings.updated":
     case "automation.updated":

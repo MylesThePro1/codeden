@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@codeden/contracts";
+import { messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -21,7 +21,9 @@ import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { budgetExceeded } from "./factory/policy";
 import { runnerAudit, runnerCheck } from "./factory/runner-audit";
+import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -30,6 +32,7 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -56,13 +59,15 @@ import {
 import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
-import { BackgroundCommands } from "./sessions/background-commands";
+import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
 import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
+import { GoalLoop } from "./sessions/goal-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
+import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { PrWatchService } from "./sessions/pr-watch";
@@ -73,11 +78,13 @@ import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
 import { StartSlots } from "./sessions/start-slots";
 import { StorageMeter } from "./sessions/storage-meter";
+import { SharedTurnLimit, type SharedTurnLimitDeps } from "./sessions/turn-limit";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { SystemUsageSampler } from "./system-usage";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -156,6 +163,8 @@ export interface ServicesOptions {
   autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
+  /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
+  turnLimit?: Pick<SharedTurnLimitDeps, "machine" | "retryMs">;
   /** Cross-provider delegation from a session (#88): cap and stall thresholds (defaults in contracts). */
   delegate?: Pick<
     DelegateServiceDeps,
@@ -183,6 +192,10 @@ export interface AppServices {
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
   sessions: SessionService;
+  /** The shared turn limit across every project and runner (#3). */
+  turnLimit: SharedTurnLimit;
+  /** One sampler for the System panel and the turn limit's machine reading. */
+  systemUsage: SystemUsageSampler;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -193,6 +206,8 @@ export interface AppServices {
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
+  /** Staged/durable project memory and its pre-compaction flush (#84). */
+  memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
@@ -234,6 +249,8 @@ export interface AppServices {
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
   generatedImages: GeneratedImages;
+  /** Full outputs of truncated MCP calls (#92): stored as artifacts and shown inline. */
+  mcpOutputs: McpOutputs;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
   /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
@@ -246,6 +263,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
+  goalLoop: GoalLoop;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
   backgrounds: BackgroundCommands;
   /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
@@ -310,6 +329,21 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
+  // The memory flush (#84): utility one-shots through the home runner (the shared OpenCode
+  // server included), its model gated at flush time; settings/providers read fresh per flush.
+  const memory = new MemoryService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    settings: () => opts.settings.get(),
+    providers: () => opts.runner.providers(),
+    oneShot: runnerMemoryOneShot(opts.runner),
+    // `usage` is created below; the flush only reads it when a compaction runs, by then it exists.
+    rateLimitWindows: () => usage.rateLimitWindows(),
+    inbox,
+    log: opts.log,
+  });
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
@@ -347,6 +381,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
       return {
@@ -365,6 +400,24 @@ export function createServices(opts: ServicesOptions): AppServices {
     onGithubChanged: (projectId) => github.sync.soon(projectId, { now: true }),
     log: opts.log,
   });
+  // One sampler for the System panel and for what Automatic may run on.
+  const systemUsage = new SystemUsageSampler();
+  const turnLimit = new SharedTurnLimit({
+    repo: sessionRepo,
+    settings: opts.settings,
+    machine:
+      opts.turnLimit?.machine ??
+      (async () => {
+        const usage = await systemUsage.sample();
+        return {
+          freeBytes: Math.max(0, usage.memory.totalBytes - usage.memory.usedBytes),
+          cores: usage.cpu.cores,
+        };
+      }),
+    onSlot: (id) => sessions?.onTurnSlot(id),
+    ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),
+    log: opts.log,
+  });
   sessions = new SessionService({
     repo: sessionRepo,
     store: opts.store,
@@ -379,8 +432,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     questions,
     tokens: mcpTokens,
     utility,
+    memory,
     sandboxes,
     projectChecks: redetector,
+    turnLimit,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
   });
@@ -426,6 +481,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     // Performance mode (#8): while session starts occupy the machine, background caps drop.
     busy: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
+    // The box-wide lane (#86 review): cores−1 unless CODEDEN_BACKGROUND_GLOBAL sizes it.
+    globalLimit: () => defaultBackgroundGlobalLimit(),
     artifacts,
     log: opts.log,
   });
@@ -452,6 +509,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     repo: sessionRepo,
     sessions,
+    turnSettled: (id) => sessions?.turnSettled(id),
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
@@ -642,6 +700,40 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  const goalLoop = new GoalLoop({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    providers: () => opts.runner.providers(),
+    settings: () => opts.settings.get(),
+    utility,
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // Verify waits for the checks loop's fresh run instead of judging the previous one.
+    checksRunning: (id) => checksLoop.isRunning(id),
+    // A factory session's goal stops with the project's daily factory budget (#85):
+    // the same spend and limits the factory loop pauses on.
+    factoryOverBudget: async (session) => {
+      if (!session.projectId || !isFactorySession(session)) return null;
+      let project: Project;
+      try {
+        project = projects.get(session.projectId);
+      } catch {
+        return null;
+      }
+      if (!project.factoryLimits) return null;
+      const status = await factory.status(session.projectId);
+      return budgetExceeded(status.spendToday, project.factoryLimits);
+    },
+    log: opts.log,
+  });
   const unwatchedApprovals = new UnwatchedApprovals({
     store: opts.store,
     repo: sessionRepo,
@@ -704,6 +796,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     redetector,
     sessionRepo,
     sessions,
+    turnLimit,
+    systemUsage,
     queue,
     lifecycle,
     recovery: new SessionRecovery({
@@ -716,6 +810,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     inbox,
+    memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,
       repo: sessionRepo,
@@ -792,6 +887,15 @@ export function createServices(opts: ServicesOptions): AppServices {
       runners,
       log: opts.log,
     }),
+    mcpOutputs: new McpOutputs({
+      db: opts.db,
+      store: opts.store,
+      repo: sessionRepo,
+      artifacts,
+      runner: opts.runner,
+      runners,
+      log: opts.log,
+    }),
     prFeedback: new PrFeedbackService({
       store: opts.store,
       repo: sessionRepo,
@@ -809,6 +913,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     checksLoop,
+    goalLoop,
     backgrounds,
     delegate,
     autoRetry: new AutoRetry({

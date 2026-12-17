@@ -74,6 +74,14 @@ export function isBusy(s: Session): boolean {
 }
 
 /**
+ * Whether a session holds an agent slot: busy, but not one waiting for a shared turn slot
+ * (#3): that turn hasn't started in its project either, so it takes no `maxConcurrentSessions`.
+ */
+export function holdsSlot(s: Session): boolean {
+  return isBusy(s) && s.workspace?.waiting?.kind !== "turn";
+}
+
+/**
  * Whether the session never ran a turn: its start failed before the provider saw its first input
  * (the runner left `session.start` unanswered, the workspace was never prepared, or the provider
  * refused to open it). A builder's brief is only that input, so such a builder has nothing to
@@ -116,7 +124,7 @@ export class FactorySessions {
    * (`isActiveSession`), leaving out `except` (a session's own slot).
    */
   activeCount(projectId: string, except?: string): number {
-    return this.list(projectId).filter((s) => s.id !== except && isActiveSession(s)).length;
+    return this.list(projectId).filter((s) => s.id !== except && holdsSlot(s)).length;
   }
 
   /** A project's agent sessions still in the sidebar, newest first. */

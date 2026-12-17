@@ -29,6 +29,7 @@ import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
 import { imageRoutes } from "./images";
 import { inboxRoutes } from "./inbox";
+import { memoryRoutes } from "./memory";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
@@ -102,6 +103,7 @@ export function createApi(ctx: ApiContext) {
       .route("/utility", utilityRoutes(s))
       .route("/inbox", inboxRoutes(s))
       .route("/control", controlRoutes(s))
+      .route("/memory", memoryRoutes(s))
       .route("/orchestration", orchestrationRoutes(s))
       .route("/conflicts", conflictRoutes(s))
       .route("/automations", automationRoutes(s))
@@ -110,7 +112,7 @@ export function createApi(ctx: ApiContext) {
       .route("/search", searchRoutes(s))
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
-      .route("/system", systemUsageRoutes())
+      .route("/system", systemUsageRoutes(s.systemUsage))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())
@@ -212,6 +214,8 @@ export function createApi(ctx: ApiContext) {
         }
         s.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
         if (patch.imageGeneration) s.images.invalidate();
+        // More (or fewer) shared turn slots: waiting turns start, or the line reads the new limit.
+        if (patch.sessions?.maxActiveTurns !== undefined) s.sessions.turnLimitChanged();
         // A role moved to another provider gets a fresh session there (§8.1). Stopping the old
         // one can take the runner a while, so the response doesn't wait for it; failures are
         // logged by the role sessions.

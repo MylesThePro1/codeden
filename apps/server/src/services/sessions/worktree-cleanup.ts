@@ -18,6 +18,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
+import { withGoalState } from "./goal";
 import { folderKey, type SessionRepo } from "./repo";
 import { StorageService } from "./storage";
 import { StorageMeter } from "./storage-meter";
@@ -267,10 +268,20 @@ export class WorktreeCleanup {
     if (current.role !== "agent") {
       throw badRequest("Only agent sessions can be archived", "not_archivable");
     }
-    if (IN_USE.has(current.status) || current.status === "idle") {
-      // Removal is decoupled from stopping the provider session (#128): a wedged start whose
-      // stop times out must not block taking the worktree away. The removal below asks the
-      // runner itself (busy check, session stops, in-use refusal) before deleting anything.
+    // Stop first, in every status that can host a runner process — including the finished
+    // ones (failed, completed, interrupted), whose background commands can still be running
+    // when their last turn ended (#86 review). `stop` itself skips the runner for sessions
+    // that never started, and keeps a finished session's status. Removal is decoupled from
+    // stopping the provider session (#128): a wedged start whose stop times out must not
+    // block taking the worktree away. The removal below asks the runner itself (busy check,
+    // session stops, in-use refusal) before deleting anything.
+    if (
+      IN_USE.has(current.status) ||
+      current.status === "idle" ||
+      current.status === "failed" ||
+      current.status === "completed" ||
+      current.status === "interrupted"
+    ) {
       try {
         await this.deps.stopSession(id);
       } catch (error) {
@@ -279,9 +290,17 @@ export class WorktreeCleanup {
         );
       }
     }
-    this.deps.repo.update(id, (s) =>
-      s.archivedAt ? s : { ...s, archivedAt: this.now().toISOString() },
-    );
+    this.deps.repo.update(id, (s) => {
+      if (s.archivedAt) return s;
+      // Archiving stops a live goal (#85): hidden work must not resume verifying (and
+      // spending) when the session is shown again.
+      const goal =
+        s.goal &&
+        (s.goal.state === "active" || s.goal.state === "paused" || s.goal.state === "verifying")
+          ? withGoalState(s.goal, "stopped")
+          : s.goal;
+      return { ...s, archivedAt: this.now().toISOString(), ...(goal !== s.goal ? { goal } : {}) };
+    });
     // An explicit archive is the manual retry: it resets the bounded automatic-retry state
     // (attempts, nextRetryAt, cancel) so this run starts a fresh, bounded sequence (#128).
     if (this.deps.repo.get(id).workspace?.cleanup) this.clearCleanupState(id);

@@ -142,6 +142,11 @@ export function ProjectGithub({ project }: { project: Project }) {
   const syncStatus = prs.data?.sync;
   const lastSuccess = syncStatus?.lastSuccessfulSyncAt ?? syncStatus?.lastSyncAt ?? null;
   const staleSince = syncStatus?.rateLimited && lastSuccess ? ago(lastSuccess) : null;
+  // The pause is held until the first successful post-reset sync, so the reset can already
+  // be in the past while the banner still shows.
+  const resetPassed = syncStatus?.rateLimitResetAt
+    ? Date.parse(syncStatus.rateLimitResetAt) <= Date.now()
+    : false;
 
   return (
     <div className="space-y-6" data-testid="project-github">
@@ -151,11 +156,20 @@ export function ProjectGithub({ project }: { project: Project }) {
           className="rounded-lg border border-status-waiting/40 px-3 py-2 text-xs text-muted-foreground"
           data-testid="github-sync-rate-limited"
         >
-          GitHub rate limited — sync paused until{" "}
-          {syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "the reset"}
-          {syncStatus.rateLimitResetAt && ` (${syncStatus.rateLimitResetAt})`}.
-          {lastSuccess && <> Last successful sync {ago(lastSuccess)}.</>} PR state below is from
-          that sync and may be stale.
+          {resetPassed ? (
+            <>
+              GitHub rate limited — the limit reset at {syncStatus.rateLimitResetAt}, waiting for
+              the first successful sync since.
+            </>
+          ) : (
+            <>
+              GitHub rate limited — sync paused until{" "}
+              {syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "the reset"}
+              {syncStatus.rateLimitResetAt && ` (${syncStatus.rateLimitResetAt})`}.
+            </>
+          )}{" "}
+          {lastSuccess && <>Last successful sync {ago(lastSuccess)}. </>}PR state below is from that
+          sync and may be stale.
         </p>
       )}
       <div className="flex items-center gap-2">
@@ -176,7 +190,9 @@ export function ProjectGithub({ project }: { project: Project }) {
         </div>
         <span className="ml-auto text-3xs text-muted-foreground">
           {syncStatus?.rateLimited
-            ? `Paused until ${syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "reset"}`
+            ? resetPassed
+              ? "Paused — awaiting first sync after reset"
+              : `Paused until ${syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "reset"}`
             : syncStatus?.lastError
               ? `Sync error: ${syncStatus.lastError}`
               : lastSuccess

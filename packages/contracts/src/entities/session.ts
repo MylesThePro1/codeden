@@ -13,6 +13,7 @@ import {
   Role,
   Timestamp,
 } from "../common";
+import { SessionGoal } from "../goal";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
 import { SessionAppTest } from "../project-config";
@@ -174,6 +175,12 @@ export const Session = z.object({
    * session predates them), so there is nothing to run.
    */
   checks: SessionChecks.nullable().optional(),
+  /**
+   * The session's verified goal (#85), when one is set: after each turn CodeDen verifies
+   * the objective against evidence and continues the session until it is met or a cap
+   * stops the loop. Absent or null: no goal.
+   */
+  goal: SessionGoal.nullable().optional(),
   /**
    * The project's app test and dev server, frozen when the session was created from the
    * project's own folder (never its worktree), like `checks` (#96). Absent or null: the project

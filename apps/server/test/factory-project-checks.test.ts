@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkLabel } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
@@ -82,7 +83,7 @@ describe("project checks in the merge gate (#105)", () => {
     await tick();
     await until(() => env.checkRuns.length === 2);
     await tick();
-    expect(env.checkRuns.map((c) => c.command)).toEqual(["pnpm typecheck", "pnpm test"]);
+    expect(env.checkRuns.map(checkLabel)).toEqual(["pnpm typecheck", "pnpm test"]);
     expect(env.execs).toEqual([]);
     expect(testsCheck(id)).toMatchObject({ state: "pass" });
     expect(testsCheck(id)?.detail).toContain("Project checks passed (2)");
@@ -119,7 +120,7 @@ describe("project checks in the merge gate (#105)", () => {
       "audit",
       "--prod",
     ]);
-    expect(env.checkRuns.map((c) => c.command)).toEqual(["pnpm test"]);
+    expect(env.checkRuns.map(checkLabel)).toEqual(["pnpm test"]);
     expect(["watching", "merged"]).toContain(item(id).stage);
   });
 
@@ -135,7 +136,7 @@ describe("project checks in the merge gate (#105)", () => {
     await openPr(created.id);
     await tick();
     await until(() => env.checkRuns.length === 1);
-    expect(env.checkRuns.map((c) => c.command)).toEqual(["pnpm test"]);
+    expect(env.checkRuns.map(checkLabel)).toEqual(["pnpm test"]);
   });
 
   it("says the project checks are not configured instead of passing silently", async () => {

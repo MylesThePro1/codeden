@@ -81,9 +81,10 @@ export const ThreadStartedEvent = z.object({
  * What a turn is for. `work`: the agent works on a message. `compact`: the provider summarizes
  * the conversation to free up context ("Compact now", `ProviderCapabilities.compact`), with no
  * message to answer. A compaction is never continued after a failure, never reported as
- * finished work, and can't be steered.
+ * finished work, and can't be steered. `goal`: CodeDen sent the turn a goal verifier's next
+ * step (#85), so its usage is ledgered as goal work and its end is verified again.
  */
-export const TurnKind = z.enum(["work", "compact"]);
+export const TurnKind = z.enum(["work", "compact", "goal"]);
 export type TurnKind = z.infer<typeof TurnKind>;
 
 export const TurnStartedEvent = z.object({

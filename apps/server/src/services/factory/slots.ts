@@ -1,7 +1,7 @@
 import type { Project } from "@codeden/contracts";
 import type { FactoryContext } from "./context";
 import { freeSlots } from "./policy";
-import { isBusy } from "./sessions";
+import { holdsSlot } from "./sessions";
 
 /**
  * Who gets the next free agent slot (§10.1, Slot priority): finish before starting. Work closest
@@ -133,7 +133,7 @@ export function busySlots(ctx: FactoryContext, projectId: string, except?: strin
   const woken = ctx.slots.wokenThisTick(projectId);
   return ctx.sessions
     .list(projectId)
-    .filter((s) => s.id !== except && (isBusy(s) || woken.has(s.id))).length;
+    .filter((s) => s.id !== except && (holdsSlot(s) || woken.has(s.id))).length;
 }
 
 /**

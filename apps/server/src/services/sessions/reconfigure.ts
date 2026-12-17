@@ -1,7 +1,13 @@
-import type { AutonomyLevel, Session, UpdateSessionRequest } from "@codeden/contracts";
+import {
+  type AutonomyLevel,
+  newSessionGoal,
+  type Session,
+  type UpdateSessionRequest,
+} from "@codeden/contracts";
 import { modelTrainingOf } from "../providers/model-data-policy";
 import { type RunnerPort, runnerErrorCode } from "../runner-port";
 import { withLoopSetting } from "./checks";
+import { withGoalState } from "./goal";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
 /**
@@ -75,6 +81,13 @@ export async function updateSession(
     ...((req.untilChecksPass !== undefined || req.checkRounds !== undefined) && s.checks
       ? { checks: withLoopSetting(s.checks, req) }
       : {}),
+    // A verified goal (#85): setting one replaces any goal; a state change pauses,
+    // resumes or stops the current one. Setting wins when both are sent.
+    ...(req.goal
+      ? { goal: newSessionGoal(req.goal, new Date().toISOString()) }
+      : req.goalState !== undefined && s.goal
+        ? { goal: withGoalState(s.goal, req.goalState) }
+        : {}),
     ...(req.title !== undefined ? { title: req.title } : {}),
   }));
   // The new model's may-train label (#10, #94), so the live session's policy rechecks it with

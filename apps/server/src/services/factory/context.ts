@@ -19,7 +19,6 @@ import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
 import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
-import type { RunnerPort } from "../runner-port";
 import type { BuildLanes } from "../sessions/build-lanes";
 import type { SessionRepo } from "../sessions/repo";
 import type { RateLimitReading } from "./availability";

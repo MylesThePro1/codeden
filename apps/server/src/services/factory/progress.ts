@@ -66,7 +66,9 @@ export async function advanceBuilding(
   if (!s && revert) return revertStartFailed(ctx, project, loop, item, "its session is gone");
   if (!s) return failItem(ctx, loop, item, "The builder session is gone", infra);
   if (s.status === "queued" && s.workspace?.waiting) {
-    const note = `Waiting for runner capacity. ${s.workspace.waiting.reason}`;
+    const waiting = s.workspace.waiting;
+    const note =
+      waiting.kind === "turn" ? waiting.reason : `Waiting for runner capacity. ${waiting.reason}`;
     if (note !== item.note)
       ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
     return loop;

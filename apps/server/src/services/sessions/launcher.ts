@@ -75,6 +75,11 @@ export interface LauncherDeps extends RunnerDeps {
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
+   * A project's durable memory note (#84), read at session start so a new session recalls what
+   * earlier sessions in the same project approved; null (or absent) starts it as before.
+   */
+  projectMemory?: (projectId: string) => string | null;
+  /**
    * Idle suspension (#99, `Settings.sessions.providerIdle*`): minutes a session's process is
    * kept idle, and the roles never suspended. Absent: the runner's own defaults stand.
    */
@@ -735,14 +740,18 @@ export class SessionLauncher {
    */
   private systemPrompt(session: Session, project: Project | null): string {
     const base = codedenSystemPrompt(session, project);
+    // Durable project memory (#84) rides the base prompt: it only has to reach the first
+    // prompt, unlike the token saver note, which must hold for the whole conversation.
+    const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
+    const withMemory = memory ? `${base}\n\n${memory}` : base;
     const settings = this.deps.tokenSaver?.();
-    if (!settings) return base;
+    if (!settings) return withMemory;
     const provider = runnerForSession(this.deps, session.id)
       .providers()
       .find((p) => p.id === session.provider);
-    if (!provider?.capabilities.systemPrompt) return base;
+    if (!provider?.capabilities.systemPrompt) return withMemory;
     const note = tokenSaverNote(tokenSaverLevel(settings, session.role, session.projectId));
-    return note ? `${base}\n\n${note}` : base;
+    return note ? `${withMemory}\n\n${note}` : withMemory;
   }
 
   /** This role's idle-suspension threshold in ms (0: exempt, or the setting is off). */

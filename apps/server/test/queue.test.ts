@@ -45,6 +45,7 @@ function queueWith(opts: { steer?: () => Promise<void>; canSteer?: boolean; stat
     steer: vi.fn(opts.steer ?? (async () => {})),
     send: vi.fn(async () => ({ status: "sent" as const })),
     flushOutbox: vi.fn(async () => {}),
+    forgetTurnWait: vi.fn(() => {}),
   };
   const providers = (): ProviderInfo[] =>
     [{ id: "fake", capabilities: { steer: opts.canSteer ?? true } }] as unknown as ProviderInfo[];

@@ -5,6 +5,7 @@
  */
 import { parseArgs } from "node:util";
 import { RunnerBackendId } from "@codeden/contracts";
+import { refreshProcessPath } from "@codeden/providers";
 import { startRunner } from "./runner";
 
 const { values } = parseArgs({
@@ -38,6 +39,11 @@ if (!backend.success) {
 }
 
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
+
+// A service or shortcut can start the runner without the user's PATH: pick the registry's up
+// once, before any terminal, check or agent starts with it (§14).
+const pickedUp = await refreshProcessPath();
+if (pickedUp.length > 0) log(`PATH: picked up ${pickedUp.join(", ")}`);
 
 try {
   const runner = await startRunner({

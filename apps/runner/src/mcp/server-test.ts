@@ -23,6 +23,8 @@ import { killTreeAndOrphans } from "../process/tree";
 import { type ResolvedMcpServer, resolveMcpSpec } from "./resolve-spec";
 import { ALLOWLIST_NOTE, codexEnvVarNames, stdioServerEnv } from "./stdio-env";
 import { McpStdioTransport, type SpawnServer } from "./stdio-transport";
+import { TailBuffer } from "./tail-buffer";
+import type { McpToolCache } from "./tool-cache";
 
 export interface McpServerTestOptions {
   spec: McpServerSpec;
@@ -45,20 +47,11 @@ export interface McpServerTestOptions {
   spawn?: SpawnServer;
   /** Stops a stdio server's whole process tree (`killTreeAndOrphans` by default). */
   stopTree?: (pid: number) => Promise<void>;
-}
-
-/** Keeps the last `limit` characters written to it. */
-class TailBuffer {
-  private text = "";
-  constructor(private readonly limit: number) {}
-  append(chunk: string): void {
-    this.text = (this.text + chunk).slice(-this.limit * 2);
-  }
-  value(): string | undefined {
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips terminal colour codes
-    const clean = this.text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trim();
-    return clean ? clean.slice(-this.limit) : undefined;
-  }
+  /**
+   * When given, a successful test also caches the server's full tool listing (#92): the test is
+   * the explicit load that lets a later session answer `tools/list` without starting the server.
+   */
+  toolCache?: McpToolCache;
 }
 
 /**
@@ -129,15 +122,22 @@ export async function testMcpServer(opts: McpServerTestOptions): Promise<McpServ
     };
     if (transport instanceof McpStdioTransport) stdio = transport;
 
+    const cached: unknown[][] = [];
     const work = (async () => {
       await client.connect(transport, { timeout: timeoutMs });
       stage = "list_tools";
-      return listTools(client, timeoutMs);
+      return listTools(client, timeoutMs, opts.toolCache ? cached : undefined);
     })();
     const { toolCount, morePages, tools } = await withTimeout(work, timeoutMs, () => {
       timedOut = true;
     });
     const info = client.getServerVersion();
+    if (opts.toolCache && server.type === "stdio") {
+      opts.toolCache.save(
+        { command: server.command, args: server.args, env: server.env, cwd },
+        cached.flat(),
+      );
+    }
     return {
       ok: true,
       durationMs: elapsed(),
@@ -208,6 +208,7 @@ function createTransport(
 async function listTools(
   client: Client,
   timeoutMs: number,
+  collect?: unknown[][],
 ): Promise<{ toolCount: number; morePages: boolean; tools: McpTestTool[] }> {
   if (!client.getServerCapabilities()?.tools) return { toolCount: 0, morePages: false, tools: [] };
   const tools: McpTestTool[] = [];
@@ -215,6 +216,7 @@ async function listTools(
   let cursor: string | undefined;
   for (let page = 0; page < MCP_TEST_MAX_PAGES; page++) {
     const result = await client.listTools(cursor ? { cursor } : undefined, { timeout: timeoutMs });
+    collect?.push(result.tools);
     toolCount += result.tools.length;
     for (const tool of result.tools) {
       if (tools.length >= MCP_TEST_MAX_TOOLS) break;

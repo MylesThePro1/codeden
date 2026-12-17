@@ -4,6 +4,7 @@ import {
   BACKGROUND_RUN_NOTICE,
   BackgroundCommand,
   BackgroundRunData,
+  backgroundGlobalLimitForCores,
   backgroundLabel,
   backgroundRunItemId,
   Item,
@@ -91,6 +92,17 @@ describe("background command contracts (#86)", () => {
     expect(roundTrip(RunnerCommandResults["background.stopSession"], { stopped: 2 })).toEqual({
       stopped: 2,
     });
+    const withGlobal = { ...start, globalLimit: 5 };
+    expect(roundTrip(RunnerCommand, withGlobal)).toEqual(withGlobal);
+    expect(RunnerCommand.safeParse({ ...start, globalLimit: 0 }).success).toBe(false);
+    const list = { name: "background.list" as const, sessionId: "s1" };
+    expect(roundTrip(RunnerCommand, list)).toEqual(list);
+    expect(roundTrip(RunnerCommand, { name: "background.list" })).toEqual({
+      name: "background.list",
+    });
+    expect(roundTrip(RunnerCommandResults["background.list"], { commands: [command] })).toEqual({
+      commands: [command],
+    });
     const event = {
       kind: "background.completed" as const,
       sessionId: "s1",
@@ -99,6 +111,13 @@ describe("background command contracts (#86)", () => {
     };
     expect(roundTrip(RunnerEvent, event)).toEqual(event);
     expect(RunnerEvent.safeParse({ ...event, output: "x".repeat(1_000_001) }).success).toBe(false);
+  });
+
+  it("bounds the box-wide lane by cores minus one", () => {
+    expect(backgroundGlobalLimitForCores(6)).toBe(5);
+    expect(backgroundGlobalLimitForCores(2)).toBe(1);
+    expect(backgroundGlobalLimitForCores(1)).toBe(1);
+    expect(backgroundGlobalLimitForCores(0)).toBe(1);
   });
 
   it("labels and tails output", () => {

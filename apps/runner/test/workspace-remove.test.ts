@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync }
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
-import { removeWorkspace, worktreeState } from "../src/workspace/removal";
+import { removeWorkspace } from "../src/workspace/removal";
 import { emptyTrash, isManagedWorktreePath, trashDir } from "../src/workspace/trash";
 import { prepareWorkspace } from "../src/workspace/worktree";
+import { worktreeState } from "../src/workspace/worktree-state";
 import { makeRepo, removeDir, sh, tempDir, waitUntil, write } from "./helpers";
 
 const homes: string[] = [];

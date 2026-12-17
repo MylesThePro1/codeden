@@ -357,9 +357,11 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   prForSession(projectId: string, sessionId: string, branch: string | null): GitHubPrRef | null {
-    const pr = this.github.data
+    const matching = this.github.data
       .prs(projectId, "all", 200)
-      .find((p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch));
+      .filter((p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch));
+    // A session keeps its old merged PR after it opens a replacement: the open one is its PR.
+    const pr = matching.find((p) => p.state === "open" || p.state === "draft") ?? matching[0];
     return pr ? { number: pr.number, url: pr.url, state: pr.state, title: pr.title } : null;
   }
 
