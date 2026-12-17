@@ -38,11 +38,11 @@ function ProviderRow({
   const { settings, update } = useSettings();
   const { disabled } = settings.providers;
   const checks = useSetupStatus({ staleTime: 60_000 });
-  const id = provider?.id ?? tool?.id;
+  const agent = settings.providers.acpAgents.find((a) => a.id === (provider?.id ?? tool?.id));
+  const id = provider?.id ?? tool?.id ?? agent?.id;
   if (!id) return null;
-  const label = provider?.displayName ?? tool?.label;
+  const label = provider?.displayName ?? tool?.label ?? agent?.label;
   const off = disabled.includes(id);
-  const agent = settings.providers.acpAgents.find((a) => a.id === id);
   const availability = providerAvailability(id, checks.data?.checks);
   const ready = provider && availability.ready;
   return (
@@ -62,7 +62,9 @@ function ProviderRow({
               : !availability.ready
                 ? availability.reason
                 : !provider
-                  ? "Unavailable"
+                  ? agent
+                    ? "Not loaded by the runner"
+                    : "Unavailable"
                   : checks.isPending
                     ? "Checking…"
                     : checks.isError
@@ -95,7 +97,7 @@ function ProviderRow({
         </div>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-        {!ready && !off && (
+        {!ready && !off && !agent && (
           <Link to="/setup" className="text-xs font-medium underline underline-offset-4">
             Open setup
           </Link>
@@ -149,6 +151,7 @@ export function CliUpdates() {
   const client = useClient();
   const cache = useQueryClient();
   const providers = useSnapshotData((s) => s.runner.providers, []);
+  const { settings } = useSettings();
   const router = useRouter();
   const canReturn = useCanGoBack();
   const fromPicker = useLocation({ select: (l) => l.hash === "cli-updates" });
@@ -259,6 +262,9 @@ export function CliUpdates() {
       {Array.from(
         new Set([
           ...providers.map((p) => p.id),
+          // Registered agents stay listed (editable, removable) even when no runner has loaded
+          // them, e.g. while it is disconnected.
+          ...settings.providers.acpAgents.map((a) => a.id),
           ...(enabled ? (status?.tools.map((t) => t.id) ?? []) : []),
         ]),
       ).map((id) => (
