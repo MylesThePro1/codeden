@@ -293,6 +293,13 @@ export const ProjectConfigFile = z.object({
    */
   hooks: z.array(ProjectHook).max(MAX_PROJECT_HOOKS).default([]),
   /**
+   * Opt-in repository map in an agent session's prompt: a bounded outline of the checkout's
+   * source files and their top-level symbols. Off by default: building one costs hundreds of
+   * milliseconds to seconds on a loaded machine (measured; `docs/competitive-gaps.md` §13), so
+   * it is a project's choice, not every session's cost.
+   */
+  repoMap: z.boolean().default(false),
+  /**
    * A saved app test (a named step list with an optional starting URL) the browser panel and
    * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
    */
@@ -347,6 +354,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true, "plugins": ["build/libs/MyPlugin.jar"], "expectLog": ["MyPlugin enabled"], "forbidLog": ["failed to enable"] }, "timeoutSec": 600 }\`: CodeDen copies the jar (and plugins/mods) into an isolated run dir under the session folder's \`run/\`, writes offline loopback properties on a free port (or \`port\`) with a heap cap (\`heapMb\`, default ${MINECRAFT_HEAP_DEFAULT_MB}), boots it with no shell, waits for \`readyText\` (default "Done ("), sends any \`commands\` then \`stopCommand\` (default "stop") to its stdin and passes only when its stop line (\`stopText\`, default "Stopping") appears, it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s), every \`expectLog\` text appeared and no \`forbidLog\` text did; otherwise the server's process tree is killed, never left running. \`eula: true\` is required — the owner's acceptance recorded in version control; without it nothing launches. Its redacted log (bounded) goes to \`logFile\` inside the run dir (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`). Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
+- \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
 - \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`post_tool\` (after a tool call; \`matcher\` filters by tool name), \`turn_end\` (after a root turn), and \`pre_tool\`/\`turn_start\` (accepted, not run yet). At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`

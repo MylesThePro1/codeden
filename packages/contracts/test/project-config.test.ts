@@ -10,8 +10,11 @@ describe("parseProjectConfig", () => {
       devServer: { command: "pnpm dev", port: 5173 },
       defaultProvider: "codex",
       checks: ["pnpm typecheck", { command: "pnpm test", timeoutSec: 900 }],
+      repoMap: true,
     });
     expect(problems).toEqual([]);
+    expect(config?.repoMap).toBe(true);
+    expect(parse({}).config?.repoMap).toBe(false);
     expect(checksOf(config)).toEqual([
       { command: "pnpm typecheck" },
       { command: "pnpm test", timeoutSec: 900 },
@@ -67,6 +70,7 @@ describe("parseProjectConfig", () => {
       "checks",
       "maxConcurrentBuilds",
       "hooks",
+      "repoMap",
     ]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }

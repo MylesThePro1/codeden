@@ -25,7 +25,7 @@ const RUNNER_MARGIN_MS = 60_000;
 export interface HooksLoopDeps {
   store: EventStore;
   repo: SessionRepo;
-  /** A session's project, for its `.coden/project.json` hooks and `agentCiEnv`. */
+  /** A session's project, for its `.codeden/project.json` hooks and `agentCiEnv`. */
   project: (projectId: string) => Project | undefined;
   /** The runner that hosts the session. */
   runnerOf: (sessionId: string) => RunnerPort;

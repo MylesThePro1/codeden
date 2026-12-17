@@ -19,6 +19,7 @@ import type { ArtifactService } from "../artifacts";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -36,6 +37,7 @@ import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
 import type { SessionRepo } from "./repo";
+import { repoMapNote } from "./repo-map";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { clearStartStep, setStartStep } from "./start-progress";
@@ -745,7 +747,13 @@ export class SessionLauncher {
     // prompt, unlike the token saver note, which must hold for the whole conversation.
     const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
     const skills = projectSkillsNote(session.cwd);
-    const withMemory = [base, memory, skills].filter(Boolean).join("\n\n");
+    // The repository map is opt-in per project: it costs time at every start (measured in
+    // `docs/competitive-gaps.md` §13), so only a project that asked for it pays.
+    const map =
+      session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
+        ? repoMapNote(session.cwd)
+        : null;
+    const withMemory = [base, memory, skills, map].filter(Boolean).join("\n\n");
     const settings = this.deps.tokenSaver?.();
     if (!settings) return withMemory;
     const provider = runnerForSession(this.deps, session.id)

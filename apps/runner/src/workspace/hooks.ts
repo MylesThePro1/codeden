@@ -15,7 +15,7 @@ import type { ProcessSupervisor } from "../process/supervisor";
  * exits, taking what it left running in the background with it (`RunShellOptions.endTree`);
  * its timeout and `hook.cancel` always end it. Hooks are not checks and share no state with
  * them: their own slot, their own cards. The server decides what runs, from the project's
- * `.coden/project.json`; nothing here reads it.
+ * `.codeden/project.json`; nothing here reads it.
  *
  * A hook is never retried: it may have side effects, so a timeout is a failure, not a reason
  * to run the command twice. Its timeout is the project's own bound (#175's load-aware retry is
