@@ -21,7 +21,9 @@
     "desktop:dist": "pnpm build && pnpm --filter @codeden/desktop package",
     "e2e:desktop": "pnpm desktop:build && pnpm --filter @codeden/desktop e2e",
     "db:generate": "pnpm --filter @codeden/server run db:generate",
-    "changelog:preview": "node scripts/release/bump-version.mjs patch --dry-run"
+    "changelog:preview": "node scripts/release/bump-version.mjs patch --dry-run",
+    "guard:classifier": "node scripts/classifier-guard/run.mjs",
+    "guard:docs": "node scripts/docs-guard/run.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
