@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
 import { MemoryFlushSettings } from "./memory";
+import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -179,6 +180,13 @@ export const Settings = z.object({
        * that project's sessions (the orchestrator has none: it belongs to no project).
        */
       projectModels: z.record(z.string(), ProjectRoleModels).default({}),
+      /**
+       * Routers the user added (FreeLLMAPI, 9Router, LiteLLM…): OpenAI-compatible endpoints
+       * offered through OpenCode as custom providers, so their models appear as
+       * `<router>/<model>` ids. Non-secret: each API key lives in the OS keychain
+       * (`router.<id>.apiKey`). The last model list is kept here while a router is unreachable.
+       */
+      routers: z.array(RouterConfig).default([]),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */
