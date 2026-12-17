@@ -65,10 +65,11 @@ group with its items.
 | I | Minecraft server pipeline | owner | minecraft `de185791` | mapped in this plan |
 | I2 | Minecraft hosting and autonomous testing | owner | minecraft `de185791` | mapped in this plan |
 | I3 | Minecraft prison, PayNow and marketing | owner | minecraft `de185791` | mapped in this plan |
+| I4 | Romanica worked reference profile | owner | minecraft `de185791` | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5, G6, H, I, I2 and I3 are the owner's. A–D and F
-are proposed here from the fork's own shape so the plan has a full A–I
-frame; if the owner's letters differ, only the labels change, not the
+Sources E, G, G2, G3, G4, G5, G6, H, I, I2, I3 and I4 are the owner's. A–D
+and F are proposed here from the fork's own shape so the plan has a full
+A–I frame; if the owner's letters differ, only the labels change, not the
 content.
 
 ## A: Agent core and providers (proposed)
@@ -844,6 +845,53 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 - PayNow API versions, plugin versions and the 15-bot target are
   unverified until checked in the workstream.
 
+## I4: Romanica worked reference profile
+
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791` as a worked reference profile: the owner's real server.
+Eight groups.
+
+### I4.1 Repository stack
+
+- RomanicaClient (Fabric mod).
+- RomanicaLauncher (Helios).
+- RomanicaPlugin.
+- romanica-backend (Workers, PayNow webhook, Discord).
+- romanica-frontend.
+- romanica-resourcepack.
+
+### I4.2 Progression
+
+- cursus-honorum: 100 ranks, 10 prestige, 8 eras.
+
+### I4.3 Systems
+
+- Legions.
+- Denarius.
+- Era Aeternitatis faction story.
+
+### I4.4 Store rule
+
+- Cosmetics only.
+
+### I4.5 Content gap
+
+- 25 of 100 mines live; the remaining 75 are the gap.
+
+### I4.6 Marketing and Discord
+
+- Marketing and Discord operations, docs-only external rows.
+
+### I4.7 Privacy
+
+- Server IP and Discord invite are deliberately absent from plan docs;
+  placeholders only (`<server-host>`, `<invite>`).
+
+### I4.8 Verification
+
+- Repository anchors are local to the owner's machine and unverified here;
+  the live-mine count comes from the brief.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -856,7 +904,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 | embedded-niche-toolchain | not given | not given | H |
-| minecraft-toolchain | `de185791` | not given | I, I2, I3 |
+| minecraft-toolchain | `de185791` | not given | I, I2, I3, I4 |
 
 ## Completeness counts
 
@@ -878,6 +926,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | I | 10 (Minecraft groups) | 10 | delivered | full enumeration in I.1–I.10; mapped to `minecraft-toolchain`; version claims unverified |
 | I2 | 8 (hosting/testing groups) | 8 | delivered | full enumeration in I2.1–I2.8; 6-core parameterisation per the owner correction |
 | I3 | 8 (prison/PayNow/marketing groups) | 8 | delivered | full enumeration in I3.1–I3.8; exact JVM flags recorded |
+| I4 | 8 (Romanica profile groups) | 8 | delivered | full enumeration in I4.1–I4.8; privacy placeholders only |
 
 ## Unverified register
 
@@ -902,6 +951,9 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | I2 capacity assumptions (12GB, 2 backends) | unverified | Brief parameters; the owner has corrected cores to 6 | Measure on the actual container and record the result |
 | I3 PayNow API and plugin versions, 15-bot target | unverified | Not checked in this session | Verify against PayNow docs and a measured run |
 | I3 marketing channels (Discord, server lists, content) | external | Outward-facing; docs-only rows | Owner runs any posting |
+| I4 repository anchors | unverified | Local repos on the owner's machine | Map each repo when the session has access |
+| I4 live-mine count (25/100) | unverified | From the brief only | Recount against the server |
+| I4 server IP and invite | excluded | Privacy rule: never in plan docs | Keep placeholders only |
 
 ## GitHub enumeration
 
@@ -992,4 +1044,6 @@ Unverified anchors:
   owner's 6-core correction (was assumed 4).
 - Added Source I3 (Minecraft prison, PayNow and marketing) with the exact
   6-core JVM flags.
+- Added Source I4 (Romanica worked reference profile) with privacy
+  placeholders only.
 
