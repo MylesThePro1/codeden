@@ -6,6 +6,13 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.4] - 2026-12-17
+
+### Fixed
+
+- **Unknown groups answer 404.** Asking an unknown or deleted project group for its plans now says the group isn't there instead of answering an empty list, which a client couldn't tell from a real group with no plans.
+- **Terminals no longer leak Windows console resources.** A terminal's ConPTY host process, conout worker and handles are released when its shell exits, when it is closed, and when its session stops, and a live terminal's pseudoconsole is closed before its shell so the host exits with it. After hours of factory load Windows could run out of console quota (`ERROR_NOT_ENOUGH_QUOTA`, `0x800700E8`) and new terminals failed to start; that failure now says what happened and that restarting CodeDen releases the terminals.
+
 ## [0.13.3] - 2026-12-17
 
 ### Added
