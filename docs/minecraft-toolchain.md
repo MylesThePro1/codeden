@@ -95,8 +95,10 @@ Checked against primary sources. "Latest" moves: re-check before copying into a 
 | ViaBackwards | **Older clients on newer servers**; requires ViaVersion. ViaVersion alone is newer clients on older servers | ViaBackwards/ViaVersion READMEs |
 | `-XX:ActiveProcessorCount` | Overrides CPUs used to size GC and ForkJoinPool threads; explicitly for Docker CPU partitioning; honoured without container support | Oracle Java 25 `java` man page |
 | G1 GC thread ergonomics | `ParallelGCThreads` = N (N ≤ 8), else 8 + 5/8·(N−8); `ConcGCThreads` = `ParallelGCThreads`/4; `G1HeapRegionSize` defaults to ~2048 regions | Oracle Java 25 G1 tuning guide |
-| PayNow.gg fees | **2.5–3.5% platform fee** by plan (Business 2.5%, Pro 3%, Free 3.5%) **+ payment-method fee** | paynow.gg pricing |
+| PayNow.gg fees | **2.5–3.5% platform fee** by plan (Business 2.5%, Pro 3%, Free 3.5%) **+ payment-method fee**; Free plan caps at $2,000/month sales | paynow.gg pricing |
 | PayNow.gg methods | **120+ payment methods** | paynow.gg |
+| Workers Free limits | **100,000 requests/day**, 10 ms CPU/request, 128 MB memory, 50 subrequests, 64 env vars, 100 Workers | developers.cloudflare.com Workers limits |
+| Email Routing limits | **200 routing rules/domain**, 200 destination addresses/account, 25 MiB inbound message | developers.cloudflare.com Email limits |
 | PayNow.gg test environment | Separate dashboard/API/checkout (`*.canary.pn-builds.xyz`) with documented test cards; no real payments | docs.paynow.gg Test Environment |
 | PayNow.gg API | Management API (orders, subscriptions, gift cards, coupons, ...), Storefront API, Gameserver API, Webhooks; OpenAPI at `api.paynow.gg/swagger/...` | docs.paynow.gg |
 | PayNow.gg delivery | Command stages (purchase/renew/expire/refund/chargeback/trial), `{customer.minecraft.uuid}`-style placeholders, offline commands queue until reconnect, "execute when online" option | docs.paynow.gg Commands & Placeholders |
@@ -135,7 +137,10 @@ them:
 - **4-core JVM numbers** - replaced by the derivation in §6. The owner's server is
   **6 logical cores**, and the flags are parameterized by core count and allocation.
 - **PayNow 2.5%** - that is the Business plan's platform fee; the range is **2.5-3.5%**
-  by plan, plus the payment-method fee. `120+ methods` is verified.
+  by plan, plus the payment-method fee. At $0 you are on the **Free** plan: 3.5% and a
+  $2,000/month sales cap. `120+ methods` is verified.
+- **Romanica figures** - ~71 Discord members and ~$25/month hosting are the owner's
+  estimates, **unverified**; the revenue table is a model, not a projection.
 - **"No-sandbox testing via a 100% coupon"** - **unverified**. What PayNow documents is a
   separate test environment with test cards (`4242 4242 4242 4242`, etc.); use that.
 - **PayNow plugin jar names (`paynow-gui`, Velocity)** - **unverified**: the plugin is
@@ -1270,19 +1275,33 @@ rather than quoted.
 
 | Command | Surface |
 |---|---|
-| `/vote` | voting links and the next-reward countdown |
-| `/event` | announce an event (staff only) |
-| `/giveaway` | start/end a giveaway with reaction entry |
-| `/leaderboard` | top balances, gangs or season points |
+| `/vote` / `!vote` | voting links and the next-reward countdown |
+| `/event` / `!event` | announce an event (staff only) |
+| `/giveaway` / `!giveaway` | start/end a giveaway with reaction entry |
+| `/leaderboard` / `!leaderboard` | top balances, legions or season points |
+| `/store` / `!store` | store link |
+| `/status` / `!status` | server status (`play.romanica.net`) |
+| `/wiki` / `!wiki` | wiki link |
+| `/join` / `!join` | how to join (Java + Bedrock) |
+| `/client` / `!client` | the RomanicaClient download |
 | `/moderation` | warn/mute/kick with an in-game sync (staff only) |
 | `/link` | link a Minecraft account to Discord with a one-time code |
 
-The bot is a convenience; the game remains authoritative.
+Both prefixes reach the same handlers (`!` is the chat prefix, `/` the slash command).
+The bot is a convenience; the game remains authoritative. These commands are
+`romanica-backend` project code: when that project is open in CodeDen, its existing
+session patterns apply.
 
 ### Server-list submission and voting rewards
 
 - Submit with a banner, a short description and the version, and keep the listing current
   (a season reset usually changes it).
+- At least 8 lists is the plan's target. Which lists is the owner's choice - the real
+  list lives in the vote plugin's config. Examples people commonly use: Planet
+  Minecraft, TopG, Minecraft-Server-List, MinecraftServers.org, ServerPact, Minecraft-MP
+  and the vote sites already wired into `/vote`. **None of these was verified in this
+  slice**, and each site's rules and acceptance criteria differ - read them before
+  submitting.
 - Voting links live in `/vote` and #vote. A vote runs a reward command (crate key,
   tokens) and is deduplicated per site, per UUID and per IP with a cooldown - otherwise
   voters farm it.
@@ -1312,6 +1331,180 @@ The bot is a convenience; the game remains authoritative.
 
 Declining-niche statistics (a "-12.3% MoM" style number) are **omitted**: no primary
 source could be checked for them, and a made-up number is worse than none.
+
+### 12.6 Website surface and known gaps
+
+`romanica-frontend` is a Cloudflare Worker (Wrangler detection, §15.1). Sections:
+
+| Section | Route | Status |
+|---|---|---|
+| Home | `/` | exists |
+| Wiki | `/wiki` | exists; 15 pages planned (12.9) |
+| Store | `/store` | exists; GUI fix is P0 (12.10) |
+| News | `/news` | exists, with an RSS feed |
+| Client | `/client` | exists; downloads `RomanicaClient` |
+| API | `/api` docs | exists |
+| Help | `/help` | **known gap: 404** |
+| Guide | `/guide` | **known gap: 404** |
+| Getting started | `/wiki/getting-started` | **docs gap: no Java setup detail, no Bedrock joining instructions** |
+
+The gaps are owner-reported (unverified from here). The getting-started gap matters most:
+a new player needs Java 25 for 26.x, the server address `play.romanica.net`, and - for
+Bedrock - the Geyser port (UDP 19132 by default) with no Java account.
+
+Documented project checks (run in the frontend repo, not CodeDen features):
+
+```bash
+curl -fsS https://<site>/sitemap.xml | grep -q "<urlset"
+curl -fsS https://<site>/news/rss.xml | grep -q "<rss"
+curl -fsS -o /dev/null -w "%{http_code}" https://<site>/help   # expect 200, currently 404
+```
+
+### 12.7 The $0 constraint
+
+Every layer is free-tier except hosting and the domain. Verified limits:
+
+| Layer | Plan | Limit (verified 2026-12-16) |
+|---|---|---|
+| Cloudflare Workers | Free | **100,000 requests/day**, 10 ms CPU/request, 128 MB, 50 subrequests, 100 Workers |
+| Cloudflare DNS | Free | Free plan; exact limits **unverified** |
+| Cloudflare Email Routing | Free | **200 routing rules/domain, 200 destination addresses/account**, 25 MiB inbound |
+| GitHub | Free | Free plan; Actions minutes depend on the plan (**unverified** here) |
+| PayNow | **Free** | **3.5% + method fee**, up to **$2,000/month** in sales |
+| Discord, YouTube, TikTok, Reddit | Free | The platforms are free; their own rules apply |
+| Server lists | Free submission | Rules vary per list (unverified) |
+| Birdflop hosting + domain | **Paid** | The only spend; the owner's ~$25/mo is an **estimate, unverified** |
+
+**Important correction:** the brief's "$2.5% per transaction, no monthly fee" describes
+PayNow's **Business** plan ($39.99/mo). At $0 the store is on the **Free** plan: 3.5% +
+payment-method fee and a $2,000/month sales cap. The 2.5% figure only applies if you
+accept a monthly cost (which breaks the $0 constraint).
+
+Cannot-do under $0: paid ads, paid server-list placements, paid influencer promotions,
+paid analytics, paid design or music tools. Workarounds: organic content, community
+events, open-source assets, cross-promotion with other servers.
+
+### 12.8 Revenue math (rough planning model)
+
+A planning model with stated assumptions - **not a promise or a projection**.
+
+```
+net per sale  = price × (1 − paynow fee)            // method fee ignored: it lowers net
+sales needed  = ceil(monthly cost / net per sale)
+
+@ $4.99, 2.5%: net 4.86 → ceil(25 / 4.86) = 6 sales/month to break even
+@ $4.99, 3.5%: net 4.82 → ceil(25 / 4.82) = 6 sales/month
+```
+
+Assumptions: ~$25/month hosting+domain (owner estimate, unverified), no payment-method
+fee, no chargebacks, no refunds, no other costs. Six sales only just covers it; the
+payment-method fee moves break-even up.
+
+Funnel gap (all inputs owner estimates or assumptions):
+
+| Stage | Value | Assumption |
+|---|---|---|
+| Discord members | **~71** (owner estimate, unverified) | - |
+| Monthly active | 20% of members | assumption |
+| Buyers | 5% of active | assumption |
+| Sales/month | 0.71 | - |
+| Break-even needs | 6 | above |
+
+The gap is roughly 5-6 sales/month at those assumptions: either grow the top of the
+funnel (members, players) or raise the conversion, and measure before optimising.
+
+### 12.9 Marketing plan (owner-operated; CodeDen detects nothing here)
+
+**Wiki SEO pages (15, about 1-3h each):**
+
+| Page | Search intent |
+|---|---|
+| Getting started | "how to join a Minecraft prison server", Java + Bedrock |
+| Ranks | "prison server ranks" |
+| Prestige | "prestige prison server" |
+| Mines | "prison mines" |
+| Enchants | "best prison enchants" - show EV math |
+| Economy | "prison economy" / sell prices |
+| Crates | "prison crate keys" |
+| Auction | "auction house Minecraft" |
+| Legions | "Minecraft gangs" (Legions is the Romanica name) |
+| PvP | "prison PvP" |
+| Colosseum | "Minecraft PvP arena" |
+| Commands | "prison server commands" |
+| FAQ | long-tail questions |
+| Tips | "prison server tips" |
+| Vote & store | "vote rewards" / "store" |
+
+The **enchants EV pattern**: `EV = Σ p(outcome) × value(outcome) − price`. A negative-EV
+enchant is a currency sink, a positive one a faucet; decide which each is on purpose and
+show the table on the page.
+
+**Video cadence (guidance):**
+
+| When | What |
+|---|---|
+| Weekly | 1 long video (update, devlog or event recap) |
+| Weekly | 3 shorts/clips (KOTH, court, gang war) |
+| Weekly | cross-post 1 clip to TikTok |
+| Monthly | season recap and roadmap |
+
+**Reddit targets:** r/admincraft, r/minecraftserver, r/Minecraft and similar. Read each
+subreddit's self-promotion rules first - unsolicited ads get removed and banned.
+
+**Discord funnel:** join → rules → #vote/#events → play → store. Weekly event schedule
+(example): Monday drop party, Wednesday KOTH, Friday legion war, Saturday boss, Sunday
+payday. The bot command set is in 12.2.
+
+**Affiliate / cross-promo at $0:** partner with similar servers for cross-promotion,
+creator codes and community collabs instead of paid placements; track codes per partner.
+
+### 12.10 Development priorities and the 90-day plan
+
+**P0 - store GUI fix verification path.** The debug happens in `RomanicaPlugin` when it
+is open in CodeDen; the flow to verify is:
+
+1. Open `/store` in game; the GUI opens with the products.
+2. Click a product; the confirmation/checkout link opens.
+3. Complete the purchase. The documented no-cost way is PayNow's **test environment**
+   (the owner's "100% coupon" method is **unverified**).
+4. `romanica-backend` receives `/api/webhooks/paynow`, verifies the signature and queues
+   the delivery command.
+5. The command runs in the server console; the grant appears in game.
+6. Check the PayNow order timeline: command executed means game-side; not executed means
+   PayNow-side.
+
+The existing test-store Mineflayer pattern from part 3 can drive steps 1-2 and assert the
+grant.
+
+Then:
+
+| Priority | Work | Notes |
+|---|---|---|
+| P0 | Store GUI verification | above |
+| P1 | Wiki: 15 pages | 1-3h each |
+| P1 | Mines 26-100 | script-generated configs + a Mineflayer test per mine |
+| P2 | Prestige tiers and eras | content |
+| P2 | Faction story (3-5 factions) | chapters gated by rank |
+| P2 | Website store completeness | frontend |
+| P3 | Cloudflare Email Routing | support@/store@ forwards: MX + TXT (SPF/DKIM) in the Cloudflare dashboard; no account automation |
+
+**90-day plan (13 weeks, focus → result):**
+
+| Week | Focus | Result |
+|---|---|---|
+| 1 | Wiki pages 1-5 + sitemap | indexed pages |
+| 2 | Wiki pages 6-10 | indexed pages |
+| 3 | Wiki pages 11-15 + /help + /guide | no 404s |
+| 4 | Store GUI fix + verification | checkout→delivery proven |
+| 5 | Mines 26-50 generator | configs + per-mine test |
+| 6 | Mines 51-75 | configs + per-mine test |
+| 7 | Mines 76-100 | configs + per-mine test |
+| 8 | Prestige tiers and eras | content |
+| 9 | Faction story | 3-5 factions, chapters |
+| 10 | Discord funnel + 8 server lists + vote loop | acquisition running |
+| 11 | Website store + Email Routing | complete surface |
+| 12 | Season prep + docs refresh | launch-ready |
+| 13 | Launch event + review | retro and next plan |
 
 ## 13. Security
 
