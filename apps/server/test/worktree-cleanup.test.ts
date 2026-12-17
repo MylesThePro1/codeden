@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ArchiveSessionResponse, defaultSettings, type Session } from "@codeden/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sessionWorkdir } from "../src/services/sessions/workdir";
@@ -13,9 +13,10 @@ let clock = Date.now();
 let h: Harness;
 
 beforeAll(async () => {
-  h = await startHarness({
-    worktreeCleanup: { now: () => new Date(clock), initialDelayMs: 60 * 60_000 },
-  });
+  h = await startHarness(
+    { worktreeCleanup: { now: () => new Date(clock), initialDelayMs: 60 * 60_000 } },
+    { ".gitignore": "next-env.d.ts\n*.tsbuildinfo\n.env*\n" },
+  );
 });
 
 afterAll(async () => {
@@ -132,6 +133,59 @@ describe("worktree cleanup (§9)", () => {
     expect(existsSync(worktree)).toBe(true);
     expect((await h.detail(id)).session.worktreeRemovedAt).toBeFalsy();
     expect(branches()).toContain(before.branch as string);
+  });
+
+  it("releases ignored build output and copies of the main checkout's files, and names any other ignored file (#752)", async () => {
+    const id = await h.startFakeSession();
+    const path = (await h.detail(id)).session.worktreePath as string;
+    writeFileSync(join(h.repo, ".env.local"), "TOKEN=from-main\n");
+    writeFileSync(join(path, ".env.local"), "TOKEN=from-main\n");
+    writeFileSync(join(path, "next-env.d.ts"), '/// <reference types="next" />\n');
+    writeFileSync(join(path, "tsconfig.tsbuildinfo"), "{}");
+    writeFileSync(join(path, ".env.production"), "TOKEN=only-here\n");
+
+    expect((await archive(id)).worktree).toEqual({
+      status: "failed",
+      message: "Ignored files that may exist only here: .env.production",
+    });
+    expect(existsSync(join(path, ".env.production"))).toBe(true);
+
+    rmSync(join(path, ".env.production"));
+    expect((await archive(id)).worktree).toEqual({ status: "removed", message: null });
+    expect(existsSync(path)).toBe(false);
+    rmSync(join(h.repo, ".env.local"));
+  });
+
+  it("releases a checkout whose folder is already gone, and restores it from its branch (#752)", async () => {
+    const id = await h.startFakeSession();
+    const path = (await h.detail(id)).session.worktreePath as string;
+    expect((await h.api("POST", `/sessions/${id}/stop`)).status).toBe(200);
+    await waitUntil(async () =>
+      (await h.detail(id)).session.status === "stopped" ? true : undefined,
+    );
+    // Deleted outside CodeDen: Git still lists the worktree, as prunable.
+    rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+
+    const archived = await archive(id);
+    expect(archived.worktree).toEqual({ status: "removed", message: null });
+    expect(archived.session.worktreeRemovedAt).toBeTruthy();
+    const list = execFileSync("git", ["-C", h.repo, "worktree", "list", "--porcelain"], {
+      encoding: "utf8",
+    });
+    expect(list).not.toContain(basename(path));
+    const recovery = services().sessionRepo.get(id).workspace?.recovery;
+    expect(recovery?.head).toHaveLength(40);
+
+    const sent = await h.api("POST", `/sessions/${id}/messages`, { input: { text: "again" } });
+    expect(sent.status).toBe(200);
+    await waitUntil(async () => {
+      const s = (await h.detail(id)).session;
+      return s.status === "idle" && !s.worktreeRemovedAt ? true : undefined;
+    });
+    expect(
+      execFileSync("git", ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    ).toBe(recovery?.head);
+    await archive(id);
   });
 
   it("never removes a worktree another live session works in", async () => {

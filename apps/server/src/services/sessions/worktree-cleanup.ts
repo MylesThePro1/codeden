@@ -336,7 +336,7 @@ export class WorktreeCleanup {
         REMOVE_TIMEOUT_MS,
       );
       if (check.blocker) return done(outcome("failed", check.blocker));
-      if (!opts.force && !check.recovery)
+      if (!opts.force && !check.recovery && !check.missing)
         return done(
           outcome("kept_changes", "The worktree has uncommitted changes, so it was kept"),
         );

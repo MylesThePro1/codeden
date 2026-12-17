@@ -10,10 +10,12 @@ CodeDen applies retention policy 2 to existing homes, including homes that previ
 | 15 idle minutes | Pause unused sandbox compute and keep its disk |
 | 30 minutes after merge or 24 hours of inactivity | Release an eligible local checkout |
 | Archive or Finish and release | Attempt immediate release. Finish keeps the conversation visible |
-| Disk below 10 GiB free or workspaces at 20 GiB logical | Sweep eligible work, queue blocked starts and recheck admission |
+| Disk below 10 GiB free or workspaces at 20 GiB | Sweep eligible work, queue blocked starts and recheck admission |
 | 30 days after a release | Optional retirement of a verified, generated, merged local branch |
 
-Logical sizes include hard-linked files. Deleting them may free fewer bytes. The dashboard shows disk free space, database, artifacts, trash, local task branches, checkpoint counts and a preview. Scans can lag file changes by five minutes. Pinned tasks, offline runners, open terminals or browsers, supervised processes, outstanding work, unrecognised folders, changed branches, hidden Git state and local changes require attention. An open terminal can block cleanup even if its conversation looks idle. Close it before retrying. Ignored build and dependency directories are disposable. Keep personal files outside them.
+A file hard-linked into several workspaces, as pnpm links its store into each `node_modules`, counts once across them. Releasing one workspace frees only the files it alone holds. The dashboard shows disk free space, database, artifacts, trash, local task branches, checkpoint counts and a preview. Scans can lag file changes by five minutes. Pinned tasks, offline runners, open terminals or browsers, supervised processes, outstanding work, unrecognised folders, changed branches, hidden Git state and local changes require attention. An open terminal can block cleanup even if its conversation looks idle. Close it before retrying.
+
+Git-ignored files are disposable when a build, an install or a tool run makes them again: dependency and build folders (`node_modules`, `dist`, `.next`, `target`, `.venv` and the like), tool caches, and generated files such as `next-env.d.ts`, `*.tsbuildinfo` and logs. So is an ignored file identical to the file at the same path in the project's own checkout, such as an `.env` a setup command copied in. Any other ignored file may be the only copy, so it keeps the worktree, and the release names it. Move or delete it, then archive again. A checkout whose folder was deleted outside CodeDen is released: Git's record of it is dropped and its branch tip is saved for restore.
 
 ## Recovery
 

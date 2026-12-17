@@ -7,6 +7,7 @@ import { CommandError } from "../errors";
 import { snapshotTree } from "../git/checkpoints";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
+import { irreplaceableIgnored } from "./ignored";
 import { worktreeState } from "./removal";
 import { isManagedWorktreePath } from "./trash";
 
@@ -39,7 +40,12 @@ async function files(cwd: string) {
   ]);
   return changes.stdout.length > 0;
 }
-/** Unknown ignored files may be the only copy. Allow only regenerable output directories. */
+/** Name a few paths in a blocker; the rest are counted. */
+function some(paths: string[]): string {
+  const shown = paths.slice(0, 3).join(", ");
+  return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
+}
+/** Git state a release could lose, and ignored files that may be the only copy. */
 async function hazard(cwd: string): Promise<string | null> {
   const meta = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
   for (const f of [
@@ -59,30 +65,30 @@ async function hazard(cwd: string): Promise<string | null> {
     return "Submodules or unresolved files need inspection";
   const flags = (await git(cwd, ["ls-files", "-v", "-z"])).stdout.toString().split("\0");
   if (flags.some((f) => /^[a-zS] /.test(f))) return "Index flags may hide local changes";
-  const ignored = (
-    await git(cwd, [
-      "ls-files",
-      "-z",
-      "--others",
-      "--ignored",
-      "--exclude-standard",
-      "--directory",
-      "--no-empty-directory",
-    ])
-  ).stdout
-    .toString()
-    .split("\0");
-  if (
-    ignored.some(
-      (f) =>
-        f &&
-        !/(^|\/)(node_modules|dist|\.cache|coverage|build|\.turbo|\.next|\.vite|target|\.pnpm|\.output)\//.test(
-          f,
-        ),
-    )
-  )
-    return "Ignored files outside known build directories";
+  const kept = await irreplaceableIgnored(cwd);
+  if (kept.length) return `Ignored files that may exist only here: ${some(kept)}`;
   return null;
+}
+/**
+ * The checkout's folder is already gone, so nothing in it can be lost and the release only
+ * drops Git's record of it. The branch tip is pinned as for a clean release, so the task can
+ * still be restored from it.
+ */
+async function missingCheckout(cmd: Inspect, empty: Result): Promise<Result> {
+  const { repoPath: repo, branch, sessionId: id } = cmd;
+  const result: Result = { ...empty, missing: true };
+  if (!branch) return result;
+  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+    okCodes: [0, 1],
+  });
+  const head = tip.code === 0 ? tip.stdout.toString().trim() : "";
+  if (!head) return result;
+  Object.assign(result, { head, branch });
+  if (!cmd.reserve) return result;
+  const recovery: RecoveryPoint = { head, branch };
+  await pin(repo, id, head);
+  await verify(repo, id, recovery);
+  return { ...result, recovery };
 }
 export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Result> {
   const { repoPath: repo, path, branch, sessionId: id } = cmd;
@@ -110,7 +116,12 @@ export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Resu
     return result;
   }
   const info = await worktreeState(repo, path);
-  if (info.state === "missing") return blocked("Checkout is missing");
+  if (info.state === "missing") {
+    if (info.locked) return blocked("Unverified, nested or locked checkout");
+    // An unmounted or moved CodeDen home also looks like a missing checkout: never release then.
+    if (!existsSync(join(home, "wt"))) return blocked("CodeDen storage is unavailable");
+    return missingCheckout(cmd, result);
+  }
   if (info.state !== "registered" || info.containsOther || info.locked)
     return blocked("Unverified, nested or locked checkout");
   if (
