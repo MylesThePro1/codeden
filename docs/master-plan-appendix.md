@@ -172,6 +172,29 @@ Session: `linux` = `c6e7944d`.
 
 Both stay under E alongside web and Linux.
 
+## Coverage matrix
+
+Every item named in the owner's brief maps to a section above:
+
+| Brief item | Section |
+| --- | --- |
+| Engines: Unreal, Unity, Godot, GameMaker, Defold, Cocos, Roblox, custom | G.1 |
+| Rendering: DX12, Vulkan, Metal, WebGPU, wgpu | G.2 |
+| DCC: Blender, Maya, ZBrush, Substance, Houdini | G.3 |
+| Formats: FBX, GLB, USD | G.3 |
+| Middleware: Jolt, Havok, Recast, Wwise, FMOD, EOS, Steamworks, PlayFab, Photon, Nakama, BT-GOAP | G.4 |
+| Optimization budgets | G.6 |
+| Platform specifics, consoles, Steam Deck | G.7 |
+| CI tiers: GitHub Actions → TeamCity/Jenkins → Horde/Incredibuild | G.8 |
+| Version control: Perforce vs Git LFS | G.8 |
+| Testing/profiling: RenderDoc, PIX, Perfetto | G.9 |
+| AI boundaries | G.10 |
+| Distribution/monetization | G.11 |
+| Session request `game-toolchain`, `docs/game-toolchain.md` | G.12 |
+| E-web part 2: Figma MCP, DTCG/Style Dictionary, animation, 3D, charts, forms, state, API | E-web, part 2 |
+| E-linux part 2: GUI toolkits, eBPF, io_uring, Landlock/seccomp, TUI, Wayland, i18n, a11y, release engineering, virtualization | E-linux, part 2 |
+| E sessions: web `665c515e`, linux `c6e7944d`, android `caf5858c`, xtool `eeee66aa` | E entries |
+
 ## Completeness checklist
 
 - [x] G covers engines, rendering, DCC and formats, middleware, budgets,
@@ -183,4 +206,5 @@ Both stay under E alongside web and Linux.
 - [x] Web part-2 topics are listed under E with session `665c515e`.
 - [x] Linux part-2 topics are listed under E with session `c6e7944d`.
 - [x] Android (`caf5858c`) and xtool (`eeee66aa`) stay under E.
+- [x] Every brief keyword appears in the coverage matrix.
 - [ ] A–F restated: not done here on purpose; they remain in the master plan.
