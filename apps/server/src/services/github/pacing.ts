@@ -186,7 +186,9 @@ export function parseRateLimitHeaders(
  * window resets EARLIER than the stored one is stale and must not overwrite it — e.g. a late
  * healthy core report must not resurrect quota, and a late exhausted one must not re-pause a
  * bucket whose window already rolled. A dateless incoming snapshot never replaces a dated
- * stored one; equal resets are the same window, so the newer remaining figure wins.
+ * stored one. Equal resets are the same window, and remaining quota only falls within a
+ * window, so a HIGHER remaining there is also an older response: keep the lower figure (a
+ * missing one never replaces a known one).
  */
 export function acceptsRateLimitSnapshot(
   stored: RateLimitSnapshot | undefined,
@@ -195,7 +197,10 @@ export function acceptsRateLimitSnapshot(
   if (!stored) return true;
   if (incoming.resetAt === null) return stored.resetAt === null;
   if (stored.resetAt === null) return true;
-  return incoming.resetAt >= stored.resetAt;
+  if (incoming.resetAt !== stored.resetAt) return incoming.resetAt > stored.resetAt;
+  if (incoming.remaining === null) return false;
+  if (stored.remaining === null) return true;
+  return incoming.remaining <= stored.remaining;
 }
 
 function numberHeader(value: string | null): number | null {
