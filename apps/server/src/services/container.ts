@@ -16,6 +16,7 @@ import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
+import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
@@ -173,6 +174,7 @@ export interface ServicesOptions {
 
 /** Every application service, wired together. Routes and the realtime hub use these. */
 export interface AppServices {
+  decisions: DecisionsService;
   db: Db;
   store: EventStore;
   settings: SettingsStore;
@@ -311,6 +313,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   let sessions: SessionService | undefined;
   let limited: SessionLimited | undefined;
+  const decisions = new DecisionsService({ db: opts.db, projects });
   const inbox = new InboxService(
     opts.db,
     opts.store,
@@ -349,6 +352,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
+    decisions,
     allocated: (path) => {
       meter.invalidate(path);
       worktreeCleanup.storage.invalidateReport();
@@ -768,6 +772,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   const limitedService = limited;
   const services: AppServices = {
+    decisions,
     db: opts.db,
     store: opts.store,
     settings: opts.settings,

@@ -19,11 +19,14 @@ import {
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
+  ListDecisionsResponse,
   LoginCommandResponse,
   Project,
   ProjectChecksResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
+  RecordDecisionRequest,
+  RecordDecisionResponse,
   RefreshModelsResponse,
   RefreshProjectResponse,
   RemoteImageGrant,
@@ -244,6 +247,15 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
     dailyControlSummary: () => get("/control/daily-summary", (v) => DailyControlSummary.parse(v)),
+    listDecisions: (projectId) =>
+      get(
+        `/control/decisions${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
+        (v) => ListDecisionsResponse.parse(v),
+      ),
+    recordDecision: (req) =>
+      post("/control/decisions", RecordDecisionRequest.parse(req), (v) =>
+        RecordDecisionResponse.parse(v),
+      ),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),

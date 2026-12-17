@@ -571,6 +571,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       return { day, generatedAt: now.toISOString(), projects: [] };
     },
+    async listDecisions() {
+      return { groups: [] };
+    },
+    async recordDecision(req) {
+      const now = new Date().toISOString();
+      const decision = {
+        id: `dec_${crypto.randomUUID()}`,
+        scope: req.scope,
+        topic: req.topic,
+        topicKey: req.topic.toLowerCase().trim(),
+        body: req.body,
+        createdBy: "owner" as const,
+        createdAt: now,
+        supersedesId: null,
+        status: "active" as const,
+      };
+      return { decision, superseded: null };
+    },
 
     async updateSettings(patch: SettingsPatch) {
       const settings = Settings.parse(deepMerge(world.snapshot.settings, patch));
