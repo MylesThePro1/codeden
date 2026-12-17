@@ -62,9 +62,10 @@ group with its items.
 | G5 | Xbox platforms and cross-toolchain testing | owner | game `1281e6f2` | mapped in this plan |
 | G6 | PlayStation platforms | owner | game `1281e6f2` | mapped in this plan |
 | H | Everything else: embedded and niche | owner | embedded-niche-toolchain (id not given) | mapped in this plan |
-| I | Minecraft server pipeline | owner | minecraft-toolchain (id not given) | mapped in this plan |
+| I | Minecraft server pipeline | owner | minecraft `de185791` | mapped in this plan |
+| I2 | Minecraft hosting and autonomous testing | owner | minecraft `de185791` | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5, G6, H and I are the owner's. A–D and F are
+Sources E, G, G2, G3, G4, G5, G6, H, I and I2 are the owner's. A–D and F are
 proposed here from the fork's own shape so the plan has a full A–I frame; if
 the owner's letters differ, only the labels change, not the content.
 
@@ -747,6 +748,52 @@ Fixed seven plugins, in load order:
 - Tests: plugin unit tests, server boot smoke, config validation,
   backup/restore drill.
 
+## I2: Minecraft hosting and autonomous testing
+
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791`. Eight groups.
+
+### I2.1 Hosting API
+
+- Birdflop/Pterodactyl API with a `ptlc_` client token.
+- The token is a secret: never logged or committed.
+
+### I2.2 Test cycle
+
+- backup → deploy → SSE-Done → Mineflayer suite → resources/spark →
+  backup.
+- At most 3 retries per cycle, then stop and report.
+
+### I2.3 Mineflayer version cap
+
+- Mineflayer's supported version cap is bridged by ViaVersion on the
+  server side.
+
+### I2.4 Anti-cheat false positives
+
+- Critical test: a legitimate player action must not be flagged.
+
+### I2.5 JVM tuning for container caps
+
+- Owner correction: the server is **6 logical cores** (the brief assumed
+  4). Plan rows use the 6-core parameterisation.
+- `-XX:ActiveProcessorCount=6`; GC thread counts derived from 6.
+- Still at most 2 backends on 12GB.
+
+### I2.6 Observability
+
+- SSE `Done` as the completion signal, spark reports, resource usage.
+
+### I2.7 Security boundaries
+
+- Own server only; no destructive operations outside it; rate limits
+  respected; tokens are secrets.
+
+### I2.8 Parameterisation
+
+- 6 cores, 12GB, 2 backends; every derived JVM flag recorded with its
+  calculation.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -759,7 +806,7 @@ Fixed seven plugins, in load order:
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 | embedded-niche-toolchain | not given | not given | H |
-| minecraft-toolchain | not given | not given | I |
+| minecraft-toolchain | `de185791` | not given | I, I2 |
 
 ## Completeness counts
 
@@ -779,6 +826,7 @@ Fixed seven plugins, in load order:
 | G6 | 10 (PlayStation groups) | 10 | delivered | full enumeration in G6.1–G6.10; mapped to `game-toolchain` `1281e6f2` |
 | H | 8 (embedded/niche groups) | 8 | delivered | full enumeration in H.1–H.8; mapped to `embedded-niche-toolchain` |
 | I | 10 (Minecraft groups) | 10 | delivered | full enumeration in I.1–I.10; mapped to `minecraft-toolchain`; version claims unverified |
+| I2 | 8 (hosting/testing groups) | 8 | delivered | full enumeration in I2.1–I2.8; 6-core parameterisation per the owner correction |
 
 ## Unverified register
 
@@ -800,6 +848,7 @@ Fixed seven plugins, in load order:
 | H device automation | out of scope | Boundary: no flashing, pairing, discovery or device-facing automation | Owner performs device actions |
 | I version claims (26.3, Java 25, ViaVersion 5.13.0, pack_format 97–104) | unverified | Brief values not yet checked against upstream | Verify in the `minecraft-toolchain` workstream or mark unverified |
 | I plugin anchors (Purpur, Paper, Folia, Velocity, LuckPerms, Vault, ViaVersion, Geyser, Floodgate, WorldGuard, WorldEdit, spark) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record versions |
+| I2 capacity assumptions (12GB, 2 backends) | unverified | Brief parameters; the owner has corrected cores to 6 | Measure on the actual container and record the result |
 
 ## GitHub enumeration
 
@@ -886,4 +935,6 @@ Unverified anchors:
 - Added Source I (Minecraft server pipeline) mapped to
   `minecraft-toolchain`, with the brief's version numbers recorded as
   unverified claims.
+- Added Source I2 (Minecraft hosting and autonomous testing) and the
+  owner's 6-core correction (was assumed 4).
 
