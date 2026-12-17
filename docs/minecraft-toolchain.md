@@ -106,6 +106,8 @@ Checked against primary sources. "Latest" moves: re-check before copying into a 
 | Helios Launcher | MIT, Electron + Node (`dscalzi/HeliosLauncher`) | GitHub repo metadata |
 | Fabric project markers | `fabric.mod.json` + `gradle.properties` (`minecraft_version`, `loader_version`, `loom_version`); the current example targets Minecraft 26.4 and Java ≥ 25 | FabricMC/fabric-example-mod |
 | Wrangler config | `wrangler.json`, `wrangler.jsonc` or `wrangler.toml` (JSON since Wrangler 3.91.0; `wrangler.jsonc` recommended) | developers.cloudflare.com |
+| PrisonTeam/Prison | version **3.3.1**, `spigot-api 1.13.2`, Java **8** toolchain, GPL v3; **no 26.x branch** | repo `gradle.properties`, `libs.versions.toml`, branches |
+| Mojang EULA / Commercial Usage Guidelines | **Could not be fetched in this session** (minecraft.net timed out); the EULA checklist is marked unverified | minecraft.net (attempted) |
 
 ### Brief claims that did not check out
 
@@ -141,6 +143,10 @@ them:
   $2,000/month sales cap. `120+ methods` is verified.
 - **Romanica figures** - ~71 Discord members and ~$25/month hosting are the owner's
   estimates, **unverified**; the revenue table is a model, not a projection.
+- **Prison26 supports 26.3** - **unverified and contradicted**: PrisonTeam/Prison's master
+  and bleeding build against Spigot 1.13.2 with a Java 8 toolchain, and it has no 26.x
+  branch. Use it as a design reference, not a 26.x implementation.
+- **Competitor online counts** (e.g. TalonMC) - omitted: volatile and unverifiable.
 - **"No-sandbox testing via a 100% coupon"** - **unverified**. What PayNow documents is a
   separate test environment with test cards (`4242 4242 4242 4242`, etc.); use that.
 - **PayNow plugin jar names (`paynow-gui`, Velocity)** - **unverified**: the plugin is
@@ -1505,6 +1511,165 @@ Then:
 | 11 | Website store + Email Routing | complete surface |
 | 12 | Season prep + docs refresh | launch-ready |
 | 13 | Launch event + review | retro and next plan |
+
+**Today (owner plan, in priority order):** verify the store GUI path (12.10 P0), publish
+`/help` and `/guide` instead of 404s, add Java + Bedrock setup to getting-started, then the
+first wiki pages. The 90-day table above is the owner's plan, not a commitment CodeDen
+tracks.
+
+### 12.11 EULA compliance checklist
+
+*Not legal advice.* This is a checklist against Mojang's published EULA and Commercial
+Usage Guidelines. **The current texts could not be fetched in this session** (minecraft.net
+timed out), so every row below is **unverified against the current text** and must be
+checked at minecraft.net before relying on it.
+
+- Cosmetics are the allowed core: visual items with no gameplay effect.
+- **No capes or cape-like items** (per the owner's brief; verify - this is the kind of
+  detail the guidelines change).
+- The entitlement test: **no competitive advantage, and it doesn't ruin others'
+  experience.** A purchase may not make you stronger, faster or richer in game terms.
+- **Rank progression is never purchasable.** Owner rule, and it should be stated on the
+  store and in `/store` docs.
+- Never sell access to the server itself, nor items that gate content free players can
+  otherwise earn.
+
+Per-product audit template:
+
+| Product | What it grants | Gameplay power? | Verdict | Fix if grey |
+|---|---|---|---|---|
+| Crate key | random reward | **grey** if the pool has enchants/multipliers | grey | cosmetic/convenience pool only, or make power earnable free |
+| Token pack | currency | **grey** if tokens gate ranks/power | grey | tokens speed up, never gate; free players can earn the same |
+| Cosmetic | visual | no | allowed | - |
+| Convenience (auto-sell, backpack, plot, kit slots) | quality of life | no direct power | allowed per owner rule | cap it |
+| Rank | progression | yes if sold | **forbidden** | never sell |
+
+The documented fix pattern: crates and tokens grant **cosmetics + convenience** (auto-sell,
+backpack, plot, kit slots), **or** everything they speed up is earnable by free players too
+(tokens shorten the grind, never unlock a gate).
+
+### 12.12 Retention
+
+Scaffoldable pattern for a retention tracker plugin:
+
+```sql
+-- SQLite: one row per player's first join, one per active day.
+CREATE TABLE player_first_join (uuid TEXT PRIMARY KEY, first_seen INTEGER NOT NULL);
+CREATE TABLE player_activity (uuid TEXT NOT NULL, day TEXT NOT NULL,
+  PRIMARY KEY (uuid, day)); -- day = YYYY-MM-DD
+```
+
+```java
+// D1/D7/D30: of the players who first joined N days ago, how many played today?
+public double retention(int days) {
+  long cohort = db.count("""
+    SELECT COUNT(*) FROM player_first_join
+    WHERE date(first_seen, 'unixepoch') = date('now', ?)""", "-" + days + " days");
+  long retained = db.count("""
+    SELECT COUNT(DISTINCT a.uuid) FROM player_activity a
+    JOIN player_first_join f USING (uuid)
+    WHERE date(f.first_seen, 'unixepoch') = date('now', ?)
+      AND a.day = date('now')""", "-" + days + " days");
+  return cohort == 0 ? 0 : (double) retained / cohort;
+}
+```
+
+`/retention` prints D1/D7/D30 and the targets. Record activity on join (one upsert).
+
+Targets - **owner targets, not measured facts**: D1 > 40%, D7 > 20%, D30 > 10%, average
+session > 30 minutes.
+
+Weekly actions: be present in game and Discord, run the fixed event schedule, post a
+"What's New", award a Player of the Week, close the suggestions loop, and check economy
+balance (leaderboard concentration: if one player holds most of the money, the faucets
+are too open).
+
+### 12.13 Onboarding (first 30 minutes)
+
+| Step | Risk | Fix pattern |
+|---|---|---|
+| Spawn | griefed or confusing | WorldGuard spawn protection + a clear sign |
+| `/help` goal | nobody reads help | point `/help` at one next goal, not a wall of text |
+| Mine I | first mine empty or ugly | starter mine with a full palette and a fast refill |
+| Sell | doesn't know `/sell` | tutorial quest step with a sidebar hint |
+| Balance | invisible reward | chat + scoreboard feedback on every sale |
+| Rank-up dopamine | first rank costs too much | free first rank-up (friction removal) |
+| Social | plays alone | auto-suggest `/legion` and an event within 10 min |
+| Store | pushed too early | a soft link after the first rank-up, never on join |
+
+Patterns: a tutorial quest chain (`YourEvents`), `/kit start` welcome kit, and a
+`PrisonCore` rank-up hook that announces the first promotion.
+
+### 12.14 Revenue dashboard (pattern)
+
+A Worker endpoint that aggregates the PayNow Management API:
+
+```ts
+// GET /api/dashboard/revenue - owner only (Cloudflare Access or a bearer token).
+// Secrets: PAYNOW_API_KEY, PAYNOW_STORE_ID; HOSTING_COST_USD is a plain var.
+export interface Revenue {
+  monthRevenue: number; hostingCost: number; net: number;
+  activeSubs: number; mrr: number; aov: number; topProduct: string;
+}
+// Fetch orders, subscriptions and customers from the Management API
+// (exact paths in PayNow's reference), then:
+// monthRevenue = sum(paid orders this month)
+// aov          = monthRevenue / paidOrders
+// mrr          = sum(active subscriptions' monthly value)
+// net          = monthRevenue - env.HOSTING_COST_USD
+```
+
+Keep the credentials in `env` secrets only. Breakeven is a rough model:
+`ceil(26 / 4.86) = 6` sales/month at $4.99 and 2.5% (the Business plan; at the Free
+plan's 3.5% it is still 6), assuming $26 hosting, no method fee and no refunds. The
+competitor figures in the brief (e.g. "TalonMC online counts") are **omitted**: online
+counts are volatile and could not be verified.
+
+### 12.15 Reliability
+
+| Failure | Symptom | Mitigation |
+|---|---|---|
+| OOM kill | container restarts with no plugin error | `-Xmx` ≈ 90% of allocation, resources polling, alert |
+| Plugin crash | stack trace, server may keep running | catch per listener, log with context, isolate optional features, disable after repeated failures |
+| Disk full | worlds/logs stop writing | prune logs and block-log older than **7 days**, rotate backups, alert at 85% |
+| Network blip | players disconnect | Velocity reconnect, bounded timeouts, transactional DB writes |
+| Scheduled restart | players surprised | announce a countdown at 10m/5m/1m and on restart |
+
+Monitoring pattern: poll `/resources` every 30 s and post to a Discord webhook when RAM
+> 90%, when the server has been offline > 2 min, and when it comes back. It runs on the
+owner's PC or a Worker; **CodeDen hosts nothing**.
+
+### 12.16 Content treadmill
+
+| Content | Cadence |
+|---|---|
+| New mine | every 2 weeks (script-generated config + Mineflayer test) |
+| New enchant | monthly |
+| Event | every season |
+| Faction chapter | monthly |
+| Cosmetic | every 2 weeks |
+| Wiki page | every 2 weeks |
+| Video | weekly (12.9) |
+
+The loop: generate the config with the part-3 generator pattern → run the per-mine
+Mineflayer test → review → ship. Never hand-edit 75 mines.
+
+**Reading list - PrisonTeam/Prison** (GPL v3, open source): useful for its mine config
+format, rank formula, prestige, backpacks and refill ideas. Read it as a reference; Romanica
+stays custom. Its current build targets **Spigot 1.13.2 and Java 8** (master and bleeding,
+verified), so the brief's claim that it supports 26.3 is **unverified and contradicted** by
+the repository - there is no 26.x branch at check time.
+
+### 12.17 Positioning
+
+- Anti-pay-to-win: nothing that grants power is sold, and ranks are earned (12.11).
+- Story-driven: Era Aeternitatis and the legal system are the differentiator.
+- EV-math transparency: publish the enchant EV table (12.9) - players can do the math
+  anyway, so do it for them.
+
+Tagline guidance: lead with the player's experience ("become a Roman legend"), not with
+features or "OP" claims; keep the no-P2W promise where the store is, and never compare
+with a competitor's player count (unverifiable and volatile).
 
 ## 13. Security
 
