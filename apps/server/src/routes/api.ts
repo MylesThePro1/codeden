@@ -34,6 +34,7 @@ import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
+import { routerRoutes } from "./routers";
 import { searchRoutes } from "./search";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
@@ -112,6 +113,7 @@ export function createApi(ctx: ApiContext) {
       .route("/search", searchRoutes(s))
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
+      .route("/routers", routerRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))

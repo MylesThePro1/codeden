@@ -50,6 +50,7 @@ import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
 import { findModel } from "./providers/model-choice";
+import { RouterService } from "./routers/router-service";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -177,6 +178,8 @@ export interface ServicesOptions {
     DelegateServiceDeps,
     "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
   >;
+  /** Routers (Settings → Providers → Routers): HTTP for discovery and the runner notice. */
+  routers?: { fetch?: typeof fetch; onChanged?: () => void };
   log?: (message: string) => void;
 }
 
@@ -281,6 +284,8 @@ export interface AppServices {
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
+  /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
+  routers: RouterService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -674,6 +679,14 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const routers = new RouterService({
+    settings: opts.settings,
+    store: opts.store,
+    secrets: opts.secrets,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.routers?.onChanged ? { onChanged: opts.routers.onChanged } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
     repo: sessionRepo,
@@ -933,6 +946,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     providerHistory,
+    routers,
     checksLoop,
     goalLoop,
     backgrounds,
