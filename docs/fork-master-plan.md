@@ -55,11 +55,12 @@ group with its items.
 | D | Desktop and mobile | proposed, not delivered | none | repo-derived, brief pending |
 | E | Platforms and toolchains | owner | web `665c515e`, linux `c6e7944d`, android `caf5858c`, xtool `eeee66aa` | briefed, docs planned |
 | F | Factory and orchestration | proposed, not delivered | none | repo-derived, brief pending |
-| G | Full game development pipeline | owner | game `1281e6f2`, roblox `…-a4c3` | mapped in this plan |
+| G | Full game development pipeline | owner | game `1281e6f2` | mapped in this plan |
+| G2 | Roblox pipeline | owner | roblox `…-a4c3` | mapped in this plan |
 
-Sources E and G are the owner's. A–D and F are proposed here from the fork's
-own shape so the plan has a full A–G frame; if the owner's letters differ,
-only the labels change, not the content.
+Sources E, G and G2 are the owner's. A–D and F are proposed here from the
+fork's own shape so the plan has a full A–G frame; if the owner's letters
+differ, only the labels change, not the content.
 
 ## A: Agent core and providers (proposed)
 
@@ -175,7 +176,7 @@ Repo-derived map; the owner's brief for this source has not been delivered.
 ## G: Full game development pipeline
 
 Owner's source. Session `game-toolchain` = `1281e6f2`; doc
-`docs/game-toolchain.md` planned; Roblox sub-brief session `…-a4c3`.
+`docs/game-toolchain.md` planned. The Roblox pipeline is Source G2, below.
 Eleven groups in part 1, all covered below, plus the part-2 addendum.
 
 ### G.1 Engines and runtimes
@@ -188,7 +189,8 @@ Eleven groups in part 1, all covered below, plus the part-2 addendum.
 - **GameMaker** — GML, exports, extensions.
 - **Defold** — Lua, collections, native extensions.
 - **Cocos** — Cocos2d-x and Cocos Creator.
-- **Roblox** — Luau, Studio, Rojo, DataStore, Marketplace, publishing.
+- **Roblox** — Luau, Studio, Rojo, DataStore, Marketplace, publishing;
+  pipeline details in G2.
 - **Custom engines** — C/C++/Rust cores, scripting layers, in-house tools.
 
 ### G.2 Rendering and graphics
@@ -306,6 +308,71 @@ Part 2 adds 10 areas to G, all mapped to the same session request,
 Count: part 1 has 11 groups, part 2 has 10 areas, so G enumerates **21
 areas**, all mapped to `1281e6f2`.
 
+## G2: Roblox pipeline
+
+Owner's source, separate from G. Session request `roblox-toolchain`;
+doc `docs/roblox-toolchain.md` planned. Eleven groups, all enumerated.
+
+### G2.1 Luau
+
+- Luau language and type checker (`--!strict`, luau-analyze), libraries,
+  `task` scheduler, performance idioms.
+- Editor tooling: luau-lsp, StyLua, Selene.
+
+### G2.2 Rojo
+
+- Project files, sourcemap sync into Studio, build to place files,
+  `rojo serve` and `rojo build`, package and model layout.
+- Anchor: `rojo-rbx/rojo` (verified).
+
+### G2.3 Studio MCP
+
+- Driving Studio from an agent: data model inspection, part creation,
+  script execution, tool boundaries and permissions.
+
+### G2.4 Open Cloud API
+
+- REST endpoints for places, universes, data stores, messaging, assets,
+  users and groups; API keys and OAuth; rate limits and webhooks.
+
+### G2.5 CI
+
+- Headless builds, TestEZ-style unit tests, Luau outside Studio, GitHub
+  Actions runners, artifact upload, Open Cloud deployment of places.
+- Anchors: `actions/runner` (verified), `rojo-rbx/rojo` (verified).
+
+### G2.6 Performance gates
+
+- MicroProfiler, developer console, FPS/memory/instance/network stats,
+  per-frame budgets, automated captures and thresholds.
+
+### G2.7 2D and character
+
+- 2D: ScreenGui, UDim2, layouts, sprite sheets, image labels.
+- Character: Humanoid, R6/R15, HumanoidDescription, custom rigs, movement.
+
+### G2.8 Animation
+
+- Animation Editor, clips and keyframes, IKControl, animation events,
+  upload and moderation, retargeting, third-party animators.
+
+### G2.9 Monetization and DevEx
+
+- Game passes, developer products, Marketplace, subscriptions, Premium
+  payouts, Robux pricing, DevEx eligibility and rates, revenue share,
+  analytics.
+
+### G2.10 Plugins
+
+- Studio plugins in Luau: `plugin` API, toolbar and dock widgets,
+  publishing, permissions, plugin security boundaries.
+
+### G2.11 Security
+
+- Server authority, remote validation, client trust boundaries,
+  anti-exploit, DataStore hygiene, secret handling for Open Cloud keys,
+  moderation.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -316,7 +383,7 @@ areas**, all mapped to `1281e6f2`.
 | android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G, parts 1 and 2 |
-| roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G-roblox |
+| roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 
 ## Completeness counts
 
@@ -329,6 +396,7 @@ areas**, all mapped to `1281e6f2`.
 | E | 4 platforms | 4 | delivered | web/linux part-2 topics included |
 | F | 9 (repo-derived) | 9 | pending | same |
 | G | 11 groups (part 1) + 10 areas (part 2) = 21 | 21 | delivered | full enumeration in G.1–G.11 and the part-2 addendum; all mapped to `1281e6f2` |
+| G2 | 11 (Roblox groups) | 11 | delivered | full enumeration in G2.1–G2.11; all mapped to `roblox-toolchain` `…-a4c3` |
 
 ## Unverified register
 
@@ -339,6 +407,7 @@ areas**, all mapped to `1281e6f2`.
 | Game engine internal details | unverified | Engine repos are access-restricted or closed | Engine licences and devkits |
 | G part-2 vendor tools (EAC, BattlEye, DAWs, BlendCap, DeepMotion, Rokoko, Slang/Naga, rating authorities) | unverified | Closed source or vendor-hosted; network checks blocked in this session | Vendor documentation and SDK access |
 | Roblox session id | unverified | Only the branch suffix `a4c3` is known | Session list from CodeDen |
+| G2 vendor anchors (Studio MCP, Open Cloud, MicroProfiler, DevEx, plugins) | unverified | Roblox docs are hosted at create.roblox.com, not GitHub; network checks were blocked in this session | Roblox documentation and Open Cloud keys |
 
 ## GitHub enumeration
 
@@ -407,4 +476,6 @@ Unverified anchors:
   accessibility, UI/HUD, PEGI/ESRB/CERO, modding/Steam Workshop, live ops,
   per-frame telemetry, shaders) and mapped it to `game-toolchain` =
   `1281e6f2`; G now enumerates 21 areas.
+- Added Source G2 (Roblox pipeline) as its own source alongside G and mapped
+  it to `roblox-toolchain` `…-a4c3`.
 
