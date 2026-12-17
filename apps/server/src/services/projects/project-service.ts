@@ -358,9 +358,9 @@ export class ProjectService {
       updatedAt: now,
       archivedAt: null,
     };
-    return detected.github
-      ? { ...base, kind: "github", github: detected.github }
-      : { ...base, kind: "local" };
+    if (detected.github) return { ...base, kind: "github", github: detected.github };
+    if (detected.bitbucket) return { ...base, kind: "bitbucket", bitbucket: detected.bitbucket };
+    return { ...base, kind: "local" };
   }
 
   /** How many of the project's sessions are working or about to, archived ones included. */
