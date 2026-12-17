@@ -25,7 +25,7 @@ Status values:
 
 | # | Stage | Status | What CodeDen does / the blocker |
 |---|---|---|---|
-| 1 | JDK detection (`java -version`, `JAVA_HOME`) | **supported** | Bounded probe, parsed major version, cached per project folder. Reports `gradle-jdk25`, `gradle-other-jdk` or `unavailable`. |
+| 1 | JDK detection (`java -version`) | **supported** | Bounded probe of the `java` on PATH, parsed major version, cached per project folder. Reports `gradle-jdk25`, `gradle-other-jdk` or `unavailable`. |
 | 2 | Gradle wrapper plugin projects | **supported** | Detects `gradlew`/`gradlew.bat` + `gradle/wrapper/gradle-wrapper.properties`; checks `./gradlew build`/`test` resolve to the right wrapper and JDK before running. |
 | 3 | Paper API as `compileOnly` | **external** | Documented Gradle setup (`io.papermc.paper:paper-api`, `compileOnly`). The dependency download is Gradle's job, never CodeDen's. |
 | 4 | Shadow-bundled plugin jar | **external** | Documented `com.gradleup.shadow` setup and relocation advice; Gradle does the build. |
@@ -992,7 +992,7 @@ review it before running it.
 `apps/server/src/services/toolchains/minecraft.ts` probes, with bounded timeouts and a
 per-folder cache (refreshed only when asked):
 
-- `java -version` (major parsed), `JAVA_HOME` fallback;
+- `java -version` (major parsed) from the `java` on PATH;
 - Gradle wrapper files and the distribution version from
   `gradle/wrapper/gradle-wrapper.properties`;
 - `plugin.yml`/`paper-plugin.yml` api-version (under `src/main/resources`);
