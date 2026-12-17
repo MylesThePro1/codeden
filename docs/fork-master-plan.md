@@ -66,11 +66,12 @@ group with its items.
 | I2 | Minecraft hosting and autonomous testing | owner | minecraft `de185791` | mapped in this plan |
 | I3 | Minecraft prison, PayNow and marketing | owner | minecraft `de185791` | mapped in this plan |
 | I4 | Romanica worked reference profile | owner | minecraft `de185791` | mapped in this plan |
+| I5 | Romanica website, zero-budget and marketing | owner | minecraft `de185791` | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5, G6, H, I, I2, I3 and I4 are the owner's. A–D
-and F are proposed here from the fork's own shape so the plan has a full
-A–I frame; if the owner's letters differ, only the labels change, not the
-content.
+Sources E, G, G2, G3, G4, G5, G6, H, I, I2, I3, I4 and I5 are the owner's.
+A–D and F are proposed here from the fork's own shape so the plan has a
+full A–I frame; if the owner's letters differ, only the labels change, not
+the content.
 
 ## A: Agent core and providers (proposed)
 
@@ -892,6 +893,51 @@ Eight groups.
 - Repository anchors are local to the owner's machine and unverified here;
   the live-mine count comes from the brief.
 
+## I5: Romanica website, zero-budget and marketing
+
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791` as the operations appendix. Nine groups.
+
+### I5.1 Website
+
+- Sections: home, wiki, store, news, client, API.
+- Gaps: `/help` and `/guide` currently 404.
+
+### I5.2 Zero-dollar stack
+
+- Free-tier stack table; only Birdflop and the domain cost money.
+
+### I5.3 Break-even
+
+- About 6 VIP sales per month at a 2.5% PayNow fee.
+
+### I5.4 Wiki SEO engine
+
+- The 15-page wiki as the SEO engine.
+
+### I5.5 Funnel
+
+- YouTube, TikTok, Reddit, server lists and voting, Discord.
+- Discord bot commands and weekly events.
+
+### I5.6 Affiliates
+
+- Zero-dollar affiliate deals.
+
+### I5.7 Development priorities
+
+- P0 store-GUI fix → wiki → mines 26–100 configs → prestige → faction
+  story → website store → email routing.
+
+### I5.8 90-day plan
+
+- Phased plan across the priorities above.
+
+### I5.9 Verification
+
+- Costs, fee, break-even and site sections are unverified until checked;
+  privacy placeholders only.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -904,7 +950,7 @@ Eight groups.
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 | embedded-niche-toolchain | not given | not given | H |
-| minecraft-toolchain | `de185791` | not given | I, I2, I3, I4 |
+| minecraft-toolchain | `de185791` | not given | I, I2, I3, I4, I5 |
 
 ## Completeness counts
 
@@ -927,6 +973,7 @@ Eight groups.
 | I2 | 8 (hosting/testing groups) | 8 | delivered | full enumeration in I2.1–I2.8; 6-core parameterisation per the owner correction |
 | I3 | 8 (prison/PayNow/marketing groups) | 8 | delivered | full enumeration in I3.1–I3.8; exact JVM flags recorded |
 | I4 | 8 (Romanica profile groups) | 8 | delivered | full enumeration in I4.1–I4.8; privacy placeholders only |
+| I5 | 9 (website/budget/marketing groups) | 9 | delivered | full enumeration in I5.1–I5.9; costs unverified |
 
 ## Unverified register
 
@@ -954,6 +1001,8 @@ Eight groups.
 | I4 repository anchors | unverified | Local repos on the owner's machine | Map each repo when the session has access |
 | I4 live-mine count (25/100) | unverified | From the brief only | Recount against the server |
 | I4 server IP and invite | excluded | Privacy rule: never in plan docs | Keep placeholders only |
+| I5 costs, PayNow fee and break-even | unverified | Brief figures, no invoice or fee sheet checked | Recompute from the actual bills and fee |
+| I5 website sections and 404 gaps | unverified | Not checked against the live site | Walk the site and record each route |
 
 ## GitHub enumeration
 
@@ -1046,4 +1095,6 @@ Unverified anchors:
   6-core JVM flags.
 - Added Source I4 (Romanica worked reference profile) with privacy
   placeholders only.
+- Added Source I5 (Romanica website, zero-budget and marketing) as the
+  operations appendix.
 
