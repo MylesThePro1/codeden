@@ -65,6 +65,28 @@ Reading the numbers honestly:
   `os.cpus()` was ~100% throughout (the box's other sessions dominate), and provider
   child CPU is not attributed per start. No lower-CPU claim is made.
 
+### Recovery rerun (this branch, rebased onto main)
+
+The branch was recovered after its predecessor session stopped, then re-run on the same
+laptop: Intel Core i5-11400H, **6 physical cores / 12 logical processors** (Node's
+`availableParallelism()` reports 12), 32 GB, Windows 11, Node v24.16.0. The box was at
+~100% CPU with many other agent sessions running, so these are saturated-box samples.
+Raw JSON: `114-start-load.recovery.json` (all arms) and
+`114-start-load.recovery-fake.json` (a second Fake-arm sample).
+
+| Arm | Run | Failures (timeout) | Start p50 | Start p95 | Starts/min | Max concurrent | Wall |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| fake-concurrent (30) | recovery A | 1 (0) | 190.0 s | 267.7 s | 4.2 | 30 | 429.5 s |
+| fake-concurrent (30) | recovery B | 0 (0) | 156.3 s | 251.3 s | 4.0 | 30 | 452.0 s |
+| serve-ready (30, 2.5 s delay) | recovery A | 0 (0) | 6.3 s | 7.1 s | 221.7 | 30 | 8.1 s |
+| serve-ready-slow (30, 21 s delay) | recovery A | 0 (0) | 23.7 s | 24.6 s | 72.3 | 30 | 24.9 s |
+
+- **Timeout failures: 0 in every arm of every run**, which is the gate claim.
+- Recovery A's single Fake-arm failure was a session that ended `failed` with no start
+  error (not a start timeout); it did not reproduce in run B: 1 of 60 Fake starts across
+  the two runs, on a box several times slower than the already-saturated original run.
+  These p50/p95 are load artifacts, not target numbers.
+
 ## Caveats
 
 - **Wrong machine, recorded**: this host is a 6-physical-core laptop with 12 logical
