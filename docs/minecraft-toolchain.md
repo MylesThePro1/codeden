@@ -60,6 +60,7 @@ Status values:
 | 33 | PayNow.gg monetization | **external** | Documented: plugin presence detection only. Delivery commands, Management API pattern, test environment and a placeholder catalog template. CodeDen never creates the account, stores keys or calls the API. |
 | 34 | Prison game systems (PrisonCore, Pickaxe, Gangs, PvP, BlackMarket, Legal, Events, Seasons) | **external** (project code) | Documented architecture patterns and schemas for agents to scaffold in the owner's plugin; CodeDen ships no prison plugin. |
 | 35 | Community and marketing operations | **external**, manual | Docs-only appendix (Discord, voting, content angles, season timeline). CodeDen detects nothing here. |
+| 36 | Romanica reference profile | **external** (docs) | The owner's 6-repo stack as a worked profile: generic builds per repo type when a project is opened, docs only here. No private address, invite or credential in the repository. |
 
 ## Verified versions (2026-12-16)
 
@@ -100,6 +101,9 @@ Checked against primary sources. "Latest" moves: re-check before copying into a 
 | PayNow.gg API | Management API (orders, subscriptions, gift cards, coupons, ...), Storefront API, Gameserver API, Webhooks; OpenAPI at `api.paynow.gg/swagger/...` | docs.paynow.gg |
 | PayNow.gg delivery | Command stages (purchase/renew/expire/refund/chargeback/trial), `{customer.minecraft.uuid}`-style placeholders, offline commands queue until reconnect, "execute when online" option | docs.paynow.gg Commands & Placeholders |
 | PayNow.gg plugin | Official Paper plugin and GUI; a Velocity plugin is described by the owner. Exact jar file names are **unverified** (downloaded from the dashboard), so detection matches the `PayNow` prefix | docs.paynow.gg Game Servers |
+| Helios Launcher | MIT, Electron + Node (`dscalzi/HeliosLauncher`) | GitHub repo metadata |
+| Fabric project markers | `fabric.mod.json` + `gradle.properties` (`minecraft_version`, `loader_version`, `loom_version`); the current example targets Minecraft 26.4 and Java ≥ 25 | FabricMC/fabric-example-mod |
+| Wrangler config | `wrangler.json`, `wrangler.jsonc` or `wrangler.toml` (JSON since Wrangler 3.91.0; `wrangler.jsonc` recommended) | developers.cloudflare.com |
 
 ### Brief claims that did not check out
 
@@ -644,6 +648,12 @@ is the worked example below.
 
 Set these counts explicitly (`paper-global.yml` chunk-system values, GC flags) instead of
 letting each component size itself from the host's CPU count.
+
+In a multi-container split, `ActiveProcessorCount` follows the **container's share** of
+the cores, not the host's total: a backend allocated 4 of the 6 cores uses
+`ActiveProcessorCount=4` (the brief's per-backend number), while the full 6-core profile
+above applies to a server that owns all 6. The total profile is unchanged; only the
+per-container split changes.
 
 ### Memory: `-Xmx` from the allocation
 
@@ -1369,7 +1379,187 @@ runs:
   (#175) is not on this branch; when it lands, this code reuses its values rather than
   defining new ones.
 
-## 15. Primary sources
+## 15. Romanica reference profile
+
+The owner's network as a worked example of everything above. **Privacy:** only the
+public address `play.romanica.net` appears here - no raw IPs, Discord invite codes,
+tokens or credentials. Commit counts, repo layouts, versions and market statistics from
+the brief are **unverified** unless marked; they are not repeated as facts.
+
+### 15.1 Repo stack (6 repos, Romanica-MC org)
+
+CodeDen-side support is **generic builds per repo type** when the owner opens one of
+these projects; this section is a profile, not new CodeDen code.
+
+| Repo | What it is | Detection markers | CodeDen support |
+|---|---|---|---|
+| `RomanicaClient` | Fabric client mod (Gradle, JDK 25), gametests, `release.yml` tags → GitHub Releases → launcher bundle sync | `fabric.mod.json`, `gradle.properties` (`minecraft_version`, `loader_version`, `loom_version`), mixin configs | Generic Gradle build with the JDK gate + docs |
+| `RomanicaLauncher` | Helios-based launcher (MIT verified), Electron/Tauri | `package.json` (`electron`, `@tauri-apps/api`), `electron-builder.yml` or `src-tauri/tauri.conf.json` | Generic Node build + docs checklist |
+| `RomanicaPlugin` | Paper/Purpur plugin monorepo (parts 1-3) | `settings.gradle(.kts)` subprojects, `plugin.yml`/`paper-plugin.yml`, paperweight | Gradle rails, smoke check, everything in parts 1-3 |
+| `romanica-backend` | Cloudflare Workers | `wrangler.jsonc`/`wrangler.json`/`wrangler.toml`, `package.json` with `wrangler` | Generic Node build; deploy is the user's (see the web toolchain session) |
+| `romanica-frontend` | Workers frontend with custom domains | `wrangler.*` with `routes`/`custom_domain` | Generic build; pages documented below |
+| `romanica-resourcepack` | Resource pack | `pack.mcmeta`, `assets/<namespace>/...` | Docs only |
+
+#### RomanicaClient (Fabric mod)
+
+- Markers verified against FabricMC's example mod: `fabric.mod.json` (`depends` on
+  `minecraft`, `java`, `fabricloader`), and `gradle.properties` with
+  `minecraft_version`, `loader_version`, `loom_version` (the current example targets
+  Minecraft 26.4 and Java ≥ 25).
+- Feature catalogue (modules, HUD elements, rendering hooks, keybinds) belongs in the
+  mod's own docs as project-code patterns; CodeDen ships no mod code.
+- **Azure sign-in** is a guidance pattern: Microsoft OAuth, tokens held in memory and the
+  OS keychain, never logged. CodeDen handles no tokens.
+- `imperiumclient:` **channel enforcement** is plugin messaging. Treat it as advisory
+  only: a modified client can spoof a channel, so it is a compatibility/telemetry signal,
+  never an anti-cheat.
+- Release: `release.yml` on a tag → GitHub Releases → launcher bundle sync. Document the
+  asset names and their sha256; the launcher verifies them.
+
+#### RomanicaLauncher
+
+- Helios Launcher (`dscalzi/HeliosLauncher`) is **MIT** and Electron + Node (verified).
+- Detection: `package.json` dependencies `electron` / `@tauri-apps/api`, plus
+  `electron-builder.yml` or `src-tauri/tauri.conf.json`.
+- Full-flow test checklist: first run, sign-in (mocked), news feed, modpack download,
+  launch, update, offline mode, uninstall. These are manual checklist rows, not
+  CodeDen-run UI tests.
+
+#### RomanicaPlugin
+
+- The plugin monorepo of parts 1-3, built with the Gradle rails.
+- **Per-backend APC is allocation-derived**: the brief's `ActiveProcessorCount=4` on a
+  6-core host means that backend container was given 4 cores (the proxy/OS keep the
+  rest). The full 6-core profile in §6 applies when a server owns all 6 cores; set APC
+  to the container's share (see the note in §6). The total profile stands.
+- Purpur/Paper config, plugin stack, prison systems, PayNow and tests: as above.
+
+#### romanica-backend (Cloudflare Workers)
+
+- Detection: a Wrangler config file (verified: `wrangler.json`, `wrangler.jsonc` and
+  `wrangler.toml` are supported; `wrangler.jsonc` is recommended since Wrangler 3.91.0)
+  and `package.json` depending on `wrangler`.
+- Endpoint table (owner-supplied routes, shapes to confirm in code):
+
+  | Endpoint | Method | Purpose |
+  |---|---|---|
+  | `/api/server/status` | GET | Server status for the site/launcher |
+  | `/discord/interactions` | POST | Discord interactions endpoint |
+  | `/discord/oauth/callback` | GET | Discord OAuth callback |
+  | `/api/webhooks/paynow` | POST | PayNow webhook → delivery command |
+
+- **PayNow webhook pattern**: verify the signature *before* parsing, reject stale
+  timestamps, deduplicate by order id, answer 2xx quickly, then enqueue the delivery
+  command and retry on failure. Secrets from `env` (`wrangler secret put`), never
+  `vars` - Wrangler vars are plaintext in the config file.
+- **Discord interactions**: verify the Ed25519 signature headers before acknowledging;
+  answer the PING handshake. OAuth uses `state` (and PKCE if supported); the client
+  secret stays in the Worker secret.
+- `play.romanica.net` is the public game address; the frontend domain is separate.
+
+#### romanica-frontend
+
+- Workers with custom domains (verified pattern:
+  `routes: [{ pattern: "example.org", custom_domain: true }]`).
+- Pages table (placeholder - the real routes are unverified):
+  `/`, `/store`, `/vote`, `/stats`, `/players`, `/legal`, `/discord`, `/status`.
+- The frontend holds no secrets; it calls the backend.
+
+#### romanica-resourcepack
+
+- `pack_format` for 26.3 is **97.1** (verified; the brief's "97" is the major only).
+  Since 1.21.9 Minecraft reads `min_format`/`max_format`, so write both.
+- Lowercase namespaces/paths and atlas rules: see §9.
+
+### 15.2 Game-design patterns
+
+#### Cursus honorum (100 ranks, 10 prestige tiers, 8 eras)
+
+```
+rank n in 1..100:  cost(n) = round(a*n^2 + b*n + c)      // polynomial, a/b/c in config
+prestige p in 1..10: resets rank to 1, grants multiplier 1 + 0.1*p
+era e in 1..8:       a named band of ranks (boundaries in config, not a formula)
+```
+
+- Keep the formula in one `Progression` class with a config (`a`, `b`, `c`, rounding,
+  caps); emit the 100 ranks as YAML with a generator script and assert monotonicity and
+  no negative cost.
+- Mine configs for the remaining mines: generate `MINE_A`...`MINE_Z` and prestige mines
+  from a template (region, palette, reset seconds, rank gate).
+- Sell-price curves: `price(item) = min(cap, base * (1 + growth)^tier)` emitted as YAML;
+  assert that no item can be bought cheaper than it sells for (an arbitrage loop).
+
+#### Legions
+
+The Romanica name for the part-3 gangs (§4.12). Rename the domain (`Legion`, `legion_id`,
+`legion_members`), keep `gangs` out of new code, and do it in one migration - a
+half-rename is worse than either name.
+
+#### Denarius economy
+
+- Denarius is the main currency, implemented as the Vault `Economy` provider (§4.3), with
+  the ledger as the source of truth.
+- **Policy: no rank for money.** The store sells cosmetics and convenience only; ranks
+  come from playing the cursus honorum. State this in the store and in `/store` docs.
+  Minecraft's commercial guidelines are the owner's to check - CodeDen gives no legal
+  advice.
+
+#### Era Aeternitatis (faction story)
+
+- Branching chapters gated by rank: `Chapter { id, era, requiresRank, choices[] }` in
+  YAML, persisted per player. Rewards are lore/cosmetic.
+- Content is data, not Java: a story file per era, versioned with the plugin.
+
+#### Feature rows (planned / verify)
+
+The brief lists these as features; they may be partial. Each is marked
+**planned/verify** until the owner's docs say otherwise - never as shipped.
+
+| Feature | Status | Pattern note |
+|---|---|---|
+| Robots | planned/verify | idle helpers; bound offline accrual |
+| Drones / auto-miners | planned/verify | idle production, cap and audit |
+| Cursed enchants | planned/verify | strong effect with a drawback |
+| Battle pass | planned/verify | season-bound, cosmetic/convenience rewards |
+| Achievements | planned/verify | data-driven triggers |
+| Collections | planned/verify | logbook of items mined |
+
+### 15.3 Store catalog (Romanica)
+
+**Policy first: cosmetics and convenience only - no ranks or gameplay advantage for
+money.** This table refines §10's template; every price is a placeholder to replace.
+
+| Product | Type | Placeholder | Notes |
+|---|---|---|---|
+| Cosmetic cloak | one-time | `$x.xx` | cosmetic only |
+| Pet / particle trail | one-time | `$x.xx` | cosmetic only |
+| Extra home slots | convenience | `$x.xx` | capped, no combat advantage |
+| Cosmetic crate | one-time | `$x.xx` | cosmetic pool only |
+| Season pass | seasonal | `$x.xx` | cosmetic/convenience track |
+| Gift card | gift | `$x.xx` | redeemable |
+
+There are **no rank products**. Ranks are earned in game.
+
+### 15.4 Mineflayer Romanica tests (template rows)
+
+| Test | Bot action | Pass condition |
+|---|---|---|
+| Core loop with pack load | accept the resource pack, spawn, mine, `/sell`, assert rank | pack applied, balance and rank correct |
+| Legal | behavior points, record, arrest with a warden bot | record persists, sentence counts down |
+| Legions | create, bank, leaderboard | bank and leaderboard update |
+| Store GUI | open, click, verify | grant exactly once (test environment) |
+| Seasons | `/season`, reset-vault preview | carry-over rules applied |
+
+Plus the part-3 rows for anti-cheat false positives (a kick is FAIL) and performance
+(15 bots on 6 cores, `/spark`, resource gates, max 3 retries).
+
+### 15.5 Community and marketing
+
+See §12. Romanica specifics: advertise `play.romanica.net` (never a raw IP), keep
+Discord invite links out of the repository, and let the legal-system content angle (§12)
+carry the brand.
+
+## 16. Primary sources
 
 - Paper docs: getting started (Java 25), project setup (Gradle/paper-api), userdev
   (paperweight), Aikar's flags, profiling (spark), Folia support, plugin.yml,
@@ -1387,6 +1577,10 @@ runs:
   for 26.2-26.4; `se-fbk/MineflayerTestbench`.
 - PayNow.gg: paynow.gg (pricing, payment methods) and docs.paynow.gg (commands and
   placeholders, game servers, test environment, Management API).
+- Fabric: FabricMC/fabric-example-mod (`fabric.mod.json`, `gradle.properties`).
+- Helios Launcher: dscalzi/HeliosLauncher (MIT, Electron + Node).
+- Cloudflare: developers.cloudflare.com Wrangler configuration (JSON/JSONC/TOML support,
+  custom domains).
 - Oracle Java 25: the `java` man page (`ActiveProcessorCount`) and the G1 GC tuning
   guide (thread ergonomics, heap regions).
 
