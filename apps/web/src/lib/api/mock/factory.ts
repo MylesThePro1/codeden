@@ -387,6 +387,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           }))
         : [],
       checks: s.mergeChecks.find((c) => c.itemId === itemId)?.checks ?? [],
+      projectChecks: [],
       attempts: w.attempts,
       failureKind: w.failureKind,
       stop: null,

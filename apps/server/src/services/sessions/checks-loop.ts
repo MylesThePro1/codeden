@@ -20,15 +20,13 @@ import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
-import { readProjectConfig } from "../projects/project-config";
 import type { RunnerPort } from "../runner-port";
+import type { BuildLanes, BuildLaneTicket } from "./build-lanes";
 import { cardMessage, checksMessage, failingChecks, loopSkipReason } from "./checks";
 import type { SessionRepo } from "./repo";
 
 /** Added to a check's own timeout before CodeDen stops waiting for the runner's answer. */
 const RUNNER_MARGIN_MS = 60_000;
-/** Builds at once for a project whose `.codeden/project.json` sets no limit. */
-const DEFAULT_BUILD_LIMIT = 1;
 
 export interface ChecksLoopDeps {
   db: Db;
@@ -42,6 +40,8 @@ export interface ChecksLoopDeps {
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
   /** A message waits for the session or is on its way to it: it takes over from the loop. */
   hasPendingMessage: (sessionId: string) => boolean;
+  /** Heavy-build slots, shared with the factory's merge-gate checks (`build-lanes.ts`). */
+  lanes: BuildLanes;
   log?: (message: string) => void;
 }
 
@@ -51,17 +51,8 @@ interface ActiveRun {
   turnId: string;
   data: CheckRunData;
   outcome?: CheckRunOutcome;
-  /** The project whose build slots it counts against, once it holds one or waits. */
-  projectId?: string | null;
-  /** It holds a build slot (released when the run is over). */
-  slot?: boolean;
-}
-
-/** A check run waiting for a build slot, in the project's line. */
-interface BuildWaiter {
-  sessionId: string;
-  run: ActiveRun;
-  resolve: (granted: boolean) => void;
+  /** Its build slot, once it waits in the line or holds one (released when the run is over). */
+  ticket?: BuildLaneTicket;
 }
 
 /**
@@ -77,12 +68,6 @@ interface BuildWaiter {
  */
 export class ChecksLoop {
   private readonly runs = new Map<string, ActiveRun>();
-  /**
-   * Build slots per project (`maxConcurrentBuilds`): how many check runs are working, and the
-   * line of those waiting. In memory, like the runs: after a restart their cards are marked
-   * interrupted and their checks cancelled on the runner.
-   */
-  private readonly builds = new Map<string, { active: number; waiting: BuildWaiter[] }>();
   /** Sessions whose check a restart may have left running on their runner (`settleLeftovers`). */
   private readonly leftovers = new Set<string>();
   private unsubscribe: (() => void) | undefined;
@@ -185,11 +170,17 @@ export class ChecksLoop {
     const commands = session.checks?.commands ?? [];
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     const projectId = session.projectId ?? null;
+    let ticket: BuildLaneTicket | undefined;
     try {
       // Heavy builds hold gigabytes each: a project runs at most `maxConcurrentBuilds` of
-      // them, across its sessions, and the rest wait in line.
+      // them, across its sessions and the factory's gate, and the rest wait in line.
       if (projectId !== null) {
-        const granted = await this.waitForBuildSlot(projectId, sessionId, run);
+        ticket = this.deps.lanes.take(projectId, (place) => {
+          run.data.waiting = place;
+          this.card(sessionId, run);
+        });
+        run.ticket = ticket;
+        const granted = await ticket.granted;
         run.data.waiting = undefined;
         if (!granted || run.outcome) return;
       }
@@ -243,78 +234,9 @@ export class ChecksLoop {
       }
       await this.finish(sessionId, run);
     } finally {
-      this.releaseBuildSlot(projectId, sessionId, run);
+      ticket?.release();
+      run.ticket = undefined;
     }
-  }
-
-  /** The project's build limit, read from its own `.codeden/project.json` (never a worktree's). */
-  private buildLimit(projectId: string): number {
-    const project = this.deps.project(projectId);
-    if (!project) return DEFAULT_BUILD_LIMIT;
-    return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
-  }
-
-  /** Take a build slot now or wait in the project's line; false when cancelled while waiting. */
-  private waitForBuildSlot(projectId: string, sessionId: string, run: ActiveRun): Promise<boolean> {
-    run.projectId = projectId;
-    const state = this.builds.get(projectId) ?? { active: 0, waiting: [] };
-    this.builds.set(projectId, state);
-    if (state.active < this.buildLimit(projectId)) {
-      state.active++;
-      run.slot = true;
-      return Promise.resolve(true);
-    }
-    return new Promise((resolve) => {
-      state.waiting.push({ sessionId, run, resolve });
-      this.renumber(projectId);
-    });
-  }
-
-  /**
-   * Give a run's build slot back (or take it out of the line), and let the next ones in while
-   * the project is under its limit. Does nothing when the run holds nothing.
-   */
-  private releaseBuildSlot(
-    projectId: string | null | undefined,
-    sessionId: string,
-    run: ActiveRun,
-  ): void {
-    if (!projectId) return;
-    const state = this.builds.get(projectId);
-    if (!state) return;
-    if (run.slot) {
-      run.slot = false;
-      state.active = Math.max(0, state.active - 1);
-    } else {
-      const index = state.waiting.findIndex((w) => w.sessionId === sessionId);
-      if (index === -1) return;
-      const [waiter] = state.waiting.splice(index, 1);
-      if (waiter) {
-        waiter.run.data.waiting = undefined;
-        waiter.resolve(false);
-      }
-    }
-    const limit = this.buildLimit(projectId);
-    while (state.active < limit && state.waiting.length > 0) {
-      const next = state.waiting.shift() as BuildWaiter;
-      state.active++;
-      next.run.slot = true;
-      next.resolve(true);
-    }
-    this.renumber(projectId);
-    if (state.active === 0 && state.waiting.length === 0) this.builds.delete(projectId);
-  }
-
-  /** Say each waiting run's place in line (1 is next) on its card. */
-  private renumber(projectId: string): void {
-    const state = this.builds.get(projectId);
-    if (!state) return;
-    state.waiting.forEach((w, i) => {
-      const place = i + 1;
-      if (w.run.data.waiting === place) return;
-      w.run.data.waiting = place;
-      this.card(w.sessionId, w.run);
-    });
   }
 
   /** Every check has run: pass, send the failures back for another round, or stop at the cap. */
@@ -369,7 +291,8 @@ export class ChecksLoop {
     // A run that never got a slot leaves the line; one that holds it gives it back when the
     // runner is done with it (the `finally` in `runChecks`), not while a check still runs.
     if (run.data.waiting !== undefined) {
-      this.releaseBuildSlot(run.projectId, sessionId, run);
+      run.ticket?.release();
+      run.ticket = undefined;
       run.data.waiting = undefined;
     }
     run.data.checks = run.data.checks.map((c) =>

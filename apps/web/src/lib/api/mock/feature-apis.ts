@@ -12,6 +12,7 @@ import { mockBrowserApi } from "./browser";
 import { configContents, configFiles, mcpServers } from "./fixtures/config";
 import { mockHooksApi } from "./hooks";
 import { mockLocalStt } from "./local-stt";
+import { mockLocalTts } from "./local-tts";
 import { mockSkillsApi } from "./skills";
 import type { MockWorld } from "./world";
 
@@ -19,7 +20,7 @@ const delay = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
 /** A small unified diff: common prefix and suffix lines kept, the middle replaced. */
-export function naiveDiff(path: string, before: string, after: string): AgentConfigDiff {
+function naiveDiff(path: string, before: string, after: string): AgentConfigDiff {
   const a = before === "" ? [] : before.split("\n");
   const b = after === "" ? [] : after.split("\n");
   let start = 0;
@@ -261,10 +262,15 @@ function mockImages(): ImagesApi {
 
 function mockVoice(): VoiceApi {
   const local = mockLocalStt();
+  const kokoro = mockLocalTts();
   return {
     localStatus: () => delay(local.status()),
     downloadLocalModel: (id) => delay(local.download(id)),
     deleteLocalModel: (id) => delay(local.remove(id)),
+    localTtsStatus: () => delay(kokoro.status()),
+    downloadLocalTtsModel: (id) => delay(kokoro.download(id)),
+    deleteLocalTtsModel: (id) => delay(kokoro.remove(id)),
+    localTts: (req) => delay(kokoro.speak(req.text), 150),
     voices: () =>
       delay({
         voices: [

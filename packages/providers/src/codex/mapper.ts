@@ -80,6 +80,11 @@ export class CodexEventMapper {
     this.root.beginTurn(turnId);
   }
 
+  /** A new app-server process: its turn ids are its own (see `CodexThreadMapper`). */
+  forgetEndedTurns(): void {
+    this.root.forgetEndedTurns();
+  }
+
   /**
    * The `clientUserMessageId` to send with `input`, so its echo keeps the sender. Undefined for
    * the user's own messages (no sender recorded).

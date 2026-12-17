@@ -30,6 +30,12 @@ const api: CodedenDesktopApi = {
     inspect: (sessionId) => ipcRenderer.send(CHANNELS.browserInspect, sessionId),
     onShortcut: (listener) => subscribe(CHANNELS.browserShortcut, listener),
   },
+  servers: {
+    list: () => ipcRenderer.invoke(CHANNELS.serversList),
+    add: (request) => ipcRenderer.invoke(CHANNELS.serversAdd, request),
+    remove: (id) => ipcRenderer.invoke(CHANNELS.serversRemove, id),
+    open: (id) => ipcRenderer.invoke(CHANNELS.serversOpen, id),
+  },
 };
 
 contextBridge.exposeInMainWorld("codedenDesktop", api);

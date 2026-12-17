@@ -245,6 +245,14 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     input: UserInput.optional(),
     /** Snapshot the cwd at session start and every turn end (§9). Default true in git repos. */
     checkpoints: z.boolean().optional(),
+    /**
+     * The server's remaining adaptive budget for this start (#114), measured from when its
+     * boot began (its start slot was taken), not from when this command was sent: time the
+     * start waited queued for a slot never charges against it. The runner gives `openSession`
+     * (slightly less than) this long from receipt, so the runner's step/elapsed verdict
+     * normally lands first; its own adaptive budget applies when this is omitted.
+     */
+    timeoutMs: z.int().positive().max(900_000).optional(),
   }),
   /** Start a new turn. */
   z.object({ name: z.literal("session.send"), sessionId: Id, input: UserInput }),

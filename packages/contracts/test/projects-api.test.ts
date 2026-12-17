@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DeleteProjectFolderRequest,
   DisconnectGithubResponse,
   EventEnvelope,
   Project,
@@ -86,5 +87,19 @@ describe("project re-detection", () => {
 
   it("round-trips the disconnect response", () => {
     expect(roundTrip(DisconnectGithubResponse, { project: local }).project.kind).toBe("local");
+  });
+
+  it("round-trips the delete-folder request and its audit event", () => {
+    expect(roundTrip(DeleteProjectFolderRequest, { confirmation: "app" })).toEqual({
+      confirmation: "app",
+    });
+    const event = roundTrip(EventEnvelope, {
+      type: "project.folder_deleted",
+      sessionId: null,
+      payload: { projectId: "p1", path: "C:/Projects/app", outcome: "partial", remaining: 2 },
+      seq: 3,
+      ts,
+    });
+    expect(event.type === "project.folder_deleted" && event.payload.outcome).toBe("partial");
   });
 });

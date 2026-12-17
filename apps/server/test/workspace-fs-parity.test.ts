@@ -163,6 +163,28 @@ describe("WorkspaceFs guards (local and runner alike)", () => {
     expect(await codeOf(() => remote.read(join(outside, "secret.txt")))).toBe("path_outside_root");
     expect(sent).toEqual([]);
   });
+
+  it("refuses .git by any case, and through a link, on both", async () => {
+    const local = new LocalWorkspaceFs(root, home);
+    const remote = new RunnerWorkspaceFs(runnerPort(new WorkspaceFsHost(home)), root);
+    mkdirSync(join(root, ".git"), { recursive: true });
+    for (const fs of [local, remote]) {
+      for (const p of [".GIT/config", ".Git/config", "src/.Git/config"]) {
+        expect([
+          p,
+          await codeOf(() => fs.writeFile(p, Buffer.from("x"), { createDirs: true })),
+        ]).toEqual([p, "protected_path"]);
+      }
+      try {
+        symlinkSync(join(root, ".git"), join(root, "gitlink"), "junction");
+      } catch {
+        continue; // links not permitted on this machine
+      }
+      expect(await codeOf(() => fs.writeFile("gitlink/config", Buffer.from("x")))).toBe(
+        "protected_path",
+      );
+    }
+  });
 });
 
 describe("sharing and attaching from a runner's workspace", () => {

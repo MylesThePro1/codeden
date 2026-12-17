@@ -146,7 +146,9 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
 
     async sendMessage(sessionId, input, mode) {
       const active = running.get(sessionId);
-      if (active && mode === "queue") {
+      // Like the server: while a turn runs, a sent message waits in the queue; only steer
+      // reaches the running turn.
+      if (active && mode !== "steer") {
         queue.push(sessionId, { text: input.text, attachments: input.attachments ?? [] });
         return;
       }
@@ -568,6 +570,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       const now = new Date();
       const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       return { day, generatedAt: now.toISOString(), projects: [] };
+    },
+    async listDecisions() {
+      return { groups: [] };
+    },
+    async recordDecision(req) {
+      const now = new Date().toISOString();
+      const decision = {
+        id: `dec_${crypto.randomUUID()}`,
+        scope: req.scope,
+        topic: req.topic,
+        topicKey: req.topic.toLowerCase().trim(),
+        body: req.body,
+        createdBy: "owner" as const,
+        createdAt: now,
+        supersedesId: null,
+        status: "active" as const,
+      };
+      return { decision, superseded: null };
     },
 
     async updateSettings(patch: SettingsPatch) {

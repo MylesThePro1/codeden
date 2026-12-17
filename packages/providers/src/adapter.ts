@@ -50,7 +50,12 @@ export interface ProviderAdapter {
    * Optional. Returns the unsubscribe function.
    */
   onModelsChanged?(listener: () => void): () => void;
-  openSession(opts: SessionOptions): Promise<ProviderSession>;
+  /**
+   * Open a session. `ctx.signal` aborts a still-opening start (#114): an adapter that can
+   * stop its start-up passes it through (OpenCode aborts the serve-ready wait); the runner
+   * bounds the open with its own timeout either way and closes a session that opens late.
+   */
+  openSession(opts: SessionOptions, ctx?: { signal?: AbortSignal }): Promise<ProviderSession>;
   /**
    * Copy the conversation behind `resumeToken` into a new one and return the copy's resume
    * token; the original is never written to. Present exactly when `capabilities().fork`.
