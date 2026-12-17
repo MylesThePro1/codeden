@@ -278,15 +278,6 @@ export interface ProviderPath {
   path?: string;
 }
 
-/** PowerShell drives (and providers) that only hold the running shell's own state. */
-export const SHELL_DRIVES: ReadonlySet<string> = new Set([
-  "env",
-  "environment",
-  "variable",
-  "function",
-  "alias",
-]);
-
 /**
  * A path that doesn't depend on the current location: a drive letter (`C:`), a UNC path, the
  * home directory (`~`) or a variable (`$env:TEMP\x`, `%TEMP%`).

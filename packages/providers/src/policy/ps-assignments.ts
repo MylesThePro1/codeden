@@ -1,4 +1,4 @@
-import type { SimpleCommand } from "./shell";
+import type { SimpleCommand } from "./shell-types";
 
 /**
  * PowerShell assignments (§11.2, #545). The right-hand side of `$r = Remove-Item C:\x -Recurse` is
