@@ -7,6 +7,7 @@ import {
 import { CommandError } from "../errors";
 import { cwdMissing } from "../git/exec";
 import type { ProcessSupervisor } from "../process/supervisor";
+import { planGradleCheck, probeJavaMajor } from "./gradle";
 import { runMinecraftSmoke } from "./minecraft-smoke";
 
 /**
@@ -26,6 +27,8 @@ export class CheckRunner {
   constructor(
     private readonly supervisor: ProcessSupervisor,
     private readonly env: NodeJS.ProcessEnv = process.env,
+    /** The java major for the Gradle JDK gate; injectable for tests. */
+    private readonly javaMajor: () => number | null | Promise<number | null> = probeJavaMajor,
   ) {}
 
   async run(cmd: RunnerCommandOf<"check.run">): Promise<RunnerCommandResult<"check.run">> {
@@ -59,12 +62,30 @@ export class CheckRunner {
           env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
         });
       }
-      const result = await this.supervisor.runShell(cmd.command as string, {
+      // A Gradle wrapper check is resolved first: the platform wrapper, and a JDK gate when
+      // the build declares a Java major newer than the java on PATH. Its timeout is the
+      // check's own, untouched.
+      const plan = await planGradleCheck(cmd.command as string, {
+        cwd: cmd.cwd,
+        javaMajor: this.javaMajor,
+      });
+      if (plan?.blocked) {
+        return {
+          exitCode: 1,
+          timedOut: false,
+          cancelled: false,
+          durationMs: Date.now() - started,
+          output: plan.blocked,
+          truncated: false,
+        };
+      }
+      const command = plan?.command ?? (cmd.command as string);
+      const result = await this.supervisor.runShell(command, {
         cwd: cmd.cwd,
         timeoutMs: cmd.timeoutMs,
         // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
         env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
-        label: `check: ${cmd.command}`,
+        label: `check: ${command}`,
         signal: abort.signal,
         // A server or watcher a check leaves behind goes with it, and can't hold up its end.
         endTree: true,

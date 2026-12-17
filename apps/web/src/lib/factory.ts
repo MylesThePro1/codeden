@@ -12,6 +12,8 @@ import { ApiRequestError } from "./api/http";
 /** Query keys of the factory views (§10.1); all start with `factory`. */
 export const factoryKeys = {
   all: ["factory"] as const,
+  /** The Giga-Factory overview: every factory project in one read (upstream #573). */
+  overview: ["factory", "overview"] as const,
   status: (projectId: string) => ["factory", "status", projectId] as const,
   item: (projectId: string, itemId: string) => ["factory", "item", projectId, itemId] as const,
   vision: (projectId: string) => ["factory", "vision", projectId] as const,
@@ -24,8 +26,9 @@ export const factoryKeys = {
     ["factory", "item-step-times", projectId, itemId] as const,
 };
 
-/** The on-demand reports, refetched together on factory events (`refreshReports`). */
+/** The overview and the on-demand reports, refetched together on factory events (`refreshReports`). */
 const REPORT_KEYS = [
+  ["factory", "overview"],
   ["factory", "scorecard"],
   ["factory", "model-scores"],
   ["factory", "step-times"],
@@ -108,6 +111,35 @@ export function useFactoryStatus(projectId: string, enabled = true) {
     queryFn: () => client.factory.status(projectId),
     enabled,
     refetchInterval: (query) => statusRefreshMs(query.state.data),
+  });
+}
+
+/**
+ * The Giga-Factory overview (upstream #573): every factory project in one light read. Refetched
+ * on factory events at most every `SCORECARD_REFRESH_MS` (`refreshReports`), and polled while any
+ * factory has agents at work (session counts and spend move without events).
+ */
+export function useFactoryOverview(enabled = true) {
+  const client = useClient();
+  return useQuery({
+    queryKey: factoryKeys.overview,
+    queryFn: () => client.factory.overview(),
+    enabled,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      const busy =
+        !data ||
+        data.factories.some(
+          (f) =>
+            f.activeSessions > 0 ||
+            f.inProgress > 0 ||
+            f.loopState === "discovering" ||
+            f.loopState === "building" ||
+            f.loopState === "verifying" ||
+            f.loopState === "draining",
+        );
+      return busy ? BUSY_REFRESH_MS : IDLE_REFRESH_MS;
+    },
   });
 }
 

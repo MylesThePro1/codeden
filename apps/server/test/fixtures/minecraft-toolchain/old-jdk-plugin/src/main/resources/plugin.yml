@@ -1,0 +1,4 @@
+name: Legacy
+version: 0.1.0
+main: com.example.legacy.LegacyPlugin
+# No api-version: a legacy plugin.
