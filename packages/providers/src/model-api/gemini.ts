@@ -128,7 +128,7 @@ export async function* streamGeminiChat(
     for (const candidate of chunk.candidates ?? []) {
       for (const part of candidate.content?.parts ?? [])
         if (typeof part.text === "string" && part.text) yield { type: "text", text: part.text };
-      if (candidate.finishReason) {
+      if (candidate.finishReason && !finished) {
         yield {
           type: "done",
           finishReason: candidate.finishReason,

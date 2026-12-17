@@ -683,10 +683,18 @@ export class SessionLauncher {
     const provider = runner.providers().find((p) => p.id === session.provider);
     const takesPresets = provider?.capabilities.customModelProviders === true;
     const presets = takesPresets ? (modelProviders?.providers ?? []) : [];
+    // A sandboxed runner only gets credential env names its provider declares
+    // (`runnerCredentials`, the existing delegation rail); the home runner gets them all.
+    const allowed = new Set(provider?.capabilities.runnerCredentials ?? []);
+    const remote = clonesWorkspaces(runner);
+    const presetEnv = Object.fromEntries(
+      Object.entries(takesPresets ? (modelProviders?.env ?? {}) : {}).filter(
+        ([name]) => !remote || allowed.has(name),
+      ),
+    );
     const env = {
       ...(supplied ?? (await this.credentials(runner, session)) ?? {}),
-      // Only a session whose agent reads custom providers gets their keys at all.
-      ...(takesPresets ? (modelProviders?.env ?? {}) : {}),
+      ...presetEnv,
     };
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({

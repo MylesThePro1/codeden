@@ -121,7 +121,7 @@ export async function* streamOpenAiChat(
           ...(call.function?.name ? { name: call.function.name } : {}),
           argumentsDelta: call.function?.arguments ?? "",
         };
-      if (choice.finish_reason) {
+      if (choice.finish_reason && !finished) {
         yield {
           type: "done",
           finishReason: choice.finish_reason,

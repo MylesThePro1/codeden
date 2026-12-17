@@ -100,6 +100,9 @@ Detection reports signal **names** (`AWS_PROFILE`, `~/.aws`), never values.
   not invent a way in for them; a preset that only OpenCode can take is listed under OpenCode.
 - A provider turned off in Settings (`providers.disabled`) leaves every list, and a disabled
   preset is omitted too.
+- On a sandboxed runner, a preset's key is passed only when its provider declares that
+  environment name in `runnerCredentials` (the existing delegated-credential rail); the home
+  runner gets the ones its sessions can use.
 
 ## Limits of this slice
 

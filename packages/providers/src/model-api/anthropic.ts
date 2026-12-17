@@ -112,7 +112,7 @@ export async function* streamAnthropicChat(
       else if (delta?.type === "input_json_delta" && delta.partial_json)
         yield { type: "tool-call", argumentsDelta: delta.partial_json };
     }
-    if (parsed.type === "message_delta") {
+    if (parsed.type === "message_delta" && !finished) {
       const usage = parsed.usage;
       yield {
         type: "done",

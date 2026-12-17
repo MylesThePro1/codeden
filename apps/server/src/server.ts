@@ -150,6 +150,8 @@ export interface StartServerOptions {
   selfUpdate?: ServicesOptions["selfUpdate"];
   /** Update check transport and interval (tests). */
   updates?: ServicesOptions["updates"];
+  /** Model-provider transport and environment (tests point them at a fake). */
+  modelProviders?: ServicesOptions["modelProviders"];
   /** Worktree cleanup clock and sweep timings (tests). */
   worktreeCleanup?: ServicesOptions["worktreeCleanup"];
   /** Automatic retry waits (tests). */
@@ -326,6 +328,7 @@ async function startOwnedServer(
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
     delegate: opts.delegate,
+    modelProviders: opts.modelProviders,
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.
