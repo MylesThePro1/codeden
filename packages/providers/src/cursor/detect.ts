@@ -9,7 +9,7 @@ import {
 import { type ResolvedCommand, runCommand } from "../util/exec";
 import type { ExecutableLookup } from "../util/locate";
 import { CURSOR_COMMANDS, cursorBroken, cursorOnly, isCursorVersion } from "./locate";
-import type { CursorProbe } from "./probe";
+import type { CursorProbe } from "./probe-types";
 
 /** Cursor's installer, per platform. */
 export function cursorInstallCommand(platform: NodeJS.Platform = process.platform): string {

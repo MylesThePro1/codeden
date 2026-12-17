@@ -7,8 +7,8 @@ import { CommandError } from "../errors";
 import { snapshotTree } from "../git/checkpoints";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
-import { worktreeState } from "./removal";
 import { isManagedWorktreePath } from "./trash";
+import { worktreeState } from "./worktree-state";
 
 type Inspect = RunnerCommandOf<"workspace.inspect">;
 type Result = RunnerCommandResult<"workspace.inspect">;
