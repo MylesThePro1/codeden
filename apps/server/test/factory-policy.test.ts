@@ -279,6 +279,12 @@ describe("factory policy (§10.1)", () => {
     expect(matchesGlob("LICENSE", "LICENSE")).toBe(true);
     expect(matchesGlob("docs/LICENSE", "LICENSE")).toBe(true);
     expect(matchesGlob("infra/main.tf", "infra/**")).toBe(true);
+    // A path is read the way the file system names it before matching.
+    expect(matchesGlob("./infra/../infra/main.tf/", "infra/**")).toBe(true);
+    expect(matchesGlob("Docs/DESIGN.md", "docs/design.md")).toBe(true);
+    for (const beside of ["infra/main.tf.bak", "myinfra/main.tf", "infra/main.tfx"]) {
+      expect(matchesGlob(beside, "infra/main.tf"), beside).toBe(false);
+    }
     const hits = protectedHits({
       files: ["src/auth/login.ts", "infra/main.tf", "src/ok.ts", ".github/workflows/deploy.yml"],
       text: "Change payments flow",
@@ -298,6 +304,11 @@ describe("factory policy (§10.1)", () => {
       areas: { globs: [], topics: [] },
     });
     expect(deploysAllowed.paths).toEqual([]);
+  });
+
+  it.runIf(process.platform === "win32")("reads a backslash path as a path", () => {
+    expect(matchesGlob("infra\\main.tf", "infra/**")).toBe(true);
+    expect(matchesGlob(".CODEDEN\\project.json", ".codeden/**")).toBe(true);
   });
 
   it("parses the vision template into sections and protected areas", () => {

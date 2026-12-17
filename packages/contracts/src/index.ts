@@ -56,6 +56,7 @@ export * from "./merge-fix";
 export * from "./network";
 export * from "./orchestration";
 export * from "./orchestration-api";
+export * from "./path-names";
 export * from "./project-config";
 export * from "./project-groups";
 export * from "./projects-api";
