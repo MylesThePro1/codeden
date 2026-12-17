@@ -255,6 +255,18 @@ describe("git operations", () => {
     expect(list.branches.some((b) => b.remote && b.name === `origin/${ws.branch}`)).toBe(true);
   });
 
+  it("refuses a dash-leading remote or branch before running git", async () => {
+    // A missing folder fails any git run with cwd_missing: invalid_argument proves none started.
+    const missing = join(tempDir("codeden-gone-"), "missing");
+    dirs.push(missing);
+    await expect(
+      push({ name: "git.push", cwd: missing, remote: "--receive-pack=calc" }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(push({ name: "git.push", cwd: missing, branch: "-x" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+  });
+
   it("derives short session names", () => {
     expect(sessionShort("ABCD-1234-ef")).toBe("abcd1234");
     expect(sessionShort("x")).toMatch(/^[0-9a-f]{8}$/);

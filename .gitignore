@@ -8,6 +8,8 @@ coverage/
 playwright-report/
 test-results/
 .codeden-dev/
+# The classifier guard's copy of the base branch's provider source (scripts/classifier-guard)
+packages/providers/.classifier-base/
 *.log
 .DS_Store
 .screenshots/

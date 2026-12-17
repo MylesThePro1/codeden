@@ -32,12 +32,15 @@ import type {
   InboxAnswer,
   InboxItem,
   LimitedAction,
+  ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
   Project,
   ProjectChecksResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
+  RecordDecisionRequest,
+  RecordDecisionResponse,
   RefreshModelsResponse,
   RefreshProjectResponse,
   ResolveConflictRequestInit,
@@ -328,6 +331,8 @@ export interface CodeDenClient {
    * what needs an answer from the owner, in plain words across all projects.
    */
   dailyControlSummary(): Promise<DailyControlSummary>;
+  listDecisions(projectId?: string): Promise<ListDecisionsResponse>;
+  recordDecision(req: RecordDecisionRequest): Promise<RecordDecisionResponse>;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;

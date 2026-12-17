@@ -4,6 +4,7 @@ import {
   DiffScope,
   EditQueuedMessageRequest,
   EventEnvelope,
+  GitPushRequest,
   QueuedMessage,
   QueuedMessageList,
   RestoreFilesRequest,
@@ -107,6 +108,14 @@ describe("workbench contracts", () => {
     // Send-now only ever steers a running turn.
     expect(SendQueuedNowResponse.safeParse({ status: "sent" }).success).toBe(false);
     expect(QueuedMessage.safeParse({ ...message, from: "someone" }).success).toBe(false);
+  });
+
+  it("refuses a git remote that starts with '-'", () => {
+    roundTrip(GitPushRequest, { remote: "origin", forceWithLease: true });
+    roundTrip(GitPushRequest, {});
+    for (const remote of ["--receive-pack=calc", "-o", "-"]) {
+      expect([remote, GitPushRequest.safeParse({ remote }).success]).toEqual([remote, false]);
+    }
   });
 
   it("carries runner exit reasons and the oneShot command", () => {
