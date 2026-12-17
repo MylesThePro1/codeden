@@ -6,6 +6,12 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.5] - 2026-12-17
+
+### Fixed
+
+- **Install token redacted from session labels on GitHub.** A session title that contains CodeDen's install token is now masked before it is quoted in pull request bodies, evidence comments and merge follow-up comments.
+
 ## [0.13.4] - 2026-12-17
 
 ### Fixed
