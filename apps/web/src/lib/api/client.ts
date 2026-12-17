@@ -93,6 +93,7 @@ import type {
   GithubApi,
   ImagesApi,
   OrchestrationApi,
+  RoutersApi,
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
@@ -338,6 +339,8 @@ export interface CodeDenClient {
   updateSettings(patch: SettingsPatch): Promise<Settings>;
   /** OS keychain secrets (API keys). Values are never echoed back. */
   readonly secrets: SecretsApi;
+  /** OpenAI-compatible routers added in Settings → Providers → Routers. */
+  readonly routers: RoutersApi;
   /** Network access (§15.1): on/off, the password, signed-in devices. */
   readonly network: NetworkApi;
   /** Sign-in for remote devices (§15.1). */

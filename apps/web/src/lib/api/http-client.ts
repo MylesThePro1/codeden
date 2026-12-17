@@ -66,6 +66,7 @@ import {
   httpAgentConfigApi,
   httpBrowserApi,
   httpImagesApi,
+  httpRoutersApi,
   httpSecretsApi,
   httpVoiceApi,
 } from "./http-features";
@@ -259,6 +260,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),
+    routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     auth: httpAuthApi(origin),
 

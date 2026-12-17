@@ -4,10 +4,13 @@ import type {
   AgentConfigLocator,
   ImageEnginesResponse,
   McpServerEntry,
+  RouterCreateInput,
+  RouterUpdateInput,
+  RouterView,
   SecretKey,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
-import type { AgentConfigApi, ImagesApi, SecretsApi, VoiceApi } from "../feature-apis";
+import type { AgentConfigApi, ImagesApi, RoutersApi, SecretsApi, VoiceApi } from "../feature-apis";
 import { mockBrowserApi } from "./browser";
 import { configContents, configFiles, mcpServers } from "./fixtures/config";
 import { mockHooksApi } from "./hooks";
@@ -313,9 +316,70 @@ function mockSecrets(): SecretsApi {
   };
 }
 
-type FeatureApis = Pick<CodeDenClient, "browser" | "agentConfig" | "images" | "voice" | "secrets">;
+function mockRouters(): RoutersApi {
+  let routers: RouterView[] = [
+    {
+      id: "freellmapi",
+      name: "FreeLLMAPI",
+      baseUrl: "https://freellmapi.example/v1",
+      models: [{ id: "gpt-6.1-sol" }, { id: "claude-opus-5-5" }],
+      modelsAt: "2026-12-15T10:00:00.000Z",
+      modelsError: null,
+      hasApiKey: true,
+    },
+  ];
+  const view = (r: RouterView): RouterView => structuredClone(r);
+  const patch = (id: string, input: RouterUpdateInput): RouterView => {
+    const current = routers.find((r) => r.id === id);
+    if (!current) throw new Error(`No router ${id}`);
+    const next: RouterView = {
+      ...current,
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
+      ...(input.models ? { models: input.models.map((m) => ({ id: m })) } : {}),
+      ...(input.apiKey ? { hasApiKey: true } : {}),
+    };
+    routers = routers.map((r) => (r.id === id ? next : r));
+    return view(next);
+  };
+  return {
+    list: () => delay({ routers: routers.map(view) }),
+    create: (input: RouterCreateInput) => {
+      const id = input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      const router: RouterView = {
+        id,
+        name: input.name,
+        baseUrl: input.baseUrl,
+        models: (input.models ?? []).map((m) => ({ id: m })),
+        modelsAt: null,
+        modelsError: null,
+        hasApiKey: Boolean(input.apiKey),
+      };
+      routers = [...routers, router];
+      return delay({ router: view(router) });
+    },
+    update: (id, input) => delay({ router: patch(id, input) }),
+    async remove(id) {
+      routers = routers.filter((r) => r.id !== id);
+    },
+    test: (id) =>
+      delay({
+        ok: true,
+        models: routers.find((r) => r.id === id)?.models ?? [],
+        latencyMs: 12,
+      }),
+  };
+}
 
-/** Browser, agent configuration, images, voice and secrets for the mock client. */
+type FeatureApis = Pick<
+  CodeDenClient,
+  "browser" | "agentConfig" | "images" | "voice" | "secrets" | "routers"
+>;
+
+/** Browser, agent configuration, images, voice, secrets and routers for the mock client. */
 export function mockFeatureApis(world: MockWorld): FeatureApis {
   return {
     browser: mockBrowserApi(),
@@ -323,5 +387,6 @@ export function mockFeatureApis(world: MockWorld): FeatureApis {
     images: mockImages(),
     voice: mockVoice(),
     secrets: mockSecrets(),
+    routers: mockRouters(),
   };
 }
