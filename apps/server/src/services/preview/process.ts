@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
-import { agentEnv } from "@codeden/providers";
+import { shellEnv } from "@codeden/providers";
 import { redactUrls } from "../projects/detect";
 
 const windows = process.platform === "win32";
@@ -49,7 +49,7 @@ export class PreviewProcess {
   run(cwd: string, command: string, output: (s: string) => void) {
     const child = spawn(command, {
       cwd,
-      env: agentEnv({
+      env: shellEnv({
         BROWSER: "none",
         NO_COLOR: "1",
         HOST: "127.0.0.1",
