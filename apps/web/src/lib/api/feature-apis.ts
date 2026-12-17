@@ -9,6 +9,7 @@ import type {
   AgentConfigWriteRequest,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AnySecretKey,
   AppTestRunRequest,
   AppTestRunResponse,
   AppTestRunsResponse,
@@ -61,7 +62,6 @@ import type {
   ProjectGroupsResponse,
   ProjectStatus,
   RoleMessageResponse,
-  SecretKey,
   SecretsStatus,
   SendOnceBatch,
   SendOnceBatchesResponse,
@@ -225,8 +225,8 @@ export interface VoiceApi {
 
 export interface SecretsApi {
   status(): Promise<SecretsStatus>;
-  set(key: SecretKey, value: string): Promise<void>;
-  remove(key: SecretKey): Promise<void>;
+  set(key: AnySecretKey, value: string): Promise<void>;
+  remove(key: AnySecretKey): Promise<void>;
 }
 
 // ------------------------------------------------------------------ orchestration (§8)

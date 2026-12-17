@@ -21,6 +21,7 @@ import { useCliUpdates } from "@/lib/cli-updates";
 import { copyWithFeedback } from "@/lib/copy";
 import { setupKey, snapshotKey, useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { AcpAgentActions, AddAcpAgent } from "./acp-agents";
 import { SettingsSection, useSettings } from "./settings-ui";
 
 function ProviderRow({
@@ -41,6 +42,7 @@ function ProviderRow({
   if (!id) return null;
   const label = provider?.displayName ?? tool?.label;
   const off = disabled.includes(id);
+  const agent = settings.providers.acpAgents.find((a) => a.id === id);
   const availability = providerAvailability(id, checks.data?.checks);
   const ready = provider && availability.ready;
   return (
@@ -113,6 +115,7 @@ function ProviderRow({
             <Check className="size-3.5 text-status-done" /> Up to date
           </span>
         ) : null}
+        {agent && <AcpAgentActions agent={agent} />}
         {provider && (
           <Switch
             checked={!off}
@@ -270,6 +273,7 @@ export function CliUpdates() {
           }}
         />
       ))}
+      <AddAcpAgent />
       <Dialog
         open={selected !== null}
         onOpenChange={(open) => {
