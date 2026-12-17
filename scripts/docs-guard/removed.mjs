@@ -101,4 +101,14 @@ export const ALLOWED = [
     reference: "docs/roblox-toolchain.md",
     reason: "A planned doc for Source G2; its brief, session and scope are in this plan.",
   },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/embedded-niche-toolchain.md",
+    reason: "A planned doc for Source H; its brief, session and scope are in this plan.",
+  },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/minecraft-toolchain.md",
+    reason: "A planned doc for Source I; its brief, session and scope are in this plan.",
+  },
 ];
