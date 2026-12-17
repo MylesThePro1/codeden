@@ -20,6 +20,7 @@ import {
   type FactoryLoop,
   type FactoryLoopState,
   type FactoryModelScores,
+  type FactoryOverview,
   type FactoryPlanRoundRequest,
   type FactoryProofResponse,
   type FactoryReleaseRequest,
@@ -81,6 +82,7 @@ import { forgetLesson, keepLessons } from "./lessons";
 import { runTick } from "./loop";
 import { MainCiReads } from "./main-ci";
 import { PrFiles } from "./overlap";
+import { factoryOverview } from "./overview";
 import { reportReproduction, submitAnalysis } from "./pipeline";
 import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
@@ -386,6 +388,11 @@ export class FactoryService {
   /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live state. */
   proof(): FactoryProofResponse {
     return buildProof(this.data, this.deps.projects.list());
+  }
+
+  /** The Giga-Factory overview (upstream #573): every factory project as one light row. */
+  overview(): FactoryOverview {
+    return factoryOverview(this.ctx, this.deps.projects.list());
   }
 
   vision(projectId: string): VisionResponse {
