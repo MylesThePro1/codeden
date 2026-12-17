@@ -157,6 +157,18 @@ describe("config files", () => {
     expect(
       code(() => f.write({ root: "project", projectId: "p", path: ".git/config", content: "" })),
     ).toBe("path_blocked");
+    // NTFS does not tell these apart from `.git`, so neither may the guard.
+    for (const p of [".GIT/config", ".Git/config", "nested/.GIT/config"]) {
+      expect([
+        p,
+        code(() => f.write({ root: "project", projectId: "p", path: p, content: "" })),
+      ]).toEqual([p, "path_blocked"]);
+    }
+    if (process.platform === "win32") {
+      expect(
+        code(() => f.write({ root: "project", projectId: "p", path: ".git\\config", content: "" })),
+      ).toBe("path_blocked");
+    }
     expect(code(() => f.read({ root: "project", projectId: "p", path: "../outside.txt" }))).toBe(
       "path_outside_root",
     );
@@ -164,6 +176,33 @@ describe("config files", () => {
     writeFileSync(join(projectPath(), "bin.dat"), Buffer.from([1, 0, 2]));
     expect(code(() => f.read({ root: "project", projectId: "p", path: "bin.dat" }))).toBe(
       "binary_file",
+    );
+  });
+
+  it("blocks .git and credential files reached through a link", () => {
+    const f = files();
+    mkdirSync(join(projectPath(), ".git"), { recursive: true });
+    try {
+      symlinkSync(join(projectPath(), ".git"), join(projectPath(), "innocent"), "junction");
+    } catch {
+      return; // links not permitted on this machine
+    }
+    expect(
+      code(() =>
+        f.write({ root: "project", projectId: "p", path: "innocent/config", content: "" }),
+      ),
+    ).toBe("path_blocked");
+    const claude = join(dir, "home", ".claude");
+    symlinkSync(claude, join(claude, "loop"), "junction");
+    expect(code(() => f.read({ root: "claude", path: "loop/.credentials.json" }))).toBe(
+      "path_blocked",
+    );
+    expect(
+      code(() => f.write({ root: "claude", path: "loop/.credentials.json", content: "x" })),
+    ).toBe("path_blocked");
+    // A plain file in a linked folder is still fine.
+    expect(code(() => f.write({ root: "claude", path: "loop/agents/new.md", content: "x" }))).toBe(
+      "ok",
     );
   });
 });
