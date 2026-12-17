@@ -71,4 +71,34 @@ export const ALLOWED = [
     reference: "scripts/summarize.mjs",
     reason: "An example command line in a test, not a repository file.",
   },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/web-toolchain.md",
+    reason: "A planned doc for Source E (web); its brief, session and scope are in this plan.",
+  },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/linux-toolchain.md",
+    reason: "A planned doc for Source E (Linux); its brief, session and scope are in this plan.",
+  },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/android-toolchain.md",
+    reason: "A planned doc for Source E (Android); its session and scope are in this plan.",
+  },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/xtool-toolchain.md",
+    reason: "A planned doc for Source E (xtool); its session and scope are in this plan.",
+  },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/game-toolchain.md",
+    reason: "A planned doc for Source G; its brief, session and scope are in this plan.",
+  },
+  {
+    file: "docs/fork-master-plan.md",
+    reference: "docs/roblox-toolchain.md",
+    reason: "A planned doc for Source G2; its brief, session and scope are in this plan.",
+  },
 ];
