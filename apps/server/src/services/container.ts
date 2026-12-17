@@ -64,6 +64,7 @@ import { GoalLoop } from "./sessions/goal-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
+import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
 import { PrWatchService } from "./sessions/pr-watch";
@@ -235,6 +236,8 @@ export interface AppServices {
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
   generatedImages: GeneratedImages;
+  /** Full outputs of truncated MCP calls (#92): stored as artifacts and shown inline. */
+  mcpOutputs: McpOutputs;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
   /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
@@ -808,6 +811,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     worktreeCleanup,
     unwatchedApprovals,
     generatedImages: new GeneratedImages({
+      db: opts.db,
+      store: opts.store,
+      repo: sessionRepo,
+      artifacts,
+      runner: opts.runner,
+      runners,
+      log: opts.log,
+    }),
+    mcpOutputs: new McpOutputs({
       db: opts.db,
       store: opts.store,
       repo: sessionRepo,
