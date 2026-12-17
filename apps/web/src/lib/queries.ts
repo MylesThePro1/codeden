@@ -1,4 +1,10 @@
-import type { Project, ProjectChecksResponse, Session, Snapshot } from "@codeden/contracts";
+import type {
+  MinecraftToolchainResponse,
+  Project,
+  ProjectChecksResponse,
+  Session,
+  Snapshot,
+} from "@codeden/contracts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
@@ -54,6 +60,29 @@ export function useRecheckSetup() {
   return useMutation({
     mutationFn: () => client.getSetupStatus({ refresh: true }),
     onSuccess: (next) => queryClient.setQueryData(setupKey, next),
+  });
+}
+
+export const minecraftToolchainKey = ["minecraft-toolchain"] as const;
+
+/** Detected Minecraft toolchain state per project (bounded server probes, cached). */
+export function useMinecraftToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: minecraftToolchainKey,
+    queryFn: () => client.getMinecraftToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshMinecraftToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getMinecraftToolchain({ refresh: true }),
+    onSuccess: (next: MinecraftToolchainResponse) =>
+      queryClient.setQueryData(minecraftToolchainKey, next),
   });
 }
 
