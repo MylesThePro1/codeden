@@ -3,13 +3,15 @@
  * CONCURRENTLY, with an explicit start-timeout failure count.
  *
  *   node --import tsx apps/server/scripts/perf-start-load.ts [--sessions 30]
- *     [--serve-delay-ms 2500] [--slow-serve-delay-ms 21000] [--slow-sessions 30]
+ *     [--fake-sessions 36] [--serve-delay-ms 2500] [--slow-serve-delay-ms 21000] [--slow-sessions 30]
  *     [--parallel-starts 3] [--skip-fake] [--skip-serve] [--skip-slow] [--json] [--out file]
  *
  * Arms:
- * - fake: a real server + runner (Fake provider) via `startHarness`; all `--sessions` POSTs
+ * - fake: a real server + runner (Fake provider) via `startHarness`; all `--fake-sessions` POSTs
  *   are in flight at once, each timed POST -> idle. This exercises the server's per-runner
- *   start slots (the single limiter) under a genuine burst.
+ *   start slots (the single limiter) under a genuine burst. More starts than the admission
+ *   limit (36 by default) so the 31st+ starts' wait for a slot and their end-to-end latency
+ *   (which includes that wait) are reported: that is the user-visible "stuck on Starting".
  * - serve: `--sessions` concurrent `OpenCodeServer.start` calls against the delayed-ready
  *   fake `opencode serve` stub (`packages/providers/test/fixtures/fake-opencode`, the same
  *   stub as `opencode-slow-start.test.ts`), URL line held back `--serve-delay-ms`. This
@@ -44,11 +46,19 @@ const option = (name: string): string | undefined => {
   return value && !value.startsWith("--") ? value : undefined;
 };
 const SESSIONS = Number(option("sessions") ?? 30);
+// More fake starts than the admission limit so the 31st+ queue tail is measured (#114 follow-up).
+const FAKE_SESSIONS = Number(option("fake-sessions") ?? Math.max(36, SESSIONS + 6));
 const SLOW_SESSIONS = Number(option("slow-sessions") ?? 30);
 const SERVE_DELAY_MS = Number(option("serve-delay-ms") ?? 2500);
 const SLOW_SERVE_DELAY_MS = Number(option("slow-serve-delay-ms") ?? 21_000);
 const PARALLEL_STARTS = Number(option("parallel-starts") ?? 3);
-const START_DEADLINE_MS = Number(option("start-deadline-ms") ?? 300_000);
+// A stuck-start detector, not the queue's own budget: one wave (a slot's worth) gets up to a
+// minute before a start still not idle is called stuck, so a long legitimate queue is measured
+// as queue wait instead of counted as failure.
+const START_DEADLINE_MS = Number(
+  option("start-deadline-ms") ??
+    Math.max(300_000, Math.ceil(FAKE_SESSIONS / PARALLEL_STARTS) * 60_000),
+);
 
 const round = (n: number, digits = 1) => Math.round(n * 10 ** digits) / 10 ** digits;
 const stats = (values: number[]) => {
@@ -75,6 +85,19 @@ const cpuPct = (a: { total: number; idle: number }, b: { total: number; idle: nu
   return d > 0 ? round((1 - (b.idle - a.idle) / d) * 100) : 0;
 };
 
+interface LatencyStats {
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+/** The starts past the 30 that fit the scenario: the ones that wait longest for a slot. */
+interface QueueTail {
+  starts: number;
+  queueWaitMs: LatencyStats;
+  endToEndMs: LatencyStats;
+}
+
 interface ArmResult {
   arm: string;
   sessions: number;
@@ -84,26 +107,60 @@ interface ArmResult {
   wallMs: number;
   startsPerMinute: number;
   maxConcurrent: number;
-  startMs: { p50: number; p95: number; max: number };
+  /** POST (or call) -> idle: the same measurement as `startMs`, named for what it includes. */
+  startMs: LatencyStats;
+  /** Time from launch until the start left the "waiting for a start slot" step; 0 if never queued. */
+  queueWaitMs: LatencyStats;
+  /** Starts 31+ (index >= 30) when more than 30 were launched: the queue tail (#114 follow-up). */
+  beyond30?: QueueTail;
+  /** Box-wide node.exe processes around the arm: a proxy for concurrent agent sessions, not a count. */
+  boxNodeProcesses: { before: number; after: number };
   boxCpuPct: number;
   benchRssMb: number;
 }
 
 function verdict(arm: ArmResult): string {
+  const tail = arm.beyond30
+    ? `, 31st+ queueWait p50=${arm.beyond30.queueWaitMs.p50}ms p95=${arm.beyond30.queueWaitMs.p95}ms endToEnd p95=${arm.beyond30.endToEndMs.p95}ms`
+    : "";
   return (
     `${arm.arm}: ${arm.sessions} starts, failures=${arm.failures} (timeout=${arm.timeoutFailures}), ` +
-    `p50=${arm.startMs.p50}ms p95=${arm.startMs.p95}ms, ${arm.startsPerMinute}/min, ` +
-    `maxConcurrent=${arm.maxConcurrent}, wall=${round(arm.wallMs)}ms, boxCpu=${arm.boxCpuPct}%`
+    `p50=${arm.startMs.p50}ms p95=${arm.startMs.p95}ms, queueWait p50=${arm.queueWaitMs.p50}ms p95=${arm.queueWaitMs.p95}ms${tail}, ` +
+    `${arm.startsPerMinute}/min, maxConcurrent=${arm.maxConcurrent}, wall=${round(arm.wallMs)}ms, boxCpu=${arm.boxCpuPct}%, boxNode=${arm.boxNodeProcesses.before}/${arm.boxNodeProcesses.after}`
   );
+}
+
+/** Box-wide node.exe processes: a load proxy (this bench's own children included), -1 if unknown. */
+function nodeProcesses(): number {
+  try {
+    const out =
+      process.platform === "win32"
+        ? execFileSync("tasklist", ["/FI", "IMAGENAME eq node.exe", "/NH"], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+          })
+        : execFileSync("sh", ["-c", "ps -A -o comm= | grep -c '^node' || true"], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+          });
+    return process.platform === "win32"
+      ? (out.match(/node\.exe/gi) ?? []).length
+      : Number(out.trim());
+  } catch {
+    return -1;
+  }
 }
 
 async function runFake(count: number): Promise<ArmResult> {
   const cpu0 = cpuTimes();
+  const nodeBefore = nodeProcesses();
   const t0 = performance.now();
   const h = await startHarness({ parallelStarts: PARALLEL_STARTS });
   let inFlight = 0;
   let maxConcurrent = 0;
   const latencies: number[] = [];
+  const queueWaits: number[] = [];
+  const completed: Array<{ index: number; queueWaitMs: number; endToEndMs: number }> = [];
   const failureMessages: string[] = [];
   let failures = 0;
   let timeoutFailures = 0;
@@ -111,7 +168,11 @@ async function runFake(count: number): Promise<ArmResult> {
     // Launch every POST concurrently, then watch all of them with ONE shared poll loop:
     // per-session polling at 50ms would itself saturate the in-process server and measure
     // the bench's own polling load instead of start behaviour.
-    const pending = new Map<string, number>();
+    const pending = new Map<string, { t: number; index: number }>();
+    // Queue wait (#114 follow-up): when the start first showed the "waiting" step, and when
+    // a later step began (the slot was taken). Both from the session's own step timestamps.
+    const waitingSince = new Map<string, number>();
+    const slotAt = new Map<string, number>();
     const posts = Array.from({ length: count }, async (_, i) => {
       inFlight++;
       maxConcurrent = Math.max(maxConcurrent, inFlight);
@@ -125,7 +186,7 @@ async function runFake(count: number): Promise<ArmResult> {
         });
         const started = StartSessionResponse.parse(res.body);
         if (started.status !== "started") throw new Error(`not started: ${started.status}`);
-        pending.set(started.sessionId, t);
+        pending.set(started.sessionId, { t, index: i });
       } catch (error) {
         failures++;
         failureMessages.push(error instanceof Error ? error.message : String(error));
@@ -137,15 +198,46 @@ async function runFake(count: number): Promise<ArmResult> {
     const startedAt = performance.now();
     while (pending.size > 0) {
       const body = (await h.api("GET", "/sessions")).body as
-        | Array<{ id: string; status: string; startError?: string | null }>
-        | { sessions: Array<{ id: string; status: string; startError?: string | null }> };
+        | Array<{
+            id: string;
+            status: string;
+            startError?: string | null;
+            workspace?: { starting?: { step: string; since: string } | null } | null;
+          }>
+        | {
+            sessions: Array<{
+              id: string;
+              status: string;
+              startError?: string | null;
+              workspace?: { starting?: { step: string; since: string } | null } | null;
+            }>;
+          };
       const sessions = Array.isArray(body) ? body : (body.sessions ?? []);
       const byId = new Map(sessions.map((s) => [s.id, s]));
-      for (const [id, t] of [...pending]) {
+      for (const [id, entry] of [...pending]) {
         const s = byId.get(id);
-        if (s?.status === "idle") {
-          latencies.push(performance.now() - t);
+        const starting = s?.workspace?.starting;
+        if (starting?.step === "waiting") {
+          if (!waitingSince.has(id)) waitingSince.set(id, Date.parse(starting.since));
+        } else if (waitingSince.has(id) && !slotAt.has(id)) {
+          slotAt.set(id, starting?.since ? Date.parse(starting.since) : performance.now());
+        }
+        const done = (queueWaitMs: number) => {
+          const endToEndMs = performance.now() - entry.t;
+          latencies.push(endToEndMs);
+          queueWaits.push(queueWaitMs);
+          completed.push({ index: entry.index, queueWaitMs, endToEndMs });
           pending.delete(id);
+        };
+        if (s?.status === "idle") {
+          done(
+            waitingSince.has(id)
+              ? Math.max(
+                  0,
+                  (slotAt.get(id) ?? performance.now()) - (waitingSince.get(id) as number),
+                )
+              : 0,
+          );
         } else if (s?.status === "failed") {
           failures++;
           const errorText = s.startError ?? "";
@@ -167,6 +259,18 @@ async function runFake(count: number): Promise<ArmResult> {
     await h.close();
   }
   const wallMs = performance.now() - t0;
+  // The starts past the first 30 are the queue tail: with admission far below the launch
+  // count they are the ones that wait longest, so their wait is the user-visible "stuck
+  // on Starting" time the audit asked to measure explicitly.
+  const tail = completed.filter((c) => c.index >= 30);
+  const beyond30 =
+    count > 30 && tail.length > 0
+      ? {
+          starts: tail.length,
+          queueWaitMs: stats(tail.map((c) => c.queueWaitMs)),
+          endToEndMs: stats(tail.map((c) => c.endToEndMs)),
+        }
+      : undefined;
   return {
     arm: "fake-concurrent",
     sessions: count,
@@ -177,6 +281,9 @@ async function runFake(count: number): Promise<ArmResult> {
     startsPerMinute: round(count / (wallMs / 60_000)),
     maxConcurrent,
     startMs: stats(latencies),
+    queueWaitMs: stats(queueWaits),
+    ...(beyond30 ? { beyond30 } : {}),
+    boxNodeProcesses: { before: nodeBefore, after: nodeProcesses() },
     boxCpuPct: cpuPct(cpu0, cpuTimes()),
     benchRssMb: round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
   };
@@ -192,6 +299,7 @@ const fakeOpenCode = {
 async function runServe(count: number, delayMs: number, arm: string): Promise<ArmResult> {
   const cwd = mkdtempSync(join(os.tmpdir(), "codeden-start-load-"));
   const cpu0 = cpuTimes();
+  const nodeBefore = nodeProcesses();
   const t0 = performance.now();
   let inFlight = 0;
   let maxConcurrent = 0;
@@ -236,6 +344,8 @@ async function runServe(count: number, delayMs: number, arm: string): Promise<Ar
     startsPerMinute: round(count / (wallMs / 60_000)),
     maxConcurrent,
     startMs: stats(latencies),
+    queueWaitMs: stats([]),
+    boxNodeProcesses: { before: nodeBefore, after: nodeProcesses() },
     boxCpuPct: cpuPct(cpu0, cpuTimes()),
     benchRssMb: round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
   };
@@ -253,7 +363,7 @@ function gitCommit(): string {
 }
 
 const arms: ArmResult[] = [];
-if (!flag("skip-fake")) arms.push(await runFake(SESSIONS));
+if (!flag("skip-fake")) arms.push(await runFake(FAKE_SESSIONS));
 if (!flag("skip-serve"))
   arms.push(await runServe(SESSIONS, SERVE_DELAY_MS, "serve-ready-concurrent"));
 if (!flag("skip-slow"))
@@ -273,12 +383,15 @@ const report = {
     loadavg: os.loadavg(),
   },
   parallelStarts: PARALLEL_STARTS,
+  startDeadlineMs: START_DEADLINE_MS,
   arms,
   caveats: [
     "One sample on a shared machine; repeat before comparing small deltas.",
     "Box CPU is sampled from os.cpus() over each arm; per-child provider CPU/RSS is not attributed.",
+    "Concurrent box load is the box-wide node.exe count before/after each arm (a proxy for concurrent agent sessions, this bench's own children included) plus box CPU: the box may be deliberately busy with agent-per-issue work.",
     "Fake arm provider is in-process; serve arms use the fake-opencode stub, not a real opencode binary.",
     `Admission pinned at CODEDEN_PARALLEL_STARTS=${PARALLEL_STARTS} (the 6-core default min(4,cores/2)); host cores may differ from the 6-core target.`,
+    "fake-concurrent launches more starts than 30 so the 31st+ slot wait (queueWaitMs) and end-to-end latency including that wait are measured; startMs is POST -> idle, so it includes queue time.",
     "Success-path latency is governed by the stub delay / Fake turn, not by the start budget; budgets only decide when a slow start fails.",
   ],
 };
