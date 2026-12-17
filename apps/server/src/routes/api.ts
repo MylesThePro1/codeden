@@ -30,6 +30,7 @@ import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
 import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
 import { controlRoutes } from "./control";
+import { diagnosticsRoutes } from "./diagnostics";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { forgeRoutes } from "./forges";
@@ -161,6 +162,7 @@ export function createApi(ctx: ApiContext) {
       .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage, s.gpu))
       .route("/toolchain", toolchainRoutes(s))
+      .route("/diagnostics", diagnosticsRoutes(s))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())

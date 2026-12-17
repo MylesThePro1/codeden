@@ -24,6 +24,7 @@ export * from "./control";
 export * from "./decisions";
 export * from "./delegate";
 export * from "./desktop";
+export * from "./diagnostics";
 export * from "./entities/artifact";
 export * from "./entities/automation";
 export * from "./entities/inbox";
