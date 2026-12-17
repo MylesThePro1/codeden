@@ -12,4 +12,8 @@ export const CHANNELS = {
   browserCapture: "codeden:browser-capture",
   browserInspect: "codeden:browser-inspect",
   browserShortcut: "codeden:browser-shortcut",
+  serversList: "codeden:servers-list",
+  serversAdd: "codeden:servers-add",
+  serversRemove: "codeden:servers-remove",
+  serversOpen: "codeden:servers-open",
 } as const;

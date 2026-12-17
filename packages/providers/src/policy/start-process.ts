@@ -1,4 +1,4 @@
-import type { InlineScript } from "./inline-scripts";
+import type { InlineScript } from "./inline-script";
 import { parseShell, type SimpleCommand, wordPaths } from "./shell";
 
 /**

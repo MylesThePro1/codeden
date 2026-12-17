@@ -1,5 +1,3 @@
-import { SHELL_DRIVES } from "./paths";
-
 /**
  * PowerShell's variable syntax for an item on a drive (#547): `${C:\Users\me\.ssh\id_rsa}` reads
  * the file, as a value or inside a double-quoted string, and `${C:\Users\me\.bashrc} = 'x'`
@@ -9,6 +7,15 @@ import { SHELL_DRIVES } from "./paths";
 
 /** Scope modifiers (`${global:count}`, `${script:x}`): a variable, not a drive. */
 const SCOPES = new Set(["global", "local", "script", "private", "using", "workflow"]);
+
+/** PowerShell drives (and providers) that only hold the running shell's own state. */
+export const SHELL_DRIVES: ReadonlySet<string> = new Set([
+  "env",
+  "environment",
+  "variable",
+  "function",
+  "alias",
+]);
 
 /**
  * The item a braced variable stands for, from what is between its `${` and `}` as written

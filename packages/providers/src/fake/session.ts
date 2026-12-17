@@ -12,9 +12,9 @@ import {
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
-import type { FakeProviderOptions } from "./adapter";
 import { compactFailureIn, type FakeCompactFailure, runCompaction } from "./compact";
 import { fakeMcpInput, fakeMcpResult } from "./mcp-result";
+import type { FakeProviderOptions } from "./options";
 import { type FakeTurn, proposePlan } from "./plan";
 
 class Interrupted extends Error {}

@@ -1,0 +1,410 @@
+# Fork master plan: everything mapped
+
+Owner: the SubQ fork. Maintained by the `fork-master-plan` session
+(`d7f6d190`). Living document: every source gets a brief, a doc, a session and
+a completeness count, and nothing is assumed to be covered just because a
+heading exists.
+
+## What this is
+
+One map of every source the fork's agents must handle, so no session starts
+cold and no area is missed because it was never written down. A source is
+"mapped" when its groups are enumerated, its rows are anchored (a GitHub
+repository, or a path in this fork) and every row is either verified or
+explicitly unverified with a reason.
+
+## Method
+
+1. **Enumerate**: list the source's groups and every item named in the
+   owner's brief.
+2. **Anchor**: record the GitHub repository or organisation that defines the
+   item, or, for the fork itself, the path in this repository.
+3. **Verify**: check each anchor (`gh api repos/<owner>/<name>`); mark it
+   `verified`, `unverified` (could not check) or `pending` (brief not
+   delivered yet).
+4. **Count**: groups covered / groups enumerated, rows verified / rows total,
+   per source.
+5. **Never guess silently**: every row that could not be verified goes into
+   the unverified register with a reason and how to settle it.
+
+## The 11-group enumeration checklist
+
+Source G's brief defines the canonical shape of a toolchain source as 11
+groups. Every toolchain source follows it; the source's own brief fills each
+group with its items.
+
+1. Engines and runtimes
+2. Rendering and graphics
+3. DCC and asset formats
+4. Middleware and services
+5. Optimization budgets
+6. Platform specifics
+7. CI tiers
+8. Version control
+9. Testing and profiling
+10. AI boundaries
+11. Distribution and monetization
+
+## Source index
+
+| Source | Scope | Brief | Session(s) | Status |
+| --- | --- | --- | --- | --- |
+| A | Agent core and providers | proposed, not delivered | none | repo-derived, brief pending |
+| B | Backend and runner | proposed, not delivered | none | repo-derived, brief pending |
+| C | Web UI | proposed, not delivered | none | repo-derived, brief pending |
+| D | Desktop and mobile | proposed, not delivered | none | repo-derived, brief pending |
+| E | Platforms and toolchains | owner | web `665c515e`, linux `c6e7944d`, android `caf5858c`, xtool `eeee66aa` | briefed, docs planned |
+| F | Factory and orchestration | proposed, not delivered | none | repo-derived, brief pending |
+| G | Full game development pipeline | owner | game `1281e6f2`, roblox `…-a4c3` | mapped in this plan |
+
+Sources E and G are the owner's. A–D and F are proposed here from the fork's
+own shape so the plan has a full A–G frame; if the owner's letters differ,
+only the labels change, not the content.
+
+## A: Agent core and providers (proposed)
+
+Repo-derived map; the owner's brief for this source has not been delivered.
+
+- **Session lifecycle and turns** — runner start, session boot queue, turn
+  loop, interrupts. Anchor: `apps/runner/src/runner.ts`.
+- **Provider adapters** — Claude Code, Codex, OpenCode, Cursor, Antigravity,
+  generic ACP and the Fake provider. Anchor: `packages/providers/src`.
+- **Contracts** — agent events, items, runner protocol, UI WebSocket, persisted
+  events, work, factory. Anchor: `packages/contracts/src`.
+- **Tools and permissions** — permission levels, risk classifier, approvals.
+- **Memory and context** — memory files, compaction, context budgets.
+- **Skills, commands and MCP servers**.
+- **Subagents and delegation**.
+- **Models and routing** — catalog, failover, health.
+- **Security** — install token, secrets, agent environment isolation.
+- **Testing** — Fake provider, contract round-trips.
+- **Docs and release** — `docs/agent-execution.md`, `docs/security.md`.
+
+## B: Backend and runner (proposed)
+
+Repo-derived map; the owner's brief for this source has not been delivered.
+
+- **Server** — Hono entry. Anchor: `apps/server/src/server.ts`.
+- **Runner** — process, event journal, lock file, WebSocket protocol server.
+  Anchor: `apps/runner/src`.
+- **Event log and projections** — SQLite with Drizzle, append-only events.
+  Anchor: `apps/server/src/events`, `apps/server/src/db`.
+- **UI WebSocket and RunnerClient**.
+- **Workspaces and worktrees**.
+- **Remote access and remote runners**.
+- **GitHub integration**.
+- **Security** — token on every request, localhost binding.
+- **Testing** — harness, migration chain, sharded suites.
+- **Docs** — `docs/architecture.md`, `docs/workspace-lifecycle.md`.
+
+## C: Web UI (proposed)
+
+Repo-derived map; the owner's brief for this source has not been delivered.
+
+- **Shell** — navigation, panels. Anchor: `apps/web/src/components/shell/`.
+- **Routes** — lazy pages, TanStack Router and Query.
+- **Thread view** and transcript rendering.
+- **Composer** — attachments, voice and dictation.
+- **Diff, terminal and code editor** — loaded on demand. Anchor:
+  `apps/web/src/components/on-demand.tsx`.
+- **Browser panel**.
+- **Settings and control pages**.
+- **Mock client** — in-memory client for development.
+- **State and API** — Zustand stores, server client.
+- **Accessibility, i18n, theming**.
+- **Entry-chunk budgets** — `apps/web/test/entry-chunk.test.ts`.
+
+## D: Desktop and mobile (proposed)
+
+Repo-derived map; the owner's brief for this source has not been delivered.
+
+- **Electron main** — `apps/desktop/src/main/main.ts`.
+- **Preload bridge** — `window.codedenDesktop`.
+- **Server host** — `apps/desktop/src/server/host.ts`.
+- **Packaging and updater** — electron-builder, `latest*.yml`.
+- **UI platform adapter** — `apps/web/src/lib/platform-desktop.ts`.
+- **Mobile and responsive UI** — touch composer, attachment gallery, dialogs.
+- **Desktop end-to-end tests**.
+- **Docs** — `docs/desktop.md`.
+
+## E: Platforms and toolchains
+
+Owner's source. Four platforms, each with a session and a planned doc.
+
+### E-web
+
+Session `665c515e`; doc `docs/web-toolchain.md`.
+
+- Part 1: base web toolchain brief.
+- **Part 2**: Figma MCP, DTCG design tokens and Style Dictionary, animation,
+  3D, charts, forms, state management and API layers.
+
+### E-linux
+
+Session `c6e7944d`; doc `docs/linux-toolchain.md`.
+
+- Part 1: base Linux toolchain brief.
+- **Part 2**: GUI toolkits, eBPF, io_uring, Landlock and seccomp, TUI
+  frameworks, Wayland, i18n, accessibility, release engineering and
+  virtualization.
+
+### E-android
+
+Session `caf5858c`; doc `docs/android-toolchain.md`.
+
+### E-xtool
+
+Session `eeee66aa`; doc `docs/xtool-toolchain.md`. iOS toolchain on Windows
+via xtool.
+
+## F: Factory and orchestration (proposed)
+
+Repo-derived map; the owner's brief for this source has not been delivered.
+
+- **Intake** — issues, project factory, specs.
+- **Roles** — PM, orchestrator, scout, builder, reviewer.
+- **Merge gates** and CI decisions.
+- **Budgets and limits** — per item, daily counters, digest.
+- **Work queue and projects**.
+- **Lessons and memory**.
+- **Automations**.
+- **Fleet and workers**.
+- **Docs** — `docs/factory-loop.md`, `docs/software-factory.md`,
+  `docs/orchestration.md`.
+
+## G: Full game development pipeline
+
+Owner's source. Session `game-toolchain` = `1281e6f2`; doc
+`docs/game-toolchain.md` planned; Roblox sub-brief session `…-a4c3`.
+Eleven groups in part 1, all covered below, plus the part-2 addendum.
+
+### G.1 Engines and runtimes
+
+- **Unreal Engine** — Blueprints and C++, UHT/UBT, Gameplay Ability System,
+  UMG/Slate, Nanite/Lumen, packaging.
+- **Unity** — C#, built-in/URP/HDRP, DOTS/ECS, Addressables, UI Toolkit,
+  platform modules.
+- **Godot** — GDScript, C#, GDExtension, renderers, export templates.
+- **GameMaker** — GML, exports, extensions.
+- **Defold** — Lua, collections, native extensions.
+- **Cocos** — Cocos2d-x and Cocos Creator.
+- **Roblox** — Luau, Studio, Rojo, DataStore, Marketplace, publishing.
+- **Custom engines** — C/C++/Rust cores, scripting layers, in-house tools.
+
+### G.2 Rendering and graphics
+
+- **APIs**: DirectX 12 (and 11 where needed), Vulkan, Metal, WebGPU, wgpu.
+- **Shaders**: HLSL, GLSL, MSL, WGSL; DXC/FXC, glslang, SPIRV-Cross, naga.
+- **Shaders, part 2**: Slang as the authoring language, Naga for WGSL
+  validation and translation, RenderDoc for shader debugging and captures.
+- Render graph, PBR, lighting, shadows, post-processing, upscalers,
+  ray tracing.
+- Platform quirks, validation layers, GPU capture workflows.
+
+### G.3 DCC and asset formats
+
+- **DCC**: Blender, Maya, ZBrush, Substance Painter/Designer, Houdini.
+- **Interchange**: FBX, glTF/GLB, USD; KTX2/DDS textures, LODs, atlases.
+- Import/export automation, round-trip validation, binary asset versioning.
+- **Mocap and animation, part 2**: BlendCap, DeepMotion, Rokoko, and
+  retargeting onto the engine's skeleton.
+
+### G.4 Middleware and services
+
+- **Physics**: Jolt, Havok.
+- **Navigation**: Recast/Detour.
+- **Audio**: Wwise, FMOD.
+- **Services**: Epic Online Services, Steamworks, PlayFab, Photon, Nakama.
+- **AI**: behavior trees and GOAP (BT-GOAP).
+- SDK wrappers per engine, entitlements, offline mocks.
+- **Audio production, part 2**: DAWs, Wwise/FMOD authoring, SFX libraries.
+
+### G.5 Optimization budgets
+
+- CPU/GPU frame budgets in milliseconds, draw calls, triangles, overdraw,
+  memory arenas, streaming, pools, LOD/culling/occlusion.
+- Texture and shader budgets, loading times, battery and thermals.
+- Budget templates per platform, automated checks in CI, capture baselines.
+
+### G.6 Platform specifics
+
+- Windows, macOS, Linux/SteamOS, **Steam Deck** (Proton, Deck Verified).
+- **Consoles**: PlayStation, Xbox, Nintendo Switch.
+- Mobile (iOS, Android) and web (WASM/WebGPU).
+- Devkits, certification (TRC/XR/TCR), storefront rules, input stacks,
+  achievements, cloud saves.
+- **Anti-cheat, part 2**: Easy Anti-Cheat (EAC), BattlEye, server-side
+  validation.
+- **Accessibility, part 2**: platform accessibility guidelines, remapping,
+  subtitles and captions, colorblind modes, screen readers, difficulty
+  options.
+- **UI/HUD rules, part 2**: safe areas, HUD scaling, controller navigation,
+  localized layout expansion.
+- **Ratings compliance, part 2**: PEGI, ESRB and CERO questionnaires and
+  content descriptors.
+
+### G.7 CI tiers
+
+- **Entry**: GitHub Actions.
+- **Scale**: TeamCity, Jenkins.
+- **AAA**: Horde, Incredibuild.
+- Build graphs, shared caches (DDC/UBA), artifact storage, console target
+  builds, signing and notarization, per-platform agents.
+
+### G.8 Version control
+
+- **Git with LFS** versus **Perforce Helix Core**.
+- Branching models, file locking, workspace mapping, binary-artifact
+  workflows.
+
+### G.9 Testing and profiling
+
+- Unit, integration, automation, headless smoke, gameplay automation, soak
+  and performance tests, multiplayer tests.
+- **Profiling**: RenderDoc, PIX, Perfetto; frame captures as CI artifacts.
+- Crash reporting, telemetry, playtests.
+- **Per-frame telemetry, part 2**: frame timings, hitch detection, event
+  traces shipped from builds and read in Perfetto.
+
+### G.10 AI boundaries
+
+- Agents may: code, tools, docs, tests, pipeline glue, content iteration,
+  review support.
+- Human or legal sign-off: generated assets, IP and licensing,
+  accreditations, console compliance, shipping decisions.
+- Guardrails: asset provenance, no unlicensed assets, review gates.
+
+### G.11 Distribution and monetization
+
+- **Storefronts**: Steam, Epic, itch.io, GOG, consoles, App Store, Play
+  Store.
+- **Models**: premium, free-to-play, IAP, battle pass, ads, DLC,
+  subscriptions.
+- Live ops, analytics, age ratings, localization, marketing, refunds, tax.
+- **Modding and Steam Workshop, part 2**: official modding SDKs, Workshop
+  upload and subscriptions.
+- **Live ops, part 2**: events, seasons, remote config, economy monitoring.
+
+### G part 2: owner addendum
+
+Part 2 adds 10 areas to G, all mapped to the same session request,
+`game-toolchain` = `1281e6f2`.
+
+| Part-2 area | G group | Anchor / status |
+| --- | --- | --- |
+| Anti-cheat: EAC, BattlEye, server-side validation | G.6 | Vendor SDKs; unverified |
+| Audio production: DAW, Wwise, FMOD, SFX libraries | G.4 | Vendor docs; unverified |
+| Mocap/animation: BlendCap, DeepMotion, Rokoko, retargeting | G.3 | Vendor docs; unverified |
+| Game accessibility | G.6 | Platform guidelines; unverified |
+| UI/HUD rules | G.6 | Platform guidelines; unverified |
+| PEGI/ESRB/CERO compliance | G.6 | Rating-authority docs; unverified |
+| Modding and Steam Workshop | G.11 | `Facepunch/Facepunch.Steamworks`; verified |
+| Live ops | G.11 | `heroiclabs/nakama`; verified |
+| Per-frame telemetry | G.9 | `google/perfetto`; verified |
+| Shaders: Slang, Naga, RenderDoc | G.2 | `baldurk/renderdoc` verified; Slang and Naga unverified |
+
+Count: part 1 has 11 groups, part 2 has 10 areas, so G enumerates **21
+areas**, all mapped to `1281e6f2`.
+
+## Session map
+
+| Session | Id | Branch | Scope |
+| --- | --- | --- | --- |
+| fork-master-plan | `d7f6d190` | `codeden/fork-master-plan-everything-mapped-d7f6` | this plan |
+| web-toolchain | `665c515e` | `codeden/web-toolchain-integration-full-ui-665c` | E-web |
+| linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
+| android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
+| xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
+| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G, parts 1 and 2 |
+| roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G-roblox |
+
+## Completeness counts
+
+| Source | Groups | Groups covered | Brief | Note |
+| --- | --- | --- | --- | --- |
+| A | 11 (repo-derived) | 11 | pending | map is repo-derived, not checked against the owner's brief |
+| B | 10 (repo-derived) | 10 | pending | same |
+| C | 11 (repo-derived) | 11 | pending | same |
+| D | 8 (repo-derived) | 8 | pending | same |
+| E | 4 platforms | 4 | delivered | web/linux part-2 topics included |
+| F | 9 (repo-derived) | 9 | pending | same |
+| G | 11 groups (part 1) + 10 areas (part 2) = 21 | 21 | delivered | full enumeration in G.1–G.11 and the part-2 addendum; all mapped to `1281e6f2` |
+
+## Unverified register
+
+| Row | Status | Reason | How to settle |
+| --- | --- | --- | --- |
+| A–D, F source briefs | pending | Not delivered in this session; their maps are repo-derived | Owner delivers each brief; re-letter if the owner's taxonomy differs |
+| Proprietary middleware and tools (Havok, Wwise, FMOD, PIX, Perforce, Incredibuild, TeamCity, console SDKs) | unverified | No public repository anchor | Vendor documentation and SDK access |
+| Game engine internal details | unverified | Engine repos are access-restricted or closed | Engine licences and devkits |
+| G part-2 vendor tools (EAC, BattlEye, DAWs, BlendCap, DeepMotion, Rokoko, Slang/Naga, rating authorities) | unverified | Closed source or vendor-hosted; network checks blocked in this session | Vendor documentation and SDK access |
+| Roblox session id | unverified | Only the branch suffix `a4c3` is known | Session list from CodeDen |
+
+## GitHub enumeration
+
+Resolved in one GraphQL query against GitHub (`gh api graphql`) as
+`MylesThePro1`. `verified` means the repository resolved; `unverified` rows
+are listed underneath with a reason.
+
+| Source | Item | Anchor | Status |
+| --- | --- | --- | --- |
+| G.1 | Unity | `Unity-Technologies/UnityCsReference` | verified |
+| G.1 | Godot | `godotengine/godot` | verified |
+| G.1 | Defold | `defold/defold` | verified |
+| G.1 | Cocos | `cocos/cocos-engine`, `cocos2d/cocos2d-x` | verified |
+| G.1 | Roblox tooling | `rojo-rbx/rojo` | verified |
+| G.1 | Custom engines, example | `bevyengine/bevy` | verified |
+| G.2 | WebGPU spec | `gpuweb/gpuweb` | verified |
+| G.2 | wgpu | `gfx-rs/wgpu` | verified |
+| G.2 | Vulkan samples | `KhronosGroup/Vulkan-Samples` | verified |
+| G.2 | DirectX samples | `microsoft/DirectX-Graphics-Samples` | verified |
+| G.3 | Blender | `blender/blender` | verified |
+| G.3 | glTF | `KhronosGroup/glTF` | verified |
+| G.3 | USD | `PixarAnimationStudios/OpenUSD` | verified |
+| G.3 | FBX and other import | `assimp/assimp` | verified |
+| G.3 | KTX2 | `KhronosGroup/KTX-Software` | verified |
+| G.4 | Jolt | `jrouwe/JoltPhysics` | verified |
+| G.4 | Recast | `recastnavigation/recastnavigation` | verified |
+| G.4 | Nakama | `heroiclabs/nakama` | verified |
+| G.4 | Steamworks | `Facepunch/Facepunch.Steamworks`, `rlabrecque/Steamworks.NET` | verified |
+| G.4 | Behavior trees | `BehaviorTree/BehaviorTree.CPP` | verified |
+| G.7 | GitHub Actions runner | `actions/runner` | verified |
+| G.7 | Jenkins | `jenkinsci/jenkins` | verified |
+| G.8 | Git LFS | `git-lfs/git-lfs` | verified |
+| G.9 | RenderDoc | `baldurk/renderdoc` | verified |
+| G.9 | Perfetto | `google/perfetto` | verified |
+| G.11 | itch.io uploader | `itchio/butler` | verified |
+| E-web | Figma API | `figma/rest-api-spec` | verified |
+| E-web | DTCG | `design-tokens/community-group` | verified |
+| E-web | Style Dictionary | `style-dictionary/style-dictionary` | verified |
+| E-linux | Kernel | `torvalds/linux` | verified |
+| E-linux | eBPF | `libbpf/libbpf` | verified |
+| E-linux | io_uring | `axboe/liburing` | verified |
+| E-linux | seccomp | `seccomp/libseccomp` | verified |
+| E-linux | TUI | `ratatui/ratatui` | verified |
+| E-linux | Virtualization | `qemu/qemu` | verified |
+| E-linux | i18n | `unicode-org/icu` | verified |
+| E-android | Build | `gradle/gradle` | verified |
+| E-android | Language | `JetBrains/kotlin` | verified |
+| E-xtool | xtool | `xtool-org/xtool` | verified |
+| E-xtool | Swift | `swiftlang/swift` | verified |
+
+Unverified anchors:
+
+- Unreal Engine: `EpicGames/UnrealEngine` is access-restricted (404 without
+  Epic organisation membership).
+- raylib: the project is `raysan5/raylib`, not `raylib/raylib`; not rechecked.
+- Wayland: the project is hosted on freedesktop GitLab, not GitHub.
+- Havok, Wwise, FMOD, PIX, Perforce, Incredibuild, TeamCity, PlayFab: closed
+  source; vendor documentation and SDKs only.
+- Console SDKs (PlayStation, Xbox, Switch): NDA.
+
+## Changelog
+
+- Authored the full A–G frame and folded in the Source G delta (games
+  section) and the E part-2 entries.
+- Added G part 2 (anti-cheat, audio production, mocap/animation,
+  accessibility, UI/HUD, PEGI/ESRB/CERO, modding/Steam Workshop, live ops,
+  per-frame telemetry, shaders) and mapped it to `game-toolchain` =
+  `1281e6f2`; G now enumerates 21 areas.
+

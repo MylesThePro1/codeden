@@ -1,4 +1,8 @@
-import type { CodedenDesktopApi, CodedenDesktopBrowserApi } from "@codeden/contracts";
+import type {
+  CodedenDesktopApi,
+  CodedenDesktopBrowserApi,
+  CodedenDesktopServersApi,
+} from "@codeden/contracts";
 import { copyText } from "./clipboard";
 import { createDesktopPlatform } from "./platform-desktop";
 
@@ -22,6 +26,8 @@ export interface PlatformBridge {
   };
   /** Places the desktop app's native browser views (§17 Phase 2); null elsewhere. */
   readonly nativeBrowser: CodedenDesktopBrowserApi | null;
+  /** Other CodeDen servers the desktop app can open (§17); null elsewhere. */
+  readonly remoteServers: CodedenDesktopServersApi | null;
   notificationPermission(): NotificationPermission | "unsupported";
   requestNotificationPermission(): Promise<NotificationPermission | "unsupported">;
   notify(title: string, opts?: { body?: string; tag?: string; onClick?: () => void }): void;
@@ -63,6 +69,7 @@ export function createWebPlatform(): PlatformBridge {
       nativeBrowser: false,
     },
     nativeBrowser: null,
+    remoteServers: null,
     notificationPermission: () => (hasNotifications ? Notification.permission : "unsupported"),
     async requestNotificationPermission() {
       if (!hasNotifications) return "unsupported";

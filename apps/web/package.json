@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "size": "vite build && node scripts/size-ratchet.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -52,8 +53,10 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@codeden/server": "workspace:*",
     "@playwright/test": "1.64.1",
+    "@size-limit/file": "^14.3.0",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -63,6 +66,7 @@
     "@vitejs/plugin-react": "^6.2.1",
     "jsdom": "^31.0.0",
     "shadcn": "^4.23.0",
+    "size-limit": "^14.3.0",
     "tailwindcss": "^4.3.5",
     "vite": "^8.3.6"
   }

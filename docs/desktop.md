@@ -157,3 +157,16 @@ The window shows only the local server's UI: it is sandboxed and isolated from N
 ## Phones and tablets
 
 **Settings › Network access** works the same in the desktop app as with `npx codeden`: set a password, switch it on, and scan the QR code with your phone. Switching it on or off moves only the server's web listener; the window, the tray and running agents carry on. The app's own window always uses this computer's address and the install token. See [Phones, tablets and network access](remote-access.md).
+
+## Other CodeDen servers
+
+The desktop app can open a CodeDen server on another machine (a Linux box on your tailnet, a home server on the LAN) in its own window, next to the one on this computer. Projects, sessions, terminals and agents stay on the server that owns them; the window is a view of it, with its own sign-in and cookies.
+
+- **Add one:** Settings › App › Other servers, or Servers › Add or Manage Servers… in the menu. Give it a name and its address, then Add server. The app checks the server's `/api/health` before saving it, so a typo is caught at once.
+- **The address:** use `https://…` for anything on another network (for example the HTTPS address Tailscale Serve gives the server). Plain `http://` is accepted only for this computer and private LAN/VPN addresses, with a warning that anyone on that network can read the traffic.
+- **Signing in:** every server has its own window and its own saved session, separate from this computer's and from each other's. A server on another machine asks for its own password (Settings › Network access on that server). The install token of this computer is never sent to another machine, and a server on another machine must already allow network access, or be reached through your own tunnel or VPN.
+- **A server on this computer:** reaching another CodeDen home through a tunnel to its loopback address (for example `ssh -L 4317:127.0.0.1:4317 box`) lets you paste its install token instead of a password. Keep the tunnel's local port the same as the server's port, so the server sees the address it expects.
+- **No relay:** CodeDen connects straight to the address you give it. It runs no relay or cloud service for this, and shares the address with no one.
+- **What a remote window can do:** it is the normal CodeDen UI, in a window locked to that server's address, without this app's folder picker, native browser views or other desktop extras. Links open in your browser. Closing it keeps it running in the background (like this computer's window), so its notifications still arrive; remove it in Settings to close it and clear its saved sign-in.
+
+The Servers menu lists the saved servers and opens their windows, and Settings shows whether each one is reachable and its version.

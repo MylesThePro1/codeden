@@ -71,7 +71,7 @@ export function ProjectSourcePicker({
   return (
     // In a height-capped dialog the sources scroll and the submit row stays in view.
     <div className="flex min-h-0 flex-col gap-4">
-      <div className="-mx-1 min-h-0 space-y-4 overflow-y-auto px-1 py-px scroll-thin">
+      <div className="min-h-0 space-y-4 overflow-y-auto px-1 py-px scroll-thin">
         <div className="grid grid-cols-2 gap-2">
           {(
             [

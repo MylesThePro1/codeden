@@ -46,6 +46,8 @@ export interface OpenCodeSessionConfig {
   databaseRetryDelaysMs?: readonly number[];
   /** Timeout of each HTTP request to the server (tests shorten it). */
   requestTimeoutMs?: number;
+  /** Aborting stops a server still starting (the runner's open budget/cancellation, #114). */
+  signal?: AbortSignal;
 }
 
 /**
@@ -384,6 +386,7 @@ export class OpenCodeSession implements ProviderSession {
       ...(this.config.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.config.requestTimeoutMs }
         : {}),
+      ...(this.config.signal ? { signal: this.config.signal } : {}),
     });
     try {
       if (this.closed) throw new ProviderSessionError("closed", "Session is closed");

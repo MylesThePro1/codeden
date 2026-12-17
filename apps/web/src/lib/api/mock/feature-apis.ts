@@ -19,7 +19,7 @@ const delay = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
 /** A small unified diff: common prefix and suffix lines kept, the middle replaced. */
-export function naiveDiff(path: string, before: string, after: string): AgentConfigDiff {
+function naiveDiff(path: string, before: string, after: string): AgentConfigDiff {
   const a = before === "" ? [] : before.split("\n");
   const b = after === "" ? [] : after.split("\n");
   let start = 0;

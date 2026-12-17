@@ -34,6 +34,13 @@ const HEAVY: { name: string; matches: (dep: string) => boolean }[] = [
   },
   { name: "the 3D factory floor (three)", matches: (d) => isPackage(d, "three") },
   {
+    // The thread view is a page's own content (the session route and the role chats import it),
+    // so it belongs to a lazy page's chunk. Vite preloads whatever the entry statically reaches,
+    // and thread-view alone pulled its whole subtree into index.html once.
+    name: "the thread view",
+    matches: (d) => d === "src/components/thread/thread-view.tsx",
+  },
+  {
     name: "the markdown renderer (streamdown, shiki)",
     matches: (d) =>
       isPackage(d, "streamdown") || d.startsWith("@streamdown/") || isPackage(d, "shiki"),

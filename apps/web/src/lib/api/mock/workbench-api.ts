@@ -82,6 +82,7 @@ type WorkbenchApi = Pick<
   | "searchProjectMentions"
   | "listProjectSlashCommands"
   | "listProjectChecks"
+  | "applyProjectTypeSnippet"
   | "openTerminal"
   | "artifactUrl"
   | "remoteImageUrl"
@@ -90,6 +91,7 @@ type WorkbenchApi = Pick<
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
   let codexFixed = false;
+  let setupCompleted = false;
   const upgraded = new Map<string, string>();
   const cliUpdates = (): CliUpdateStatus => ({
     enabled: true,
@@ -166,7 +168,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     );
     return {
       checkedAt: new Date().toISOString(),
-      setupCompleted: false,
+      setupCompleted,
       ready,
       checks,
       warnings: [],
@@ -261,7 +263,10 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       sdkInstallStarted ??= Date.now();
       return delay(sdkStatus(), 120);
     },
-    completeSetup: () => delay(undefined),
+    completeSetup: () => {
+      setupCompleted = true;
+      return delay(undefined);
+    },
     listDirectory: (path, opts) => delay(listDir(path, opts?.showHidden), 90),
 
     getDiff: (sessionId, scope) => {
@@ -330,9 +335,11 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         {
           checks: [{ command: "pnpm typecheck" }, { command: "pnpm test", timeoutSec: 900 }],
           problems: [],
+          suggestion: null,
         },
         20,
       ),
+    applyProjectTypeSnippet: () => delay({ checks: [], problems: [], suggestion: null }, 20),
     openTerminal: (opts) => mockTerminal(opts),
     artifactUrl: (id) => artifacts[id]?.() ?? generatedIllustration(id.length),
     // No server to fetch through in mock mode (dev only): the image loads directly.

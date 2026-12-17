@@ -1,6 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { createInterface } from "node:readline";
+import { adaptiveStartBudgetMs, StartLatencyWindow, startTimeoutDetail } from "@codeden/contracts";
 import { agentEnv } from "../util/agent-env";
 import { killTree, type ResolvedCommand, spawnResolved } from "../util/exec";
 import { OpenCodeClient } from "./client";
@@ -9,7 +11,11 @@ import { layerConfig, substituteEnv } from "./project-config";
 
 export { mergeConfig } from "./project-config";
 
-/** How long `opencode serve` may take to print its URL. It usually takes 200-400 ms. */
+/**
+ * The floor of the serve-ready first window: how long `opencode serve` may take to print
+ * its URL before the retry window begins. It usually takes 200-400 ms; under load the
+ * adaptive budget (`adaptiveServeStartWindowsMs`) grows it, never shrinks it below this.
+ */
 export const OPENCODE_START_TIMEOUT_MS = 20_000;
 /**
  * How much longer the start waits after the first limit ran out, once. An overloaded machine
@@ -17,6 +23,40 @@ export const OPENCODE_START_TIMEOUT_MS = 20_000;
  * session: the same process is given more time, never a second one.
  */
 export const OPENCODE_START_RETRY_TIMEOUT_MS = 60_000;
+
+/** Recent successful serve-ready durations in this process: the load signal for the next budget. */
+const serveLatencies = new StartLatencyWindow();
+/** Serve starts currently in flight in this process. */
+let activeServeStarts = 0;
+
+/**
+ * The two serve-ready windows when the caller sets none (#114): the first grows with the
+ * recent measured ready latency, the starts already in flight and a small core count; the
+ * retry window is half as long again. The floors are the old fixed walls, so this only ever
+ * gives a loaded machine more room — it never fails a start the old limits would have passed.
+ */
+export function adaptiveServeStartWindowsMs(
+  input: { cores?: number; recentP95Ms?: number; activeStarts?: number } = {},
+): { firstMs: number; retryMs: number; totalMs: number } {
+  const firstMs = adaptiveStartBudgetMs({
+    floorMs: OPENCODE_START_TIMEOUT_MS,
+    capMs: 90_000,
+    measuredP95Ms: input.recentP95Ms,
+    activeStarts: input.activeStarts ?? activeServeStarts,
+    cores: input.cores ?? availableParallelism(),
+  });
+  const retryMs = Math.min(120_000, Math.max(30_000, Math.round(firstMs * 1.5)));
+  return { firstMs, retryMs, totalMs: firstMs + retryMs };
+}
+
+/** One serve-ready attempt beginning (the first window ran out; the retry window starts). */
+export interface OpenCodeStartAttempt {
+  step: "serve-ready";
+  elapsedMs: number;
+  budgetMs: number;
+  attempt: number;
+  maxAttempts: number;
+}
 
 export interface OpenCodeServerOptions {
   /** The server's working directory (sessions still name their own directory). */
@@ -35,6 +75,12 @@ export interface OpenCodeServerOptions {
   startTimeoutMs?: number;
   /** One longer wait after `startTimeoutMs` ran out (0 turns it off). */
   startRetryTimeoutMs?: number;
+  /**
+   * Set either timeout explicitly for the old fixed two windows; sets neither and the
+   * windows come from `adaptiveServeStartWindowsMs` (measured latency, in-flight starts,
+   * cores). Called when the retry window begins, with step/elapsed/budget/attempt.
+   */
+  onStartAttempt?: (attempt: OpenCodeStartAttempt) => void;
   /** Timeout of each HTTP request (prompts return as soon as they are queued). */
   requestTimeoutMs?: number;
 }
@@ -83,13 +129,20 @@ export class OpenCodeServer {
       },
     );
     child.stdin?.on("error", () => {});
+    const began = Date.now();
+    const explicit = opts.startTimeoutMs !== undefined || opts.startRetryTimeoutMs !== undefined;
+    const windows = explicit
+      ? {
+          firstMs: opts.startTimeoutMs ?? OPENCODE_START_TIMEOUT_MS,
+          retryMs: opts.startRetryTimeoutMs ?? OPENCODE_START_RETRY_TIMEOUT_MS,
+        }
+      : adaptiveServeStartWindowsMs({ recentP95Ms: serveLatencies.p95() });
+    activeServeStarts++;
     try {
-      const url = await readUrl(
-        child,
-        opts.startTimeoutMs ?? OPENCODE_START_TIMEOUT_MS,
-        opts.startRetryTimeoutMs ?? OPENCODE_START_RETRY_TIMEOUT_MS,
-        opts.signal,
+      const url = await readUrl(child, windows.firstMs, windows.retryMs, opts.signal, (attempt) =>
+        opts.onStartAttempt?.({ ...attempt, budgetMs: windows.firstMs + windows.retryMs }),
       );
+      serveLatencies.push(Date.now() - began);
       const server = new OpenCodeServer(
         child,
         url,
@@ -100,6 +153,8 @@ export class OpenCodeServer {
     } catch (error) {
       stop(child);
       throw error;
+    } finally {
+      activeServeStarts--;
     }
   }
 
@@ -159,17 +214,21 @@ function stop(child: ChildProcess): Promise<void> {
 /**
  * Wait for the server's URL line, giving up after `timeoutMs` and then, once, after
  * `retryTimeoutMs` more on the same process: a slow start gets a longer limit instead of
- * failing the session, while a server that never answers still fails after both.
+ * failing the session, while a server that never answers still fails after both. The final
+ * failure names the step, elapsed, budget and attempt (and that no retry is left).
  */
 function readUrl(
   child: ChildProcess,
   timeoutMs: number,
   retryTimeoutMs: number,
   signal?: AbortSignal,
+  onRetry?: (attempt: Omit<OpenCodeStartAttempt, "budgetMs">) => void,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let stderr = "";
     let timer: NodeJS.Timeout | undefined;
+    const began = Date.now();
+    const maxAttempts = retryTimeoutMs > 0 ? 2 : 1;
     let retried = retryTimeoutMs <= 0;
     const lines = child.stdout ? createInterface({ input: child.stdout }) : undefined;
     const done = (error?: Error, url?: string) => {
@@ -184,12 +243,25 @@ function readUrl(
       timer = setTimeout(() => {
         if (!retried) {
           retried = true;
+          onRetry?.({
+            step: "serve-ready",
+            elapsedMs: Date.now() - began,
+            attempt: 2,
+            maxAttempts,
+          });
           wait(retryTimeoutMs);
           return;
         }
+        const detail = startTimeoutDetail({
+          step: "serve-ready",
+          elapsedMs: Date.now() - began,
+          budgetMs: timeoutMs + retryTimeoutMs,
+          attempt: maxAttempts,
+          maxAttempts,
+        });
         done(
           new Error(
-            `opencode serve did not start within ${timeoutMs}ms, then ${retryTimeoutMs}ms more${tail(stderr)}`,
+            `opencode serve did not start within ${timeoutMs}ms, then ${retryTimeoutMs}ms more (${detail}; retry=exhausted, start the session again)${tail(stderr)}`,
           ),
         );
       }, ms);

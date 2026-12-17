@@ -471,6 +471,7 @@ const ITEM_DEFAULTS = {
   parentItemId: null,
   builderLabelRule: null,
   splitProposal: null,
+  projectChecks: [],
 } satisfies Partial<FactoryItem>;
 
 /** An item as read from the projection, with the fields newer versions added. */
