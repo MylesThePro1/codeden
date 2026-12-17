@@ -111,6 +111,27 @@ explicitly on the same saturated box (raw JSON `114-start-load.queue.json`):
   not a start failure: no start timed out, and the budget timer only starts once the
   slot is taken, so the wait itself never causes a start-timeout.
 
+### Send latency under load (36 concurrent prompts)
+
+After the starts went idle, each session got one prompt at once, in the same run
+(raw JSON `114-start-load.send.json`):
+
+| Metric | Value |
+| --- | --- |
+| `session.send` round trip p50 / p95 / max | 2.99 s / 16.42 s / 17.41 s |
+| Delivered / queued / steered | 35 / 0 / 0, plus 1 retryable `409 workspace_busy` |
+| Timeout failures | 0 |
+
+- The POST is the server's send path: when it delivers, it awaits the runner's
+  `session.send`, so this is the round trip that times out under load. The runner's
+  deadline is a fixed 30 s from command receipt (`RunnerClient.request` default), and
+  the runner handler awaits the previous turn's checkpoint chain before sending. At
+  p95 16.4 s more than half of that deadline is gone on this box, and the owner sees
+  send timeouts at 60+ sessions. Deadline-from-dequeue for sends is not part of this
+  PR: it is filed as a follow-up (see the PR body).
+- The one failure is a retryable `409 workspace_busy` (workspace transition still in
+  progress right after the start), not a timeout.
+
 ## Caveats
 
 - **Wrong machine, recorded**: this host is a 6-physical-core laptop with 12 logical

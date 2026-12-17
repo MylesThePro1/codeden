@@ -34,7 +34,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SOURCE_VERSION, StartSessionResponse } from "@codeden/contracts";
+import { SendMessageResponse, SOURCE_VERSION, StartSessionResponse } from "@codeden/contracts";
 import { OpenCodeServer } from "@codeden/providers";
 import { startHarness } from "../test/support/harness";
 
@@ -85,6 +85,15 @@ const cpuPct = (a: { total: number; idle: number }, b: { total: number; idle: nu
   return d > 0 ? round((1 - (b.idle - a.idle) / d) * 100) : 0;
 };
 
+/** The session fields the bench reads from `GET /sessions`. */
+interface BenchSession {
+  id: string;
+  status: string;
+  queuedMessages?: number;
+  startError?: string | null;
+  workspace?: { starting?: { step: string; since: string } | null } | null;
+}
+
 interface LatencyStats {
   p50: number;
   p95: number;
@@ -96,6 +105,17 @@ interface QueueTail {
   starts: number;
   queueWaitMs: LatencyStats;
   endToEndMs: LatencyStats;
+}
+
+/** What one prompt round trip did: the server awaits the runner's session.send when it delivers. */
+interface SendResult {
+  sessions: number;
+  failures: number;
+  timeoutFailures: number;
+  failureMessages: string[];
+  statuses: { sent: number; queued: number; steered: number };
+  /** POST /sessions/:id/messages -> its answer (the session.send round trip when delivered). */
+  requestMs: LatencyStats;
 }
 
 interface ArmResult {
@@ -113,6 +133,8 @@ interface ArmResult {
   queueWaitMs: LatencyStats;
   /** Starts 31+ (index >= 30) when more than 30 were launched: the queue tail (#114 follow-up). */
   beyond30?: QueueTail;
+  /** Prompt round trips after the starts: send under load, with the turn they started (#114). */
+  send?: SendResult;
   /** Box-wide node.exe processes around the arm: a proxy for concurrent agent sessions, not a count. */
   boxNodeProcesses: { before: number; after: number };
   boxCpuPct: number;
@@ -123,9 +145,12 @@ function verdict(arm: ArmResult): string {
   const tail = arm.beyond30
     ? `, 31st+ queueWait p50=${arm.beyond30.queueWaitMs.p50}ms p95=${arm.beyond30.queueWaitMs.p95}ms endToEnd p95=${arm.beyond30.endToEndMs.p95}ms`
     : "";
+  const send = arm.send
+    ? `, send failures=${arm.send.failures} (timeout=${arm.send.timeoutFailures}) p50=${arm.send.requestMs.p50}ms p95=${arm.send.requestMs.p95}ms`
+    : "";
   return (
     `${arm.arm}: ${arm.sessions} starts, failures=${arm.failures} (timeout=${arm.timeoutFailures}), ` +
-    `p50=${arm.startMs.p50}ms p95=${arm.startMs.p95}ms, queueWait p50=${arm.queueWaitMs.p50}ms p95=${arm.queueWaitMs.p95}ms${tail}, ` +
+    `p50=${arm.startMs.p50}ms p95=${arm.startMs.p95}ms, queueWait p50=${arm.queueWaitMs.p50}ms p95=${arm.queueWaitMs.p95}ms${tail}${send}, ` +
     `${arm.startsPerMinute}/min, maxConcurrent=${arm.maxConcurrent}, wall=${round(arm.wallMs)}ms, boxCpu=${arm.boxCpuPct}%, boxNode=${arm.boxNodeProcesses.before}/${arm.boxNodeProcesses.after}`
   );
 }
@@ -164,6 +189,12 @@ async function runFake(count: number): Promise<ArmResult> {
   const failureMessages: string[] = [];
   let failures = 0;
   let timeoutFailures = 0;
+  let send: SendResult | undefined;
+  const sendRequestMs: number[] = [];
+  const sendStatuses = { sent: 0, queued: 0, steered: 0 };
+  const sendFailureMessages: string[] = [];
+  let sendFailures = 0;
+  let sendTimeoutFailures = 0;
   try {
     // Launch every POST concurrently, then watch all of them with ONE shared poll loop:
     // per-session polling at 50ms would itself saturate the in-process server and measure
@@ -173,6 +204,13 @@ async function runFake(count: number): Promise<ArmResult> {
     // a later step began (the slot was taken). Both from the session's own step timestamps.
     const waitingSince = new Map<string, number>();
     const slotAt = new Map<string, number>();
+    const startedIds: string[] = [];
+    const listSessions = async (): Promise<BenchSession[]> => {
+      const body = (await h.api("GET", "/sessions")).body as
+        | BenchSession[]
+        | { sessions: BenchSession[] };
+      return Array.isArray(body) ? body : (body.sessions ?? []);
+    };
     const posts = Array.from({ length: count }, async (_, i) => {
       inFlight++;
       maxConcurrent = Math.max(maxConcurrent, inFlight);
@@ -197,22 +235,7 @@ async function runFake(count: number): Promise<ArmResult> {
     await Promise.all(posts);
     const startedAt = performance.now();
     while (pending.size > 0) {
-      const body = (await h.api("GET", "/sessions")).body as
-        | Array<{
-            id: string;
-            status: string;
-            startError?: string | null;
-            workspace?: { starting?: { step: string; since: string } | null } | null;
-          }>
-        | {
-            sessions: Array<{
-              id: string;
-              status: string;
-              startError?: string | null;
-              workspace?: { starting?: { step: string; since: string } | null } | null;
-            }>;
-          };
-      const sessions = Array.isArray(body) ? body : (body.sessions ?? []);
+      const sessions = await listSessions();
       const byId = new Map(sessions.map((s) => [s.id, s]));
       for (const [id, entry] of [...pending]) {
         const s = byId.get(id);
@@ -227,6 +250,7 @@ async function runFake(count: number): Promise<ArmResult> {
           latencies.push(endToEndMs);
           queueWaits.push(queueWaitMs);
           completed.push({ index: entry.index, queueWaitMs, endToEndMs });
+          startedIds.push(id);
           pending.delete(id);
         };
         if (s?.status === "idle") {
@@ -255,6 +279,39 @@ async function runFake(count: number): Promise<ArmResult> {
       }
       if (pending.size > 0) await new Promise((r) => setTimeout(r, 250));
     }
+
+    // Send arm (#114 follow-up): prompt every started session at once. When the server
+    // delivers, it awaits the runner's `session.send` (30 s default deadline), which is
+    // what times out under load; the POST latency is that round trip, and a "queued"
+    // answer is the server's outbox taking it without calling the runner yet.
+    await Promise.all(
+      startedIds.map(async (id) => {
+        const t = performance.now();
+        try {
+          const res = await h.api("POST", `/sessions/${id}/messages`, {
+            input: { text: "again" },
+          });
+          if (res.status >= 400)
+            throw new Error(`HTTP ${res.status}: ${JSON.stringify(res.body).slice(0, 200)}`);
+          const answer = SendMessageResponse.parse(res.body);
+          sendStatuses[answer.status]++;
+          sendRequestMs.push(performance.now() - t);
+        } catch (error) {
+          sendFailures++;
+          const message = error instanceof Error ? error.message : String(error);
+          if (/timed out|timeout|abort/i.test(message)) sendTimeoutFailures++;
+          sendFailureMessages.push(message.slice(0, 200));
+        }
+      }),
+    );
+    send = {
+      sessions: startedIds.length,
+      failures: sendFailures,
+      timeoutFailures: sendTimeoutFailures,
+      failureMessages: sendFailureMessages.slice(0, 5),
+      statuses: sendStatuses,
+      requestMs: stats(sendRequestMs),
+    };
   } finally {
     await h.close();
   }
@@ -283,6 +340,7 @@ async function runFake(count: number): Promise<ArmResult> {
     startMs: stats(latencies),
     queueWaitMs: stats(queueWaits),
     ...(beyond30 ? { beyond30 } : {}),
+    ...(send ? { send } : {}),
     boxNodeProcesses: { before: nodeBefore, after: nodeProcesses() },
     boxCpuPct: cpuPct(cpu0, cpuTimes()),
     benchRssMb: round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
@@ -392,6 +450,7 @@ const report = {
     "Fake arm provider is in-process; serve arms use the fake-opencode stub, not a real opencode binary.",
     `Admission pinned at CODEDEN_PARALLEL_STARTS=${PARALLEL_STARTS} (the 6-core default min(4,cores/2)); host cores may differ from the 6-core target.`,
     "fake-concurrent launches more starts than 30 so the 31st+ slot wait (queueWaitMs) and end-to-end latency including that wait are measured; startMs is POST -> idle, so it includes queue time.",
+    "The send arm prompts every started session at once: requestMs is the server + runner session.send round trip when delivered (a queued answer returns without calling the runner); queued-message delivery latency is not measured.",
     "Success-path latency is governed by the stub delay / Fake turn, not by the start budget; budgets only decide when a slow start fails.",
   ],
 };
