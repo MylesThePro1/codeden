@@ -38,6 +38,7 @@ import {
   sameFollowUpTitle,
   truncateReviewSummary,
   UpdateProjectRequest,
+  usesProjectChecks,
 } from "../src";
 import { ts } from "./fixtures";
 
@@ -96,6 +97,7 @@ const item: FactoryItem = {
   followUps: [],
   spotCheck: null,
   checks: [{ name: "ci", state: "pass", detail: null, escalate: false, at: ts }],
+  projectChecks: [],
   attempts: 0,
   reason: null,
   stop: null,
@@ -380,6 +382,30 @@ describe("factory API contracts (§10.1)", () => {
       payload: { item },
     });
     expect(event.type).toBe("factory.item.updated");
+  });
+
+  it("round-trips the project-checks mode and the checks frozen on an item (#105)", () => {
+    // Tuning saved before the setting existed reads as off.
+    expect(FactoryTuning.parse({}).projectChecks).toBe("off");
+    for (const projectChecks of ["off", "in-addition", "instead"] as const) {
+      const tuned = FactoryTuning.parse({ projectChecks });
+      expect(FactoryTuning.parse(JSON.parse(JSON.stringify(tuned))).projectChecks).toBe(
+        projectChecks,
+      );
+    }
+    expect(FactoryTuning.safeParse({ projectChecks: "always" }).success).toBe(false);
+    // A patch carries only what changed.
+    expect(FactoryTuningPatch.parse({ projectChecks: "instead" })).toEqual({
+      projectChecks: "instead",
+    });
+    expect(FactoryTuningPatch.parse({})).not.toHaveProperty("projectChecks");
+    expect(usesProjectChecks(FactoryTuning.parse({}))).toBe(false);
+    expect(usesProjectChecks(FactoryTuning.parse({ projectChecks: "in-addition" }))).toBe(true);
+    // Items saved before the frozen list existed parse with none; a frozen list round-trips.
+    const { projectChecks: _frozen, ...old } = item;
+    expect(FactoryItem.parse(old).projectChecks).toEqual([]);
+    const frozen = [{ command: "pnpm test", timeoutSec: 120 }];
+    expect(FactoryItem.parse({ ...item, projectChecks: frozen }).projectChecks).toEqual(frozen);
   });
 
   it("round-trips the reasoning effort of chosen builders and reviewers (#693)", () => {

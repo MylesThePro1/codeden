@@ -17,8 +17,8 @@ function setup() {
   return { mapper, events, feed };
 }
 
-const turn = (status: string, error: object | null = null) => ({
-  id: TURN,
+const turn = (status: string, error: object | null = null, id = TURN) => ({
+  id,
   items: [],
   itemsView: "summary",
   status,
@@ -302,15 +302,60 @@ describe("CodexEventMapper", () => {
     feed("turn/started", { turn: turn("inProgress") });
     feed("turn/completed", { turn: turn("completed") });
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", turnId: TURN, forkPoint: TURN });
-    feed("turn/started", { turn: turn("inProgress") });
-    feed("turn/completed", { turn: turn("interrupted") });
-    expect(events.at(-1)).toMatchObject({ type: "turn.interrupted", forkPoint: TURN });
+    // Codex turn ids are unique per turn: a second turn has its own.
+    feed("turn/started", { turn: turn("inProgress", null, "turn-2") });
+    feed("turn/completed", { turn: turn("interrupted", null, "turn-2") });
+    expect(events.at(-1)).toMatchObject({ type: "turn.interrupted", forkPoint: "turn-2" });
 
     // The process died mid-turn: Codex may not have finished it, so it can't be forked at.
-    feed("turn/started", { turn: turn("inProgress") });
+    feed("turn/started", { turn: turn("inProgress", null, "turn-3") });
     mapper.endAll({ type: "failed", message: "codex app-server exited" });
     expect(events.at(-1)?.type).toBe("turn.failed");
     expect(events.at(-1)).not.toHaveProperty("forkPoint");
+  });
+
+  it("never reopens an ended turn from a late hook or item", () => {
+    const { events, feed } = setup();
+    feed("turn/started", { turn: turn("inProgress") });
+    feed("turn/completed", { turn: turn("completed") });
+    const hook = (status: string) => ({
+      id: "hook-1",
+      eventName: "sessionEnd",
+      handlerType: "command",
+      executionMode: "sync",
+      scope: "thread",
+      sourcePath: "/hooks.json",
+      source: "user",
+      displayOrder: 0,
+      status,
+      statusMessage: null,
+      startedAt: 1,
+      completedAt: null,
+      durationMs: null,
+      entries: [],
+    });
+    // Codex's thread-end hook, reported with the turn it followed, and a late final item.
+    feed("hook/started", { turnId: TURN, run: hook("running") });
+    feed("hook/completed", { turnId: TURN, run: hook("completed") });
+    feed("item/completed", {
+      turnId: TURN,
+      item: {
+        type: "agentMessage",
+        id: "m-late",
+        text: "final answer",
+        phase: "final_answer",
+        memoryCitation: null,
+        delivery: null,
+        questions: null,
+      },
+    });
+    // They show in the ended turn, but it is not made the running turn again: no further
+    // completion would ever end it, and the session would stay busy for good.
+    expect(events.filter((e) => e.type === "turn.started")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    expect(
+      events.filter((e) => e.type === "item.completed" && e.turnId === TURN).length,
+    ).toBeGreaterThanOrEqual(2);
   });
 
   it("maps rate limits", () => {

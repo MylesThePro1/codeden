@@ -40,6 +40,7 @@ import {
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { ProjectCheck } from "./project-config";
 import { ModelRef } from "./settings";
 
 /**
@@ -330,6 +331,13 @@ export const FactoryItem = z.object({
    */
   spotCheck: SpotCheck.nullable().default(null),
   checks: z.array(MergeCheck),
+  /**
+   * The project's checks frozen when its builder started (`.codeden/project.json` `checks` read
+   * from the project's main checkout, never a worktree), for the merge gate
+   * (`FactoryTuning.projectChecks`). Empty when the setting was off at the start. Items saved
+   * before it existed have none.
+   */
+  projectChecks: z.array(ProjectCheck).default([]),
   /** Fix rounds after failed merge checks. */
   attempts: z.int().nonnegative(),
   /** Why it was rejected, failed or escalated. */
@@ -447,6 +455,15 @@ export const ReviewerFallback = z.enum(["builder", "any", "wait"]);
 export type ReviewerFallback = z.infer<typeof ReviewerFallback>;
 
 /**
+ * How the merge gate uses a project's own checks (`.codeden/project.json` `checks`):
+ * - `off`: not at all; the audit command is the only configured check.
+ * - `in-addition`: both the project's checks and the audit command run (each costs its time).
+ * - `instead`: the project's checks replace the audit command in the merge gate.
+ */
+export const ProjectChecksMode = z.enum(["off", "in-addition", "instead"]);
+export type ProjectChecksMode = z.infer<typeof ProjectChecksMode>;
+
+/**
  * One ordered builder rule (`FactoryTuning.builderLabelRules`): work whose issue currently
  * carries `label` builds on this provider and model. The first matching rule wins; a rule
  * whose provider or model can't run falls back to the usual builder selection, as a chosen
@@ -491,6 +508,17 @@ const FactoryTuningFields = z.object({
   requireCi: z.boolean().default(true),
   /** Security/dependency scan run in the builder's worktree (e.g. `pnpm audit --prod`). */
   auditCommand: z.string().min(1).nullable().default(null),
+  /**
+   * The project's own checks (`.codeden/project.json` `checks`) in the merge gate. `off` (the
+   * default): not used. `in-addition`: run them as well as the audit command (each command
+   * costs its time, so the gate takes both). `instead`: they replace the audit command in the
+   * merge gate. They are frozen on each item when its builder starts, read from the project's
+   * main checkout, so a pull request that edits `project.json` can't weaken its own gate. They
+   * run where the item's worktree lives (the runner), one list at a time in the project's
+   * `maxConcurrentBuilds` lane, each with its own timeout from `project.json`, and their result
+   * shows on the Tests merge check, naming a failing command.
+   */
+  projectChecks: ProjectChecksMode.default("off"),
   /**
    * "Review pull requests" (`factory-reviews.ts`): an independent reviewer agent reviews each pull
    * request, and its approval is a merge check. Off, or with `maxReviewRounds` at 0 (the same,
@@ -684,6 +712,11 @@ export const FactoryTuning = z.preprocess(
   FactoryTuningFields,
 );
 export type FactoryTuning = z.infer<typeof FactoryTuning>;
+
+/** Whether the merge gate runs the project's own checks (`.codeden/project.json`), in either mode. */
+export function usesProjectChecks(tuning: Pick<FactoryTuning, "projectChecks">): boolean {
+  return tuning.projectChecks !== "off";
+}
 
 /**
  * A change to some tuning knobs. Unlike `FactoryTuning.partial()`, absent fields stay absent

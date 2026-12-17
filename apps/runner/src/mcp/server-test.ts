@@ -271,6 +271,9 @@ function describeError(
   } else if (error instanceof Error) {
     message = error.message;
     const code = (error as { code?: unknown }).code;
+    if (ctx.type === "stdio" && code === "ERR_INVALID_ARG_VALUE") {
+      message = `${message}. This command can't be run safely on Windows: put its arguments in args, and use a path without quotes, ^ or %`;
+    }
     if (ctx.type !== "stdio" && (code === 401 || /\b401\b/.test(message))) {
       message = `Unauthorized (401): the server needs a sign-in, which the agent's CLI does and this test can't. ${message}`;
     }

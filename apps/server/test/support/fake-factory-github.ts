@@ -449,10 +449,13 @@ export class FakeFactoryGithub implements FactoryGithub {
   }
 
   prForSession(_projectId: string, sessionId: string, branch: string | null): GitHubPrRef | null {
+    const matching = [...this.prs.values()].filter(
+      (p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch),
+    );
+    // Like the real port: a session's old merged PR doesn't hide its open replacement.
     return (
-      [...this.prs.values()].find(
-        (p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch),
-      )?.ref ?? null
+      (matching.find((p) => p.ref.state === "open" || p.ref.state === "draft") ?? matching[0])
+        ?.ref ?? null
     );
   }
 

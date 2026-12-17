@@ -23,6 +23,7 @@ export type TuningDraft = AgentsDraft &
     | "maxChangedLines"
     | "maxChangedFiles"
     | "auditCommand"
+    | "projectChecks"
     | "watchTimeoutMin"
     | "maxOpenPrs"
     | "learnFromReviews"
@@ -38,6 +39,7 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     maxChangedLines: t.maxChangedLines,
     maxChangedFiles: t.maxChangedFiles,
     auditCommand: t.auditCommand,
+    projectChecks: t.projectChecks,
     reviews: t.reviews,
     maxReviewRounds: t.maxReviewRounds,
     maxFixAttempts: t.maxFixAttempts,

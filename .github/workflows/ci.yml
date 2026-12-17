@@ -68,6 +68,22 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
 
+  # Warn-only debt ratchets: knip reports unused files, exports, types and dependencies, and
+  # jscpd reports duplication. `pnpm ratchet` always exits 0 and prints a summary (plus the job
+  # summary), and this job is deliberately not part of `result`: it shows debt, it never blocks
+  # a pull request. Baselines are recorded in the pull request body; lower them as debt is paid.
+  ratchet:
+    name: Debt ratchets (warn only)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    continue-on-error: true
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm ratchet
+
   # `pnpm test` split by test file over a few machines (Vitest's `--shard`). A failed shard
   # cancels the others: the run has failed anyway, and they stop using runner time.
   test:

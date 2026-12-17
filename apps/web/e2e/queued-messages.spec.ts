@@ -35,15 +35,21 @@ const tray = (page: Page) => page.getByRole("region", { name: "Queued messages" 
 const approve = (page: Page) => page.getByRole("button", { name: "Approve once", exact: true });
 
 async function type(page: Page, text: string) {
+  await expect(composer(page)).toBeEnabled();
   await composer(page).fill(text);
   await composer(page).press("Enter");
+  // Sending clears the draft: wait for it so the next message is not typed over a send
+  // still in flight.
+  await expect(composer(page)).toHaveValue("");
 }
 
 /** Wait until no turn runs, approving anything the Fake provider asks along the way. */
 async function settle(page: Page) {
   await expect(composer(page)).toBeVisible();
+  await expect(composer(page)).toBeEnabled();
   await expect(async () => {
-    if (await approve(page).isVisible()) await approve(page).click();
+    // A short click timeout: a card that goes away mid-click must retry, not hold toPass.
+    if (await approve(page).isVisible()) await approve(page).click({ timeout: 2_000 });
     // A role may briefly have no Stop button between the status digest and a queued turn.
     await expect(tray(page)).toHaveCount(0, { timeout: 1000 });
     await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0, { timeout: 1000 });
@@ -57,9 +63,10 @@ async function trayInRoleChat(page: Page, url: string, label: string) {
   await type(page, `${label}: hold on [approval]`);
   await expect(approve(page).first()).toBeVisible({ timeout: 30_000 });
   await type(page, `${label}: and after that`);
-  await expect(tray(page)).toContainText(`${label}: and after that`);
-  await expect(tray(page).getByText("Next")).toBeVisible();
+  await expect(tray(page)).toContainText(`${label}: and after that`, { timeout: 30_000 });
+  await expect(tray(page).getByText("Next")).toBeVisible({ timeout: 30_000 });
   await settle(page);
+  await expect(tray(page)).toHaveCount(0, { timeout: 30_000 });
 }
 
 test.beforeEach(async ({ page }) => {

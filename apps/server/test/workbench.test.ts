@@ -81,6 +81,11 @@ describe("checkpoints, diffs and git", () => {
     expect((commit.body as { commit: string }).commit).toMatch(/^[0-9a-f]{40}$/);
     const push = await h.api("POST", `/sessions/${sessionId}/git/push`, {});
     expect(push.status).toBeGreaterThanOrEqual(400);
+    // A remote is never read as a git option; the route refuses it before any push.
+    const injected = await h.api("POST", `/sessions/${sessionId}/git/push`, {
+      remote: "--receive-pack=calc",
+    });
+    expect(injected).toMatchObject({ status: 400, body: { error: { code: "bad_request" } } });
   });
 
   it("rejects unknown sessions and bad scopes", async () => {

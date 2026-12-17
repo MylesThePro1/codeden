@@ -26,7 +26,17 @@ export class StartSlots {
   private readonly active = new Map<string, number>();
   private readonly waiting = new Map<string, Array<() => void>>();
 
-  constructor(private readonly limit = startSlotsFromEnv()) {}
+  constructor(private readonly limitValue = startSlotsFromEnv()) {}
+
+  /** Slots currently held on this runner: a load signal for adaptive start budgets (#114). */
+  activeFor(key: string): number {
+    return this.active.get(key) ?? 0;
+  }
+
+  /** The per-runner limit of this pool. */
+  get limit(): number {
+    return this.limitValue;
+  }
 
   /** No slot is free, or starts wait for one: the machine is busy. */
   busy(key: string): boolean {

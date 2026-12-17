@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ProjectDetection } from "./api";
 import { Project } from "./entities/project";
 import { ProjectCheck } from "./project-config";
+import { ProjectTypeSuggestion } from "./project-type";
 
 /**
  * Re-detecting a project's git checkout and GitHub remote (§9). A project's kind is first
@@ -69,5 +70,21 @@ export type DisconnectGithubResponse = z.infer<typeof DisconnectGithubResponse>;
 export const ProjectChecksResponse = z.object({
   checks: z.array(ProjectCheck),
   problems: z.array(z.string()).default([]),
+  /**
+   * A detected project type (§9, #103) worth scaffolding checks for, with its starter snippet:
+   * offered only when the project has no checks yet and its file is valid or missing. Null
+   * otherwise — projects with no markers never get a suggestion.
+   */
+  suggestion: ProjectTypeSuggestion.nullable().default(null),
 });
 export type ProjectChecksResponse = z.infer<typeof ProjectChecksResponse>;
+
+/**
+ * Confirmation for permanently deleting a registered project's on-disk folder
+ * (`POST /api/projects/:id/delete-folder`). The server takes the path from the project row,
+ * never from this request, and only a `local` project can be deleted. `confirmation` must be
+ * the project's exact name; the UI asks for it (and an acknowledgement) after showing the
+ * absolute path and what is lost.
+ */
+export const DeleteProjectFolderRequest = z.object({ confirmation: z.string().min(1) });
+export type DeleteProjectFolderRequest = z.infer<typeof DeleteProjectFolderRequest>;

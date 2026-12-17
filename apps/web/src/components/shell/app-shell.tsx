@@ -2,7 +2,7 @@ import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-
 import { Minimize2 } from "lucide-react";
 import { useEffect } from "react";
 import { Hotkey } from "@/components/common/bits";
-import { useRoleSession } from "@/components/orchestration/role-chat";
+import { useRoleSession } from "@/components/orchestration/role-session";
 import { AddProjectDialog } from "@/components/setup/add-project-dialog";
 import { HandoffDialog } from "@/components/thread/handoff-dialog";
 import { ReviewDialog } from "@/components/thread/review-dialog";

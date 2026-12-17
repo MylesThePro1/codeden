@@ -14,9 +14,10 @@ export type ProjectSessionDefaults =
   | Pick<Project, "autonomy">;
 
 /**
- * Pin, unpin, reorder and archive projects (§13), set their defaults for new sessions, and turn
- * `CI=true` in their agent sessions on or off (§4.2). Other than archiving, changes apply to the snapshot at once and
- * are rolled back with a toast if the server rejects them; the server's event then confirms them.
+ * Pin, unpin, reorder, archive and permanently delete projects (§13, #182), set their defaults
+ * for new sessions, and turn `CI=true` in their agent sessions on or off (§4.2). Other than
+ * archiving and deleting, changes apply to the snapshot at once and are rolled back with a
+ * toast if the server rejects them; the server's event then confirms them.
  */
 export function useProjectActions() {
   const client = useClient();
@@ -152,6 +153,25 @@ export function useProjectActions() {
         setProjects((list) => list.filter((p) => p.id !== project.id));
         toast.success(`${project.name} archived`, {
           description: "Add its folder again to bring it back.",
+        });
+        return true;
+      },
+      /**
+       * Permanently delete the project's folder, then archive its record (#182). The dialog
+       * has already shown the exact path and asked for the name; a failure keeps it open so
+       * the server's reason (including a partial deletion) stays readable.
+       */
+      deleteFolder: async (project: Project, confirmation: string) => {
+        try {
+          await client.deleteProjectFolder(project.id, confirmation);
+        } catch (error) {
+          toast.error(`Couldn't delete ${project.name}'s folder`, { description: message(error) });
+          return false;
+        }
+        setProjects((list) => list.filter((p) => p.id !== project.id));
+        toast.success(`${project.name} and its folder deleted`, {
+          description:
+            "The files are gone for good. CodeDen archived the project's session history.",
         });
         return true;
       },
