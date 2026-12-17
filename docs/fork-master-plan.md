@@ -58,9 +58,10 @@ group with its items.
 | G | Full game development pipeline | owner | game `1281e6f2` | mapped in this plan |
 | G2 | Roblox pipeline | owner | roblox `…-a4c3` | mapped in this plan |
 | G3 | 3D modeling and texturing pipeline | owner | game `1281e6f2` | mapped in this plan |
+| G4 | Nintendo platforms | owner | game `1281e6f2` | mapped in this plan |
 
-Sources E, G, G2 and G3 are the owner's. A–D and F are proposed here from the
-fork's own shape so the plan has a full A–G frame; if the owner's letters
+Sources E, G, G2, G3 and G4 are the owner's. A–D and F are proposed here from
+the fork's own shape so the plan has a full A–G frame; if the owner's letters
 differ, only the labels change, not the content.
 
 ## A: Agent core and providers (proposed)
@@ -455,6 +456,56 @@ The order is fixed; each stage has an exit criterion before the next starts.
 - Deterministic runs, one script per stage, a driver that runs the fixed
   order and stops on the first failed exit code.
 
+## G4: Nintendo platforms
+
+Owner's source, a platform section of G mapped to `game-toolchain` =
+`1281e6f2`. Eight groups. Boundaries: the official SDK is unavailable
+(NDA). This plan enumerates no custom-firmware installation, no exploit
+execution, no backup loading and no use of leaked SDKs; only open homebrew
+toolchains for legal homebrew development are listed.
+
+### G4.1 Official Switch 2 and Switch 1
+
+- Nintendo SDKs under NDA; Lotcheck certification for releases.
+- Unavailable by design: no leaked SDKs, no NDA material.
+
+### G4.2 Switch 2 homebrew
+
+- kaiHEN, libounce, OunceVK (Vulkan), ounce-devkit.
+- Unverified anchors; check each project's licence and docs before use.
+
+### G4.3 Switch 1 homebrew
+
+- Atmosphere (homebrew environment), libnx, devkitA64.
+- libnx: service API, graphics (EGL/OpenGL, deko3d), input.
+
+### G4.4 Wii
+
+- libogc, devkitPPC, wiiload.
+- GX graphics; Dolphin for development.
+
+### G4.5 Wii U
+
+- wut, powerpc-eabi-cmake, Aroma (homebrew environment), GX2.
+- Cemu for development.
+
+### G4.6 Boundaries
+
+- No custom-firmware installation, no exploit execution, no backup
+  loading, no leaked SDK.
+- Homebrew only, own assets only, console terms respected.
+
+### G4.7 Build and test
+
+- devkitPro packages, Make and CMake, emulators (Dolphin, Cemu), hardware
+  through homebrew loaders.
+- CI: cross-compilers in containers; runtime tests on hardware are manual.
+
+### G4.8 Rendering
+
+- GX2 (Wii U), OunceVK (Switch 2), libnx GL and deko3d (Switch 1), GX
+  (Wii).
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -464,7 +515,7 @@ The order is fixed; each stage has an exit criterion before the next starts.
 | linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
 | android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
-| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3 |
+| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3, G4 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 
 ## Completeness counts
@@ -480,6 +531,7 @@ The order is fixed; each stage has an exit criterion before the next starts.
 | G | 11 groups (part 1) + 10 areas (part 2) = 21 | 21 | delivered | full enumeration in G.1–G.11 and the part-2 addendum; all mapped to `1281e6f2` |
 | G2 | 11 (Roblox groups) | 11 | delivered | full enumeration in G2.1–G2.11; all mapped to `roblox-toolchain` `…-a4c3` |
 | G3 | 10 (modeling/texturing groups) | 10 | delivered | full enumeration in G3.1–G3.10; mapped to `game-toolchain` `1281e6f2` |
+| G4 | 8 (Nintendo groups) | 8 | delivered | full enumeration in G4.1–G4.8; mapped to `game-toolchain` `1281e6f2` |
 
 ## Unverified register
 
@@ -492,6 +544,8 @@ The order is fixed; each stage has an exit criterion before the next starts.
 | Roblox session id | unverified | Only the branch suffix `a4c3` is known | Session list from CodeDen |
 | G2 vendor anchors (Studio MCP, Open Cloud, MicroProfiler, DevEx, plugins) | unverified | Roblox docs are hosted at create.roblox.com, not GitHub; network checks were blocked in this session | Roblox documentation and Open Cloud keys |
 | G3 vendor tools (ZBrush, Maya, Houdini, Nomad) and AI texturing (Meshy, Tripo, Rodin) | unverified | Closed source or external services; no public repository anchor | Vendor documentation and accounts |
+| G4 Nintendo official SDK | unavailable | NDA; not used | Never; stay on open homebrew toolchains |
+| G4 homebrew anchors (kaiHEN, libounce, OunceVK, ounce-devkit, Atmosphere, libnx, wut, Aroma, GX2, libogc) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record licences |
 
 ## GitHub enumeration
 
@@ -564,4 +618,7 @@ Unverified anchors:
   it to `roblox-toolchain` `…-a4c3`.
 - Added Source G3 (3D modeling and texturing pipeline) and mapped it to
   `game-toolchain` `1281e6f2`.
+- Added Source G4 (Nintendo platforms) as a G platform section mapped to
+  `game-toolchain` `1281e6f2`, with the NDA and no-CFW/no-backup/no-leaked-SDK
+  boundaries.
 
