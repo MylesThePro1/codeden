@@ -40,6 +40,7 @@ import { loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { withModelProviderModels } from "./services/model-providers/model-list";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
@@ -254,6 +255,14 @@ async function startOwnedServer(
       void services.recovery.onRunnerReady(runnerId);
     },
     requestTimeoutFloorMs: opts.runnerRequestTimeoutFloorMs,
+    // The user's model-provider presets show under an agent that can take them (§7.2), as
+    // full `<preset>/<model>` ids; the runner itself knows nothing of them.
+    providersTransform: (providers) =>
+      withModelProviderModels(
+        providers,
+        settings.get().providers.presets,
+        settings.get().providers.disabled,
+      ),
     log,
   });
   const runnerStatus = () => runners.status();

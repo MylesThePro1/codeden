@@ -75,6 +75,7 @@ export function providerRoutes(s: AppServices) {
         s.projects.get(query.projectId),
         c.req.param("id"),
         query.refresh !== undefined,
+        s.settings.get().providers.presets,
       );
       return c.json(body);
     })

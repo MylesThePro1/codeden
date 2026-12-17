@@ -7,6 +7,7 @@ import {
   type Project,
   remainingStartBudgetMs,
   type Session,
+  type SessionModelProvider,
   SessionOptions,
   StartLatencyWindow,
   startTimeoutDetail,
@@ -104,6 +105,14 @@ export interface LauncherDeps extends RunnerDeps {
   startTimeoutMs?: number;
   /** Owner decisions (#216) injected into every session's system prompt. */
   decisions?: Pick<DecisionsService, "activeForSession">;
+  /**
+   * The user's model-provider presets and their keys (§7.2): the presets (non-secret) reach a
+   * session whose agent can take custom providers, and the keys only its environment.
+   */
+  modelProviders?: () => Promise<{
+    providers: SessionModelProvider[];
+    env: Record<string, string>;
+  }>;
 }
 
 /**
@@ -670,7 +679,15 @@ export class SessionLauncher {
     supplied?: Record<string, string>,
     bootBegan: number = Date.now(),
   ) {
-    const env = supplied ?? (await this.credentials(runner, session));
+    const modelProviders = await this.deps.modelProviders?.();
+    const provider = runner.providers().find((p) => p.id === session.provider);
+    const takesPresets = provider?.capabilities.customModelProviders === true;
+    const presets = takesPresets ? (modelProviders?.providers ?? []) : [];
+    const env = {
+      ...(supplied ?? (await this.credentials(runner, session)) ?? {}),
+      // Only a session whose agent reads custom providers gets their keys at all.
+      ...(takesPresets ? (modelProviders?.env ?? {}) : {}),
+    };
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,
@@ -704,8 +721,8 @@ export class SessionLauncher {
           sessionId: session.id,
           providerId: session.provider,
           options: {
-            ...this.sessionOptions(session, token),
-            ...(env ? { env } : {}),
+            ...this.sessionOptions(session, token, presets),
+            ...(Object.keys(env).length ? { env } : {}),
           },
           input,
           timeoutMs,
@@ -777,7 +794,11 @@ export class SessionLauncher {
    * approved reopens at its permission level. A project that turned off `CI=true` for its
    * agents (`agentCiEnv`) sends `ciEnv: false`.
    */
-  sessionOptions(session: Session, mcpToken: string | null = null): SessionOptions {
+  sessionOptions(
+    session: Session,
+    mcpToken: string | null = null,
+    modelProviders: SessionModelProvider[] = [],
+  ): SessionOptions {
     const project = this.projectOf(session);
     const runner = runnerForSession(this.deps, session.id);
     const proxyUrl = runner.mcpProxyUrl();
@@ -818,6 +839,7 @@ export class SessionLauncher {
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
           }),
       mcpServers,
+      ...(modelProviders.length ? { modelProviders } : {}),
       // A model known to may train (#10, #94) gets no sibling-worktree allowance under the
       // home: sent with the session so its policy can withdraw it (see `inWorktrees`).
       ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),

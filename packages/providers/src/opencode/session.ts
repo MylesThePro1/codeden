@@ -380,6 +380,7 @@ export class OpenCodeSession implements ProviderSession {
       config: openCodeConfig({
         mcpServers: this.opts.mcpServers,
         ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
+        ...(this.opts.modelProviders?.length ? { modelProviders: this.opts.modelProviders } : {}),
       }),
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),

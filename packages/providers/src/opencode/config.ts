@@ -1,5 +1,10 @@
 import { pathToFileURL } from "node:url";
-import type { McpServerConfig, ReasoningEffort, UserInput } from "@codeden/contracts";
+import type {
+  McpServerConfig,
+  ReasoningEffort,
+  SessionModelProvider,
+  UserInput,
+} from "@codeden/contracts";
 import { ProviderSessionError } from "../adapter";
 import { explicitModel } from "../util/model";
 import { pluginConfigPath } from "./plugin";
@@ -12,13 +17,64 @@ import type { OcModelRef, OcPermissionRule } from "./protocol";
 export function openCodeConfig(opts: {
   mcpServers: readonly McpServerConfig[];
   pluginDir?: string;
+  /** The user's model-provider presets, injected as custom providers (`modelProviderConfig`). */
+  modelProviders?: readonly SessionModelProvider[];
 }): Record<string, unknown> {
   const servers: Record<string, unknown> = {};
   for (const server of opts.mcpServers) servers[mcpName(server.name)] = mcpServerConfig(server);
+  const providers = modelProviderConfig(opts.modelProviders ?? []);
   return {
     ...(opts.pluginDir ? { plugins: [pluginConfigPath(opts.pluginDir)] } : {}),
     ...(opts.mcpServers.length ? { mcp: { servers } } : {}),
+    ...(Object.keys(providers).length ? { provider: providers } : {}),
   };
+}
+
+/**
+ * Model-provider presets as OpenCode custom providers: the package for the preset's wire shape,
+ * its base URL, its key read from the environment (`{env:VAR}`, never the value) and its models.
+ * A missing key is not hidden: OpenCode reports the auth failure, and the preset's own check
+ * says it first in Settings.
+ */
+export function modelProviderConfig(
+  providers: readonly SessionModelProvider[],
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const provider of providers) {
+    const headers: Record<string, string> = {};
+    if (provider.apiKeyEnv && provider.kind === "openai-compatible") {
+      if (provider.authHeader === "x-api-key") headers["x-api-key"] = keyRef(provider.apiKeyEnv);
+      else if (provider.authHeader === "api-key") headers["api-key"] = keyRef(provider.apiKeyEnv);
+    }
+    out[provider.id] = {
+      npm: providerNpm(provider.kind),
+      name: provider.name,
+      options: {
+        baseURL: provider.baseUrl.replace(/\/+$/, ""),
+        ...(provider.apiKeyEnv ? { apiKey: keyRef(provider.apiKeyEnv) } : {}),
+        ...(Object.keys(headers).length ? { headers } : {}),
+      },
+      ...(provider.models.length
+        ? {
+            models: Object.fromEntries(
+              provider.models.map((model) => [model.id, { name: model.label ?? model.id }]),
+            ),
+          }
+        : {}),
+    };
+  }
+  return out;
+}
+
+/** `{env:VAR}`: OpenCode substitutes the value when it loads the config, from the env it runs with. */
+function keyRef(name: string): string {
+  return `{env:${name}}`;
+}
+
+function providerNpm(kind: SessionModelProvider["kind"]): string {
+  if (kind === "anthropic-native") return "@ai-sdk/anthropic";
+  if (kind === "gemini-native") return "@ai-sdk/google";
+  return "@ai-sdk/openai-compatible";
 }
 
 /** MCP server names become tool-name prefixes (`<server>_<tool>`); keep them simple. */

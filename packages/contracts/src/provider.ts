@@ -9,6 +9,12 @@ import {
   Timestamp,
 } from "./common";
 import { ApprovalDecider, ApprovalDecision } from "./items";
+import {
+  ModelProviderAuthHeader,
+  ModelProviderId,
+  ModelProviderKind,
+  ModelProviderModel,
+} from "./model-providers";
 
 /**
  * What a provider can do (§7.1). The UI and orchestration read these flags and never branch
@@ -136,6 +142,14 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /**
+   * The agent reads custom model providers/endpoints from its own config, which CodeDen can
+   * layer in for a session: the user's model-provider presets (`SessionOptions.modelProviders`)
+   * are injected as providers, and their models show in its list as full `<preset>/<model>`
+   * ids. False or absent: CodeDen can't add providers to this agent; its presets are only
+   * listed as unavailable there, never pretended to run.
+   */
+  customModelProviders: z.boolean().optional(),
   /**
    * An idle session can release its resident process and resume the same conversation from its
    * resume token on the next send (`ProviderSession.suspend`, #99): the runner suspends it after
@@ -432,6 +446,26 @@ export const INVALID_COPY_SUFFIX = ".invalid-";
  */
 export const CODEDEN_MCP_CONFIG_DIR = "runner/mcp";
 
+/**
+ * One model-provider preset handed to a session whose agent reads custom providers from its
+ * config (`capabilities.customModelProviders`). It carries no key: `apiKeyEnv` names the
+ * variable in the session's environment that holds it, so the config only ever refers to it.
+ */
+export const SessionModelProvider = z.object({
+  id: ModelProviderId,
+  name: z.string().min(1).max(80),
+  kind: ModelProviderKind,
+  baseUrl: z.url(),
+  authHeader: ModelProviderAuthHeader.default("authorization-bearer"),
+  /** The environment variable holding the key, when the preset has one. */
+  apiKeyEnv: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
+    .optional(),
+  models: z.array(ModelProviderModel).default([]),
+});
+export type SessionModelProvider = z.infer<typeof SessionModelProvider>;
+
 /** Options for `ProviderAdapter.openSession`. */
 export const SessionOptions = z.object({
   /** CodeDen session id. */
@@ -463,6 +497,12 @@ export const SessionOptions = z.object({
    */
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
+  /**
+   * The user's model-provider presets for this session, for an agent with
+   * `capabilities.customModelProviders`. Their keys reach the agent only through `env`
+   * (each preset's `apiKeyEnv`), never in this list.
+   */
+  modelProviders: z.array(SessionModelProvider).optional(),
   /** Extra env vars for the agent process (CodeDen secrets are never included). */
   env: z.record(z.string(), z.string()).optional(),
   /**

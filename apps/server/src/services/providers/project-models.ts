@@ -1,5 +1,11 @@
-import type { Project, ProjectModelsResponse, ProviderInfo } from "@codeden/contracts";
+import type {
+  ModelProviderPresets,
+  Project,
+  ProjectModelsResponse,
+  ProviderInfo,
+} from "@codeden/contracts";
 import { ServiceError } from "../errors";
+import { withModelProviderModels } from "../model-providers/model-list";
 import { type RunnerPort, toServiceError } from "../runner-port";
 
 /** Listing a project's models may start the provider's CLI once (up to 20 s, then some). */
@@ -17,6 +23,7 @@ export async function projectProviderModels(
   project: Project,
   providerId: string,
   refresh: boolean,
+  presets?: ModelProviderPresets,
 ): Promise<ProjectModelsResponse> {
   if (!runner.isConnected()) {
     throw new ServiceError(503, "runner_unavailable", "The runner is not connected");
@@ -26,8 +33,12 @@ export async function projectProviderModels(
     throw new ServiceError(404, "unknown_provider", `No provider "${providerId}" is loaded`);
   }
   const ids = { providerId, projectId: project.id };
+  const withPresets = (models: ProviderInfo["models"]) =>
+    presets
+      ? (withModelProviderModels([{ ...provider, models }], presets)[0]?.models ?? models)
+      : models;
   if (!provider.capabilities.projectModels)
-    return { ...ids, models: provider.models, warnings: [] };
+    return { ...ids, models: withPresets(provider.models), warnings: [] };
   try {
     const result = await runner.request(
       {
@@ -38,7 +49,7 @@ export async function projectProviderModels(
       },
       PROJECT_MODELS_TIMEOUT_MS,
     );
-    return { ...ids, models: result.models, warnings: result.warnings };
+    return { ...ids, models: withPresets(result.models), warnings: result.warnings };
   } catch (error) {
     throw toServiceError(error);
   }
@@ -53,12 +64,13 @@ export async function projectEffectiveProviders(
   runner: RunnerPort,
   project: Project,
   providers: readonly ProviderInfo[],
+  presets?: ModelProviderPresets,
 ): Promise<ProviderInfo[]> {
   return Promise.all(
     providers.map(async (p) => {
       if (!p.capabilities.projectModels || !runner.isConnected()) return p;
       try {
-        const res = await projectProviderModels(runner, project, p.id, false);
+        const res = await projectProviderModels(runner, project, p.id, false, presets);
         return { ...p, models: res.models };
       } catch {
         return p;

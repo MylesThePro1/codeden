@@ -6,6 +6,7 @@ import { formAnswer, questionOf } from "../src/opencode/approvals";
 import { SseParser } from "../src/opencode/client";
 import {
   mcpServerConfig,
+  modelProviderConfig,
   modelRef,
   openCodeConfig,
   openCodeVariant,
@@ -88,6 +89,63 @@ describe("OpenCode config", () => {
     expect(
       mcpServerConfig({ transport: "http", name: "x", url: "http://h/mcp", toolTimeoutSec: 30 }),
     ).toMatchObject({ timeout: 30_000 });
+  });
+
+  it("injects model-provider presets as custom providers, keys as env refs only", () => {
+    const config = openCodeConfig({
+      mcpServers: [],
+      modelProviders: [
+        {
+          id: "my-router",
+          name: "My Router",
+          kind: "openai-compatible",
+          baseUrl: "https://router.example/v1",
+          authHeader: "authorization-bearer",
+          apiKeyEnv: "CODEDEN_MODEL_MY_ROUTER_API_KEY",
+          models: [{ id: "m1", label: "M1" }],
+        },
+        {
+          id: "local",
+          name: "Local",
+          kind: "openai-compatible",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          authHeader: "authorization-bearer",
+          models: [],
+        },
+        {
+          id: "anthropic-x",
+          name: "Anthropic X",
+          kind: "anthropic-native",
+          baseUrl: "https://anthropic.example",
+          authHeader: "x-api-key",
+          apiKeyEnv: "A_KEY",
+          models: [],
+        },
+      ],
+    });
+    expect(config.provider).toEqual({
+      "my-router": {
+        npm: "@ai-sdk/openai-compatible",
+        name: "My Router",
+        options: {
+          baseURL: "https://router.example/v1",
+          apiKey: "{env:CODEDEN_MODEL_MY_ROUTER_API_KEY}",
+        },
+        models: { m1: { name: "M1" } },
+      },
+      local: {
+        npm: "@ai-sdk/openai-compatible",
+        name: "Local",
+        options: { baseURL: "http://127.0.0.1:11434/v1" },
+      },
+      "anthropic-x": {
+        npm: "@ai-sdk/anthropic",
+        name: "Anthropic X",
+        options: { baseURL: "https://anthropic.example", apiKey: "{env:A_KEY}" },
+      },
+    });
+    expect(JSON.stringify(config)).not.toContain("sk-");
+    expect(modelProviderConfig([])).toEqual({});
   });
 
   it("sends attachments as file and data URIs", () => {

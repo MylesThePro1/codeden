@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
 import { MemoryFlushSettings } from "./memory";
+import { ModelProviderPresets, TaskRoutingSettings } from "./model-providers";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -174,6 +175,27 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /**
+       * Model-provider presets the user added (Settings → Providers → Model providers): direct
+       * endpoints, routers and local servers an agent can run models from, by preset id. Each
+       * preset's key is in the OS keychain or an environment variable, never here; its models
+       * are usable as full `<preset>/<model>` ids. One shape covers routers (#687/#212) too: a
+       * router is an `openai-compatible` preset.
+       */
+      presets: ModelProviderPresets.default({}),
+      /** The Models.dev catalog used to suggest models for a preset. */
+      catalog: z
+        .object({
+          url: z.url().default("https://models.dev/api.json"),
+          /** How old the cached catalog may be before it is labelled stale (refreshed on request). */
+          ttlHours: z.int().min(1).max(720).default(24),
+        })
+        .prefault({}),
+      /**
+       * Routing by task complexity (design shape): rules that name a full model for a kind of
+       * task. Nothing routes yet; when it does, it must use an existing rail with bounded cost.
+       */
+      taskRouting: TaskRoutingSettings,
       /**
        * A project's own ordered model lists, by project id: they replace the role's list for
        * that project's sessions (the orchestrator has none: it belongs to no project).

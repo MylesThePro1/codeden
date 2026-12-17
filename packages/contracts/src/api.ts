@@ -20,6 +20,7 @@ import { ProjectExecutionBackend } from "./execution";
 import { SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
+import type { ModelProviderSecretKey } from "./model-providers";
 import {
   BrokenExecutable,
   ModelTraining,
@@ -1018,6 +1019,12 @@ export const SecretKey = z.enum([
   "github.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
+
+/**
+ * Every account the secret store may hold: the fixed keys above and one per model-provider
+ * preset (`ModelProviderSecretKey`). Values are never returned.
+ */
+export type SecretName = SecretKey | ModelProviderSecretKey;
 
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),

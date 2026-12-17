@@ -34,6 +34,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
+import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -178,6 +179,12 @@ export interface ServicesOptions {
     DelegateServiceDeps,
     "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
   >;
+  /** Model-provider transport and environment (tests point them at a fake). */
+  modelProviders?: {
+    fetch?: typeof fetch;
+    env?: NodeJS.ProcessEnv;
+    now?: () => number;
+  };
   log?: (message: string) => void;
 }
 
@@ -243,6 +250,8 @@ export interface AppServices {
   configFiles: ConfigFiles;
   /** Provider memory, skills, subagents and MCP servers (§12.4). */
   agentConfig: AgentConfigService;
+  /** Direct model-provider presets, their keys and model discovery (§7.2). */
+  modelProviders: ModelProviderService;
   /** Orchestrator and PM sessions, digests, notices, conflicts (§8). */
   orchestration: OrchestrationService;
   /** The Control page income goal (#37): the owner's target and pasted figure. Owner-only. */
@@ -364,6 +373,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
+  const modelProviders = new ModelProviderService({
+    settings: opts.settings,
+    secrets: opts.secrets,
+    home: opts.paths.home,
+    userHome,
+    ...(opts.modelProviders?.fetch ? { fetch: opts.modelProviders.fetch } : {}),
+    ...(opts.modelProviders?.env ? { env: () => opts.modelProviders?.env ?? process.env } : {}),
+    ...(opts.modelProviders?.now ? { now: opts.modelProviders.now } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const launcher = new SessionLauncher({
     decisions,
     allocated: (path) => {
@@ -405,6 +424,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       };
     },
     startSlots,
+    modelProviders: () => modelProviders.sessionConfig(),
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -980,6 +1000,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
+    modelProviders,
     github,
     orchestration,
     incomeGoal,

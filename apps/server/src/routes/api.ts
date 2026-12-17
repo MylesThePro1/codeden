@@ -30,6 +30,7 @@ import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from
 import { imageRoutes } from "./images";
 import { inboxRoutes } from "./inbox";
 import { memoryRoutes } from "./memory";
+import { modelProviderRoutes } from "./model-providers";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
@@ -113,6 +114,7 @@ export function createApi(ctx: ApiContext) {
       .route("/search", searchRoutes(s))
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
+      .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage))
       .route("/toolchain", toolchainRoutes(s))
       .route("/updates", updateRoutes(s))
@@ -183,7 +185,12 @@ export function createApi(ctx: ApiContext) {
               try {
                 const project = s.projects.get(projectId);
                 catalog = withCustomModels(
-                  await projectEffectiveProviders(s.runner, project, s.runner.providers()),
+                  await projectEffectiveProviders(
+                    s.runner,
+                    project,
+                    s.runner.providers(),
+                    s.settings.get().providers.presets,
+                  ),
                   custom,
                 );
               } catch {

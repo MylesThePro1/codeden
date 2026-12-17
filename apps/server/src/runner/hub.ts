@@ -1,4 +1,5 @@
 import type {
+  ProviderInfo,
   RunnerBackendId,
   RunnerConnectionStatus,
   RunnerRecord,
@@ -67,6 +68,11 @@ export interface RunnerHubOptions {
   drainTimeoutMs?: number;
   /** No command to any runner gives up sooner than this (`RunnerClientOptions`). */
   requestTimeoutFloorMs?: number;
+  /**
+   * Adds what the server knows beyond a runner's own provider list (the user's
+   * model-provider presets, §7.2) wherever it is read.
+   */
+  providersTransform?: (providers: ProviderInfo[]) => ProviderInfo[];
   log?: (message: string) => void;
 }
 
@@ -104,8 +110,16 @@ export class RunnerHub implements RunnerRouter {
   private closed = false;
 
   constructor(private readonly opts: RunnerHubOptions) {
-    this.homePort = runnerPort(() => this.homeClient());
+    this.homePort = runnerPort(
+      () => this.homeClient(),
+      undefined,
+      undefined,
+      this.transformProviders,
+    );
   }
+
+  private readonly transformProviders = (providers: ProviderInfo[]): ProviderInfo[] =>
+    this.opts.providersTransform ? this.opts.providersTransform(providers) : providers;
 
   /**
    * Create a runner's client (`start` it next), registering the runner first (a
@@ -175,7 +189,11 @@ export class RunnerHub implements RunnerRouter {
     const remote = record.home
       ? undefined
       : () => ({ platform: client.hostInfo?.platform, backend: client.hostInfo?.backend });
-    this.entries.set(spec.id, { spec, client, port: runnerPort(() => client, describe, remote) });
+    this.entries.set(spec.id, {
+      spec,
+      client,
+      port: runnerPort(() => client, describe, remote, this.transformProviders),
+    });
     return client;
   }
 
@@ -232,7 +250,12 @@ export class RunnerHub implements RunnerRouter {
 
   /** The home runner's connection and every runner record with its live state. */
   status(): RunnersStatus {
-    return { runner: this.homeClient()?.status ?? DISABLED, runners: this.list() };
+    const runner = this.homeClient()?.status;
+    if (!runner) return { runner: DISABLED, runners: this.list() };
+    return {
+      runner: { ...runner, providers: this.transformProviders(runner.providers) },
+      runners: this.list(),
+    };
   }
 
   /** Every runner record, the home runner first, with live state from its client. */

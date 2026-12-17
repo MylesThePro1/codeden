@@ -61,6 +61,8 @@ const capabilities: ProviderCapabilities = {
   readOnly: true,
   compact: true,
   projectModels: true,
+  // Its own config takes custom providers; CodeDen layers the user's presets in per session.
+  customModelProviders: true,
   // Its server closes while idle and the next message resumes the same session (#4, #99).
   resumable: true,
   // The shared utility server makes a minimal tool-less request to a named model (#80).
