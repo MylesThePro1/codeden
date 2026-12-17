@@ -6,6 +6,7 @@
 //                              whose stored login can't be used (while `status` still says
 //                              "Logged in")
 //   agent.mjs acp              serves ACP on stdio; FAKE_ACP_NO_ACP=1 fails like an old CLI
+//                              and FAKE_ACP_PROTOCOL=2 answers another protocol version
 // FAKE_ACP_LOG: every message the client sends, and every answer to the agent's requests
 // (`{ method: "answer:<method>", params }`), one JSON line each.
 // FAKE_ACP_SCRIPT: a JSON file of steps each `session/prompt` runs in order:
@@ -148,7 +149,7 @@ function handle(msg) {
       return send({
         id: msg.id,
         result: {
-          protocolVersion: 1,
+          protocolVersion: Number(process.env.FAKE_ACP_PROTOCOL ?? 1),
           agentCapabilities: {
             loadSession: true,
             promptCapabilities: { image: true },

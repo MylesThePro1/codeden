@@ -21,6 +21,19 @@ export class ProviderRegistry {
     }
     this.adapters.set(adapter.id, adapter);
     adapter.onModelsChanged?.(() => this.notify());
+    this.notify();
+  }
+
+  /** Remove a provider (a user's ACP agent that was deleted); true when one was there. */
+  unregister(id: string): boolean {
+    const removed = this.adapters.delete(id);
+    if (removed) this.notify();
+    return removed;
+  }
+
+  /** Announce that a provider's own description changed (an ACP agent was updated in place). */
+  touch(): void {
+    this.notify();
   }
 
   get(id: string): ProviderAdapter | undefined {
