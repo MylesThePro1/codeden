@@ -1,0 +1,237 @@
+import { z } from "zod";
+import { GithubChecksSummary, GithubIssue, GithubPr } from "./github";
+
+/**
+ * Forges: where a project's code lives, parsed from its `origin` remote.
+ *
+ * This is the additive half of the issue-tracker seam (upstream #720, fork #180): a project
+ * keeps its existing `kind` for now, and `ProjectDetection.forge` names the host. CodeDen's own
+ * GitHub service is the only forge wired into the product today; Azure DevOps has detection and
+ * a read-only API path (`apps/server/src/services/forges/azure/`), and the other forges
+ * (GitLab, Bitbucket, Gitea) are tracked in the fork's issues #187, #188 and #191.
+ */
+export const ForgeKind = z.enum(["github", "azure_devops"]);
+export type ForgeKind = z.infer<typeof ForgeKind>;
+
+/** GitHub coordinates parsed from a remote URL. */
+export const GitHubRemoteRef = z.object({
+  kind: z.literal("github"),
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+});
+export type GitHubRemoteRef = z.infer<typeof GitHubRemoteRef>;
+
+/**
+ * Azure DevOps repository coordinates parsed from a remote URL.
+ *
+ * `baseUrl` is the collection origin the REST API hangs off, without a trailing slash:
+ * `https://dev.azure.com/<org>` for the cloud, `https://<org>.visualstudio.com` for a legacy
+ * cloud URL, and `https://<server>[/tfs]/<collection>` for Azure DevOps Server (on-prem).
+ * `organization` is the cloud organization or the on-prem collection's name.
+ */
+export const AzureDevOpsRepo = z.object({
+  kind: z.literal("azure_devops"),
+  organization: z.string().min(1),
+  project: z.string().min(1),
+  repo: z.string().min(1),
+  baseUrl: z.string().min(1),
+  /** The remote as stored, credentials removed. */
+  remoteUrl: z.string().min(1),
+});
+export type AzureDevOpsRepo = z.infer<typeof AzureDevOpsRepo>;
+
+/** A project's code host, parsed from its remote URL. */
+export const ForgeRemote = z.discriminatedUnion("kind", [GitHubRemoteRef, AzureDevOpsRepo]);
+export type ForgeRemote = z.infer<typeof ForgeRemote>;
+
+const GITHUB_PATTERNS = [
+  /^https?:\/\/(?:[^@/]+@)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i,
+  /^ssh:\/\/git@github\.com(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+];
+
+/** `owner/repo` from a GitHub remote URL (https, ssh or scp-style); null for other hosts. */
+export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
+  const trimmed = url.trim();
+  for (const pattern of GITHUB_PATTERNS) {
+    const m = pattern.exec(trimmed);
+    if (m?.[1] && m[2]) return { owner: m[1], repo: m[2] };
+  }
+  return null;
+}
+
+/** Decode a URL path segment; Azure project names may be percent-encoded. */
+function segment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** The URL without embedded credentials, query or fragment, for storing and showing. */
+function cleanUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return raw.trim();
+  }
+}
+
+/**
+ * Azure DevOps coordinates from a remote URL, or null.
+ *
+ * Understood forms:
+ * - `https://dev.azure.com/<org>/<project>/_git/<repo>`
+ * - `https://<org>.visualstudio.com/<project>/_git/<repo>` (legacy cloud)
+ * - `https://<server>[/tfs]/<collection>/<project>/_git/<repo>` (Azure DevOps Server)
+ * - `git@ssh.dev.azure.com:v3/<org>/<project>/<repo>`
+ *
+ * Anything with an `_git` path segment is read as Azure DevOps: `_git` is Azure's own
+ * convention, and on-prem servers have no fixed host name.
+ */
+export function parseAzureDevOpsRemote(url: string): AzureDevOpsRepo | null {
+  const trimmed = url.trim();
+  const ssh =
+    /^(?:[^@\s]+@)?ssh\.dev\.azure\.com:v3\/([^/\s]+)\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(
+      trimmed,
+    );
+  if (ssh?.[1] && ssh[2] && ssh[3]) {
+    const organization = segment(ssh[1]);
+    return {
+      kind: "azure_devops",
+      organization,
+      project: segment(ssh[2]),
+      repo: segment(ssh[3]),
+      baseUrl: `https://dev.azure.com/${organization}`,
+      remoteUrl: trimmed,
+    };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const segments = parsed.pathname.split("/").filter(Boolean);
+  const gitAt = segments.lastIndexOf("_git");
+  // Needs a project before `_git` and exactly one repository after it.
+  if (gitAt < 1 || gitAt !== segments.length - 2) return null;
+  const project = segment(segments[gitAt - 1] as string);
+  const repo = segment(segments[gitAt + 1] as string).replace(/\.git$/i, "");
+  if (!project || !repo) return null;
+  const prefix = segments.slice(0, gitAt - 1).map(segment);
+  const host = parsed.hostname.toLowerCase();
+  if (host === "dev.azure.com") {
+    if (prefix.length !== 1) return null;
+    const organization = prefix[0] as string;
+    return {
+      kind: "azure_devops",
+      organization,
+      project,
+      repo,
+      baseUrl: `https://dev.azure.com/${organization}`,
+      remoteUrl: cleanUrl(trimmed),
+    };
+  }
+  if (host.endsWith(".visualstudio.com")) {
+    if (prefix.length !== 0) return null;
+    return {
+      kind: "azure_devops",
+      organization: host.slice(0, -".visualstudio.com".length),
+      project,
+      repo,
+      baseUrl: `${parsed.protocol}//${parsed.host}`,
+      remoteUrl: cleanUrl(trimmed),
+    };
+  }
+  // Azure DevOps Server: the collection is whatever sits before the project (`/tfs/<collection>`
+  // on many installs, nothing on single-collection ones).
+  const organization = prefix.at(-1) ?? host;
+  const baseUrl = `${parsed.protocol}//${parsed.host}${prefix.length ? `/${prefix.join("/")}` : ""}`;
+  return {
+    kind: "azure_devops",
+    organization,
+    project,
+    repo,
+    baseUrl,
+    remoteUrl: cleanUrl(trimmed),
+  };
+}
+
+/** The forge a remote URL belongs to, or null when it is not a known forge. */
+export function parseForgeRemote(url: string): ForgeRemote | null {
+  const github = parseGitHubRemote(url);
+  if (github) return { kind: "github", ...github };
+  return parseAzureDevOpsRemote(url);
+}
+
+/** `owner/repo`, or `organization/project/repo` for Azure DevOps. */
+export function forgeRepoLabel(ref: ForgeRemote): string {
+  return ref.kind === "github"
+    ? `${ref.owner}/${ref.repo}`
+    : `${ref.organization}/${ref.project}/${ref.repo}`;
+}
+
+// ---------------------------------------------------------------- Azure DevOps read API
+
+/** One repository of an Azure DevOps project, as the read path lists it. */
+export const AzureRepository = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  defaultBranch: z.string().nullable(),
+  webUrl: z.string().nullable(),
+});
+export type AzureRepository = z.infer<typeof AzureRepository>;
+
+/** `GET /api/forges/azure/status`: whether a PAT is saved, never its value. */
+export const AzureConnection = z.object({
+  configured: z.boolean(),
+  backend: z.enum(["keyring", "memory"]),
+  message: z.string().nullable(),
+});
+export type AzureConnection = z.infer<typeof AzureConnection>;
+
+/** `GET /api/forges/azure/projects/:id`: the project folder's Azure remote, if any. */
+export const AzureRepoResponse = z.object({ repo: AzureDevOpsRepo.nullable() });
+export type AzureRepoResponse = z.infer<typeof AzureRepoResponse>;
+
+/** `GET /api/forges/azure/projects/:id/repositories`. */
+export const AzureRepositoriesResponse = z.object({
+  repo: AzureDevOpsRepo,
+  repositories: z.array(AzureRepository),
+});
+
+/** Query for the read lists: open PRs by default, a page of at most 200. */
+export const AzureListQuery = z.object({
+  state: z.enum(["open", "closed", "all"]).default("open"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type AzureListQuery = z.infer<typeof AzureListQuery>;
+
+/** `GET /api/forges/azure/projects/:id/pull-requests`: GitHub-shaped PRs from Azure. */
+export const AzurePullRequestsResponse = z.object({
+  repo: AzureDevOpsRepo,
+  prs: z.array(GithubPr),
+});
+export type AzurePullRequestsResponse = z.infer<typeof AzurePullRequestsResponse>;
+
+/** `GET /api/forges/azure/projects/:id/work-items`: GitHub-shaped issues from Azure. */
+export const AzureWorkItemsResponse = z.object({
+  repo: AzureDevOpsRepo,
+  issues: z.array(GithubIssue),
+});
+export type AzureWorkItemsResponse = z.infer<typeof AzureWorkItemsResponse>;
+
+/** `GET /api/forges/azure/projects/:id/builds`: builds as a PR-style checks summary. */
+export const AzureBuildsResponse = z.object({
+  repo: AzureDevOpsRepo,
+  checks: GithubChecksSummary,
+});
+export type AzureBuildsResponse = z.infer<typeof AzureBuildsResponse>;

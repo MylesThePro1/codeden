@@ -1,27 +1,21 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { PackageManager, ProjectDetection } from "@codeden/contracts";
+import {
+  type PackageManager,
+  type ProjectDetection,
+  parseForgeRemote,
+  parseGitHubRemote,
+} from "@codeden/contracts";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
+
+// The parsers are pure and shared with the forge seam; re-exported so existing callers keep
+// importing them from here.
+export { parseAzureDevOpsRemote, parseForgeRemote, parseGitHubRemote } from "@codeden/contracts";
 
 /** Remove credentials embedded in URLs (`https://user:token@host`). */
 export function redactUrls(text: string): string {
   return text.replace(/(\w+:\/\/)[^@\s/]+@/g, "$1***@");
-}
-
-/** `owner/repo` from a GitHub remote URL (https, ssh or scp-style); null for other hosts. */
-export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
-  const trimmed = url.trim();
-  const patterns = [
-    /^https?:\/\/(?:[^@/]+@)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
-    /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i,
-    /^ssh:\/\/git@github\.com(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
-  ];
-  for (const pattern of patterns) {
-    const m = pattern.exec(trimmed);
-    if (m?.[1] && m[2]) return { owner: m[1], repo: m[2] };
-  }
-  return null;
 }
 
 /**
@@ -140,6 +134,7 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     gitRoot: root ? resolve(root) : null,
     remoteUrl: null,
     github: null,
+    forge: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -191,6 +186,7 @@ export async function detectProject(
     remoteUrl,
     currentBranch: current,
     defaultBranch,
+    forge: remoteUrl ? parseForgeRemote(remoteUrl) : null,
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
   };
 }

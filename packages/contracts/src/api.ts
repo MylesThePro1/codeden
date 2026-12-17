@@ -17,6 +17,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { ForgeRemote } from "./forges";
 import { SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
@@ -81,6 +82,11 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /**
+   * The forge `origin` names (GitHub or Azure DevOps), independent of `github`: the project
+   * model still keys off `github` until the issue-tracker seam lands (#720/#180).
+   */
+  forge: ForgeRemote.nullable().default(null),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -991,6 +997,8 @@ export const SecretKey = z.enum([
   "anthropic.apiKey",
   /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
   "github.token",
+  /** Azure DevOps personal access token (Code, Build and Work Items, read), for the forge read path. */
+  "azure.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 
