@@ -1,0 +1,269 @@
+{
+  "results": [
+    {
+      "bundleName": "apps/web/dist-srcmap/assets/index-5pVi931P.js",
+      "totalBytes": 339182,
+      "mappedBytes": 331492,
+      "unmappedBytes": 7637,
+      "eolBytes": 11,
+      "sourceMapCommentBytes": 42,
+      "files": {
+        "../../src/lib/zod-jitless.ts": {
+          "size": 17
+        },
+        "../../../../node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/mutationCache.js": {
+          "size": 1436
+        },
+        "../../../../node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/queryCache.js": {
+          "size": 992
+        },
+        "../../../../node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/queryClient.js": {
+          "size": 4309
+        },
+        "[no source]": {
+          "size": 387
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/utils.js": {
+          "size": 30
+        },
+        "../../../../node_modules/.pnpm/@tanstack+router-core@1.171.39/node_modules/@tanstack/router-core/dist/esm/route.js": {
+          "size": 1206
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/CatchBoundary.js": {
+          "size": 1267
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/ClientOnly.js": {
+          "size": 204
+        },
+        "../../../../node_modules/.pnpm/@tanstack+store@0.11.2/node_modules/@tanstack/store/dist/alien.js": {
+          "size": 1880
+        },
+        "../../../../node_modules/.pnpm/@tanstack+store@0.11.2/node_modules/@tanstack/store/dist/atom.js": {
+          "size": 1859
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/useLoaderData.js": {
+          "size": 149
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/useLoaderDeps.js": {
+          "size": 95
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/useParams.js": {
+          "size": 207
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/useSearch.js": {
+          "size": 167
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/useRouteContext.js": {
+          "size": 82
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/route.js": {
+          "size": 939
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/lazyRouteComponent.js": {
+          "size": 441
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/not-found.js": {
+          "size": 345
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/renderRouteNotFound.js": {
+          "size": 204
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/Match.js": {
+          "size": 2401
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/Transitioner.js": {
+          "size": 726
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/Matches.js": {
+          "size": 553
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/routerStores.js": {
+          "size": 68
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/router.js": {
+          "size": 65
+        },
+        "../../../../node_modules/.pnpm/@tanstack+react-router@1.17_e16e07e4fd54e4e259681370207791aa/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js": {
+          "size": 325
+        },
+        "../../../../node_modules/.pnpm/scheduler@0.28.0/node_modules/scheduler/cjs/scheduler.production.js": {
+          "size": 3496
+        },
+        "../../../../node_modules/.pnpm/scheduler@0.28.0/node_modules/scheduler/index.js": {
+          "size": 14
+        },
+        "../../../../node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.production.js": {
+          "size": 202908
+        },
+        "../../../../node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/client.js": {
+          "size": 210
+        },
+        "../../src/components/common/app-error-boundary.tsx": {
+          "size": 354
+        },
+        "../../src/components/thread/handoff-dialog.tsx": {
+          "size": 3813
+        },
+        "../../src/components/thread/review-dialog.tsx": {
+          "size": 4019
+        },
+        "../../src/components/workbench/browser-auto-open.ts": {
+          "size": 116
+        },
+        "../../src/lib/app-test.ts": {
+          "size": 59
+        },
+        "../../src/components/workbench/browser/app-test-result.tsx": {
+          "size": 2327
+        },
+        "../../src/lib/browser-input.ts": {
+          "size": 1559
+        },
+        "../../src/components/workbench/browser/browser-canvas.tsx": {
+          "size": 2703
+        },
+        "../../src/components/workbench/browser/browser-toolbar.tsx": {
+          "size": 4957
+        },
+        "../../src/lib/native-browser.ts": {
+          "size": 781
+        },
+        "../../src/components/workbench/browser/native-browser-view.tsx": {
+          "size": 1218
+        },
+        "../../src/components/workbench/browser/page-dialog.tsx": {
+          "size": 2349
+        },
+        "../../src/lib/browser-viewport.ts": {
+          "size": 675
+        },
+        "../../src/components/workbench/browser/use-panel-viewport.ts": {
+          "size": 1028
+        },
+        "../../src/components/workbench/browser/use-session-browser.ts": {
+          "size": 2166
+        },
+        "../../src/components/workbench/browser-panel.tsx": {
+          "size": 3939
+        },
+        "../../src/components/workbench/child-thread-panel.tsx": {
+          "size": 785
+        },
+        "../../src/lib/compact-session.ts": {
+          "size": 971
+        },
+        "../../src/stores/voice.ts": {
+          "size": 138
+        },
+        "../../src/components/workbench/limited-panel.tsx": {
+          "size": 2330
+        },
+        "../../src/components/workbench/loaded-hooks.tsx": {
+          "size": 1387
+        },
+        "../../src/components/workbench/loaded-config.tsx": {
+          "size": 3982
+        },
+        "../../src/components/workbench/details-panel.tsx": {
+          "size": 5589
+        },
+        "../../src/components/workbench/github-panel.tsx": {
+          "size": 3165
+        },
+        "../../src/components/workbench/system-usage.tsx": {
+          "size": 2841
+        },
+        "../../src/components/workbench/right-panel.tsx": {
+          "size": 2310
+        },
+        "../../src/components/workbench/terminal-drawer.tsx": {
+          "size": 1124
+        },
+        "../../src/components/ui/input-group.tsx": {
+          "size": 2529
+        },
+        "../../src/components/ui/command.tsx": {
+          "size": 2560
+        },
+        "../../src/components/shell/palette-transcripts.tsx": {
+          "size": 3335
+        },
+        "../../src/components/shell/command-palette.tsx": {
+          "size": 5961
+        },
+        "../../src/lib/attention/blocking.ts": {
+          "size": 231
+        },
+        "../../src/lib/attention/updates.ts": {
+          "size": 1450
+        },
+        "../../src/lib/voice/speaker.ts": {
+          "size": 494
+        },
+        "../../src/lib/voice/speech-text.ts": {
+          "size": 884
+        },
+        "../../src/lib/voice/read-aloud.ts": {
+          "size": 1536
+        },
+        "../../src/lib/attention/attention.ts": {
+          "size": 769
+        },
+        "../../src/lib/attention/favicon.ts": {
+          "size": 1131
+        },
+        "../../src/lib/attention/notification-offer.ts": {
+          "size": 283
+        },
+        "../../src/lib/attention/title.ts": {
+          "size": 374
+        },
+        "../../src/components/shell/attention-toast.tsx": {
+          "size": 1996
+        },
+        "../../src/components/shell/use-attention.ts": {
+          "size": 1249
+        },
+        "../../src/components/shell/live-effects.tsx": {
+          "size": 848
+        },
+        "../../src/components/shell/resize-handle.tsx": {
+          "size": 1176
+        },
+        "../../src/components/shell/sidebar/sidebar-rail.tsx": {
+          "size": 2721
+        },
+        "../../src/components/shell/app-shell.tsx": {
+          "size": 2828
+        },
+        "../../src/components/ui/sonner.tsx": {
+          "size": 613
+        },
+        "../../src/components/shell/app-toaster.tsx": {
+          "size": 165
+        },
+        "../../src/components/shell/sign-in.tsx": {
+          "size": 2859
+        },
+        "../../src/components/shell/unauthorized.tsx": {
+          "size": 1608
+        },
+        "../../src/router.tsx": {
+          "size": 9671
+        },
+        "../../src/main.tsx": {
+          "size": 554
+        },
+        "[sourceMappingURL]": {
+          "size": 42
+        },
+        "[unmapped]": {
+          "size": 7637
+        },
+        "[EOLs]": {
+          "size": 11
+        }
+      }
+    }
+  ]
+}
