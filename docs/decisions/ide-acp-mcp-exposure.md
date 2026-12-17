@@ -274,7 +274,9 @@ marketplace UI). CodeDen's version keeps the supply chain visible.
 - **Trust signals.** Publisher namespace (the registry verifies namespaces), version, and a
   clear "third-party code" warning. Ratings/download counts are not a safety signal.
 - **Equivalence.** The editors, test connection and loaded view already cover management; the
-  marketplace is discovery only.
+  marketplace is discovery only. The server-preset catalogue (one shape: local stdio + remote
+  HTTP, shared by web and Minecraft sessions) and the per-agent tool rules are in
+  `docs/competitive-gaps.md` §MCP.
 
 ### 5.6 SDK / OpenAPI
 
@@ -355,4 +357,4 @@ The extension is not in this repo's scope yet; it needs #176's token surface fir
 - MCP Registry: `github.com/modelcontextprotocol/registry`.
 - This repo: `packages/providers/src/acp/`, `apps/runner/src/mcp/lazy-host.ts`,
   `apps/server/src/mcp/`, `apps/server/src/services/agent-config/mcp.ts`, `docs/DESIGN.md` §4.4,
-  §7.2, §8.3, §11, and `docs/competitor-features.md`.
+  §7.2, §8.3, §11, `docs/competitor-features.md` and `docs/competitive-gaps.md`.
