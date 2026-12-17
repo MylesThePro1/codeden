@@ -3,10 +3,11 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  inConfiguredWorktreeRoots,
   inCredentialFolder,
   insideLike,
-  inWorktreeRoots,
   inWorktrees,
+  isOwnWorkspacePath,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
@@ -108,8 +109,8 @@ export function codedenCommand(
     reads: boolean,
     target: string,
   ): RiskAssessment | undefined => {
-    if (isInWorkspace(target, ctx)) return undefined;
-    if (inWorktreeRoots(target, ctx)) return siblingRisk(reason, reads, target);
+    if (isInWorkspace(target, ctx) || isOwnWorkspacePath(target, ctx)) return undefined;
+    if (inConfiguredWorktreeRoots(target, ctx)) return siblingRisk(reason, reads, target);
     // Above a root (or the root's parent): only a read sweeps it; a write there
     // is an ordinary write outside the worktree, which the caller judges.
     if (!reads) return undefined;
@@ -169,14 +170,9 @@ export function codedenCommand(
   const below = reachesHomeThroughFolder(bin, args, home, feeds, paths);
   if (below) found.push(homeRisk(`Reaches CodeDen's own home from ${below}`, reading, below));
   // The same words judged against configured workspaces roots outside the home (#172):
-  // the sibling rules apply exactly as they do under `<home>/wt/`.
-  const inRoot = (a: string) => {
-    const abs = resolveAgainst(a, home);
-    return worktreeRootsOf(ctx).some(
-      (root) => insideLike(root, abs, ctx) || insideLike(abs, root, ctx),
-    );
-  };
-  const rootOnly = (a: string) => !inHome(a) && inRoot(a);
+  // the sibling rules apply exactly as they do under `<home>/wt/`. A folder above a
+  // root is only a sweep for a recursive search (`searchReachesWorktreeRoots`).
+  const rootOnly = (a: string) => !inHome(a) && inConfiguredWorktreeRoots(a, ctx);
   for (const opened of secretArguments(bin, args, [], rootOnly, paths)) {
     const sibling = siblingOf(`Accesses CodeDen's own home: ${opened}`, reading, opened);
     if (sibling) found.push(sibling);

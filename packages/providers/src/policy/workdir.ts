@@ -4,8 +4,9 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
-  inWorktreeRoots,
+  inConfiguredWorktreeRoots,
   inWorktrees,
+  isOwnWorkspacePath,
   looksCredential,
 } from "./codeden-home";
 import { binName, DISCARD } from "./command-words";
@@ -68,7 +69,13 @@ export function runsInRisk(
   }
   // A sibling worktree under a configured root outside the home (#172) gets
   // the same allowance; the session's own folder there is writable, below.
-  if (!access && inWorktreeRoots(dir, ctx) && !isWritable(dir, ctx) && !looksCredential(dir, ctx)) {
+  if (
+    !access &&
+    inConfiguredWorktreeRoots(dir, ctx) &&
+    !isWritable(dir, ctx) &&
+    !isOwnWorkspacePath(dir, ctx) &&
+    !looksCredential(dir, ctx)
+  ) {
     if (ctx.modelMayTrain) return credentialsRisk(`Runs in ${dir}, in another worktree`);
     if (reads) {
       return {

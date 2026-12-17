@@ -6,8 +6,9 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
-  inWorktreeRoots,
+  inConfiguredWorktreeRoots,
   inWorktrees,
+  isOwnWorkspacePath,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
@@ -83,8 +84,9 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
   // home (#172) runs at Full, like `<home>/wt/`; the session's own folder
   // there is its workspace, handled below.
   if (
-    inWorktreeRoots(target, ctx) &&
+    inConfiguredWorktreeRoots(target, ctx) &&
     !isInWorkspace(target, ctx) &&
+    !isOwnWorkspacePath(target, ctx) &&
     !isSecretPath(target) &&
     !looksCredential(target, ctx)
   ) {
@@ -133,8 +135,9 @@ export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
   // exactly like one under `<home>/wt/`: Full runs it, Auto asks, read-only
   // sessions refuse it. The session's own worktree there stays free.
   if (
-    inWorktreeRoots(target, homeCtx) &&
+    inConfiguredWorktreeRoots(target, homeCtx) &&
     !isInWorkspace(target, ctx) &&
+    !isOwnWorkspacePath(target, homeCtx) &&
     !isSecretPath(target) &&
     !looksCredential(target, ctx)
   ) {
@@ -175,8 +178,9 @@ export function classifyGlob(
     // Listing a sibling worktree under a configured root (#172) is the same
     // read as under `<home>/wt/`.
     if (
-      inWorktreeRoots(dir, reading) &&
+      inConfiguredWorktreeRoots(dir, reading) &&
       !isInWorkspace(dir, ctx) &&
+      !isOwnWorkspacePath(dir, reading) &&
       !looksCredential(dir, reading) &&
       !touchesCodedenCredentials(dir, reading)
     ) {
