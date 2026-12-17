@@ -59,10 +59,11 @@ group with its items.
 | G2 | Roblox pipeline | owner | roblox `…-a4c3` | mapped in this plan |
 | G3 | 3D modeling and texturing pipeline | owner | game `1281e6f2` | mapped in this plan |
 | G4 | Nintendo platforms | owner | game `1281e6f2` | mapped in this plan |
+| G5 | Xbox platforms and cross-toolchain testing | owner | game `1281e6f2` | mapped in this plan |
 
-Sources E, G, G2, G3 and G4 are the owner's. A–D and F are proposed here from
-the fork's own shape so the plan has a full A–G frame; if the owner's letters
-differ, only the labels change, not the content.
+Sources E, G, G2, G3, G4 and G5 are the owner's. A–D and F are proposed here
+from the fork's own shape so the plan has a full A–G frame; if the owner's
+letters differ, only the labels change, not the content.
 
 ## A: Agent core and providers (proposed)
 
@@ -506,6 +507,67 @@ toolchains for legal homebrew development are listed.
 - GX2 (Wii U), OunceVK (Switch 2), libnx GL and deko3d (Switch 1), GX
   (Wii).
 
+## G5: Xbox platforms and cross-toolchain testing
+
+Owner's source, a platform section of G mapped to `game-toolchain` =
+`1281e6f2`. Eleven groups: ten Xbox groups and the unified testing pipeline
+that spans every platform. Boundaries: the public GDK is documented;
+GDKX material is NDA and is not reproduced here.
+
+### G5.1 Hardware tiers
+
+- Xbox One family through Series X|S; GDK targets and compatibility modes.
+- Per-tier feature differences.
+
+### G5.2 Public GDK vs NDA GDKX
+
+- Public GDK: documented APIs and samples.
+- GDKX: under NDA, unavailable here; no leaked material.
+
+### G5.3 Dev Mode and Device Portal
+
+- Dev Mode consoles, Device Portal, UWP sideloading for development.
+
+### G5.4 ID@Xbox retail-as-devkit
+
+- Claiming a retail console as a devkit through ID@Xbox, with programme
+  membership.
+
+### G5.5 Shader compiler
+
+- ACO and xdxc; HLSL to Xbox targets; shader validation.
+
+### G5.6 DirectStorage and compression
+
+- DirectStorage 1.4, Zstd, GACL; GPU decompression and asset streaming.
+
+### G5.7 Platform APIs
+
+- GameInput, XAudio2, GameCore, XLive.
+
+### G5.8 Per-console budgets
+
+- CPU, GPU and memory bandwidth budgets per console tier.
+
+### G5.9 Certification
+
+- XR v16.7 and the Submission Validator.
+
+### G5.10 Publishing
+
+- Partner Center: packages, submission, flighting.
+
+### G5.11 Unified 5-tier testing pipeline (all platforms)
+
+1. **Fast feedback** — unit and contract tests on every change.
+2. **Integration** — services and runner together.
+3. **End-to-end** — the real app flow.
+4. **Device-nightly** — real hardware and slow suites on a schedule.
+5. **Release gate** — the full matrix before a release.
+
+Each tier applies across E and G–G5, with its scope, runtime target, pass
+criteria and platform coverage recorded.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -515,7 +577,7 @@ toolchains for legal homebrew development are listed.
 | linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
 | android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
-| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3, G4 |
+| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3, G4, G5 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 
 ## Completeness counts
@@ -532,6 +594,7 @@ toolchains for legal homebrew development are listed.
 | G2 | 11 (Roblox groups) | 11 | delivered | full enumeration in G2.1–G2.11; all mapped to `roblox-toolchain` `…-a4c3` |
 | G3 | 10 (modeling/texturing groups) | 10 | delivered | full enumeration in G3.1–G3.10; mapped to `game-toolchain` `1281e6f2` |
 | G4 | 8 (Nintendo groups) | 8 | delivered | full enumeration in G4.1–G4.8; mapped to `game-toolchain` `1281e6f2` |
+| G5 | 10 Xbox groups + 5 testing tiers = 15 | 15 | delivered | full enumeration in G5.1–G5.11; mapped to `game-toolchain` `1281e6f2` |
 
 ## Unverified register
 
@@ -546,6 +609,7 @@ toolchains for legal homebrew development are listed.
 | G3 vendor tools (ZBrush, Maya, Houdini, Nomad) and AI texturing (Meshy, Tripo, Rodin) | unverified | Closed source or external services; no public repository anchor | Vendor documentation and accounts |
 | G4 Nintendo official SDK | unavailable | NDA; not used | Never; stay on open homebrew toolchains |
 | G4 homebrew anchors (kaiHEN, libounce, OunceVK, ounce-devkit, Atmosphere, libnx, wut, Aroma, GX2, libogc) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record licences |
+| G5 GDKX and Xbox tooling | unavailable / unverified | GDKX is NDA; DirectStorage, xdxc and XR docs are vendor-hosted | Public GDK docs and Partner Center access |
 
 ## GitHub enumeration
 
@@ -621,4 +685,6 @@ Unverified anchors:
 - Added Source G4 (Nintendo platforms) as a G platform section mapped to
   `game-toolchain` `1281e6f2`, with the NDA and no-CFW/no-backup/no-leaked-SDK
   boundaries.
+- Added Source G5 (Xbox platforms) and the unified 5-tier testing pipeline,
+  both mapped to `game-toolchain` `1281e6f2`.
 
