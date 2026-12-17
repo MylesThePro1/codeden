@@ -831,6 +831,8 @@ Both sides sit behind provider interfaces, so engines can be swapped:
 
 node-pty sessions owned by the runner, so they survive server restarts, with bounded scrollback history. The UI uses xterm.js. Each session has a terminal in its worktree, and you can open more.
 
+The shell is the user's own: `CODEDEN_SHELL` when set, else PowerShell 7 (`pwsh`) when installed on Windows (the Windows PowerShell that ships with Windows otherwise), or `$SHELL` (`/bin/bash`). A terminal keeps the user's PowerShell profile, as a real terminal does, without its banner; commands CodeDen runs itself (checks, setup, previews) get no profile. They inherit the user's environment without CodeDen's own variables (§15), and on Windows PATH is the process's merged with the registry's machine and user `Path` - deduplicated, `%PATH%` expanded as at logon, `PATHEXT` restored - so tools installed while CodeDen runs are found.
+
 ### 12.2 Browser
 
 - **Engine.** The runner launches Chromium through playwright-core: the installed Edge or Chrome first, with a download on first use only with consent. It is the engine in a plain browser tab, on phones and tablets, and the fallback everywhere. The desktop app adds a native engine (below).
