@@ -359,6 +359,8 @@ All three roles are the same kind of agent session, differing only in **role**, 
 
 The orchestrator and PMs always run on the home runner next to the server: they write no code, need little more than MCP, and are long-lived, so a sandbox each would add cost and no isolation.
 
+**Shared turn limit** (#3). Agent turns across every project and runner share `settings.sessions.maxActiveTurns` slots (Settings → General → Agent sessions → Turns at once): a number, or `auto` (the default), which keeps a memory reserve free and allows one turn per 512 MB of free memory, one per processor core at most, never fewer than one. Free memory is the System panel's reading (`SystemUsageSampler`: total minus used, which macOS computes from reclaimable pages), sampled in the background; the reserve is 1 GiB, and no further turn starts while it isn't free. The orchestrator and PMs are outside it both ways: they take no slot and never wait for one. A turn that finds no slot waits in the session's own `workspace.waiting` (`kind: "turn"`, why and its place in line, never a silent "Starting"); the line is oldest first and no project takes every slot while another project waits. Follow-ups, review rounds, compactions and queued messages need a slot too. The holders are the agent sessions in a turn (`running`, or `waiting` on the user) plus starts on their way, so the line is rebuilt from the sessions after a restart and served again. A factory session waiting for a shared slot holds no factory agent slot.
+
 ### 8.2 How work flows
 
 1. **Work arrives.** You ask the orchestrator, a PM picks up a GitHub issue, or an automation fires.

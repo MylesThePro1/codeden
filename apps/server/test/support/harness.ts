@@ -83,6 +83,8 @@ export async function startHarness(
     userHome: home,
     realtimeFlushMs: 10,
     runnerRequestTimeoutFloorMs: RUNNER_REQUEST_TIMEOUT_FLOOR_MS,
+    // A fixed, roomy machine: tests never depend on this computer's free memory or cores.
+    turnLimit: { machine: async () => ({ freeBytes: 64 * 1024 ** 3, cores: 64 }) },
     ...extra,
   });
   const api = async (method: string, path: string, body?: unknown) => {

@@ -75,11 +75,13 @@ import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
 import { StartSlots } from "./sessions/start-slots";
 import { StorageMeter } from "./sessions/storage-meter";
+import { SharedTurnLimit, type SharedTurnLimitDeps } from "./sessions/turn-limit";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { SystemUsageSampler } from "./system-usage";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -158,6 +160,8 @@ export interface ServicesOptions {
   autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
+  /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
+  turnLimit?: Pick<SharedTurnLimitDeps, "machine" | "retryMs">;
   /** Cross-provider delegation from a session (#88): cap and stall thresholds (defaults in contracts). */
   delegate?: Pick<
     DelegateServiceDeps,
@@ -185,6 +189,10 @@ export interface AppServices {
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
   sessions: SessionService;
+  /** The shared turn limit across every project and runner (#3). */
+  turnLimit: SharedTurnLimit;
+  /** One sampler for the System panel and the turn limit's machine reading. */
+  systemUsage: SystemUsageSampler;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -371,6 +379,24 @@ export function createServices(opts: ServicesOptions): AppServices {
     onGithubChanged: (projectId) => github.sync.soon(projectId, { now: true }),
     log: opts.log,
   });
+  // One sampler for the System panel and for what Automatic may run on.
+  const systemUsage = new SystemUsageSampler();
+  const turnLimit = new SharedTurnLimit({
+    repo: sessionRepo,
+    settings: opts.settings,
+    machine:
+      opts.turnLimit?.machine ??
+      (async () => {
+        const usage = await systemUsage.sample();
+        return {
+          freeBytes: Math.max(0, usage.memory.totalBytes - usage.memory.usedBytes),
+          cores: usage.cpu.cores,
+        };
+      }),
+    onSlot: (id) => sessions?.onTurnSlot(id),
+    ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),
+    log: opts.log,
+  });
   sessions = new SessionService({
     repo: sessionRepo,
     store: opts.store,
@@ -387,6 +413,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    turnLimit,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
   });
@@ -447,6 +474,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     repo: sessionRepo,
     sessions,
+    turnSettled: (id) => sessions?.turnSettled(id),
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
@@ -731,6 +759,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     redetector,
     sessionRepo,
     sessions,
+    turnLimit,
+    systemUsage,
     queue,
     lifecycle,
     recovery: new SessionRecovery({

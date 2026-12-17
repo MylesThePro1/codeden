@@ -217,16 +217,24 @@ export const ThreadHeader = memo(function ThreadHeader({
             <span className="truncate">{startStepText(session.workspace.starting)}</span>
           </span>
         )}
-        {session.workspace?.waiting && (
-          <Link
-            to="/settings/$section"
-            params={{ section: "storage" }}
-            className="truncate text-xs text-amber-600"
-            title={session.workspace.waiting.reason}
-          >
-            {session.workspace.waiting.reason}
-          </Link>
-        )}
+        {session.workspace?.waiting &&
+          (session.workspace.waiting.kind === "turn" ? (
+            <span
+              className="truncate text-xs text-amber-600"
+              title={session.workspace.waiting.reason}
+            >
+              {session.workspace.waiting.reason}
+            </span>
+          ) : (
+            <Link
+              to="/settings/$section"
+              params={{ section: "storage" }}
+              className="truncate text-xs text-amber-600"
+              title={session.workspace.waiting.reason}
+            >
+              {session.workspace.waiting.reason}
+            </Link>
+          ))}
         {hasWorkspace && (
           <Link
             className="shrink-0 rounded-full border px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
