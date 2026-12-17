@@ -95,6 +95,7 @@ import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { DictationHints } from "./voice/hints/dictation-hints";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
+import { LocalTtsService, type LocalTtsServiceDeps } from "./voice/local-tts/local-tts-service";
 import { VoiceService } from "./voice/voice-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
@@ -138,6 +139,11 @@ export interface ServicesOptions {
   localStt?: Pick<
     LocalSttServiceDeps,
     "fetch" | "platform" | "runtimePins" | "models" | "loadRuntime" | "idleUnloadMs"
+  >;
+  /** Local Kokoro downloads and runtime (tests serve fixtures and inject a fake runtime). */
+  localTts?: Pick<
+    LocalTtsServiceDeps,
+    "fetch" | "platform" | "runtimePins" | "models" | "sharedFiles" | "loadKokoro" | "idleUnloadMs"
   >;
   /** Orchestration seams and timings (§8): GitHub and automation ports, wake debounce. */
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
@@ -223,6 +229,8 @@ export interface AppServices {
   voice: VoiceService;
   /** Local Whisper: runtime and model downloads, and transcription (§11.3). */
   localStt: LocalSttService;
+  /** Local Kokoro: runtime and model downloads, and speech synthesis on the CPU (§11.3). */
+  localTts: LocalTtsService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
   cliUpdates: CliUpdateService;
@@ -576,6 +584,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.localStt,
     log: opts.log,
   });
+  const localTts = new LocalTtsService({
+    runtimeDir: join(opts.paths.deps, "tts"),
+    modelsDir: join(opts.paths.models, "tts"),
+    settings: opts.settings,
+    ...opts.localTts,
+    log: opts.log,
+  });
   const automations = new AutomationService({
     db: opts.db,
     store: opts.store,
@@ -876,6 +891,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       ...opts.voice,
     }),
     localStt,
+    localTts,
     setup,
     claudeSdk,
     usage,
