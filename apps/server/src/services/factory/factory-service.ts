@@ -137,6 +137,10 @@ export interface FactoryServiceDeps {
   exec: Exec;
   placement?: import("./sessions").FactorySessionsDeps["placement"];
   runnerAudit?: import("./runner-audit").RunnerAudit;
+  /** Run a frozen project check on its builder's runner (the merge gate, `project-checks.ts`). */
+  runCheck?: import("./runner-audit").RunnerCheck;
+  /** Heavy-build slots per project, shared with the session checks loop (`build-lanes.ts`). */
+  lanes: import("../sessions/build-lanes").BuildLanes;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
@@ -225,6 +229,8 @@ export class FactoryService {
       settings: deps.settings,
       exec: deps.exec,
       runnerAudit: deps.runnerAudit,
+      runCheck: deps.runCheck,
+      lanes: deps.lanes,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),
