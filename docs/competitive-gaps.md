@@ -17,7 +17,7 @@ is built here: the read-only Azure DevOps slice.
 |---|---|---|
 | GitLab #609, BitBucket #697, Gitea #682 agents in flight | No forge code beyond GitHub: `apps/server/src/services/github/` is the only forge service, and a project is `github` or `local` (`packages/contracts/src/entities/project.ts:126-129`). Fork issues [#187](https://github.com/MylesThePro1/codeden/issues/187), [#188](https://github.com/MylesThePro1/codeden/issues/188), [#191](https://github.com/MylesThePro1/codeden/issues/191) are open; upstream #609/#697/#682 are open. | In flight, not landed here |
 | #647 remote servers | The desktop app attaches only to a server on the same machine: `http://127.0.0.1:<port>` from the home's lock (`apps/desktop/src/main/connection.ts:36-48`). Fork [#200](https://github.com/MylesThePro1/codeden/issues/200) is open. | In flight |
-| #176 scoped tokens | [#176](https://github.com/MylesThePro1/codeden/issues/176) is open. Remote devices sign in with the network password and a 90-day device session (`docs/remote-access.md:81-92`); agents already get role-scoped MCP tokens (`docs/DESIGN.md:46`), but external agents have no scoped token. | In flight |
+| #176 scoped tokens | [#176](https://github.com/MylesThePro1/codeden/issues/176) is open. Remote devices sign in with the network password and a 90-day device session (`docs/remote-access.md:107-111`); agents already get role-scoped MCP tokens (`docs/DESIGN.md:46`), but external agents have no scoped token. | In flight |
 | #85 goal mode merged | Closed as done. `Session.goal` (`packages/contracts/src/entities/session.ts:183`), the verifier loop (`apps/server/src/services/sessions/goal-loop.ts`), docs in `docs/DESIGN.md`. | Verified |
 | #87 rewind/queue/steer merged | Closed as done. In-place rewind (`apps/server/src/services/sessions/rewind.ts:31`), the queued-message outbox (`apps/server/src/services/sessions/outbox.ts`), steering a running turn (`packages/contracts/src/workbench.ts:62-64`, `session.steer` in `packages/contracts/src/runner/commands.ts:251`). | Verified |
 | Image attach (#119/#235/#236) | Pasted and dropped images become composer attachments (`apps/web/src/components/composer/composer-box.tsx:155`, `attachments.tsx:56`), and the clipboard read path is capability-gated (`apps/web/src/lib/platform.ts:89`). All three PRs are merged in the fork. | Verified |
@@ -90,8 +90,8 @@ adapter; it does not re-implement GitLab, Bitbucket or Gitea.
 - `--no-open` exists for the default command too (`args.ts:39`, `commands.ts:83`, `155`), and
   `status`, `stop`, `password` and `network` run without the UI (`apps/cli/src/commands.ts:47-67`).
 - The phone/tablet UI over LAN or VPN is documented (`docs/remote-access.md:24-50`), with HTTPS
-  through Tailscale Serve for notifications and dictation (`:62-75`) and signed-in device
-  management (`:81-92`).
+  through Tailscale Serve for notifications and dictation (`:92-105`) and signed-in device
+  management (`:107-109`).
 
 **SSH path (documented, not daemonised).** The user's own SSH client forwards the loopback port:
 `ssh -L 4317:127.0.0.1:4317 me@host`, then open `http://127.0.0.1:4317`. That is the same stance
@@ -132,7 +132,7 @@ web-ux session owns the thread view; none of this touches it.
 
 - **What works now:** the web UI installs to the home screen as a PWA on both platforms
   (`docs/remote-access.md:36-41`). Over plain `http` a phone gets no push notifications and no
-  microphone (`:52-60`); Tailscale Serve's HTTPS unlocks both (`:62-64`).
+  microphone (`:82-90`); Tailscale Serve's HTTPS unlocks both (`:92-94`).
 - **Option A, PWA improvements (recommended now):** keep one UI, add nothing native. Cheapest,
   no store, no signing, no account. Its ceiling is push notifications when the app is closed
   and a real app icon/share integration.
@@ -256,3 +256,129 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 - Cline rules: https://docs.cline.bot/customization/cline-rules
 - Devin Bots and DeepWiki: https://docs.devin.ai/work-with-devin/bots, https://docs.devin.ai/work-with-devin/deepwiki
 
+## 8. Connections
+
+Every way CodeDen reaches (or is reached by) another system, adapted from the owner brief's
+connection map (§17), with the status of each edge in this fork. The classifications:
+
+- **CLI-detection**: a bounded presence probe (`--version`) plus the agent running the CLI in
+  its terminal, whose commands go through the existing approval classifier. No SDK is bundled
+  and no account is automated.
+- **MCP preset**: an MCP server entry the user can add from a preset catalog. The catalog and
+  its mechanics belong to the ide-mcp session; this document only classifies what fits.
+- **Docs-only**: a row explaining the path (the user's own CLI, tunnel or account) with no
+  CodeDen code.
+
+No row below creates an account, stores a credential in plaintext, or bundles a vendor SDK.
+
+```mermaid
+flowchart LR
+  Browser["Browser or phone (PWA)"] -- "LAN, VPN, Tailscale, ssh -L" --> Server
+  Desktop["Desktop app"] -- "same machine (remote: #200)" --> Server
+  Ext["External agent"] -. "#176 scoped token" .-> Server
+  Chat["Chat bot"] -. "#272" .-> Server
+  Server <--> Runner["Runner (home or sandbox)"]
+  Runner <--> Providers["Agent providers"]
+  Providers <--> Models["Local models"]
+  Server <--> Forges["Code hosts"]
+  Server <--> Trackers["Trackers"]
+  Server <--> CI["CI systems"]
+  Providers <--> Ops["Cloud, DB, observability"]
+```
+
+| Edge | Status | Evidence |
+|---|---|---|
+| Browser/phone → server | **Exists** over LAN/VPN, Tailscale Serve HTTPS, or `ssh -L` | `docs/remote-access.md:24-105`; §3 above |
+| Desktop → server | **Partial**: same machine only | `apps/desktop/src/main/connection.ts:36-48`; #200/#647 |
+| External agent → server | **Gap**: password device sessions exist, scoped agent tokens don't | #176; `docs/remote-access.md:107-111` |
+| Chat bot → server | **Gap** | #272; §5.3 |
+| Server ↔ runner | **Exists** for loopback, Docker exec and Upstash Box; SSH missing | `docs/remote-runners.md:193`; #276 |
+| Runner ↔ provider | **Exists** | `packages/providers` |
+| Provider ↔ local models | **Partial** through OpenCode's provider config | §7 distribution; router session 97f15ef7 |
+| Server ↔ code hosts | **Partial**: GitHub full, Azure read-only, others in flight | §2; #187/#188/#191 |
+| Server ↔ trackers | **Partial**: GitHub Issues only; seam in flight | #180/#217/#720 |
+| Server ↔ CI | **Partial**: GitHub Actions checks read by the factory loop | `docs/software-factory.md`; `apps/server/src/services/github/sync.ts` |
+| Provider ↔ cloud/DB/observability | **Docs-only / MCP preset**: the user's CLIs and servers | the tables below |
+
+### Trackers beyond Linear/Jira
+
+All through the `IssueTracker` seam (#180/#720), docs-level until it lands: its migration
+renames `github_issues` to `tracker_issues` and adds a nullable `projects.tracker`; an adapter
+declares capability flags, and the UI/factory read flags rather than tracker names.
+
+| Tracker | Seam category | Mapping notes |
+|---|---|---|
+| Asana | Issue tracker with projects and sections | Tasks are issues, sections are phases, tags are labels, comments exist; no native PR linking (a task can hold a PR URL). |
+| Notion | Issue tracker over a database | Pages in a database are issues, properties are labels/status; comments exist but are weak; no phases or native PR linking. |
+| Trello | Issue tracker with lists | Cards are issues, lists are status/phases, labels and comments exist; no PR linking. |
+
+None is implemented in this fork. The seam's contract suite decides what each adapter must
+support once slice 1 lands.
+
+### CI/CD connections
+
+GitHub Actions is the only CI the factory reads, through the same PR checks projection it
+already uses (`apps/server/src/services/github/sync.ts`); agents also run `gh run view
+--log-failed` when a check fails (`docs/github.md:62`). Triggering is the agent's `gh` (or a
+workflow dispatch through the terminal), with approval.
+
+| CI | Trigger | Read logs | Diagnose / auto-fix | Classification |
+|---|---|---|---|---|
+| GitHub Actions | `gh workflow run`, push (factory raises PRs) | Checks projection + `gh run view` | Factory checks loop (exists) | **Built** for read/diagnose; trigger via CLI |
+| GitLab CI | `glab`, push | `glab ci`, job traces | Agent reads the log; no auto-fix rail | **MCP preset / docs-only** |
+| CircleCI | `circleci`, push | CLI/API logs | Agent; no auto-fix rail | **MCP preset / docs-only** |
+| Jenkins | `jenkins-cli`, API | Console log | Agent; no auto-fix rail | **MCP preset / docs-only** |
+| Buildkite | `buildkite-agent`, API | Job log | Agent; no auto-fix rail | **MCP preset / docs-only** |
+| Travis | `travis`, API | Job log | Agent; no auto-fix rail | **MCP preset / docs-only** |
+
+The auto-fix loop stays where the factory rails already are (GitHub PRs); other CIs get
+diagnosis by the agent, never a new merge/auto-fix rail in this fork.
+
+### Cloud, database and observability
+
+For every row: the agent can run the vendor's CLI in its terminal today (approval-classified),
+but CodeDen probes none of them at setup or in `doctor`, and no vendor SDK is bundled. A row is
+**CLI-detection candidate** when a bounded `--version` probe is cheap and useful; **MCP preset**
+when the read path is better as a server (ide-mcp owns the catalog); **docs-only** otherwise.
+
+| Group | Row | Classification |
+|---|---|---|
+| Cloud/infra | AWS (`aws`) | CLI-detection candidate; commands via approval |
+| | GCP (`gcloud`) | CLI-detection candidate |
+| | Azure (`az`) | CLI-detection candidate (the forge PAT is separate, §2) |
+| | Vercel (`vercel`) | CLI-detection candidate |
+| | Netlify (`netlify`) | CLI-detection candidate |
+| | Cloudflare (`wrangler`) | CLI-detection candidate |
+| | Railway, Render, Fly (`flyctl`), Heroku | CLI-detection candidate |
+| | Docker | **Built**: the Docker sandbox backend detects it (`docs/remote-runners.md` §5.2) |
+| | Kubernetes (`kubectl`) | CLI-detection candidate; context switching is risky, approval stays |
+| | Terraform | CLI-detection candidate; plan/apply is a high-risk command, approval stays |
+| Database | SQLite | **Built** as a workspace file; no connection needed |
+| | Postgres, MySQL, Mongo, Redis | MCP preset preferred (read-only introspection); else the client CLI via terminal |
+| | Supabase, Neon | MCP preset or their CLI |
+| | BigQuery | CLI (`bq`/`gcloud`) or MCP preset |
+| | Elasticsearch | MCP preset or `curl`/CLI |
+| Observability | Sentry, Datadog, Grafana, New Relic, Honeycomb | MCP preset where an official server exists; else docs-only |
+| | PagerDuty, LaunchDarkly | MCP preset or docs-only |
+| | OpenTelemetry | Docs-only: an exporter setting for the user's app, not a CodeDen connection |
+
+Credentials for any of these follow the existing rule: the user's own login or an OS keychain
+secret, never a plaintext file or a transcript.
+
+### Messaging additions
+
+| Channel | Disposition |
+|---|---|
+| Microsoft Teams | Same design as Slack/Discord/Telegram (#272): webhook or bot, scoped token from #176 for approvals; no account created here. |
+| iMessage | **External/manual, not planned.** Apple ships no bot API; a Mac can drive Messages with AppleScript, which needs a signed-in Mac, automation permission and a fragile UI, and it would run messages as the user. Point people at a webhook, email or push service instead. (Devin's bots are a hosted product with their own messaging surfaces; CodeDen has no bot entity, §7 P3.) |
+| Email ticket triage | **Gap, docs-only for now.** CodeDen sends no email and reads no mailbox (`mailto` links and git identity are the only email today). Triage would need an inbound mailbox (IMAP or a provider webhook) and credentials in the keychain; an MCP email server (ide-mcp) is the lighter path. |
+| Push notifications | **Partial.** Desktop native notifications exist; the web UI has opt-in browser notifications while the page is open (`docs/orchestration.md:171`) but no service worker or push subscription. A PWA could add web push over HTTPS without #176; a native shell needs a scoped token (#176) and is the mobile decision in §5.1. No push service ships in this fork. |
+
+### Perforce
+
+**Enterprise docs row: unavailable, planned only.** Perforce (Helix Core) is a
+centralized VCS driven by `p4`, not a REST forge, so it doesn't fit `ForgeRemote` (a remote URL
+parser) or the issue-tracker seam. Supporting it would mean a workspace provider that maps
+`p4` workspaces, syncs and shelved changes onto sessions and checkpoints, and it has no public
+API surface like GitHub's. Not built, not scheduled; teams on Perforce should keep CodeDen on a
+git mirror or a git-backed project.

@@ -39,7 +39,7 @@ Nested scans skip dot-folders and build output.
 
 The Memory page covers the files in the table above: Claude Code's and Codex's own, plus the shared `AGENTS.md`. Rule files other editors use, such as Cursor's `.cursor/rules/*.mdc` or `.cursorrules` and Cline's `.clinerules`, are not read, shown or edited by CodeDen. If the agent CLI you run reads them itself, they still apply to that agent; CodeDen just doesn't manage them. Rules every agent should follow belong in `AGENTS.md`.
 
-Settings files resolve local over project over user, as the provider defines it (Claude Code's `disableAllHooks` is one example at line 166 below). Memory files are all loaded together: user-level first, then the project's, then the more specific nested and local ones.
+Settings files resolve local over project over user, as the provider defines it (Claude Code's `disableAllHooks` is one example, in the Hooks section below). Memory files are all loaded together: user-level first, then the project's, then the more specific nested and local ones.
 
 
 ## Editing safely
