@@ -66,7 +66,7 @@ import {
 import { PrReviewInbox } from "./review-inbox";
 import { EMPTY_CHECKS, rowToIssue, rowToPr } from "./rows";
 import { GithubStore, type IssueStateFilter, type WorkQueueCursor } from "./store";
-import { GithubSync } from "./sync";
+import { GithubSync, rateLimitPause } from "./sync";
 import {
   decidedIssues,
   resolveClosedDecisions,
@@ -689,11 +689,15 @@ export class GithubService {
       };
     }
     const sync = this.data.syncState(project.id);
-    const paused = sync.rateLimitedUntil !== null && Date.parse(sync.rateLimitedUntil) > nowMs;
-    const syncState =
-      sync.lastSyncAt === null
+    // A rate-limit pause (held until the first successful post-reset poll) reads `stale`
+    // even when no poll has ever succeeded — `never_synced` is only for a project sync has
+    // not reached yet, and labelling a paused first attempt that way hid the pause.
+    const paused = rateLimitPause(sync).active;
+    const syncState = paused
+      ? "stale"
+      : sync.lastSyncAt === null
         ? "never_synced"
-        : paused || nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+        : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
           ? "stale"
           : "synced";
     return {

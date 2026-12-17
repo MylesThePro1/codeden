@@ -154,6 +154,7 @@ function seedSync(
   projectId: string,
   lastSyncAt: string | null,
   lastError: string | null = null,
+  rateLimitedUntil: string | null = null,
 ): void {
   env.db.db
     .insert(githubSyncState)
@@ -164,6 +165,7 @@ function seedSync(
       baselineAt: null,
       lastSyncAt,
       lastError,
+      rateLimitedUntil,
       updatedAt: SYNCED,
     })
     .run();
@@ -319,6 +321,29 @@ describe("all-projects work queue", () => {
       factoryEnabled: false,
       factoryBlockedBy: "Factory is off for this project",
     });
+  });
+
+  it("calls a first attempt that was rate-limited stale, not never_synced, and holds it past the reset", async () => {
+    seed();
+    // First-ever attempt hit the limit: no successful sync, but sync is paused — the
+    // project must not read as merely "not synced yet".
+    seedSync(
+      P1,
+      null,
+      "GitHub rate limit reached until 2026-11-07T16:00:00.000Z",
+      "2026-11-07T16:00:00.000Z",
+    );
+    const res = await env.service.workQueue(WorkQueueQuery.parse({}), { now: () => NOW });
+    expect(res.projects.find((p) => p.id === P1)).toMatchObject({
+      sync: "stale",
+      lastSyncAt: null,
+      lastError: "GitHub rate limit reached until 2026-11-07T16:00:00.000Z",
+    });
+    // Still held after the reset time passes, until a poll succeeds at/after it.
+    const after = await env.service.workQueue(WorkQueueQuery.parse({}), {
+      now: () => Date.parse("2026-11-07T17:00:00.000Z"),
+    });
+    expect(after.projects.find((p) => p.id === P1)?.sync).toBe("stale");
   });
 
   it("filters by label (issues only) and by age against updatedAt", async () => {

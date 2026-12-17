@@ -42,7 +42,11 @@ export const GithubSyncStatus = z.object({
   /** Milliseconds between polls right now (faster while sessions have open PRs, stretched as the GitHub quota runs low). */
   intervalMs: z.int().nonnegative(),
   nextSyncAt: Timestamp.nullable(),
-  /** True while sync is paused because GitHub's rate limit was hit, until `rateLimitResetAt`. */
+  /**
+   * True while sync is paused because GitHub's rate limit was hit. Held from the hit until
+   * the first successful sync at or after `rateLimitResetAt` — passing the reset on the
+   * clock does not clear it, because the projections are still pre-limit until that poll.
+   */
   rateLimited: z.boolean().default(false),
   /** When GitHub's rate-limit window resets while paused; null otherwise. */
   rateLimitResetAt: Timestamp.nullable().default(null),
@@ -592,8 +596,10 @@ export type WorkQueueEntry = z.infer<typeof WorkQueueEntry>;
 
 /**
  * How fresh a project's rows are: `synced` (last sync within `WORK_QUEUE_STALE_AFTER_MS`),
- * `stale` (synced once, overdue), `never_synced` (a GitHub project with no successful sync
- * yet), or `local_only` (no GitHub remote; it contributes no entries but is never absent).
+ * `stale` (paused for a rate limit — including a first attempt that was limited before any
+ * sync ever succeeded — or synced once and overdue), `never_synced` (a GitHub project sync
+ * has not reached yet: no successful sync and not paused), or `local_only` (no GitHub
+ * remote; it contributes no entries but is never absent).
  */
 export const WorkQueueSyncState = z.enum(["synced", "stale", "never_synced", "local_only"]);
 export type WorkQueueSyncState = z.infer<typeof WorkQueueSyncState>;
