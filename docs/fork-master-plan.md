@@ -61,10 +61,11 @@ group with its items.
 | G4 | Nintendo platforms | owner | game `1281e6f2` | mapped in this plan |
 | G5 | Xbox platforms and cross-toolchain testing | owner | game `1281e6f2` | mapped in this plan |
 | G6 | PlayStation platforms | owner | game `1281e6f2` | mapped in this plan |
+| H | Everything else: embedded and niche | owner | embedded-niche-toolchain (id not given) | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5 and G6 are the owner's. A–D and F are proposed
-here from the fork's own shape so the plan has a full A–G frame; if the
-owner's letters differ, only the labels change, not the content.
+Sources E, G, G2, G3, G4, G5, G6 and H are the owner's. A–D and F are
+proposed here from the fork's own shape so the plan has a full A–H frame; if
+the owner's letters differ, only the labels change, not the content.
 
 ## A: Agent core and providers (proposed)
 
@@ -622,6 +623,56 @@ documented.
 - TRC NDA, no jailbreak or payload deployment, no leaked SDK; own assets
   and legal homebrew only.
 
+## H: Everything else (embedded and niche)
+
+Owner's source. Session request `embedded-niche-toolchain`; doc
+`docs/embedded-niche-toolchain.md` planned. Eight groups. Boundaries: no
+flashing, no pairing, no network discovery and no device-facing automation.
+
+### H.1 Smart TVs
+
+- Platforms: Tizen, webOS, Roku, Android TV, Fire OS + Vega, Apple TV,
+  Vizio, V, Titan, TiVo.
+- DRM and focus management: remote navigation, media playback, store rules.
+
+### H.2 Routers
+
+- OpenWrt 25.12, LuCI, UCI, SQM, WireGuard, uqmi.
+
+### H.3 Raspberry Pi 5
+
+- Board stack: OS image, GPIO, camera, PCIe, cooling, headless setup.
+
+### H.4 Cameras
+
+- ONVIF Profiles S/T/G/M/V/Q/A/C; RTSP and HTTPS streams; H.265.
+
+### H.5 IoT
+
+- Matter 1.5/1.6, Thread 1.4, Zigbee 4.0, Z-Wave LR, Home Assistant,
+  Mosquitto.
+
+### H.6 Niche
+
+- 3D printing slicers and Klipper.
+- PX4, ArduPilot, MAVLink.
+- SDR.
+- E-ink.
+- ROS 2.
+- ESP32 and Zephyr embedded.
+- Home-lab self-hosting.
+
+### H.7 Boundaries
+
+- No flashing, pairing, network discovery or device-facing automation.
+- Documentation and code generation only; the owner performs device
+  actions.
+
+### H.8 Testing
+
+- Emulators and simulators, static analysis, protocol schema validation,
+  golden files; no live device automation.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -633,6 +684,7 @@ documented.
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
+| embedded-niche-toolchain | not given | not given | H |
 
 ## Completeness counts
 
@@ -650,6 +702,7 @@ documented.
 | G4 | 8 (Nintendo groups) | 8 | delivered | full enumeration in G4.1–G4.8; mapped to `game-toolchain` `1281e6f2` |
 | G5 | 10 Xbox groups + 5 testing tiers = 15 | 15 | delivered | full enumeration in G5.1–G5.11; mapped to `game-toolchain` `1281e6f2` |
 | G6 | 10 (PlayStation groups) | 10 | delivered | full enumeration in G6.1–G6.10; mapped to `game-toolchain` `1281e6f2` |
+| H | 8 (embedded/niche groups) | 8 | delivered | full enumeration in H.1–H.8; mapped to `embedded-niche-toolchain` |
 
 ## Unverified register
 
@@ -667,6 +720,8 @@ documented.
 | G5 GDKX and Xbox tooling | unavailable / unverified | GDKX is NDA; DirectStorage, xdxc and XR docs are vendor-hosted | Public GDK docs and Partner Center access |
 | G6 Orbis SDK and TRC | unavailable | NDA; only public categories are listed | Partner programme access |
 | G6 homebrew anchors (PS4SDK, GoldHEN, ps5-payload-sdk, Specter) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record licences |
+| H vendor and device anchors (TV platforms, OpenWrt, ONVIF, Matter, PX4, ROS 2, ESP32, Zephyr) | unverified | Vendor/device documentation, not repository paths; network checks blocked | Resolve each project's docs and record versions |
+| H device automation | out of scope | Boundary: no flashing, pairing, discovery or device-facing automation | Owner performs device actions |
 
 ## GitHub enumeration
 
@@ -747,4 +802,7 @@ Unverified anchors:
 - Added Source G6 (PlayStation platforms) with the TRC-NDA and
   no-jailbreak/no-payload/no-leaked-SDK boundaries, mapped to
   `game-toolchain` `1281e6f2`.
+- Added Source H (everything else: embedded and niche) mapped to
+  `embedded-niche-toolchain`, with the no-flashing/no-pairing/no-discovery
+  boundary.
 
