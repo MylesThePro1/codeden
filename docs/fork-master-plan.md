@@ -62,9 +62,10 @@ group with its items.
 | G5 | Xbox platforms and cross-toolchain testing | owner | game `1281e6f2` | mapped in this plan |
 | G6 | PlayStation platforms | owner | game `1281e6f2` | mapped in this plan |
 | H | Everything else: embedded and niche | owner | embedded-niche-toolchain (id not given) | mapped in this plan |
+| I | Minecraft server pipeline | owner | minecraft-toolchain (id not given) | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5, G6 and H are the owner's. A–D and F are
-proposed here from the fork's own shape so the plan has a full A–H frame; if
+Sources E, G, G2, G3, G4, G5, G6, H and I are the owner's. A–D and F are
+proposed here from the fork's own shape so the plan has a full A–I frame; if
 the owner's letters differ, only the labels change, not the content.
 
 ## A: Agent core and providers (proposed)
@@ -673,6 +674,79 @@ flashing, no pairing, no network discovery and no device-facing automation.
 - Emulators and simulators, static analysis, protocol schema validation,
   golden files; no live device automation.
 
+## I: Minecraft server pipeline
+
+Owner's source. Session request `minecraft-toolchain`; doc
+`docs/minecraft-toolchain.md` planned. Ten groups. The brief's version
+numbers are recorded as claims to verify in that workstream.
+
+### I.1 Server stack
+
+- Purpur, Paper, Folia and Velocity.
+- Roles: Paper/Purpur as the server, Folia for regionized threading,
+  Velocity as the proxy.
+
+### I.2 Plugin baseline
+
+Fixed seven plugins, in load order:
+
+1. LuckPerms (permissions)
+2. Vault (economy and permissions bridge)
+3. ViaVersion (protocol compatibility)
+4. Geyser (Bedrock clients)
+5. Floodgate (Bedrock authentication)
+6. WorldGuard (protection)
+7. WorldEdit (editing)
+
+### I.3 Custom systems
+
+- Anti-cheat on NMS and Netty.
+- Protection and rollback.
+- Vault economy.
+- Chat.
+- Moderation.
+- GUIs.
+- Player data.
+
+### I.4 Build
+
+- Gradle, Java 25.
+- `compileOnly` against the server API.
+- paperweight for the Paper toolchain.
+- shadow for fat jars; reproducible builds.
+
+### I.5 JVM tuning
+
+- G1GC flags, heap sizing, pause targets.
+
+### I.6 Observability
+
+- spark profiler, logs, timings.
+
+### I.7 Deploy
+
+- Docker/compose.
+- GitHub Actions deploy.
+
+### I.8 Resource packs
+
+- `pack_format`, overlays, merging, hosting.
+
+### I.9 Version verification
+
+- Claims in the brief: server line 26.3, Java 25, ViaVersion 5.13.0,
+  resource-pack `pack_format` 97–104.
+- Status: unverified. Each is checked against upstream docs in the
+  `minecraft-toolchain` workstream and is either verified or marked
+  unverified.
+
+### I.10 Boundaries and testing
+
+- Own server only; no griefing or exploit tooling, no piracy or
+  authentication bypass.
+- Tests: plugin unit tests, server boot smoke, config validation,
+  backup/restore drill.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -685,6 +759,7 @@ flashing, no pairing, no network discovery and no device-facing automation.
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 | embedded-niche-toolchain | not given | not given | H |
+| minecraft-toolchain | not given | not given | I |
 
 ## Completeness counts
 
@@ -703,6 +778,7 @@ flashing, no pairing, no network discovery and no device-facing automation.
 | G5 | 10 Xbox groups + 5 testing tiers = 15 | 15 | delivered | full enumeration in G5.1–G5.11; mapped to `game-toolchain` `1281e6f2` |
 | G6 | 10 (PlayStation groups) | 10 | delivered | full enumeration in G6.1–G6.10; mapped to `game-toolchain` `1281e6f2` |
 | H | 8 (embedded/niche groups) | 8 | delivered | full enumeration in H.1–H.8; mapped to `embedded-niche-toolchain` |
+| I | 10 (Minecraft groups) | 10 | delivered | full enumeration in I.1–I.10; mapped to `minecraft-toolchain`; version claims unverified |
 
 ## Unverified register
 
@@ -722,6 +798,8 @@ flashing, no pairing, no network discovery and no device-facing automation.
 | G6 homebrew anchors (PS4SDK, GoldHEN, ps5-payload-sdk, Specter) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record licences |
 | H vendor and device anchors (TV platforms, OpenWrt, ONVIF, Matter, PX4, ROS 2, ESP32, Zephyr) | unverified | Vendor/device documentation, not repository paths; network checks blocked | Resolve each project's docs and record versions |
 | H device automation | out of scope | Boundary: no flashing, pairing, discovery or device-facing automation | Owner performs device actions |
+| I version claims (26.3, Java 25, ViaVersion 5.13.0, pack_format 97–104) | unverified | Brief values not yet checked against upstream | Verify in the `minecraft-toolchain` workstream or mark unverified |
+| I plugin anchors (Purpur, Paper, Folia, Velocity, LuckPerms, Vault, ViaVersion, Geyser, Floodgate, WorldGuard, WorldEdit, spark) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record versions |
 
 ## GitHub enumeration
 
@@ -805,4 +883,7 @@ Unverified anchors:
 - Added Source H (everything else: embedded and niche) mapped to
   `embedded-niche-toolchain`, with the no-flashing/no-pairing/no-discovery
   boundary.
+- Added Source I (Minecraft server pipeline) mapped to
+  `minecraft-toolchain`, with the brief's version numbers recorded as
+  unverified claims.
 
