@@ -3,6 +3,7 @@ import {
   ArchivedSessionsQuery,
   CreateProjectRequest,
   checksOf,
+  DeleteProjectFolderRequest,
   type ProjectChecksResponse,
   ProjectCommandsQuery,
   ReorderProjectsRequest,
@@ -85,6 +86,10 @@ export function projectRoutes(s: AppServices) {
     .post("/:id/disconnect-github", async (c) =>
       c.json(await s.projects.disconnectGithub(c.req.param("id"))),
     )
+    .post("/:id/delete-folder", jsonBody(DeleteProjectFolderRequest), (c) => {
+      s.projects.deleteFolder(c.req.param("id"), c.req.valid("json").confirmation, s.paths.home);
+      return c.json({ ok: true as const });
+    })
     .delete("/:id", (c) => {
       s.projects.archive(c.req.param("id"));
       return c.json({ ok: true as const });
