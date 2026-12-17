@@ -31,6 +31,9 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { createInterface } from "node:readline";
 
 const log = process.env.FAKE_CODEX_LOG;
+// FAKE_CODEX_PIDFILE appends this process's pid at boot (suspension tests assert it dies, #99).
+const pidfile = process.env.FAKE_CODEX_PIDFILE;
+if (pidfile) appendFileSync(pidfile, `${process.pid}\n`);
 const mode = process.env.FAKE_CODEX_MODEL_LIST;
 const turnMode = process.env.FAKE_CODEX_TURN;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);

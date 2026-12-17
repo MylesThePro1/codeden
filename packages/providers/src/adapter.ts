@@ -137,6 +137,16 @@ export interface ProviderSession {
    * reports it with `session.updated { planMode: false }`.
    */
   setPlanMode?(on: boolean): Promise<void>;
+  /**
+   * Release the resident process (or query) while keeping this session usable (#99): the next
+   * `send`/`compact` starts it again and resumes the same conversation from `resumeToken()`,
+   * with model, autonomy and plan state re-applied. Present exactly when
+   * `capabilities().resumable`. Resolves when no process is left (already suspended); rejects
+   * with a `busy` `ProviderSessionError` — leaving everything running — when a turn runs, an
+   * approval or question is open, a subagent run or other background work is in progress, no
+   * resume token exists yet, or a resume would drop live state the provider can't restore.
+   */
+  suspend?(): Promise<void>;
   /** Close the session and end `events`. Idempotent. */
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */
@@ -154,6 +164,11 @@ export interface SessionConfigChange {
   model?: string | null;
   effort?: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /**
+   * Whether the new model is known to may train (#10, #94): sent with a model change so the
+   * session's policy rechecks it from the next turn instead of keeping the label from open.
+   */
+  modelMayTrain?: boolean;
 }
 
 /**

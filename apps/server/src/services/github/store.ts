@@ -13,8 +13,11 @@ export interface SyncState {
   etags: Record<string, string>;
   since: string | null;
   baselineAt: string | null;
+  /** Last successful poll (a failed attempt does not move it). */
   lastSyncAt: string | null;
   lastError: string | null;
+  /** Rate-limit reset while paused (ISO), or null when sync is not paused for a limit. */
+  rateLimitedUntil: string | null;
 }
 
 /** Reads of the GitHub projections and the operational sync state. */
@@ -229,6 +232,7 @@ export class GithubStore {
       baselineAt: row?.baselineAt ?? null,
       lastSyncAt: row?.lastSyncAt ?? null,
       lastError: row?.lastError ?? null,
+      rateLimitedUntil: row?.rateLimitedUntil ?? null,
     };
   }
 

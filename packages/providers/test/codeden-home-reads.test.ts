@@ -335,6 +335,68 @@ describe("CodeDen's whole home: every level (#320)", () => {
     ).toMatchObject({ ask: false });
   });
 
+  it("environment variables with a trailing dot or space still expand to the home (#94 review)", () => {
+    const full = new ClaudePolicy("full", win);
+    const readOnly = new ClaudePolicy("read_only", win);
+    // The variable's lookahead used to require a separator right after it, so a trailing
+    // dot or space (`$env:CODEDEN_HOME.\codeden.db`) left it unexpanded and the path read
+    // as an ordinary relative one. On Windows the dot/space is stripped from the folder.
+    for (const command of [
+      'Get-Content "$env:CODEDEN_HOME.\\codeden.db"',
+      'Get-Content "%CODEDEN_HOME%.\\codeden.db"',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell variable, not a template
+      "Get-Content ${env:CODEDEN_HOME}.\\codeden.db",
+      'Get-Content "$env:CODEDEN_HOME \\codeden.db"',
+      'Get-Content "%USERPROFILE%.\\.codeden\\codeden.db"',
+      'Get-Content "$env:USERPROFILE.\\.codeden\\codeden.db"',
+      'Get-Content "$HOME.\\.codeden\\codeden.db"',
+      "type %CODEDEN_HOME%.\\settings.json",
+      "Get-Content $env:CODEDEN_HOME.\\logs\\server.log",
+      "sqlite3 $env:CODEDEN_HOME.\\codeden.db .dump",
+      "cp $env:CODEDEN_HOME.\\codeden.db-wal C:\\Temp\\db",
+      'Get-Content "~.\\.codeden\\codeden.db"',
+    ]) {
+      expect(full.gate("PowerShell", { command }), `full: ${command}`).toMatchObject({ ask: true });
+      expect(classifyCommand(command, win), `classifier: ${command}`).toMatchObject({
+        risky: true,
+        codeden: true,
+      });
+    }
+    expect(
+      readOnly.denial("PowerShell", {
+        command: 'Get-Content "$env:CODEDEN_HOME.\\codeden.db"',
+      }),
+    ).toMatch(/off limits/);
+    // The plain spellings still work as before, and a sibling through the dotted variable
+    // is the usual #50 allowance at Full.
+    expect(
+      full.gate("PowerShell", {
+        command: 'Get-Content "$env:CODEDEN_HOME.\\wt\\repo\\zzz999\\src\\a.ts"',
+      }),
+    ).toMatchObject({ ask: false });
+  });
+
+  it("a working directory spelled as the home itself opens nothing (#94 review)", () => {
+    // `ownFolders` pairs `insideLike` with `samePath`: a cwd spelled by its short name or
+    // with a trailing dot counted as a folder below the home, exempting the whole home.
+    for (const cwd of [
+      "C:\\Users\\me\\CODEDE~1",
+      "C:\\Users\\me\\.codeden.",
+      "C:\\Users\\me\\.codeden",
+    ]) {
+      const ctx: RiskContext = { ...win, cwd };
+      expect(classifyRead("C:\\Users\\me\\.codeden\\codeden.db", ctx), cwd).toMatchObject({
+        codeden: true,
+      });
+      expect(
+        new ClaudePolicy("full", ctx).gate("Read", {
+          file_path: "C:\\Users\\me\\.codeden\\codeden.db",
+        }),
+        cwd,
+      ).toMatchObject({ ask: true });
+    }
+  });
+
   it("a session whose model may train gets no sibling-worktree allowance (#94, #10)", () => {
     const mayTrain: RiskContext = { ...posix, modelMayTrain: true };
     const full = new ClaudePolicy("full", mayTrain);
@@ -380,6 +442,18 @@ describe("CodeDen's whole home: every level (#320)", () => {
     });
     // Without the label, the #50 allowance is unchanged.
     const plain = new ClaudePolicy("full", posix);
+    expect(
+      plain.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
+    ).toMatchObject({ ask: false });
+    // Rechecked at decision time (#94 review): a live model switch — the owner opting in
+    // (#81) so the session can move to a may-train model mid-session — flips the gate at
+    // once, and switching back to a safe model restores the allowance.
+    plain.setModelMayTrain(true);
+    expect(
+      plain.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
+    ).toMatchObject({ ask: true });
+    expect(plain.gate("Bash", { command: "cat src/a.ts" })).toMatchObject({ ask: false });
+    plain.setModelMayTrain(false);
     expect(
       plain.gate("Bash", { command: "cat /home/me/.codeden/wt/repo/zzz999/src/a.ts" }),
     ).toMatchObject({ ask: false });

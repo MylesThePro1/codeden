@@ -12,7 +12,7 @@ import {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
-import type { GithubClient } from "./client";
+import { type GithubClient, GithubRateLimitError } from "./client";
 import { diffIssue, type RestIssue, toGithubIssue } from "./diff";
 import type { GithubStore } from "./store";
 
@@ -36,7 +36,11 @@ async function project(
   const next = GithubIssue.parse(toGithubIssue(projectId, raw));
   const events = diffIssue(deps.store.issue(projectId, raw.number), next);
   // The stored row moves forward here, so its new comments are read now or never.
-  await fillNewComments(deps, repo, events);
+  const fills = await fillNewComments(deps, repo, events);
+  // A rate limit found while filling is surfaced to the caller, not degraded away: the
+  // read/write that led here already succeeded remotely, but the caller (a user-facing
+  // read or the sync) must still learn sync is paused.
+  if (fills.rateLimitedUntil !== null) throw new GithubRateLimitError(fills.rateLimitedUntil);
   const fresh = unapplied(deps.store, events);
   if (fresh.length > 0) deps.events.append(fresh);
   return deps.store.issue(projectId, raw.number) ?? next;
@@ -59,19 +63,43 @@ export function unapplied(store: Pick<GithubStore, "issue">, events: NewEvent[])
   });
 }
 
+/** What filling the new comments of one batch did: failures counted, a rate limit named. */
+export interface CommentFillOutcome {
+  /** Comment fills that failed (the event degraded to a count update). Skips do not count. */
+  failed: number;
+  /** Latest rate-limit reset (epoch ms) a fill hit, or null when no fill was limited. */
+  rateLimitedUntil: number | null;
+}
+
 /**
  * Read the new comments of each `issue.commented`: those since the stored row, which every
  * path that stores an issue reports this way. Call before appending `events`. When none can
  * be read (an error, or GitHub not listing them yet) the event becomes an `issue.updated` of
- * the comment count, so no `issue.commented` is ever empty.
+ * the comment count, so no `issue.commented` is ever empty. Failures are returned in the
+ * outcome (and logged per fill when a log is wired) so callers can surface and count them —
+ * a silent degrade once hid a 403 rate limit behind a "successful" poll.
  */
 export async function fillNewComments(
   deps: Pick<IssueDeps, "client" | "store"> & { log?: (message: string) => void },
   repo: GitHubRepo,
   events: NewEvent[],
-): Promise<void> {
+  opts: { skip?: boolean } = {},
+): Promise<CommentFillOutcome> {
+  const outcome: CommentFillOutcome = { failed: 0, rateLimitedUntil: null };
   for (const [index, e] of events.entries()) {
     if (e.type !== "issue.commented") continue;
+    if (opts.skip) {
+      // Quota pressure: no request; the event degrades to a count update instead.
+      events[index] = {
+        type: "issue.updated",
+        sessionId: e.sessionId,
+        payload: {
+          issue: (e.payload as { issue: GithubIssue }).issue,
+          changes: ["comments"],
+        },
+      };
+      continue;
+    }
     const payload = e.payload as { issue: GithubIssue; comments: GithubNewComment[] };
     const prev = deps.store.issue(payload.issue.projectId, payload.issue.number);
     const added = Math.max(1, payload.issue.comments - (prev?.comments ?? 0));
@@ -99,6 +127,10 @@ export async function fillNewComments(
         };
       });
     } catch (error) {
+      outcome.failed++;
+      if (error instanceof GithubRateLimitError) {
+        outcome.rateLimitedUntil = Math.max(outcome.rateLimitedUntil ?? 0, error.resetAt);
+      }
       deps.log?.(`github sync: comments of #${payload.issue.number}: ${errorMessage(error)}`);
     }
     if (payload.comments.length === 0) {
@@ -109,6 +141,7 @@ export async function fillNewComments(
       };
     }
   }
+  return outcome;
 }
 
 async function readIssue(deps: IssueDeps, repo: GitHubRepo, number: number): Promise<RestIssue> {

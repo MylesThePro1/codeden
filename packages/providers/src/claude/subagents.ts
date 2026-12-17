@@ -51,6 +51,12 @@ export class SubagentTracker {
     return this.runs.get(toolUseId)?.child;
   }
 
+  /** Whether any run is still going, a background one outliving its root turn included (#99). */
+  get running(): boolean {
+    for (const run of this.runs.values()) if (!run.done) return true;
+    return false;
+  }
+
   start(parent: ThreadCtx, toolUseId: string, input: Raw): void {
     if (this.runs.has(toolUseId)) return;
     const childThreadId = `${this.sessionId}:thread-${toolUseId}`;

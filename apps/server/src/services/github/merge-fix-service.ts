@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   ACTIVE_SESSION_STATUSES,
-  checkLabel,
   checksOf,
   type GithubPr,
   githubPrId,
@@ -1087,7 +1086,9 @@ export class MergeFixService {
   private checkCommands(projectId: string): string[] {
     try {
       const project: Project = this.deps.projects.get(projectId);
-      return checksOf(readProjectConfig(project.path)).map((c) => checkLabel(c));
+      return checksOf(readProjectConfig(project.path)).flatMap((c) =>
+        "command" in c ? [c.command] : [],
+      );
     } catch {
       return [];
     }
