@@ -1,6 +1,8 @@
 import { createReadStream, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import {
+  AnySecretKey,
+  acpSecretKey,
   CliUpdateRequest,
   FileReadQuery,
   FileWriteRequest,
@@ -10,6 +12,7 @@ import {
   ProjectModelsQuery,
   type ProjectModelsResponse,
   type ProviderHistoryResponse,
+  parseAcpSecretKey,
   type RefreshModelsResponse,
   SecretKey,
   type SecretsStatus,
@@ -139,9 +142,17 @@ export function artifactRoutes(s: AppServices) {
 
 /** `/api/secrets`: which keychain secrets are set; set and delete. Values are never returned. */
 export function secretRoutes(s: AppServices) {
+  /** A keychain key: a built-in secret, or an env var of a registered ACP agent. */
   const keyParam = (raw: string) => {
-    const key = SecretKey.safeParse(raw);
+    const key = AnySecretKey.safeParse(raw);
     if (!key.success) throw badRequest("Unknown secret", "unknown_secret");
+    const acp = parseAcpSecretKey(raw);
+    if (acp) {
+      const agent = s.settings.get().providers.acpAgents.find((a) => a.id === acp.agentId);
+      if (!agent?.envKeys.includes(acp.env)) {
+        throw badRequest("Unknown secret", "unknown_secret");
+      }
+    }
     return key.data;
   };
   return new Hono()
@@ -149,7 +160,16 @@ export function secretRoutes(s: AppServices) {
       const keys = await Promise.all(
         SecretKey.options.map(async (key) => ({ key, set: (await s.secrets.get(key)) !== null })),
       );
-      const body: SecretsStatus = { backend: s.secrets.backend, keys };
+      // Every env var of every registered agent, set or not, so the UI can show each field.
+      const acpKeys = await Promise.all(
+        s.settings.get().providers.acpAgents.flatMap((agent) =>
+          agent.envKeys.map(async (env) => {
+            const key = acpSecretKey(agent.id, env);
+            return { key, set: (await s.secrets.get(key)) !== null };
+          }),
+        ),
+      );
+      const body: SecretsStatus = { backend: s.secrets.backend, keys, acpKeys };
       return c.json(body);
     })
     .put("/:key", jsonBody(SetSecretRequest), async (c) => {

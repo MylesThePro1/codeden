@@ -147,6 +147,18 @@ export function createApi(ctx: ApiContext) {
           }
         }
         const before = s.settings.get().providers;
+        // A registered ACP agent's id is a provider id: never one a provider already has.
+        const nextAcpAgents = patch.providers?.acpAgents;
+        if (nextAcpAgents !== undefined) {
+          const taken = new Set(s.runner.providers().map((p) => p.id));
+          for (const agent of nextAcpAgents) {
+            if (!before.acpAgents.some((a) => a.id === agent.id) && taken.has(agent.id))
+              throw badRequest(
+                `"${agent.id}" is already a provider id. Pick another id for this ACP agent.`,
+                "provider_id_taken",
+              );
+          }
+        }
         // Ordered models are checked against what the runner lists now (full ids stored, a
         // bare name matched to the one it can only mean, or refused with suggestions): each
         // role's list, and every project's own lists. A provider the runner doesn't have
@@ -211,6 +223,15 @@ export function createApi(ctx: ApiContext) {
           return c.json({ error: { code: "invalid_settings", message: String(error) } }, 400);
         }
         s.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
+        // ACP agents changed: every runner registers, updates or removes them before the
+        // response, so a following detection or session start already sees them.
+        if (nextAcpAgents !== undefined) {
+          try {
+            await s.runners.configureAcpAgents?.(settings.providers.acpAgents);
+          } catch {
+            // A runner that is away gets the list at its next handshake.
+          }
+        }
         if (patch.imageGeneration) s.images.invalidate();
         // More (or fewer) shared turn slots: waiting turns start, or the line reads the new limit.
         if (patch.sessions?.maxActiveTurns !== undefined) s.sessions.turnLimitChanged();

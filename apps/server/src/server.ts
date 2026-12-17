@@ -238,6 +238,8 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    // The user's ACP agents, read afresh at each handshake and pushed again when they change.
+    acpAgents: () => settings.get().providers.acpAgents,
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);

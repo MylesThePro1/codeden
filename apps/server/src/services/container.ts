@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Project, type Session } from "@codeden/contracts";
+import { acpSecretKey, messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -369,6 +369,17 @@ export function createServices(opts: ServicesOptions): AppServices {
       };
     },
     startSlots,
+    // A registered ACP agent's credentials: names in settings, values in the keychain.
+    acpEnv: async (providerId) => {
+      const agent = opts.settings.get().providers.acpAgents.find((a) => a.id === providerId);
+      if (!agent?.envKeys.length) return undefined;
+      const values: Record<string, string> = {};
+      for (const env of agent.envKeys) {
+        const value = await opts.secrets.get(acpSecretKey(agent.id, env));
+        if (value) values[env] = value;
+      }
+      return Object.keys(values).length ? values : undefined;
+    },
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.

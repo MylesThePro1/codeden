@@ -80,6 +80,12 @@ export interface LauncherDeps extends RunnerDeps {
    */
   idleSuspend?: () => { minutes: number; exemptRoles: readonly string[] };
   /**
+   * The env vars of a registered ACP agent (Settings → Providers), by provider id: their
+   * names are in settings, their values in the OS keychain. Returned for the agent process
+   * only, never written down. Absent: no ACP agents.
+   */
+  acpEnv?: (providerId: string) => Promise<Record<string, string> | undefined>;
+  /**
    * How many sessions may open at once per runner (#5). Shared with the utility jobs, which
    * yield while the machine is busy.
    */
@@ -551,6 +557,23 @@ export class SessionLauncher {
     this.deps.inbox.raiseRunFailed(session, key, message);
   }
 
+  /**
+   * The env a session's agent process gets: sandbox credentials (given, or fetched for a
+   * runner that needs them), plus the keychain values of a registered ACP agent's env vars.
+   * Undefined when neither applies. The ACP values are handed to the process only, never
+   * stored.
+   */
+  private async sessionEnv(
+    runner: RunnerPort,
+    session: Session,
+    supplied?: Record<string, string>,
+  ): Promise<Record<string, string> | undefined> {
+    const credentials = supplied ?? (await this.credentials(runner, session));
+    const acp = await this.deps.acpEnv?.(session.provider);
+    if (!credentials && !acp) return undefined;
+    return { ...credentials, ...acp };
+  }
+
   private async credentials(runner: RunnerPort, session: Session) {
     if (!clonesWorkspaces(runner)) return undefined;
     const remote = runner.providers().find((p) => p.id === session.provider)?.capabilities;
@@ -595,7 +618,7 @@ export class SessionLauncher {
     input: UserInput | undefined,
     supplied?: Record<string, string>,
   ) {
-    const env = supplied ?? (await this.credentials(runner, session));
+    const env = await this.sessionEnv(runner, session, supplied);
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  type AcpAgentSetting,
   CODEDEN_VERSION,
   HOME_RUNNER_ID,
   RUNNER_PROTOCOL_VERSION,
@@ -96,6 +97,12 @@ export interface RunnerClientOptions {
    * handshake and pushed with `runner.configure`. 0 turns the pressure trigger off.
    */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /**
+   * The user's registered ACP agents (Settings → Providers), read at every handshake and
+   * pushed with `runner.configure` so the runner loads them as providers. Also re-sent while
+   * connected when the settings change (`configureAcpAgents`).
+   */
+  acpAgents?: () => readonly AcpAgentSetting[];
   /** How long a version-mismatch drain may wait for running turns. Default 5 minutes. */
   drainTimeoutMs?: number;
   /**
@@ -216,6 +223,22 @@ export class RunnerClient {
   /** Where the runner runs, from its last `welcome`; null before one (or from older runners). */
   get hostInfo(): RunnerHostInfo | null {
     return this.where;
+  }
+
+  /**
+   * Push the user's ACP agents to a connected runner (Settings → Providers changed): the
+   * runner registers, updates or removes them without a restart. A runner that is away
+   * gets the list at its next handshake; nothing throws here.
+   */
+  async configureAcpAgents(agents: readonly AcpAgentSetting[]): Promise<void> {
+    if (this.current.state !== "connected") return;
+    const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
+    await this.request({
+      name: "runner.configure",
+      mcpUpstreamUrl: mcpUpstreamUrl ?? null,
+      ...(this.opts.mcpLink ? { mcpLink: true } : {}),
+      acpAgents: [...agents],
+    });
   }
 
   /** The current exec link process's pid, when the link is a local child process. */
@@ -608,8 +631,9 @@ export class RunnerClient {
     // The proxy tunnels over this connection, or forwards to the server's loopback `/mcp`.
     const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
     const memoryReserveMiB = this.opts.idleSuspendMemoryReserveMiB?.();
+    const acpAgents = this.opts.acpAgents?.();
     const configured =
-      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined
+      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined || acpAgents !== undefined
         ? this.request({
             name: "runner.configure",
             mcpUpstreamUrl: mcpUpstreamUrl ?? null,
@@ -617,6 +641,7 @@ export class RunnerClient {
             ...(memoryReserveMiB !== undefined
               ? { idleSuspendMemoryReserveMiB: memoryReserveMiB }
               : {}),
+            ...(acpAgents !== undefined ? { acpAgents: [...acpAgents] } : {}),
           })
             .then((r) => {
               this.proxyUrl = r.mcpProxyUrl;

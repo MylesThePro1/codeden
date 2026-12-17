@@ -1,4 +1,5 @@
 import type {
+  AcpAgentSetting,
   RunnerBackendId,
   RunnerConnectionStatus,
   RunnerRecord,
@@ -58,6 +59,8 @@ export interface RunnerHubOptions {
   mcpLink?: McpHandler;
   /** Idle-suspension memory reserve (MiB) pushed to each runner on connect (#99). */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /** The user's registered ACP agents, pushed to each runner on connect and on change. */
+  acpAgents?: () => readonly AcpAgentSetting[];
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -163,6 +166,7 @@ export class RunnerHub implements RunnerRouter {
       mcpUpstreamUrl: mcpOverLink ? undefined : this.opts.mcpUpstreamUrl?.(),
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
+      acpAgents: this.opts.acpAgents,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
       requestTimeoutFloorMs: this.opts.requestTimeoutFloorMs,
@@ -202,6 +206,19 @@ export class RunnerHub implements RunnerRouter {
   homeClient(): RunnerClient | undefined {
     for (const entry of this.entries.values()) if (entry.spec.home) return entry.client;
     return undefined;
+  }
+
+  /**
+   * Push the user's ACP agents to every connected runner (Settings → Providers changed):
+   * each registers, updates or removes them without a restart. Runners that are away get the
+   * list at their next handshake, and a failing runner never fails the others.
+   */
+  async configureAcpAgents(agents: readonly AcpAgentSetting[]): Promise<void> {
+    await Promise.all(
+      [...this.entries.values()].map(({ client }) =>
+        client.configureAcpAgents(agents).catch(() => undefined),
+      ),
+    );
   }
 
   home(): RunnerPort {

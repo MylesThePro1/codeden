@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import {
+  type AcpAgentSetting,
   CODEDEN_VERSION,
   RUNNER_PROTOCOL_VERSION,
   type RunnerBackendId,
@@ -15,6 +16,7 @@ import {
   builtinProviders,
   configureClaudeSdk,
   FakeProvider,
+  GenericAcpAdapter,
   loadFixture,
   OpenCodeAdapter,
   type ProviderAdapter,
@@ -215,6 +217,37 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     );
   });
 
+  // The user's registered ACP agents (Settings → Providers), pushed by the server. Registered
+  // here as generic ACP adapters, updated in place when their command line changes, and
+  // removed when they are deleted; the server re-sends the list whenever it changes.
+  const acpAgents = new Map<string, GenericAcpAdapter>();
+  const configureAcpAgents = (agents: readonly AcpAgentSetting[]): void => {
+    const keep = new Set(agents.map((a) => a.id));
+    for (const [id, adapter] of acpAgents) {
+      if (keep.has(id)) continue;
+      registry.unregister(id);
+      acpAgents.delete(id);
+      log(`acp: removed ${adapter.displayName}`);
+    }
+    for (const agent of agents) {
+      const existing = acpAgents.get(agent.id);
+      if (existing) {
+        existing.update(agent);
+        registry.touch();
+        continue;
+      }
+      // Built-in providers (and the fake ones) keep their ids: never replace one.
+      if (registry.get(agent.id)) {
+        log(`acp: "${agent.id}" is already a provider; skipped`);
+        continue;
+      }
+      const adapter = new GenericAcpAdapter(agent);
+      registry.register(adapter);
+      acpAgents.set(agent.id, adapter);
+      log(`acp: registered ${adapter.displayName}`);
+    }
+  };
+
   const connections = new Set<ServerConnection>();
   let draining = false;
   let drainExit: Promise<void> | undefined;
@@ -376,6 +409,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       mcpUpstream = link ? mcpLink : url ? new HttpMcpUpstream(url) : undefined;
       return mcpUpstream ? `http://127.0.0.1:${port}/mcp` : null;
     },
+    configureAcpAgents,
     mcpResponse: (from, frame) => mcpLink.receive(from, frame),
     configureIdleSuspend: (memoryReserveMiB) =>
       host.setIdleSuspendMemoryReserveMiB(memoryReserveMiB),
