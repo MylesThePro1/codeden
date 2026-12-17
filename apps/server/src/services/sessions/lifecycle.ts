@@ -27,6 +27,8 @@ export interface LifecycleDeps {
   tokens: McpTokenStore;
   /** Which sessions a connected UI is watching (the realtime hub's transcript watches). */
   presence?: SessionPresence;
+  /** A turn settled: the shared turn limit passes its slot on (#3). */
+  turnSettled?: (sessionId: string) => void;
   log?: (message: string) => void;
 }
 
@@ -45,6 +47,9 @@ const ENDED = new Set(["stopped", "completed"]);
 
 /** Statuses of a session that has ended: its pending approvals expire with it (#29). */
 const EXPIRED_ON_END = new Set(["completed", "failed", "stopped"]);
+
+/** Statuses in which a session holds a shared turn slot while it lasts (#3). */
+const HOLDING_TURN = new Set(["starting", "running", "waiting"]);
 
 /**
  * Reacts to committed events: starts queued sessions whose blockers finished (§8.4 `wait`),
@@ -88,6 +93,8 @@ export class SessionLifecycle {
     const queued = this.deps.repo.queued();
     queued.forEach((session, index) => {
       if (session.workspace?.paused || this.deps.repo.moving(session.id)) return;
+      // A turn waits for the shared limit: `SharedTurnLimit` serves that line, in its order.
+      if (session.workspace?.waiting?.kind === "turn") return;
       if (session.workspace?.waiting && Date.parse(session.workspace.waiting.retryAt) > Date.now())
         return;
       const later = new Set(queued.slice(index + 1).map((s) => s.id));
@@ -110,6 +117,8 @@ export class SessionLifecycle {
     let at = now + 30_000;
     for (const session of this.deps.repo.queued()) {
       const waiting = session.workspace?.waiting;
+      // A shared turn wait is served by `SharedTurnLimit`, on its own retry.
+      if (waiting?.kind === "turn") continue;
       const retryAt = waiting ? Date.parse(waiting.retryAt) : Number.NaN;
       if (Number.isFinite(retryAt) && retryAt < at) at = retryAt;
     }
@@ -142,6 +151,11 @@ export class SessionLifecycle {
         const settled = session.status === "idle" || session.status === "failed";
         if (settled && this.deps.sessions.hasOutbox(session.id)) {
           setImmediate(() => void this.deps.sessions.flushOutbox(session.id));
+        }
+        // A turn ended (or never started): pass its shared slot on, outside this notification.
+        if (session.role === "agent" && !HOLDING_TURN.has(session.status)) {
+          const id = session.id;
+          setImmediate(() => this.deps.turnSettled?.(id));
         }
       } else if (
         (e.type === "agent.item.started" || e.type === "agent.item.completed") &&

@@ -365,7 +365,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
    * snapshot: the runner owns the process tree and emits `background.completed` when it ends,
    * however many turns later. Fails with `cwd_missing` when the folder is gone and
    * `background_cap` — naming `limit`, the concurrent cap the server computed (2, or 1 while
-   * the machine is busy) — when the session already runs that many.
+   * the machine is busy) — when the session already runs that many, and `background_global_cap`
+   * — naming `globalLimit` — when the box-wide lane is full.
    */
   z.object({
     name: z.literal("background.start"),
@@ -379,6 +380,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** Concurrent commands allowed for the session; default `BACKGROUND_LIMIT`. */
     limit: z.int().positive().max(20).optional(),
     /**
+     * Concurrent commands allowed across all sessions on this runner (the box-wide lane,
+     * #86 review); the server computes it, the runner defaults to its own machine's. A start
+     * past it fails with `background_global_cap`, naming the bound.
+     */
+    globalLimit: z.int().positive().max(1000).optional(),
+    /**
      * Add `CI=true` as agent sessions and checks get it (§4.2). Default true; false
      * (`Project.agentCiEnv` off) adds nothing.
      */
@@ -390,6 +397,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   z.object({ name: z.literal("background.stop"), sessionId: Id, commandId: Id }),
   /** Kill every background tree the session still has running (`session.stop` does this too). */
   z.object({ name: z.literal("background.stopSession"), sessionId: Id }),
+  /**
+   * The runner's background commands (`sessionId` omitted: every session's): the server
+   * reconciles its in-memory tracking against this when a runner (re)connects — commands the
+   * runner still runs are adopted, tracked ones it no longer knows ended with the restart.
+   */
+  z.object({ name: z.literal("background.list"), sessionId: Id.optional() }),
   /** Snapshot the worktree into `refs/codeden/checkpoints/<session>/<n>` (§9). */
   z.object({
     name: z.literal("git.checkpoint"),
@@ -589,6 +602,7 @@ export const RunnerCommandResults = {
   "background.poll": BackgroundCommand,
   "background.stop": BackgroundCommand,
   "background.stopSession": z.object({ stopped: z.int().nonnegative() }),
+  "background.list": z.object({ commands: z.array(BackgroundCommand) }),
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),

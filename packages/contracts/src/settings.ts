@@ -123,6 +123,9 @@ const CustomModelList = z
     message: "Custom model ids must be unique",
   });
 
+/** The most turns `Settings.sessions.maxActiveTurns` takes as a number. */
+export const ACTIVE_TURNS_MAX = 64;
+
 /**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
@@ -345,8 +348,9 @@ export const Settings = z.object({
     })
     .prefault({}),
   /**
-   * What CodeDen does by itself for agent sessions the user started (work started by a PM, the
-   * orchestrator or an automation is followed up by the PM instead).
+   * Agent sessions: how many run at once, and what CodeDen does by itself for the ones the user
+   * started (work started by a PM, the orchestrator or an automation is followed up by the PM
+   * instead).
    */
   sessions: z
     .object({
@@ -361,6 +365,15 @@ export const Settings = z.object({
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.
        */
       autoRetry: z.boolean().default(true),
+      /**
+       * The most agent turns running at once across every project and runner (#3), or `auto`:
+       * as many as free memory and processor cores allow. The orchestrator and project
+       * managers stay outside it. A turn that can't take a slot waits, oldest first, and says
+       * why and its place in line.
+       */
+      maxActiveTurns: z
+        .union([z.literal("auto"), z.int().min(1).max(ACTIVE_TURNS_MAX)])
+        .default("auto"),
       /**
        * Minutes an idle provider session's process is kept before the runner suspends it (#99):
        * the process ends, the conversation resumes from its token on the next message. 0 turns

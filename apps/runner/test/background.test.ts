@@ -152,10 +152,110 @@ describe("background commands on the runner (#86)", () => {
     ).toThrow(/at most 1 concurrent per session.*machine is busy/);
   });
 
-  // Several process-table reads (seconds each on a busy Windows box): room to breathe.
-  it("a session stop kills its trees, and what a finished command left running", {
-    timeout: 120_000,
-  }, async () => {
+  it("refuses past the box-wide lane, naming the global bound", async () => {
+    const cmd = script("sleep.js", `setTimeout(() => {}, 60000);`);
+    const base = { name: "background.start" as const, cwd: dir, command: cmd, globalLimit: 2 };
+    registry.start({ ...base, sessionId: "s1" });
+    registry.start({ ...base, sessionId: "s2" });
+    // A third session, under its own per-session cap, hits the machine-wide lane instead.
+    expect(() => registry.start({ ...base, sessionId: "s3" })).toThrow(
+      /at most 2 background commands on this machine.*box-wide/,
+    );
+    // The per-session refusal still names its own cap first for a session at its limit.
+    expect(() => registry.start({ ...base, sessionId: "s1", globalLimit: 99, limit: 1 })).toThrow(
+      /at most 1 concurrent per session/,
+    );
+  });
+
+  it("shutdown kills every tree, and a restarted registry knows nothing (no phantom)", async () => {
+    const pidFile = join(dir, "child.pid");
+    const command = registry.start({
+      name: "background.start",
+      sessionId: "s1",
+      cwd: dir,
+      command: script("sleep.js", sleeper(pidFile)),
+    });
+    const childPid = Number(
+      await until(() => {
+        try {
+          // Empty while the sleeper's write is in flight.
+          return readFileSync(pidFile, "utf8").trim() || undefined;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    expect(isAlive(command.pid as number)).toBe(true);
+
+    await registry.killAll();
+    expect(await waitForExit(command.pid as number, 10_000)).toBe(true);
+    expect(await waitForExit(childPid, 10_000)).toBe(true);
+
+    // The restarted runner's registry is empty: no phantom command answers a poll.
+    const restarted = new BackgroundRegistry(supervisor, (e) => events.push(e));
+    expect(restarted.list()).toEqual([]);
+    expect(() => restarted.poll("s1", command.id)).toThrow(/No background command/);
+  });
+
+  it("stopping a running command kills a grandchild whose parent already exited", async () => {
+    // spawn.js starts grandchild G, lingers (so a snapshot remembers G), then exits;
+    // the shell moves on to long.js, so the command is still running when G is orphaned
+    // (its parent id names a dead process — unreachable from the shell's pid at stop).
+    const grandchildFile = join(dir, "grandchild.pid");
+    const spawn = script(
+      "spawn.js",
+      `
+const { spawn } = require("node:child_process");
+const g = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+  stdio: "ignore",
+  detached: true,
+});
+g.unref();
+require("node:fs").writeFileSync(${JSON.stringify(grandchildFile)}, String(g.pid));
+require("node:fs").writeFileSync(${JSON.stringify(join(dir, "spawn.pid"))}, String(process.pid));
+console.log("spawned");
+setTimeout(() => {}, 8000);
+`,
+    );
+    const long = script("long.js", `setTimeout(() => {}, 60000);`);
+    const command = registry.start({
+      name: "background.start",
+      sessionId: "s1",
+      cwd: dir,
+      command: `${spawn} && ${long}`,
+      label: "chained",
+    });
+    const readPid = (file: string) =>
+      until(() => {
+        try {
+          return readFileSync(file, "utf8").trim() || undefined;
+        } catch {
+          return undefined;
+        }
+      }, 30_000);
+    const grandchildPid = Number(await readPid(grandchildFile));
+    const intermediatePid = Number(await readPid(join(dir, "spawn.pid")));
+    expect(isAlive(grandchildPid)).toBe(true);
+
+    // The snapshot remembers G while its parent still lives…
+    const entries = (registry as unknown as { entries: Map<string, { seen: Set<number> }> })
+      .entries;
+    await until(
+      () => (entries.get(command.id)?.seen.has(grandchildPid) ? true : undefined),
+      90_000,
+    );
+    // …then the intermediate exits and the command runs on without it.
+    expect(await waitForExit(intermediatePid, 30_000)).toBe(true);
+    expect(registry.poll("s1", command.id).state).toBe("running");
+    expect(isAlive(grandchildPid)).toBe(true);
+
+    const stopped = await registry.stop("s1", command.id);
+    expect(stopped.state).toBe("stopped");
+    expect(await waitForExit(command.pid as number, 10_000)).toBe(true);
+    expect(await waitForExit(grandchildPid, 10_000)).toBe(true);
+  });
+
+  it("a session stop kills its trees, and what a finished command left running", async () => {
     const pidFile = join(dir, "child.pid");
     const running = registry.start({
       name: "background.start",

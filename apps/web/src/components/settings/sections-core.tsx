@@ -1,4 +1,4 @@
-import type { Role } from "@codeden/contracts";
+import { ACTIVE_TURNS_MAX, type Role } from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
@@ -87,6 +87,44 @@ export function GeneralSettings() {
         </SettingRow>
       </SettingsSection>
       <SettingsSection title="Agent sessions" description="Keep agent sessions going on their own.">
+        <SettingRow
+          label="Turns at once"
+          help="Across all projects. A turn beyond the limit waits its place in line."
+          hint="Automatic follows free memory and processor cores: it keeps a reserve free and allows one turn per 512 MB of free memory, up to one per core. The orchestrator and project managers stay outside the limit. No project takes every slot while another project has a turn waiting."
+        >
+          <div className="flex items-center gap-2">
+            <Segmented<"auto" | "limit">
+              value={settings.sessions.maxActiveTurns === "auto" ? "auto" : "limit"}
+              options={[
+                { value: "auto", label: "Automatic" },
+                { value: "limit", label: "Limit" },
+              ]}
+              onChange={(v) =>
+                update({
+                  sessions: {
+                    maxActiveTurns:
+                      v === "auto"
+                        ? "auto"
+                        : typeof settings.sessions.maxActiveTurns === "number"
+                          ? settings.sessions.maxActiveTurns
+                          : 4,
+                  },
+                })
+              }
+            />
+            {settings.sessions.maxActiveTurns !== "auto" && (
+              <NumberField
+                aria-label="Most turns at once"
+                min={1}
+                max={ACTIVE_TURNS_MAX}
+                value={settings.sessions.maxActiveTurns}
+                onChange={(n) => update({ sessions: { maxActiveTurns: n } })}
+                wrapperClassName="w-20"
+                className="h-8 text-xs"
+              />
+            )}
+          </div>
+        </SettingRow>
         <SettingRow
           label="Pass on pull request feedback"
           help="Tell the agent when its pull request fails checks, gets review comments or conflicts."

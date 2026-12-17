@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { CustomModel, defaultSettings, ModelRef, Settings, speechExcerpt } from "../src";
+import {
+  ACTIVE_TURNS_MAX,
+  CustomModel,
+  defaultSettings,
+  ModelRef,
+  Settings,
+  speechExcerpt,
+} from "../src";
 
 describe("Settings.providers.disabled", () => {
   it("defaults to none, round-trips provider ids and rejects malformed ones", () => {
@@ -182,6 +189,7 @@ describe("Settings.sessions", () => {
     expect(defaultSettings().sessions).toEqual({
       prFeedback: true,
       autoRetry: true,
+      maxActiveTurns: "auto",
       providerIdleSuspendMinutes: 15,
       providerIdleSuspendExemptRoles: ["orchestrator", "pm"],
       providerIdleSuspendMemoryReserveMiB: 4096,
@@ -228,5 +236,18 @@ describe("Settings.sessions", () => {
     expect(Settings.parse(JSON.parse(JSON.stringify(off)))).toEqual(off);
     expect(off.sessions.prFeedback).toBe(false);
     expect(Settings.safeParse({ sessions: { prFeedback: "yes" } }).success).toBe(false);
+  });
+
+  it("defaults the shared turn limit to Automatic and round-trips a number", () => {
+    expect(defaultSettings().sessions.maxActiveTurns).toBe("auto");
+    const one = Settings.parse({ sessions: { maxActiveTurns: 1 } });
+    expect(one.sessions.maxActiveTurns).toBe(1);
+    expect(Settings.parse(JSON.parse(JSON.stringify(one)))).toEqual(one);
+    expect(Settings.parse({ sessions: { maxActiveTurns: "auto" } }).sessions.maxActiveTurns).toBe(
+      "auto",
+    );
+    for (const bad of [0, -1, ACTIVE_TURNS_MAX + 1, 2.5, "many"]) {
+      expect(Settings.safeParse({ sessions: { maxActiveTurns: bad } }).success).toBe(false);
+    }
   });
 });

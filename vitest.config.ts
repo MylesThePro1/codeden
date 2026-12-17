@@ -64,7 +64,12 @@ const SERVER_RUNNER_TESTS = readdirSync(join(SERVER_ROOT, "test"))
 const SERVER_FRESH = needsFreshModules("apps/server").filter(
   (file) => !SERVER_PROCESS_TESTS.includes(file) && !SERVER_RUNNER_TESTS.includes(file),
 );
-/** Runner suites that build git worktrees and checkpoints, many per test. */
+/**
+ * Runner suites that build git worktrees and checkpoints, many per test — and the background
+ * command suite (#86 review), whose real process trees need repeated process-table reads
+ * (seconds each on a busy Windows box) but belongs in the fast pool's heavy project, not
+ * behind a per-test timeout of its own.
+ */
 const RUNNER_WORKTREE_TESTS = [
   "test/workspace.test.ts",
   "test/workspace-fork.test.ts",
@@ -72,6 +77,7 @@ const RUNNER_WORKTREE_TESTS = [
   "test/workspace-clone.test.ts",
   "test/workspace-setup-change.test.ts",
   "test/checkpoints.test.ts",
+  "test/background.test.ts",
 ];
 
 /**

@@ -151,6 +151,8 @@ export interface StartServerOptions {
   worktreeCleanup?: ServicesOptions["worktreeCleanup"];
   /** Automatic retry waits (tests). */
   autoRetry?: ServicesOptions["autoRetry"];
+  /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
+  turnLimit?: ServicesOptions["turnLimit"];
   /** Auto-compact waits (tests). */
   autoCompact?: ServicesOptions["autoCompact"];
   /** Clone URLs and brokered git credentials for sandbox runners (tests inject one). */
@@ -243,6 +245,8 @@ async function startOwnedServer(
     },
     onReady: (runnerId) => {
       services.checksLoop.onRunnerReady();
+      // Reconcile background tracking with the (re)connected runner: adopt, or close out (#86 review).
+      void services.backgrounds.onRunnerReady();
       // Starts queued sessions that waited for a draining or missing runner (#27).
       services.lifecycle.drainQueue();
       void services.recovery.onRunnerReady(runnerId);
@@ -305,6 +309,7 @@ async function startOwnedServer(
     updates: opts.updates,
     worktreeCleanup: opts.worktreeCleanup,
     autoRetry: opts.autoRetry,
+    turnLimit: opts.turnLimit,
     autoCompact: opts.autoCompact,
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
@@ -314,6 +319,7 @@ async function startOwnedServer(
   // Find out early whether `generate_image` can be offered to agents.
   void services.images.refresh();
   services.lifecycle.start();
+  services.turnLimit.start();
   services.orchestration.start();
   services.github.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
   // A folder may have gained a git checkout or a GitHub remote while CodeDen was away.
@@ -496,6 +502,7 @@ async function startOwnedServer(
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
     closing ??= (async () => {
       services.lifecycle.stop();
+      services.turnLimit.stop();
       services.orchestration.stop();
       services.github.stop();
       // Its git checks run in project folders: waited for below, before the database closes.

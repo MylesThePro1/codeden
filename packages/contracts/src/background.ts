@@ -12,6 +12,16 @@ import { Id, Timestamp } from "./common";
 export const BACKGROUND_LIMIT = 2;
 /** Concurrent background commands while the machine is busy (performance mode, #8). */
 export const BACKGROUND_LIMIT_BUSY = 1;
+/**
+ * Box-wide concurrent background commands for a machine with `cores` cores: one lane per core
+ * but one core left for the server, the UI and the agents themselves — the safety valve that
+ * keeps 30 sessions × 2 commands from becoming 60 simultaneous builds on a small box (#86
+ * review). An operator can override it (`CODEDEN_BACKGROUND_GLOBAL`); the runner enforces the
+ * value it is given, and defaults to this on its own machine.
+ */
+export function backgroundGlobalLimitForCores(cores: number): number {
+  return Math.max(1, Math.floor(cores) - 1);
+}
 /** Characters of a command's output kept on its notice and wake message (the end of it). */
 export const BACKGROUND_TAIL_LIMIT = 4_000;
 /** Characters of one failing command's output quoted to the agent in its wake message. */
