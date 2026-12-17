@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcpAgentSettings } from "./acp-agents";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
 import { SavedTranscriptSearches } from "./search";
@@ -170,6 +171,12 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /**
+       * ACP agents the user registered (Settings → Providers): each one appears as a provider
+       * driven by CodeDen's generic ACP client. Only command lines and env var names are here;
+       * their values live in the OS keychain (`AcpAgentSetting`).
+       */
+      acpAgents: AcpAgentSettings.default([]),
       /**
        * A project's own ordered model lists, by project id: they replace the role's list for
        * that project's sessions (the orchestrator has none: it belongs to no project).

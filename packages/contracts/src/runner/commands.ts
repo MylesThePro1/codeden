@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcpAgentSettings } from "../acp-agents";
 import { McpServerSpec } from "../agent-config";
 import {
   MCP_TEST_MAX_TIMEOUT_MS,
@@ -78,6 +79,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * setting stands. 0 turns the memory-pressure trigger off.
      */
     idleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).optional(),
+    /**
+     * The user's registered ACP agents: the runner registers one generic ACP adapter per
+     * entry (and removes the ones gone from the list). Absent: the runner's registrations
+     * stay as they are, so an older server never clears them.
+     */
+    acpAgents: AcpAgentSettings.optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   ACTIVE_TURNS_MAX,
+  AnySecretKey,
+  acpSecretKey,
   CustomModel,
   defaultSettings,
   ModelRef,
+  parseAcpSecretKey,
   Settings,
   speechExcerpt,
 } from "../src";
@@ -15,6 +18,71 @@ describe("Settings.providers.disabled", () => {
     expect(parsed.providers.disabled).toEqual(["cursor", "antigravity"]);
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
     expect(() => Settings.parse({ providers: { disabled: ["Not A Provider"] } })).toThrow();
+  });
+});
+
+describe("Settings.providers.acpAgents", () => {
+  it("defaults to none, round-trips registered agents and fills optional parts", () => {
+    expect(defaultSettings().providers.acpAgents).toEqual([]);
+    const parsed = Settings.parse({
+      providers: {
+        acpAgents: [
+          { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--experimental-acp"] },
+          {
+            id: "grok",
+            label: "Grok",
+            command: "grok",
+            envKeys: ["XAI_API_KEY", "GROK_HOME"],
+          },
+        ],
+      },
+    });
+    expect(parsed.providers.acpAgents[0]).toEqual({
+      id: "gemini",
+      label: "Gemini CLI",
+      command: "gemini",
+      args: ["--experimental-acp"],
+      envKeys: [],
+    });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    // A settings file from before ACP agents existed still loads.
+    expect(Settings.parse({ providers: { disabled: [] } }).providers.acpAgents).toEqual([]);
+  });
+
+  it("rejects a missing command, a malformed or duplicate id, and bad env names", () => {
+    const agent = { id: "gemini", label: "Gemini", command: "gemini" };
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, command: " " }] } }),
+    ).toThrow();
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, id: "Not A Slug" }] } }),
+    ).toThrow();
+    expect(() => Settings.parse({ providers: { acpAgents: [agent, { ...agent }] } })).toThrow(
+      /unique/,
+    );
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, envKeys: ["not-an-env"] }] } }),
+    ).toThrow();
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, envKeys: ["A", "A"] }] } }),
+    ).toThrow(/unique/);
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, envKeys: ["CODEDEN_HOME"] }] } }),
+    ).toThrow(/CodeDen/);
+  });
+});
+
+describe("ACP secret keys", () => {
+  it("names a keychain entry per agent env var, and parses it back", () => {
+    expect(acpSecretKey("gemini", "GEMINI_API_KEY")).toBe("acp.gemini.GEMINI_API_KEY");
+    expect(parseAcpSecretKey("acp.gemini.GEMINI_API_KEY")).toEqual({
+      agentId: "gemini",
+      env: "GEMINI_API_KEY",
+    });
+    expect(AnySecretKey.parse("acp.my-agent.X")).toBe("acp.my-agent.X");
+    expect(AnySecretKey.parse("github.token")).toBe("github.token");
+    expect(parseAcpSecretKey("github.token")).toBeUndefined();
+    expect(AnySecretKey.safeParse("acp.gemini.lower").success).toBe(false);
   });
 });
 
