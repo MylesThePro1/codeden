@@ -193,4 +193,66 @@ adding a second diagnostics surface.
 | Hosted relay | this document §5.2 | wontfix by design |
 | Side chats, stash view, `#` mentions, pooled limits, multi-account providers, stacked PRs | this document §4 | planned; no issue yet |
 
+The DX/UX deep-dive items (hunk review, per-tool permissions, follow mode, profiles, watch
+mode, `/init`, local-model detection) and its P3 decision rows are in §7.
+
 No upstream issue, PR or comment was posted from this work.
+
+## 7. DX/UX deep-dive (owner brief part 2)
+
+Same method as §1: the fork column is checked in this worktree, and the reference column was
+verified from the product's own docs on 2026-12-16 for every load-bearing row (Zed, OpenCode,
+Aider, Claude Code, Devin, Cursor, Cline). Kilo Code was not load-bearing for any row, so its
+claims were not used. "Cheap" below means one service and one view, no new provider capability.
+
+### P0
+
+| Item | Fork today | Reference (primary source) | Delta and next step |
+|---|---|---|---|
+| Per-hunk accept/reject | The diff viewer parses hunks (`apps/web/src/lib/diff-review.ts:62-84`, `diff-line-picker.ts`) and has line comments and file-level restore from checkpoints/rewind (`docs/workbench.md:69-72`, `apps/server/src/services/sessions/rewind.ts:31`). There is no accept/reject of one hunk. | Zed's Agent Panel reviews edits in a multi-buffer diff and accepts or rejects individual hunks (or the batch); `agent.single_file_review` shows the same controls per file (https://zed.dev/docs/ai/agent-panel). | Real gap, not cheap: the patch is parsed in the web app and restore is file-level, so a hunk apply needs a server-side "apply these hunks" operation plus per-hunk review state. Planned; no issue yet. |
+| Per-tool permissions | Autonomy levels plus a risk classifier with tool and command rules (`packages/providers/src/policy/risk.ts`, `targets.ts`, `assessment.ts`), remembered approvals, and each agent's own allow-list (`agent-permissions.ts`). No user-facing per-tool allow/deny/confirm matrix, and `UpdateSessionRequest` has no permission patch. | OpenCode: ordered `allow`/`ask`/`deny` rules per tool, with resource patterns such as bash command globs (https://opencode.ai/docs/permissions/). Zed: tool permissions allow/deny/confirm (https://zed.dev/docs/ai/tools). | The classifier is arguably stricter than a per-tool matrix, but the owner cannot configure it per tool. Medium slice (settings + approval pipeline); planned. |
+| Project rules files | Memory loads `AGENTS.md`, `CLAUDE.md`, `.claude/rules/` and Codex's `AGENTS.md` (`docs/agent-config.md:13-14`, `apps/server/src/services/agent-config/discovery.ts:154`). `.cursor/rules` and `.clinerules` are not in the catalog. | Cursor: `.cursor/rules/*.mdc` (https://cursor.com/docs/rules). Cline: `.clinerules/`, `.cline/rules/`, `.cursorrules`, `AGENTS.md` (https://docs.cline.bot/customization/cline-rules). | Documented in `docs/agent-config.md` ("Rules files from other tools"): CodeDen does not read, show or edit other tools' rule files; a provider CLI that reads them itself still applies them. No code slice. |
+
+### P1
+
+| Item | Fork today | Delta |
+|---|---|---|
+| Follow mode | No "follow the agent's file" in the editor or diff panel. | Zed jumps the editor to each file the agent touches (https://zed.dev/docs/ai/agent-panel). Planned; touches the workbench/thread view (web-ux session's files), so coordinate first. |
+| Agent profiles | No profile object for CodeDen agents. Native provider profiles exist in config files (e.g. Codex `[profiles.fast]`), but tool/MCP availability is per session/provider, not per named profile. | Planned; ties to "providers off" and MCP presets. Needs a contracts entity and a projection. |
+| Slash commands, custom commands | Exists through the provider: Claude `.claude/commands/**/*.md` (user and project) and OpenCode `.opencode/commands/` are listed, with the provider expanding named arguments such as `$ARGUMENTS`/`$N` (`apps/server/src/services/agent-config/slash-commands.ts:19-63`, `docs/DESIGN.md:891`; Claude docs https://code.claude.com/docs/en/commands). CodeDen's own actions (goal, plan, review) are composer controls, not slash commands. | Partial: no CodeDen-side command registry with named args. Low value while every provider already has one; documented, no slice. |
+| `@` file/agent references | `@` files and `@thread` sessions exist (`apps/web/src/components/composer/trigger.ts:18-33`); there is no `@agent` and no `@model` (models come from the `/` command list). | Partial; `@agent` would need a session/delegate target. Planned with profiles. |
+| Image paste | Exists: paste is read in the composer (`composer-box.tsx:155`) and clipboard images are capability-gated (`platform.ts:89`). | None. |
+| File browser, changed files, search index | File tree and editor exist (`docs/workbench.md`), changed files are in the diff panel, and transcript search is FTS5. There is no code-symbol index (the competitor survey defers a repo map, §4 there). | Partial; no gap worth a slice now. |
+| Inline review comments | Exists (`docs/workbench.md:69-72`). | None. |
+| Mid-thread model switching | Exists between turns: the model picker writes `Session.model/effort/speed` and the runner applies them before the next turn (`apps/server/src/services/sessions/reconfigure.ts:68-104`). A running turn keeps its model (deliberate). | Equivalent for the supported case. |
+| Branch compare / commits view | Compare with another session exists; the git bar shows branch, ahead/behind and uncommitted count (`git-bar.tsx:36-37`). There is no commit log view. | P2; the compare half is done. |
+| `/init` AGENTS.md generator | No CodeDen-side `/init`. A Claude session may see Claude's own `/init` through the provider's reported command list, but that is one provider. | Cheap candidate: read the repo, draft `AGENTS.md`, show a diff before writing (the agent-config editors already do diff-before-save). Planned. |
+| Watch mode | No file watcher on a session worktree. The runner has none; only automation sources and browser screencast watch anything. | Aider's `--watch-files` reacts to `AI!` comments in watched files (https://aider.chat/docs/usage/watch.html). P2: if built, it must be opt-in, debounced and capped (one watcher per watched session, no recursive node_modules), and it would run in the runner next to the worktree. Design first. |
+
+### Distribution
+
+| Item | Fork today | Disposition |
+|---|---|---|
+| Linear/Jira ticket assignment | No tracker code beyond GitHub. The `IssueTracker` design (#180/#720) has `setLabels`, `setStatus`, `link` and capability flags that map onto Jira/Linear; #217 is the #699 evaluation. | Document the mapping only; no new tracker in this fork. The Azure slice is a code-host read path, not a tracker adapter. |
+| Perforce hosting | No support (`rg -i perforce` finds nothing). | Docs row only: CodeDen works with git; Perforce would need a workspace provider, not a remote parser. Not planned. |
+| CLI/headless full mode | `codeden serve` and `--no-open` exist (§3). | Covered. |
+| Local models (Ollama, LM Studio, llama.cpp) | Reachable through OpenCode's provider config (provider ids with slashes are handled, `packages/providers/src/opencode/config.ts:69`); CodeDen has no Ollama/LM Studio detection or setup of its own. The router session (97f15ef7) is in flight. | Partial: equivalence through OpenCode config; detection/setup gap documented. Don't build a second provider registry here. |
+| Messaging | See §5.3 (#272). | Planned, blocked on #176. |
+
+### P3 decision rows (no work)
+
+- **Oncall/incident mode:** deferred. Automations, schedules, the inbox and the Control page cover the pieces; an incident-rotation product (paging, escalation) is out of scope for a local-first harness.
+- **`/handoff` local → cloud:** partially exists as a workspace move to Upstash Box (`docs/workspace-lifecycle.md:26`): the workspace is backed up and restored, but the provider session restarts. No `/handoff` command; deferred, and the Box path is the documented answer.
+- **Devin Bots persistent agents:** deferred. CodeDen's persistent agents are the orchestrator and PMs (long-lived sessions), and the factory leads work; there is no separate "bot" entity (https://docs.devin.ai/work-with-devin/bots).
+- **DeepWiki:** deferred. CodeDen has the Memory tree, docs and transcript search but no automatically generated repository wiki (https://docs.devin.ai/work-with-devin/deepwiki). If wanted, it is a factory/agent task, not a new index.
+
+### Sources checked
+
+- Zed Agent Panel and tool permissions: https://zed.dev/docs/ai/agent-panel, https://zed.dev/docs/ai/tools
+- OpenCode permissions: https://opencode.ai/docs/permissions/
+- Aider watch mode: https://aider.chat/docs/usage/watch.html
+- Claude Code commands and skills: https://code.claude.com/docs/en/commands, https://code.claude.com/docs/en/skills
+- Cursor rules: https://cursor.com/docs/rules
+- Cline rules: https://docs.cline.bot/customization/cline-rules
+- Devin Bots and DeepWiki: https://docs.devin.ai/work-with-devin/bots, https://docs.devin.ai/work-with-devin/deepwiki
+
