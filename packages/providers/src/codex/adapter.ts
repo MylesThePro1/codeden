@@ -65,8 +65,13 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `developerInstructions` goes with `thread/start` and `thread/resume` alike.
   systemPrompt: true,
+  // A new app-server unarchives and resumes the archived thread (#99); sessions whose agent
+  // spawned sub-agents are left hosted, as `park` leaves their threads loaded.
+  resumable: true,
   // The utility model makes a minimal tool-less request to a named model (#80).
   healthProbe: "one-shot",
+  // Sessions reach CodeDen's MCP tools, so `run_background` is available (runner-owned trees).
+  backgroundShell: true,
 };
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";

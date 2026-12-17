@@ -6,11 +6,12 @@ import {
   McpStdioEnv,
 } from "../agent-config-mcp-test";
 import { AppTestCommandResults, AppTestCommands } from "../app-test";
+import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
+import { CHECK_MAX_TIMEOUT_SEC, MinecraftSmokeConfig, ProjectConfigFile } from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -71,6 +72,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * runner that can't reach the server's loopback); `mcpUpstreamUrl` is then `null`.
      */
     mcpLink: z.boolean().optional(),
+    /**
+     * Free memory (MiB) the runner keeps in reserve on its own machine (#99): below it the
+     * runner suspends idle provider sessions, longest-idle first. Absent: the runner's own
+     * setting stands. 0 turns the memory-pressure trigger off.
+     */
+    idleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),
@@ -286,6 +293,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     effort: ReasoningEffort.nullable().optional(),
     /** Explicit speed on a model that offers speed selection. */
     speed: ModelSpeed.nullable().optional(),
+    /**
+     * Whether the new model is known to may train (#10, #94): sent with a model change so the
+     * live session's policy rechecks it at decision time instead of the value from session open.
+     */
+    modelMayTrain: z.boolean().optional(),
     autonomy: AutonomyLevel.optional(),
     planMode: z.boolean().optional(),
   }),
@@ -316,15 +328,25 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   ...AppTestCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
-   * report how it ended, with the end of its combined output. One check runs per session at a
-   * time; `check.cancel` and `session.stop` kill it. Fails with `cwd_missing` when the folder is
-   * gone and `check_running` when the session already runs one.
+   * report how it ended, with the end of its combined output: either `command`, a shell line,
+   * or `minecraft`, a smoke check that boots a server and stops it cleanly (#104). One check
+   * runs per session at a time; `check.cancel` and `session.stop` kill it. Fails with
+   * `cwd_missing` when the folder is gone and `check_running` when the session already runs one.
    */
   z.object({
     name: z.literal("check.run"),
     sessionId: Id,
     cwd: z.string().min(1),
-    command: z.string().min(1),
+    /** Shell command to run. Absent for a Minecraft smoke check (exactly one of the two). */
+    command: z.string().min(1).optional(),
+    /**
+     * A Minecraft smoke check (#104): boot a dedicated server from its preset in an isolated
+     * run dir (EULA gate, offline loopback properties), wait for its ready text, send any
+     * commands then the stop command to its stdin and pass only on a clean, expected stop; its
+     * process tree is killed on stop timeout, `timeoutMs` or `check.cancel`. Absent for a shell
+     * command.
+     */
+    minecraft: MinecraftSmokeConfig.optional(),
     /** Kill the command's process tree after this long. */
     timeoutMs: z
       .int()
@@ -338,6 +360,36 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
+  /**
+   * Start a background command (#86) in the session's folder and answer at once with its
+   * snapshot: the runner owns the process tree and emits `background.completed` when it ends,
+   * however many turns later. Fails with `cwd_missing` when the folder is gone and
+   * `background_cap` — naming `limit`, the concurrent cap the server computed (2, or 1 while
+   * the machine is busy) — when the session already runs that many.
+   */
+  z.object({
+    name: z.literal("background.start"),
+    sessionId: Id,
+    cwd: z.string().min(1),
+    command: z.string().min(1),
+    /** What to call it in notices; the command line (shortened) when omitted. */
+    label: z.string().min(1).max(80).optional(),
+    /** Kill its tree after this long. Default `BACKGROUND_DEFAULT_TIMEOUT_MS`. */
+    timeoutMs: z.int().positive().max(BACKGROUND_MAX_TIMEOUT_MS).optional(),
+    /** Concurrent commands allowed for the session; default `BACKGROUND_LIMIT`. */
+    limit: z.int().positive().max(20).optional(),
+    /**
+     * Add `CI=true` as agent sessions and checks get it (§4.2). Default true; false
+     * (`Project.agentCiEnv` off) adds nothing.
+     */
+    ciEnv: z.boolean().optional(),
+  }),
+  /** A background command's current snapshot (tail, state, exit code), by id. */
+  z.object({ name: z.literal("background.poll"), sessionId: Id, commandId: Id }),
+  /** Kill a background command's whole tree, orphans included. */
+  z.object({ name: z.literal("background.stop"), sessionId: Id, commandId: Id }),
+  /** Kill every background tree the session still has running (`session.stop` does this too). */
+  z.object({ name: z.literal("background.stopSession"), sessionId: Id }),
   /** Snapshot the worktree into `refs/codeden/checkpoints/<session>/<n>` (§9). */
   z.object({
     name: z.literal("git.checkpoint"),
@@ -362,6 +414,21 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     name: z.literal("git.branches"),
     cwd: z.string(),
     includeRemote: z.boolean().optional(),
+  }),
+  /**
+   * The paths `git merge` would conflict on between two refs, computed without touching the
+   * working tree (`git merge-tree --write-tree --name-only`, exit 1 = conflicts exist). This
+   * is an actual conflict enumeration, not a diff: a path changed cleanly on one side only
+   * (auto-mergeable) is not listed, while content, modify/delete and rename conflicts are.
+   * Merge-fix (#130) uses it so its protected stop fires only on real conflicts.
+   */
+  z.object({
+    name: z.literal("git.conflicts"),
+    cwd: z.string(),
+    /** The base ref (e.g. `origin/main`). */
+    baseRef: z.string().min(1),
+    /** The head ref merged into the base for the enumeration (e.g. the PR's start head). */
+    headRef: z.string().min(1),
   }),
   /** Stage (all changes, or `paths`) and commit. */
   z.object({
@@ -441,7 +508,7 @@ export type RunnerCommandOf<N extends RunnerCommandName> = Extract<RunnerCommand
 export const RunnerSessionInfo = z.object({
   sessionId: Id,
   providerId: ProviderId,
-  state: z.enum(["idle", "running", "closing"]),
+  state: z.enum(["idle", "running", "closing", "suspended"]),
   resumeToken: z.string().nullable(),
 });
 export type RunnerSessionInfo = z.infer<typeof RunnerSessionInfo>;
@@ -518,6 +585,10 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  "background.start": BackgroundCommand,
+  "background.poll": BackgroundCommand,
+  "background.stop": BackgroundCommand,
+  "background.stopSession": z.object({ stopped: z.int().nonnegative() }),
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),
@@ -572,6 +643,8 @@ export const RunnerCommandResults = {
       }),
     ),
   }),
+  /** Paths with merge conflicts between the two refs (empty when the merge is clean). */
+  "git.conflicts": z.object({ paths: z.array(z.string()) }),
   /** `commit` is null when there was nothing to commit. */
   "git.commit": z.object({ commit: z.string().nullable() }),
   "git.push": z.object({ remote: z.string(), branch: z.string() }),

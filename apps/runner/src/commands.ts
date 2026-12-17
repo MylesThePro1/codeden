@@ -25,6 +25,7 @@ import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
 import type { SessionHost } from "./session-host";
 import { isInside } from "./util/paths";
+import type { BackgroundRegistry } from "./workspace/background";
 import type { CheckRunner } from "./workspace/checks";
 import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
@@ -49,6 +50,8 @@ export interface RunnerCore {
   files: WorkspaceFsHost;
   /** `check.*`: a session's project checks (§9 Project checks). */
   checks: CheckRunner;
+  /** `background.*`: runner-owned background commands (#86, §7.1). */
+  backgrounds: BackgroundRegistry;
   /** The docker CLI, to take down Compose projects agents left in worktrees (#704); null: none. */
   docker: DockerCli | null;
   startedAt: string;
@@ -59,6 +62,8 @@ export interface RunnerCore {
   drain: (opts: { reason: string; timeoutMs?: number; exitWhenDrained?: boolean }) => void;
   /** Point the MCP proxy at an upstream; returns the agent-facing proxy URL. */
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
+  /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
+  configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
   /** An `mcp.response` frame from a server connection, for the proxy's link upstream. */
   mcpResponse: (from: McpLinkChannel, frame: McpLinkResponse) => void;
   /** Exit the process shortly after the current result is sent. */
@@ -82,6 +87,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       core.drain(command);
       return {};
     case "runner.configure":
+      core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
       return {
         mcpProxyUrl: core.configureMcp({
           url: command.mcpUpstreamUrl,
@@ -246,6 +252,9 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "session.stop": {
       core.checks.cancel(command.sessionId);
+      // The session's background trees go with it, explicitly (#86): no orphans for the
+      // leftover sweep to miss on Windows once the provider tree is gone.
+      await core.backgrounds.stopSession(command.sessionId);
       const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
       await stopWithLeftovers({ ...ctx, log: core.log }, command.sessionId, async () => {
         await host.stop(command.sessionId);
@@ -274,6 +283,15 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "check.cancel":
       return { cancelled: core.checks.cancel(command.sessionId) };
 
+    case "background.start":
+      return core.backgrounds.start(command);
+    case "background.poll":
+      return core.backgrounds.poll(command.sessionId, command.commandId);
+    case "background.stop":
+      return core.backgrounds.stop(command.sessionId, command.commandId);
+    case "background.stopSession":
+      return { stopped: await core.backgrounds.stopSession(command.sessionId) };
+
     case "git.checkpoint": {
       const cp = await createCheckpoint(command.cwd, command.sessionId, command.index);
       const { index, ref, commit } = cp;
@@ -288,6 +306,8 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return gitOps.diff(command);
     case "git.branches":
       return gitOps.branches(command);
+    case "git.conflicts":
+      return gitOps.mergeConflicts(command);
     case "git.commit":
       return gitOps.commit(command);
     case "git.push":

@@ -37,6 +37,7 @@ import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
+import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
@@ -78,6 +79,16 @@ export interface StartRunnerOptions {
   deltaBatching?: DeltaBatcherOptions;
   /** How often the runner checks that its lock file still names it. Default 5 s (tests shorten it). */
   lockCheckMs?: number;
+  /** Idle time after which hosted sessions suspend (#99), when their start options don't say. */
+  idleSuspendMs?: number;
+  /** Roles never suspended when their start options don't say (#99). Default orchestrator, pm. */
+  idleSuspendExemptRoles?: readonly import("@codeden/contracts").Role[];
+  /** How often idle sessions are checked for suspension; 0 turns the sweep off (#99). */
+  idleSuspendSweepMs?: number;
+  /** Free memory (MiB) kept in reserve here: below it, idle sessions suspend longest-first (#99). */
+  idleSuspendMemoryReserveMiB?: number;
+  /** Free memory of this machine in bytes (tests inject a reading for the pressure trigger). */
+  idleSuspendFreeMemoryBytes?: () => number;
   /** How long `close()` waits for sessions to close before ending their processes. Default 10 s. */
   closeGraceMs?: number;
   /**
@@ -244,7 +255,25 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (!stopped) attached?.deliver({ type: "providers", providers: registry.info() });
   });
   const supervisor = new ProcessSupervisor();
-  const host = new SessionHost(registry, emit, { log });
+  const checks = new CheckRunner(supervisor);
+  const backgrounds = new BackgroundRegistry(supervisor, emit);
+  const host = new SessionHost(registry, emit, {
+    log,
+    ...(opts.idleSuspendMs !== undefined ? { idleSuspendMs: opts.idleSuspendMs } : {}),
+    ...(opts.idleSuspendExemptRoles ? { idleSuspendExemptRoles: opts.idleSuspendExemptRoles } : {}),
+    ...(opts.idleSuspendSweepMs !== undefined
+      ? { idleSuspendSweepMs: opts.idleSuspendSweepMs }
+      : {}),
+    ...(opts.idleSuspendMemoryReserveMiB !== undefined
+      ? { idleSuspendMemoryReserveMiB: opts.idleSuspendMemoryReserveMiB }
+      : {}),
+    ...(opts.idleSuspendFreeMemoryBytes
+      ? { freeMemoryBytes: opts.idleSuspendFreeMemoryBytes }
+      : {}),
+    // A running check or background command (#86) is work: an idle session under one never
+    // suspends (#99).
+    backgroundBusy: (sessionId) => checks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
+  });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
   const browserManager = opts.browser ?? new BrowserManager({ stream, log });
@@ -289,7 +318,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     registry,
     browser,
     files,
-    checks: new CheckRunner(supervisor),
+    checks,
+    backgrounds,
     docker:
       opts.docker !== undefined
         ? opts.docker
@@ -321,6 +351,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return mcpUpstream ? `http://127.0.0.1:${port}/mcp` : null;
     },
     mcpResponse: (from, frame) => mcpLink.receive(from, frame),
+    configureIdleSuspend: (memoryReserveMiB) =>
+      host.setIdleSuspendMemoryReserveMiB(memoryReserveMiB),
     shutdown: () => {
       setTimeout(() => void finish(), 50);
       // Like a signal (#588): the server asks a runner whose commands hang to restart (#703), and
@@ -432,10 +464,14 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     closing ??= (async () => {
       // Stop advertising first so a new server spawns a fresh runner instead of reconnecting.
       clearInterval(lockWatch);
+      host.stopIdleSweep();
       removeLock();
       stopProviderUpdates();
       const graceful = (async () => {
         await host.closeAll();
+        await core.backgrounds
+          .killAll()
+          .catch((error: unknown) => log(`background: ${String(error)}`));
         await terminals.closeAll();
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));

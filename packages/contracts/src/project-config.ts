@@ -21,17 +21,197 @@ export const CHECK_MAX_TIMEOUT_SEC = 3600;
 export const MAX_PROJECT_CHECKS = 20;
 
 /**
- * One of a project's checks (§9 Project checks): a command such as `pnpm typecheck` or
- * `pnpm test` that passes when it exits 0. CodeDen runs it in a session's working directory
- * after each turn when the session keeps going until checks pass.
+ * A shell-command check (§9 Project checks): a command such as `pnpm typecheck` or `pnpm test`
+ * that passes when it exits 0. CodeDen runs it in a session's working directory after each
+ * turn when the session keeps going until checks pass. Strict: a check carrying both shapes
+ * (or unknown keys) is rejected, never silently reinterpreted.
  */
-export const ProjectCheck = z.object({
-  /** Shell command, run in the session's working directory. */
-  command: z.string().trim().min(1).max(2000),
-  /** Kill the command after this many seconds. Default `CHECK_DEFAULT_TIMEOUT_SEC`. */
-  timeoutSec: z.int().min(1).max(CHECK_MAX_TIMEOUT_SEC).optional(),
-});
+export const CommandCheck = z
+  .object({
+    /** Shell command, run in the session's working directory. */
+    command: z.string().trim().min(1).max(2000),
+    /** Kill the command after this many seconds. Default `CHECK_DEFAULT_TIMEOUT_SEC`. */
+    timeoutSec: z.int().min(1).max(CHECK_MAX_TIMEOUT_SEC).optional(),
+  })
+  .strict();
+export type CommandCheck = z.infer<typeof CommandCheck>;
+
+/** Seconds a Minecraft server may take to stop after the stop command before it is killed. */
+export const MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC = 30;
+/** Longest a Minecraft server may take to stop after the stop command. */
+export const MINECRAFT_STOP_TIMEOUT_MAX_SEC = 300;
+/** Heap cap a Minecraft smoke check sets by default (`-Xmx`), in megabytes. */
+export const MINECRAFT_HEAP_DEFAULT_MB = 2048;
+/** Smallest heap cap a Minecraft smoke check may set, in megabytes. */
+export const MINECRAFT_HEAP_MIN_MB = 256;
+/** Largest heap cap a Minecraft smoke check may set, in megabytes. */
+export const MINECRAFT_HEAP_MAX_MB = 16_384;
+/** Text a Minecraft server prints once it has started (Paper, Fabric and Forge all print it). */
+export const MINECRAFT_READY_DEFAULT = "Done (";
+/** Text a Minecraft server prints while stopping; a clean exit without it does not pass. */
+export const MINECRAFT_STOP_TEXT_DEFAULT = "Stopping";
+/** Log file a Minecraft smoke check writes into its run dir by default. */
+export const MINECRAFT_SMOKE_LOG_DEFAULT = "codeden-minecraft-smoke.log";
+/** Most bytes of server output written to a Minecraft smoke check's log file. */
+export const MINECRAFT_LOG_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Which kind of Minecraft server a smoke check boots (#104 review): a Paper/Purpur jar
+ * (`paper`), a modded dedicated server launched from its jar (`mod-server`), or — refused by
+ * the runner before anything launches — a client (`client`/`runClient`): a smoke check boots
+ * dedicated servers only, since a client has no console stdin to stop it through.
+ */
+export const MinecraftPreset = z.enum(["paper", "mod-server", "client"]);
+export type MinecraftPreset = z.infer<typeof MinecraftPreset>;
+
+/** A relative path that stays inside the folder it is resolved against (no `..`, no root). */
+function isInsideRelative(path: string): boolean {
+  if (path.startsWith("/") || path.startsWith("\\") || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    return false;
+  }
+  return !path.split(/[\\/]/).includes("..");
+}
+
+const insideRelative = (what: string) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine(isInsideRelative, `${what} must be relative and stay inside the project`);
+
+const insideRelativeList = (what: string) => z.array(insideRelative(what)).max(32).default([]);
+
+const logLines = () => z.array(z.string().trim().min(1).max(500)).max(32).default([]);
+
+/**
+ * A Minecraft smoke check (§9 Project checks, #104): boot a dedicated Paper or mod server in an
+ * isolated run dir, wait until it reports ready, run any console commands, ask it to stop on
+ * its stdin and pass only when it prints its stop line and exits 0, every `expectLog` text was
+ * seen and no `forbidLog` text was. The runner owns the process: on stop timeout, check
+ * timeout or cancellation it kills the whole process tree, so no Java is left running. The
+ * server's redacted combined output is written (bounded) to `logFile` inside the run dir,
+ * ready to attach as evidence. Strict: an unknown key is a config error, never ignored.
+ */
+export const MinecraftSmokeConfig = z
+  .object({
+    /**
+     * Which server to boot: `paper` (Paper/Purpur jar, `plugins` copied in), `mod-server` (a
+     * modded dedicated server launched from its jar, `mods` copied in) or `client` (parsed so
+     * the runner can refuse it with its reason; a smoke check never launches a client).
+     * Default `paper`.
+     */
+    preset: MinecraftPreset.default("paper"),
+    /**
+     * The server jar relative to the session folder (e.g. `server/paper.jar`). It is copied
+     * into the isolated run dir; the session tree's own copy is never run in place.
+     */
+    jar: insideRelative("jar"),
+    /**
+     * Java executable, or an argv prefix for it (e.g. `["java", "--enable-preview"]`, or a
+     * wrapper launcher). Default `"java"`.
+     */
+    java: z
+      .union([
+        z.string().trim().min(1).max(500),
+        z.array(z.string().trim().min(1).max(500)).min(1).max(8),
+      ])
+      .default("java"),
+    /** Heap cap (`-Xmx`), in megabytes. Default `MINECRAFT_HEAP_DEFAULT_MB`. */
+    heapMb: z
+      .int()
+      .min(MINECRAFT_HEAP_MIN_MB)
+      .max(MINECRAFT_HEAP_MAX_MB)
+      .default(MINECRAFT_HEAP_DEFAULT_MB),
+    /**
+     * Server port to bind on 127.0.0.1. Absent or 0: a free port is allocated for the run.
+     * The server always runs offline-mode on loopback in its run dir.
+     */
+    port: z.int().min(0).max(65_535).optional(),
+    /** Extra server arguments, passed after the jar and before `nogui`. Default none. */
+    args: z.array(z.string().trim().min(1).max(500)).max(64).default([]),
+    /** Plugin jars relative to the session folder, copied into the run dir's `plugins/`. */
+    plugins: insideRelativeList("plugins[]"),
+    /** Mod jars relative to the session folder, copied into the run dir's `mods/`. */
+    mods: insideRelativeList("mods[]"),
+    /**
+     * The project owner accepts the Minecraft EULA, recorded in version control. Required and
+     * literally `true`: without it the check refuses before launching anything, and the EULA
+     * is only ever written into the isolated run dir, never into the session tree.
+     */
+    eula: z.literal(true),
+    /** A client run (`true`) is refused before launch: dedicated servers only. */
+    runClient: z.boolean().optional(),
+    /** Output text that means the server is ready. Default `MINECRAFT_READY_DEFAULT`. */
+    readyText: z.string().trim().min(1).max(500).default(MINECRAFT_READY_DEFAULT),
+    /**
+     * Output text that means the server is stopping cleanly; required before its exit counts
+     * as a pass. Default `MINECRAFT_STOP_TEXT_DEFAULT`.
+     */
+    stopText: z.string().trim().min(1).max(500).default(MINECRAFT_STOP_TEXT_DEFAULT),
+    /** Console lines sent to the server's stdin after ready, before the stop command. */
+    commands: logLines(),
+    /** The line sent to the server's stdin once it (and any `commands`) are done. Default `"stop"`. */
+    stopCommand: z.string().trim().min(1).max(500).default("stop"),
+    /** Output texts that must all appear in the (redacted) log for the check to pass. */
+    expectLog: logLines(),
+    /** Output texts that must not appear in the (redacted) log; a match fails the check. */
+    forbidLog: logLines(),
+    /**
+     * Seconds to wait for the server to exit after the stop command before killing its process
+     * tree (and failing the check). Default `MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC`.
+     */
+    stopTimeoutSec: z
+      .int()
+      .min(1)
+      .max(MINECRAFT_STOP_TIMEOUT_MAX_SEC)
+      .default(MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC),
+    /**
+     * Log file inside the run dir: the server's full redacted combined output, written as it
+     * runs (bounded to `MINECRAFT_LOG_MAX_BYTES`), so it can be filed as evidence. It is
+     * confined to the run dir — never a path in the session tree. Default
+     * `MINECRAFT_SMOKE_LOG_DEFAULT`.
+     */
+    logFile: insideRelative("logFile").default(MINECRAFT_SMOKE_LOG_DEFAULT),
+  })
+  .strict();
+export type MinecraftSmokeConfig = z.infer<typeof MinecraftSmokeConfig>;
+
+/** A Minecraft smoke check: boot a dedicated server in isolation and stop it cleanly (above). */
+export const MinecraftCheck = z
+  .object({
+    /** The smoke check's shape: preset, jar, EULA acceptance, log expectations and bounds. */
+    minecraft: MinecraftSmokeConfig,
+    /** Kill the server after this many seconds. Default `CHECK_DEFAULT_TIMEOUT_SEC`. */
+    timeoutSec: z.int().min(1).max(CHECK_MAX_TIMEOUT_SEC).optional(),
+  })
+  .strict();
+export type MinecraftCheck = z.infer<typeof MinecraftCheck>;
+
+/** One of a project's checks: a shell command, or a Minecraft smoke check. */
+export const ProjectCheck = z.union([CommandCheck, MinecraftCheck]);
 export type ProjectCheck = z.infer<typeof ProjectCheck>;
+
+/** Whether a check is a Minecraft smoke check rather than a shell command. */
+export function isMinecraftCheck(check: ProjectCheck): check is MinecraftCheck {
+  return "minecraft" in check;
+}
+
+/**
+ * What a check is called on its card, in Session details and in the message to the agent: the
+ * command itself, or the smoke check's launch line under a `minecraft smoke (<preset>):` prefix.
+ */
+export function checkLabel(check: ProjectCheck): string {
+  if (!isMinecraftCheck(check)) return check.command;
+  const m = check.minecraft;
+  const extra = m.args.length > 0 ? ` ${m.args.join(" ")}` : "";
+  return `minecraft smoke (${m.preset}): ${minecraftJavaArgv(m).join(" ")} -Xmx${m.heapMb}M -jar ${m.jar}${extra} nogui`;
+}
+
+/** A Minecraft smoke config's java as an argv prefix (a bare executable becomes one item). */
+export function minecraftJavaArgv(config: MinecraftSmokeConfig): string[] {
+  return Array.isArray(config.java) ? config.java : [config.java];
+}
 
 /**
  * `.codeden/project.json` at a repository root (§9). Read by the runner after a worktree
@@ -116,7 +296,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`setup\`: an array of shell commands run in order in every new worktree, e.g. \`["pnpm install"]\`.
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
-- \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} commands that pass when they exit 0, such as \`pnpm typecheck\` and \`pnpm test\`, each a string or \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}). Sessions that keep going until checks pass run them after each turn.
+- \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true, "plugins": ["build/libs/MyPlugin.jar"], "expectLog": ["MyPlugin enabled"], "forbidLog": ["failed to enable"] }, "timeoutSec": 600 }\`: CodeDen copies the jar (and plugins/mods) into an isolated run dir under the session folder's \`run/\`, writes offline loopback properties on a free port (or \`port\`) with a heap cap (\`heapMb\`, default ${MINECRAFT_HEAP_DEFAULT_MB}), boots it with no shell, waits for \`readyText\` (default "Done ("), sends any \`commands\` then \`stopCommand\` (default "stop") to its stdin and passes only when its stop line (\`stopText\`, default "Stopping") appears, it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s), every \`expectLog\` text appeared and no \`forbidLog\` text did; otherwise the server's process tree is killed, never left running. \`eula: true\` is required — the owner's acceptance recorded in version control; without it nothing launches. Its redacted log (bounded) goes to \`logFile\` inside the run dir (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`). Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`

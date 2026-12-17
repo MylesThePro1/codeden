@@ -2,6 +2,7 @@ import {
   type AgentEvent,
   agentEventToNewEvent,
   CheckRunData,
+  checkLabel,
   defaultSettings,
   type ErrorInfo,
   type ItemOf,
@@ -98,7 +99,7 @@ export interface ChecksEnv {
   autoCompact: AutoCompact;
   /** Every command the runner was sent, in order. */
   calls: Command[];
-  /** What each `check.run` answers, by command: the next result in its list (the last repeats). */
+  /** What each `check.run` answers, by check label: the next result in its list (the last repeats). */
   script: Map<string, Array<CheckRunResult | "hang">>;
   /** How the provider ends the turns it runs next, in order; then they complete. */
   turnEnds: TurnEnd[];
@@ -183,9 +184,12 @@ export function createChecksEnv(
     request: (async (command: Command) => {
       calls.push(command);
       if (command.name === "check.run") {
-        const list = script.get(command.command) ?? [pass()];
-        const n = ran.get(command.command) ?? 0;
-        ran.set(command.command, n + 1);
+        const key =
+          command.command ??
+          (command.minecraft ? checkLabel({ minecraft: command.minecraft }) : "");
+        const list = script.get(key) ?? [pass()];
+        const n = ran.get(key) ?? 0;
+        ran.set(key, n + 1);
         const next = list[Math.min(n, list.length - 1)] ?? pass();
         if (next === "hang") {
           await new Promise<void>((resolve) => {
@@ -289,7 +293,12 @@ export function createChecksEnv(
     },
     card,
     ended: (id, turnId) => () => card(id, turnId)?.item.status === "completed",
-    checkRuns: () => calls.flatMap((c) => (c.name === "check.run" ? [c.command] : [])),
+    checkRuns: () =>
+      calls.flatMap((c) =>
+        c.name === "check.run"
+          ? [c.command ?? (c.minecraft ? checkLabel({ minecraft: c.minecraft }) : "")]
+          : [],
+      ),
     sends: () => calls.flatMap((c) => (c.name === "session.send" ? [c.input] : [])),
     close: async () => {
       release?.();

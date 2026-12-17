@@ -40,6 +40,8 @@ export interface CreatePullRequestResult {
   branch: string;
   base: string;
   commit: string | null;
+  /** The push rewrote the remote branch (the lease retry after a rebase); merge-fix discloses it. */
+  forcePushed: boolean;
 }
 
 export interface PullRequestDeps extends RunnerDeps {
@@ -83,7 +85,7 @@ async function pushBranch(
   cwd: string,
   branch: string,
   credential: GitCredential | undefined,
-): Promise<void> {
+): Promise<boolean> {
   const push = {
     name: "git.push",
     cwd,
@@ -93,10 +95,12 @@ async function pushBranch(
   } as const;
   try {
     await runner.request(push, 5 * 60_000);
+    return false;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (ownBranch(session) !== branch || !NOT_FAST_FORWARD.test(message)) throw error;
     await runner.request({ ...push, forceWithLease: true }, 5 * 60_000);
+    return true;
   }
 }
 
@@ -123,6 +127,7 @@ export async function createPullRequest(
   }
 
   let commit: string | null = null;
+  let forcePushed = false;
   const runner = runnerForSession(deps, session.id);
   try {
     const status = await runner.request({ name: "git.status", cwd }, 30_000);
@@ -139,7 +144,7 @@ export async function createPullRequest(
     }
     // A runner in a sandbox gets the token for this push only (§9.2); others use their own git.
     const credential = await deps.git?.credentialFor(runner, githubCloneUrl(repo.owner, repo.repo));
-    await pushBranch(runner, session, cwd, branch, credential);
+    forcePushed = await pushBranch(runner, session, cwd, branch, credential);
   } catch (error) {
     throw toServiceError(error);
   }
@@ -192,7 +197,16 @@ export async function createPullRequest(
         ? { number: issue, url: `https://github.com/${repo.owner}/${repo.repo}/issues/${issue}` }
         : null),
   }));
-  return { number, url: pr.url, state: pr.state, created: !existing, branch, base, commit };
+  return {
+    number,
+    url: pr.url,
+    state: pr.state,
+    created: !existing,
+    branch,
+    base,
+    commit,
+    forcePushed,
+  };
 }
 
 /** Re-read one PR with GraphQL and append the events for what changed. */

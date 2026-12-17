@@ -189,7 +189,7 @@ export function parseProcessTable(output: string): Map<number, number[]> {
 }
 
 /** Every process with its parent (and, on Windows, its start time). */
-async function processRows(): Promise<ProcessEntry[]> {
+export async function processRows(): Promise<ProcessEntry[]> {
   const output = isWindows
     ? await exec(powershell(), [
         "-NoProfile",

@@ -75,6 +75,14 @@ describe("session.configure", () => {
     });
     expect(fake().autonomy).toBe("supervised");
     expect(fake().lastConfig).toEqual({ model: "fake-2" });
+    // A live model switch's may-train label (#94 review) is forwarded with the model.
+    await host.configure({
+      name: "session.configure",
+      sessionId: "s1",
+      model: "fake-3",
+      modelMayTrain: true,
+    });
+    expect(fake().lastConfig).toEqual({ model: "fake-3", modelMayTrain: true });
   });
 
   it("refuses what the provider cannot change live, before applying anything", async () => {

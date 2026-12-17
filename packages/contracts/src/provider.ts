@@ -120,6 +120,14 @@ export const ProviderCapabilities = z.object({
    */
   projectModels: z.boolean().optional(),
   /**
+   * An idle session can release its resident process and resume the same conversation from its
+   * resume token on the next send (`ProviderSession.suspend`, #99): the runner suspends it after
+   * `SessionOptions.idleSuspendMs` idle, never during a turn, an open approval or question, a
+   * running subagent or other background work. False or absent: the process stays for the
+   * session's whole life, as resume alone still allows a restart to reopen it.
+   */
+  resumable: z.boolean().optional(),
+  /**
    * How a benched model can be health-probed again without a real turn (#80):
    * - `one-shot`: a minimal tool-less request through the provider's utility model
    *   (`provider.oneShot`), which reaches the model's endpoint (OpenCode shares one server).
@@ -129,6 +137,14 @@ export const ProviderCapabilities = z.object({
    * (re-probed only as its cooldown grows) and no session switches back up to it on health.
    */
   healthProbe: z.enum(["one-shot", "catalog"]).optional(),
+  /**
+   * Background commands are available to sessions on this provider (#86): either the provider
+   * moves a timed-out foreground shell command to the background itself instead of killing it
+   * (OpenCode), or the session reaches CodeDen's `run_background` MCP tool and the runner owns
+   * the process tree (§7.1). False or absent: neither — foreground commands stay the provider's
+   * own (and die at its timeout), and the tool is hidden for its sessions.
+   */
+  backgroundShell: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -437,6 +453,13 @@ export const SessionOptions = z.object({
    * (the session's project turned it off, `Project.agentCiEnv`, §4.2). Absent means true.
    */
   ciEnv: z.boolean().optional(),
+  /**
+   * How long this session may sit idle (no turn running) before the runner suspends its process
+   * (#99, `capabilities.resumable`): `ProviderSession.suspend` releases it and the next send
+   * resumes the same conversation. 0 suspends never (exempt roles, the setting off). Absent: the
+   * runner's own default applies.
+   */
+  idleSuspendMs: z.int().nonnegative().optional(),
   /** Extra directories the agent may read/write. */
   additionalDirectories: z.array(z.string()).default([]),
   /**
@@ -469,7 +492,9 @@ export const SessionOptions = z.object({
    * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
    * reads and ordinary work there ask at every level), because the classifier cannot tell a
    * sibling project's training block from its worktree folder. Its own workspace and
-   * artifacts are unaffected. Omitted unless the model is known to may train.
+   * artifacts are unaffected. Omitted unless the model is known to may train. A live model
+   * switch refreshes it (`session.configure`'s `modelMayTrain`), so the policy never gates
+   * on the label the session opened with (#94 review).
    */
   modelMayTrain: z.boolean().optional(),
 });

@@ -7,6 +7,7 @@ import {
 import { CommandError } from "../errors";
 import { cwdMissing } from "../git/exec";
 import type { ProcessSupervisor } from "../process/supervisor";
+import { runMinecraftSmoke } from "./minecraft-smoke";
 
 /**
  * A session's project checks (§9 Project checks), run one at a time per session at the
@@ -14,7 +15,9 @@ import type { ProcessSupervisor } from "../process/supervisor";
  * ended and the end of its output; `check.cancel` (and `session.stop`) kills it. A check ends
  * when its own process exits, taking what it left running in the background with it
  * (`RunShellOptions.endTree`, which its result doesn't wait for); its timeout and `check.cancel`
- * always end it and free the session's slot. The server decides what runs, from the checks it
+ * always end it and free the session's slot. A Minecraft smoke check (#104) instead boots its
+ * server argv without a shell, waits for the ready text and stops it on stdin, its whole tree
+ * killed on any path (`minecraft-smoke.ts`). The server decides what runs, from the checks it
  * froze on the session; nothing here reads `.codeden/project.json`.
  */
 export class CheckRunner {
@@ -30,13 +33,33 @@ export class CheckRunner {
     if (this.running.has(cmd.sessionId)) {
       throw new CommandError("check_running", "A check is already running for this session");
     }
+    if (cmd.minecraft && cmd.command) {
+      throw new CommandError(
+        "check_invalid",
+        "A check is either a shell command or a Minecraft smoke check, not both",
+      );
+    }
+    if (!cmd.minecraft && !cmd.command) {
+      throw new CommandError("check_invalid", "A check needs a command or a Minecraft smoke check");
+    }
     const abort = new AbortController();
     this.running.set(cmd.sessionId, abort);
     const started = Date.now();
     let output = "";
     let total = 0;
     try {
-      const result = await this.supervisor.runShell(cmd.command, {
+      if (cmd.minecraft) {
+        return await runMinecraftSmoke({
+          supervisor: this.supervisor,
+          cwd: cmd.cwd,
+          config: cmd.minecraft,
+          timeoutMs: cmd.timeoutMs,
+          signal: abort.signal,
+          // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
+          env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
+        });
+      }
+      const result = await this.supervisor.runShell(cmd.command as string, {
         cwd: cmd.cwd,
         timeoutMs: cmd.timeoutMs,
         // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
@@ -62,6 +85,11 @@ export class CheckRunner {
     } finally {
       if (this.running.get(cmd.sessionId) === abort) this.running.delete(cmd.sessionId);
     }
+  }
+
+  /** Whether a check runs for this session now (idle suspension must not cut under it, #99). */
+  isBusy(sessionId: string): boolean {
+    return this.running.has(sessionId);
   }
 
   /** Kill the session's running check; false when none runs. */

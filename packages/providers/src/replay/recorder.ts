@@ -18,6 +18,7 @@ export class RecordingSession implements ProviderSession {
   private readonly preamble: AgentEvent[] = [];
   private readonly turns: ReplayTurn[] = [];
   readonly steer?: (input: UserInput) => Promise<void>;
+  readonly suspend?: () => Promise<void>;
 
   constructor(
     private readonly inner: ProviderSession,
@@ -29,6 +30,7 @@ export class RecordingSession implements ProviderSession {
     },
   ) {
     if (inner.steer) this.steer = (input) => inner.steer?.(input) ?? Promise.resolve();
+    if (inner.suspend) this.suspend = () => inner.suspend?.() ?? Promise.resolve();
     void this.pump();
   }
 

@@ -10,7 +10,12 @@ import {
   refComponent,
   restoreFiles,
 } from "../src/git/checkpoints";
-import { diff as gitDiff, status as gitStatus } from "../src/git/ops";
+import {
+  diff as gitDiff,
+  status as gitStatus,
+  mergeConflicts,
+  parseMergeTreeConflicts,
+} from "../src/git/ops";
 import { makeRepo, removeDir, sh, tempDir, write } from "./helpers";
 
 const repos: string[] = [];
@@ -249,6 +254,62 @@ describe("git.diff and git.status", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("git.conflicts (merge-tree enumeration, #130)", () => {
+  it("lists only actual conflicts: clean one-sided touches on either side are not listed", async () => {
+    const dir = repo({ "app.ts": "base\n", "snap.json": "v1\n", "design.md": "d1\n" });
+    sh(dir, "switch", "-qc", "feature");
+    write(dir, "app.ts", "feature\n");
+    write(dir, "design.md", "feature-design\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "feature");
+    sh(dir, "switch", "-q", "main");
+    write(dir, "app.ts", "main\n");
+    write(dir, "snap.json", "v2-main-only\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "main work");
+
+    // app.ts conflicts both-sided; snap.json changed on main only and design.md on the
+    // feature side only — both merge cleanly and must not be listed.
+    const out = await mergeConflicts({
+      name: "git.conflicts",
+      cwd: dir,
+      baseRef: "main",
+      headRef: "feature",
+    });
+    expect(out.paths).toEqual(["app.ts"]);
+  });
+
+  it("lists a one-sided modify/delete conflict, and leaves the worktree/index untouched", async () => {
+    const dir = repo({ "design.md": "d1\n", "app.ts": "base\n" });
+    sh(dir, "switch", "-qc", "feature");
+    write(dir, "design.md", "feature-edit\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "feature edits design");
+    sh(dir, "switch", "-q", "main");
+    sh(dir, "rm", "-q", "design.md");
+    sh(dir, "commit", "-q", "-m", "main deletes design");
+    const before = userState(dir);
+
+    const out = await mergeConflicts({
+      name: "git.conflicts",
+      cwd: dir,
+      baseRef: "main",
+      headRef: "feature",
+    });
+    expect(out.paths).toEqual(["design.md"]);
+    expect(userState(dir)).toEqual(before);
+  });
+
+  it("parses merge-tree output sections (tree line, paths, blank, messages)", () => {
+    expect(
+      parseMergeTreeConflicts(
+        "abc123\napp.ts\ndesign.md\n\nCONFLICT (content): Merge conflict in app.ts\n",
+      ),
+    ).toEqual(["app.ts", "design.md"]);
+    expect(parseMergeTreeConflicts("abc123\n\n")).toEqual([]);
   });
 });
 

@@ -12,6 +12,18 @@ import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
 import { fetchPullRequests, type GqlPullRequest, toGithubPr } from "./graphql";
 import { BODY_LIMIT, fillNewComments, unapplied } from "./issues";
+import {
+  ACTIVE_INTERVAL_MS,
+  deterministicJitterMs,
+  IDLE_INTERVAL_MS,
+  MIN_RATE_LIMIT_BACKOFF_MS,
+  type PrRefreshTier,
+  paceMultiplier,
+  RESET_STAGGER_WINDOW_MS,
+  refreshDue,
+  STAGGER_WINDOW_MS,
+  SYNC_TICK_MS,
+} from "./pacing";
 import type { GithubStore, SyncState } from "./store";
 
 export interface GithubSyncDeps {
@@ -26,6 +38,11 @@ export interface GithubSyncDeps {
   activeIntervalMs?: number;
   /** How often the scheduler checks for due projects (default 5 s). */
   tickMs?: number;
+  /**
+   * Per-project reschedule jitter in `[0, windowMs)` (default: deterministic per project and
+   * poll, from `pacing.ts`). Injectable so tests never depend on a random spread.
+   */
+  jitterMs?: (projectId: string, sequence: number, windowMs: number) => number;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -60,7 +77,7 @@ export class GithubSync {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), this.deps.tickMs ?? 5_000);
+    this.timer = setInterval(() => this.tick(), this.deps.tickMs ?? SYNC_TICK_MS);
     this.timer.unref();
     setImmediate(() => this.tick());
   }
@@ -96,12 +113,17 @@ export class GithubSync {
   status(projectId: string): GithubSyncStatus {
     const state = this.deps.store.syncState(projectId);
     const schedule = this.schedules.get(projectId);
+    const resetAt = state.rateLimitedUntil ? Date.parse(state.rateLimitedUntil) : NaN;
+    const rateLimited = Number.isFinite(resetAt) && resetAt > this.now();
     return {
       projectId,
       lastSyncAt: state.lastSyncAt,
+      lastSuccessfulSyncAt: state.lastSyncAt,
       lastError: state.lastError,
-      intervalMs: schedule?.intervalMs ?? this.idleMs(),
+      intervalMs: schedule?.intervalMs ?? this.stretchedIdleMs(),
       nextSyncAt: schedule ? new Date(Math.max(schedule.nextAt, this.now())).toISOString() : null,
+      rateLimited,
+      rateLimitResetAt: rateLimited ? state.rateLimitedUntil : null,
     };
   }
 
@@ -141,17 +163,26 @@ export class GithubSync {
       if (!state.baselineAt) await this.baseline(projectId, repo, state, stale);
       else await this.incremental(projectId, repo, state, schedule.ticks, stale);
       state.lastError = null;
+      // A successful poll is no longer paused for a limit, even a manual one.
+      state.rateLimitedUntil = null;
+      state.lastSyncAt = new Date(this.now()).toISOString();
       schedule.failures = 0;
       schedule.ticks++;
-      schedule.intervalMs = this.hasActiveSessionPr(projectId)
-        ? (this.deps.activeIntervalMs ?? 15_000)
-        : this.idleMs();
-      schedule.nextAt = this.now() + schedule.intervalMs;
+      const baseMs = this.hasActiveSessionPr(projectId) ? this.activeMs() : this.idleMs();
+      schedule.intervalMs = baseMs * this.pace();
+      schedule.nextAt =
+        this.now() +
+        schedule.intervalMs +
+        this.jitter(projectId, schedule.ticks, STAGGER_WINDOW_MS);
     } catch (error) {
       schedule.failures++;
       state.lastError = errorMessage(error);
       if (error instanceof GithubRateLimitError) {
-        schedule.nextAt = Math.max(error.resetAt, this.now() + 60_000);
+        const resetAt = Math.max(error.resetAt, this.now() + MIN_RATE_LIMIT_BACKOFF_MS);
+        state.rateLimitedUntil = new Date(resetAt).toISOString();
+        // Jittered past the reset: projects must not stampede back together at reset time.
+        schedule.nextAt =
+          resetAt + this.jitter(projectId, schedule.failures, RESET_STAGGER_WINDOW_MS);
       } else if (error instanceof GithubNotConnectedError) {
         schedule.nextAt = this.now() + 5 * 60_000;
       } else {
@@ -161,7 +192,8 @@ export class GithubSync {
       }
       throw error;
     } finally {
-      state.lastSyncAt = new Date(this.now()).toISOString();
+      // One save per attempt (success or failure), through the store's busy retry: a backoff
+      // must never amplify writes while the database is contended.
       if (!stale()) this.deps.store.saveSyncState(projectId, state);
     }
   }
@@ -298,11 +330,26 @@ export class GithubSync {
     const open = this.deps.store.prs(projectId, "open");
     const refresh = new Set(changedPrs);
     const sessionBranches = this.sessionBranches(projectId);
+    const sessions = new Map(this.deps.store.projectSessions(projectId).map((s) => [s.id, s]));
+    const pace = this.pace();
     for (const pr of open) {
+      if (changedPrs.has(pr.number)) continue; // the listing changed it: always refresh
       const unsettled = pr.checks.state === "pending" || pr.mergeable === "unknown";
       // An unlinked PR whose head branch a session now works on is linked on this poll.
       const linkable = pr.sessionId === null && sessionBranches.has(pr.headBranch);
-      if (unsettled || linkable || pr.sessionId !== null || tick % 4 === 0) refresh.add(pr.number);
+      const session = pr.sessionId ? sessions.get(pr.sessionId) : undefined;
+      const tier: PrRefreshTier = linkable
+        ? "linkable"
+        : unsettled
+          ? pr.sessionId !== null
+            ? "unsettled-linked"
+            : "unsettled-unlinked"
+          : pr.sessionId !== null
+            ? session !== undefined && !ENDED.has(session.status)
+              ? "session-linked"
+              : "idle-linked"
+            : "unlinked";
+      if (refreshDue(projectId, tier, tick, pace)) refresh.add(pr.number);
     }
     if (refresh.size > 0) {
       const fetched = await fetchPullRequests(this.deps.client, repo.owner, repo.repo, [
@@ -314,7 +361,9 @@ export class GithubSync {
         events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer }));
       }
     }
-    await fillNewComments(this.deps, repo, events);
+    // Under quota pressure the comment bodies are shed first: as on a fill error, the event
+    // degrades to an `issue.updated` carrying the new count.
+    await fillNewComments(this.deps, repo, events, { skip: pace > 1 });
     const fresh = unapplied(this.deps.store, events);
     // No await between the check and the append: a repository change can't slip in between.
     if (stale()) return;
@@ -367,7 +416,30 @@ export class GithubSync {
   }
 
   private idleMs(): number {
-    return this.deps.idleIntervalMs ?? 60_000;
+    return this.deps.idleIntervalMs ?? IDLE_INTERVAL_MS;
+  }
+
+  private activeMs(): number {
+    return this.deps.activeIntervalMs ?? ACTIVE_INTERVAL_MS;
+  }
+
+  /** Current quota pace from the client's last reported headers (1 = unstretched). */
+  private pace(): number {
+    const snapshot =
+      typeof this.deps.client.rateLimitState === "function"
+        ? this.deps.client.rateLimitState()
+        : null;
+    return paceMultiplier(snapshot, this.now());
+  }
+
+  private stretchedIdleMs(): number {
+    return this.idleMs() * this.pace();
+  }
+
+  private jitter(projectId: string, sequence: number, windowMs: number): number {
+    return this.deps.jitterMs
+      ? this.deps.jitterMs(projectId, sequence, windowMs)
+      : deterministicJitterMs(projectId, sequence, windowMs);
   }
 
   private now(): number {

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
+import { IncomeGoal } from "./income-goal";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -373,6 +374,23 @@ export const Settings = z.object({
         .union([z.literal("auto"), z.int().min(1).max(ACTIVE_TURNS_MAX)])
         .default("auto"),
       /**
+       * Minutes an idle provider session's process is kept before the runner suspends it (#99):
+       * the process ends, the conversation resumes from its token on the next message. 0 turns
+       * suspension off entirely. Applies to sessions as they open or resume.
+       */
+      providerIdleSuspendMinutes: z.int().min(0).max(1440).default(15),
+      /**
+       * Roles whose sessions are never suspended (#99): the orchestrator and PMs are the control
+       * plane, so their processes stay resident by default.
+       */
+      providerIdleSuspendExemptRoles: z.array(Role).default(["orchestrator", "pm"]),
+      /**
+       * Free memory (MiB) the runner keeps in reserve on its own machine (#99): below it, idle
+       * sessions are suspended longest-idle first, ahead of the minutes above. 0 turns the
+       * memory-pressure trigger off. Pushed to runners on connect.
+       */
+      providerIdleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).default(4096),
+      /**
        * Compact a session by itself when its context grows too large (#90, §7.1 Compaction): the
        * compaction is an ordinary turn of its own, so its cost lands in the usage ledger like any
        * other. Both parts are off until the user sets them, so nothing changes for sessions whose
@@ -446,6 +464,12 @@ export const Settings = z.object({
       nativeBrowser: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * The Control page income goal (#37): the owner's target and the latest figure they pasted
+   * from their source. Non-secret (amounts and a source name, never a credential), changed
+   * only through the owner's HTTP endpoints; no agent tool reaches it.
+   */
+  incomeGoal: IncomeGoal.prefault({}),
   /** First-run setup (§14): set once the user finishes the detection checklist. */
   setup: z
     .object({

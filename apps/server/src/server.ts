@@ -236,6 +236,8 @@ async function startOwnedServer(
     mcpUpstreamUrl: () => `http://127.0.0.1:${port}/mcp`,
     // Sandboxed runners reach the same MCP handler over their link (`/mcp` stays loopback).
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
+    // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
+    idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);
@@ -335,6 +337,7 @@ async function startOwnedServer(
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
   services.autoCompact.start();
+  services.backgrounds.start();
   services.delegate.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
@@ -512,6 +515,7 @@ async function startOwnedServer(
       services.limited.stop();
       services.checksLoop.stop();
       services.autoCompact.stop();
+      services.backgrounds.stop();
       services.delegate.stop();
       services.inboxSettler.stop();
       services.updates.stop();

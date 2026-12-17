@@ -83,5 +83,7 @@ export const githubSyncState = sqliteTable("github_sync_state", {
   baselineAt: text("baseline_at"),
   lastSyncAt: text("last_sync_at"),
   lastError: text("last_error"),
+  /** ISO time GitHub's rate-limit window resets while sync is paused; null otherwise. */
+  rateLimitedUntil: text("rate_limited_until"),
   updatedAt: text("updated_at").notNull(),
 });

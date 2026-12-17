@@ -11,6 +11,8 @@ import {
   type GithubPrDiff,
   type GithubPrsResponse,
   isFactoryMode,
+  type MergeFixReport,
+  type MergeFixRun,
   type MergePrRequest,
   type MergePrResponse,
   type Notice,
@@ -52,6 +54,7 @@ import { GithubClient } from "./client";
 import { PrFollowUp } from "./follow-up";
 import { fetchPullRequests } from "./graphql";
 import * as issues from "./issues";
+import { MergeFixService, type MergeFixSessionPort } from "./merge-fix-service";
 import { PrFilesCache, readPrInfo, withoutPatch } from "./pr-files";
 import {
   type CreatePullRequestInput,
@@ -110,9 +113,13 @@ export interface GithubServiceDeps extends RunnerDeps {
   /** `fetch` for Octokit and the API base URL (tests point them at a fake GitHub). */
   fetch?: typeof fetch;
   baseUrl?: string;
+  /** Session starter for merge-fix runs (#130); container wires the real session service. */
+  mergeFixSessions?: MergeFixSessionPort;
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
+  /** Reschedule jitter override for tests (default: deterministic per project, see pacing.ts). */
+  syncJitterMs?: (projectId: string, sequence: number, windowMs: number) => number;
   /** The PM notice rail for the work queue's send-to-PM action (created after GitHub). */
   pmRail?: () => WorkQueuePmRail;
   /** The factory rail for the work queue's start-factory-item action. */
@@ -131,6 +138,8 @@ export class GithubService {
   readonly client: GithubClient;
   readonly data: GithubStore;
   readonly sync: GithubSync;
+  /** Autogo merge-conflict fixing (#130): the owner's conflicting Merge click and its runs. */
+  readonly mergeFix: MergeFixService;
   private readonly followUp: PrFollowUp;
   private readonly reviewInbox: PrReviewInbox;
   private readonly prFiles: PrFilesCache;
@@ -148,6 +157,7 @@ export class GithubService {
       projects: () => deps.projects.list(),
       idleIntervalMs: deps.idleIntervalMs,
       activeIntervalMs: deps.activeIntervalMs,
+      jitterMs: deps.syncJitterMs,
       log: deps.log,
     });
     this.followUp = new PrFollowUp({
@@ -161,6 +171,21 @@ export class GithubService {
     });
     this.reviewInbox = new PrReviewInbox({ inbox: deps.inbox, repo: deps.repo });
     this.prFiles = new PrFilesCache(this.client);
+    this.mergeFix = new MergeFixService({
+      db: deps.db,
+      store: deps.store,
+      repo: deps.repo,
+      projects: deps.projects,
+      runner: deps.runner,
+      runners: deps.runners,
+      github: {
+        getPrStatus: (projectId, number) => this.getPrStatus(projectId, number),
+        mergePr: (id, req) => this.mergePr(id, req),
+        commentOnIssue: (projectId, number, body) => this.commentOnIssue(projectId, number, body),
+      },
+      ...(deps.mergeFixSessions ? { sessions: deps.mergeFixSessions } : {}),
+      log: deps.log,
+    });
   }
 
   /**
@@ -169,6 +194,7 @@ export class GithubService {
    * was already closed when it starts resolve now.
    */
   start(opts: { sync?: boolean } = {}): void {
+    this.mergeFix.start();
     this.unsubscribe ??= this.deps.store.subscribe((events) => {
       this.followUp.onEvents(events);
       this.linkSoon(events);
@@ -215,6 +241,7 @@ export class GithubService {
   }
 
   stop(): void {
+    this.mergeFix.stop();
     this.sync.stop();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
@@ -337,6 +364,7 @@ export class GithubService {
       deletions: info.deletions,
       changedFiles: info.changedFiles,
       mergeState: PrMergeState.parse(info.mergeableState),
+      mergeFix: this.mergeFix.latestForPr(projectId, number),
       files: files.map(withoutPatch),
     };
   }
@@ -374,6 +402,26 @@ export class GithubService {
     return { headSha: info.headSha, changedFiles: info.changedFiles, files };
   }
 
+  /**
+   * The owner's Merge click (`POST /api/prs/:id/merge`, #130): a conflicting PR starts (or
+   * rejoins) its one merge-fix run instead of a doomed merge attempt; anything else merges
+   * through the normal rail. Factory/internal merges keep using {@link mergePr} directly.
+   */
+  async requestMerge(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
+    const { projectId, number } = this.parsePrId(prId);
+    const pr = await this.getPrStatus(projectId, number);
+    if (pr.state === "open" && pr.mergeable === "conflicting") {
+      const mergeFix = await this.mergeFix.requestFix(pr, req);
+      return { merged: false, sha: null, mergeFix };
+    }
+    return this.mergePr(prId, req);
+  }
+
+  /** A fixer session's progress report (`report_merge_fix`, #130). */
+  reportMergeFix(sessionId: string, report: MergeFixReport): Promise<MergeFixRun | null> {
+    return this.mergeFix.report(sessionId, report);
+  }
+
   /** Merge a PR (squash by default); the merge follow-up runs from the `pr.merged` event. */
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
@@ -409,8 +457,15 @@ export class GithubService {
         "read_only",
       );
     }
+    // A fixer never pushes past its stops (#130): a reported or worktree-detected protected
+    // conflict, unresolved paths, or a PR that closed/merged under it refuses the push here,
+    // before the runner is asked to push anything.
+    const refusal = await this.mergeFix.pushRefusal(session.id);
+    if (refusal) throw conflict(refusal.message, refusal.code);
     const repo = this.githubRepo(session.projectId);
     const result = await createPullRequest(this.prDeps(), session, repo, input);
+    if (result.forcePushed) await this.mergeFix.noteForcePushed(session.id);
+    else this.mergeFix.notePushed(session.id);
     if (session.projectId) this.sync.soon(session.projectId);
     return result;
   }
@@ -634,10 +689,11 @@ export class GithubService {
       };
     }
     const sync = this.data.syncState(project.id);
+    const paused = sync.rateLimitedUntil !== null && Date.parse(sync.rateLimitedUntil) > nowMs;
     const syncState =
       sync.lastSyncAt === null
         ? "never_synced"
-        : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+        : paused || nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
           ? "stale"
           : "synced";
     return {

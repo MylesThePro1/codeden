@@ -32,6 +32,11 @@ export interface RunShellOptions {
    * that: it may come a moment before they are gone.
    */
   endTree?: boolean;
+  /**
+   * Told the shell's pid and life right after spawn (synchronously, before `runShell` returns):
+   * a caller that owns the tree beyond the run (background commands, #86) kills it by both.
+   */
+  onSpawn?: (pid: number, life: ProcessLife) => void;
 }
 
 /**
@@ -107,6 +112,7 @@ export class ProcessSupervisor {
         stdio: ["ignore", "pipe", "pipe"],
         label: opts.label ?? command,
       });
+      if (child.pid !== undefined) opts.onSpawn?.(child.pid, life);
       let timedOut = false;
       let cancelled = false;
       let exited = false;

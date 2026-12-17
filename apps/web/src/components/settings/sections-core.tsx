@@ -146,6 +146,36 @@ export function GeneralSettings() {
           />
         </SettingRow>
         <SettingRow
+          label="Suspend idle sessions after (minutes)"
+          help="Frees the memory of idle sessions; zero keeps every process."
+          hint="After this long with no turn running, a session's agent process ends and resumes from its conversation on your next message. Never during a turn, an approval, a question or background work. The orchestrator and project managers are exempt. Applies as sessions open or resume."
+        >
+          <NumberField
+            aria-label="Suspend idle sessions after (minutes)"
+            min={0}
+            max={1440}
+            value={settings.sessions.providerIdleSuspendMinutes}
+            onChange={(n) => update({ sessions: { providerIdleSuspendMinutes: n } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Idle suspension memory reserve (MiB)"
+          help="Below this free memory, idle sessions suspend oldest first; zero turns that off."
+          hint="When the computer's free memory falls below this reserve, idle sessions are suspended longest-idle first, ahead of the minutes above. Pushed to runners when they connect."
+        >
+          <NumberField
+            aria-label="Idle suspension memory reserve (MiB)"
+            min={0}
+            max={1048576}
+            value={settings.sessions.providerIdleSuspendMemoryReserveMiB}
+            onChange={(n) => update({ sessions: { providerIdleSuspendMemoryReserveMiB: n } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
           label="Auto-compact at"
           help="After a turn, compact a session when its context reaches this share of its window."
           hint="Provider default: the provider compacts at its own limit, and factory scout rounds compact at 60,000 tokens or half the window, whichever is smaller. A share here replaces that rule wherever CodeDen decides when to compact, and shows as a marker on a session's context meter. The compaction is a turn of its own, so its cost shows in usage like any other."

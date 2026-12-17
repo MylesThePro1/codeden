@@ -352,7 +352,9 @@ function ownFolders(ctx: PathContext): string[] {
   const home = ctx.codedenHome;
   if (!home) return [];
   const p = pathApi(ctx);
-  const below = (root: string) => insideLike(root, home, ctx) && !samePath(root, home, ctx);
+  // `sameLike`, not `samePath`: a root spelled as the home itself (`CODEDE~1`, `.codeden.`)
+  // is the home, not a folder below it, so it opens nothing (#94 review).
+  const below = (root: string) => insideLike(root, home, ctx) && !sameLike(root, home, ctx);
   const artifacts =
     ctx.reading && ctx.artifactsDir && below(p.dirname(p.resolve(ctx.artifactsDir)))
       ? [ctx.artifactsDir]
