@@ -22,7 +22,7 @@ import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { budgetExceeded } from "./factory/policy";
-import { runnerAudit } from "./factory/runner-audit";
+import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
@@ -44,6 +44,7 @@ import {
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { Checkout } from "./preview/checkout";
 import { FactoryPreviews } from "./preview/preview";
+import { readProjectConfig } from "./projects/project-config";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
@@ -59,6 +60,7 @@ import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
@@ -437,6 +439,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
   });
+  // One set of heavy-build slots per project: session checks and the factory's merge-gate
+  // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.
+  const buildLanes = new BuildLanes((projectId) => {
+    try {
+      const project = projects.get(projectId);
+      return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+    } catch {
+      return DEFAULT_BUILD_LIMIT;
+    }
+  });
   const checksLoop = new ChecksLoop({
     db: opts.db,
     store: opts.store,
@@ -451,6 +463,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    lanes: buildLanes,
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
@@ -681,6 +694,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
+    runCheck: runnerCheck(sessionRepo, runners, sandboxes),
+    lanes: buildLanes,
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
     log: opts.log,

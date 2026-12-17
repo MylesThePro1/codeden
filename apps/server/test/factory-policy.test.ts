@@ -457,6 +457,53 @@ describe("merge checks (§10.1 step 4)", () => {
     ).toEqual(["security"]);
   });
 
+  it("runs the project's checks on the Tests check when the gate uses them (#105)", () => {
+    const tests = (patch: Partial<Parameters<typeof checks>[0]>) =>
+      checks(patch).checks.find((c) => c.name === "tests");
+    const gate = (result: { ok: boolean; detail: string } | null, commands = ["pnpm test"]) => ({
+      mode: "instead" as const,
+      commands,
+      result,
+      waiting: null,
+    });
+    // Off (absent): today's check, unchanged.
+    expect(tests({})).toMatchObject({ state: "pass", detail: "1 test files changed" });
+    // Passing: the usual detail, plus the project checks.
+    expect(
+      tests({ projectChecks: gate({ ok: true, detail: "1 project check passed" }) }),
+    ).toMatchObject({ state: "pass", detail: "1 test files changed; Project checks passed (1)" });
+    // Failing: the failing command is named, with its output.
+    expect(
+      tests({
+        projectChecks: gate({
+          ok: false,
+          detail: "Project check failed: `pnpm test` (exit 1): 2 tests failed",
+        }),
+      }),
+    ).toMatchObject({
+      state: "fail",
+      detail: "Project check failed: `pnpm test` (exit 1): 2 tests failed",
+    });
+    // Running: pending, with its place in the build line.
+    expect(
+      tests({
+        projectChecks: {
+          ...gate(null),
+          waiting: "Waiting for a build slot (next in line)",
+        },
+      }),
+    ).toMatchObject({ state: "pending", detail: "Waiting for a build slot (next in line)" });
+    // Opted in, nothing configured: said, never a silent pass.
+    expect(tests({ projectChecks: gate(null, []) })).toMatchObject({
+      state: "skipped",
+      detail: "Project checks are not configured in .codeden/project.json",
+    });
+    // A real test-adequacy failure is never hidden by the project checks' state.
+    expect(
+      tests({ pr: pr({ files: ["src/counter.ts"] }), projectChecks: gate(null, []) }),
+    ).toMatchObject({ state: "fail" });
+  });
+
   it("escalate changes to protected areas instead of merging", () => {
     const r = checks({ pr: pr({ files: ["src/auth/session.ts", "test/a.test.ts"] }) });
     expect(r.outcome).toBe("escalate");
