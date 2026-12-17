@@ -73,4 +73,54 @@ describe("slow OpenCode start-up", () => {
     while (!closed() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
     expect(closed()).toBe(true);
   });
+
+  it("names the step, elapsed, budget and attempt when both windows run out", async () => {
+    vi.stubEnv("FAKE_OPENCODE_MODE", "hang");
+    const error = await OpenCodeServer.start(fakeOpenCode, {
+      cwd: dir,
+      startTimeoutMs: 100,
+      startRetryTimeoutMs: 200,
+    }).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toMatch(/did not start within 100ms, then 200ms more/);
+    expect(error?.message).toContain("step=serve-ready");
+    expect(error?.message).toContain("elapsed=");
+    expect(error?.message).toContain("budget=");
+    expect(error?.message).toContain("attempt=2/2");
+    expect(error?.message).toMatch(/retry/i);
+  });
+
+  it("reports the retry window through onStartAttempt as it begins", async () => {
+    vi.stubEnv("FAKE_OPENCODE_URL_DELAY_MS", "400");
+    const attempts: Array<{ step: string; elapsedMs: number; attempt: number }> = [];
+    const server = await OpenCodeServer.start(fakeOpenCode, {
+      cwd: dir,
+      startTimeoutMs: 100,
+      startRetryTimeoutMs: 5_000,
+      onStartAttempt: (info) => attempts.push(info),
+    });
+    servers.push(server);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toMatchObject({ step: "serve-ready", attempt: 2 });
+    expect(attempts[0]?.elapsedMs).toBeGreaterThanOrEqual(100);
+  });
+
+  it("keeps concurrent private servers isolated: distinct processes, urls and configs", async () => {
+    const [a, b] = await Promise.all([
+      OpenCodeServer.start(fakeOpenCode, { cwd: dir, config: { marker: "a" } }),
+      OpenCodeServer.start(fakeOpenCode, { cwd: dir, config: { marker: "b" } }),
+    ]);
+    servers.push(a, b);
+    expect(a.pid).toBeDefined();
+    expect(b.pid).not.toBe(a.pid);
+    expect(a.url).not.toBe(b.url);
+    const entries = starts().map((e) => e as { config?: { marker?: string } });
+    expect(entries.map((e) => e.config?.marker).sort()).toEqual(["a", "b"]);
+    await a.close();
+    // Closing one private server leaves the other serving (no shared process to bleed through).
+    expect(a.exited).toBe(true);
+    expect(b.exited).toBe(false);
+  });
 });

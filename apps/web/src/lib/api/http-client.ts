@@ -238,6 +238,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     async archiveProject(id) {
       await call("DELETE", `/projects/${enc(id)}`);
     },
+    async deleteProjectFolder(id, confirmation) {
+      await post(`/projects/${enc(id)}/delete-folder`, { confirmation });
+    },
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
     dailyControlSummary: () => get("/control/daily-summary", (v) => DailyControlSummary.parse(v)),
@@ -314,6 +317,12 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       ),
     listProjectChecks: (id) =>
       get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v)),
+    applyProjectTypeSnippet: (id, snippet, replaceChecks) =>
+      post(
+        `/projects/${enc(id)}/project-type/apply`,
+        { snippet, replaceChecks: replaceChecks ?? false },
+        (v) => ProjectChecksResponse.parse(v),
+      ),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,
     remoteImageUrl: async (url) => {

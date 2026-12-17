@@ -14,6 +14,9 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "deadcode": "knip",
+    "duplication": "jscpd --config jscpd.json",
+    "ratchet": "node scripts/ratchets.mjs",
     "test:slow": "vitest run --mode slow",
     "e2e": "pnpm build && pnpm --filter @codeden/web e2e",
     "desktop:dev": "pnpm --filter @codeden/web build && pnpm --filter @codeden/desktop build && pnpm --filter @codeden/desktop dev",
@@ -26,6 +29,8 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
     "@types/node": "^24.19.2",
+    "jscpd": "^5.4.3",
+    "knip": "^6.56.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"

@@ -54,21 +54,29 @@ export {
 } from "./util/locate";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
-export { powershell, system32, systemPowershell, systemTool } from "./util/powershell";
+export { onPath, powershell, system32, systemPowershell, systemTool } from "./util/powershell";
 export {
   defaultShell,
   quoteForShell,
+  type ShellArgsOptions,
   type ShellSyntax,
+  shellArgs,
   shellCommandLine,
   shellSyntax,
+  windowsShell,
 } from "./util/shell-command";
+export { shellEnv } from "./util/shell-env";
 export { inspectFile, shimTarget } from "./util/shim";
 export {
+  DEFAULT_PATHEXT,
   expandWindowsVars,
+  mergePathValues,
   parseRegQuery,
+  pathKey,
   type RefreshPathOptions,
   type RegistryPathReader,
   refreshProcessPath,
+  splitPathValue,
 } from "./util/system-path";
 export {
   assertWorkspaceReadable,

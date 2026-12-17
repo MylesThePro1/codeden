@@ -161,6 +161,30 @@ export function AdvancedSettings({
                 className="h-8 font-mono text-[12.5px]"
               />
             </FactoryRow>
+            <FactoryRow
+              label="Project checks in the merge gate"
+              htmlFor={`${id}-project-checks`}
+              help="Run .codeden/project.json's checks on the PR before merging."
+              hint={
+                "Off: not used. In addition: the project's checks and the audit command both run, so the gate takes both their times. Instead: the project's checks replace the audit command in the merge gate. They are frozen on each item when its builder starts, from the main checkout, so the PR can't change its own gate; they run in the project's maxConcurrentBuilds lane and their result shows on the Tests check, naming a failing command. A project with the setting on but no checks configured says so instead of passing silently."
+              }
+            >
+              <select
+                id={`${id}-project-checks`}
+                className={SELECT}
+                value={tuning.projectChecks}
+                onChange={(e) =>
+                  onTuningChange({
+                    ...tuning,
+                    projectChecks: e.target.value as typeof tuning.projectChecks,
+                  })
+                }
+              >
+                <option value="off">Off</option>
+                <option value="in-addition">In addition to the audit</option>
+                <option value="instead">Instead of the audit</option>
+              </select>
+            </FactoryRow>
           </FactoryGroup>
 
           <AgentsTuning

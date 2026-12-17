@@ -41,6 +41,7 @@ import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -101,6 +102,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   tokens: Pick<McpTokenStore, "revokeSession">;
   /** Writes the summary in a handoff's brief (§7.4); without it the brief quotes the last reply. */
   utility?: Pick<UtilityService, "handoffSummary">;
+  /**
+   * The pre-compaction memory flush (#84): distils staged entries before a compaction runs.
+   * Additive only — a flush that is off, empty or failing never changes compaction.
+   */
+  memory?: Pick<MemoryService, "flushBeforeCompaction">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
   /**
@@ -718,6 +724,9 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // The memory flush runs first (#84): it distils staged entries from the transcript as it
+    // stands, and never throws into the compaction (its own failures are noticed separately).
+    await this.deps.memory?.flushBeforeCompaction(session).catch(() => undefined);
     // A model picked but not yet applied runs this compaction (it runs on the loaded
     // provider session, not through the next message's pending-config step).
     await applyPendingConfig(this.deps.repo, this.runnerOf(id), session);

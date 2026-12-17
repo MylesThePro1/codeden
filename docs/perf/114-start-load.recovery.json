@@ -1,0 +1,75 @@
+{
+  "issue": 114,
+  "commit": "1d717c4383380d26148323a6f932986c4f37f1fd",
+  "sourceVersion": "0.13.2",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "cores": 12,
+    "availableParallelism": 12,
+    "memoryBytes": 34128322560,
+    "loadavg": [0, 0, 0]
+  },
+  "parallelStarts": 3,
+  "arms": [
+    {
+      "arm": "fake-concurrent",
+      "sessions": 30,
+      "failures": 1,
+      "timeoutFailures": 0,
+      "failureMessages": ["session failed: failed"],
+      "wallMs": 429546.3,
+      "startsPerMinute": 4.2,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 189950.6,
+        "p95": 267670.5,
+        "max": 273062.5
+      },
+      "boxCpuPct": 99.8,
+      "benchRssMb": 152.01
+    },
+    {
+      "arm": "serve-ready-concurrent",
+      "sessions": 30,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 8118.4,
+      "startsPerMinute": 221.7,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 6321.2,
+        "p95": 7118,
+        "max": 7162.7
+      },
+      "boxCpuPct": 100,
+      "benchRssMb": 153.26
+    },
+    {
+      "arm": "serve-ready-slow",
+      "sessions": 30,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 24891.5,
+      "startsPerMinute": 72.3,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 23688.9,
+        "p95": 24553.5,
+        "max": 24585
+      },
+      "boxCpuPct": 99.6,
+      "benchRssMb": 153.3
+    }
+  ],
+  "caveats": [
+    "One sample on a shared machine; repeat before comparing small deltas.",
+    "Box CPU is sampled from os.cpus() over each arm; per-child provider CPU/RSS is not attributed.",
+    "Fake arm provider is in-process; serve arms use the fake-opencode stub, not a real opencode binary.",
+    "Admission pinned at CODEDEN_PARALLEL_STARTS=3 (the 6-core default min(4,cores/2)); host cores may differ from the 6-core target.",
+    "Success-path latency is governed by the stub delay / Fake turn, not by the start budget; budgets only decide when a slow start fails."
+  ]
+}

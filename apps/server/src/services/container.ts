@@ -22,7 +22,7 @@ import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { budgetExceeded } from "./factory/policy";
-import { runnerAudit } from "./factory/runner-audit";
+import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
@@ -32,6 +32,7 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -43,6 +44,7 @@ import {
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { Checkout } from "./preview/checkout";
 import { FactoryPreviews } from "./preview/preview";
+import { readProjectConfig } from "./projects/project-config";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
@@ -58,6 +60,7 @@ import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
@@ -203,6 +206,8 @@ export interface AppServices {
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
+  /** Staged/durable project memory and its pre-compaction flush (#84). */
+  memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
@@ -324,6 +329,21 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
+  // The memory flush (#84): utility one-shots through the home runner (the shared OpenCode
+  // server included), its model gated at flush time; settings/providers read fresh per flush.
+  const memory = new MemoryService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    settings: () => opts.settings.get(),
+    providers: () => opts.runner.providers(),
+    oneShot: runnerMemoryOneShot(opts.runner),
+    // `usage` is created below; the flush only reads it when a compaction runs, by then it exists.
+    rateLimitWindows: () => usage.rateLimitWindows(),
+    inbox,
+    log: opts.log,
+  });
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
@@ -361,6 +381,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
       return {
@@ -411,11 +432,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     questions,
     tokens: mcpTokens,
     utility,
+    memory,
     sandboxes,
     projectChecks: redetector,
     turnLimit,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
+  });
+  // One set of heavy-build slots per project: session checks and the factory's merge-gate
+  // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.
+  const buildLanes = new BuildLanes((projectId) => {
+    try {
+      const project = projects.get(projectId);
+      return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+    } catch {
+      return DEFAULT_BUILD_LIMIT;
+    }
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -431,6 +463,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    lanes: buildLanes,
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
@@ -661,6 +694,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
+    runCheck: runnerCheck(sessionRepo, runners, sandboxes),
+    lanes: buildLanes,
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
     log: opts.log,
@@ -775,6 +810,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     inbox,
+    memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,
       repo: sessionRepo,

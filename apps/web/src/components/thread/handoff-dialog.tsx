@@ -8,24 +8,17 @@ import { ArrowRightLeft, Loader2 } from "lucide-react";
 import { useState } from "react";
 import {
   type Availability,
-  lowerFirst,
   type ModelChoice,
   providerAvailability,
 } from "@/components/composer/model-picker/logic";
-import { ModelPicker } from "@/components/composer/model-picker/model-picker";
-import { useEnabledProviders } from "@/components/composer/model-picker/use-model-settings";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { useRecheckSetup, useSession, useSetupStatus, useSnapshotData } from "@/lib/queries";
+  availabilityProblem,
+  ContinuationDialog,
+  continuationRequest,
+  useContinuationChoice,
+} from "@/components/thread/continuation-dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { useRecheckSetup, useSession } from "@/lib/queries";
 import { useHandoffBlocked, useHandoffSession } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
 
@@ -63,10 +56,9 @@ export function handoffTargetProblem(
   target: ProviderInfo | undefined,
   availability?: Availability,
 ) {
+  const notReady = availabilityProblem(target, availability);
+  if (notReady) return notReady;
   if (!target) return null;
-  if (availability && !availability.ready) {
-    return `${target.displayName} can't start sessions: ${lowerFirst(availability.reason ?? "Not ready")}.`;
-  }
   if (session.autonomy === "read_only" && !target.capabilities.readOnly) {
     return `${target.displayName} can't run read-only sessions. Change this session's permissions first.`;
   }
@@ -109,30 +101,22 @@ function HandoffForm({
   asked: string | null;
   onDone: () => void;
 }) {
-  const providers = useEnabledProviders(
-    useSnapshotData((s) => s.runner.providers, []),
-    session.provider,
+  const { providers, choice, setPicked, target, availability } = useContinuationChoice(
+    session,
+    asked,
+    initialHandoffChoice,
   );
-  const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
-  // Until the user picks, the default follows the setup checks as they arrive.
-  const [picked, setPicked] = useState<ModelChoice | null>(null);
-  const choice = picked ?? initialHandoffChoice(session, providers, asked, checks);
   const [note, setNote] = useState("");
   const handoff = useHandoffSession(session);
   const blocked = useHandoffBlocked(session);
   const recheck = useRecheckSetup();
-  const target = providers.find((p) => p.id === choice.provider);
   const name = target?.displayName ?? choice.provider;
-  const availability = providerAvailability(choice.provider, checks);
   const problem = blocked ?? handoffTargetProblem(session, target, availability);
   const submit = () => {
     if (problem || handoff.isPending) return;
     handoff.mutate(
       {
-        provider: choice.provider,
-        ...(choice.model ? { model: choice.model } : {}),
-        speed: choice.speed ?? null,
-        ...(choice.effort ? { effort: choice.effort } : {}),
+        ...continuationRequest(choice),
         ...(note.trim() ? { note: note.trim() } : {}),
       },
       { onSuccess: onDone },
@@ -140,97 +124,40 @@ function HandoffForm({
   };
 
   return (
-    <DialogContent className="sm:max-w-lg" data-testid="handoff-dialog">
-      <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
-          <ArrowRightLeft className="size-4 text-muted-foreground" /> Hand off this session
-        </DialogTitle>
-        <DialogDescription>
-          Continue the work in a new session, on any provider. It starts from this session's code (a
-          new branch with its uncommitted changes) and a brief of what was done. The conversation
-          itself isn't copied, and this session stays as it is.
-        </DialogDescription>
-      </DialogHeader>
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Label>Continue with</Label>
-          <div className="w-fit rounded-lg border border-border px-1 py-0.5">
-            <ModelPicker
-              providers={providers}
-              projectId={session.projectId}
-              value={choice}
-              onChange={setPicked}
-              disabled={handoff.isPending}
-            />
-          </div>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="handoff-note">
-            What should it do next?{" "}
-            <span className="font-normal text-muted-foreground">Optional</span>
-          </Label>
-          <Textarea
-            id="handoff-note"
-            value={note}
-            maxLength={HANDOFF_NOTE_MAX}
-            rows={3}
-            placeholder="Continue where it left off"
-            disabled={handoff.isPending}
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-          />
-        </div>
-        {problem && (
-          <p className="text-xs text-status-waiting" role="status">
-            {problem}
-          </p>
-        )}
-        {target && !blocked && !availability.ready && (
-          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-            <span>
-              {availability.command ? (
-                <>
-                  Run{" "}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono">
-                    {availability.command}
-                  </code>{" "}
-                  in a terminal, then check again.
-                </>
-              ) : (
-                "Set it up, then check again."
-              )}
-            </span>
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={recheck.isPending}
-              onClick={() => recheck.mutate()}
-            >
-              {recheck.isPending ? "Checking…" : "Check again"}
-            </Button>
-          </div>
-        )}
-        {handoff.isPending && (
+    <ContinuationDialog
+      testId="handoff-dialog"
+      icon={<ArrowRightLeft className="size-4 text-muted-foreground" />}
+      title="Hand off this session"
+      description="Continue the work in a new session, on any provider. It starts from this session's code (a new branch with its uncommitted changes) and a brief of what was done. The conversation itself isn't copied, and this session stays as it is."
+      pickerLabel="Continue with"
+      session={session}
+      providers={providers}
+      choice={choice}
+      onPick={setPicked}
+      pending={handoff.isPending}
+      fieldId="handoff-note"
+      fieldLabel="What should it do next?"
+      fieldValue={note}
+      fieldMax={HANDOFF_NOTE_MAX}
+      fieldPlaceholder="Continue where it left off"
+      onFieldChange={setNote}
+      onSubmit={submit}
+      onCancel={onDone}
+      problem={problem}
+      blocked={blocked}
+      target={target}
+      availability={availability}
+      rechecking={recheck.isPending}
+      onRecheck={() => recheck.mutate()}
+      pendingNote={
+        handoff.isPending ? (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
             Writing the handoff brief… This can take a few seconds.
           </p>
-        )}
-      </div>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button onClick={submit} disabled={problem !== null || handoff.isPending}>
-          {handoff.isPending && <Loader2 className="animate-spin" aria-hidden />}
-          Continue in new {name} session
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+        ) : undefined
+      }
+      submitLabel={`Continue in new ${name} session`}
+    />
   );
 }
