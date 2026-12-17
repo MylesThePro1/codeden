@@ -146,7 +146,9 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
 
     async sendMessage(sessionId, input, mode) {
       const active = running.get(sessionId);
-      if (active && mode === "queue") {
+      // Like the server: while a turn runs, a sent message waits in the queue; only steer
+      // reaches the running turn.
+      if (active && mode !== "steer") {
         queue.push(sessionId, { text: input.text, attachments: input.attachments ?? [] });
         return;
       }

@@ -22,6 +22,12 @@ type MockProjectApi = Pick<
 const NOT_GITHUB =
   "Docker sandboxes need a GitHub project: each container clones the repository from GitHub";
 
+/** `owner/repo` from a GitHub clone URL (`https://github.com/o/r(.git)`, `git@github.com:o/r`). */
+function githubFrom(url: string): { owner: string; repo: string } | null {
+  const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url.trim());
+  return m?.[1] && m[2] ? { owner: m[1], repo: m[2] } : null;
+}
+
 /** The mock machine has Docker; a local project still can't use it. */
 function mockBackends(project?: Project): BackendStatus[] {
   const docker: BackendStatus = {
@@ -69,7 +75,9 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           .slice(0, 40) || "project";
       const now = new Date().toISOString();
       const last = Math.max(-1, ...world.snapshot.projects.map((p) => p.sortOrder));
-      const project: Project = {
+      // Like the server: a clone from GitHub is a GitHub project (the URL names the remote).
+      const github = source.type === "clone" ? githubFrom(source.url) : null;
+      const base: Project = {
         id: uid("p"),
         kind: "local",
         name,
@@ -95,6 +103,18 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         updatedAt: now,
         archivedAt: null,
       };
+      const project: Project = github
+        ? {
+            ...base,
+            kind: "github",
+            github: {
+              owner: github.owner,
+              repo: github.repo,
+              remoteUrl: `https://github.com/${github.owner}/${github.repo}.git`,
+              defaultBranch: "main",
+            },
+          }
+        : base;
       world.emitDomain({ type: "project.created", sessionId: null, payload: { project } });
       return later(
         {
@@ -102,8 +122,15 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           detected: {
             isGitRepo: true,
             gitRoot: path,
-            remoteUrl: null,
-            github: null,
+            remoteUrl: github ? `https://github.com/${github.owner}/${github.repo}.git` : null,
+            github: github
+              ? {
+                  owner: github.owner,
+                  repo: github.repo,
+                  remoteUrl: `https://github.com/${github.owner}/${github.repo}.git`,
+                  defaultBranch: "main",
+                }
+              : null,
             defaultBranch: "main",
             currentBranch: "main",
             packageManager: "pnpm" as const,

@@ -91,6 +91,7 @@ type WorkbenchApi = Pick<
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
   let codexFixed = false;
+  let setupCompleted = false;
   const upgraded = new Map<string, string>();
   const cliUpdates = (): CliUpdateStatus => ({
     enabled: true,
@@ -167,7 +168,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     );
     return {
       checkedAt: new Date().toISOString(),
-      setupCompleted: false,
+      setupCompleted,
       ready,
       checks,
       warnings: [],
@@ -262,7 +263,10 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       sdkInstallStarted ??= Date.now();
       return delay(sdkStatus(), 120);
     },
-    completeSetup: () => delay(undefined),
+    completeSetup: () => {
+      setupCompleted = true;
+      return delay(undefined);
+    },
     listDirectory: (path, opts) => delay(listDir(path, opts?.showHidden), 90),
 
     getDiff: (sessionId, scope) => {
