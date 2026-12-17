@@ -5,6 +5,7 @@ import {
   type FactoryLesson,
   FactoryLimits,
   FactoryLoop,
+  FactoryOverview,
   FactoryStatus,
   FactoryTuning,
   FactoryTuningPatch,
@@ -481,6 +482,42 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           )
           .slice(0, 30),
       }),
+    overview: () =>
+      delay(
+        FactoryOverview.parse({
+          generatedAt: now(),
+          globalKillSwitch: world.snapshot.settings.factory.killSwitch,
+          factories: world.snapshot.projects
+            .filter((p) => isFactoryMode(p.autonomyMode) && !p.archivedAt)
+            .map((p) => {
+              const s = status(p.id);
+              return {
+                projectId: p.id,
+                name: p.name,
+                mode: s.mode,
+                loopState: s.loopState,
+                pausedReason: s.pausedReason,
+                drainInFlight: s.drain?.inFlight ?? null,
+                resumeAfterRestart: s.resumeAfterRestart,
+                killSwitch: s.killSwitch,
+                backlog: s.backlog.length,
+                inProgress: s.inProgress.length,
+                activeSessions: s.activeSessions,
+                factorySessions: s.factorySessions,
+                agentLimit: s.limits.maxConcurrentSessions,
+                openPrs: s.wip.openPrs,
+                prLimit: s.wip.limit,
+                holding: s.wip.holding,
+                spendToday: s.spendToday,
+                budget: s.limits.dailyBudget,
+                mergesToday: s.mergesToday,
+                consecutiveFailures: s.consecutiveFailures,
+                scoutPhase: s.scout?.phase ?? null,
+                lastTickAt: s.lastTickAt,
+              };
+            }),
+        }),
+      ),
     screenshots: (id) =>
       delay(
         id === "p-storefront"

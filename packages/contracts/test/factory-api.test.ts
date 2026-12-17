@@ -11,6 +11,7 @@ import {
   FactoryItem,
   FactoryLimits,
   FactoryLoop,
+  FactoryOverview,
   FactoryScreenshots,
   FactoryStatus,
   FactoryTuning,
@@ -1105,5 +1106,52 @@ describe("factory API contracts (§10.1)", () => {
       data: { event: "digest", text: "Shipped 1" },
     });
     expect(notice.type === "factory.update" && notice.data.itemIds).toEqual([]);
+  });
+
+  it("carries the Giga-Factory overview of every factory", () => {
+    const overview = FactoryOverview.parse({
+      generatedAt: ts,
+      factories: [
+        {
+          projectId: "p1",
+          name: "Storefront",
+          mode: "dark_factory",
+          loopState: "building",
+          agentLimit: 3,
+          prLimit: 2,
+          spendToday: { usd: 1.5, tokens: 1000 },
+          budget: { usd: 5 },
+          scoutPhase: "reviewing",
+        },
+      ],
+    });
+    // Everything but the required figures reads as its empty value.
+    expect(overview.globalKillSwitch).toBe(false);
+    expect(overview.factories[0]).toMatchObject({
+      backlog: 0,
+      inProgress: 0,
+      activeSessions: 0,
+      factorySessions: 0,
+      openPrs: 0,
+      holding: false,
+      mergesToday: 0,
+      pausedReason: null,
+      drainInFlight: null,
+      lastTickAt: null,
+    });
+    expect(overview.factories[0]?.budget.usd).toBe(5);
+    expect(FactoryOverview.parse(JSON.parse(JSON.stringify(overview)))).toEqual(overview);
+    expect(
+      FactoryOverview.safeParse({
+        ...overview,
+        factories: [{ ...overview.factories[0], agentLimit: 0 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      FactoryOverview.safeParse({
+        ...overview,
+        factories: [{ ...overview.factories[0], scoutPhase: "idle" }],
+      }).success,
+    ).toBe(true);
   });
 });

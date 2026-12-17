@@ -1,5 +1,6 @@
 import { Send } from "lucide-react";
 import { DailySummary } from "@/components/control/daily-summary";
+import { FactoryFloor } from "@/components/control/factory-floor";
 import { IncomeGoalPanel } from "@/components/orchestration/income-goal";
 import { ModelScoresPanel } from "@/components/orchestration/model-scores-panel";
 import { ProjectGroupsPanel } from "@/components/orchestration/project-groups";
@@ -22,6 +23,7 @@ export function ControlPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <DailySummary />
+        <FactoryFloor />
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
           <IncomeGoalPanel />
         </div>
