@@ -27,7 +27,7 @@ const VERDICT = {
 };
 
 /** The demo factory's spot-check inbox item (one per project). */
-export const spotCheckInboxId = (projectId: string) => `inbox:factory-spot-checks:${projectId}`;
+const spotCheckInboxId = (projectId: string) => `inbox:factory-spot-checks:${projectId}`;
 
 function entry(w: FactoryWorkItem, check: SpotCheck): SpotCheckEntry {
   return {
