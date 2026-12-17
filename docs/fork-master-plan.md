@@ -67,11 +67,12 @@ group with its items.
 | I3 | Minecraft prison, PayNow and marketing | owner | minecraft `de185791` | mapped in this plan |
 | I4 | Romanica worked reference profile | owner | minecraft `de185791` | mapped in this plan |
 | I5 | Romanica website, zero-budget and marketing | owner | minecraft `de185791` | mapped in this plan |
+| I6 | Romanica operations | owner | minecraft `de185791` | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5, G6, H, I, I2, I3, I4 and I5 are the owner's.
-A–D and F are proposed here from the fork's own shape so the plan has a
-full A–I frame; if the owner's letters differ, only the labels change, not
-the content.
+Sources E, G, G2, G3, G4, G5, G6, H, I, I2, I3, I4, I5 and I6 are the
+owner's. A–D and F are proposed here from the fork's own shape so the plan
+has a full A–I frame; if the owner's letters differ, only the labels change,
+not the content.
 
 ## A: Agent core and providers (proposed)
 
@@ -938,6 +939,51 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 - Costs, fee, break-even and site sections are unverified until checked;
   privacy placeholders only.
 
+## I6: Romanica operations
+
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791` as the operations appendix. Nine groups.
+
+### I6.1 EULA audit
+
+- Cosmetics and convenience versus power.
+- The cape rule.
+
+### I6.2 Retention
+
+- D1/D7/D30 tracker plus weekly actions.
+
+### I6.3 Onboarding
+
+- First-30-minutes funnel.
+- Tutorial quest, welcome kit, free first rankup.
+
+### I6.4 Revenue dashboard and break-even
+
+- PayNow revenue dashboard Worker pattern.
+- About $26/month break-even model.
+
+### I6.5 Competitive positioning
+
+- Anti pay-to-win stance, EV math.
+
+### I6.6 Reliability
+
+- Scenarios: OOM, disk, network, restart.
+- Resources polling with Discord alerts.
+
+### I6.7 Content treadmill
+
+- Publishing cadences.
+
+### I6.8 Prison26 reference
+
+- Prison26 as the open-source reference.
+
+### I6.9 Today plan and roadmap
+
+- The 5-hour today plan and the 90-day roadmap.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -950,7 +996,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 | embedded-niche-toolchain | not given | not given | H |
-| minecraft-toolchain | `de185791` | not given | I, I2, I3, I4, I5 |
+| minecraft-toolchain | `de185791` | not given | I, I2, I3, I4, I5, I6 |
 
 ## Completeness counts
 
@@ -974,6 +1020,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | I3 | 8 (prison/PayNow/marketing groups) | 8 | delivered | full enumeration in I3.1–I3.8; exact JVM flags recorded |
 | I4 | 8 (Romanica profile groups) | 8 | delivered | full enumeration in I4.1–I4.8; privacy placeholders only |
 | I5 | 9 (website/budget/marketing groups) | 9 | delivered | full enumeration in I5.1–I5.9; costs unverified |
+| I6 | 9 (operations groups) | 9 | delivered | full enumeration in I6.1–I6.9; metrics and legal readings unverified |
 
 ## Unverified register
 
@@ -1003,6 +1050,9 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | I4 server IP and invite | excluded | Privacy rule: never in plan docs | Keep placeholders only |
 | I5 costs, PayNow fee and break-even | unverified | Brief figures, no invoice or fee sheet checked | Recompute from the actual bills and fee |
 | I5 website sections and 404 gaps | unverified | Not checked against the live site | Walk the site and record each route |
+| I6 EULA reading | unverified | Not legal advice; the owner decides | Check with Mojang/Microsoft terms and the owner |
+| I6 retention, break-even and reliability figures | unverified | Brief figures, not measured | Instrument the server and recompute |
+| I6 Prison26 anchor | unverified | Not resolved in this session | Confirm the repository and licence |
 
 ## GitHub enumeration
 
@@ -1097,4 +1147,6 @@ Unverified anchors:
   placeholders only.
 - Added Source I5 (Romanica website, zero-budget and marketing) as the
   operations appendix.
+- Added Source I6 (Romanica operations) with the EULA, retention,
+  onboarding, revenue, positioning, reliability and roadmap rows.
 
