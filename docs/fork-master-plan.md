@@ -55,7 +55,7 @@ group with its items.
 | D | Desktop and mobile | proposed, not delivered | none | repo-derived, brief pending |
 | E | Platforms and toolchains | owner | web `665c515e`, linux `c6e7944d`, android `caf5858c`, xtool `eeee66aa` | briefed, docs planned |
 | F | Factory and orchestration | proposed, not delivered | none | repo-derived, brief pending |
-| G | Full game development pipeline | owner | game `1281`, roblox `…-a4c3` | mapped in this plan |
+| G | Full game development pipeline | owner | game `1281e6f2`, roblox `…-a4c3` | mapped in this plan |
 
 Sources E and G are the owner's. A–D and F are proposed here from the fork's
 own shape so the plan has a full A–G frame; if the owner's letters differ,
@@ -174,9 +174,9 @@ Repo-derived map; the owner's brief for this source has not been delivered.
 
 ## G: Full game development pipeline
 
-Owner's source. Session `game-toolchain` = `1281`; doc
+Owner's source. Session `game-toolchain` = `1281e6f2`; doc
 `docs/game-toolchain.md` planned; Roblox sub-brief session `…-a4c3`.
-Eleven groups, all covered below.
+Eleven groups in part 1, all covered below, plus the part-2 addendum.
 
 ### G.1 Engines and runtimes
 
@@ -195,6 +195,8 @@ Eleven groups, all covered below.
 
 - **APIs**: DirectX 12 (and 11 where needed), Vulkan, Metal, WebGPU, wgpu.
 - **Shaders**: HLSL, GLSL, MSL, WGSL; DXC/FXC, glslang, SPIRV-Cross, naga.
+- **Shaders, part 2**: Slang as the authoring language, Naga for WGSL
+  validation and translation, RenderDoc for shader debugging and captures.
 - Render graph, PBR, lighting, shadows, post-processing, upscalers,
   ray tracing.
 - Platform quirks, validation layers, GPU capture workflows.
@@ -204,6 +206,8 @@ Eleven groups, all covered below.
 - **DCC**: Blender, Maya, ZBrush, Substance Painter/Designer, Houdini.
 - **Interchange**: FBX, glTF/GLB, USD; KTX2/DDS textures, LODs, atlases.
 - Import/export automation, round-trip validation, binary asset versioning.
+- **Mocap and animation, part 2**: BlendCap, DeepMotion, Rokoko, and
+  retargeting onto the engine's skeleton.
 
 ### G.4 Middleware and services
 
@@ -213,6 +217,7 @@ Eleven groups, all covered below.
 - **Services**: Epic Online Services, Steamworks, PlayFab, Photon, Nakama.
 - **AI**: behavior trees and GOAP (BT-GOAP).
 - SDK wrappers per engine, entitlements, offline mocks.
+- **Audio production, part 2**: DAWs, Wwise/FMOD authoring, SFX libraries.
 
 ### G.5 Optimization budgets
 
@@ -228,6 +233,15 @@ Eleven groups, all covered below.
 - Mobile (iOS, Android) and web (WASM/WebGPU).
 - Devkits, certification (TRC/XR/TCR), storefront rules, input stacks,
   achievements, cloud saves.
+- **Anti-cheat, part 2**: Easy Anti-Cheat (EAC), BattlEye, server-side
+  validation.
+- **Accessibility, part 2**: platform accessibility guidelines, remapping,
+  subtitles and captions, colorblind modes, screen readers, difficulty
+  options.
+- **UI/HUD rules, part 2**: safe areas, HUD scaling, controller navigation,
+  localized layout expansion.
+- **Ratings compliance, part 2**: PEGI, ESRB and CERO questionnaires and
+  content descriptors.
 
 ### G.7 CI tiers
 
@@ -249,6 +263,8 @@ Eleven groups, all covered below.
   and performance tests, multiplayer tests.
 - **Profiling**: RenderDoc, PIX, Perfetto; frame captures as CI artifacts.
 - Crash reporting, telemetry, playtests.
+- **Per-frame telemetry, part 2**: frame timings, hitch detection, event
+  traces shipped from builds and read in Perfetto.
 
 ### G.10 AI boundaries
 
@@ -265,6 +281,30 @@ Eleven groups, all covered below.
 - **Models**: premium, free-to-play, IAP, battle pass, ads, DLC,
   subscriptions.
 - Live ops, analytics, age ratings, localization, marketing, refunds, tax.
+- **Modding and Steam Workshop, part 2**: official modding SDKs, Workshop
+  upload and subscriptions.
+- **Live ops, part 2**: events, seasons, remote config, economy monitoring.
+
+### G part 2: owner addendum
+
+Part 2 adds 10 areas to G, all mapped to the same session request,
+`game-toolchain` = `1281e6f2`.
+
+| Part-2 area | G group | Anchor / status |
+| --- | --- | --- |
+| Anti-cheat: EAC, BattlEye, server-side validation | G.6 | Vendor SDKs; unverified |
+| Audio production: DAW, Wwise, FMOD, SFX libraries | G.4 | Vendor docs; unverified |
+| Mocap/animation: BlendCap, DeepMotion, Rokoko, retargeting | G.3 | Vendor docs; unverified |
+| Game accessibility | G.6 | Platform guidelines; unverified |
+| UI/HUD rules | G.6 | Platform guidelines; unverified |
+| PEGI/ESRB/CERO compliance | G.6 | Rating-authority docs; unverified |
+| Modding and Steam Workshop | G.11 | `Facepunch/Facepunch.Steamworks`; verified |
+| Live ops | G.11 | `heroiclabs/nakama`; verified |
+| Per-frame telemetry | G.9 | `google/perfetto`; verified |
+| Shaders: Slang, Naga, RenderDoc | G.2 | `baldurk/renderdoc` verified; Slang and Naga unverified |
+
+Count: part 1 has 11 groups, part 2 has 10 areas, so G enumerates **21
+areas**, all mapped to `1281e6f2`.
 
 ## Session map
 
@@ -275,7 +315,7 @@ Eleven groups, all covered below.
 | linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
 | android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
-| game-toolchain | `1281` | `codeden/game-toolchain-integration-full-pipeline-1281` | G |
+| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G, parts 1 and 2 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G-roblox |
 
 ## Completeness counts
@@ -288,7 +328,7 @@ Eleven groups, all covered below.
 | D | 8 (repo-derived) | 8 | pending | same |
 | E | 4 platforms | 4 | delivered | web/linux part-2 topics included |
 | F | 9 (repo-derived) | 9 | pending | same |
-| G | 11 (owner's 11-group checklist) | 11 | delivered | full enumeration in G.1–G.11 |
+| G | 11 groups (part 1) + 10 areas (part 2) = 21 | 21 | delivered | full enumeration in G.1–G.11 and the part-2 addendum; all mapped to `1281e6f2` |
 
 ## Unverified register
 
@@ -297,6 +337,7 @@ Eleven groups, all covered below.
 | A–D, F source briefs | pending | Not delivered in this session; their maps are repo-derived | Owner delivers each brief; re-letter if the owner's taxonomy differs |
 | Proprietary middleware and tools (Havok, Wwise, FMOD, PIX, Perforce, Incredibuild, TeamCity, console SDKs) | unverified | No public repository anchor | Vendor documentation and SDK access |
 | Game engine internal details | unverified | Engine repos are access-restricted or closed | Engine licences and devkits |
+| G part-2 vendor tools (EAC, BattlEye, DAWs, BlendCap, DeepMotion, Rokoko, Slang/Naga, rating authorities) | unverified | Closed source or vendor-hosted; network checks blocked in this session | Vendor documentation and SDK access |
 | Roblox session id | unverified | Only the branch suffix `a4c3` is known | Session list from CodeDen |
 
 ## GitHub enumeration
@@ -362,4 +403,8 @@ Unverified anchors:
 
 - Authored the full A–G frame and folded in the Source G delta (games
   section) and the E part-2 entries.
+- Added G part 2 (anti-cheat, audio production, mocap/animation,
+  accessibility, UI/HUD, PEGI/ESRB/CERO, modding/Steam Workshop, live ops,
+  per-frame telemetry, shaders) and mapped it to `game-toolchain` =
+  `1281e6f2`; G now enumerates 21 areas.
 
