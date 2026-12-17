@@ -16,6 +16,9 @@ import { spawnRunner } from "../src/runner/launcher";
 import { removeTree } from "./support/remove-tree";
 
 const TOKEN = "f".repeat(64);
+// Every server here, the child's included, keeps its secrets in memory (as the test harness
+// and the e2e server do): a test must not read or write the machine's real keychain, and on
+// a Linux CI runner the keychain module has crashed a child server at start-up.
 const homes: string[] = [];
 let server: RunningServer | undefined;
 
@@ -58,14 +61,33 @@ describe("runner lifecycle (real processes)", () => {
         TOKEN,
         prompt,
       ],
-      { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
+      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
     let out = "";
+    let err = "";
+    let exit: number | string | undefined;
     child.stdout.on("data", (d) => {
       out += d;
     });
+    child.stderr.on("data", (d) => {
+      err += d;
+    });
     const exited = new Promise((r) => child.once("exit", r));
-    await waitUntil(() => out.includes("ready"), 30_000);
+    child.once("exit", (code, signal) => {
+      exit = code ?? signal ?? "?";
+    });
+    // Starting the child (tsx, the server, then its runner, also through tsx) competes for
+    // CPU on a busy machine and has taken over 30 s; give it the same 90 s room as the
+    // runner start itself (AGENTS.md). A child that dies or never gets ready fails with what
+    // it wrote, so a nightly failure says why instead of "timed out".
+    await waitUntil(() => out.includes("ready") || exit !== undefined, 90_000).catch(() => {
+      throw new Error(`the server child never got ready.\nstdout:\n${out}\nstderr:\n${err}`);
+    });
+    if (!out.includes("ready")) {
+      throw new Error(
+        `the server child exited (${exit}) before it was ready.\nstdout:\n${out}\nstderr:\n${err}`,
+      );
+    }
 
     const lockFile = join(home, "runner", "runner.json");
     const lock = readLiveRunnerLock(lockFile);
@@ -87,6 +109,7 @@ describe("runner lifecycle (real processes)", () => {
       token: TOKEN,
       waitForRunner: true,
       checkSetupOnStart: false,
+      secrets: "memory",
     });
     expect(readLiveRunnerLock(lockFile)?.pid).toBe(lock?.pid); // reattached, not respawned
     const store = server.store;
@@ -111,7 +134,7 @@ describe("runner lifecycle (real processes)", () => {
     expect(reply?.item.kind === "assistant_message" && reply.item.text).toBe(`Echo: ${prompt}`);
     const status = await server.runner?.request({ name: "runner.status" });
     expect(status?.journal.unacked).toBe(0);
-  }, 150_000);
+  }, 240_000);
 
   it("drains and replaces a runner of a different version", async () => {
     const home = newHome();
@@ -126,6 +149,7 @@ describe("runner lifecycle (real processes)", () => {
     });
     server = await startServer({
       checkSetupOnStart: false,
+      secrets: "memory",
       port: 0,
       dataDir: home,
       token: TOKEN,
@@ -166,6 +190,7 @@ describe("runner lifecycle (real processes)", () => {
     const logs: string[] = [];
     server = await startServer({
       checkSetupOnStart: false,
+      secrets: "memory",
       port: 0,
       dataDir: home,
       token: TOKEN,
@@ -197,6 +222,7 @@ describe("runner lifecycle (real processes)", () => {
     };
     server = await startServer({
       checkSetupOnStart: false,
+      secrets: "memory",
       port: 0,
       dataDir: home,
       token: TOKEN,
@@ -223,6 +249,7 @@ describe("runner lifecycle (real processes)", () => {
     const logs: string[] = [];
     server = await startServer({
       checkSetupOnStart: false,
+      secrets: "memory",
       port: 0,
       dataDir: home,
       token: TOKEN,

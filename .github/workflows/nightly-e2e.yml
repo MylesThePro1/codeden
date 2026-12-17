@@ -1,0 +1,97 @@
+name: Nightly end-to-end
+
+# The suites that use the app the way a person does, every night on main: the real-browser
+# and real-process suites (`pnpm test:slow`) and the Playwright suite against a real server
+# and runner with the Fake provider (`pnpm e2e`). They stay out of the pull request CI
+# (`ci.yml`) because they are slow and flakier; here a failure is reported, not blocking.
+# A scheduled run uses the default branch; a person can start one from the Actions tab.
+# There is no issue-reporting job: the factory takes newly opened issues, so an issue the
+# nightly opened would enter its loop. The run itself (and its artifacts) is the report.
+#
+# Browser tiers for the Playwright suite:
+# - Pull requests: Chromium only. Pull request CI (ci.yml) runs no Playwright today; adding
+#   the Chromium run there is sequenced with the web-toolchain work, not this workflow.
+# - Merge/nightly: the full Chromium + Firefox + WebKit matrix is the target. This workflow
+#   runs Chromium today; the other browsers need their own specs and baselines, sequenced
+#   with the web-toolchain session.
+# - Real Safari and BrowserStack are external/manual only: Playwright's WebKit is not
+#   Safari (a different browser build, without Safari's engine), and neither runs on a
+#   GitHub-hosted runner.
+on:
+  schedule:
+    # 07:17 UTC, after the night in America/New_York.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two runs of the same branch at once: a running one is never cancelled, and GitHub
+# keeps at most one waiting run per group, a newer one replacing it.
+concurrency:
+  group: nightly-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  slow:
+    name: Real-browser and real-process suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      # The browser suites drive Chromium through playwright-core, which finds the browser
+      # this installs (same Playwright version across the workspace).
+      - name: Install Chromium
+        run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
+      # Into a file, not through a pipe (a runner the suites start detached inherits the
+      # output, and a pipe's reader waits for it), and under `timeout`: Vitest has been seen
+      # not to exit after its summary. A hang then ends with 124 and the log is still shown.
+      - name: pnpm test:slow
+        id: tests
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          status=0
+          timeout --kill-after=30s 20m pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/slow.log"
+          if [ "$status" = 124 ]; then
+            echo "::error::pnpm test:slow did not exit within 20 minutes"
+          fi
+          exit "$status"
+
+  e2e:
+    name: Playwright end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Install Chromium
+        run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
+      # CI=true: the Playwright config then writes the HTML report, retries a failed test
+      # once and keeps the traces and screenshots of failures in test-results/.
+      - name: pnpm e2e
+        id: tests
+        shell: bash
+        timeout-minutes: 35
+        env:
+          CI: "true"
+        run: |
+          status=0
+          timeout --kill-after=30s 30m pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/e2e.log"
+          if [ "$status" = 124 ]; then
+            echo "::error::pnpm e2e did not exit within 30 minutes"
+          fi
+          exit "$status"
+      - name: Upload the Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ github.run_id }}
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 14

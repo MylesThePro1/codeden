@@ -86,10 +86,11 @@ const RUNNER_WORKTREE_TESTS = [
  * get timeouts that leave room for a busy machine: with Vitest's 5 s they timed out whenever
  * other builds kept the machine busy, and a saturated machine still takes up to a minute for
  * some of their tests. The test timeout stays above the harness's 60 s `waitUntil` and 90 s
- * runner-command floor, so a slow wait reports what it waited for; the suites set no lower
- * timeouts of their own. They share the pool with the fast suites: a worker limit of their own
- * would need a phase of their own after the fast suites, which made `pnpm test` 40-50% slower
- * (on a busy machine, `capWorkersWhenBusy` below limits every project instead).
+ * runner-command floor, so a slow wait reports what it waited for. The slow projects get the
+ * same tier (their tests set longer deadlines of their own where a wait needs it). They share
+ * the pool with the fast suites: a worker limit of their own would need a phase of their own
+ * after the fast suites, which made `pnpm test` 40-50% slower (on a busy machine,
+ * `capWorkersWhenBusy` below limits every project instead).
  */
 const PROCESS_HEAVY = { testTimeout: 120_000, hookTimeout: 120_000 };
 
@@ -263,6 +264,7 @@ const SLOW = [
       root: "apps/runner",
       include: RUNNER_PROCESS_TESTS,
       fileParallelism: false,
+      ...PROCESS_HEAVY,
     },
   },
   {
@@ -272,6 +274,7 @@ const SLOW = [
       root: "apps/server",
       include: SERVER_PROCESS_TESTS,
       fileParallelism: false,
+      ...PROCESS_HEAVY,
     },
   },
 ];
