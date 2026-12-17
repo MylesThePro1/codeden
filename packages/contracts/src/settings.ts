@@ -344,6 +344,13 @@ export const Settings = z.object({
       boxDeviceLogin: z.boolean().default(false),
       retireBranches: z.boolean().default(false),
       branchDays: z.int().min(1).max(3650).default(30),
+      /**
+       * Folder new session workspaces are created in (#172), typically a Dev
+       * Drive on Windows. Null (default): `<home>/wt`. `CODEDEN_WORKTREES`
+       * wins over this setting when set. Existing workspaces stay where they
+       * are either way; both folders are managed until the old one is empty.
+       */
+      directory: z.string().min(1).max(4096).nullable().default(null),
     })
     .prefault({}),
   /**

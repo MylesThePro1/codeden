@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { RunnerCommandOf, RunnerCommandResult, RunnerEvent } from "@codeden/contracts";
+import {
+  firstLinkedComponent,
+  type RunnerCommandOf,
+  type RunnerCommandResult,
+  type RunnerEvent,
+  worktreeLinkMessage,
+} from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { restoreFiles, topLevel } from "../git/checkpoints";
 import { git, gitOk, isWorkTree } from "../git/exec";
@@ -14,12 +20,33 @@ import { PROJECT_CONFIG_PATH, readProjectConfig } from "./project-config";
 import { recoverCheckout } from "./recovery";
 import { forgetWorktree, removeWorkspace, worktreeState } from "./removal";
 import { runSetup, type SetupStep } from "./setup";
-import { discardFolder, isManagedWorktreePath } from "./trash";
+import { discardFolder, isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
 
 export interface WorkspaceContext {
   home: string;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
   supervisor: ProcessSupervisor;
   emit: (event: RunnerEvent) => void;
+}
+
+/** Refuse a worktree target reached through a folder link (#172). */
+export function refuseLinkedTarget(ctx: WorkspaceContext, path: string): void {
+  const root = managedRootOf(path, worktreeRootsOf(ctx.home, ctx.roots));
+  if (!root) return;
+  const linked = firstLinkedComponent(
+    root,
+    (prefix) => {
+      try {
+        return lstatSync(prefix).isSymbolicLink();
+      } catch {
+        return false;
+      }
+    },
+    process.platform,
+    ctx.home,
+  );
+  if (linked) throw new CommandError("worktrees_linked", worktreeLinkMessage(linked));
 }
 
 /** Short, path-safe form of a session id (worktree directory and default branch name). */
@@ -116,10 +143,14 @@ async function clearTarget(
   if (info.state === "registered") {
     return { cwd: path, branch: await currentBranch(path), created: false };
   }
-  if (info.state === "orphan" && isManagedWorktreePath(ctx.home, path) && !info.containsOther) {
+  if (
+    info.state === "orphan" &&
+    isManagedWorktreePath(ctx.home, path, ctx.roots) &&
+    !info.containsOther
+  ) {
     await ctx.supervisor.killUnder(path);
     await endProcessesInside(path, { home: ctx.home, removing: true });
-    await discardFolder(ctx.home, path);
+    await discardFolder(ctx.home, path, undefined, ctx.roots);
   } else if (info.state !== "missing" && !isEmptyDir(path)) {
     throw new CommandError("path_exists", `${path} exists and is not a worktree`);
   }
@@ -137,9 +168,11 @@ async function createWorktree(
   });
   const short = sessionShort(cmd.sessionId);
   const slug = cmd.projectSlug ?? slugFromPath(repo);
-  const path = resolve(cmd.path ?? join(ctx.home, "wt", slug, short));
+  const roots = worktreeRootsOf(ctx.home, ctx.roots);
+  const path = resolve(cmd.path ?? join(roots[roots.length - 1] as string, slug, short));
+  refuseLinkedTarget(ctx, path);
   if (cmd.recovery) {
-    if (!isManagedWorktreePath(ctx.home, path) || cmd.branch !== cmd.recovery.branch)
+    if (!isManagedWorktreePath(ctx.home, path, ctx.roots) || cmd.branch !== cmd.recovery.branch)
       throw new CommandError("path_exists", "Unexpected recovery target");
     await forgetWorktree(repo, path);
     return recoverCheckout(repo, path, cmd.sessionId, cmd.recovery);
@@ -186,7 +219,7 @@ async function restoreForkStart(
       force: true,
       ...(target.newBranch && target.branch ? { deleteBranch: target.branch } : {}),
     };
-    await removeWorkspace(undo, ctx.home).catch(() => undefined);
+    await removeWorkspace(undo, ctx.home, undefined, ctx.roots).catch(() => undefined);
     throw error;
   }
 }

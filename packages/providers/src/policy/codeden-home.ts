@@ -425,6 +425,20 @@ export function looksCredential(target: string, ctx: PathContext): boolean {
 /** The worktrees folder in CodeDen's home (`homePaths.worktrees` on the server). */
 const WORKTREES_DIR = "wt";
 
+/** Every managed workspaces root: `<home>/wt` plus any configured folder (#172). */
+export function worktreeRootsOf(ctx: PathContext): string[] {
+  const home = ctx.codedenHome;
+  if (!home) return [];
+  const p = pathApi(ctx);
+  const roots = [p.join(p.resolve(home), WORKTREES_DIR), ...(ctx.codedenWorktreeRoots ?? [])];
+  return roots.filter((root, i) => !roots.slice(0, i).some((other) => samePath(other, root, ctx)));
+}
+
+/** The session's own workspace folders wherever they live (may-train check). */
+function ownWorkspaces(ctx: PathContext): string[] {
+  return [ctx.cwd, ...(ctx.extraRoots ?? [])];
+}
+
 /**
  * True when `target` (or the folder before its first wildcard, which holds every path it
  * matches) is inside `<home>/wt`, where every session's worktree lives (`wt/<project>/<id>`).
@@ -439,20 +453,32 @@ const WORKTREES_DIR = "wt";
  * here, still count as its own).
  */
 export function inWorktrees(target: string, ctx: PathContext): boolean {
+  if (!inWorktreeRoots(target, ctx)) return false;
+  // The session's own workspace counts as its own wherever it lives (#172):
+  // a configured root outside the home is not below it, so `ownFolders`
+  // (home-filtered) would wrongly withdraw the allowance there.
+  const abs = resolvePattern(target, ctx);
+  const fixed = fixedFolder(abs, ctx) ?? abs;
+  return !(ctx.modelMayTrain && !ownWorkspaces(ctx).some((own) => insideLike(fixed, own, ctx)));
+}
+
+/**
+ * True when `target` is inside a managed workspaces root (`<home>/wt` or a
+ * configured folder, #172), without the may-train withdrawal `inWorktrees`
+ * applies: callers that must still refuse a may-train session's sibling
+ * access (rather than merely not allow it at Full) check membership here.
+ */
+export function inWorktreeRoots(target: string, ctx: PathContext): boolean {
   const home = ctx.codedenHome;
   if (!home || !target.trim()) return false;
   // A PowerShell drive that isn't the filesystem (`HKCU:\…`, or a relative name after a `cd`
   // there) names registry items, not files under `wt/` — even though relative paths would
   // resolve against the worktree folder the shell came from.
   const provider = providerPath(target, ctx);
-  if (provider) return provider.path !== undefined ? inWorktrees(provider.path, ctx) : false;
-  const root = pathApi(ctx).join(pathApi(ctx).resolve(home), WORKTREES_DIR);
+  if (provider) return provider.path !== undefined ? inWorktreeRoots(provider.path, ctx) : false;
   const abs = resolvePattern(target, ctx);
   const fixed = fixedFolder(abs, ctx) ?? abs;
-  if (ctx.modelMayTrain && !ownFolders(ctx).some((own) => insideLike(fixed, own, ctx))) {
-    return false;
-  }
-  return insideLike(fixed, root, ctx);
+  return worktreeRootsOf(ctx).some((root) => insideLike(fixed, root, ctx));
 }
 
 /**

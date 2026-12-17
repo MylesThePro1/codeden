@@ -21,6 +21,8 @@ import { isManagedWorktreePath } from "./trash";
 
 export interface LeftoverContext {
   home: string;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
   supervisor: Pick<ProcessSupervisor, "list">;
   /** Working directories of the hosted sessions, by session id. */
   cwds: () => Map<string, string>;
@@ -68,7 +70,7 @@ export async function stopWithLeftovers(
   const cwd = cwds.get(sessionId);
   const own =
     cwd !== undefined &&
-    isManagedWorktreePath(ctx.home, cwd) &&
+    isManagedWorktreePath(ctx.home, cwd, ctx.roots) &&
     ![...cwds].some(
       ([id, other]) => id !== sessionId && (isInside(cwd, other) || isInside(other, cwd)),
     );
@@ -127,6 +129,8 @@ const COMPOSE_WAIT_MS = 60_000;
 
 export interface RemoveContext {
   home: string;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
   supervisor: Pick<ProcessSupervisor, "killUnder">;
   terminals: Pick<TerminalHost, "closeUnder">;
   log?: (message: string) => void;
@@ -148,14 +152,20 @@ export async function removeWithLeftovers(
   cmd: RunnerCommandOf<"workspace.remove">,
   ctx: RemoveContext,
 ): Promise<RunnerCommandResult<"workspace.remove">> {
-  const info = await assertRemovable(cmd, ctx.home);
+  const info = await assertRemovable(cmd, ctx.home, ctx.roots);
   await ctx.terminals.closeUnder(cmd.path);
   await ctx.supervisor.killUnder(cmd.path);
   if (info.state !== "missing") {
     if (ctx.docker !== null && (await hasComposeFile(cmd.path))) {
       const { docker, log } = ctx;
       const home = resolve(ctx.home);
-      const compose = removeComposeLeftovers({ home, removing: resolve(cmd.path), docker, log });
+      const compose = removeComposeLeftovers({
+        home,
+        removing: resolve(cmd.path),
+        docker,
+        log,
+        roots: ctx.roots,
+      });
       // A slow Docker finishes in the background: the removal stays within the server's deadline.
       await Promise.race([compose, delay(COMPOSE_WAIT_MS, undefined, { ref: false })]);
     }
@@ -163,7 +173,7 @@ export async function removeWithLeftovers(
     await endProcessesInside(cmd.path, removing);
   }
   try {
-    return await removeWorkspace(cmd, ctx.home, ctx.log);
+    return await removeWorkspace(cmd, ctx.home, ctx.log, ctx.roots);
   } catch (error) {
     if (!(error instanceof CommandError) || error.code !== "worktree_in_use") throw error;
     const holders = await processesStillInside(cmd.path, ctx.processes?.table);

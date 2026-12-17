@@ -3,7 +3,15 @@ export type { NetworkAccess } from "./network/access";
 export { isLoopbackAddress, listAddresses } from "./network/addresses";
 export { generatePassphrase } from "./network/password";
 export { PasswordRuleError, RemoteAccessStore, TrustedOriginError } from "./network/store";
-export { ensureHome, type HomePaths, homePaths, resolveHome } from "./paths";
+export {
+  ensureHome,
+  ensureWorktreesRoot,
+  type HomePaths,
+  homePaths,
+  linkedComponent,
+  resolveHome,
+  resolveWorktrees,
+} from "./paths";
 export { RunnerClient, RunnerCommandError, type RunnerHostInfo } from "./runner/client";
 export { RunnerHub, type RunnerSpec, type RunnersStatus } from "./runner/hub";
 export { defaultRunnerLaunch, type RunnerLaunchConfig } from "./runner/launcher";
@@ -37,4 +45,5 @@ export { type InstallAppOptions, installAppVersion } from "./services/updates/in
 export { type UpdateResult, writeUpdateResult } from "./services/updates/last-result";
 export { fetchLatestVersion, updateRegistry } from "./services/updates/registry";
 export { type SelfUpdateHost, UpdateService } from "./services/updates/service";
+export { SettingsStore } from "./settings-store";
 export { ensureInstallToken, generateToken } from "./token";

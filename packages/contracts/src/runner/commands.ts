@@ -78,6 +78,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * setting stands. 0 turns the memory-pressure trigger off.
      */
     idleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).optional(),
+    /**
+     * Managed workspaces roots on the server's disk (#172), pushed so the
+     * runner accepts workspaces under the configured folder as well as
+     * `<home>/wt`. Absent: the runner's own roots (env or default) stand.
+     */
+    worktreeRoots: z.array(z.string().min(1)).optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),
@@ -223,6 +229,19 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Create an empty non-repository working directory on the target runner. */
   z.object({ name: z.literal("workspace.role") }),
+  /**
+   * Move one managed workspace to another managed root (#172): the runner
+   * copies/moves the folder, runs `git worktree repair`, verifies branch, HEAD
+   * and status at the destination, and only then drops the source. On any
+   * failure it puts the workspace back and throws; the server has not yet
+   * updated any stored path.
+   */
+  z.object({
+    name: z.literal("workspace.move"),
+    repoPath: z.string().min(1),
+    from: z.string().min(1),
+    to: z.string().min(1),
+  }),
   /** Runtime leases, including terminals and browser contexts. */
   z.object({ name: z.literal("workspace.busy"), sessionIds: z.array(Id), path: z.string() }),
   z.object({
@@ -606,6 +625,7 @@ export const RunnerCommandResults = {
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),
+  "workspace.move": z.object({ cwd: z.string().min(1) }),
   "workspace.remove": z.object({
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */

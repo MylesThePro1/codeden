@@ -9,6 +9,7 @@ import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
 import type { HomePaths } from "../paths";
+import { resolveWorktrees } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
@@ -329,7 +330,11 @@ export function createServices(opts: ServicesOptions): AppServices {
   const gitBroker =
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
-  const meter = new StorageMeter(opts.paths.home);
+  const meter = new StorageMeter(
+    opts.paths.home,
+    undefined,
+    () => resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
+  );
   const launcher = new SessionLauncher({
     allocated: (path) => {
       meter.invalidate(path);
@@ -355,7 +360,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     home: opts.paths.home,
     artifacts,
-    worktreesDir: opts.paths.worktrees,
+    worktreesDir: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).dir,
+    worktreeRoots: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
     orchestratorDir: opts.paths.orchestrator,
     tokens: mcpTokens,
     git: gitBroker,

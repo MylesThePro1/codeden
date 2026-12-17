@@ -4,6 +4,7 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  inWorktreeRoots,
   inWorktrees,
   looksCredential,
 } from "./codeden-home";
@@ -63,6 +64,21 @@ export function runsInRisk(
   // Ordinary work in another worktree under `<home>/wt/` runs at Full (#50): dev commands
   // there (`pnpm test`, `git clean`) ask at Auto, like a write outside the own worktree.
   if (access && inWorktrees(dir, ctx) && !looksCredential(dir, ctx)) {
+    return worktreeRisk(`Runs in ${dir}, in another worktree`);
+  }
+  // A sibling worktree under a configured root outside the home (#172) gets
+  // the same allowance; the session's own folder there is writable, below.
+  if (!access && inWorktreeRoots(dir, ctx) && !isWritable(dir, ctx) && !looksCredential(dir, ctx)) {
+    if (ctx.modelMayTrain) return credentialsRisk(`Runs in ${dir}, in another worktree`);
+    if (reads) {
+      return {
+        risky: true,
+        action: "outside_worktree",
+        reason: `Runs in ${dir}, in another worktree`,
+        codeden: true,
+        fullAllows: true,
+      };
+    }
     return worktreeRisk(`Runs in ${dir}, in another worktree`);
   }
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);

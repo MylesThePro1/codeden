@@ -23,7 +23,7 @@ import { NetworkAccess } from "./network/access";
 import type { InterfaceMap } from "./network/addresses";
 import { HttpListener } from "./network/listener";
 import { RemoteAccessStore } from "./network/store";
-import { ensureHome, type HomePaths } from "./paths";
+import { ensureHome, ensureWorktreesRoot, type HomePaths, resolveWorktrees } from "./paths";
 import { BROWSER_LOOPBACK_ONLY_PATHS, mountBrowserSockets } from "./realtime/browser-routes";
 import { WsHub } from "./realtime/hub";
 import { TerminalBridge } from "./realtime/terminals";
@@ -223,6 +223,16 @@ async function startOwnedServer(
   const store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
   if (settings.reset) reportFileReset(settings.reset, FILE_RESET_NOTICES.settings, { store, log });
+  // Create a configured workspaces folder when it is a real folder (#172); a
+  // linked one is refused at allocation and by doctor, not created through.
+  try {
+    ensureWorktreesRoot(
+      resolveWorktrees(paths.home, settings.get().worktrees.directory).dir,
+      paths.home,
+    );
+  } catch (error) {
+    log(`workspaces folder: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const startedAt = Date.now();
   let port = opts.port;
   let runner: RunnerClient | undefined;
@@ -238,6 +248,7 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    worktreeRoots: () => resolveWorktrees(paths.home, settings.get().worktrees.directory).roots,
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);

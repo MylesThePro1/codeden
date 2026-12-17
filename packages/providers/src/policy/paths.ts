@@ -64,6 +64,12 @@ export interface PathContext {
    */
   codedenHome?: string;
   /**
+   * Managed workspaces roots outside `<home>/wt` (#172, `SessionOptions.
+   * codedenWorktreeRoots`): sibling worktrees there get the same allowance as
+   * under `<home>/wt` (`./codeden-home`'s `inWorktrees`).
+   */
+  codedenWorktreeRoots?: readonly string[];
+  /**
    * The session's own artifacts folder in CodeDen's home (`SessionOptions.artifactsDir`,
    * `<home>/artifacts/<session id>`): its screenshots and pasted images. A call that only reads
    * may read there freely (`./codeden-home`'s `forReading`); writes and deletes there still ask.
