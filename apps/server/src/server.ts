@@ -127,6 +127,8 @@ export interface StartServerOptions {
   voice?: { elevenLabsBaseUrl?: string; openAiBaseUrl?: string };
   /** Local Whisper downloads and runtime (tests). */
   localStt?: ServicesOptions["localStt"];
+  /** Local Kokoro downloads and runtime (tests). */
+  localTts?: ServicesOptions["localTts"];
   /** Orchestration seams and timings (§8): GitHub/automation ports, wake debounce, ask_pm wait. */
   orchestration?: ServicesOptions["orchestration"];
   /**
@@ -301,6 +303,7 @@ async function startOwnedServer(
     imageEngines: opts.imageEngines ?? (builtin ? undefined : new ImageEngineRegistry([])),
     voice: opts.voice,
     localStt: opts.localStt,
+    localTts: opts.localTts,
     orchestration: opts.orchestration,
     github: opts.github,
     automations: opts.automations,
@@ -528,6 +531,7 @@ async function startOwnedServer(
       services.updates.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
+      await services.localTts.stop();
       await redetectorStopped;
       stopUpdateEvents();
       stopBrowserEvents();
