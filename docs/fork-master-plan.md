@@ -60,10 +60,11 @@ group with its items.
 | G3 | 3D modeling and texturing pipeline | owner | game `1281e6f2` | mapped in this plan |
 | G4 | Nintendo platforms | owner | game `1281e6f2` | mapped in this plan |
 | G5 | Xbox platforms and cross-toolchain testing | owner | game `1281e6f2` | mapped in this plan |
+| G6 | PlayStation platforms | owner | game `1281e6f2` | mapped in this plan |
 
-Sources E, G, G2, G3, G4 and G5 are the owner's. A–D and F are proposed here
-from the fork's own shape so the plan has a full A–G frame; if the owner's
-letters differ, only the labels change, not the content.
+Sources E, G, G2, G3, G4, G5 and G6 are the owner's. A–D and F are proposed
+here from the fork's own shape so the plan has a full A–G frame; if the
+owner's letters differ, only the labels change, not the content.
 
 ## A: Agent core and providers (proposed)
 
@@ -568,6 +569,59 @@ GDKX material is NDA and is not reproduced here.
 Each tier applies across E and G–G5, with its scope, runtime target, pass
 criteria and platform coverage recorded.
 
+## G6: PlayStation platforms
+
+Owner's source, a platform section of G mapped to `game-toolchain` =
+`1281e6f2`. Ten groups. Boundaries: TRC material is NDA, so only public
+categories are listed; no jailbreak, payload deployment or leaked SDK is
+documented.
+
+### G6.1 Hardware tiers
+
+- PS4, PS4 Slim, PS4 Pro; PS5, PS5 Slim, PS5 Pro.
+- Per-tier features and compatibility.
+
+### G6.2 Official SDK
+
+- Orbis SDK under NDA; public headers only where Sony publishes them.
+- No leaked SDK.
+
+### G6.3 Dev and test kits
+
+- Loaner dev/test kits; a retail console is not a devkit.
+
+### G6.4 Graphics
+
+- Vulkan GLSL to SPIR-V shader pipeline.
+- PSSR upscaling and enhanced ray tracing on PS5 Pro.
+
+### G6.5 Platform features
+
+- DualSense, Tempest 3D audio, Activities.
+
+### G6.6 Per-tier budgets
+
+- CPU, GPU and memory budgets per hardware tier.
+
+### G6.7 Certification and publishing
+
+- TRC certification (public categories only) and Partner publishing.
+
+### G6.8 PS4 homebrew
+
+- Named environments: PS4SDK, GoldHEN.
+- Boundary: no jailbreak or payload deployment.
+
+### G6.9 PS5 homebrew
+
+- Named environments: ps5-payload-sdk, Specter.
+- Boundary: no jailbreak or payload deployment.
+
+### G6.10 Boundaries
+
+- TRC NDA, no jailbreak or payload deployment, no leaked SDK; own assets
+  and legal homebrew only.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -577,7 +631,7 @@ criteria and platform coverage recorded.
 | linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
 | android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
 | xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
-| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3, G4, G5 |
+| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 
 ## Completeness counts
@@ -595,6 +649,7 @@ criteria and platform coverage recorded.
 | G3 | 10 (modeling/texturing groups) | 10 | delivered | full enumeration in G3.1–G3.10; mapped to `game-toolchain` `1281e6f2` |
 | G4 | 8 (Nintendo groups) | 8 | delivered | full enumeration in G4.1–G4.8; mapped to `game-toolchain` `1281e6f2` |
 | G5 | 10 Xbox groups + 5 testing tiers = 15 | 15 | delivered | full enumeration in G5.1–G5.11; mapped to `game-toolchain` `1281e6f2` |
+| G6 | 10 (PlayStation groups) | 10 | delivered | full enumeration in G6.1–G6.10; mapped to `game-toolchain` `1281e6f2` |
 
 ## Unverified register
 
@@ -610,6 +665,8 @@ criteria and platform coverage recorded.
 | G4 Nintendo official SDK | unavailable | NDA; not used | Never; stay on open homebrew toolchains |
 | G4 homebrew anchors (kaiHEN, libounce, OunceVK, ounce-devkit, Atmosphere, libnx, wut, Aroma, GX2, libogc) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record licences |
 | G5 GDKX and Xbox tooling | unavailable / unverified | GDKX is NDA; DirectStorage, xdxc and XR docs are vendor-hosted | Public GDK docs and Partner Center access |
+| G6 Orbis SDK and TRC | unavailable | NDA; only public categories are listed | Partner programme access |
+| G6 homebrew anchors (PS4SDK, GoldHEN, ps5-payload-sdk, Specter) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record licences |
 
 ## GitHub enumeration
 
@@ -687,4 +744,7 @@ Unverified anchors:
   boundaries.
 - Added Source G5 (Xbox platforms) and the unified 5-tier testing pipeline,
   both mapped to `game-toolchain` `1281e6f2`.
+- Added Source G6 (PlayStation platforms) with the TRC-NDA and
+  no-jailbreak/no-payload/no-leaked-SDK boundaries, mapped to
+  `game-toolchain` `1281e6f2`.
 
