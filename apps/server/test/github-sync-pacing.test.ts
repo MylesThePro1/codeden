@@ -215,20 +215,26 @@ describe("sync pacing constants (#168 quota math)", () => {
   });
 
   it("ignores a same-bucket snapshot whose window resets earlier than the stored one", () => {
-    const snap = (resetAt: number | null): RateLimitSnapshot => ({
+    const snap = (resetAt: number | null, remaining: number | null = 10): RateLimitSnapshot => ({
       resource: "graphql",
       limit: 5000,
-      remaining: 10,
+      remaining,
       resetAt,
     });
     expect(acceptsRateLimitSnapshot(undefined, snap(2_000_000))).toBe(true);
     const stored = snap(2_000_000);
     expect(acceptsRateLimitSnapshot(stored, snap(1_000_000))).toBe(false); // stale window
-    expect(acceptsRateLimitSnapshot(stored, snap(2_000_000))).toBe(true); // same window: newer remaining wins
+    expect(acceptsRateLimitSnapshot(stored, snap(2_000_000))).toBe(true); // same window, same figure
+    // Same window: quota only falls, so a HIGHER remaining is the older response.
+    expect(acceptsRateLimitSnapshot(stored, snap(2_000_000, 4990))).toBe(false);
+    expect(acceptsRateLimitSnapshot(stored, snap(2_000_000, 5))).toBe(true);
+    expect(acceptsRateLimitSnapshot(stored, snap(2_000_000, null))).toBe(false); // no figure never replaces one
+    expect(acceptsRateLimitSnapshot(snap(2_000_000, null), snap(2_000_000, 7))).toBe(true);
     expect(acceptsRateLimitSnapshot(stored, snap(3_000_000))).toBe(true); // window rolled
     expect(acceptsRateLimitSnapshot(stored, snap(null))).toBe(false); // dateless never replaces dated
     expect(acceptsRateLimitSnapshot(snap(null), snap(1_000_000))).toBe(true);
     expect(acceptsRateLimitSnapshot(snap(null), snap(null))).toBe(true);
+    expect(acceptsRateLimitSnapshot(snap(null), snap(null, null))).toBe(true);
   });
 
   it("a headerless GraphQL response lands in the graphql bucket, a headerless REST one in core", async () => {
