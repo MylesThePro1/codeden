@@ -64,10 +64,12 @@ group with its items.
 | H | Everything else: embedded and niche | owner | embedded-niche-toolchain (id not given) | mapped in this plan |
 | I | Minecraft server pipeline | owner | minecraft `de185791` | mapped in this plan |
 | I2 | Minecraft hosting and autonomous testing | owner | minecraft `de185791` | mapped in this plan |
+| I3 | Minecraft prison, PayNow and marketing | owner | minecraft `de185791` | mapped in this plan |
 
-Sources E, G, G2, G3, G4, G5, G6, H, I and I2 are the owner's. A–D and F are
-proposed here from the fork's own shape so the plan has a full A–I frame; if
-the owner's letters differ, only the labels change, not the content.
+Sources E, G, G2, G3, G4, G5, G6, H, I, I2 and I3 are the owner's. A–D and F
+are proposed here from the fork's own shape so the plan has a full A–I
+frame; if the owner's letters differ, only the labels change, not the
+content.
 
 ## A: Agent core and providers (proposed)
 
@@ -779,6 +781,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
   4). Plan rows use the 6-core parameterisation.
 - `-XX:ActiveProcessorCount=6`; GC thread counts derived from 6.
 - Still at most 2 backends on 12GB.
+- Exact flags: I3.1.
 
 ### I2.6 Observability
 
@@ -794,6 +797,53 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 - 6 cores, 12GB, 2 backends; every derived JVM flag recorded with its
   calculation.
 
+## I3: Minecraft prison, PayNow and marketing
+
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791`. Eight groups.
+
+### I3.1 JVM parameterisation (6-core)
+
+- `-XX:ActiveProcessorCount=6`, `-XX:ParallelGCThreads=3`, no LargePages.
+- Supersedes the brief's 4-core assumption (see I2.5).
+
+### I3.2 PayNow
+
+- PayNow plugin, paynow-gui, Velocity plugin.
+- Store features: subscriptions, coupons, gift cards, gifting, hosted
+  store, Management API.
+- Product catalog template.
+
+### I3.3 Prison systems
+
+- PrisonCore, Pickaxe, Gangs, PvP, BlackMarket, LegalSystem, Events,
+  Seasons.
+
+### I3.4 Economy
+
+- Three-currency economy: sinks, faucets and balances in the prison loop.
+
+### I3.5 Testing
+
+- Mineflayer prison tests.
+- 15-bot performance test on 6 cores.
+
+### I3.6 Marketing (docs-only external rows)
+
+- Discord, server lists, content, season reset.
+- Docs only: no posting or messaging from the agent.
+
+### I3.7 Boundaries
+
+- Payments go through PayNow; no card data, stay out of PCI scope; tokens
+  are secrets.
+- Own server only; no griefing or exploit tooling.
+
+### I3.8 Verification
+
+- PayNow API versions, plugin versions and the 15-bot target are
+  unverified until checked in the workstream.
+
 ## Session map
 
 | Session | Id | Branch | Scope |
@@ -806,7 +856,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
 | roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
 | embedded-niche-toolchain | not given | not given | H |
-| minecraft-toolchain | `de185791` | not given | I, I2 |
+| minecraft-toolchain | `de185791` | not given | I, I2, I3 |
 
 ## Completeness counts
 
@@ -827,6 +877,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | H | 8 (embedded/niche groups) | 8 | delivered | full enumeration in H.1–H.8; mapped to `embedded-niche-toolchain` |
 | I | 10 (Minecraft groups) | 10 | delivered | full enumeration in I.1–I.10; mapped to `minecraft-toolchain`; version claims unverified |
 | I2 | 8 (hosting/testing groups) | 8 | delivered | full enumeration in I2.1–I2.8; 6-core parameterisation per the owner correction |
+| I3 | 8 (prison/PayNow/marketing groups) | 8 | delivered | full enumeration in I3.1–I3.8; exact JVM flags recorded |
 
 ## Unverified register
 
@@ -849,6 +900,8 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | I version claims (26.3, Java 25, ViaVersion 5.13.0, pack_format 97–104) | unverified | Brief values not yet checked against upstream | Verify in the `minecraft-toolchain` workstream or mark unverified |
 | I plugin anchors (Purpur, Paper, Folia, Velocity, LuckPerms, Vault, ViaVersion, Geyser, Floodgate, WorldGuard, WorldEdit, spark) | unverified | Not resolved in this session (network checks blocked) | Resolve each project on GitHub and record versions |
 | I2 capacity assumptions (12GB, 2 backends) | unverified | Brief parameters; the owner has corrected cores to 6 | Measure on the actual container and record the result |
+| I3 PayNow API and plugin versions, 15-bot target | unverified | Not checked in this session | Verify against PayNow docs and a measured run |
+| I3 marketing channels (Discord, server lists, content) | external | Outward-facing; docs-only rows | Owner runs any posting |
 
 ## GitHub enumeration
 
@@ -937,4 +990,6 @@ Unverified anchors:
   unverified claims.
 - Added Source I2 (Minecraft hosting and autonomous testing) and the
   owner's 6-core correction (was assumed 4).
+- Added Source I3 (Minecraft prison, PayNow and marketing) with the exact
+  6-core JVM flags.
 
