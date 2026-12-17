@@ -1,0 +1,10 @@
+The machine is busy (0% idle): 3 test workers.
+
+ RUN  v5.1.0 C:/Users/mstud/.codeden/wt/codeden/cadf5fab
+
+
+ Test Files  7 passed (7)
+      Tests  103 passed (103)
+   Start at  20:17:27
+   Duration  195.85s (transform 58%, import 23%, tests 18%)
+
