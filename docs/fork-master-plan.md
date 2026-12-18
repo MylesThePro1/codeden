@@ -63,6 +63,8 @@ group with its items.
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
 | H | Everything else: embedded and niche | — | embedded-niche-toolchain | 8/8 |
 | I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
+| J | Competitive gaps | — | competitive-ide-mcp `a7dfce87`, competitive-extensibility `9afe623b`, competitive-reach `1a2e5349` | 8/8 |
+| J2 | Competitive deep-dive | — | P0 `a7dfce87`, P1 `9afe623b`, P2/P3 `1a2e5349` | 10/10 |
 
 ## A: Upstream issues
 
@@ -1508,6 +1510,130 @@ Owner's source. The automation layer maps to `minecraft-toolchain` =
 - Web-toolchain mechanics for a generic local-stdio MCP preset, mapped to
   `web-toolchain` = `665c515e`.
 
+## J: Competitive gaps
+
+Owner's source. Three new session requests: `competitive-ide-mcp`,
+`competitive-extensibility`, `competitive-reach` (ids not given). Eight
+groups. The brief is compared against other products, so every claim is
+audited for equivalence before it becomes work.
+
+### J.1 T3 Code
+
+- Native mobile, hosted relay, SSH, multi-forge, file browser, MCP server,
+  plan UI, mid-thread switching, thread lifecycle, composer, inline
+  comments, branch compare, push hooks, usage limits, accounts, provider
+  instances, background service, stacked PRs, headless, metrics.
+
+### J.2 Codex
+
+- Cloud, IDE, mobile, Slack, MCP client, goal mode, appshots, OS
+  sandboxing, multi-agent v2, SDK, auto-review, TOML config.
+
+### J.3 Claude Code
+
+- Subagents, hooks, checkpoints and rewind UI, skills and marketplace,
+  plugins, agent teams, slash commands, IDE, web, mobile push, permissions.
+
+### J.4 Hermes
+
+- Persistent memory, cron, messaging gateways, self-skills, kanban, local
+  models, browser, search, vision, LSP, rollback, ACP, IDE, delegate_task,
+  TTS.
+
+### J.5 Cross-cutting priorities
+
+| Priority | Scope | Candidate session |
+| --- | --- | --- |
+| P0 | IDE, MCP, mobile | `competitive-ide-mcp` |
+| P1 | Skills/marketplace, multi-forge, ACP, hooks | `competitive-extensibility` |
+| P2 | Subagents, memory, local models, cloud | `competitive-reach` (proposed) |
+| P3 | Messaging, LSP, diagnostics, search/vision | `competitive-reach` |
+
+### J.6 Stale claims: equivalence audit first
+
+The brief is stale in places. Before planning, check the fork:
+
+- MCP: fork issue #92, and MCP support exists in the runner.
+- ACP client: `packages/providers/src/acp`.
+- delegate_task: #162.
+- Goal mode: #85.
+- Rewind: #87.
+- Attach: thread attach.
+- Forge agents: Gitea/GitLab/Bitbucket work in flight.
+
+### J.7 Session mapping
+
+- `competitive-ide-mcp` `a7dfce87`: P0.
+- `competitive-extensibility` `9afe623b`: P1.
+- `competitive-reach` `1a2e5349`: P2 and P3.
+
+### J.8 Verification
+
+- Competitor claims are unverified against their live docs; the fork-side
+  equivalence audit comes first.
+- Session ids are the ones given for J2's deltas.
+
+## J2: Competitive deep-dive
+
+Owner's source, a sub-source of J. Delta sessions: `a7dfce87` (IDE/MCP),
+`9afe623b` (subagents, memory, playbooks, scans), `1a2e5349` (DX/UX and
+distribution). Ten groups.
+
+### J2.1 Zed
+
+- ACP v2 client and server, terminal threads, per-hunk, follow mode,
+  profiles, per-tool permissions, registry.
+
+### J2.2 Kilo
+
+- Native, custom and parallel subagents, Swarm, Agent Manager, memory bank,
+  local review, multi-model.
+
+### J2.3 OpenCode
+
+- Code Mode, MCP marketplace, plugins, custom agents, skills and slash
+  commands, permission rules, undo, `/init`, `@refs`.
+
+### J2.4 Devin
+
+- Knowledge base, playbooks, standalone review, code scans with SARIF,
+  oncall, automations, Slack/Linear/Jira, handoff, bots, VMs, API,
+  DeepWiki.
+
+### J2.5 Cursor and Windsurf
+
+- Autocomplete, inline edit, indexing, hooks, fast context, rules.
+
+### J2.6 Cline
+
+- MCP marketplace, on-the-fly tools, checkpoints, per-action auto-approve,
+  CLI, JetBrains, SDK, `.clinerules`, bring-your-own models.
+
+### J2.7 Aider
+
+- Watch mode, polyglot benchmarks.
+
+### J2.8 Cross-cutting matrix
+
+| Priority | Scope |
+| --- | --- |
+| P0 | ACPv2, MCP, subagents, per-tool permissions, project rules, per-hunk, hooks, CLI, IDE, mobile |
+| P1 | Parity tier |
+| P2 | Differentiation |
+| P3 | Moonshots |
+
+### J2.9 Subagent architecture (keystone)
+
+- The subagent-architecture decision is the keystone for the P0 and P2 rows.
+
+### J2.10 Sessions and stale claims
+
+- IDE/MCP deltas → `a7dfce87`.
+- Subagents, memory, playbooks, scans → `9afe623b`.
+- DX/UX and distribution deltas → `1a2e5349`.
+- Already shipped in the fork, so audit before planning: ACP client, MCP,
+  delegate_task, rewind, attach.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1523,6 +1649,8 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
 | I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
+| J | 8 | 8 | J.1–J.8; P0–P3 mapped to three sessions |
+| J2 | 10 | 10 | J2.1–J2.10; delta sessions `a7dfce87`, `9afe623b`, `1a2e5349` |
 
 ## Unverified register
 
@@ -1559,6 +1687,8 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I7 store tiers, mitigation and takedown risk | owner-accepted | The mitigation is convenience-not-exclusivity (everything is earnable, slower); risk acceptance is the owner's, not legal advice | Owner confirms; check store and platform terms |
 | I7 revenue scenarios | unverified | Labelled projections, not measured | Measure revenue after launch |
 | I8 MCP tool counts and skill files | unverified | From the brief; tools not listed in this session | List each MCP server's tools and diff against the brief |
+| J competitor claims | unverified | Brief may be stale versus the competitors and the fork | Equivalence audit first: check the fork (#92, ACP, #162, #85, #87, attach, forge) then the competitor docs |
+| J2 competitor claims | unverified | Same stale-claim risk; ACP client, MCP, delegate_task, rewind and attach already shipped | Equivalence audit first, then plan per delta session |
 
 ## GitHub enumeration
 
@@ -1625,3 +1755,5 @@ Unverified anchors:
 - G/H/I keep their earlier enumerations: G with G2–G6, H, and I with I2–I6.
 - Added I7, the 2026-12-16 OP Prison positioning pivot, which supersedes the anti-P2W and cosmetics-only rows of I3, I4 and I6 (marked, not deleted).
 - Added I8, the Romanica tools/gaps automation layer (Ashlar, Pterodactyl, PayNow, Mineflayer, compile loop, skills, router, authority, safety invariants) plus the generic local-stdio MCP preset mechanics under web.
+- Added J, the competitive gaps brief, with the P0–P3 priority mapping to three new sessions and the equivalence-audit-first note.
+- Added J2, the competitive deep-dive (Zed, Kilo, OpenCode, Devin, Cursor/Windsurf, Cline, Aider, the matrix, the subagent keystone) with its three delta sessions.
