@@ -29,6 +29,12 @@ function githubFrom(url: string): { owner: string; repo: string } | null {
   return m?.[1] && m[2] ? { owner: m[1], repo: m[2] } : null;
 }
 
+/** `workspace/repo` from a Bitbucket clone URL (https or ssh `bitbucket.org`). */
+function bitbucketFrom(url: string): { workspace: string; repo: string } | null {
+  const m = /bitbucket\.org[/:]([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url.trim());
+  return m?.[1] && m[2] ? { workspace: m[1], repo: m[2] } : null;
+}
+
 /** The mock machine has Docker; a local project still can't use it. */
 function mockBackends(project?: Project): BackendStatus[] {
   const docker: BackendStatus = {
@@ -76,8 +82,10 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           .slice(0, 40) || "project";
       const now = new Date().toISOString();
       const last = Math.max(-1, ...world.snapshot.projects.map((p) => p.sortOrder));
-      // Like the server: a clone from GitHub is a GitHub project (the URL names the remote).
+      // Like the server: a clone from GitHub or Bitbucket is that forge's project (the URL
+      // names the remote).
       const github = source.type === "clone" ? githubFrom(source.url) : null;
+      const bitbucket = source.type === "clone" && !github ? bitbucketFrom(source.url) : null;
       const base: Project = {
         id: uid("p"),
         kind: "local",
@@ -115,7 +123,18 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
               defaultBranch: "main",
             },
           }
-        : base;
+        : bitbucket
+          ? {
+              ...base,
+              kind: "bitbucket",
+              bitbucket: {
+                workspace: bitbucket.workspace,
+                repo: bitbucket.repo,
+                remoteUrl: `https://bitbucket.org/${bitbucket.workspace}/${bitbucket.repo}.git`,
+                defaultBranch: "main",
+              },
+            }
+          : base;
       world.emitDomain({ type: "project.created", sessionId: null, payload: { project } });
       return later(
         {
@@ -123,12 +142,24 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           detected: {
             isGitRepo: true,
             gitRoot: path,
-            remoteUrl: github ? `https://github.com/${github.owner}/${github.repo}.git` : null,
+            remoteUrl: github
+              ? `https://github.com/${github.owner}/${github.repo}.git`
+              : bitbucket
+                ? `https://bitbucket.org/${bitbucket.workspace}/${bitbucket.repo}.git`
+                : null,
             github: github
               ? {
                   owner: github.owner,
                   repo: github.repo,
                   remoteUrl: `https://github.com/${github.owner}/${github.repo}.git`,
+                  defaultBranch: "main",
+                }
+              : null,
+            bitbucket: bitbucket
+              ? {
+                  workspace: bitbucket.workspace,
+                  repo: bitbucket.repo,
+                  remoteUrl: `https://bitbucket.org/${bitbucket.workspace}/${bitbucket.repo}.git`,
                   defaultBranch: "main",
                 }
               : null,

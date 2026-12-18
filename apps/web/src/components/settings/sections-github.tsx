@@ -4,9 +4,13 @@ import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { SecretField } from "./secret-field";
 import { SettingRow, SettingsSection } from "./settings-ui";
 
-/** GitHub connection (§9): the `gh` login CodeDen reads at runtime, and which projects use it. */
+/**
+ * Forge connections (§9): the `gh` login CodeDen reads at runtime for GitHub, the keychain
+ * token it reads for Bitbucket, and which projects use them.
+ */
 export function GithubSettings() {
   const client = useClient();
   const projects = useSnapshotData((s) => s.projects, []);
@@ -49,14 +53,30 @@ export function GithubSettings() {
           </Button>
         </div>
       </SettingRow>
+      <SettingRow
+        label="Bitbucket token"
+        help="A Bitbucket Cloud token kept in the OS keychain; sent as a bearer token and never shown in transcripts or logs. Bitbucket projects are read-only in this slice."
+      >
+        <SecretField secret="bitbucket.token" label="Bitbucket token" />
+      </SettingRow>
       {projects.map((p) => (
         <SettingRow
           key={p.id}
           label={p.name}
-          help={p.kind === "github" ? `${p.github.owner}/${p.github.repo}` : "No GitHub remote"}
+          help={
+            p.kind === "github"
+              ? `${p.github.owner}/${p.github.repo}`
+              : p.kind === "bitbucket"
+                ? `${p.bitbucket.workspace}/${p.bitbucket.repo}`
+                : "No forge remote"
+          }
         >
           <span className="text-2xs text-muted-foreground">
-            {p.kind === "github" ? "Issue and PR flow" : "Local only"}
+            {p.kind === "github"
+              ? "Issue and PR flow"
+              : p.kind === "bitbucket"
+                ? "Issues and PRs (read-only)"
+                : "Local only"}
           </span>
         </SettingRow>
       ))}

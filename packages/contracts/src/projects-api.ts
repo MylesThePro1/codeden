@@ -23,6 +23,9 @@ import { ProjectTypeSuggestion } from "./project-type";
  *   Another repository restarts the issue and PR sync from scratch.
  * - `github_remote_missing`: a GitHub project's folder has no GitHub `origin` any more. The
  *   project keeps its coordinates and carries a `remoteWarning`; nothing is downgraded.
+ * - `bitbucket_connected` / `bitbucket_changed`: a Bitbucket `origin` was found (or moved).
+ *   Bitbucket projects have no `remoteWarning` in this slice: losing the remote keeps the
+ *   coordinates with an `unchanged` outcome and a message.
  * - `folder_missing`: the project folder is gone or unreadable; nothing was changed.
  */
 export const ProjectRefreshOutcome = z.enum([
@@ -32,6 +35,8 @@ export const ProjectRefreshOutcome = z.enum([
   "github_connected",
   "github_changed",
   "github_remote_missing",
+  "bitbucket_connected",
+  "bitbucket_changed",
   "folder_missing",
 ]);
 export type ProjectRefreshOutcome = z.infer<typeof ProjectRefreshOutcome>;

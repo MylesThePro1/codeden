@@ -15,6 +15,7 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
+import { BitbucketService } from "./bitbucket/service";
 import { BrowserService } from "./browser/browser-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
@@ -253,6 +254,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
+  bitbucket: BitbucketService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -552,6 +555,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
+  const bitbucket = new BitbucketService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    secrets: opts.secrets,
+    fetch: opts.github?.fetch,
+    baseUrl: opts.github?.baseUrl,
+    idleIntervalMs: opts.github?.idleIntervalMs,
+    activeIntervalMs: opts.github?.activeIntervalMs,
+    log: opts.log,
+  });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -565,6 +579,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    bitbucket,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -1012,6 +1027,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    bitbucket,
     orchestration,
     incomeGoal,
     automations,

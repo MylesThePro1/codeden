@@ -11,6 +11,8 @@ export const SecretKey = z.enum([
   "anthropic.apiKey",
   /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
   "github.token",
+  /** Bitbucket Cloud token for `bitbucket` projects (sent as a bearer token, never logged). */
+  "bitbucket.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 
