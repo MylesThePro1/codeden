@@ -7,7 +7,7 @@ import { CommandError } from "../errors";
 import { snapshotTree } from "../git/checkpoints";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
-import { isManagedWorktreePath } from "./trash";
+import { isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
 import { worktreeState } from "./worktree-state";
 
 type Inspect = RunnerCommandOf<"workspace.inspect">;
@@ -84,7 +84,11 @@ async function hazard(cwd: string): Promise<string | null> {
     return "Ignored files outside known build directories";
   return null;
 }
-export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Result> {
+export async function inspectWorkspace(
+  cmd: Inspect,
+  home: string,
+  roots?: readonly string[],
+): Promise<Result> {
   const { repoPath: repo, path, branch, sessionId: id } = cmd;
   const result: Result = {
     blocker: null,
@@ -95,7 +99,7 @@ export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Resu
     singleLinkBytes: 0,
   };
   const blocked = (blocker: string) => ({ ...result, blocker });
-  if (!isManagedWorktreePath(home, path)) return blocked("Outside CodeDen storage");
+  if (!isManagedWorktreePath(home, path, roots)) return blocked("Outside CodeDen storage");
   if (cmd.retire) {
     const r = cmd.retire;
     if (!branch || branch !== r.branch || !branch.startsWith("codeden/") || existsSync(path))
@@ -113,12 +117,14 @@ export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Resu
   if (info.state === "missing") return blocked("Checkout is missing");
   if (info.state !== "registered" || info.containsOther || info.locked)
     return blocked("Unverified, nested or locked checkout");
+  const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (
     (await lstat(path)).isSymbolicLink() ||
-    relative(await realpath(join(home, "wt")), await realpath(path)) !==
-      relative(resolve(home, "wt"), resolve(path))
+    relative(await realpath(root), await realpath(path)) !== relative(resolve(root), resolve(path))
   )
-    return blocked("Storage path is redirected");
+    return blocked(
+      "Storage path is redirected through a folder link; point the workspaces folder at the real folder instead",
+    );
   const common = async (cwd: string) =>
     realpath(await gitText(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
   if ((await common(repo)) !== (await common(path)))

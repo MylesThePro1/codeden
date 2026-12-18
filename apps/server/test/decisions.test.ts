@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { DecisionsService } from "../src/services/decisions";
+import type { ProjectService } from "../src/services/projects/project-service";
 import { SessionLauncher } from "../src/services/sessions/launcher";
 
 function makeDb() {
@@ -22,7 +23,7 @@ const projects = {
     if (id === "p2") return { id: "p2", name: "Other", archivedAt: null };
     throw new Error("not found");
   },
-} as any;
+} as unknown as Pick<ProjectService, "list" | "get">;
 
 describe("DecisionsService", () => {
   const dirs: string[] = [];
@@ -166,7 +167,7 @@ describe("Decision injection", () => {
       worktreePath: "/tmp/wt",
       projectId: "p1",
     } as any;
-    const prompt = (launcher as any).systemPrompt(session, { kind: "local" });
+    const prompt = (launcher as any).systemPrompt(session, { kind: "local", path: "/tmp/project" });
     expect(prompt).toContain("## Owner decisions");
     expect(prompt).toContain("Use pnpm only.");
     expect(prompt).not.toContain("Use pnpm.\n"); // old superseded body should not appear as active line
@@ -190,7 +191,7 @@ describe("Decision injection", () => {
       worktreePath: "/tmp/wt",
       projectId: "p1",
     } as any;
-    const prompt = (launcher as any).systemPrompt(session, { kind: "local" });
+    const prompt = (launcher as any).systemPrompt(session, { kind: "local", path: "/tmp/project" });
     expect(prompt).not.toContain("## Owner decisions");
   });
 });

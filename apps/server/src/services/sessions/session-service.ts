@@ -38,6 +38,7 @@ import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
+import { expandProjectSkill } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
@@ -1181,7 +1182,10 @@ export class SessionService {
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
       this.countGoalRound(session.id, raw, from);
-      const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
+      // A `/name` of a project skill becomes the skill's text before the provider sees it; a
+      // name it doesn't know stays exactly as typed.
+      const expanded = this.projectSkillInput(session, raw);
+      const decorated = this.inputDecorator?.(session, expanded, from) ?? { input: expanded };
       try {
         await this.deliver(session, this.forRunner(session, decorated.input));
       } catch (error) {
@@ -1197,6 +1201,18 @@ export class SessionService {
       // this delivery in flight and skipped, so nothing else would send what queued up.
       if (this.deps.outbox.count(session.id) > 0) this.flushIfSettled(session.id);
     }
+  }
+
+  /**
+   * A `/name` message of a project skill, expanded from the session's checkout. A session on a
+   * remote runner works in a folder this server can't read, so the project's own folder is
+   * tried as the fallback (the `/` menu lists its skills there too).
+   */
+  private projectSkillInput(session: Session, input: UserInput): UserInput {
+    const expanded = expandProjectSkill(session.cwd, input);
+    if (expanded !== input || !session.projectId) return expanded;
+    const project = this.deps.projects.get(session.projectId);
+    return project ? expandProjectSkill(project.path, input) : input;
   }
 
   /**

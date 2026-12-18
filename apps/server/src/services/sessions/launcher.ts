@@ -14,16 +14,20 @@ import {
   tokenSaverLevel,
   type UserInput,
   type WorkspaceRequest,
+  worktreeLinkMessage,
 } from "@codeden/contracts";
 import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
+import { linkedComponent } from "../../paths";
+import { projectSkillsNote } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
 import type { DecisionsService } from "../decisions";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -41,6 +45,7 @@ import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
 import type { SessionRepo } from "./repo";
+import { repoMapNote } from "./repo-map";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { clearStartStep, setStartStep } from "./start-progress";
@@ -62,8 +67,14 @@ export interface LauncherDeps extends RunnerDeps {
    * own screenshots without asking (`SessionOptions.artifactsDir`, §11.2).
    */
   artifacts?: Pick<ArtifactService, "sessionDir">;
-  /** `<home>/wt`: worktrees live in `wt/<project>/<session>` (§6). */
-  worktreesDir: string;
+  /**
+   * Where new worktrees go (`<home>/wt` by default, #172): `wt/<project>/<session>`
+   * under the resolved folder. A function reads the live setting, so a change
+   * applies to the next allocation without a restart.
+   */
+  worktreesDir: string | (() => string);
+  /** Every managed workspaces root (#172), sent with local sessions' options. */
+  worktreeRoots?: () => readonly string[];
   /** `<home>/orchestrator`: the orchestrator's working directory (§8.1). */
   orchestratorDir: string;
   /** Issues the per-session MCP token handed to the agent (§8.3). */
@@ -815,6 +826,7 @@ export class SessionLauncher {
         ? {}
         : {
             codedenHome: this.deps.home,
+            codedenWorktreeRoots: worktreeRootsOf(this.deps),
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
           }),
       mcpServers,
@@ -844,7 +856,14 @@ export class SessionLauncher {
     // Durable project memory (#84) rides the base prompt: it only has to reach the first
     // prompt, unlike the token saver note, which must hold for the whole conversation.
     const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
-    const withMemory = memory ? `${base}\n\n${memory}` : base;
+    const skills = projectSkillsNote(session.cwd);
+    // The repository map is opt-in per project: it costs time at every start (measured in
+    // `docs/competitive-gaps.md` §13), so only a project that asked for it pays.
+    const map =
+      session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
+        ? repoMapNote(session.cwd)
+        : null;
+    const withMemory = [base, memory, skills, map].filter(Boolean).join("\n\n");
     const decisions = this.decisionsPrompt(session.projectId);
     const withDecisions = decisions ? `${withMemory}\n\n${decisions}` : withMemory;
     const settings = this.deps.tokenSaver?.();
@@ -978,10 +997,17 @@ export class SessionLauncher {
         throw new ServiceError(400, "workspace_missing", `Folder not found: ${req.path ?? ""}`);
       }
     }
+    const worktreesDir = worktreesDirOf(this.deps);
+    if (req.mode === "worktree") {
+      // A linked configured folder (#172) would put git on another drive while
+      // the stored path names the link; refuse it here with the reason.
+      const linked = linkedComponent(worktreesDir, this.deps.home);
+      if (linked) throw new ServiceError(400, "worktrees_linked", worktreeLinkMessage(linked));
+    }
     const path =
       req.mode === "existing"
         ? (req.path as string)
-        : join(this.deps.worktreesDir, project.slug, session.id.slice(0, 8));
+        : join(worktreesDir, project.slug, session.id.slice(0, 8));
     const branch =
       req.branch ??
       (req.mode === "worktree"
@@ -1033,6 +1059,14 @@ export class SessionLauncher {
 /** Start slots are per machine: the runner that will host the agent. */
 function slotKey(runner: RunnerPort): string {
   return runner.runnerId() ?? "home";
+}
+
+function worktreesDirOf(deps: LauncherDeps): string {
+  return typeof deps.worktreesDir === "function" ? deps.worktreesDir() : deps.worktreesDir;
+}
+
+function worktreeRootsOf(deps: LauncherDeps): string[] {
+  return deps.worktreeRoots ? [...deps.worktreeRoots()] : [worktreesDirOf(deps)];
 }
 
 function plain(cwd: string): PreparedWorkspace {

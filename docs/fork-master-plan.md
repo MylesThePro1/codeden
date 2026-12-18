@@ -32,6 +32,20 @@ is not in this session, so each row shows the worktree branch suffix (the last
 four hex characters, e.g. `e225`) or `unknown`; the full key is marked in the
 unverified register.
 
+## Constraints and directives
+
+These apply to every source in this plan.
+
+- **Prevention first**: a timeout or a stuck worktree is a bug to prevent (work #114, #175, #752), not a retry to add.
+- **Full model IDs**: always write the provider and the full model id; never a short alias.
+- **SubQ default**: SubQ is the default provider; Ember is deprecated.
+- **Fork only**: work happens in this fork; never post to the upstream repository.
+- **Desktop rebuild** from the current main is pending.
+- **#139** is an owner decision (protected optimization slices).
+- **#695** guardrail deviation is flagged, not silently accepted.
+- **Review and merge policy**: factory auto-merge, then post-merge audits.
+- **Security boundaries**: scoped tokens, hard refusals, Landlock planned.
+
 ## The 11-group enumeration checklist
 
 Source G's brief defines the canonical shape of a toolchain source as 11
@@ -57,12 +71,63 @@ group with its items.
 | A | Upstream issues | `leonvanzyl/codeden` | none | 22/22 open |
 | B | Upstream pull requests | `leonvanzyl/codeden` | none | 15/14 open |
 | C | CodeHarden hardening lists | `harperaa/codeharden` | none | 198/198 |
-| D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden` | none | 22/22 |
+| D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden` | none | 41/41 |
 | E | Owner items: #176, providers, toolchains | `MylesThePro1/codeden` | web, linux, android, xtool | 12/12 |
-| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 226/226 |
+| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 244/244 |
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
-| H | Everything else: embedded and niche | — | embedded-niche-toolchain | 8/8 |
+| H | Everything else: embedded and niche | - | `3d0431c4` | 8/8 |
 | I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
+| J | Competitive gaps | — | competitive-ide-mcp `a7dfce87`, competitive-extensibility `9afe623b`, competitive-reach `1a2e5349` | 8/8 |
+| J2 | Competitive deep-dive | — | P0 `a7dfce87`, P1 `9afe623b`, P2/P3 `1a2e5349` | 10/10 |
+| K | Every connection CodeDen is missing | — | model-provider-layer (new, id not given), `a7dfce87`, `9afe623b`, `1a2e5349`, router `97f15ef7` | 16/16 |
+| L | Everything else: remaining gaps | — | `9afe623b`, `1a2e5349`, `8f87733e`, `ce4963af` | 15/15 |
+
+## F0: Early reliability program (PRs #19–#83)
+
+The fork's first reliability push, merged before the numbered sources. All of
+these PRs are merged and are kept as history, not dropped.
+
+| PR | Title |
+| --- | --- |
+| #19 | fix(desktop): update from this fork's releases, not the official feed |
+| #20 | Clean up build tools that sessions leave running (#6) |
+| #21 | fix(server): start sessions without waiting for the storage scan |
+| #22 | fix(factory): keep builder report tools listed for the session's whole life |
+| #23 | fix(utility): reuse one OpenCode server, wait for its models and pause on failures (#14) |
+| #24 | fix(runner): find PowerShell and taskkill outside PATH |
+| #25 | feat: fail over between models when one hits its limit |
+| #38 | fix: keep a slow start from failing the session and show its step (#5) |
+| #40 | fix(server): load Storage & runners page from cached sizes |
+| #41 | feat(orchestration): add send-once preview/send contracts and minimal API stubs |
+| #43 | fix(runner): harden build-daemon cleanup on session stop (#6) |
+| #44 | fix: queue starts during runner drains and bound chat loads (#27) |
+| #45 | feat: block may-train models on private projects (#10) |
+| #46 | fix(factory): count every working session and open PR in the panel (#28) |
+| #47 | feat(server): shared turn limit across all projects (#3) |
+| #48 | fix(server): expire orphaned approvals when a session ends (#29) |
+| #49 | feat(factory): Finish and pause resumes the factory after a restart (#18) |
+| #51 | feat: performance mode for a 6-core laptop with 32 GB (#8) |
+| #52 | fix: auto model failover on limits and endpoint-unavailable (#2, #39) |
+| #53 | fix(providers): close idle OpenCode servers and resume them on the next message (#4) |
+| #55 | feat(providers): ask less and recognise read-only PowerShell (#17) |
+| #56 | feat: one place to answer and clear factory questions (#9) |
+| #57 | fix(providers): retry OpenCode when its shared database is busy (#16) |
+| #59 | feat(orchestration): finish Control page Send once end to end |
+| #60 | fix(server): store runner events that arrive together in one transaction |
+| #67 | fix(providers): treat OpenCode's shared database contention as temporary (#16) |
+| #68 | fix(desktop): fork update feed and mine version order |
+| #69 | fix(server): retry database writes when the database is busy (sweep of #16) |
+| #70 | feat(providers): ask less, recognise read-only PowerShell, gate external actions (#17, #50) |
+| #71 | fix(server): keep the storage meter's directory tree across restarts |
+| #72 | fix(factory): recover from unloaded providers and name the setting in provider waits (#58) |
+| #73 | fix: address CodeRabbit review of #52 endpoint failover |
+| #74 | fix: scope OpenCode sign-in back-off to its sub-provider; stop realtime stuck-closed states |
+| #76 | fix(orchestration): keep a conflicted send-once part's status |
+| #77 | fix(updates): any mine.N outranks plain of same base |
+| #78 | fix(web): restore socket state after a doubly-failed resync reload |
+| #79 | feat(providers): run ordinary sibling-worktree work at Full (#50) |
+| #82 | fix(runner): finish recovery after journal append failures |
+| #83 | docs: competitor features survey with ranked shortlist for Romanica |
 
 ## A: Upstream issues
 
@@ -77,10 +142,10 @@ Fork link is a port branch named `upstream-<n>-…` or a fork item with the same
 | #567 | Support Claude in Chrome (mcp__claude-in-chrome__*) in CodeDen sessions | OPEN | codeden/upstream-567-claude-in-chrome-9a90 | 9a90 | none | OPEN · port linked | review port |  |
 | #573 | Feature: Giga-Factory | OPEN | codeden/upstream-573-giga-factory-evaluate-4add | 4add | #286 OPEN | OPEN · port linked | review port |  |
 | #599 | macOS desktop becomes unresponsive while an attached runner sustains one CPU core | OPEN | codeden/upstream-599-macos-cpu-spin-4e8e | 4e8e | none | OPEN · port linked | review port |  |
-| #603 | Global cap on concurrently active sessions, with a queue | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #603 | Global cap on concurrently active sessions, with a queue | OPEN | fork #3 (shared turn limit) | 9f14 | #47 MERGED | OPEN · covered by fork | verify |  |
 | #609 | New feature: Add GitLab support via GitLab CLI (glab) | OPEN | codeden/upstream-609-gitlab-via-glab-427c | 427c | none | OPEN · port linked | review port |  |
 | #647 | Feature request: Open remote CodeDen servers in the desktop app | OPEN | codeden/upstream-647-remote-servers-in-608e | 608e | #251 MERGED | OPEN · port linked | review port |  |
-| #649 | Let the Software Factory split mixed features and choose builders by issue label | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #649 | Let the Software Factory split mixed features and choose builders by issue label | OPEN | fork #157 (factory split) | 9475 | #157 MERGED | OPEN · covered by fork | verify |  |
 | #661 | Make dark mode easier to read in bright rooms | OPEN | codeden/upstream-661-bright-room-dark-mode-d358 | d358 | none | OPEN · port linked | review port |  |
 | #682 | Feature: Gitea (and Forgejo) support for issues, PRs, checks and the factories | OPEN | codeden/upstream-682-gitea-forgejo-support-cdb7 | cdb7 | none | OPEN · port linked | review port |  |
 | #685 | Windows Orchestrator stays on Working after Codex returns its final answer | OPEN | codeden/upstream-685-codex-stuck-working-9972 | 9972 | #260 MERGED | OPEN · port linked | review port |  |
@@ -90,7 +155,7 @@ Fork link is a port branch named `upstream-<n>-…` or a fork item with the same
 | #720 | Design: an issue-tracker seam (so a project's issues can live outside GitHub) | OPEN | codeden/upstream-720-tracker-seam-design-b8ce | b8ce | none | OPEN · port linked | review port |  |
 | #732 | Orchestrator and PMs on Cursor refuse CodeDen's tools because they run in Cursor's ask mo… | OPEN | codeden/upstream-732-cursor-ask-mode-tools-580c | 580c | none | OPEN · port linked | review port |  |
 | #737 | Add a project dialog doesn't fit on a phone | OPEN | codeden/upstream-737-mobile-add-project-dialog-77bb | 77bb | #236 MERGED | OPEN · port linked | review port |  |
-| #738 | Attach button on a phone doesn't offer the photo gallery | OPEN | codeden/upstream-738-mobile-attach-gallery-a102 | a102 | #235 MERGED | OPEN · port linked | review port |  |
+| #738 | Attach button on a phone doesn't offer the photo gallery | OPEN | fork #119 (owner-verified) | 5ba7 | #119 MERGED | OPEN · covered by fork | verify |  |
 | #752 | When archiving a session, the associated worktree is not deleted. | OPEN | codeden/upstream-752-archive-worktree-leak-870c | 870c | none | OPEN · port linked | review port |  |
 | #754 | Dark Factory loses replacement PR association after automatic revert | OPEN | codeden/upstream-754-factory-revert-pr-6442 | 6442 | #230 MERGED | OPEN · port linked | review port |  |
 
@@ -120,209 +185,208 @@ The owner's brief said 14 open; gh shows 15 at generation time, so the brief is 
 ## C: CodeHarden
 
 Full lists from `harperaa/codeharden`: 38 issues and 160 pull requests.
-"Possible port" is a title-token match (four or more shared significant words) against fork branches and issues; it is a lead, not proof.
+Classes: `applied` = a merged fork port; `applies` = a fork port exists but is unmerged, or needs triage; `not-applicable` = CodeHarden's own identity, release or sync; `rejected-reason` = checked and declined (none recorded yet). Matching is a title-token lead, not proof.
 
-| Item | Title | State | Possible fork port | Note |
+| Item | Title | State | Class | Note |
 | --- | --- | --- | --- | --- |
-| issue #31 | Fix failing build (macos-latest) on the default branch | CLOSED | none |  |
-| issue #32 | Say Hi | CLOSED | none |  |
-| issue #51 | Dev Servers page: see every dev preview across projects and stop them | CLOSED | none |  |
-| issue #57 | test: remaining coverage gaps from the 2026-11-26 review | CLOSED | none |  |
-| issue #59 | Dev preview: the confirmation dialog's buttons can fall off a short window | CLOSED | none |  |
-| issue #64 | feat(server): provider-neutral cloud sandbox layer with a scripted fake backend (cloud sa… | CLOSED | none |  |
-| issue #72 | Migrate the runner to cross-spawn 8 | OPEN | possible: fork #208 | title overlap 4 |
-| issue #76 | Fix failing build (macos-latest) on the default branch | CLOSED | none |  |
-| issue #79 | Desktop: the x64 app under Rosetta does not quit within 300 s of SIGTERM in the release c… | CLOSED | none |  |
-| issue #96 | Fix failing build and sign (macos-latest), build and sign (windows-latest) on the default… | CLOSED | none |  |
-| issue #100 | pnpm test fails to start on a busy machine: projects get different maxWorkers | OPEN | possible: fork #181 | title overlap 9 |
-| issue #101 | Test gaps: sandbox wake rules, Sandboxes page live actions, compute report, public link p… | CLOSED | none |  |
-| issue #105 | Check the published npm package after a publish | CLOSED | none |  |
-| issue #106 | setup-fork.sh: report whether the required status checks are set on the working branch | CLOSED | none |  |
-| issue #107 | CI: fail when a change to the approval classifier loosens a verdict against the base bran… | CLOSED | possible: fork #219 | title overlap 10 |
-| issue #108 | Docs guard: fail when a doc or comment describes behaviour that was removed | CLOSED | possible: fork #221 | title overlap 8 |
-| issue #109 | Sync reviews: one script for the mechanical steps, so the review judges only the diff | CLOSED | none |  |
-| issue #110 | Desktop release: start-and-quit check for the Windows and Linux installers | CLOSED | possible: fork #240 | title overlap 4 |
-| issue #111 | Scheduled end-to-end run on the working branch | CLOSED | none |  |
-| issue #118 | Verification phase 1: records and contracts | CLOSED | none |  |
-| issue #119 | Agent guide: say which shell command forms stop for approval, so sessions don't stall on … | CLOSED | none |  |
-| issue #126 | Config file editor: the .git write block is case-sensitive | CLOSED | none |  |
-| issue #127 | Git push route: a remote starting with - is read as a git option | CLOSED | none |  |
-| issue #129 | Migrate to hono 5 | CLOSED | none |  |
-| issue #130 | Desktop packaging: tar, minimatch and glob advisories need majors electron-builder doesn'… | CLOSED | none |  |
-| issue #133 | Verification phase 2a: verification mode's core run and the on-request path | CLOSED | none |  |
-| issue #136 | Fix failing Playwright end-to-end on the default branch | CLOSED | none |  |
-| issue #137 | Nightly end-to-end run failed | OPEN | none |  |
-| issue #139 | test: remaining coverage gaps from the 2026-12-10 review | CLOSED | none |  |
-| issue #143 | Fix failing Build, test and install on the default branch | CLOSED | none |  |
-| issue #144 | Verification phase 2b: preflight, outside review tools and the late-alert run | CLOSED | none |  |
-| issue #153 | Verification phase 2b follow-ups: late reports, comparison cache, failed-run report, scan… | CLOSED | none |  |
-| issue #154 | Verification phase 3: the Verification page | CLOSED | none |  |
-| issue #157 | Verification: outside-alert follow-ups from #156's review | CLOSED | none |  |
-| issue #166 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | none |  |
-| issue #171 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | none |  |
-| issue #173 | Fix failing Mirror upstream main, 48 hours behind on the default branch | CLOSED | none |  |
-| issue #182 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | none |  |
-| PR #1 | feat: show the CodeHarden and upstream CodeDen versions everywhere a version is shown | MERGED | none |  |
-| PR #2 | feat: point self-update and desktop updates at CodeHarden's own channel | MERGED | none |  |
-| PR #3 | feat(release): add the manual npm release script and skill | MERGED | none |  |
-| PR #4 | feat: bring nine pending upstream pull requests into harden | MERGED | none |  |
-| PR #5 | feat(release): add release.sh and publish.sh, and run release.sh from the sync workflow | MERGED | none |  |
-| PR #6 | ci(sync): leave sync pull requests that touch scripts/harden/ for a manual merge | MERGED | none |  |
-| PR #7 | ci: run the tests locally before a push while CI's test step is switched off | MERGED | none |  |
-| PR #8 | feat(sync): fork-friendly variables and setup-fork.sh | MERGED | none |  |
-| PR #9 | feat: CodeHarden is its own app, with its own name, app id and home | MERGED | none |  |
-| PR #10 | ci: build and publish the desktop installers of a release, by hand | MERGED | none |  |
-| PR #11 | test(harden): fail when an upstream merge brings upstream's identity back | MERGED | none |  |
-| PR #12 | feat(web): name the page and the installed web app after the product | MERGED | none |  |
-| PR #13 | feat(server): give Docker sandboxes the fork's own names | MERGED | none |  |
-| PR #14 | ci: per-system signing secrets and a strict check for signed macOS builds | MERGED | none |  |
-| PR #15 | feat(harden): a red and white shield logo, the CodeHarden wordmark and its own icons | MERGED | none |  |
-| PR #16 | feat: Secure Foundation, a new project from the template with a hands-off setup (1 of 3) | MERGED | none |  |
-| PR #17 | feat: Secure Foundation Connections, sign-in state and login buttons for Convex and Doppl… | MERGED | none |  |
-| PR #18 | feat: Secure Foundation deploy option, a GitHub repository and a Vercel dev deploy, off b… | MERGED | none |  |
-| PR #19 | feat: Secure Foundation setup ends with what was created and where to remove it | MERGED | none |  |
-| PR #20 | fix(harden): the update banner of a source build says CodeHarden and no longer reports a … | MERGED | none |  |
-| PR #21 | sync: upstream 774f02fa (2026-11-23) | MERGED | none |  |
-| PR #22 | docs: the project vision is CodeHarden's own | MERGED | none |  |
-| PR #23 | fix(harden): make the first upstream sync mergeable (drift guard entry, pre-push hook) | MERGED | none |  |
-| PR #24 | ci: tests back in CI for pull requests into harden, a light pre-push hook, and the one-pu… | MERGED | none |  |
-| PR #25 | fix(harden): a session may sign in to npm for a publish, and a publish E404 is explained | MERGED | none |  |
-| PR #26 | feat(secure-foundation): one form with a Go button and a verification view | MERGED | none |  |
-| PR #27 | feat: dev preview, a project's dev server run where a session works | MERGED | none |  |
-| PR #28 | chore(sync): merge upstream 774f02fa (CodeDen 0.7.9); OpenCode slash commands stay plain … | MERGED | none |  |
-| PR #29 | feat(harden): follow-ups to upstream 0.7.9: provider switch off by default, the fork's co… | MERGED | none |  |
-| PR #30 | feat(secure-foundation): new projects start with automatic work off | MERGED | none |  |
-| PR #33 | feat(web): greet empty sessions with Hi | MERGED | none |  |
-| PR #34 | ci: require an approval before the installers are signed and published | MERGED | none |  |
-| PR #35 | feat(secure-foundation): fill in the dev preview's settings for a new project | MERGED | none |  |
-| PR #36 | docs(readme): say CodeHarden throughout, credit the CodeDen repository on top | MERGED | none |  |
-| PR #37 | fix(web): make the dev preview settings' button follow the state | MERGED | none |  |
-| PR #38 | feat(harden): hold the 48-hour sync cooldown on every path | MERGED | none |  |
-| PR #39 | feat(secure-foundation): list the repository secrets the project's workflows need | MERGED | none |  |
-| PR #40 | fix(server): Secure Foundation follows the template's install and dev deploy step by step | MERGED | none |  |
-| PR #41 | test(desktop): the update test expects the channel's own repository | MERGED | none |  |
-| PR #42 | fix(server): Secure Foundation checks the Claude token instead of asking for it | MERGED | none |  |
-| PR #43 | fix(server): Secure Foundation takes the template's "Skip for now" for the Claude token | MERGED | none |  |
-| PR #44 | feat(secure-foundation): requirements page before the workflow starts | MERGED | none |  |
-| PR #45 | feat(dev-preview): fill in the settings for a CodeHarden checkout | MERGED | none |  |
-| PR #46 | fix(desktop): refuse to pack installers as codeharden in a fork without PACKAGE_NAME | MERGED | none |  |
-| PR #47 | Update the project vision | MERGED | none |  |
-| PR #48 | feat(automations): ship the two upstream-sync review automations for hardened forks | MERGED | none |  |
-| PR #49 | feat(dev-preview): show the switch on every thread, off until a person switches it on | MERGED | none |  |
-| PR #50 | feat(automations): stagger a new project's scheduled starter automations | MERGED | possible: fork #242 | title overlap 5 |
-| PR #52 | fix(dev-preview): install again when the dependencies are gone, and suggest a prepare com… | MERGED | none |  |
-| PR #53 | feat(dev-preview): Dev Servers page to see every dev preview and stop them | MERGED | none |  |
-| PR #54 | sync: upstream b0b2a5a8 (2026-11-25) | CLOSED | none |  |
-| PR #55 | feat(harden): quarantine upstream commits for 48 hours before a sync | MERGED | none |  |
-| PR #56 | test: cover the sandbox clone check, the diff parsers and the role fallback rules | MERGED | none |  |
-| PR #58 | test: cover the running-server check, provider failures, skill switches and project config | MERGED | none |  |
-| PR #60 | fix(web): the dev preview confirmation fits a short window | MERGED | none |  |
-| PR #61 | sync: upstream b0b2a5a8 (2026-11-28) | MERGED | none |  |
-| PR #62 | feat(harden): one 48-hour wait for upstream changes, before they are processed | MERGED | none |  |
-| PR #63 | docs: plan for cloud sandbox runners (Vercel first) | CLOSED | none |  |
-| PR #65 | feat(server): provider-neutral cloud sandbox layer with a scripted fake backend | CLOSED | none |  |
-| PR #66 | feat: cloud sandbox runners (Vercel first) | CLOSED | none |  |
-| PR #67 | feat: cloud sandbox runners (Vercel first) | MERGED | none |  |
-| PR #68 | fix(harden): sync-merge.sh waits for the checks the approval label started | MERGED | none |  |
-| PR #69 | docs: bring the vision's upstream-sync sentence in line with the single 48-hour quarantine | MERGED | none |  |
-| PR #70 | feat(harden): decision style for the project managers and the orchestrator | MERGED | none |  |
-| PR #71 | feat(harden): Dashboard for everything that needs you, across projects | MERGED | none |  |
-| PR #73 | chore(deps): weekly dependency updates | MERGED | none |  |
-| PR #74 | sync: upstream c7824fb1 (2026-12-01) | MERGED | none |  |
-| PR #75 | docs(harden): keep sync review records in the session report | MERGED | none |  |
-| PR #77 | fix(desktop): give the server five minutes to start under Rosetta | MERGED | none |  |
-| PR #78 | docs: README with product images, cloud sandboxes and the Dashboard | MERGED | none |  |
-| PR #80 | fix(desktop): the quit watchdog ends an app whose shutdown hangs after Electron closed it… | MERGED | none |  |
-| PR #81 | feat(harden): a release code on the desktop installers' approval | MERGED | possible: fork #240 | title overlap 4 |
-| PR #82 | fix(desktop): ship the runner bundle so the desktop app can prepare Vercel sandboxes | MERGED | none |  |
-| PR #83 | docs: CodeHarden images throughout, images under the right sections | MERGED | none |  |
-| PR #84 | fix(desktop): review follow-ups for the runner bundle lookup | MERGED | possible: fork #218 | title overlap 4 |
-| PR #85 | fix(web): fill Set… with the token from the setup-token terminal, and tidy pasted tokens | MERGED | none |  |
-| PR #86 | fix(server): Vercel runner that starts after the first link; say why a sandbox start fail… | MERGED | none |  |
-| PR #87 | feat(harden): What's new lists every release since the running one | MERGED | none |  |
-| PR #88 | fix(harden): What's new keeps a version's own changelog notes when there is no list | MERGED | none |  |
-| PR #89 | feat(sandboxes): guided Vercel setup, required/optional panels, guarded project change | MERGED | none |  |
-| PR #90 | fix(server): count a sandbox run once and show compute apart from tokens | MERGED | none |  |
-| PR #91 | feat(harden): timestamps on a conversation's messages and turns | MERGED | possible: fork #233 | title overlap 5 |
-| PR #92 | feat(harden): Prod preview builds a session's branch and runs it beside the app | MERGED | none |  |
-| PR #93 | fix(harden): message timestamps review follow-ups | MERGED | none |  |
-| PR #94 | docs: recapture six product screenshots from the current build | MERGED | none |  |
-| PR #95 | fix(sandboxes): let a person state the Vercel plan when it can't be read | MERGED | none |  |
-| PR #97 | fix(harden): protected paths are compared the way the file system compares them | MERGED | possible: fork #234 | title overlap 7 |
-| PR #98 | fix(harden): Prod preview follow-up fixes | MERGED | none |  |
-| PR #99 | sync: upstream caebbedd (2026-12-02) | MERGED | none |  |
-| PR #102 | test: cover the compute ledger's day split, the Dashboard merge rule and the files a merg… | MERGED | none |  |
-| PR #103 | test(harden): direct tests for sandbox wakes, the live Sandboxes page, the compute report… | MERGED | none |  |
-| PR #104 | sync: upstream e386e200 (2026-12-06) | MERGED | none |  |
-| PR #112 | docs: how CodeHarden verifies changes, syncs, releases and updates | MERGED | none |  |
-| PR #113 | feat(harden): check the published npm package after a publish | MERGED | none |  |
-| PR #114 | docs: design for verification mode, records and the Verification page | MERGED | none |  |
-| PR #115 | feat(harden): setup-fork.sh reports the working branch's protection, read only | MERGED | none |  |
-| PR #116 | ci(harden): fail when a classifier change loosens a verdict against the base branch | MERGED | possible: fork #219 | title overlap 9 |
-| PR #117 | ci(desktop): start the Linux and Windows apps before their installers are uploaded | MERGED | possible: fork #240 | title overlap 4 |
-| PR #120 | feat(server): verification records and contracts (phase 1) | MERGED | none |  |
-| PR #121 | test(harden): docs guard fails when a doc or comment describes removed behaviour | MERGED | possible: fork #221 | title overlap 7 |
-| PR #122 | docs: verification design keeps lessons and uses unused efficiency; overview roadmap up t… | MERGED | none |  |
-| PR #123 | feat(harden): sync-review.sh for the sync reviews' mechanical steps | MERGED | none |  |
-| PR #124 | docs: say which shell command forms stop for approval in AGENTS.md | MERGED | none |  |
-| PR #125 | ci: nightly end-to-end run on the working branch | MERGED | none |  |
-| PR #128 | fix(runner): refuse a push remote that starts with - | MERGED | none |  |
-| PR #131 | chore(deps): weekly dependency updates | CLOSED | none |  |
-| PR #132 | docs: verification overview up to date | MERGED | none |  |
-| PR #134 | feat(server): verification mode's core run and the on-request path (phase 2a) | MERGED | none |  |
-| PR #135 | feat(sandboxes): OpenCode signs in at an OpenAI-compatible endpoint in sandboxes | MERGED | none |  |
-| PR #138 | fix(web): make the Playwright end-to-end suite pass on the Linux runner | MERGED | none |  |
-| PR #140 | test: cover GitHub event diffing, projection rows and the Dashboard brief's input | MERGED | none |  |
-| PR #141 | test(server): cover the remaining gaps from the 2026-12-10 coverage review | MERGED | none |  |
-| PR #142 | sync: upstream 621515ea (2026-12-10) | MERGED | none |  |
-| PR #145 | test(server): fix factory-hold-readings test after the upstream heldIssues change | MERGED | none |  |
-| PR #146 | test: restore the security and data-loss suites upstream #708 deleted | MERGED | none |  |
-| PR #147 | ci: split CI into parallel jobs with sharded tests, keep CI result | MERGED | none |  |
-| PR #148 | fix(providers): let read-only sessions run quoted operators every shell reads alike | MERGED | possible: fork #243 | title overlap 5 |
-| PR #149 | feat(server): verification phase 2b: preflight, outside review tools and the late-alert r… | MERGED | none |  |
-| PR #150 | test(providers): make the fork's OpenCode commands test independent of file order | MERGED | none |  |
-| PR #151 | test(providers): check the OpenCode command route ships switched off | MERGED | none |  |
-| PR #152 | test: fix the review findings on the restored suites | MERGED | none |  |
-| PR #155 | feat(verification): the Verification page under the Dashboard (phase 3a) | MERGED | none |  |
-| PR #156 | fix(server): verification phase 2b follow-ups (#153 items 1–13) | MERGED | none |  |
-| PR #158 | fix(server): outside-alert follow-ups from #156's review | MERGED | none |  |
-| PR #159 | feat: verification phase 3b: the factory's work, process records, fix-forward escapes and… | MERGED | none |  |
-| PR #160 | feat(verification): faster reruns, phase 4a: reuse the review, delta reviews, full run on… | MERGED | none |  |
-| PR #161 | fix(web): Verification row level with Dashboard, with an in-verification count | MERGED | none |  |
-| PR #162 | feat(web): fold the Verification page's projects, with a summary line and kept choices | MERGED | none |  |
-| PR #163 | fix(web): put Prod preview on Dev preview's line, and say what each is | MERGED | none |  |
-| PR #164 | fix(server): verification lists only CI checks every pull request gets | MERGED | none |  |
-| PR #165 | feat: verification learning loop (phase 5) | MERGED | none |  |
-| PR #167 | test(server): give the killed-server lifecycle test room to start on a busy CI runner | MERGED | possible: fork #218 | title overlap 4 |
-| PR #168 | sync: upstream 7f9a2093 (2026-12-11) | CLOSED | none |  |
-| PR #169 | fix(server): file APIs check the resolved path | MERGED | none |  |
-| PR #170 | fix(providers): read-only: refuse more GitHub write forms; ask before login-file reads | MERGED | possible: fork #243 | title overlap 6 |
-| PR #172 | fix(server): keep the server up when the sandbox sweep can't read the keychain | MERGED | none |  |
-| PR #174 | sync: upstream f1eb4547 (2026-12-13) | CLOSED | none |  |
-| PR #175 | sync: upstream 3468747d (2026-12-14) | CLOSED | none |  |
-| PR #176 | test: keep the fork's checks valid across the upstream 0.7.20 sync | CLOSED | none |  |
-| PR #177 | chore(deps): weekly dependency updates | MERGED | none |  |
-| PR #178 | sync: upstream f25e5bf8 (2026-12-15) | CLOSED | none |  |
-| PR #179 | docs(security): post-quantum plan for CodeHarden's own crypto | MERGED | none |  |
-| PR #180 | feat(cli): require Node.js 24.5.0 for hybrid post-quantum TLS, and guard the default | MERGED | possible: fork #225 | title overlap 5 |
-| PR #181 | docs(security): post-quantum git to GitHub over SSH remotes | MERGED | none |  |
-| PR #183 | test(server): keep the killed-server lifecycle test off the real keychain | MERGED | none |  |
-| PR #184 | sync: upstream 7745645a (2026-12-16) | CLOSED | none |  |
-| PR #185 | fix(server): keep the fork's sandboxes working with upstream's sandbox service | MERGED | none |  |
-| PR #186 | feat(server): don't offer upstream's Box backend in CodeHarden | MERGED | none |  |
-| PR #187 | feat(server): take more settings and actions from this computer only | MERGED | none |  |
-| PR #188 | test: keep the fork's tests valid across the upstream 0.13.2 sync | MERGED | none |  |
-| PR #189 | fix(server): keep worktree cleanup settings and open PRs' worktrees through upstream's cl… | MERGED | possible: fork #226 | title overlap 6 |
-| PR #190 | feat(server): keep the factory's app preview, and moving the user's checkout, off until t… | MERGED | none |  |
-| PR #191 | feat(server): keep the factory's "Require CI" rule through upstream's CI policy | MERGED | none |  |
-| PR #192 | feat(server): offer agent CLI updates only once a release is 48 hours public | MERGED | none |  |
-| PR #193 | test(server): hold the runner image's agent CLIs to exact releases | MERGED | none |  |
-| PR #194 | feat(server): cap the text dictation hints scan per message | MERGED | none |  |
-| PR #195 | test(scripts): check the call sites the upstream 0.13 sync brings, and list the fork's de… | MERGED | none |  |
-| PR #196 | feat: keep Antigravity CLI off, and ask before a repository's agent config is used | MERGED | possible: fork #197 | title overlap 7 |
-| PR #197 | fix(server): leave a settings file the schema refuses as it is | MERGED | none |  |
-| PR #198 | sync: upstream 7745645a (2026-12-16-2) | OPEN | none |  |
-
+| issue #31 | Fix failing build (macos-latest) on the default branch | CLOSED | applies | no match yet; triage |
+| issue #32 | Say Hi | CLOSED | applies | no match yet; triage |
+| issue #51 | Dev Servers page: see every dev preview across projects and stop them | CLOSED | applies | no match yet; triage |
+| issue #57 | test: remaining coverage gaps from the 2026-11-26 review | CLOSED | applies | no match yet; triage |
+| issue #59 | Dev preview: the confirmation dialog's buttons can fall off a short window | CLOSED | applies | no match yet; triage |
+| issue #64 | feat(server): provider-neutral cloud sandbox layer with a scripted fake backend (clo… | CLOSED | applies | no match yet; triage |
+| issue #72 | Migrate the runner to cross-spawn 8 | OPEN | applies | port branch: fork #208 (overlap 4) |
+| issue #76 | Fix failing build (macos-latest) on the default branch | CLOSED | applies | no match yet; triage |
+| issue #79 | Desktop: the x64 app under Rosetta does not quit within 300 s of SIGTERM in the rele… | CLOSED | applies | no match yet; triage |
+| issue #96 | Fix failing build and sign (macos-latest), build and sign (windows-latest) on the de… | CLOSED | applies | no match yet; triage |
+| issue #100 | pnpm test fails to start on a busy machine: projects get different maxWorkers | OPEN | applies | port branch: fork #181 (overlap 9) |
+| issue #101 | Test gaps: sandbox wake rules, Sandboxes page live actions, compute report, public l… | CLOSED | applies | no match yet; triage |
+| issue #105 | Check the published npm package after a publish | CLOSED | not-applicable | CodeHarden's own identity, release or sync |
+| issue #106 | setup-fork.sh: report whether the required status checks are set on the working bran… | CLOSED | not-applicable | CodeHarden's own identity, release or sync |
+| issue #107 | CI: fail when a change to the approval classifier loosens a verdict against the base… | CLOSED | applies | port branch: fork #219 (overlap 10) |
+| issue #108 | Docs guard: fail when a doc or comment describes behaviour that was removed | CLOSED | applies | port branch: fork #221 (overlap 8) |
+| issue #109 | Sync reviews: one script for the mechanical steps, so the review judges only the diff | CLOSED | applies | no match yet; triage |
+| issue #110 | Desktop release: start-and-quit check for the Windows and Linux installers | CLOSED | applies | port branch: fork #240 (overlap 4) |
+| issue #111 | Scheduled end-to-end run on the working branch | CLOSED | applies | no match yet; triage |
+| issue #118 | Verification phase 1: records and contracts | CLOSED | applies | no match yet; triage |
+| issue #119 | Agent guide: say which shell command forms stop for approval, so sessions don't stal… | CLOSED | applies | no match yet; triage |
+| issue #126 | Config file editor: the .git write block is case-sensitive | CLOSED | applies | no match yet; triage |
+| issue #127 | Git push route: a remote starting with - is read as a git option | CLOSED | applies | no match yet; triage |
+| issue #129 | Migrate to hono 5 | CLOSED | applies | no match yet; triage |
+| issue #130 | Desktop packaging: tar, minimatch and glob advisories need majors electron-builder d… | CLOSED | applies | no match yet; triage |
+| issue #133 | Verification phase 2a: verification mode's core run and the on-request path | CLOSED | applies | no match yet; triage |
+| issue #136 | Fix failing Playwright end-to-end on the default branch | CLOSED | applies | no match yet; triage |
+| issue #137 | Nightly end-to-end run failed | OPEN | applies | no match yet; triage |
+| issue #139 | test: remaining coverage gaps from the 2026-12-10 review | CLOSED | applies | no match yet; triage |
+| issue #143 | Fix failing Build, test and install on the default branch | CLOSED | applies | no match yet; triage |
+| issue #144 | Verification phase 2b: preflight, outside review tools and the late-alert run | CLOSED | applies | no match yet; triage |
+| issue #153 | Verification phase 2b follow-ups: late reports, comparison cache, failed-run report,… | CLOSED | applies | no match yet; triage |
+| issue #154 | Verification phase 3: the Verification page | CLOSED | applies | no match yet; triage |
+| issue #157 | Verification: outside-alert follow-ups from #156's review | CLOSED | applies | no match yet; triage |
+| issue #166 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | applies | no match yet; triage |
+| issue #171 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | applies | no match yet; triage |
+| issue #173 | Fix failing Mirror upstream main, 48 hours behind on the default branch | CLOSED | applies | no match yet; triage |
+| issue #182 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | applies | no match yet; triage |
+| PR #1 | feat: show the CodeHarden and upstream CodeDen versions everywhere a version is shown | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #2 | feat: point self-update and desktop updates at CodeHarden's own channel | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #3 | feat(release): add the manual npm release script and skill | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #4 | feat: bring nine pending upstream pull requests into harden | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #5 | feat(release): add release.sh and publish.sh, and run release.sh from the sync workf… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #6 | ci(sync): leave sync pull requests that touch scripts/harden/ for a manual merge | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #7 | ci: run the tests locally before a push while CI's test step is switched off | MERGED | applies | no match yet; triage |
+| PR #8 | feat(sync): fork-friendly variables and setup-fork.sh | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #9 | feat: CodeHarden is its own app, with its own name, app id and home | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #10 | ci: build and publish the desktop installers of a release, by hand | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #11 | test(harden): fail when an upstream merge brings upstream's identity back | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #12 | feat(web): name the page and the installed web app after the product | MERGED | applies | no match yet; triage |
+| PR #13 | feat(server): give Docker sandboxes the fork's own names | MERGED | applies | no match yet; triage |
+| PR #14 | ci: per-system signing secrets and a strict check for signed macOS builds | MERGED | applies | no match yet; triage |
+| PR #15 | feat(harden): a red and white shield logo, the CodeHarden wordmark and its own icons | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #16 | feat: Secure Foundation, a new project from the template with a hands-off setup (1 o… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #17 | feat: Secure Foundation Connections, sign-in state and login buttons for Convex and … | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #18 | feat: Secure Foundation deploy option, a GitHub repository and a Vercel dev deploy, … | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #19 | feat: Secure Foundation setup ends with what was created and where to remove it | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #20 | fix(harden): the update banner of a source build says CodeHarden and no longer repor… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #21 | sync: upstream 774f02fa (2026-11-23) | MERGED | applies | no match yet; triage |
+| PR #22 | docs: the project vision is CodeHarden's own | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #23 | fix(harden): make the first upstream sync mergeable (drift guard entry, pre-push hoo… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #24 | ci: tests back in CI for pull requests into harden, a light pre-push hook, and the o… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #25 | fix(harden): a session may sign in to npm for a publish, and a publish E404 is expla… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #26 | feat(secure-foundation): one form with a Go button and a verification view | MERGED | applies | no match yet; triage |
+| PR #27 | feat: dev preview, a project's dev server run where a session works | MERGED | applies | no match yet; triage |
+| PR #28 | chore(sync): merge upstream 774f02fa (CodeDen 0.7.9); OpenCode slash commands stay p… | MERGED | applies | no match yet; triage |
+| PR #29 | feat(harden): follow-ups to upstream 0.7.9: provider switch off by default, the fork… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #30 | feat(secure-foundation): new projects start with automatic work off | MERGED | applies | no match yet; triage |
+| PR #33 | feat(web): greet empty sessions with Hi | MERGED | applies | no match yet; triage |
+| PR #34 | ci: require an approval before the installers are signed and published | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #35 | feat(secure-foundation): fill in the dev preview's settings for a new project | MERGED | applies | no match yet; triage |
+| PR #36 | docs(readme): say CodeHarden throughout, credit the CodeDen repository on top | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #37 | fix(web): make the dev preview settings' button follow the state | MERGED | applies | no match yet; triage |
+| PR #38 | feat(harden): hold the 48-hour sync cooldown on every path | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #39 | feat(secure-foundation): list the repository secrets the project's workflows need | MERGED | applies | no match yet; triage |
+| PR #40 | fix(server): Secure Foundation follows the template's install and dev deploy step by… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #41 | test(desktop): the update test expects the channel's own repository | MERGED | applies | no match yet; triage |
+| PR #42 | fix(server): Secure Foundation checks the Claude token instead of asking for it | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #43 | fix(server): Secure Foundation takes the template's "Skip for now" for the Claude to… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #44 | feat(secure-foundation): requirements page before the workflow starts | MERGED | applies | no match yet; triage |
+| PR #45 | feat(dev-preview): fill in the settings for a CodeHarden checkout | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #46 | fix(desktop): refuse to pack installers as codeharden in a fork without PACKAGE_NAME | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #47 | Update the project vision | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #48 | feat(automations): ship the two upstream-sync review automations for hardened forks | MERGED | applies | no match yet; triage |
+| PR #49 | feat(dev-preview): show the switch on every thread, off until a person switches it on | MERGED | applies | no match yet; triage |
+| PR #50 | feat(automations): stagger a new project's scheduled starter automations | MERGED | applies | port branch: fork #242 (overlap 5) |
+| PR #52 | fix(dev-preview): install again when the dependencies are gone, and suggest a prepar… | MERGED | applies | no match yet; triage |
+| PR #53 | feat(dev-preview): Dev Servers page to see every dev preview and stop them | MERGED | applies | no match yet; triage |
+| PR #54 | sync: upstream b0b2a5a8 (2026-11-25) | CLOSED | applies | no match yet; triage |
+| PR #55 | feat(harden): quarantine upstream commits for 48 hours before a sync | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #56 | test: cover the sandbox clone check, the diff parsers and the role fallback rules | MERGED | applies | no match yet; triage |
+| PR #58 | test: cover the running-server check, provider failures, skill switches and project … | MERGED | applies | no match yet; triage |
+| PR #60 | fix(web): the dev preview confirmation fits a short window | MERGED | applies | no match yet; triage |
+| PR #61 | sync: upstream b0b2a5a8 (2026-11-28) | MERGED | applies | no match yet; triage |
+| PR #62 | feat(harden): one 48-hour wait for upstream changes, before they are processed | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #63 | docs: plan for cloud sandbox runners (Vercel first) | CLOSED | applies | no match yet; triage |
+| PR #65 | feat(server): provider-neutral cloud sandbox layer with a scripted fake backend | CLOSED | applies | no match yet; triage |
+| PR #66 | feat: cloud sandbox runners (Vercel first) | CLOSED | applies | no match yet; triage |
+| PR #67 | feat: cloud sandbox runners (Vercel first) | MERGED | applies | no match yet; triage |
+| PR #68 | fix(harden): sync-merge.sh waits for the checks the approval label started | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #69 | docs: bring the vision's upstream-sync sentence in line with the single 48-hour quar… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #70 | feat(harden): decision style for the project managers and the orchestrator | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #71 | feat(harden): Dashboard for everything that needs you, across projects | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #73 | chore(deps): weekly dependency updates | MERGED | applies | no match yet; triage |
+| PR #74 | sync: upstream c7824fb1 (2026-12-01) | MERGED | applies | no match yet; triage |
+| PR #75 | docs(harden): keep sync review records in the session report | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #77 | fix(desktop): give the server five minutes to start under Rosetta | MERGED | applies | no match yet; triage |
+| PR #78 | docs: README with product images, cloud sandboxes and the Dashboard | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #80 | fix(desktop): the quit watchdog ends an app whose shutdown hangs after Electron clos… | MERGED | applies | no match yet; triage |
+| PR #81 | feat(harden): a release code on the desktop installers' approval | MERGED | applies | port branch: fork #240 (overlap 4) |
+| PR #82 | fix(desktop): ship the runner bundle so the desktop app can prepare Vercel sandboxes | MERGED | applies | no match yet; triage |
+| PR #83 | docs: CodeHarden images throughout, images under the right sections | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #84 | fix(desktop): review follow-ups for the runner bundle lookup | MERGED | applies | port branch: fork #218 (overlap 4) |
+| PR #85 | fix(web): fill SetΓÇª with the token from the setup-token terminal, and tidy pasted … | MERGED | applies | no match yet; triage |
+| PR #86 | fix(server): Vercel runner that starts after the first link; say why a sandbox start… | MERGED | applies | no match yet; triage |
+| PR #87 | feat(harden): What's new lists every release since the running one | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #88 | fix(harden): What's new keeps a version's own changelog notes when there is no list | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #89 | feat(sandboxes): guided Vercel setup, required/optional panels, guarded project chan… | MERGED | applies | no match yet; triage |
+| PR #90 | fix(server): count a sandbox run once and show compute apart from tokens | MERGED | applies | no match yet; triage |
+| PR #91 | feat(harden): timestamps on a conversation's messages and turns | MERGED | applies | port branch: fork #233 (overlap 5) |
+| PR #92 | feat(harden): Prod preview builds a session's branch and runs it beside the app | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #93 | fix(harden): message timestamps review follow-ups | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #94 | docs: recapture six product screenshots from the current build | MERGED | applies | no match yet; triage |
+| PR #95 | fix(sandboxes): let a person state the Vercel plan when it can't be read | MERGED | applies | no match yet; triage |
+| PR #97 | fix(harden): protected paths are compared the way the file system compares them | MERGED | applies | port branch: fork #234 (overlap 7) |
+| PR #98 | fix(harden): Prod preview follow-up fixes | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #99 | sync: upstream caebbedd (2026-12-02) | MERGED | applies | no match yet; triage |
+| PR #102 | test: cover the compute ledger's day split, the Dashboard merge rule and the files a… | MERGED | applies | no match yet; triage |
+| PR #103 | test(harden): direct tests for sandbox wakes, the live Sandboxes page, the compute r… | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #104 | sync: upstream e386e200 (2026-12-06) | MERGED | applies | no match yet; triage |
+| PR #112 | docs: how CodeHarden verifies changes, syncs, releases and updates | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #113 | feat(harden): check the published npm package after a publish | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #114 | docs: design for verification mode, records and the Verification page | MERGED | applies | no match yet; triage |
+| PR #115 | feat(harden): setup-fork.sh reports the working branch's protection, read only | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #116 | ci(harden): fail when a classifier change loosens a verdict against the base branch | MERGED | applies | port branch: fork #219 (overlap 9) |
+| PR #117 | ci(desktop): start the Linux and Windows apps before their installers are uploaded | MERGED | applies | port branch: fork #240 (overlap 4) |
+| PR #120 | feat(server): verification records and contracts (phase 1) | MERGED | applies | no match yet; triage |
+| PR #121 | test(harden): docs guard fails when a doc or comment describes removed behaviour | MERGED | applies | port branch: fork #221 (overlap 7) |
+| PR #122 | docs: verification design keeps lessons and uses unused efficiency; overview roadmap… | MERGED | applies | no match yet; triage |
+| PR #123 | feat(harden): sync-review.sh for the sync reviews' mechanical steps | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #124 | docs: say which shell command forms stop for approval in AGENTS.md | MERGED | applies | no match yet; triage |
+| PR #125 | ci: nightly end-to-end run on the working branch | MERGED | applies | no match yet; triage |
+| PR #128 | fix(runner): refuse a push remote that starts with - | MERGED | applies | no match yet; triage |
+| PR #131 | chore(deps): weekly dependency updates | CLOSED | applies | no match yet; triage |
+| PR #132 | docs: verification overview up to date | MERGED | applies | no match yet; triage |
+| PR #134 | feat(server): verification mode's core run and the on-request path (phase 2a) | MERGED | applies | no match yet; triage |
+| PR #135 | feat(sandboxes): OpenCode signs in at an OpenAI-compatible endpoint in sandboxes | MERGED | applies | no match yet; triage |
+| PR #138 | fix(web): make the Playwright end-to-end suite pass on the Linux runner | MERGED | applies | no match yet; triage |
+| PR #140 | test: cover GitHub event diffing, projection rows and the Dashboard brief's input | MERGED | applies | no match yet; triage |
+| PR #141 | test(server): cover the remaining gaps from the 2026-12-10 coverage review | MERGED | applies | no match yet; triage |
+| PR #142 | sync: upstream 621515ea (2026-12-10) | MERGED | applies | no match yet; triage |
+| PR #145 | test(server): fix factory-hold-readings test after the upstream heldIssues change | MERGED | applies | no match yet; triage |
+| PR #146 | test: restore the security and data-loss suites upstream #708 deleted | MERGED | applies | no match yet; triage |
+| PR #147 | ci: split CI into parallel jobs with sharded tests, keep CI result | MERGED | applies | no match yet; triage |
+| PR #148 | fix(providers): let read-only sessions run quoted operators every shell reads alike | MERGED | applies | port branch: fork #243 (overlap 5) |
+| PR #149 | feat(server): verification phase 2b: preflight, outside review tools and the late-al… | MERGED | applies | no match yet; triage |
+| PR #150 | test(providers): make the fork's OpenCode commands test independent of file order | MERGED | applies | no match yet; triage |
+| PR #151 | test(providers): check the OpenCode command route ships switched off | MERGED | applies | no match yet; triage |
+| PR #152 | test: fix the review findings on the restored suites | MERGED | applies | no match yet; triage |
+| PR #155 | feat(verification): the Verification page under the Dashboard (phase 3a) | MERGED | applies | no match yet; triage |
+| PR #156 | fix(server): verification phase 2b follow-ups (#153 items 1ΓÇô13) | MERGED | applies | no match yet; triage |
+| PR #158 | fix(server): outside-alert follow-ups from #156's review | MERGED | applies | no match yet; triage |
+| PR #159 | feat: verification phase 3b: the factory's work, process records, fix-forward escape… | MERGED | applies | no match yet; triage |
+| PR #160 | feat(verification): faster reruns, phase 4a: reuse the review, delta reviews, full r… | MERGED | applies | no match yet; triage |
+| PR #161 | fix(web): Verification row level with Dashboard, with an in-verification count | MERGED | applies | no match yet; triage |
+| PR #162 | feat(web): fold the Verification page's projects, with a summary line and kept choic… | MERGED | applies | no match yet; triage |
+| PR #163 | fix(web): put Prod preview on Dev preview's line, and say what each is | MERGED | applies | no match yet; triage |
+| PR #164 | fix(server): verification lists only CI checks every pull request gets | MERGED | applies | no match yet; triage |
+| PR #165 | feat: verification learning loop (phase 5) | MERGED | applies | no match yet; triage |
+| PR #167 | test(server): give the killed-server lifecycle test room to start on a busy CI runner | MERGED | applies | port branch: fork #218 (overlap 4) |
+| PR #168 | sync: upstream 7f9a2093 (2026-12-11) | CLOSED | applies | no match yet; triage |
+| PR #169 | fix(server): file APIs check the resolved path | MERGED | applies | no match yet; triage |
+| PR #170 | fix(providers): read-only: refuse more GitHub write forms; ask before login-file rea… | MERGED | applies | port branch: fork #243 (overlap 6) |
+| PR #172 | fix(server): keep the server up when the sandbox sweep can't read the keychain | MERGED | applies | no match yet; triage |
+| PR #174 | sync: upstream f1eb4547 (2026-12-13) | CLOSED | applies | no match yet; triage |
+| PR #175 | sync: upstream 3468747d (2026-12-14) | CLOSED | applies | no match yet; triage |
+| PR #176 | test: keep the fork's checks valid across the upstream 0.7.20 sync | CLOSED | applies | no match yet; triage |
+| PR #177 | chore(deps): weekly dependency updates | MERGED | applies | no match yet; triage |
+| PR #178 | sync: upstream f25e5bf8 (2026-12-15) | CLOSED | applies | no match yet; triage |
+| PR #179 | docs(security): post-quantum plan for CodeHarden's own crypto | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #180 | feat(cli): require Node.js 24.5.0 for hybrid post-quantum TLS, and guard the default | MERGED | applies | port branch: fork #225 (overlap 5) |
+| PR #181 | docs(security): post-quantum git to GitHub over SSH remotes | MERGED | applies | no match yet; triage |
+| PR #183 | test(server): keep the killed-server lifecycle test off the real keychain | MERGED | applies | no match yet; triage |
+| PR #184 | sync: upstream 7745645a (2026-12-16) | CLOSED | applies | no match yet; triage |
+| PR #185 | fix(server): keep the fork's sandboxes working with upstream's sandbox service | MERGED | applies | no match yet; triage |
+| PR #186 | feat(server): don't offer upstream's Box backend in CodeHarden | MERGED | not-applicable | CodeHarden's own identity, release or sync |
+| PR #187 | feat(server): take more settings and actions from this computer only | MERGED | applies | no match yet; triage |
+| PR #188 | test: keep the fork's tests valid across the upstream 0.13.2 sync | MERGED | applies | no match yet; triage |
+| PR #189 | fix(server): keep worktree cleanup settings and open PRs' worktrees through upstream… | MERGED | applies | port branch: fork #226 (overlap 6) |
+| PR #190 | feat(server): keep the factory's app preview, and moving the user's checkout, off un… | MERGED | applies | no match yet; triage |
+| PR #191 | feat(server): keep the factory's "Require CI" rule through upstream's CI policy | MERGED | applies | no match yet; triage |
+| PR #192 | feat(server): offer agent CLI updates only once a release is 48 hours public | MERGED | applies | no match yet; triage |
+| PR #193 | test(server): hold the runner image's agent CLIs to exact releases | MERGED | applies | no match yet; triage |
+| PR #194 | feat(server): cap the text dictation hints scan per message | MERGED | applies | no match yet; triage |
+| PR #195 | test(scripts): check the call sites the upstream 0.13 sync brings, and list the fork… | MERGED | applies | no match yet; triage |
+| PR #196 | feat: keep Antigravity CLI off, and ask before a repository's agent config is used | MERGED | applies | port branch: fork #197 (overlap 7) |
+| PR #197 | fix(server): leave a settings file the schema refuses as it is | MERGED | applies | no match yet; triage |
+| PR #198 | sync: upstream 7745645a (2026-12-16-2) | OPEN | applies | no match yet; triage |
 ## D: ta1kun fork PRs and commit-level ports
 
 All 22 PRs from `ta1kun/coden` were enumerated. A port is confirmed when its merge commit is in the fork's history;
@@ -353,11 +417,35 @@ local refs (`ta1kun/prN`) without a merge are listed as such.
 | #21 | feat: choose where Add project clones a repository | MERGED | not in fork history | pending | port |
 | #22 | refactor: isolate fork features in fork-owned files | MERGED | not in fork history | pending | port |
 
+### Commit-level ports
+
+| Port | Title | State | Evidence | Next action |
+| --- | --- | --- | --- | --- |
+| #669 | fix(web): draw huge diffs a page at a time so they can't freeze the window | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #670 | fix(test): measure the machine once per test run | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #671 | fix(server): add an existing clone of the same repository instead of refusing it | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #672 | fix(factory): show every held issue, and drop a closed PR from the merge checks | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #674 | feat: resolve triage decisions when their issue closes, and let the PM resolve stale inbo… | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #675 | feat(web): show when each turn's reply was sent in the transcript | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #676 | fix(server): stop a late-answered send from stalling a session's queue | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #677 | fix(usage): add GPT-6.2 prices and price OpenAI cache writes | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #678 | fix(server): don't ask to take on an issue whose work is already running | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #679 | feat: let providers be turned off in Settings ΓåÆ Providers | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #681 | test(server): wait for the checks loop's cap again, not a round in between | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #690 | fix(providers): use supported OpenCode reasoning efforts | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| #696 | feat: add an Unrestricted permission level that never asks | OPEN | commit-level port (owner-listed) | verify the port in the fork history |
+| #698 | fix(server): keep GitHub issue sync from dropping late-listed issues and comments | MERGED | commit-level port (owner-listed) | verify the port in the fork history |
+| batched events | fix(server): store runner events that arrive together in one transaction | MERGED | fork PR #60 | done |
+| delta cap | no matching fork PR found by title |  | unverified | search the history by commit |
+| label paths | no matching fork PR found by title |  | unverified | search the history by commit |
+| queue-once senders | feat(orchestration): finish Control page Send once end to end | MERGED | fork PR #59 | done |
+| queued-wait display | perf(start): measure queued-start wait, the 31st+ tail and session.send under load (#114 … | OPEN | fork PR #267 | verify |
+
 ## E: Owner items
 
 | Item | Detail | Session / anchor | Evidence | Status | Next action |
 | --- | --- | --- | --- | --- | --- |
-| #176 | Remote agent API: scoped tokens so external agents (Claude/Codex/ChatGPT via your tunnel)… | no branch | issue OPEN | open | pick up |
+| #176 | Remote agent API: scoped tokens for external agents (Claude/Codex/ChatGPT via tunnel). Refined: loopback-first; reuse the existing remote plumbing | no branch | issue OPEN | open | refine scope, then pick up |
 | provider: acp | adapter in packages/providers/src/acp | none | present in repo | mapped | none |
 | provider: antigravity | adapter in packages/providers/src/antigravity | none | present in repo | mapped | none |
 | provider: claude | adapter in packages/providers/src/claude | none | present in repo | mapped | none |
@@ -365,6 +453,13 @@ local refs (`ta1kun/prN`) without a merge are listed as such.
 | provider: cursor | adapter in packages/providers/src/cursor | none | present in repo | mapped | none |
 | provider: fake | adapter in packages/providers/src/fake | none | present in repo | mapped | none |
 | provider: opencode | adapter in packages/providers/src/opencode | none | present in repo | mapped | none |
+| provider expansion: Gemini CLI | new adapter | `8486d3eb` | branch …-8486 | in progress | merge or verify |
+| provider expansion: Grok Build | new adapter | `48996b95` | branch …-4899 | in progress | merge or verify |
+| provider expansion: Kiro | new adapter | `1df83459` | branch …-1df8 | in progress | merge or verify |
+| provider expansion: Pi.dev | new adapter | `9b3afd3b` | branch …-9b3a (also …-4d10) | in progress | merge or verify |
+| provider expansion: Muse Code | new adapter | `d01a4d13` | branch …-d01a | in progress | merge or verify |
+| provider expansion: fx | new adapter (same session as Muse Code) | `d01a4d13` | branch …-d01a | in progress | merge or verify |
+| provider expansion: generic ACP | any-ACP registration | `819c4454` | branch …-819c (also …-bbf1) | in progress | merge or verify |
 | toolchain: web | session 665c515e; parts 1 and 2; planned docs/web-toolchain.md | 665c515e | briefed | mapped | none |
 | toolchain: linux | session c6e7944d; parts 1 and 2; planned docs/linux-toolchain.md | c6e7944d | briefed | mapped | none |
 | toolchain: android | session caf5858c; part 1; planned docs/android-toolchain.md | caf5858c | briefed | mapped | none |
@@ -372,8 +467,19 @@ local refs (`ta1kun/prN`) without a merge are listed as such.
 
 ## F: Fork issues and PRs
 
-Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
+Every number 1–244 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
 `workKey` is the branch suffix when a branch exists; `Status` and `Next action` combine the issue and PR state.
+
+### Program index
+
+| Program | Issues | Found | Open | Done | Note |
+| --- | --- | --- | --- | --- | --- |
+| Reliability | 114, 128, 168, 175 | 4/4 | 1 | 3 |  |
+| Optimization | 131–139 | 9/9 | 1 | 8 |  |
+| Competitor | 84–107 | 24/24 | 1 | 23 | overlaps other programs |
+| Factory | 100, 101, 103, 105, 172 | 5/5 | 2 | 3 |  |
+| Close-outs | 1, 12, 18, 26, 91, 106 | 6/6 | 1 | 5 |  |
+| Agent-filed mirrors | 176–242 | 67/67 | 37 | 30 | overlaps other programs |
 
 | # | Title | Type | workKey | PR | Status | Next action | Dependency |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -603,6 +709,24 @@ Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is t
 | #224 | Factory Require CI: decide whether a provably absent CI policy may st… | issue | unknown | none | open | pick up |  |
 | #225 | Node.js floor: require 24.5.0 for hybrid post-quantum TLS | issue | unknown | none | open | pick up |  |
 | #226 | Worktree cleanup: keep user settings and open-PR worktrees, and only … | issue | unknown | none | open | pick up |  |
+| #227 | Port the sibling fork's merged web UX bundle: context meter, Alt+Ente… | issue | unknown | none | open | pick up |  |
+| #228 | fix(test): one sampled worker cap for every Vitest project | PR | 298a | #228 MERGED | done | none |  |
+| #229 | refactor: break small import cycles in runner, desktop and providers | PR | 3c55 | #229 MERGED | done | none |  |
+| #230 | fix(factory): keep the replacement PR after an automatic revert | PR | 6442 | #230 MERGED | done | none |  |
+| #231 | chore(ci): add warn-only knip and jscpd debt ratchets | PR | b492 | #231 MERGED | done | none |  |
+| #232 | chore(web): remove dead prompt-jump helper and its test | issue | unknown | none | open | pick up |  |
+| #233 | feat(web): timestamps on a conversation's messages and turns (port of… | issue | unknown | none | closed | verify |  |
+| #234 | Protected paths are compared the way the file system compares them | issue | unknown | none | closed | verify |  |
+| #235 | test(web): cover the touch attach picker inputs | PR | a102 | #235 MERGED | done | none |  |
+| #236 | fix(web): fit the Add project dialog on a phone | PR | 77bb | #236 MERGED | done | none |  |
+| #237 | feat: project-type detection with starter checks (#103) | PR | 348f | #237 MERGED | done | none |  |
+| #238 | feat(factory): run project checks in the merge gate (#105) | PR | cadf | #238 MERGED | done | none |  |
+| #239 | fix(runner): give terminals the real PATH and prefer pwsh | PR | e402 | #239 MERGED | done | none |  |
+| #240 | Release CI: start the desktop installers before upload, and gate real… | issue | unknown | none | open | pick up |  |
+| #241 | Generic ACP agent registration: add any ACP-speaking agent as a provi… | issue | unknown | none | open | pick up |  |
+| #242 | Stagger a new project's scheduled starter automations (thundering her… | issue | unknown | none | open | pick up |  |
+| #243 | fix(providers): port CodeHarden read-only guards (gh write forms, log… | issue | unknown | none | open | pick up |  |
+| #244 | Minecraft server toolchain: docs matrix, bounded detection and Gradle… | issue | unknown | none | open | pick up |  |
 
 ## G: Full game development pipeline
 
@@ -741,8 +865,9 @@ areas**, all mapped to `1281e6f2`.
 
 ## G2: Roblox pipeline
 
-Owner's source, separate from G. Session request `roblox-toolchain`;
-doc `docs/roblox-toolchain.md` planned. Eleven groups, all enumerated.
+Owner's source, separate from G. Session request `roblox-toolchain` =
+`a4c3f9e0`; doc `docs/roblox-toolchain.md` planned. Eleven groups, all
+enumerated.
 
 ### G2.1 Luau
 
@@ -1051,8 +1176,8 @@ documented.
 
 ## H: Everything else (embedded and niche)
 
-Owner's source. Session request `embedded-niche-toolchain`; doc
-`docs/embedded-niche-toolchain.md` planned. Eight groups. Boundaries: no
+Owner's source. Session request `embedded-niche-toolchain` = `3d0431c4`;
+doc `docs/embedded-niche-toolchain.md` planned. Eight groups. Boundaries: no
 flashing, no pairing, no network discovery and no device-facing automation.
 
 ### H.1 Smart TVs
@@ -1508,6 +1633,304 @@ Owner's source. The automation layer maps to `minecraft-toolchain` =
 - Web-toolchain mechanics for a generic local-stdio MCP preset, mapped to
   `web-toolchain` = `665c515e`.
 
+## J: Competitive gaps
+
+Owner's source. Three new session requests: `competitive-ide-mcp`,
+`competitive-extensibility`, `competitive-reach` (ids not given). Eight
+groups. The brief is compared against other products, so every claim is
+audited for equivalence before it becomes work.
+
+### J.1 T3 Code
+
+- Native mobile, hosted relay, SSH, multi-forge, file browser, MCP server,
+  plan UI, mid-thread switching, thread lifecycle, composer, inline
+  comments, branch compare, push hooks, usage limits, accounts, provider
+  instances, background service, stacked PRs, headless, metrics.
+
+### J.2 Codex
+
+- Cloud, IDE, mobile, Slack, MCP client, goal mode, appshots, OS
+  sandboxing, multi-agent v2, SDK, auto-review, TOML config.
+
+### J.3 Claude Code
+
+- Subagents, hooks, checkpoints and rewind UI, skills and marketplace,
+  plugins, agent teams, slash commands, IDE, web, mobile push, permissions.
+
+### J.4 Hermes
+
+- Persistent memory, cron, messaging gateways, self-skills, kanban, local
+  models, browser, search, vision, LSP, rollback, ACP, IDE, delegate_task,
+  TTS.
+
+### J.5 Cross-cutting priorities
+
+| Priority | Scope | Candidate session |
+| --- | --- | --- |
+| P0 | IDE, MCP, mobile | `competitive-ide-mcp` |
+| P1 | Skills/marketplace, multi-forge, ACP, hooks | `competitive-extensibility` |
+| P2 | Subagents, memory, local models, cloud | `competitive-reach` (proposed) |
+| P3 | Messaging, LSP, diagnostics, search/vision | `competitive-reach` |
+
+### J.6 Stale claims: equivalence audit first
+
+The brief is stale in places. Before planning, check the fork:
+
+- MCP: fork issue #92, and MCP support exists in the runner.
+- ACP client: `packages/providers/src/acp`.
+- delegate_task: #162.
+- Goal mode: #85.
+- Rewind: #87.
+- Attach: thread attach.
+- Forge agents: Gitea/GitLab/Bitbucket work in flight.
+
+### J.7 Session mapping
+
+- `competitive-ide-mcp` `a7dfce87`: P0.
+- `competitive-extensibility` `9afe623b`: P1.
+- `competitive-reach` `1a2e5349`: P2 and P3.
+
+### J.8 Verification
+
+- Competitor claims are unverified against their live docs; the fork-side
+  equivalence audit comes first.
+- Session ids are the ones given for J2's deltas.
+
+## J2: Competitive deep-dive
+
+Owner's source, a sub-source of J. Delta sessions: `a7dfce87` (IDE/MCP),
+`9afe623b` (subagents, memory, playbooks, scans), `1a2e5349` (DX/UX and
+distribution). Ten groups.
+
+### J2.1 Zed
+
+- ACP v2 client and server, terminal threads, per-hunk, follow mode,
+  profiles, per-tool permissions, registry.
+
+### J2.2 Kilo
+
+- Native, custom and parallel subagents, Swarm, Agent Manager, memory bank,
+  local review, multi-model.
+
+### J2.3 OpenCode
+
+- Code Mode, MCP marketplace, plugins, custom agents, skills and slash
+  commands, permission rules, undo, `/init`, `@refs`.
+
+### J2.4 Devin
+
+- Knowledge base, playbooks, standalone review, code scans with SARIF,
+  oncall, automations, Slack/Linear/Jira, handoff, bots, VMs, API,
+  DeepWiki.
+
+### J2.5 Cursor and Windsurf
+
+- Autocomplete, inline edit, indexing, hooks, fast context, rules.
+
+### J2.6 Cline
+
+- MCP marketplace, on-the-fly tools, checkpoints, per-action auto-approve,
+  CLI, JetBrains, SDK, `.clinerules`, bring-your-own models.
+
+### J2.7 Aider
+
+- Watch mode, polyglot benchmarks.
+
+### J2.8 Cross-cutting matrix
+
+| Priority | Scope |
+| --- | --- |
+| P0 | ACPv2, MCP, subagents, per-tool permissions, project rules, per-hunk, hooks, CLI, IDE, mobile |
+| P1 | Parity tier |
+| P2 | Differentiation |
+| P3 | Moonshots |
+
+### J2.9 Subagent architecture (keystone)
+
+- The subagent-architecture decision is the keystone for the P0 and P2 rows.
+
+### J2.10 Sessions and stale claims
+
+- IDE/MCP deltas → `a7dfce87`.
+- Subagents, memory, playbooks, scans → `9afe623b`.
+- DX/UX and distribution deltas → `1a2e5349`.
+- Already shipped in the fork, so audit before planning: ACP client, MCP,
+  delegate_task, rewind, attach.
+
+## K: Every connection CodeDen is missing
+
+Owner's source. Sessions: `model-provider-layer` (new, id not given) for the
+direct provider layer, converging with the #687 router session `97f15ef7`;
+IDE/MCP preset catalogue → `a7dfce87`; reach/forge/tracker/CI/messaging/cloud
+rows → `1a2e5349`; security/compliance classification → `9afe623b`.
+Sixteen groups.
+
+### K.1 Model providers (direct layer)
+
+- OpenAI, Anthropic, Gemini, xAI, Mistral, DeepSeek, OpenRouter, Bedrock,
+  Vertex, Azure Foundry.
+- Subscriptions: Copilot, ChatGPT, AI Ultra.
+- Local: Ollama, LM Studio.
+- Serving: vLLM, llama.cpp, SGLang.
+- Hosted inference providers, custom OpenAI-compatible endpoints, and the
+  Models.dev catalog.
+- Converges with the #687 provider routers (`97f15ef7`).
+
+### K.2 MCP server catalog
+
+- MCP servers by category, as presets.
+
+### K.3 Forges
+
+- Forges including Perforce, stacked PRs and Actions triggers.
+
+### K.4 Trackers
+
+- Linear, Jira, Asana, Notion, Trello.
+
+### K.5 CI/CD connections
+
+- CI/CD providers and their connection shapes.
+
+### K.6 Messaging
+
+- Slack, Teams, Discord, Telegram, iMessage, email, push.
+
+### K.7 IDEs
+
+- IDEs including Neovim, Xcode and Sublime.
+
+### K.8 Cloud, database, observability
+
+- Cloud, database and observability connections.
+
+### K.9 Design and docs
+
+- Design and documentation connections.
+
+### K.10 Protocols
+
+- ACPv2, MCP, OpenAPI, webhooks, gRPC.
+
+### K.11 Security and compliance
+
+- SSO, RBAC, audit, secrets, sandbox, egress, signing.
+
+### K.12 Local models
+
+- Local model runtimes and discovery.
+
+### K.13 Agent-to-agent
+
+- Agent-to-agent connections.
+
+### K.14 Local development tooling
+
+- LSP, tree-sitter, test runners, linters, package managers, Docker, Nix.
+
+### K.15 Connection hub
+
+- The connection-hub architecture diagram: one hub, many connectors, one
+  credential model.
+
+### K.16 Build priority
+
+| Tier | Scope (proposed) |
+| --- | --- |
+| P0 | Direct model providers, MCP catalog, IDE presets, security primitives |
+| P1 | Forges, trackers, CI/CD |
+| P2 | Messaging, cloud/DB/observability, design/docs |
+| P3 | Agent-to-agent, extended local tooling |
+
+The tiers are a proposal; the brief's own P0–P3 assignment is unverified.
+
+## L: Everything else, remaining gaps
+
+Owner's source. Sessions: Layer 3 (context and memory), memory, cache,
+evals, security detail, orchestration and analytics → `9afe623b`; rules,
+onboarding and feedback UX → `1a2e5349`; cache visibility and model
+routing → `8f87733e`; testing-infrastructure classification → `ce4963af`.
+Fifteen groups.
+
+### L.1 Context engineering
+
+- Semantic index, tree-sitter repo map, call graph, change-aware test
+  selection, JIT assembly, hybrid search, incremental and shared index,
+  SCIP, multi-repo.
+
+### L.2 Persistent memory systems
+
+- Auto-capture, compressed facts, three-stream recall, token-budgeted
+  injection, SQLite FTS5 + vector, local embeddings, knowledge graph, ADR,
+  governance, scoped memory.
+
+### L.3 Prompt caching and cost
+
+- Cache visibility, TTL, stable prefix, per-task cost, budget alerts,
+  model routing, tool search.
+
+### L.4 Evals
+
+- Harbor plus custom sets, transcript grading, A/B, regression alerts.
+
+### L.5 Security architecture
+
+- SAST, SCA, pinning, package gates, secret scan, egress, filesystem
+  scoping, command allowlists, split trust, microVM, OS sandbox, audit,
+  risk scoring, policy-as-code, red-teaming.
+- Detection: prompt injection, PII, excessive agency.
+- Supply chain: SBOM, licence.
+
+### L.6 Orchestration, advanced
+
+- DAG, hierarchy, job schema, ephemeral workspaces, tool gateway, CI agent
+  lane, selective review, specialization, merge resolution, health,
+  work-stealing.
+
+### L.7 Testing infrastructure
+
+- The testing-infra rows, classified under `ce4963af`.
+
+### L.8 Config and rules
+
+- AGENTS.md hierarchy, inheritance, conflicts, templates.
+
+### L.9 Feedback loops
+
+- Feedback capture and its loop back into the plan.
+
+### L.10 Onboarding UX
+
+- Wizard, templates, command palette, notification centre, activity feed.
+
+### L.11 Analytics
+
+- Dashboards, ROI, export.
+
+### L.12 Protocols
+
+- The protocol summary across the plan (ACPv2, MCP, OpenAPI, webhooks,
+  gRPC).
+
+### L.13 Stack priority
+
+- The P0–P3 stack.
+
+### L.14 Five-layer meta-architecture
+
+| Layer | Role |
+| --- | --- |
+| 1 | Product surface |
+| 2 | Agent runtime |
+| 3 | Context and memory (highest leverage) |
+| 4 | Platform and integrations |
+| 5 | Operations and fleet |
+
+### L.15 Equivalence caveats
+
+- The brief's claims predate shipped work: #84 (memory flush), #92 (MCP),
+  the classifier, and the factory budget work. Audit before planning.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1517,12 +1940,16 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | A | 22 open (+20 linked) | 22 | exactly 22 open upstream issues; 340 exist in all |
 | B | 15 open (+4 linked) | 14 | brief says 14, gh shows 15; 415 exist in all |
 | C | 198 | 198 | 19 with a possible fork port (title match) |
-| D | 22 | 22 | 14 confirmed ports by merge commit |
-| E | 12 | 12 | #176 + 7 providers + 4 toolchains |
-| F | 226 | 226 | every number found across issues and PRs |
+| D | 41 | 41 | 22 ta1kun PRs (14 merge-confirmed ports) + 14 commit-level ports + 5 named fixes |
+| E | 19 | 19 | #176 + 7 providers + 7 provider-expansion items + 4 toolchains |
+| F | 244 | 244 | every number found across issues and PRs |
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
 | I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
+| J | 8 | 8 | J.1–J.8; P0–P3 mapped to three sessions |
+| J2 | 10 | 10 | J2.1–J2.10; delta sessions `a7dfce87`, `9afe623b`, `1a2e5349` |
+| K | 16 | 16 | K.1–K.16; priority tiers are a proposal |
+| L | 15 | 15 | L.1–L.15; Layer 3 is the highest-leverage layer |
 
 ## Unverified register
 
@@ -1533,7 +1960,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | Proprietary middleware and tools (Havok, Wwise, FMOD, PIX, Perforce, Incredibuild, TeamCity, console SDKs) | unverified | No public repository anchor | Vendor documentation and SDK access |
 | Game engine internal details | unverified | Engine repos are access-restricted or closed | Engine licences and devkits |
 | G part-2 vendor tools (EAC, BattlEye, DAWs, BlendCap, DeepMotion, Rokoko, Slang/Naga, rating authorities) | unverified | Closed source or vendor-hosted; network checks blocked in this session | Vendor documentation and SDK access |
-| Roblox session id | unverified | Only the branch suffix `a4c3` is known | Session list from CodeDen |
+| Roblox session id | resolved | `a4c3f9e0`, given by the owner | None |
 | G2 vendor anchors (Studio MCP, Open Cloud, MicroProfiler, DevEx, plugins) | unverified | Roblox docs are hosted at create.roblox.com, not GitHub; network checks were blocked in this session | Roblox documentation and Open Cloud keys |
 | G3 vendor tools (ZBrush, Maya, Houdini, Nomad) and AI texturing (Meshy, Tripo, Rodin) | unverified | Closed source or external services; no public repository anchor | Vendor documentation and accounts |
 | G4 Nintendo official SDK | unavailable | NDA; not used | Never; stay on open homebrew toolchains |
@@ -1559,6 +1986,11 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I7 store tiers, mitigation and takedown risk | owner-accepted | The mitigation is convenience-not-exclusivity (everything is earnable, slower); risk acceptance is the owner's, not legal advice | Owner confirms; check store and platform terms |
 | I7 revenue scenarios | unverified | Labelled projections, not measured | Measure revenue after launch |
 | I8 MCP tool counts and skill files | unverified | From the brief; tools not listed in this session | List each MCP server's tools and diff against the brief |
+| J competitor claims | unverified | Brief may be stale versus the competitors and the fork | Equivalence audit first: check the fork (#92, ACP, #162, #85, #87, attach, forge) then the competitor docs |
+| J2 competitor claims | unverified | Same stale-claim risk; ACP client, MCP, delegate_task, rewind and attach already shipped | Equivalence audit first, then plan per delta session |
+| K provider and connection list | unverified | From the brief; endpoints and SDKs not checked | Verify each connector against its vendor API |
+| K priority tiers | proposed | The brief's own P0–P3 assignment was not delivered | Owner confirms the tiers |
+| L claims (context, memory, cache, evals, security, orchestration) | unverified | Brief claims predate shipped #84, #92, the classifier and factory-budget work | Equivalence audit before planning |
 
 ## GitHub enumeration
 
@@ -1625,3 +2057,8 @@ Unverified anchors:
 - G/H/I keep their earlier enumerations: G with G2–G6, H, and I with I2–I6.
 - Added I7, the 2026-12-16 OP Prison positioning pivot, which supersedes the anti-P2W and cosmetics-only rows of I3, I4 and I6 (marked, not deleted).
 - Added I8, the Romanica tools/gaps automation layer (Ashlar, Pterodactyl, PayNow, Mineflayer, compile loop, skills, router, authority, safety invariants) plus the generic local-stdio MCP preset mechanics under web.
+- Added J, the competitive gaps brief, with the P0–P3 priority mapping to three new sessions and the equivalence-audit-first note.
+- Added J2, the competitive deep-dive (Zed, Kilo, OpenCode, Devin, Cursor/Windsurf, Cline, Aider, the matrix, the subagent keystone) with its three delta sessions.
+- Owner directive "plan literally everything": added F0 (early reliability program, PRs #19–#83), the constraints and directives section, CodeHarden classes, ta1kun commit-level ports, the provider-expansion sessions, and the F program index.
+- Added K, the every-connection brief (model providers, MCP, forges, trackers, CI/CD, messaging, IDEs, cloud/DB/observability, design/docs, protocols, security, local models, agent-to-agent, local tooling, the hub) with a proposed P0–P3 tiering.
+- Added L, the remaining-gaps brief (context engineering, memory, caching/cost, evals, security architecture, advanced orchestration, testing infra, rules, feedback, onboarding, analytics, protocols, stack priority, the five-layer meta-architecture) with the equivalence caveats.

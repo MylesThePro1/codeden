@@ -23,17 +23,18 @@ async function isDirty(path: string): Promise<boolean> {
 export async function assertRemovable(
   cmd: RunnerCommandOf<"workspace.remove">,
   home: string,
+  roots?: readonly string[],
 ): Promise<WorktreeInfo> {
   const path = resolve(cmd.path);
   const info = await worktreeState(cmd.repoPath, path);
   const leftAlone = (why: string) =>
     new CommandError("not_a_worktree", `${path} ${why}, so it was left alone`);
-  if (cmd.expected && (!isManagedWorktreePath(home, path) || info.state !== "registered"))
+  if (cmd.expected && (!isManagedWorktreePath(home, path, roots) || info.state !== "registered"))
     throw leftAlone("changed since inspection");
   if (info.state === "missing") return info;
   if (info.containsOther) throw leftAlone("contains the repository or another worktree");
   if (info.state === "foreign") throw leftAlone("is not a worktree of this repository");
-  if (info.state === "orphan" && !isManagedWorktreePath(home, path)) {
+  if (info.state === "orphan" && !isManagedWorktreePath(home, path, roots)) {
     throw leftAlone("is no longer a git worktree and is outside CodeDen's worktree folder");
   }
   if (info.state !== "registered" || cmd.force) return info;
@@ -73,16 +74,17 @@ export async function removeWorkspace(
   cmd: RunnerCommandOf<"workspace.remove">,
   home: string,
   log?: (message: string) => void,
+  roots?: readonly string[],
 ): Promise<RunnerCommandResult<"workspace.remove">> {
   const path = resolve(cmd.path);
-  const info = await assertRemovable(cmd, home);
+  const info = await assertRemovable(cmd, home, roots);
   const registered = info.state === "registered";
   const discardedChanges = registered && cmd.force === true && (await isDirty(path));
   try {
     if (registered && info.locked) {
       await git(cmd.repoPath, ["worktree", "unlock", path]).catch(() => undefined);
     }
-    if (info.state !== "missing") await discardFolder(home, path, log);
+    if (info.state !== "missing") await discardFolder(home, path, log, roots);
   } finally {
     // Also after a failure: if an in-place delete got past `.git`, the record is stale and the
     // leftover folder is an orphan the next attempt deletes.

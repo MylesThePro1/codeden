@@ -21,6 +21,14 @@ export const GitHubRemoteRef = z.object({
 });
 export type GitHubRemoteRef = z.infer<typeof GitHubRemoteRef>;
 
+/** Bitbucket Cloud coordinates parsed from a remote URL (its owner is a workspace). */
+export const BitbucketRemoteRef = z.object({
+  kind: z.literal("bitbucket"),
+  workspace: z.string().min(1),
+  repo: z.string().min(1),
+});
+export type BitbucketRemoteRef = z.infer<typeof BitbucketRemoteRef>;
+
 /**
  * Azure DevOps repository coordinates parsed from a remote URL.
  *
@@ -41,7 +49,11 @@ export const AzureDevOpsRepo = z.object({
 export type AzureDevOpsRepo = z.infer<typeof AzureDevOpsRepo>;
 
 /** A project's code host, parsed from its remote URL. */
-export const ForgeRemote = z.discriminatedUnion("kind", [GitHubRemoteRef, AzureDevOpsRepo]);
+export const ForgeRemote = z.discriminatedUnion("kind", [
+  GitHubRemoteRef,
+  BitbucketRemoteRef,
+  AzureDevOpsRepo,
+]);
 export type ForgeRemote = z.infer<typeof ForgeRemote>;
 
 const GITHUB_PATTERNS = [
@@ -56,6 +68,25 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
   for (const pattern of GITHUB_PATTERNS) {
     const m = pattern.exec(trimmed);
     if (m?.[1] && m[2]) return { owner: m[1], repo: m[2] };
+  }
+  return null;
+}
+
+const BITBUCKET_PATTERNS = [
+  /^https?:\/\/(?:[^@/]+@)?bitbucket\.org\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  /^git@bitbucket\.org:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i,
+  /^ssh:\/\/git@bitbucket\.org(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+];
+
+/**
+ * `workspace/repo` from a Bitbucket Cloud remote URL (https, ssh or scp-style); null for other
+ * hosts. Bitbucket's owner is called a workspace; ssh clones use `git@bitbucket.org:<ws>/<repo>`.
+ */
+export function parseBitbucketRemote(url: string): { workspace: string; repo: string } | null {
+  const trimmed = url.trim();
+  for (const pattern of BITBUCKET_PATTERNS) {
+    const m = pattern.exec(trimmed);
+    if (m?.[1] && m[2]) return { workspace: m[1], repo: m[2] };
   }
   return null;
 }
@@ -169,14 +200,16 @@ export function parseAzureDevOpsRemote(url: string): AzureDevOpsRepo | null {
 export function parseForgeRemote(url: string): ForgeRemote | null {
   const github = parseGitHubRemote(url);
   if (github) return { kind: "github", ...github };
+  const bitbucket = parseBitbucketRemote(url);
+  if (bitbucket) return { kind: "bitbucket", ...bitbucket };
   return parseAzureDevOpsRemote(url);
 }
 
-/** `owner/repo`, or `organization/project/repo` for Azure DevOps. */
+/** `owner/repo`, `workspace/repo`, or `organization/project/repo` for Azure DevOps. */
 export function forgeRepoLabel(ref: ForgeRemote): string {
-  return ref.kind === "github"
-    ? `${ref.owner}/${ref.repo}`
-    : `${ref.organization}/${ref.project}/${ref.repo}`;
+  if (ref.kind === "github") return `${ref.owner}/${ref.repo}`;
+  if (ref.kind === "bitbucket") return `${ref.workspace}/${ref.repo}`;
+  return `${ref.organization}/${ref.project}/${ref.repo}`;
 }
 
 // ---------------------------------------------------------------- Azure DevOps read API

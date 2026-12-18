@@ -9,12 +9,14 @@ import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
 import type { HomePaths } from "../paths";
+import { resolveWorktrees } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
 import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
+import { BitbucketService } from "./bitbucket/service";
 import { BrowserService } from "./browser/browser-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
@@ -35,6 +37,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
+import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -67,6 +70,7 @@ import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
+import { HooksLoop } from "./sessions/hooks-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
@@ -257,6 +261,8 @@ export interface AppServices {
   github: GithubService;
   /** Azure DevOps, read-only: remote detection, repositories, PRs + builds, work items. */
   azure: AzureDevOpsService;
+  /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
+  bitbucket: BitbucketService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -284,6 +290,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Event-driven project hooks after tool calls and turns (§9.1). */
+  hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
@@ -294,6 +302,8 @@ export interface AppServices {
   providerHistory: ProviderHistoryService;
   /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
   routers: RouterService;
+  /** Known provider templates, the Models.dev catalog, local probes and credential chains. */
+  modelProviders: ModelProviderService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -373,7 +383,11 @@ export function createServices(opts: ServicesOptions): AppServices {
   const gitBroker =
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
-  const meter = new StorageMeter(opts.paths.home);
+  const meter = new StorageMeter(
+    opts.paths.home,
+    undefined,
+    () => resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
+  );
   const launcher = new SessionLauncher({
     decisions,
     allocated: (path) => {
@@ -400,7 +414,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     home: opts.paths.home,
     artifacts,
-    worktreesDir: opts.paths.worktrees,
+    worktreesDir: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).dir,
+    worktreeRoots: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
     orchestratorDir: opts.paths.orchestrator,
     tokens: mcpTokens,
     git: gitBroker,
@@ -492,6 +509,19 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const hooksLoop = new HooksLoop({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    log: opts.log,
+  });
   const backgrounds = new BackgroundCommands({
     store: opts.store,
     repo: sessionRepo,
@@ -541,6 +571,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
+  const bitbucket = new BitbucketService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    secrets: opts.secrets,
+    fetch: opts.github?.fetch,
+    baseUrl: opts.github?.baseUrl,
+    idleIntervalMs: opts.github?.idleIntervalMs,
+    activeIntervalMs: opts.github?.activeIntervalMs,
+    log: opts.log,
+  });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -554,6 +595,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    bitbucket,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -688,6 +730,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const modelProviders = new ModelProviderService({
+    settings: opts.settings,
+    home: opts.paths.home,
+    userHome,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const routers = new RouterService({
     settings: opts.settings,
     store: opts.store,
@@ -957,7 +1006,9 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     routers,
+    modelProviders,
     checksLoop,
+    hooksLoop,
     goalLoop,
     backgrounds,
     delegate,
@@ -1002,6 +1053,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     github,
     azure,
+    bitbucket,
     orchestration,
     incomeGoal,
     automations,

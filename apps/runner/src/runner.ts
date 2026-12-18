@@ -9,6 +9,7 @@ import {
   type RunnerEvent,
   type RunnerLock,
   type RunnerStream,
+  resolveWorktreesDir,
   UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
 import {
@@ -43,6 +44,7 @@ import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
+import { HookRunner } from "./workspace/hooks";
 import { emptyTrash } from "./workspace/trash";
 
 export interface StartRunnerOptions {
@@ -276,6 +278,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return lazyHost;
     }));
   const checks = new CheckRunner(supervisor);
+  const hooks = new HookRunner(supervisor);
   const backgrounds = new BackgroundRegistry(supervisor, emit);
   const host = new SessionHost(registry, emit, {
     log,
@@ -297,7 +300,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       : {}),
     // A running check or background command (#86) is work: an idle session under one never
     // suspends (#99).
-    backgroundBusy: (sessionId) => checks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
+    backgroundBusy: (sessionId) =>
+      checks.isBusy(sessionId) || hooks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
   });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
@@ -334,6 +338,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
 
   const core: RunnerCore = {
     home: opts.home,
+    // Env-configured roots stand until the server pushes the setting's (#172).
+    worktreeRoots: resolveWorktreesDir({ home: opts.home }).roots,
     backend: opts.backend ?? "local",
     version,
     journal,
@@ -344,6 +350,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     browser,
     files,
     checks,
+    hooks,
     backgrounds,
     docker:
       opts.docker !== undefined
@@ -475,10 +482,15 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
   // Finish deleting worktrees a previous run moved to the trash; it never throws.
-  void emptyTrash(opts.home, { log });
+  void emptyTrash(opts.home, { log, roots: core.worktreeRoots });
   // Compose projects agents started in worktrees that are gone by now (#704); never throws.
-  if (core.docker && existsSync(join(opts.home, "wt"))) {
-    void removeComposeLeftovers({ home: resolve(opts.home), docker: core.docker, log });
+  if (core.docker && (core.worktreeRoots ?? []).some((root) => existsSync(root))) {
+    void removeComposeLeftovers({
+      home: resolve(opts.home),
+      roots: core.worktreeRoots,
+      docker: core.docker,
+      log,
+    });
   }
 
   const removeLock = () => removeOwnLock(lockFile);

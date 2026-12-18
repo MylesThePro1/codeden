@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   type PackageManager,
   type ProjectDetection,
+  parseBitbucketRemote,
   parseForgeRemote,
   parseGitHubRemote,
 } from "@codeden/contracts";
@@ -11,7 +12,12 @@ import type { Exec } from "../exec";
 
 // The parsers are pure and shared with the forge seam; re-exported so existing callers keep
 // importing them from here.
-export { parseAzureDevOpsRemote, parseForgeRemote, parseGitHubRemote } from "@codeden/contracts";
+export {
+  parseAzureDevOpsRemote,
+  parseBitbucketRemote,
+  parseForgeRemote,
+  parseGitHubRemote,
+} from "@codeden/contracts";
 
 /** Remove credentials embedded in URLs (`https://user:token@host`). */
 export function redactUrls(text: string): string {
@@ -135,6 +141,7 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     remoteUrl: null,
     github: null,
     forge: null,
+    bitbucket: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -181,6 +188,7 @@ export async function detectProject(
   const defaultBranch =
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  const bb = remoteUrl ? parseBitbucketRemote(remoteUrl) : null;
   return {
     ...base,
     remoteUrl,
@@ -188,5 +196,7 @@ export async function detectProject(
     defaultBranch,
     forge: remoteUrl ? parseForgeRemote(remoteUrl) : null,
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    bitbucket:
+      bb && remoteUrl ? { ...bb, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
   };
 }

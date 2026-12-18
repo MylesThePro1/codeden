@@ -499,6 +499,13 @@ export const SessionOptions = z.object({
    */
   codedenHome: z.string().min(1).optional(),
   /**
+   * Every folder new and existing session workspaces may live in (#172): the
+   * legacy `<home>/wt` plus the configured workspaces folder when different.
+   * Sibling-workspace allowance (#50, #94) applies under each root exactly as
+   * under `<home>/wt`. Omitted for runners that do not share the server's disk.
+   */
+  codedenWorktreeRoots: z.array(z.string().min(1)).optional(),
+  /**
    * The session's own artifacts folder in CodeDen's home (`<home>/artifacts/<session id>`, §6):
    * its screenshots and pasted images. Reading there runs freely, as in its own worktree; writing,
    * deleting, and anything else in the home still ask at every level (§11.2).

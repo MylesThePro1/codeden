@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type SendMode, useClient } from "@/lib/api";
+import { useT } from "@/lib/i18n";
 import { useProjectArchived, useSnapshotData } from "@/lib/queries";
 import { sendToSession } from "@/lib/send-to-session";
 import { matchesCombo, shortcut } from "@/lib/shortcuts";
@@ -14,7 +15,7 @@ import { getDraft, useComposerStore } from "@/stores/composer";
 import {
   ComposerBox,
   canSendDraft,
-  composerPlaceholders,
+  composerPlaceholderKeys,
   draftInput,
   isSendKey,
 } from "./composer-box";
@@ -251,6 +252,7 @@ export const SessionComposer = memo(function SessionComposer({
   checking?: boolean;
 }) {
   const client = useClient();
+  const t = useT();
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const archived = useProjectArchived(session.projectId);
   const { setText, clear } = useComposerStore.getState();
@@ -296,10 +298,10 @@ export const SessionComposer = memo(function SessionComposer({
       source={{ kind: "session", sessionId: session.id }}
       placeholder={
         session.status === "waiting" && running
-          ? "Queue a follow-up while the agent waits…"
+          ? t("composer.queueWhileWaiting")
           : running
-            ? "Queue a follow-up, or steer the running turn…"
-            : composerPlaceholders[session.role]
+            ? t("composer.queueOrSteer")
+            : t(composerPlaceholderKeys[session.role])
       }
       options={<SessionOptions session={session} running={running} />}
       running={running}

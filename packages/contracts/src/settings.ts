@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
 import { MemoryFlushSettings } from "./memory";
+import { TaskRoutingSettings } from "./model-providers";
 import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
@@ -131,6 +132,14 @@ const CustomModelList = z
 export const ACTIVE_TURNS_MAX = 64;
 
 /**
+ * The languages the web UI can be shown in. `en` is the base language and the fallback for
+ * every string a translation doesn't cover yet; `pt-BR` is the first extra language, whose
+ * catalog the web app loads on demand.
+ */
+export const UiLanguage = z.enum(["en", "pt-BR"]);
+export type UiLanguage = z.infer<typeof UiLanguage>;
+
+/**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
  * older files keep working as fields are added.
@@ -140,6 +149,11 @@ export const Settings = z.object({
   appearance: z
     .object({
       theme: z.enum(["system", "dark", "light"]).default("dark"),
+      /**
+       * The web UI's language. The web app uses the browser's language as its initial
+       * default only; once the user picks one, this saved value wins.
+       */
+      language: UiLanguage.default("en"),
     })
     .prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */
@@ -175,6 +189,19 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /** The Models.dev catalog used to suggest models for a provider. */
+      catalog: z
+        .object({
+          url: z.url().default("https://models.dev/api.json"),
+          /** How old the cached catalog may be before it is labelled stale (refreshed on request). */
+          ttlHours: z.int().min(1).max(720).default(24),
+        })
+        .prefault({}),
+      /**
+       * Routing by task complexity (design shape): rules that name a full model for a kind of
+       * task. Nothing routes yet; when it does, it must use an existing rail with bounded cost.
+       */
+      taskRouting: TaskRoutingSettings,
       /**
        * A project's own ordered model lists, by project id: they replace the role's list for
        * that project's sessions (the orchestrator has none: it belongs to no project).
@@ -386,6 +413,13 @@ export const Settings = z.object({
       boxDeviceLogin: z.boolean().default(false),
       retireBranches: z.boolean().default(false),
       branchDays: z.int().min(1).max(3650).default(30),
+      /**
+       * Folder new session workspaces are created in (#172), typically a Dev
+       * Drive on Windows. Null (default): `<home>/wt`. `CODEDEN_WORKTREES`
+       * wins over this setting when set. Existing workspaces stay where they
+       * are either way; both folders are managed until the old one is empty.
+       */
+      directory: z.string().min(1).max(4096).nullable().default(null),
     })
     .prefault({}),
   /**

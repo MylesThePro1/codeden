@@ -1,6 +1,15 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { CODEDEN_VERSION, type SetupCheck } from "@codeden/contracts";
+import { parse } from "node:path";
+import { promisify } from "node:util";
+import {
+  CODEDEN_VERSION,
+  configuredWorktreesProblem,
+  resolveWorktreesDir,
+  type SetupCheck,
+  type WorktreesSource,
+} from "@codeden/contracts";
 import {
   CLAUDE_SDK_VERSION,
   claudeSdkSource,
@@ -12,11 +21,13 @@ import {
   checkSetup,
   homePaths,
   installProblem,
+  linkedComponent,
   listInstalled,
   packageRoot,
   projectTypeChecksWarning,
   readLiveRunnerLock,
   readPointer,
+  SettingsStore,
 } from "@codeden/server";
 import type { LaunchInfo } from "./launcher";
 import { findRunningServer } from "./running";
@@ -77,6 +88,98 @@ async function installClaudeSupport(depsDir: string): Promise<boolean> {
   }
 }
 
+const execFileAsync = promisify(execFile);
+const SOURCE_LABEL: Record<WorktreesSource, string> = {
+  env: "CODEDEN_WORKTREES",
+  setting: "Settings → Storage & runners",
+  default: "default",
+};
+
+/**
+ * The `Workspaces` doctor row (#172): where new session workspaces go and, on
+ * Windows, whether that folder is on a Dev Drive. A Dev Drive is a ReFS volume
+ * whose Defender scanning happens in the background, so installs and builds
+ * there are much faster; a folder link to it is not a substitute (git resolves
+ * the link while CodeDen stores the linked path).
+ */
+export function workspacesRow(opts: {
+  dir: string;
+  source: WorktreesSource;
+  linked: string | null;
+  problem: string | null;
+  platform: string;
+  volumeFs?: string | null;
+}): [string, string, string] {
+  if (opts.problem) return ["xx", "Workspaces", opts.problem];
+  if (opts.linked)
+    return [
+      "xx",
+      "Workspaces",
+      `${opts.dir} goes through a folder link at ${opts.linked}; point ${SOURCE_LABEL[opts.source]} at the real folder instead of linking <home>/wt`,
+    ];
+  const where = `${opts.dir} (${SOURCE_LABEL[opts.source]})`;
+  if (opts.platform !== "win32") return ["--", "Workspaces", where];
+  if (opts.volumeFs && /^refs$/i.test(opts.volumeFs.trim()))
+    return ["ok", "Workspaces", `${where} — on a Dev Drive (ReFS volume)`];
+  if (opts.volumeFs)
+    return [
+      "!!",
+      "Workspaces",
+      `${where} — not on a Dev Drive (${opts.volumeFs.trim()} volume); on Windows, a Dev Drive makes workspace installs and builds much faster: create one and point CODEDEN_WORKTREES or Settings → Storage & runners at a folder on it (do not junction <home>/wt to it)`,
+    ];
+  return ["--", "Workspaces", `${where} — could not check whether its volume is a Dev Drive`];
+}
+
+/** Filesystem of the volume holding `dir` on Windows (`Get-Volume`), or null. */
+async function volumeFilesystem(dir: string): Promise<string | null> {
+  const letter = /^([a-z]):/i.exec(parse(dir).root)?.[1];
+  if (!letter) return null;
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `(Get-Volume -DriveLetter '${letter.toUpperCase()}').FileSystem`,
+      ],
+      { timeout: 8_000, windowsHide: true },
+    );
+    return stdout.trim().split(/\r?\n/)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The effective workspaces row for this home: env > setting > `<home>/wt` (#172). */
+async function workspacesDoctorRow(
+  home: string,
+  settingsFile: string,
+): Promise<[string, string, string]> {
+  const setting = SettingsStore.read(settingsFile).worktrees.directory;
+  const resolved = resolveWorktreesDir({ home, setting, env: process.env.CODEDEN_WORKTREES });
+  const raw =
+    resolved.source === "env"
+      ? process.env.CODEDEN_WORKTREES
+      : resolved.source === "setting"
+        ? setting
+        : null;
+  const problem = raw ? configuredWorktreesProblem(raw, home) : null;
+  const linked = problem ? null : linkedComponent(resolved.dir, home);
+  const volumeFs =
+    process.platform === "win32" && !problem && !linked
+      ? await volumeFilesystem(resolved.dir)
+      : null;
+  return workspacesRow({
+    dir: resolved.dir,
+    source: resolved.source,
+    linked,
+    problem,
+    platform: process.platform,
+    volumeFs,
+  });
+}
+
 /**
  * `codeden doctor`: diagnostics. Runs the same detection checks as the first-run setup
  * screen (§14): installed versions, logins and supported adapter versions, with the one
@@ -93,10 +196,12 @@ export async function doctor(
     findRunningServer(paths.serverLock),
   ]);
   const runner = readLiveRunnerLock(paths.runnerLock);
+  const worktrees = await workspacesDoctorRow(home, paths.settings);
   const rows: Array<[string, string, string]> = [
     ["ok", "CodeDen", CODEDEN_VERSION],
     ...versionRows(home, opts.launch),
     [existsSync(home) ? "ok" : "--", "Data directory", home],
+    worktrees,
     [
       server ? "ok" : "--",
       "Server",

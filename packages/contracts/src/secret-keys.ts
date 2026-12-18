@@ -13,6 +13,8 @@ export const SecretKey = z.enum([
   "github.token",
   /** Azure DevOps personal access token (Code, Build and Work Items, read), for the forge read path. */
   "azure.token",
+  /** Bitbucket Cloud token for `bitbucket` projects (sent as a bearer token, never logged). */
+  "bitbucket.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

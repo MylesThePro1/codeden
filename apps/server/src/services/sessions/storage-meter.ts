@@ -124,11 +124,12 @@ export function children(dir: string) {
     return [];
   }
 }
-export function inventory(home: string) {
-  const base = join(home, "wt");
-  return children(base)
-    .filter((dir) => dir !== join(base, ".trash"))
-    .flatMap(children);
+export function inventory(home: string, roots: readonly string[] = [join(home, "wt")]) {
+  return roots.flatMap((base) =>
+    children(base)
+      .filter((dir) => dir !== join(base, ".trash"))
+      .flatMap(children),
+  );
 }
 export class StorageMeter {
   private cache = new Map<string, CacheEntry>();
@@ -144,10 +145,16 @@ export class StorageMeter {
   constructor(
     readonly home: string,
     sizeOf?: (path: string) => Promise<Size>,
+    private readonly rootsOf?: string[] | (() => readonly string[]),
   ) {
     this.walk = sizeOf ?? ((path) => measure(path, this.dirs));
     this.snapshotPath = join(home, "storage-meter.json.gz");
     this.restore();
+  }
+  /** Every managed workspaces root (#172): legacy `<home>/wt` plus the configured folder. */
+  roots(): string[] {
+    const roots = typeof this.rootsOf === "function" ? this.rootsOf() : this.rootsOf;
+    return roots?.length ? [...roots] : [join(this.home, "wt")];
   }
   /** Measure `path` again on the next refresh. It doesn't bring that refresh forward (see `blocked`). */
   invalidate(path: string) {
@@ -195,7 +202,7 @@ export class StorageMeter {
     return this.refreshing;
   }
   private async scan() {
-    const dirs = [...inventory(this.home), join(this.home, "box-backups")];
+    const dirs = [...inventory(this.home, this.roots()), join(this.home, "box-backups")];
     this.total = (await Promise.all(dirs.map((dir) => this.measurePath(dir)))).reduce(
       (n, s) => n + s.bytes,
       0,
@@ -292,7 +299,12 @@ export class StorageMeter {
    * first held all starts back for as long as the scan took. Free disk space is always read now.
    */
   async blocked(policy: Settings["worktrees"], extraBytes = 0) {
-    if ((await free(this.home)) < policy.reserveGiB * GiB + extraBytes)
+    // Free space on the volume new workspaces land on (#172), not the home's:
+    // a Dev Drive can be full while the home drive is not (and the reverse).
+    const roots = this.roots();
+    const volume = roots[roots.length - 1] ?? this.home;
+    const freeBytes = await free(volume).catch(() => free(this.home));
+    if (freeBytes < policy.reserveGiB * GiB + extraBytes)
       return "Free disk space is below the workspace reserve";
     if (Date.now() >= this.nextRefresh) void this.refresh().catch(() => undefined);
     if (this.total + extraBytes >= policy.budgetGiB * GiB)

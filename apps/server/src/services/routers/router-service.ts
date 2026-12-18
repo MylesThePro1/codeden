@@ -1,4 +1,5 @@
 import {
+  cacheSupportForKind,
   type RouterConfig,
   type RouterCreateInput,
   type RouterModel,
@@ -9,9 +10,10 @@ import {
   routerSecretKey,
   type Settings,
 } from "@codeden/contracts";
+import { listModels, ModelProviderError } from "@codeden/providers";
 import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
-import { notFound } from "../errors";
+import { badRequest, notFound } from "../errors";
 import type { SecretStore } from "../secrets";
 
 /**
@@ -36,6 +38,8 @@ export interface RouterServiceDeps {
   secrets: SecretStore;
   /** HTTP for the router's `/models` (tests point it at a local server). */
   fetch?: typeof fetch;
+  /** The environment an `env` credential is read from (tests). */
+  env?: NodeJS.ProcessEnv;
   /** Router settings changed: push them to the runners and list the models again. */
   onChanged?: () => void;
   log?: (message: string) => void;
@@ -48,10 +52,19 @@ export interface RouterServiceDeps {
 export async function routerRuntime(
   routers: readonly RouterConfig[],
   secrets: SecretStore,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<RouterRuntime[]> {
   const out: RouterRuntime[] = [];
   for (const router of routers) {
-    const apiKey = await secrets.get(routerSecretKey(router.id));
+    // A provider turned off leaves every list, like an agent turned off in Settings.
+    if (router.enabled === false) continue;
+    const credential = router.credential ?? { type: "keychain" as const };
+    const apiKey =
+      credential.type === "env"
+        ? env[credential.name] || undefined
+        : credential.type === "keychain"
+          ? ((await secrets.get(routerSecretKey(router.id))) ?? undefined)
+          : undefined;
     out.push({ ...router, ...(apiKey ? { apiKey } : {}) });
   }
   return out;
@@ -76,6 +89,33 @@ export function routerIdFromName(name: string, taken: ReadonlySet<string>): stri
 /** The base URL without a trailing slash; `/models` is appended to it. */
 export function normalizeRouterBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, "");
+}
+
+/** Query parameters that would put a key into settings.json if a URL carried them. */
+const SENSITIVE_QUERY = /^(api[-_]?key|key|token|access[-_]?token|auth|authorization|secret)$/i;
+
+/**
+ * A saved base URL is plain http(s): no user name, password or key-like query parameter, so a
+ * secret can never land in settings.json through the URL. Query parameters the provider needs
+ * (an Azure `api-version`) stay allowed.
+ */
+export function assertSafeRouterBaseUrl(baseUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw badRequest("The provider URL is not a valid URL", "invalid_url");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw badRequest("The provider URL must be http or https", "invalid_url");
+  if (url.username || url.password)
+    throw badRequest("The provider URL must not carry a user name or password", "invalid_url");
+  for (const name of url.searchParams.keys())
+    if (SENSITIVE_QUERY.test(name))
+      throw badRequest(
+        `The provider URL has "${name}" in it; put the key in the keychain instead, never in settings`,
+        "invalid_url",
+      );
 }
 
 /**
@@ -134,7 +174,7 @@ type Discovery = Pick<RouterConfig, "models" | "modelsAt" | "modelsError">;
  * kept. The API key is sent as a bearer token and never appears in an error.
  */
 export async function discoverRouterModels(
-  router: Pick<RouterConfig, "baseUrl" | "models">,
+  router: Pick<RouterConfig, "baseUrl" | "models" | "kind" | "authHeader">,
   apiKey: string | undefined,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = ROUTER_MODELS_TIMEOUT_MS,
@@ -146,12 +186,48 @@ export async function discoverRouterModels(
     modelsAt: null,
     modelsError,
   });
+  const kind = router.kind ?? "openai-compatible";
+  // Anthropic and Gemini have their own list endpoint and answer shape; the OpenAI-compatible
+  // path below keeps the router rail's own error wording.
+  if (kind !== "openai-compatible") {
+    try {
+      const listed = await listModels({
+        kind,
+        baseUrl: base,
+        ...(apiKey ? { apiKey } : {}),
+        ...(router.authHeader ? { authHeader: router.authHeader } : {}),
+        fetch: fetchImpl,
+        timeoutMs,
+      });
+      return {
+        models: listed.map((model) => ({
+          id: model.id,
+          ...(model.label ? { label: model.label } : {}),
+          ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+        })),
+        modelsAt: new Date().toISOString(),
+        modelsError: null,
+      };
+    } catch (error) {
+      return failed(
+        error instanceof ModelProviderError
+          ? error.message
+          : `The provider could not be read: ${String(error)}`,
+      );
+    }
+  }
   let res: Response;
   try {
     res = await fetchImpl(`${base}/models`, {
       headers: {
         accept: "application/json",
-        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        ...(apiKey
+          ? router.authHeader === "x-api-key"
+            ? { "x-api-key": apiKey }
+            : router.authHeader === "api-key"
+              ? { "api-key": apiKey }
+              : { authorization: `Bearer ${apiKey}` }
+          : {}),
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -214,10 +290,17 @@ export class RouterService {
   async create(input: RouterCreateInput): Promise<RouterView> {
     const routers = this.deps.settings.get().providers.routers;
     const id = routerIdFromName(input.name, new Set(routers.map((router) => router.id)));
+    const kind = input.kind ?? "openai-compatible";
+    const baseUrl = normalizeRouterBaseUrl(input.baseUrl);
+    assertSafeRouterBaseUrl(baseUrl);
     const base: RouterConfig = {
       id,
       name: input.name,
-      baseUrl: normalizeRouterBaseUrl(input.baseUrl),
+      baseUrl,
+      kind,
+      authHeader: input.authHeader ?? "authorization-bearer",
+      credential: input.credential ?? { type: "keychain" },
+      ...(input.local ? { local: true } : {}),
       models: [],
       modelsAt: null,
       modelsError: null,
@@ -227,7 +310,9 @@ export class RouterService {
         ? { ...base, models: input.models.map((model) => ({ id: model })) }
         : { ...base, ...(await this.discover(base, input.apiKey)) };
     // After discovery (which uses the new key directly), so a failed read leaves nothing behind.
-    if (input.apiKey) await this.deps.secrets.set(routerSecretKey(id), input.apiKey);
+    // Only a keychain credential stores a key; an env one reads the variable it names.
+    if (input.apiKey && base.credential?.type !== "env" && base.credential?.type !== "none")
+      await this.deps.secrets.set(routerSecretKey(id), input.apiKey);
     this.save([...routers, router]);
     return this.view(router);
   }
@@ -239,10 +324,21 @@ export class RouterService {
     if (index < 0) throw notFound(`No router "${id}"`, "unknown_router");
     const before = routers[index] as RouterConfig;
     const baseUrl = input.baseUrl ? normalizeRouterBaseUrl(input.baseUrl) : before.baseUrl;
-    const endpointChanged = baseUrl !== before.baseUrl || input.apiKey !== undefined;
+    if (input.baseUrl) assertSafeRouterBaseUrl(baseUrl);
+    const kind = input.kind ?? before.kind ?? "openai-compatible";
+    const endpointChanged =
+      baseUrl !== before.baseUrl ||
+      input.apiKey !== undefined ||
+      kind !== (before.kind ?? "openai-compatible") ||
+      input.authHeader !== undefined;
     let router: RouterConfig = {
       ...before,
       baseUrl,
+      kind,
+      ...(input.authHeader !== undefined ? { authHeader: input.authHeader } : {}),
+      ...(input.credential !== undefined ? { credential: input.credential } : {}),
+      ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      ...(input.local !== undefined ? { local: input.local } : {}),
       ...(input.name !== undefined ? { name: input.name } : {}),
     };
     if (input.models !== undefined) {
@@ -255,7 +351,8 @@ export class RouterService {
     } else if (endpointChanged) {
       router = { ...router, ...(await this.discover(router, input.apiKey)) };
     }
-    if (input.apiKey) await this.deps.secrets.set(routerSecretKey(id), input.apiKey);
+    if (input.apiKey && router.credential?.type !== "env" && router.credential?.type !== "none")
+      await this.deps.secrets.set(routerSecretKey(id), input.apiKey);
     const next = [...routers];
     next[index] = router;
     this.save(next);
@@ -292,7 +389,14 @@ export class RouterService {
 
   private discover(router: RouterConfig, newKey: string | undefined): Promise<Discovery> {
     return (async () => {
-      const key = newKey ?? (await this.deps.secrets.get(routerSecretKey(router.id))) ?? undefined;
+      const credential = router.credential ?? { type: "keychain" as const };
+      const key =
+        newKey ??
+        (credential.type === "env"
+          ? (this.deps.env ?? process.env)[credential.name] || undefined
+          : credential.type === "none"
+            ? undefined
+            : ((await this.deps.secrets.get(routerSecretKey(router.id))) ?? undefined));
       const discovery = await discoverRouterModels(router, key, this.fetchImpl);
       if (discovery.modelsError) {
         // The endpoint, never the key: safe for logs and the settings UI.
@@ -303,8 +407,18 @@ export class RouterService {
   }
 
   private async view(router: RouterConfig): Promise<RouterView> {
-    const key = await this.deps.secrets.get(routerSecretKey(router.id));
-    return { ...router, hasApiKey: key !== null };
+    const credential = router.credential ?? { type: "keychain" as const };
+    const hasApiKey =
+      credential.type === "env"
+        ? !!(this.deps.env ?? process.env)[credential.name]
+        : credential.type === "keychain"
+          ? (await this.deps.secrets.get(routerSecretKey(router.id))) !== null
+          : false;
+    return {
+      ...router,
+      hasApiKey,
+      cacheSupport: cacheSupportForKind(router.kind ?? "openai-compatible"),
+    };
   }
 
   /** Persist the list (the settings event carries no secret) and tell the runner. */

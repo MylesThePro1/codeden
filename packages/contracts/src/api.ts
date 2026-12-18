@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Usage } from "./agent-events";
+import { BitbucketRepo } from "./bitbucket";
 import { CheckRounds } from "./checks";
 import {
   AutonomyLevel,
@@ -84,10 +85,13 @@ export const ProjectDetection = z.object({
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
   /**
-   * The forge `origin` names (GitHub or Azure DevOps), independent of `github`: the project
-   * model still keys off `github` until the issue-tracker seam lands (#720/#180).
+   * The forge `origin` names (GitHub, Bitbucket or Azure DevOps), independent of the
+   * forge-specific fields beside it: the project model still keys off `github`/`bitbucket`
+   * until the issue-tracker seam lands (#720/#180).
    */
   forge: ForgeRemote.nullable().default(null),
+  /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
+  bitbucket: BitbucketRepo.nullable().default(null),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),

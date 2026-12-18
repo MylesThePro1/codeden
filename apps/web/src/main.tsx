@@ -1,7 +1,7 @@
 import "@/lib/zod-jitless";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppErrorBoundary } from "@/components/common/app-error-boundary";
 import { preloadMarkdown } from "@/components/thread/markdown";
@@ -9,7 +9,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiRequestError, ClientProvider, createClient } from "@/lib/api";
 import { installClipboardFallback } from "@/lib/clipboard";
 import { notifyCopyFailed } from "@/lib/copy";
+import { detectLanguage, hasChosenLanguage, I18nProvider } from "@/lib/i18n";
 import { platform } from "@/lib/platform";
+import { useSnapshotData } from "@/lib/queries";
 import { startRealtime } from "@/lib/realtime";
 import { router } from "@/router";
 import { applyTheme, useThemeStore } from "@/stores/theme";
@@ -29,6 +31,20 @@ const queryClient = new QueryClient({
 });
 const client = createClient();
 
+/** The browser's language, read once: detection is only ever an initial default. */
+const detectedLanguage = detectLanguage();
+
+/**
+ * Feeds the saved language to the UI. The saved setting wins, except that the browser's
+ * language stands in while it is still the untouched default ("en") and the user has never
+ * picked one in this browser.
+ */
+function I18nBridge({ children }: { children: ReactNode }) {
+  const saved = useSnapshotData((s) => s.settings.appearance.language, "en");
+  const language = hasChosenLanguage() || saved !== "en" ? saved : detectedLanguage;
+  return <I18nProvider language={language}>{children}</I18nProvider>;
+}
+
 applyTheme(useThemeStore.getState().preference);
 useThemeStore.subscribe((s) => applyTheme(s.preference));
 startRealtime(client, queryClient);
@@ -44,7 +60,9 @@ createRoot(document.getElementById("root") as HTMLElement).render(
       <ClientProvider client={client}>
         <QueryClientProvider client={queryClient}>
           <TooltipProvider delayDuration={300}>
-            <RouterProvider router={router} />
+            <I18nBridge>
+              <RouterProvider router={router} />
+            </I18nBridge>
           </TooltipProvider>
         </QueryClientProvider>
       </ClientProvider>

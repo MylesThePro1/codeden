@@ -23,7 +23,7 @@ import { NetworkAccess } from "./network/access";
 import type { InterfaceMap } from "./network/addresses";
 import { HttpListener } from "./network/listener";
 import { RemoteAccessStore } from "./network/store";
-import { ensureHome, type HomePaths } from "./paths";
+import { ensureHome, ensureWorktreesRoot, type HomePaths, resolveWorktrees } from "./paths";
 import { BROWSER_LOOPBACK_ONLY_PATHS, mountBrowserSockets } from "./realtime/browser-routes";
 import { WsHub } from "./realtime/hub";
 import { TerminalBridge } from "./realtime/terminals";
@@ -226,6 +226,16 @@ async function startOwnedServer(
   const store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
   if (settings.reset) reportFileReset(settings.reset, FILE_RESET_NOTICES.settings, { store, log });
+  // Create a configured workspaces folder when it is a real folder (#172); a
+  // linked one is refused at allocation and by doctor, not created through.
+  try {
+    ensureWorktreesRoot(
+      resolveWorktrees(paths.home, settings.get().worktrees.directory).dir,
+      paths.home,
+    );
+  } catch (error) {
+    log(`workspaces folder: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const startedAt = Date.now();
   let port = opts.port;
   let runner: RunnerClient | undefined;
@@ -245,6 +255,7 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    worktreeRoots: () => resolveWorktrees(paths.home, settings.get().worktrees.directory).roots,
     // The user's routers, read afresh at each handshake and after each change (their keys
     // come from the keychain into the runner's memory, never a file).
     routers: () => routerRuntime(settings.get().providers.routers, secrets),
@@ -344,6 +355,7 @@ async function startOwnedServer(
   services.turnLimit.start();
   services.orchestration.start();
   services.github.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
+  services.bitbucket.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
   // A folder may have gained a git checkout or a GitHub remote while CodeDen was away.
   services.redetector.start();
   services.usage.start();
@@ -360,6 +372,7 @@ async function startOwnedServer(
   services.autoRetry.start();
   services.limited.start();
   services.checksLoop.start();
+  services.hooksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
@@ -527,6 +540,7 @@ async function startOwnedServer(
       services.turnLimit.stop();
       services.orchestration.stop();
       services.github.stop();
+      services.bitbucket.stop();
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
       services.usage.stop();
@@ -542,6 +556,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.limited.stop();
       services.checksLoop.stop();
+      services.hooksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();
