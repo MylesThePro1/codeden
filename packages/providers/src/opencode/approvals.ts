@@ -44,7 +44,10 @@ export async function handlePermission(
     ...(tool ? { toolName: tool.name, toolInput: tool.input } : {}),
   };
   const decision = deps.policy.decide(call);
-  if (decision.kind === "allow") return reply(deps, req, { decision: "once" });
+  if (decision.kind === "allow") {
+    if (decision.autoApproved) auditApproved(deps, call, decision.autoApproved);
+    return reply(deps, req, { decision: "once" });
+  }
   if (decision.kind === "deny")
     return reply(deps, req, { decision: "reject", message: decision.message });
   const ctx = deps.mapper.ctxFor(req.sessionID);
@@ -57,6 +60,34 @@ export async function handlePermission(
   const message =
     response.kind === "approval" && response.message?.trim() ? response.message.trim() : DENIED;
   return reply(deps, req, { decision: "reject", message });
+}
+
+/**
+ * An Unrestricted auto-approval, recorded as a completed approval in its thread (the event log
+ * and the transcript's audit trail, §11.2): what ran and why no ask was made. The session and
+ * time come from the event around it.
+ */
+function auditApproved(
+  deps: ApprovalDeps,
+  call: PermissionCall,
+  auto: { action: ItemOf<"approval_request">["action"]; reason: string },
+): void {
+  const ctx = deps.mapper.ctxFor(call.request.sessionID);
+  if (!ctx) return;
+  const item = approvalItem(
+    call,
+    { kind: "ask", action: auto.action, reason: auto.reason },
+    deps.cwd,
+  );
+  deps.broker.record(ctx, {
+    ...item,
+    id: `audit-${call.request.id}`,
+    status: "completed",
+    reason: auto.reason,
+    decision: "allow_once",
+    decidedBy: "policy",
+    autoApproved: { level: "unrestricted", reason: auto.reason },
+  });
 }
 
 async function reply(

@@ -1,4 +1,235 @@
-# Competitive reach: fork audit, slices and decisions
+# Competitive gaps by scope
+
+The owner's competitive briefs, one section per owner scope. This file starts with the
+IDE/MCP exposure scope; other scopes append their own sections. The ACP/IDE audit and slice
+plan behind this section is `docs/decisions/ide-acp-mcp-exposure.md`.
+
+Coordination as of 2026-12-16: the reach session (worktree `1a2e5349`) holds the shared
+`competitive-gaps.md`; its reach audit now sits below this MCP section, and no `AgentProfile` entity
+is landed, so the per-agent tool rules below wait on its row. The web session (`665c515e`) has
+no MCP preset work in its tree yet, so the one-shape registration contract below is the
+proposal to align on rather than a coordination result.
+
+## MCP (IDE/MCP exposure scope)
+
+Sources are primary (vendor docs or the server's own repository), read on 2026-12-16 when
+marked *verified*. Everything else is **unverified**: the row names the server and where its
+docs live, but no endpoint or package is asserted. A preset ships only from a verified row.
+
+### Equivalence audit (file:line)
+
+The brief's claims were checked in this fork before cataloguing anything. Three are real and
+one is stale in the useful direction: the MCP surfaces exist, the preset *catalogue* does not.
+
+| Brief's claim | What this fork has (evidence) | Status |
+|---|---|---|
+| #92 lazy MCP exists | `LazyMcpHost` (`apps/runner/src/mcp/lazy-host.ts:80-84`: starts on first tool call, stops after an idle spell, proxies only `tools/list` and `tools/call`), the route (`apps/runner/src/runner.ts:408`), the capability flags (`packages/contracts/src/provider.ts:110` `mcpLazyStart`, `:118` `mcpOutputBudget`), the 32,000-char per-block budget (`packages/contracts/src/tool-output.ts:20`) and `docs/DESIGN.md:883` | Verified |
+| ACP client exists | Generic v1 client (`packages/providers/src/acp/index.ts:1-4`), protocol version 1 (`.../protocol.ts:10`), session adapter (`.../session.ts:52`), Cursor and Antigravity adapters built on it | Verified; v2 surface is partial (`docs/decisions/ide-acp-mcp-exposure.md` §5.1) |
+| PM/orchestrator MCP tools exist | `apps/server/src/mcp/tools/pm/index.ts:23`, `.../orchestrator/index.ts:6`, factory tools (`.../factory/index.ts`), filtered by the caller's role (`apps/server/src/mcp/registry.ts:54-56`) | Verified |
+| Per-provider MCP injection | `SessionOptions.mcpServers` (`packages/contracts/src/provider.ts:465`), ACP conversion (`packages/providers/src/acp/config.ts`), OpenCode inline config (`.../opencode/config.ts:12-21`), Claude/Codex native config paths | Verified |
+| Remote HTTP presets | `McpServerSpec` accepts stdio, http and sse (`packages/contracts/src/agent-config.ts:190-209`); ACP passes HTTP servers when the agent advertises it; the lazy host is stdio-only | Shape verified; no preset catalogue |
+| Streamable HTTP + OAuth | The internal endpoint is Streamable HTTP (`apps/server/src/mcp/endpoint.ts:38-45`); no CodeDen-owned MCP OAuth flow exists (the only `oauth` is `oauth: false` for OpenCode's header auth, `packages/providers/src/opencode/config.ts:32-40`) | Streamable HTTP verified; OAuth is a provider-owned gap |
+
+### 0. One registration shape
+
+Every MCP preset, for CodeDen web sessions and Minecraft project sessions alike, is the same
+metadata plus exactly one registration:
+
+```ts
+// packages/contracts, provider-neutral: the web app and every session type read the same list.
+type McpPresetRegistration =
+  | { transport: "stdio"; command: string; args: string[]; env: string[] } // env NAMES only
+  | { transport: "http"; url: string; headers: string[] };                // header NAMES only
+
+interface McpPreset {
+  id: string;                 // stable: "github", "supabase", "playwright"
+  category: McpPresetCategory;
+  name: string;
+  description: string;
+  docsUrl: string;
+  registration: McpPresetRegistration;
+  auth: "none" | "oauth" | "api-key" | "vendor-login";
+  classification: "preset-implemented" | "documented-manual" | "external-service";
+  verifiedAt: string | null;   // null until the registration is read from a primary source
+}
+```
+
+- **Two transports only:** local stdio and remote HTTP. SSE is deprecated by MCP and is never
+  a preset (`McpServerSpec` still accepts it for user-written configs).
+- **No secrets in a preset:** env and header *names* only. Values are entered by the user and
+  stay where the provider keeps them (its native config, or CodeDen's existing secret rail).
+- **Same list everywhere:** the catalogue lives in `@codeden/contracts`/the server, not in the
+  web app, so a CodeDen session and a Minecraft project session see identical presets.
+- Classification:
+  - **preset-implemented** - CodeDen ships it in the catalogue (one click in the MCP editor).
+    Today only CodeDen's own MCP server is built in; first-batch candidates are noted below.
+  - **documented-manual** - no preset; the exact registration is documented and the user adds
+    it through the existing editor.
+  - **external-service** - a vendor-hosted service (remote HTTP, OAuth/API key). CodeDen
+    documents the URL and never hosts or bundles it.
+
+### 1. Preset catalogue by category
+
+Legend: *Class* per §0. *Registration* is asserted only when verified; otherwise
+`unverified` with the docs home. `stdio:…` means the command runs on the user's machine.
+
+| Category | Preset | Class | Registration | Auth |
+|---|---|---|---|---|
+| Source control | GitHub | external-service | `http https://api.githubcopilot.com/mcp/` (*verified*, github/github-mcp-server README) | OAuth, or PAT via `Authorization` header |
+| Source control | GitLab | documented-manual | unverified - gitlab.com MCP docs | PAT / OAuth |
+| Source control | Bitbucket | documented-manual | unverified - Atlassian MCP docs | API token |
+| Source control | Gitea | documented-manual | unverified - community server | API token |
+| Databases | Postgres | documented-manual | `stdio` - unverified package; connection string via env name only | connection string |
+| Databases | Supabase | external-service | `http https://mcp.supabase.com/mcp` (*verified*, supabase.com/docs/guides/getting-started/mcp) | OAuth or PAT; `project_ref`, `read_only`, `features` params |
+| Databases | Neon | external-service | `http https://mcp.neon.tech/mcp` (*verified*, neon.com/docs/ai/neon-mcp-server) | OAuth or API key; `readonly`, `projectId`, `category` params |
+| Databases | DBHub | documented-manual | `stdio` - unverified package; universal DB gateway | DSN via env name |
+| Databases | MySQL | documented-manual | `stdio` - unverified package | connection string |
+| Databases | Mongo | documented-manual | `stdio` - unverified official package | connection string |
+| Databases | Redis | documented-manual | `stdio` - unverified official package | URL via env name |
+| Cloud | AWS | documented-manual | `stdio` - unverified awslabs servers | AWS profile / env names |
+| Cloud | GCP | documented-manual | `stdio` - unverified | gcloud login |
+| Cloud | Azure | documented-manual | `stdio @azure/mcp` - unverified | `az login` |
+| Cloud | Vercel | external-service | unverified - vercel.com MCP docs | OAuth |
+| Cloud | Terraform | documented-manual | `stdio`/docker - unverified HashiCorp server | Terraform token |
+| Cloud | Kubernetes | documented-manual | `stdio` - unverified server | kubeconfig |
+| Cloud | Docker | documented-manual | `stdio` via Docker MCP Toolkit - unverified | Docker socket (high risk) |
+| Observability | Sentry | external-service | `http https://mcp.sentry.dev/mcp` (*verified*, docs.sentry.io/product/sentry-mcp); optional `/{org}/{project}` | OAuth; local `sentry mcp` uses the CLI login (*verified*) |
+| Observability | Grafana | documented-manual | `stdio` - unverified official server | service-account token |
+| Observability | Datadog | external-service | unverified - datadoghq.com MCP docs | API + app key |
+| Observability | New Relic | external-service | unverified | user API key |
+| Observability | PagerDuty | external-service | unverified | API token |
+| Project mgmt | Linear | external-service | unverified - linear.app/docs MCP page | OAuth |
+| Project mgmt | Jira | external-service | unverified - Atlassian remote MCP | OAuth |
+| Project mgmt | Asana | external-service | unverified | OAuth / PAT |
+| Project mgmt | Notion | external-service | unverified - developers.notion.com MCP docs | OAuth |
+| Design | Figma | external-service | unverified; **owned by the web session**, not this scope | vendor login |
+| Design | Playwright | documented-manual | `stdio npx @playwright/mcp@latest` (*verified*, github.com/microsoft/playwright-mcp) | none; browser profile |
+| Design | Chrome DevTools | documented-manual | `stdio npx -y chrome-devtools-mcp@latest` (*verified*, github.com/ChromeDevTools/chrome-devtools-mcp) | none; Chrome install |
+| Design | Puppeteer | documented-manual | `stdio` - unverified server | none |
+| Search / knowledge | Context7 | external-service | unverified - `https://mcp.context7.com/mcp` appears in OpenCode's docs example only | none / API key |
+| Search / knowledge | Firecrawl | external-service | unverified | API key |
+| Search / knowledge | Web search | external-service | provider-dependent (Brave, Tavily, Exa, …); no single registration | API key |
+| Search / knowledge | Wikipedia | documented-manual | `stdio` - unverified community server | none |
+| Search / knowledge | Sequential thinking | documented-manual | `stdio npx -y @modelcontextprotocol/server-sequential-thinking` - unverified here (official reference server) | none |
+| AI | Naive MCP | external-service | unverified - the brief names it; no matching server found | unknown |
+| AI | OpenAI MCP | external-service | unverified - no single official OpenAI MCP server confirmed | unknown |
+| AI | Anthropic MCP | external-service | unverified - Anthropic publishes SDK/connector docs, not one server | unknown |
+
+Recommended first preset batch once the catalogue exists: the no-secret local servers
+(Playwright, Chrome DevTools, sequential thinking) and the hosted OAuth servers (Supabase,
+Neon, Sentry, GitHub). Each needs its registration re-read from the vendor page at ship time
+(`verifiedAt` set), never copied from this table's unverified rows.
+
+### 2. MCP client ergonomics: per-agent tool rules
+
+Goal: an agent profile decides which MCP tools an agent may see and call, so a "reviewer"
+profile can have read-only GitHub tools while a "builder" gets more, without editing each
+provider's config.
+
+```ts
+// The MCP part of an agent profile. The profile entity itself is the reach session's
+// agent-profiles row; this only fixes the MCP field shape.
+mcpTools: z
+  .array(
+    z.object({
+      server: z.string(),                       // MCP server name, or "*"
+      tools: z.array(z.string()).default(["*"]), // tool-name globs
+      effect: z.enum(["allow", "deny"]),
+    }),
+  )
+  .default([]);
+```
+
+- **Semantics:** no rules means today's behaviour (every tool of the session's servers). The
+  last matching rule wins, the same convention as OpenCode's permission rules and CodeDen's
+  own allow lists. A `deny` beats an earlier `allow`.
+- **Enforced twice:** at list time (the tool is not listed to the agent) and at call time (the
+  MCP endpoint refuses it with a clear error), so a cached tool name cannot bypass a rule.
+- **Server-level mount:** an allow rule for a server with `tools: []` mounts the server with no
+  tools; no rule for a server leaves it unmounted only if the profile says so (a later
+  `allow` with an empty list is the explicit "none").
+- **No trust in the model:** the resolved profile id travels in the MCP token claims, so the
+  endpoint enforces the rules without reading the transcript.
+- **Coordination:** the reach session owns the `AgentProfile` entity, its UI and its
+  resolution per session. This section only defines the MCP field and the two enforcement
+  points; nothing is implemented until that row lands.
+
+### 3. Protocol rows
+
+#### OpenAPI 3.1 spec + SDK for CodeDen (design; aligned with #176)
+
+- **Today:** the web app consumes Hono RPC types from the server route chain; shapes live in
+  `@codeden/contracts`; external auth is the install token. No spec, no SDK.
+- **Design:** #176 defines the external programmatic surface (scoped tokens). Generate an
+  OpenAPI 3.1 document for that surface only from the contracts schemas (`z.toJSONSchema`),
+  publish it as a versioned artifact, and generate a TypeScript SDK from it. Full JSON-route
+  coverage waits for a declarative route registry (or `@hono/zod-openapi`); streaming and
+  WebSocket endpoints are out of scope for the spec.
+- **Why not now:** routes are inline chained Hono handlers with no central route table; a
+  full spec today would be hand-maintained and drift. The #176-only spec is the cheap row.
+- **Guard:** do not invent a second external API beside #176; the spec documents #176.
+
+#### Webhook ingest/emit (design; no second trigger system)
+
+- **Existing rails:** automations already have event triggers
+  (`AutomationEventName`: `pr.merged`, `issue.opened`, …) fed by GitHub sync, plus the inbox
+  and notification paths.
+- **Ingest:** `POST /api/hooks/:source/:hookId`, authenticated by a per-hook secret (hashed at
+  rest) and the source's signature where it signs (constant-time compare, timestamp/replay
+  window, body-size cap). It normalizes the forge/chat payload into an existing automation
+  event (extending `AutomationEventName` with e.g. `chat.message`) or an inbox item. It never
+  schedules, retries or loops - the automation dispatcher already does.
+- **Emit:** an automation action (or an existing notification) posts to a configured webhook,
+  and only if the reach scope does not already own outbound integration. No new event bus.
+- **Guard:** webhook payloads are untrusted input. They never auto-run; the existing
+  issue-trust/triage rules decide what a message may make an agent do.
+
+#### gRPC
+
+Documented **not applicable** unless evidence appears: CodeDen's own API is local-first
+HTTP/JSON plus WebSocket, and MCP is stdio or Streamable HTTP. No client in the brief needs
+gRPC. Revisit only with a concrete client that cannot speak HTTP.
+
+### 4. Priority in this scope
+
+1. **VS Code MCP exposure** (needs #176) - see `docs/decisions/ide-acp-mcp-exposure.md` §5.7.
+2. Preset catalogue: no-secret local presets first, then hosted OAuth servers.
+3. Per-agent MCP tool rules, after the reach session's agent-profiles row.
+4. Protocol rows: OpenAPI/SDK on the #176 surface; webhooks after #176/reach scopes settle;
+   gRPC not applicable.
+
+### 5. Verification log
+
+| Claim | Source | Status |
+|---|---|---|
+| GitHub remote MCP is `https://api.githubcopilot.com/mcp/` | github/github-mcp-server README (via `gh api`) | Verified 2026-12-16 |
+| Supabase MCP is `https://mcp.supabase.com/mcp` (local `http://localhost:54321/mcp`) | supabase.com/docs/guides/getting-started/mcp | Verified 2026-12-16 |
+| Neon MCP is `https://mcp.neon.tech/mcp` (SSE retired) | neon.com/docs/ai/neon-mcp-server | Verified 2026-12-16 |
+| Sentry MCP is `https://mcp.sentry.dev/mcp`, OAuth | docs.sentry.io/product/sentry-mcp | Verified 2026-12-16 |
+| Playwright MCP is `npx @playwright/mcp@latest` (stdio) | github.com/microsoft/playwright-mcp | Verified 2026-12-16 |
+| Chrome DevTools MCP is `npx -y chrome-devtools-mcp@latest` (stdio) | github.com/ChromeDevTools/chrome-devtools-mcp | Verified 2026-12-16 |
+| Every other registration in §1 | Not read from a primary source in this session | **Unverified** - verify before shipping a preset |
+| #176's token surface | Fork issue text only | **Unverified** - see the decision doc |
+| Agent-profile entity | Does not exist in this repo yet; the reach session owns it | **Unverified** here |
+
+### 6. IDE transport: VS Code now, JetBrains next
+
+One transport for every IDE: the local CodeDen HTTP API (`/api`) with a bearer token, and the
+UI WebSocket when live updates are added. An IDE plugin owns no server and defines no second
+token model; #176 supplies scoped tokens, and until then a local user can paste the install
+token for testing (stored in the IDE's secret storage, never read from disk by the plugin).
+
+| IDE | Slice | Status |
+|---|---|---|
+| VS Code | `apps/vscode` (TypeScript, `tsc`, CommonJS): connect/status, projects/sessions tree from `/api/snapshot`, open in web UI, send message, approve/deny inbox approvals | First slice, issue #283 |
+| JetBrains | Same REST transport in a JetBrains plugin, or no plugin at all: JetBrains AI Assistant is already an ACP client (verified, 2026.3), so CodeDen-as-ACP-agent covers it | Documented plan; the ACP server depends on #176 |
+| Zed | Already an ACP client for external agents; CodeDen-as-ACP-agent is the plan | `docs/decisions/ide-acp-mcp-exposure.md` §5.2 |
+
+Terminal-threads equivalence (Zed's terminal-backed threads vs CodeDen's worktree-scoped runner
+PTYs) is in `docs/decisions/ide-acp-mcp-exposure.md` §5.3: the core is equivalent; the gap is
+thread presentation and bell notifications, not capability.
+
+## Competitive reach: fork audit, slices and decisions
 
 Audit date: 2026-12-16, on commit `271de45a` of this fork. "Equivalence" here means the
 capability exists and works in this fork, not that the code is the same. Every claim below was
@@ -11,7 +242,7 @@ Summary: of the seven "already shipped" claims in the brief, four are verified i
 while this branch was open, so two claims remain in flight (forges, scoped tokens) and only
 those are treated as gaps. One is built here: the read-only Azure DevOps slice.
 
-## 1. Equivalence audit
+### 1. Equivalence audit
 
 | Brief's claim | What this fork has (evidence) | Status |
 |---|---|---|
@@ -27,9 +258,9 @@ Already covered elsewhere, not gaps: Docker/Upstash runners ([remote-runners.md]
 the phone/tablet UI over network access ([remote-access.md](remote-access.md)), and the factory
 loop ([software-factory.md](software-factory.md)).
 
-## 2. Forges: Azure DevOps
+### 2. Forges: Azure DevOps
 
-### Where it stands
+#### Where it stands
 
 GitHub is the only forge wired into the product today (`docs/DESIGN.md:547`), and the project
 model has no other kind. The issue-tracker seam is being designed in
@@ -41,7 +272,7 @@ GitHub-specific, and an additive migration (`github_issues` → `tracker_issues`
 `projects.tracker`). That seam is not in this worktree (`rg IssueTracker` finds nothing), so
 this slice deliberately does not change the project kind.
 
-### The slice built here (read-only)
+#### The slice built here (read-only)
 
 - **Detection** (`packages/contracts/src/forges.ts`, wired into
   `apps/server/src/services/projects/detect.ts`): `dev.azure.com`, legacy
@@ -68,7 +299,7 @@ this slice deliberately does not change the project kind.
   and URL, not-connected before and after a 401, rate limit, PR/build/issue mapping, on-prem URL
   building).
 
-### Named capability gaps (Phase 2, [#265](https://github.com/MylesThePro1/codeden/issues/265))
+#### Named capability gaps (Phase 2, [#265](https://github.com/MylesThePro1/codeden/issues/265))
 
 - No background sync or database projection: reads are live per request and are gone on restart.
 - No UI: a project with only an Azure remote still looks local-only; the routes have no web views.
@@ -81,7 +312,7 @@ this slice deliberately does not change the project kind.
 Other forges stay with their in-flight sessions (#187/#188/#191). This slice adds one Azure
 adapter; it does not re-implement GitLab, Bitbucket or Gitea.
 
-## 3. SSH tunnelling and headless
+### 3. SSH tunnelling and headless
 
 **Headless already works; there is no cheap gap to close.**
 
@@ -105,7 +336,7 @@ machines the server can't exec into (`:232`). Tracked in
 [#276](https://github.com/MylesThePro1/codeden/issues/276). Desktop remote-server access
 (#200/#647) landed on main separately, so only the runner transport is left here.
 
-## 4. Thread lifecycle and composer
+### 4. Thread lifecycle and composer
 
 | Item | Status | Evidence / slice |
 |---|---|---|
@@ -126,9 +357,9 @@ Priority for the next slice: pin/snooze (contained in the sidebar and the sessio
 then `#` PR mentions if the composer work is cheap, then stacked PRs (needs a data model). The
 web-ux session owns the thread view; none of this touches it.
 
-## 5. Decisions
+### 5. Decisions
 
-### 5.1 Native mobile apps
+#### 5.1 Native mobile apps
 
 - **What works now:** the web UI installs to the home screen as a PWA on both platforms
   (`docs/remote-access.md:36-41`). Over plain `http` a phone gets no push notifications and no
@@ -148,7 +379,7 @@ and submits nothing without the owner.
 **Decision:** A now; B only when push notifications are the deciding need and #176 is merged.
 Revisit trigger: the owner wants closed-app notifications or an app-store icon, or #176 lands.
 
-### 5.2 Hosted relay / cloud execution
+#### 5.2 Hosted relay / cloud execution
 
 **Wontfix by design.** CodeDen is local-first (DESIGN §1), the #176 stance is no hosted relay or
 infrastructure, and the remote-runners design rejects a relay both sides dial
@@ -164,7 +395,7 @@ Revisit trigger: the owner explicitly reverses §1 or asks for a hosted CodeDen 
 phone-only workflow (no reachable computer) becomes a requirement. Until then, no relay code,
 no hosted endpoint, no cloud account.
 
-### 5.3 Messaging integrations
+#### 5.3 Messaging integrations
 
 Discord/Slack/Telegram for notices and approvals is **planned and blocked on #176**, tracked in
 [#272](https://github.com/MylesThePro1/codeden/issues/272). A bot must hold a scoped token
@@ -173,14 +404,14 @@ no accounts and ships no bot. The smallest read-only slice (one outbound webhook
 notice text) needs no token and is one-way; the buttons are where the value is, so it waits for
 #176 unless the owner asks for the webhook first.
 
-### 5.4 Diagnostics
+#### 5.4 Diagnostics
 
 `codeden doctor` already checks the installation and prints the fix for each problem
 (`docs/troubleshooting.md:3-31`, `apps/cli/src/doctor.ts`). Diagnostics for skills, hooks, MCP
 servers and setup belong to the extensibility session; this document cross-refs it rather than
 adding a second diagnostics surface.
 
-## 6. Named gaps at a glance
+### 6. Named gaps at a glance
 
 | Gap | Issue | Blocked by |
 |---|---|---|
@@ -199,14 +430,14 @@ mapped in §8, and config depth, onboarding and feedback-loop surfaces in §9.
 
 No upstream issue, PR or comment was posted from this work.
 
-## 7. DX/UX deep-dive (owner brief part 2)
+### 7. DX/UX deep-dive (owner brief part 2)
 
 Same method as §1: the fork column is checked in this worktree, and the reference column was
 verified from the product's own docs on 2026-12-16 for every load-bearing row (Zed, OpenCode,
 Aider, Claude Code, Devin, Cursor, Cline). Kilo Code was not load-bearing for any row, so its
 claims were not used. "Cheap" below means one service and one view, no new provider capability.
 
-### P0
+#### P0
 
 | Item | Fork today | Reference (primary source) | Delta and next step |
 |---|---|---|---|
@@ -214,7 +445,7 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 | Per-tool permissions | Autonomy levels plus a risk classifier with tool and command rules (`packages/providers/src/policy/risk.ts`, `targets.ts`, `assessment.ts`), remembered approvals, and each agent's own allow-list (`agent-permissions.ts`). No user-facing per-tool allow/deny/confirm matrix, and `UpdateSessionRequest` has no permission patch. | OpenCode: ordered `allow`/`ask`/`deny` rules per tool, with resource patterns such as bash command globs (https://opencode.ai/docs/permissions/). Zed: tool permissions allow/deny/confirm (https://zed.dev/docs/ai/tools). | The classifier is arguably stricter than a per-tool matrix, but the owner cannot configure it per tool. Medium slice (settings + approval pipeline); planned. |
 | Project rules files | Memory loads `AGENTS.md`, `CLAUDE.md`, `.claude/rules/` and Codex's `AGENTS.md` (`docs/agent-config.md:13-14`, `apps/server/src/services/agent-config/discovery.ts:154`). `.cursor/rules` and `.clinerules` are not in the catalog. | Cursor: `.cursor/rules/*.mdc` (https://cursor.com/docs/rules). Cline: `.clinerules/`, `.cline/rules/`, `.cursorrules`, `AGENTS.md` (https://docs.cline.bot/customization/cline-rules). | Documented in `docs/agent-config.md` ("Rules files from other tools"): CodeDen does not read, show or edit other tools' rule files; a provider CLI that reads them itself still applies them. No code slice. |
 
-### P1
+#### P1
 
 | Item | Fork today | Delta |
 |---|---|---|
@@ -230,7 +461,7 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 | `/init` AGENTS.md generator | No CodeDen-side `/init`. A Claude session may see Claude's own `/init` through the provider's reported command list, but that is one provider. | Cheap candidate: read the repo, draft `AGENTS.md`, show a diff before writing (the agent-config editors already do diff-before-save). Planned. |
 | Watch mode | No file watcher on a session worktree. The runner has none; only automation sources and browser screencast watch anything. | Aider's `--watch-files` reacts to `AI!` comments in watched files (https://aider.chat/docs/usage/watch.html). P2: if built, it must be opt-in, debounced and capped (one watcher per watched session, no recursive node_modules), and it would run in the runner next to the worktree. Design first. |
 
-### Distribution
+#### Distribution
 
 | Item | Fork today | Disposition |
 |---|---|---|
@@ -240,14 +471,14 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 | Local models (Ollama, LM Studio, llama.cpp) | Reachable through OpenCode's provider config (provider ids with slashes are handled, `packages/providers/src/opencode/config.ts:69`); CodeDen has no Ollama/LM Studio detection or setup of its own. Provider/model routers landed on main (#290); they route to configured endpoints, they don't detect a local runtime. | Partial: equivalence through OpenCode config; detection/setup gap documented. Don't build a second provider registry here. |
 | Messaging | See §5.3 (#272). | Planned, blocked on #176. |
 
-### P3 decision rows (no work)
+#### P3 decision rows (no work)
 
 - **Oncall/incident mode:** deferred. Automations, schedules, the inbox and the Control page cover the pieces; an incident-rotation product (paging, escalation) is out of scope for a local-first harness.
 - **`/handoff` local → cloud:** partially exists as a workspace move to Upstash Box (`docs/workspace-lifecycle.md:26`): the workspace is backed up and restored, but the provider session restarts. No `/handoff` command; deferred, and the Box path is the documented answer.
 - **Devin Bots persistent agents:** deferred. CodeDen's persistent agents are the orchestrator and PMs (long-lived sessions), and the factory leads work; there is no separate "bot" entity (https://docs.devin.ai/work-with-devin/bots).
 - **DeepWiki:** deferred. CodeDen has the Memory tree, docs and transcript search but no automatically generated repository wiki (https://docs.devin.ai/work-with-devin/deepwiki). If wanted, it is a factory/agent task, not a new index.
 
-### Sources checked
+#### Sources checked
 
 - Zed Agent Panel and tool permissions: https://zed.dev/docs/ai/agent-panel, https://zed.dev/docs/ai/tools
 - OpenCode permissions: https://opencode.ai/docs/permissions/
@@ -257,7 +488,7 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 - Cline rules: https://docs.cline.bot/customization/cline-rules
 - Devin Bots and DeepWiki: https://docs.devin.ai/work-with-devin/bots, https://docs.devin.ai/work-with-devin/deepwiki
 
-## 8. Connections
+### 8. Connections
 
 Every way CodeDen reaches (or is reached by) another system, adapted from the owner brief's
 connection map (§17), with the status of each edge in this fork. The classifications:
@@ -301,7 +532,7 @@ flowchart LR
 | Server ↔ CI | **Partial**: GitHub Actions checks read by the factory loop | `docs/software-factory.md`; `apps/server/src/services/github/sync.ts` |
 | Provider ↔ cloud/DB/observability | **Docs-only / MCP preset**: the user's CLIs and servers | the tables below |
 
-### Trackers beyond Linear/Jira
+#### Trackers beyond Linear/Jira
 
 All through the `IssueTracker` seam (#180/#720), docs-level until it lands: its migration
 renames `github_issues` to `tracker_issues` and adds a nullable `projects.tracker`; an adapter
@@ -316,7 +547,7 @@ declares capability flags, and the UI/factory read flags rather than tracker nam
 None is implemented in this fork. The seam's contract suite decides what each adapter must
 support once slice 1 lands.
 
-### CI/CD connections
+#### CI/CD connections
 
 GitHub Actions is the only CI the factory reads, through the same PR checks projection it
 already uses (`apps/server/src/services/github/sync.ts`); agents also run `gh run view
@@ -335,7 +566,7 @@ workflow dispatch through the terminal), with approval.
 The auto-fix loop stays where the factory rails already are (GitHub PRs); other CIs get
 diagnosis by the agent, never a new merge/auto-fix rail in this fork.
 
-### Cloud, database and observability
+#### Cloud, database and observability
 
 For every row: the agent can run the vendor's CLI in its terminal today (approval-classified),
 but CodeDen probes none of them at setup or in `doctor`, and no vendor SDK is bundled. A row is
@@ -366,7 +597,7 @@ when the read path is better as a server (ide-mcp owns the catalog); **docs-only
 Credentials for any of these follow the existing rule: the user's own login or an OS keychain
 secret, never a plaintext file or a transcript.
 
-### Messaging additions
+#### Messaging additions
 
 | Channel | Disposition |
 |---|---|
@@ -375,7 +606,7 @@ secret, never a plaintext file or a transcript.
 | Email ticket triage | **Gap, docs-only for now.** CodeDen sends no email and reads no mailbox (`mailto` links and git identity are the only email today). Triage would need an inbound mailbox (IMAP or a provider webhook) and credentials in the keychain; an MCP email server (ide-mcp) is the lighter path. |
 | Push notifications | **Partial.** Desktop native notifications exist; the web UI has opt-in browser notifications while the page is open (`docs/orchestration.md:171`) but no service worker or push subscription. A PWA could add web push over HTTPS without #176; a native shell needs a scoped token (#176) and is the mobile decision in §5.1. No push service ships in this fork. |
 
-### Perforce
+#### Perforce
 
 **Enterprise docs row: unavailable, planned only.** Perforce (Helix Core) is a
 centralized VCS driven by `p4`, not a REST forge, so it doesn't fit `ForgeRemote` (a remote URL
@@ -384,13 +615,13 @@ parser) or the issue-tracker seam. Supporting it would mean a workspace provider
 API surface like GitHub's. Not built, not scheduled; teams on Perforce should keep CodeDen on a
 git mirror or a git-backed project.
 
-## 9. Config depth, onboarding and feedback loops (owner brief part 3)
+### 9. Config depth, onboarding and feedback loops (owner brief part 3)
 
 Equivalence first: what the fork already does is listed before any gap. Nothing here is
 implemented in this PR; the rows say what exists, what is a design row and which session owns
 the missing mechanics.
 
-### Rules and configuration depth
+#### Rules and configuration depth
 
 | Item | Fork today | Disposition |
 |---|---|---|
@@ -403,7 +634,7 @@ the missing mechanics.
 | Rule versioning | The rules are files in the repository, so git is the version history. CodeDen keeps no separate copy. | **Exists (row).** |
 | Rule testing via evals | No eval harness for rules in this fork. | **Cross-ref extensibility session**, no build here. |
 
-### Onboarding and UX
+#### Onboarding and UX
 
 | Item | Fork today | Disposition |
 |---|---|---|
@@ -416,7 +647,7 @@ the missing mechanics.
 | Notification center and activity feed | The Inbox is the notification center (`docs/orchestration.md:171`), with toasts, opt-in browser notifications and desktop notifications. `/api/activity` is a status read-model for the desktop app (`apps/server/src/routes/api.ts:81`, `ActivitySummary` in `packages/contracts/src/desktop.ts:19`), not a user-facing feed. | **Partial, status surfaces only.** The diagnostics read-model belongs to the extensibility session; do not duplicate it. |
 | Multi-window | The web UI is multi-tab/window by nature; the desktop app owns one window (`apps/desktop/src/main/window.ts:43`). | **Equivalence for web; partial for desktop.** |
 
-### Feedback loops (UX surface)
+#### Feedback loops (UX surface)
 
 | Item | Fork today | Disposition |
 |---|---|---|
