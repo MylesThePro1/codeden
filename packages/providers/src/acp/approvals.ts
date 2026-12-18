@@ -42,12 +42,18 @@ export async function answerPermission(
   const trusted = decision.kind === "allow" && isTrustedCall(call, deps);
   if (decision.kind === "allow") {
     if (!trusted) {
+      const level = deps.policy.level;
+      const reason =
+        level === "unrestricted"
+          ? (decision.autoApproved?.reason ?? "No ask at Unrestricted: approved by policy")
+          : `Allowed by the ${levelName(level)} permission level`;
       deps.broker.record(ctx, {
         ...item,
         status: "completed",
-        reason: `Allowed by the ${levelName(deps.policy.level)} permission level`,
+        reason,
         decision: "allow_once",
         decidedBy: "policy",
+        ...(level === "unrestricted" ? { autoApproved: { level, reason } } : {}),
       });
     }
     return select(req.options, "allow");
@@ -96,7 +102,13 @@ function isTrustedCall(call: AcpToolState, deps: AcpApprovalDeps): boolean {
 }
 
 function levelName(level: string): string {
-  return level === "full" ? "Full" : level === "supervised" ? "Supervised" : "Auto";
+  return level === "unrestricted"
+    ? "Unrestricted"
+    : level === "full"
+      ? "Full"
+      : level === "supervised"
+        ? "Supervised"
+        : "Auto";
 }
 
 /** The approval card for a permission request. */
