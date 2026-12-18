@@ -20,6 +20,7 @@ import {
   SessionOptions,
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
+import { RouterRuntime } from "../routers";
 import { RecoveryPoint, WorkspaceInspection } from "../workspaces";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
@@ -107,6 +108,15 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** The project's folder on the runner's machine (its main checkout). */
     projectDir: z.string().min(1),
     refresh: z.boolean().optional(),
+  }),
+  /**
+   * Runtime provider settings the server owns: the user's routers, as the whole list (an
+   * empty one clears them). Applied to the provider adapters that offer them (OpenCode, as
+   * custom providers); API keys stay in the runner's memory.
+   */
+  z.object({
+    name: z.literal("provider.configure"),
+    routers: z.array(RouterRuntime),
   }),
   /** One tool-less utility-model call (§7.4) through a provider's `utilityModel()`. */
   z.object({
@@ -553,6 +563,7 @@ export const RunnerCommandResults = {
     providers: z.array(ProviderInfo).optional(),
   }),
   "provider.models": ProjectModels,
+  "provider.configure": Empty,
   "provider.oneShot": z.object({ text: z.string(), model: z.string() }),
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,

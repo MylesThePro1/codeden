@@ -4,6 +4,7 @@ import {
   CustomModel,
   defaultSettings,
   ModelRef,
+  routerSecretKey,
   Settings,
   speechExcerpt,
 } from "../src";
@@ -196,6 +197,73 @@ describe("Settings.voice.manualReadAloud", () => {
     ).toBe(2);
     expect(() => Settings.parse({ voice: { manualReadAloud: { rate: 0.5 } } })).toThrow();
     expect(() => Settings.parse({ voice: { manualReadAloud: { rate: 2.5 } } })).toThrow();
+  });
+});
+
+describe("Settings.providers.routers", () => {
+  it("defaults to no routers, so older settings files still parse", () => {
+    expect(defaultSettings().providers.routers).toEqual([]);
+    expect(
+      Settings.parse({ providers: { agent: { provider: "codex" } } }).providers.routers,
+    ).toEqual([]);
+  });
+
+  it("round-trips routers with their cached models and last discovery", () => {
+    const routers = [
+      {
+        id: "freellmapi",
+        name: "FreeLLMAPI",
+        baseUrl: "https://freellmapi.example/v1",
+        models: [{ id: "gpt-6.1-sol", label: "GPT 6.1 Sol", contextWindow: 400000 }],
+        modelsAt: "2026-12-16T10:00:00.000Z",
+        modelsError: null,
+      },
+      {
+        id: "router-9router",
+        name: "9Router",
+        baseUrl: "http://127.0.0.1:20128/v1",
+        models: [],
+        modelsAt: null,
+        modelsError: "Could not reach http://127.0.0.1:20128/v1 (ECONNREFUSED)",
+      },
+    ];
+    const parsed = Settings.parse({ providers: { routers } });
+    expect(parsed.providers.routers).toEqual(routers);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+
+  it("keeps API keys out of settings, even when a caller passes one", () => {
+    const parsed = Settings.parse({
+      providers: {
+        routers: [
+          {
+            id: "freellmapi",
+            name: "FreeLLMAPI",
+            baseUrl: "https://freellmapi.example/v1",
+            apiKey: "sk-must-not-be-stored",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(parsed)).not.toContain("sk-must-not-be-stored");
+    expect(parsed.providers.routers[0]).not.toHaveProperty("apiKey");
+  });
+
+  it("rejects malformed routers", () => {
+    const base = { id: "freellmapi", name: "FreeLLMAPI", baseUrl: "https://x.example/v1" };
+    expect(
+      Settings.safeParse({ providers: { routers: [{ ...base, id: "Not An Id" }] } }).success,
+    ).toBe(false);
+    expect(
+      Settings.safeParse({ providers: { routers: [{ ...base, baseUrl: "not a url" }] } }).success,
+    ).toBe(false);
+    expect(Settings.safeParse({ providers: { routers: [{ ...base, name: "  " }] } }).success).toBe(
+      false,
+    );
+  });
+
+  it("names a router's keychain entry after its id", () => {
+    expect(routerSecretKey("freellmapi")).toBe("router.freellmapi.apiKey");
   });
 });
 

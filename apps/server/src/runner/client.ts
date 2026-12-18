@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   CODEDEN_VERSION,
   HOME_RUNNER_ID,
+  type RouterRuntime,
   RUNNER_PROTOCOL_VERSION,
   type RunnerCommand,
   type RunnerCommandName,
@@ -96,6 +97,11 @@ export interface RunnerClientOptions {
    * handshake and pushed with `runner.configure`. 0 turns the pressure trigger off.
    */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /**
+   * The user's routers with their API keys (kept in memory on the runner), read at every
+   * handshake and after each router change, pushed with `provider.configure`.
+   */
+  routers?: () => Promise<readonly RouterRuntime[]>;
   /** How long a version-mismatch drain may wait for running turns. Default 5 minutes. */
   drainTimeoutMs?: number;
   /**
@@ -633,8 +639,17 @@ export class RunnerClient {
             })
             .catch((error: unknown) => log?.(`runner: configure failed: ${String(error)}`))
         : Promise.resolve();
+    // Routers before any provider lists models, so the first probe already sees them (an older
+    // runner is drained and restarted instead, so it is never sent a command it doesn't know).
+    const routers =
+      this.opts.routers && !mismatch
+        ? this.opts
+            .routers()
+            .then((list) => this.pushRouters(list))
+            .catch((error: unknown) => log?.(`runner: routers not configured: ${String(error)}`))
+        : Promise.resolve();
     if (!mismatch && !msg.draining) {
-      void configured.then(() => {
+      void Promise.all([configured, routers]).then(() => {
         if (this.runnerId === msg.runnerId && this.current.state === "connected") {
           this.opts.onReady?.(msg.runnerId);
         }
@@ -649,6 +664,23 @@ export class RunnerClient {
         timeoutMs: this.opts.drainTimeoutMs,
       }).catch((error: unknown) => log?.(`runner: drain failed: ${String(error)}`));
     }
+  }
+
+  /**
+   * Push the current routers to the runner (after a router change): they apply to the
+   * OpenCode servers started from now on. Does nothing when not connected; failures are logged.
+   */
+  async configureRouters(): Promise<void> {
+    if (this.current.state !== "connected" || !this.opts.routers) return;
+    try {
+      await this.pushRouters(await this.opts.routers());
+    } catch (error) {
+      this.opts.log?.(`runner: routers not configured: ${String(error)}`);
+    }
+  }
+
+  private pushRouters(routers: readonly RouterRuntime[]): Promise<unknown> {
+    return this.request({ name: "provider.configure", routers: [...routers] });
   }
 
   /**
