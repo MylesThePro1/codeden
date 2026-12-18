@@ -107,8 +107,8 @@ export const ALLOWED = [
     reason: "A planned doc for Source H; its brief, session and scope are in this plan.",
   },
   {
-    file: "docs/fork-master-plan.md",
-    reference: "docs/minecraft-toolchain.md",
-    reason: "A planned doc for Source I; its brief, session and scope are in this plan.",
+    file: "docs/minecraft-toolchain.md",
+    reference: "docs/api.md",
+    reason: "Mineflayer's own docs/api.md (an external package), not a repository file.",
   },
 ];
