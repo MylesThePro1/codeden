@@ -17,7 +17,13 @@ export function changesBehaviour(
   return BEHAVIOUR_FIELDS.some((key) => !isDeepStrictEqual(before[key], after[key]));
 }
 
-const RANK: Record<AutonomyLevel, number> = { read_only: 0, supervised: 1, auto: 2, full: 3 };
+const RANK: Record<AutonomyLevel, number> = {
+  read_only: 0,
+  supervised: 1,
+  auto: 2,
+  full: 3,
+  unrestricted: 4,
+};
 
 /** The permission level an automation's sessions ask for (undefined: the project's default). */
 export function askedAutonomy(a: Pick<Automation, "action">): AutonomyLevel | undefined {

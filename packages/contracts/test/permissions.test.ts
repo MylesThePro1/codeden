@@ -6,15 +6,48 @@ import {
   INVALID_COPY_SUFFIX,
   ProviderCapabilities,
   SessionOptions,
+  Settings,
 } from "../src";
 
 describe("permission levels (§11.2)", () => {
-  it("adds read_only below the existing levels, keeping the old ones valid", () => {
-    expect(AutonomyLevel.options).toEqual(["read_only", "supervised", "auto", "full"]);
+  it("adds unrestricted above the existing levels, keeping the old ones valid", () => {
+    expect(AutonomyLevel.options).toEqual([
+      "read_only",
+      "supervised",
+      "auto",
+      "full",
+      "unrestricted",
+    ]);
     for (const level of AutonomyLevel.options) {
       expect(AutonomyLevel.parse(JSON.parse(JSON.stringify(level)))).toBe(level);
     }
     expect(AutonomyLevel.safeParse("readonly").success).toBe(false);
+    expect(AutonomyLevel.safeParse("unrestrictd").success).toBe(false);
+  });
+
+  it("never makes unrestricted the default: old settings still load, new ones stay on auto", () => {
+    expect(Settings.parse({}).autonomy.default).toBe("auto");
+    // A settings file from before the level existed.
+    const stored = {
+      schemaVersion: 1,
+      autonomy: { default: "full" },
+    };
+    expect(Settings.parse(stored).autonomy.default).toBe("full");
+    // The new level is accepted when a person chose it, and round-trips.
+    const chosen = Settings.parse({ autonomy: { default: "unrestricted" } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(chosen))).autonomy.default).toBe(
+      "unrestricted",
+    );
+  });
+
+  it("round-trips session options at unrestricted", () => {
+    const opts = SessionOptions.parse({
+      sessionId: "s1",
+      role: "agent",
+      cwd: "/repo",
+      autonomy: "unrestricted",
+    });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
   });
 
   it("round-trips session options at read_only", () => {

@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
+import { type RiskAssessment, refusesAtUnrestricted } from "../policy/assessment";
 import { str } from "../util/text";
 import type { ClaudePolicy } from "./permissions";
 
@@ -8,12 +9,25 @@ export interface ShellState {
   dir?: string;
 }
 
+/** One tool call the Unrestricted level approved without asking, for the audit trail (§11.2). */
+export interface AutoApproval {
+  toolUseId: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  risk: RiskAssessment;
+}
+
 /**
  * CodeDen's PreToolUse hook. It sees every tool call, including ones Claude would allow on
- * its own: refusals (read-only, plan mode) are denied outright, and gated calls are sent to
- * `canUseTool` with `ask`, in every permission mode.
+ * its own: refusals (read-only, plan mode, the hard refusals of Unrestricted) are denied
+ * outright, gated calls are sent to `canUseTool` with `ask`, in every permission mode, and
+ * what Unrestricted approves is reported to `onAutoApprove` for the audit trail.
  */
-export function policyHook(policy: ClaudePolicy, shell: ShellState): HookCallback {
+export function policyHook(
+  policy: ClaudePolicy,
+  shell: ShellState,
+  onAutoApprove?: (approval: AutoApproval) => void,
+): HookCallback {
   return async (hookInput) => {
     const name = str(hookInput, "tool_name") ?? "";
     const toolInput = ((hookInput as { tool_input?: unknown }).tool_input ?? {}) as Record<
@@ -33,7 +47,20 @@ export function policyHook(policy: ClaudePolicy, shell: ShellState): HookCallbac
       };
     }
     const gate = policy.gate(name, toolInput, shell.dir);
-    if (!gate.ask) return {};
+    if (!gate.ask) {
+      if (policy.level === "unrestricted" && onAutoApprove) {
+        const risk = policy.riskOf(name, toolInput, shell.dir);
+        if (risk.risky && !refusesAtUnrestricted(risk)) {
+          onAutoApprove({
+            toolUseId: str(hookInput, "tool_use_id") ?? "",
+            toolName: name,
+            toolInput,
+            risk,
+          });
+        }
+      }
+      return {};
+    }
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
