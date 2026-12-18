@@ -80,6 +80,7 @@ group with its items.
 | J | Competitive gaps | — | competitive-ide-mcp `a7dfce87`, competitive-extensibility `9afe623b`, competitive-reach `1a2e5349` | 8/8 |
 | J2 | Competitive deep-dive | — | P0 `a7dfce87`, P1 `9afe623b`, P2/P3 `1a2e5349` | 10/10 |
 | K | Every connection CodeDen is missing | — | model-provider-layer (new, id not given), `a7dfce87`, `9afe623b`, `1a2e5349`, router `97f15ef7` | 16/16 |
+| L | Everything else: remaining gaps | — | `9afe623b`, `1a2e5349`, `8f87733e`, `ce4963af` | 15/15 |
 
 ## F0: Early reliability program (PRs #19–#83)
 
@@ -1843,6 +1844,93 @@ Sixteen groups.
 
 The tiers are a proposal; the brief's own P0–P3 assignment is unverified.
 
+## L: Everything else, remaining gaps
+
+Owner's source. Sessions: Layer 3 (context and memory), memory, cache,
+evals, security detail, orchestration and analytics → `9afe623b`; rules,
+onboarding and feedback UX → `1a2e5349`; cache visibility and model
+routing → `8f87733e`; testing-infrastructure classification → `ce4963af`.
+Fifteen groups.
+
+### L.1 Context engineering
+
+- Semantic index, tree-sitter repo map, call graph, change-aware test
+  selection, JIT assembly, hybrid search, incremental and shared index,
+  SCIP, multi-repo.
+
+### L.2 Persistent memory systems
+
+- Auto-capture, compressed facts, three-stream recall, token-budgeted
+  injection, SQLite FTS5 + vector, local embeddings, knowledge graph, ADR,
+  governance, scoped memory.
+
+### L.3 Prompt caching and cost
+
+- Cache visibility, TTL, stable prefix, per-task cost, budget alerts,
+  model routing, tool search.
+
+### L.4 Evals
+
+- Harbor plus custom sets, transcript grading, A/B, regression alerts.
+
+### L.5 Security architecture
+
+- SAST, SCA, pinning, package gates, secret scan, egress, filesystem
+  scoping, command allowlists, split trust, microVM, OS sandbox, audit,
+  risk scoring, policy-as-code, red-teaming.
+- Detection: prompt injection, PII, excessive agency.
+- Supply chain: SBOM, licence.
+
+### L.6 Orchestration, advanced
+
+- DAG, hierarchy, job schema, ephemeral workspaces, tool gateway, CI agent
+  lane, selective review, specialization, merge resolution, health,
+  work-stealing.
+
+### L.7 Testing infrastructure
+
+- The testing-infra rows, classified under `ce4963af`.
+
+### L.8 Config and rules
+
+- AGENTS.md hierarchy, inheritance, conflicts, templates.
+
+### L.9 Feedback loops
+
+- Feedback capture and its loop back into the plan.
+
+### L.10 Onboarding UX
+
+- Wizard, templates, command palette, notification centre, activity feed.
+
+### L.11 Analytics
+
+- Dashboards, ROI, export.
+
+### L.12 Protocols
+
+- The protocol summary across the plan (ACPv2, MCP, OpenAPI, webhooks,
+  gRPC).
+
+### L.13 Stack priority
+
+- The P0–P3 stack.
+
+### L.14 Five-layer meta-architecture
+
+| Layer | Role |
+| --- | --- |
+| 1 | Product surface |
+| 2 | Agent runtime |
+| 3 | Context and memory (highest leverage) |
+| 4 | Platform and integrations |
+| 5 | Operations and fleet |
+
+### L.15 Equivalence caveats
+
+- The brief's claims predate shipped work: #84 (memory flush), #92 (MCP),
+  the classifier, and the factory budget work. Audit before planning.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1861,6 +1949,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | J | 8 | 8 | J.1–J.8; P0–P3 mapped to three sessions |
 | J2 | 10 | 10 | J2.1–J2.10; delta sessions `a7dfce87`, `9afe623b`, `1a2e5349` |
 | K | 16 | 16 | K.1–K.16; priority tiers are a proposal |
+| L | 15 | 15 | L.1–L.15; Layer 3 is the highest-leverage layer |
 
 ## Unverified register
 
@@ -1901,6 +1990,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | J2 competitor claims | unverified | Same stale-claim risk; ACP client, MCP, delegate_task, rewind and attach already shipped | Equivalence audit first, then plan per delta session |
 | K provider and connection list | unverified | From the brief; endpoints and SDKs not checked | Verify each connector against its vendor API |
 | K priority tiers | proposed | The brief's own P0–P3 assignment was not delivered | Owner confirms the tiers |
+| L claims (context, memory, cache, evals, security, orchestration) | unverified | Brief claims predate shipped #84, #92, the classifier and factory-budget work | Equivalence audit before planning |
 
 ## GitHub enumeration
 
@@ -1971,3 +2061,4 @@ Unverified anchors:
 - Added J2, the competitive deep-dive (Zed, Kilo, OpenCode, Devin, Cursor/Windsurf, Cline, Aider, the matrix, the subagent keystone) with its three delta sessions.
 - Owner directive "plan literally everything": added F0 (early reliability program, PRs #19–#83), the constraints and directives section, CodeHarden classes, ta1kun commit-level ports, the provider-expansion sessions, and the F program index.
 - Added K, the every-connection brief (model providers, MCP, forges, trackers, CI/CD, messaging, IDEs, cloud/DB/observability, design/docs, protocols, security, local models, agent-to-agent, local tooling, the hub) with a proposed P0–P3 tiering.
+- Added L, the remaining-gaps brief (context engineering, memory, caching/cost, evals, security architecture, advanced orchestration, testing infra, rules, feedback, onboarding, analytics, protocols, stack priority, the five-layer meta-architecture) with the equivalence caveats.
