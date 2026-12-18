@@ -6,6 +6,25 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.4] - 2026-12-18
+
+### Added
+
+- **An Unrestricted permission level, after Full.** It skips every approval, writes and commands outside the worktree included, for the session and the subagents it runs, with every provider. What every level asks about still asks, as under Full: CodeDen's own home, tokens and credential files, the agent CLIs' logins and the agents' own allow-lists, also through a folder above them such as `~`, and a write, delete or command whose place is only known when it runs. Read-only roles stay read-only, plan mode still plans and questions still reach you. It is only for sessions you start: choosing it in Settings → Autonomy, a project's Permissions or the composer's Permissions picker asks for one confirmation and it shows as a warning wherever it appears; sessions the factory, a PM, the orchestrator or an automation starts run at Full even on an Unrestricted default and can't be raised to it, automations can't ask for it, and no agent can set it. Use it only on a machine or sandbox you can afford to lose.
+
+### Changed
+
+- **Attachments can be up to 100 MB each by default, and up to 500 MB.** The limit was a fixed 20 MB. Set it under Settings, Agent sessions, **Attachment size limit** (`attachments.maxFileMb`). Files and images attached in the composer, by the picker, a paste or a drop, now upload on their own and stream to disk instead of travelling inside the message as base64, so a large file no longer sits in the browser's or the server's memory; a file over the limit is named in an error before anything is sent. The agent still gets the stored file's path and opens it with its own tools: a larger limit lets bigger logs, captures and documents reach those tools, it doesn't give the model a bigger context. JSON requests to the API are now capped at 64 MB.
+- **OpenCode sessions get large attachments by path.** OpenCode puts a file part's whole contents into the model's context and refuses parts over 20 MB, so a file over 64 KB (or an image over 20 MB) is no longer handed over whole: the message names its stored path and size, and the agent opens it with its tools.
+
+### Fixed
+
+- **Failed sessions no longer keep running after they are archived.** A failed turn leaves its agent running, so that the next message reaches it, but archiving a failed or interrupted session left that agent and its CodeDen tool access in place. A factory archives its failed builders and reviewers as it moves on, so agents and their tokens piled up and memory kept growing. Archiving now stops any session that hasn't ended, the factory's **Stop now** stops failed sessions too, and a runner restart no longer resumes an archived session. Archived sessions that earlier versions left running are stopped by the next cleanup sweep (#760).
+
+### Security
+
+- **Node.js 24.5.0 or newer.** CodeDen now needs Node.js 24.5.0 or newer: `codeden` refuses to start on 24.0 to 24.4, and the Node.js row in setup and `codeden doctor` says so. 24.5.0 is the first 24.x whose TLS offers hybrid post-quantum key exchange (`X25519MLKEM768`) by default, so connections to the agents' providers, npm and other services are protected against traffic recorded now and decrypted later. The desktop app is unaffected: it uses the Node.js built into it.
+
 ## [0.13.3] - 2026-12-17
 
 ### Added
