@@ -40,6 +40,7 @@ import { loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { routerRuntime } from "./services/routers/router-service";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
@@ -229,6 +230,10 @@ async function startOwnedServer(
   let port = opts.port;
   let runner: RunnerClient | undefined;
   let closing: Promise<void> | undefined;
+  const secrets =
+    opts.secrets === "memory"
+      ? new MemorySecretStore()
+      : (opts.secrets ?? (await createSecretStore(log)));
 
   // Runners call back into the terminal and browser bridges and session recovery, which exist
   // once the services and routes below are made; nothing connects before `add` at the end.
@@ -240,6 +245,9 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    // The user's routers, read afresh at each handshake and after each change (their keys
+    // come from the keychain into the runner's memory, never a file).
+    routers: () => routerRuntime(settings.get().providers.routers, secrets),
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);
@@ -262,10 +270,6 @@ async function startOwnedServer(
     updateStatus: () => services.updates.snapshot(),
     artifacts: { artifactForPath: (path) => services.artifacts.artifactForPath(path) },
   });
-  const secrets =
-    opts.secrets === "memory"
-      ? new MemorySecretStore()
-      : (opts.secrets ?? (await createSecretStore(log)));
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const sandboxes = new SandboxService({
@@ -317,6 +321,21 @@ async function startOwnedServer(
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
     delegate: opts.delegate,
+    routers: {
+      onChanged: () => {
+        // Every runner applies the routers to the servers it starts from now on, and the home
+        // runner lists OpenCode's models again so the picker follows at once.
+        void runners.configureRouters();
+        const home = runners.home();
+        if (home.isConnected()) {
+          void home
+            .request({ name: "provider.detect", providerId: "opencode" })
+            .catch((error: unknown) =>
+              log(`routers: listing OpenCode models failed: ${String(error)}`),
+            );
+        }
+      },
+    },
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.

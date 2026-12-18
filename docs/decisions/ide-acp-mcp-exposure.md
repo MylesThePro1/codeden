@@ -100,7 +100,7 @@ more. They survive server restarts because the runner owns them.
 
 | # | Slice | Status | Why | Effort | Risk → safeguard | Depends |
 |---|---|---|---|---|---|---|
-| 1 | **VS Code: thin extension / MCP exposure** | Planned, next | VS Code is the biggest IDE surface and already speaks MCP; no ACP server needed | S–M | External token leaks → #176's scoped, hashed, revocable tokens; extension only stores the token in VS Code's secret storage | #176 |
+| 1 | **VS Code: thin extension / MCP exposure** | First slice built: `apps/vscode` (issue #283) | VS Code is the biggest IDE surface and already speaks MCP; the extension uses the existing REST API | S–M | External token leaks → #176's scoped, hashed, revocable tokens; the extension keeps its token in VS Code SecretStorage and never reads one from disk | #176 for MCP exposure |
 | 2 | **ACP client lifecycle** | **Done in this change** | Resume without replay, workspace roots, clean close | S | Older agents fall back to `session/load`/`session/new` exactly as before | - |
 | 3 | **CodeDen as ACP agent** (Zed, JetBrains) | Design only | Turns every ACP client into a CodeDen client; JetBrains and Zed both ship it | M | Forking #176's auth surface → use #176 tokens only; ACP stays a transport adapter | #176 |
 | 4 | **ACP v2 client migration** | Staged | Zed has a v2 client; v2 is Preview and consolidates the protocol | M–L | Rewriting the turn lifecycle in one go → stage it (lifecycle → updates → prompt lifecycle) with v1 fallback | - |
@@ -274,7 +274,9 @@ marketplace UI). CodeDen's version keeps the supply chain visible.
 - **Trust signals.** Publisher namespace (the registry verifies namespaces), version, and a
   clear "third-party code" warning. Ratings/download counts are not a safety signal.
 - **Equivalence.** The editors, test connection and loaded view already cover management; the
-  marketplace is discovery only.
+  marketplace is discovery only. The server-preset catalogue (one shape: local stdio + remote
+  HTTP, shared by web and Minecraft sessions) and the per-agent tool rules are in
+  `docs/competitive-gaps.md` §MCP.
 
 ### 5.6 SDK / OpenAPI
 
@@ -308,17 +310,25 @@ token model blocks external callers.
 
 Recommended first slice, in order:
 
-1. **MCP exposure (needs #176).** A VS Code extension (or even a documented manual setup) that
-   writes CodeDen's MCP endpoint into VS Code's MCP configuration with a **#176 scoped token**
-   kept in VS Code secret storage. No new protocol server; VS Code's agent gets CodeDen's
-   tools. This is the smallest end-to-end value and it exercises #176.
-2. **ACP client extension.** Once CodeDen-as-ACP-agent exists, a VS Code extension that is a
+1. **REST extension (built in this change).** `apps/vscode` is a thin VS Code extension over the
+   existing HTTP API: connect/status, projects and sessions from `/api/snapshot`, open a session
+   in the web UI, send a message, and approve/deny from the inbox. The token lives in VS Code
+   SecretStorage; settings hold only the server URL. It works as far as the API does today and
+   gets scoped tokens from #176 when they land.
+2. **MCP exposure (needs #176).** VS Code's agent reads MCP servers natively; once #176 can mint
+   an external token the extension can write CodeDen's MCP endpoint into VS Code's MCP
+   configuration. No new protocol server and no second token type.
+3. **ACP client extension.** Once CodeDen-as-ACP-agent exists, a VS Code extension that is a
    thin ACP client gives the full CodeDen experience inside VS Code. VS Code's ACP extensions
    already exist, so our own extension can wait.
-3. **Webview embed (fallback).** Open the CodeDen web UI in a webview pointed at localhost with
+4. **Webview embed (fallback).** Open the CodeDen web UI in a webview pointed at localhost with
    a scoped token. Low integration value; useful only for remote/phone-like use.
 
-The extension is not in this repo's scope yet; it needs #176's token surface first.
+JetBrains reuses the same transport: a plugin against the same REST API, or, since JetBrains AI
+Assistant is already an ACP client, CodeDen-as-ACP-agent with no bespoke plugin. The plan is
+recorded in `docs/competitive-gaps.md` §6.
+
+The extension is in `apps/vscode`; packaging (VSIX) and the MCP part wait for #176.
 
 ## 6. Verification log
 
@@ -355,4 +365,4 @@ The extension is not in this repo's scope yet; it needs #176's token surface fir
 - MCP Registry: `github.com/modelcontextprotocol/registry`.
 - This repo: `packages/providers/src/acp/`, `apps/runner/src/mcp/lazy-host.ts`,
   `apps/server/src/mcp/`, `apps/server/src/services/agent-config/mcp.ts`, `docs/DESIGN.md` §4.4,
-  §7.2, §8.3, §11, and `docs/competitor-features.md`.
+  §7.2, §8.3, §11, `docs/competitor-features.md` and `docs/competitive-gaps.md`.

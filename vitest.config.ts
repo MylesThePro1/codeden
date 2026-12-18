@@ -195,6 +195,9 @@ const FAST = [
   "apps/web",
   "apps/cli",
   {
+    test: { name: "@codeden/vscode", root: "apps/vscode", include: ["test/**/*.test.ts"] },
+  },
+  {
     test: { name: "@codeden/desktop", root: "apps/desktop", include: ["test/**/*.test.ts"] },
   },
   {

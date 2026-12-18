@@ -27,6 +27,7 @@ import {
   ProviderInfo,
   RuntimeResponse,
 } from "./provider";
+import { SecretKey } from "./secret-keys";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -1007,17 +1008,6 @@ export const FileWriteRequest = z.object({
 export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 
 // ---------------------------------------------------------------- secrets
-
-/** Secrets CodeDen may keep in the OS keychain (§6). Values are never returned. */
-export const SecretKey = z.enum([
-  "elevenlabs.apiKey",
-  "openai.apiKey",
-  "gemini.apiKey",
-  "anthropic.apiKey",
-  /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
-  "github.token",
-]);
-export type SecretKey = z.infer<typeof SecretKey>;
 
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),
