@@ -73,7 +73,7 @@ group with its items.
 | C | CodeHarden hardening lists | `harperaa/codeharden` | none | 198/198 |
 | D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden` | none | 41/41 |
 | E | Owner items: #176, providers, toolchains | `MylesThePro1/codeden` | web, linux, android, xtool | 12/12 |
-| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 226/226 |
+| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 244/244 |
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
 | H | Everything else: embedded and niche | - | `3d0431c4` | 8/8 |
 | I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
@@ -466,7 +466,7 @@ local refs (`ta1kun/prN`) without a merge are listed as such.
 
 ## F: Fork issues and PRs
 
-Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
+Every number 1–244 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
 `workKey` is the branch suffix when a branch exists; `Status` and `Next action` combine the issue and PR state.
 
 ### Program index
@@ -708,6 +708,24 @@ Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is t
 | #224 | Factory Require CI: decide whether a provably absent CI policy may st… | issue | unknown | none | open | pick up |  |
 | #225 | Node.js floor: require 24.5.0 for hybrid post-quantum TLS | issue | unknown | none | open | pick up |  |
 | #226 | Worktree cleanup: keep user settings and open-PR worktrees, and only … | issue | unknown | none | open | pick up |  |
+| #227 | Port the sibling fork's merged web UX bundle: context meter, Alt+Ente… | issue | unknown | none | open | pick up |  |
+| #228 | fix(test): one sampled worker cap for every Vitest project | PR | 298a | #228 MERGED | done | none |  |
+| #229 | refactor: break small import cycles in runner, desktop and providers | PR | 3c55 | #229 MERGED | done | none |  |
+| #230 | fix(factory): keep the replacement PR after an automatic revert | PR | 6442 | #230 MERGED | done | none |  |
+| #231 | chore(ci): add warn-only knip and jscpd debt ratchets | PR | b492 | #231 MERGED | done | none |  |
+| #232 | chore(web): remove dead prompt-jump helper and its test | issue | unknown | none | open | pick up |  |
+| #233 | feat(web): timestamps on a conversation's messages and turns (port of… | issue | unknown | none | closed | verify |  |
+| #234 | Protected paths are compared the way the file system compares them | issue | unknown | none | closed | verify |  |
+| #235 | test(web): cover the touch attach picker inputs | PR | a102 | #235 MERGED | done | none |  |
+| #236 | fix(web): fit the Add project dialog on a phone | PR | 77bb | #236 MERGED | done | none |  |
+| #237 | feat: project-type detection with starter checks (#103) | PR | 348f | #237 MERGED | done | none |  |
+| #238 | feat(factory): run project checks in the merge gate (#105) | PR | cadf | #238 MERGED | done | none |  |
+| #239 | fix(runner): give terminals the real PATH and prefer pwsh | PR | e402 | #239 MERGED | done | none |  |
+| #240 | Release CI: start the desktop installers before upload, and gate real… | issue | unknown | none | open | pick up |  |
+| #241 | Generic ACP agent registration: add any ACP-speaking agent as a provi… | issue | unknown | none | open | pick up |  |
+| #242 | Stagger a new project's scheduled starter automations (thundering her… | issue | unknown | none | open | pick up |  |
+| #243 | fix(providers): port CodeHarden read-only guards (gh write forms, log… | issue | unknown | none | open | pick up |  |
+| #244 | Minecraft server toolchain: docs matrix, bounded detection and Gradle… | issue | unknown | none | open | pick up |  |
 
 ## G: Full game development pipeline
 
@@ -1836,7 +1854,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | C | 198 | 198 | 19 with a possible fork port (title match) |
 | D | 41 | 41 | 22 ta1kun PRs (14 merge-confirmed ports) + 14 commit-level ports + 5 named fixes |
 | E | 19 | 19 | #176 + 7 providers + 7 provider-expansion items + 4 toolchains |
-| F | 226 | 226 | every number found across issues and PRs |
+| F | 244 | 244 | every number found across issues and PRs |
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
 | I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
