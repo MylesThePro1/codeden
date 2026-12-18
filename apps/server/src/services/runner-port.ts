@@ -199,11 +199,6 @@ export function runnerPort(
   get: () => RunnerClient | undefined,
   describe?: () => string,
   remote?: () => RunnerPlacement,
-  /**
-   * Adds what the server knows beyond the runner's own list (the user's model-provider
-   * presets under an agent that can take them, §7.2) to every read of it.
-   */
-  transformProviders?: (providers: ProviderInfo[]) => ProviderInfo[],
 ): RunnerPort {
   return {
     ...(describe ? { describe } : {}),
@@ -211,10 +206,7 @@ export function runnerPort(
     isConnected: () => get()?.status.state === "connected",
     isDraining: () => get()?.status.state === "draining",
     runnerId: () => get()?.status.runnerId ?? null,
-    providers: () => {
-      const providers = get()?.status.providers ?? [];
-      return transformProviders ? transformProviders(providers) : providers;
-    },
+    providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
     waitForConnection: async (timeoutMs) => {
       const client = get();
