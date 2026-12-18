@@ -85,8 +85,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
       // Like the server: a clone from GitHub or Bitbucket is that forge's project (the URL
       // names the remote).
       const github = source.type === "clone" ? githubFrom(source.url) : null;
-      const bitbucket =
-        source.type === "clone" && !github ? bitbucketFrom(source.url) : null;
+      const bitbucket = source.type === "clone" && !github ? bitbucketFrom(source.url) : null;
       const base: Project = {
         id: uid("p"),
         kind: "local",
