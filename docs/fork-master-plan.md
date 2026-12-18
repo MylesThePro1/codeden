@@ -73,12 +73,14 @@ group with its items.
 | C | CodeHarden hardening lists | `harperaa/codeharden` | none | 198/198 |
 | D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden` | none | 41/41 |
 | E | Owner items: #176, providers, toolchains | `MylesThePro1/codeden` | web, linux, android, xtool | 12/12 |
-| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 226/226 |
+| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 244/244 |
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
 | H | Everything else: embedded and niche | - | `3d0431c4` | 8/8 |
 | I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
 | J | Competitive gaps | — | competitive-ide-mcp `a7dfce87`, competitive-extensibility `9afe623b`, competitive-reach `1a2e5349` | 8/8 |
 | J2 | Competitive deep-dive | — | P0 `a7dfce87`, P1 `9afe623b`, P2/P3 `1a2e5349` | 10/10 |
+| K | Every connection CodeDen is missing | — | model-provider-layer (new, id not given), `a7dfce87`, `9afe623b`, `1a2e5349`, router `97f15ef7` | 16/16 |
+| L | Everything else: remaining gaps | — | `9afe623b`, `1a2e5349`, `8f87733e`, `ce4963af` | 15/15 |
 
 ## F0: Early reliability program (PRs #19–#83)
 
@@ -465,7 +467,7 @@ local refs (`ta1kun/prN`) without a merge are listed as such.
 
 ## F: Fork issues and PRs
 
-Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
+Every number 1–244 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
 `workKey` is the branch suffix when a branch exists; `Status` and `Next action` combine the issue and PR state.
 
 ### Program index
@@ -707,6 +709,24 @@ Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is t
 | #224 | Factory Require CI: decide whether a provably absent CI policy may st… | issue | unknown | none | open | pick up |  |
 | #225 | Node.js floor: require 24.5.0 for hybrid post-quantum TLS | issue | unknown | none | open | pick up |  |
 | #226 | Worktree cleanup: keep user settings and open-PR worktrees, and only … | issue | unknown | none | open | pick up |  |
+| #227 | Port the sibling fork's merged web UX bundle: context meter, Alt+Ente… | issue | unknown | none | open | pick up |  |
+| #228 | fix(test): one sampled worker cap for every Vitest project | PR | 298a | #228 MERGED | done | none |  |
+| #229 | refactor: break small import cycles in runner, desktop and providers | PR | 3c55 | #229 MERGED | done | none |  |
+| #230 | fix(factory): keep the replacement PR after an automatic revert | PR | 6442 | #230 MERGED | done | none |  |
+| #231 | chore(ci): add warn-only knip and jscpd debt ratchets | PR | b492 | #231 MERGED | done | none |  |
+| #232 | chore(web): remove dead prompt-jump helper and its test | issue | unknown | none | open | pick up |  |
+| #233 | feat(web): timestamps on a conversation's messages and turns (port of… | issue | unknown | none | closed | verify |  |
+| #234 | Protected paths are compared the way the file system compares them | issue | unknown | none | closed | verify |  |
+| #235 | test(web): cover the touch attach picker inputs | PR | a102 | #235 MERGED | done | none |  |
+| #236 | fix(web): fit the Add project dialog on a phone | PR | 77bb | #236 MERGED | done | none |  |
+| #237 | feat: project-type detection with starter checks (#103) | PR | 348f | #237 MERGED | done | none |  |
+| #238 | feat(factory): run project checks in the merge gate (#105) | PR | cadf | #238 MERGED | done | none |  |
+| #239 | fix(runner): give terminals the real PATH and prefer pwsh | PR | e402 | #239 MERGED | done | none |  |
+| #240 | Release CI: start the desktop installers before upload, and gate real… | issue | unknown | none | open | pick up |  |
+| #241 | Generic ACP agent registration: add any ACP-speaking agent as a provi… | issue | unknown | none | open | pick up |  |
+| #242 | Stagger a new project's scheduled starter automations (thundering her… | issue | unknown | none | open | pick up |  |
+| #243 | fix(providers): port CodeHarden read-only guards (gh write forms, log… | issue | unknown | none | open | pick up |  |
+| #244 | Minecraft server toolchain: docs matrix, bounded detection and Gradle… | issue | unknown | none | open | pick up |  |
 
 ## G: Full game development pipeline
 
@@ -1737,6 +1757,180 @@ distribution). Ten groups.
 - Already shipped in the fork, so audit before planning: ACP client, MCP,
   delegate_task, rewind, attach.
 
+## K: Every connection CodeDen is missing
+
+Owner's source. Sessions: `model-provider-layer` (new, id not given) for the
+direct provider layer, converging with the #687 router session `97f15ef7`;
+IDE/MCP preset catalogue → `a7dfce87`; reach/forge/tracker/CI/messaging/cloud
+rows → `1a2e5349`; security/compliance classification → `9afe623b`.
+Sixteen groups.
+
+### K.1 Model providers (direct layer)
+
+- OpenAI, Anthropic, Gemini, xAI, Mistral, DeepSeek, OpenRouter, Bedrock,
+  Vertex, Azure Foundry.
+- Subscriptions: Copilot, ChatGPT, AI Ultra.
+- Local: Ollama, LM Studio.
+- Serving: vLLM, llama.cpp, SGLang.
+- Hosted inference providers, custom OpenAI-compatible endpoints, and the
+  Models.dev catalog.
+- Converges with the #687 provider routers (`97f15ef7`).
+
+### K.2 MCP server catalog
+
+- MCP servers by category, as presets.
+
+### K.3 Forges
+
+- Forges including Perforce, stacked PRs and Actions triggers.
+
+### K.4 Trackers
+
+- Linear, Jira, Asana, Notion, Trello.
+
+### K.5 CI/CD connections
+
+- CI/CD providers and their connection shapes.
+
+### K.6 Messaging
+
+- Slack, Teams, Discord, Telegram, iMessage, email, push.
+
+### K.7 IDEs
+
+- IDEs including Neovim, Xcode and Sublime.
+
+### K.8 Cloud, database, observability
+
+- Cloud, database and observability connections.
+
+### K.9 Design and docs
+
+- Design and documentation connections.
+
+### K.10 Protocols
+
+- ACPv2, MCP, OpenAPI, webhooks, gRPC.
+
+### K.11 Security and compliance
+
+- SSO, RBAC, audit, secrets, sandbox, egress, signing.
+
+### K.12 Local models
+
+- Local model runtimes and discovery.
+
+### K.13 Agent-to-agent
+
+- Agent-to-agent connections.
+
+### K.14 Local development tooling
+
+- LSP, tree-sitter, test runners, linters, package managers, Docker, Nix.
+
+### K.15 Connection hub
+
+- The connection-hub architecture diagram: one hub, many connectors, one
+  credential model.
+
+### K.16 Build priority
+
+| Tier | Scope (proposed) |
+| --- | --- |
+| P0 | Direct model providers, MCP catalog, IDE presets, security primitives |
+| P1 | Forges, trackers, CI/CD |
+| P2 | Messaging, cloud/DB/observability, design/docs |
+| P3 | Agent-to-agent, extended local tooling |
+
+The tiers are a proposal; the brief's own P0–P3 assignment is unverified.
+
+## L: Everything else, remaining gaps
+
+Owner's source. Sessions: Layer 3 (context and memory), memory, cache,
+evals, security detail, orchestration and analytics → `9afe623b`; rules,
+onboarding and feedback UX → `1a2e5349`; cache visibility and model
+routing → `8f87733e`; testing-infrastructure classification → `ce4963af`.
+Fifteen groups.
+
+### L.1 Context engineering
+
+- Semantic index, tree-sitter repo map, call graph, change-aware test
+  selection, JIT assembly, hybrid search, incremental and shared index,
+  SCIP, multi-repo.
+
+### L.2 Persistent memory systems
+
+- Auto-capture, compressed facts, three-stream recall, token-budgeted
+  injection, SQLite FTS5 + vector, local embeddings, knowledge graph, ADR,
+  governance, scoped memory.
+
+### L.3 Prompt caching and cost
+
+- Cache visibility, TTL, stable prefix, per-task cost, budget alerts,
+  model routing, tool search.
+
+### L.4 Evals
+
+- Harbor plus custom sets, transcript grading, A/B, regression alerts.
+
+### L.5 Security architecture
+
+- SAST, SCA, pinning, package gates, secret scan, egress, filesystem
+  scoping, command allowlists, split trust, microVM, OS sandbox, audit,
+  risk scoring, policy-as-code, red-teaming.
+- Detection: prompt injection, PII, excessive agency.
+- Supply chain: SBOM, licence.
+
+### L.6 Orchestration, advanced
+
+- DAG, hierarchy, job schema, ephemeral workspaces, tool gateway, CI agent
+  lane, selective review, specialization, merge resolution, health,
+  work-stealing.
+
+### L.7 Testing infrastructure
+
+- The testing-infra rows, classified under `ce4963af`.
+
+### L.8 Config and rules
+
+- AGENTS.md hierarchy, inheritance, conflicts, templates.
+
+### L.9 Feedback loops
+
+- Feedback capture and its loop back into the plan.
+
+### L.10 Onboarding UX
+
+- Wizard, templates, command palette, notification centre, activity feed.
+
+### L.11 Analytics
+
+- Dashboards, ROI, export.
+
+### L.12 Protocols
+
+- The protocol summary across the plan (ACPv2, MCP, OpenAPI, webhooks,
+  gRPC).
+
+### L.13 Stack priority
+
+- The P0–P3 stack.
+
+### L.14 Five-layer meta-architecture
+
+| Layer | Role |
+| --- | --- |
+| 1 | Product surface |
+| 2 | Agent runtime |
+| 3 | Context and memory (highest leverage) |
+| 4 | Platform and integrations |
+| 5 | Operations and fleet |
+
+### L.15 Equivalence caveats
+
+- The brief's claims predate shipped work: #84 (memory flush), #92 (MCP),
+  the classifier, and the factory budget work. Audit before planning.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1748,12 +1942,14 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | C | 198 | 198 | 19 with a possible fork port (title match) |
 | D | 41 | 41 | 22 ta1kun PRs (14 merge-confirmed ports) + 14 commit-level ports + 5 named fixes |
 | E | 19 | 19 | #176 + 7 providers + 7 provider-expansion items + 4 toolchains |
-| F | 226 | 226 | every number found across issues and PRs |
+| F | 244 | 244 | every number found across issues and PRs |
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
 | I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
 | J | 8 | 8 | J.1–J.8; P0–P3 mapped to three sessions |
 | J2 | 10 | 10 | J2.1–J2.10; delta sessions `a7dfce87`, `9afe623b`, `1a2e5349` |
+| K | 16 | 16 | K.1–K.16; priority tiers are a proposal |
+| L | 15 | 15 | L.1–L.15; Layer 3 is the highest-leverage layer |
 
 ## Unverified register
 
@@ -1792,6 +1988,9 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I8 MCP tool counts and skill files | unverified | From the brief; tools not listed in this session | List each MCP server's tools and diff against the brief |
 | J competitor claims | unverified | Brief may be stale versus the competitors and the fork | Equivalence audit first: check the fork (#92, ACP, #162, #85, #87, attach, forge) then the competitor docs |
 | J2 competitor claims | unverified | Same stale-claim risk; ACP client, MCP, delegate_task, rewind and attach already shipped | Equivalence audit first, then plan per delta session |
+| K provider and connection list | unverified | From the brief; endpoints and SDKs not checked | Verify each connector against its vendor API |
+| K priority tiers | proposed | The brief's own P0–P3 assignment was not delivered | Owner confirms the tiers |
+| L claims (context, memory, cache, evals, security, orchestration) | unverified | Brief claims predate shipped #84, #92, the classifier and factory-budget work | Equivalence audit before planning |
 
 ## GitHub enumeration
 
@@ -1861,3 +2060,5 @@ Unverified anchors:
 - Added J, the competitive gaps brief, with the P0–P3 priority mapping to three new sessions and the equivalence-audit-first note.
 - Added J2, the competitive deep-dive (Zed, Kilo, OpenCode, Devin, Cursor/Windsurf, Cline, Aider, the matrix, the subagent keystone) with its three delta sessions.
 - Owner directive "plan literally everything": added F0 (early reliability program, PRs #19–#83), the constraints and directives section, CodeHarden classes, ta1kun commit-level ports, the provider-expansion sessions, and the F program index.
+- Added K, the every-connection brief (model providers, MCP, forges, trackers, CI/CD, messaging, IDEs, cloud/DB/observability, design/docs, protocols, security, local models, agent-to-agent, local tooling, the hub) with a proposed P0–P3 tiering.
+- Added L, the remaining-gaps brief (context engineering, memory, caching/cost, evals, security architecture, advanced orchestration, testing infra, rules, feedback, onboarding, analytics, protocols, stack priority, the five-layer meta-architecture) with the equivalence caveats.
