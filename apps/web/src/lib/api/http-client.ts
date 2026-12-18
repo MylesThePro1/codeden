@@ -227,6 +227,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
     boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
+    moveWorkspaces: () =>
+      post("/execution/storage/move-workspaces", undefined, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
       const params = new URLSearchParams();
       if (projectId) params.set("projectId", projectId);

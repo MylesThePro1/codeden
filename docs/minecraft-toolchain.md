@@ -2206,8 +2206,8 @@ Romanica roles mapped as session patterns (no new router code in this slice):
 - Pterodactyl: panel repository (`config/http.php`, `RouteServiceProvider`, `ApiKey`,
   `Task::POWER_ACTIONS`, websocket controller), Pterodactyl API docs (console details),
   panel requirements (MariaDB/MySQL only).
-- Mineflayer: PrismarineJS/mineflayer `package.json`, README and `docs/api.md`; open PRs
-  for 26.2-26.4; `se-fbk/MineflayerTestbench`.
+- Mineflayer: PrismarineJS/mineflayer `package.json`, README and `mineflayer/docs/api.md`;
+  open PRs for 26.2-26.4; `se-fbk/MineflayerTestbench`.
 - PayNow.gg: paynow.gg (pricing, payment methods) and docs.paynow.gg (commands and
   placeholders, game servers, test environment, Management API).
 - Fabric: FabricMC/fabric-example-mod (`fabric.mod.json`, `gradle.properties`).

@@ -144,6 +144,7 @@ export function createApi(ctx: ApiContext) {
             "factoryBoxProjects",
             "poolSize",
             "boxDeviceLogin",
+            "directory",
           ] as const) {
             if (
               key in patch.worktrees &&
@@ -220,6 +221,10 @@ export function createApi(ctx: ApiContext) {
         if (patch.imageGeneration) s.images.invalidate();
         // More (or fewer) shared turn slots: waiting turns start, or the line reads the new limit.
         if (patch.sessions?.maxActiveTurns !== undefined) s.sessions.turnLimitChanged();
+        // A new workspaces folder (#172) reaches the home runner at once, so
+        // its managed-path checks accept the new root without a restart.
+        if (patch.worktrees && "directory" in patch.worktrees)
+          void s.runner.pushWorktreeRoots?.().catch(() => undefined);
         // A role moved to another provider gets a fresh session there (§8.1). Stopping the old
         // one can take the runner a while, so the response doesn't wait for it; failures are
         // logged by the role sessions.

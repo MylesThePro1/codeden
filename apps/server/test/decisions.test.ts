@@ -166,7 +166,7 @@ describe("Decision injection", () => {
       worktreePath: "/tmp/wt",
       projectId: "p1",
     } as any;
-    const prompt = (launcher as any).systemPrompt(session, { kind: "local" });
+    const prompt = (launcher as any).systemPrompt(session, { kind: "local", path: "/tmp/project" });
     expect(prompt).toContain("## Owner decisions");
     expect(prompt).toContain("Use pnpm only.");
     expect(prompt).not.toContain("Use pnpm.\n"); // old superseded body should not appear as active line
@@ -190,7 +190,7 @@ describe("Decision injection", () => {
       worktreePath: "/tmp/wt",
       projectId: "p1",
     } as any;
-    const prompt = (launcher as any).systemPrompt(session, { kind: "local" });
+    const prompt = (launcher as any).systemPrompt(session, { kind: "local", path: "/tmp/project" });
     expect(prompt).not.toContain("## Owner decisions");
   });
 });
