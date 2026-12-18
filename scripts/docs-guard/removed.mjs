@@ -104,7 +104,11 @@ export const ALLOWED = [
   {
     file: "docs/fork-master-plan.md",
     reference: "docs/embedded-niche-toolchain.md",
-    reason:
-      "A planned doc for Source H (embedded and niche); its brief, session and scope are in this plan.",
+    reason: "A planned doc for Source H; its brief, session and scope are in this plan.",
+  },
+  {
+    file: "docs/minecraft-toolchain.md",
+    reference: "docs/api.md",
+    reason: "Mineflayer's own docs/api.md in its repository, not a CodeDen file.",
   },
 ];

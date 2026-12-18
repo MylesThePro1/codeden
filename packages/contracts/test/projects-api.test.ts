@@ -3,6 +3,8 @@ import {
   DeleteProjectFolderRequest,
   DisconnectGithubResponse,
   EventEnvelope,
+  FsCreateDirectoryRequest,
+  FsCreateDirectoryResponse,
   Project,
   ProjectRefreshOutcome,
   RefreshProjectResponse,
@@ -101,5 +103,21 @@ describe("project re-detection", () => {
       ts,
     });
     expect(event.type === "project.folder_deleted" && event.payload.outcome).toBe("partial");
+  });
+});
+
+describe("folder creation contracts", () => {
+  it("round-trips an existing parent and a single folder name", () => {
+    const input = { parent: "/projects", name: "My App" };
+    expect(FsCreateDirectoryRequest.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+    expect(FsCreateDirectoryResponse.parse({ path: "/projects/My App" })).toEqual({
+      path: "/projects/My App",
+    });
+  });
+
+  it("rejects unsafe and non-portable folder names", () => {
+    for (const name of ["", ".", "..", "../escape", "a/b", "a\\b", ".git", "CON", "foo.", "foo "]) {
+      expect(FsCreateDirectoryRequest.safeParse({ parent: "/projects", name }).success).toBe(false);
+    }
   });
 });
