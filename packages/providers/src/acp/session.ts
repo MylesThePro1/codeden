@@ -44,8 +44,9 @@ import { AcpSubagents } from "./subagents";
 /**
  * A session on an ACP agent (§7.2): one agent process per CodeDen session, since every session
  * has its own MCP servers and role-scoped token. A new session runs `session/new` in the
- * worktree; a resumed one `session/load`s the agent's own session (the resume token) and drops
- * its replayed history. When the agent exits, the next `send()` starts it again and resumes.
+ * worktree; a resumed one asks the agent to resume its own session (the resume token), by
+ * `session/resume` when the agent supports it or `session/load` (whose replayed history is
+ * dropped) otherwise. When the agent exits, the next `send()` starts it again and resumes.
  * Subagents the agent runs as child sessions are child threads (`AcpSubagents`): updates and
  * requests are routed by the ACP session id they carry.
  */
@@ -212,9 +213,9 @@ export class AcpSession implements ProviderSession {
   }
 
   /**
-   * Release the agent process while idle (#99): the next `send()` starts it again and
-   * `session/load`s this session (mode, model and effort re-applied on boot). Only when the
-   * agent reported `loadSession`: without it a restart would start a new conversation and drop
+   * Release the agent process while idle (#99): the next `send()` starts it again and resumes
+   * this session (mode, model and effort re-applied on boot). Only when the
+   * agent can resume or load it: without that a restart would start a new conversation and drop
    * the history, so the session stays hosted. Detaching first keeps the exit from being read
    * as a crash (`onExit` checks the rpc identity).
    */
@@ -231,7 +232,7 @@ export class AcpSession implements ProviderSession {
       this.broker.size > 0 ||
       this.subagents.running ||
       !this.acpSession ||
-      !agentCan(this.info, "load")
+      !(agentCan(this.info, "resume") || agentCan(this.info, "load"))
     ) {
       throw new ProviderSessionError("busy", "Session is busy");
     }
@@ -254,7 +255,15 @@ export class AcpSession implements ProviderSession {
     this.broker.cancelAll();
     this.mapper.endTurn({ type: "interrupted" });
     this.events.close();
-    await this.rpc?.close();
+    const rpc = this.rpc;
+    if (rpc && this.acpSession && agentCan(this.info, "close")) {
+      // Best effort: the process ends right after, but the agent frees the session first.
+      await Promise.race([
+        rpc.request("session/close", { sessionId: this.acpSession }).catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 2000).unref()),
+      ]);
+    }
+    await rpc?.close();
   }
 
   // ---------------------------------------------------------------- internals
@@ -352,7 +361,7 @@ export class AcpSession implements ProviderSession {
     }
   }
 
-  /** `session/load` the resume token when the agent can; else (or when that fails) a new one. */
+  /** Resume the agent's session for the resume token; a new one when that fails or is unsupported. */
   private async openSession(rpc: AcpRpc): Promise<void> {
     const { label } = this.config.spec;
     const { servers, skipped } = acpMcpServers(this.opts.mcpServers, agentCan(this.info, "http"));
@@ -363,7 +372,11 @@ export class AcpSession implements ProviderSession {
     const opened = await openOrLoad(rpc, {
       cwd: this.opts.cwd,
       mcpServers: servers,
+      ...(agentCan(this.info, "additionalDirectories")
+        ? { additionalDirectories: this.opts.additionalDirectories }
+        : {}),
       ...(this.acpSession ? { resumeId: this.acpSession } : {}),
+      canResume: agentCan(this.info, "resume"),
       canLoad: agentCan(this.info, "load"),
       label,
     }).finally(() => {
@@ -389,13 +402,18 @@ export class AcpSession implements ProviderSession {
     });
   }
 
-  /** Put the agent in the mode the session needs: planning, read-only, or full tools. */
+  /**
+   * Put the agent in the mode the session needs: planning, read-only, or full tools.
+   * Read-only roles (orchestrator, PMs) keep the full-tools mode: a read-only mode such as
+   * Cursor's `ask` tells the model not to call tools that change anything, CodeDen's included,
+   * and the policy already refuses their edits and writing commands.
+   */
   private async applyMode(): Promise<void> {
     const { modes } = this.config.spec;
     const want =
       this.planning && modes.plan
         ? modes.plan
-        : this.policy.isReadOnly && modes.readOnly
+        : this.policy.isReadOnly && !this.opts.readOnly && modes.readOnly
           ? modes.readOnly
           : modes.agent;
     // An adapter that knows no mode ids (a generic ACP agent) leaves the agent's own mode.

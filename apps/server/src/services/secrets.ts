@@ -1,8 +1,8 @@
 import type { AnySecretKey } from "@codeden/contracts";
 
 /**
- * Secrets in the OS keychain (§6), e.g. an optional ElevenLabs key. Values never go to files,
- * logs or API responses.
+ * Secrets in the OS keychain (§6), e.g. an optional ElevenLabs key or a router's API key.
+ * Values never go to files, logs or API responses.
  */
 export interface SecretStore {
   readonly backend: "keyring" | "memory";

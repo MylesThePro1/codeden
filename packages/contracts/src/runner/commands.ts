@@ -11,8 +11,14 @@ import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
+import { HOOK_OUTPUT_LIMIT } from "../hooks";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, MinecraftSmokeConfig, ProjectConfigFile } from "../project-config";
+import {
+  CHECK_MAX_TIMEOUT_SEC,
+  HOOK_MAX_TIMEOUT_SEC,
+  MinecraftSmokeConfig,
+  ProjectConfigFile,
+} from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -21,6 +27,7 @@ import {
   SessionOptions,
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
+import { RouterRuntime } from "../routers";
 import { RecoveryPoint, WorkspaceInspection } from "../workspaces";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
@@ -85,6 +92,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * stay as they are, so an older server never clears them.
      */
     acpAgents: AcpAgentSettings.optional(),
+    /**
+     * Managed workspaces roots on the server's disk (#172), pushed so the
+     * runner accepts workspaces under the configured folder as well as
+     * `<home>/wt`. Absent: the runner's own roots (env or default) stand.
+     */
+    worktreeRoots: z.array(z.string().min(1)).optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),
@@ -114,6 +127,15 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** The project's folder on the runner's machine (its main checkout). */
     projectDir: z.string().min(1),
     refresh: z.boolean().optional(),
+  }),
+  /**
+   * Runtime provider settings the server owns: the user's routers, as the whole list (an
+   * empty one clears them). Applied to the provider adapters that offer them (OpenCode, as
+   * custom providers); API keys stay in the runner's memory.
+   */
+  z.object({
+    name: z.literal("provider.configure"),
+    routers: z.array(RouterRuntime),
   }),
   /** One tool-less utility-model call (§7.4) through a provider's `utilityModel()`. */
   z.object({
@@ -230,6 +252,19 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Create an empty non-repository working directory on the target runner. */
   z.object({ name: z.literal("workspace.role") }),
+  /**
+   * Move one managed workspace to another managed root (#172): the runner
+   * copies/moves the folder, runs `git worktree repair`, verifies branch, HEAD
+   * and status at the destination, and only then drops the source. On any
+   * failure it puts the workspace back and throws; the server has not yet
+   * updated any stored path.
+   */
+  z.object({
+    name: z.literal("workspace.move"),
+    repoPath: z.string().min(1),
+    from: z.string().min(1),
+    to: z.string().min(1),
+  }),
   /** Runtime leases, including terminals and browser contexts. */
   z.object({ name: z.literal("workspace.busy"), sessionIds: z.array(Id), path: z.string() }),
   z.object({
@@ -252,6 +287,14 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     input: UserInput.optional(),
     /** Snapshot the cwd at session start and every turn end (§9). Default true in git repos. */
     checkpoints: z.boolean().optional(),
+    /**
+     * The server's remaining adaptive budget for this start (#114), measured from when its
+     * boot began (its start slot was taken), not from when this command was sent: time the
+     * start waited queued for a slot never charges against it. The runner gives `openSession`
+     * (slightly less than) this long from receipt, so the runner's step/elapsed verdict
+     * normally lands first; its own adaptive budget applies when this is omitted.
+     */
+    timeoutMs: z.int().positive().max(900_000).optional(),
   }),
   /** Start a new turn. */
   z.object({ name: z.literal("session.send"), sessionId: Id, input: UserInput }),
@@ -367,6 +410,28 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
+  /**
+   * Run one project hook command (§9.1) in the session's working directory and report how it
+   * ended, with the end of its combined output. Hooks are not checks: they hold no check slot
+   * and produce no check card. One hook runs per session at a time; `hook.cancel` and
+   * `session.stop` kill it. Fails with `cwd_missing` when the folder is gone and `hook_running`
+   * when the session already runs one.
+   */
+  z.object({
+    name: z.literal("hook.run"),
+    sessionId: Id,
+    cwd: z.string().min(1),
+    command: z.string().min(1).max(2000),
+    /** Kill the command's process tree after this long. */
+    timeoutMs: z
+      .int()
+      .positive()
+      .max(HOOK_MAX_TIMEOUT_SEC * 1000),
+    /** Add `CI=true` as agent sessions get it (§4.2). Default true. */
+    ciEnv: z.boolean().optional(),
+  }),
+  /** Kill the session's running hook, if any (`cancelled` says whether one ran). */
+  z.object({ name: z.literal("hook.cancel"), sessionId: Id }),
   /**
    * Start a background command (#86) in the session's folder and answer at once with its
    * snapshot: the runner owns the process tree and emits `background.completed` when it ends,
@@ -552,6 +617,7 @@ export const RunnerCommandResults = {
     providers: z.array(ProviderInfo).optional(),
   }),
   "provider.models": ProjectModels,
+  "provider.configure": Empty,
   "provider.oneShot": z.object({ text: z.string(), model: z.string() }),
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,
@@ -605,6 +671,18 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  "hook.run": z.object({
+    /** Null when it was killed (timed out, cancelled) or couldn't start. */
+    exitCode: z.int().nullable(),
+    timedOut: z.boolean(),
+    cancelled: z.boolean(),
+    durationMs: z.int().nonnegative(),
+    /** The end of its combined output, at most `HOOK_OUTPUT_LIMIT` characters. */
+    output: z.string().max(HOOK_OUTPUT_LIMIT),
+    /** The output was longer than `output`. */
+    truncated: z.boolean(),
+  }),
+  "hook.cancel": z.object({ cancelled: z.boolean() }),
   "background.start": BackgroundCommand,
   "background.poll": BackgroundCommand,
   "background.stop": BackgroundCommand,
@@ -613,6 +691,7 @@ export const RunnerCommandResults = {
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),
+  "workspace.move": z.object({ cwd: z.string().min(1) }),
   "workspace.remove": z.object({
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */

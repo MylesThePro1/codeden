@@ -23,6 +23,7 @@ import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import { cloneDestination } from "./clone-destination";
+import { deleteProjectFolder } from "./delete-folder";
 import {
   detectPlainFolder,
   detectProject,
@@ -232,6 +233,78 @@ export class ProjectService {
   }
 
   /**
+   * Permanently delete a `local` project's folder from disk, then archive its record (#182).
+   * The path comes from the project row, never from the caller. Refused for a GitHub project
+   * (its folder is a remote's checkout), an archived one, a wrong typed name, and while a
+   * session of the project is working or about to (`ACTIVE_SESSION_STATUSES`, as archive).
+   * The deletion itself refuses linked, protected or overlapping paths (see
+   * `deleteProjectFolder`); `project.folder_deleted` audits it. A partial deletion records
+   * what remains and keeps the project registered.
+   */
+  deleteFolder(id: string, confirmation: string, dataHome: string): void {
+    const project = this.get(id);
+    if (project.kind !== "local") {
+      throw conflict(
+        `${project.name} is a GitHub project: its folder is a checkout of a remote. Disconnect GitHub first, or archive it.`,
+        "project_not_local",
+      );
+    }
+    if (project.archivedAt !== null) {
+      throw conflict("This project is already archived.", "project_archived");
+    }
+    if (confirmation !== project.name) {
+      throw badRequest(
+        "Type the project name exactly to confirm deletion.",
+        "delete_confirmation_mismatch",
+      );
+    }
+    const active = this.activeSessionCount(id);
+    if (active > 0) {
+      throw conflict(
+        active === 1
+          ? "1 session of this project is still working or waiting to start. Stop it first."
+          : `${active} sessions of this project are still working or waiting to start. Stop them first.`,
+        "project_has_active_sessions",
+      );
+    }
+    const result = deleteProjectFolder(project.path, {
+      dataHome,
+      projectsDir: this.deps.projectsDir,
+      otherProjectPaths: this.list({ includeArchived: true })
+        .filter((other) => other.id !== id)
+        .map((other) => other.path),
+    });
+    if (result.failed.length > 0) {
+      this.deps.store.append([
+        {
+          type: "project.folder_deleted",
+          sessionId: null,
+          payload: {
+            projectId: id,
+            path: project.path,
+            outcome: "partial",
+            remaining: result.failed.length,
+          },
+        },
+      ]);
+      const first = result.failed[0] as { path: string; message: string };
+      throw conflict(
+        `Deleted ${result.removed} entries, but ${result.failed.length} could not be removed (first: ${first.path}: ${first.message}). Some files are already gone; the project stays registered. Check the folder, then try again.`,
+        "project_folder_delete_failed",
+      );
+    }
+    // One transaction: the audit trail and the archive land together, and the sessions stay.
+    this.deps.store.append([
+      {
+        type: "project.folder_deleted",
+        sessionId: null,
+        payload: { projectId: id, path: project.path, outcome: "complete", remaining: 0 },
+      },
+      { type: "project.archived", sessionId: null, payload: { projectId: id } },
+    ]);
+  }
+
+  /**
    * Detect the folder's git checkout and GitHub remote again and apply what changed (§9, see
    * `reconcileProject`): a folder that gained a GitHub `origin` becomes a `github` project; one
    * that lost it keeps its coordinates and gets a `remoteWarning`. Appends `project.updated`
@@ -358,9 +431,9 @@ export class ProjectService {
       updatedAt: now,
       archivedAt: null,
     };
-    return detected.github
-      ? { ...base, kind: "github", github: detected.github }
-      : { ...base, kind: "local" };
+    if (detected.github) return { ...base, kind: "github", github: detected.github };
+    if (detected.bitbucket) return { ...base, kind: "bitbucket", bitbucket: detected.bitbucket };
+    return { ...base, kind: "local" };
   }
 
   /** How many of the project's sessions are working or about to, archived ones included. */

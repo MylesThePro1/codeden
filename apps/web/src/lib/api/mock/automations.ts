@@ -87,36 +87,59 @@ function cron(expression: string): AutomationTemplate["trigger"] {
 export function mockAutomationsApi(world: MockWorld): AutomationsApi {
   const paused = new Set<string>();
   const projectOff = new Set<string>();
+  /** Per-project switches of all-projects automations (`enabledOverride`). */
+  const overrides = new Map<string, boolean>();
   const runs: AutomationRun[] = [];
   const key = (a: string, p: string) => `${a}|${p}`;
-  const projectOf = (a: Automation) =>
-    a.target.type === "project" ? a.target.projectId : (world.snapshot.projects[0]?.id ?? "");
+  const projectById = (id: string) => world.snapshot.projects.find((p) => p.id === id);
+  const targetProjects = (a: Automation) => {
+    const target = a.target;
+    return target.type === "project"
+      ? world.snapshot.projects.filter((p) => p.id === target.projectId)
+      : world.snapshot.projects.filter((p) => !p.archivedAt);
+  };
   const find = (id: string) => {
     const a = world.snapshot.automations.find((x) => x.id === id);
     if (!a) throw new Error(`No automation ${id}`);
     return a;
   };
   const state = (a: Automation, projectId: string): AutomationState => {
+    // Like the server: an all-projects automation follows each project's override, or its switch.
+    const project = projectById(projectId);
+    const override =
+      a.target.type === "all_projects" ? overrides.get(key(a.id, projectId)) : undefined;
+    const switched = a.target.type === "project" ? a.enabled : (override ?? a.enabled);
     const enabled =
-      world.snapshot.settings.automations.enabled && !projectOff.has(projectId) && a.enabled;
-    const next = world.snapshot.scheduled.find((r) => r.automationId === a.id);
-    const live = enabled && !paused.has(key(a.id, projectId));
+      world.snapshot.settings.automations.enabled &&
+      !project?.archivedAt &&
+      !projectOff.has(projectId) &&
+      switched;
+    const next =
+      world.snapshot.scheduled.find((r) => r.automationId === a.id && r.projectId === projectId) ??
+      world.snapshot.scheduled.find((r) => r.automationId === a.id);
+    const isPaused = paused.has(key(a.id, projectId));
+    const live = enabled && !isPaused && a.trigger.type === "cron";
     return {
       projectId,
       enabled,
-      enabledOverride: null,
-      paused: paused.has(key(a.id, projectId)),
+      enabledOverride: override ?? null,
+      paused: isPaused,
       nextRunAt: live ? (next?.at ?? null) : null,
       skipNextAt: live && next?.skipped ? next.at : null,
     };
   };
-  const item = (a: Automation): AutomationListItem => ({
-    automation: a,
-    states: [state(a, projectOf(a))],
-    lastRun: runs.find((r) => r.automationId === a.id) ?? null,
-    path: a.source === "project_file" ? `.codeden/automations/${a.templateId}.md` : null,
-    readOnly: a.source !== "database",
-  });
+  const item = (a: Automation, projectId?: string): AutomationListItem => {
+    const ids = projectId ? [projectId] : targetProjects(a).map((p) => p.id);
+    return {
+      automation: a,
+      states: ids.map((id) => state(a, id)),
+      lastRun:
+        runs.find((r) => r.automationId === a.id && (!projectId || r.projectId === projectId)) ??
+        null,
+      path: a.source === "project_file" ? `.codeden/automations/${a.templateId}.md` : null,
+      readOnly: a.source !== "database",
+    };
+  };
   const save = (a: Automation) => {
     world.emitDomain({ type: "automation.saved", sessionId: null, payload: { automation: a } });
     return item(a);
@@ -151,8 +174,8 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
     list: (projectId) =>
       delay({
         automations: world.snapshot.automations
-          .filter((a) => !projectId || projectOf(a) === projectId)
-          .map(item),
+          .filter((a) => !projectId || targetProjects(a).some((p) => p.id === projectId))
+          .map((a) => item(a, projectId)),
         errors: [],
       }),
     get: (id) => delay(item(find(id))),
@@ -194,7 +217,20 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
         payload: { automationId: id },
       });
     },
-    setEnabled: async (id, enabled) => save({ ...find(id), enabled }),
+    setEnabled: async (id, enabled, projectId) => {
+      const a = find(id);
+      if (projectId) {
+        if (!projectById(projectId)) throw new Error(`No project ${projectId}`);
+        if (a.target.type === "project" && a.target.projectId !== projectId)
+          throw new Error(`Automation ${id} does not belong to that project`);
+        if (a.target.type === "all_projects") {
+          overrides.set(key(id, projectId), enabled);
+          touched(id, projectId);
+          return item(a, projectId);
+        }
+      }
+      return save({ ...a, enabled });
+    },
     async run(id, req) {
       const a = find(id);
       const run: AutomationRun = {
@@ -221,17 +257,17 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
     async pause(id, projectId) {
       paused.add(key(id, projectId));
       touched(id, projectId);
-      return item(find(id));
+      return item(find(id), projectId);
     },
     async resume(id, projectId) {
       paused.delete(key(id, projectId));
       touched(id, projectId);
-      return item(find(id));
+      return item(find(id), projectId);
     },
     async skipNext(id, projectId) {
       let skipped: ScheduledRun | null = null;
       world.snapshot.scheduled = world.snapshot.scheduled.map((r) => {
-        if (r.automationId !== id || r.skipped) return r;
+        if (r.automationId !== id || r.projectId !== projectId || r.skipped) return r;
         skipped = { ...r, skipped: true };
         return skipped;
       });
@@ -241,7 +277,7 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
     async unskipNext(id, projectId) {
       let next: ScheduledRun | null = null;
       world.snapshot.scheduled = world.snapshot.scheduled.map((r) => {
-        if (r.automationId !== id || !r.skipped) return r;
+        if (r.automationId !== id || r.projectId !== projectId || !r.skipped) return r;
         next = { ...r, skipped: false };
         return next;
       });
@@ -249,8 +285,12 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
       return next;
     },
     async clearOverride(id, projectId) {
+      const a = find(id);
+      if (a.target.type !== "all_projects")
+        throw new Error("Only automations for all projects have per-project overrides");
+      overrides.delete(key(id, projectId));
       touched(id, projectId);
-      return item(find(id));
+      return item(a, projectId);
     },
     runs: (q = {}) =>
       delay(
@@ -269,7 +309,8 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
     upcoming: (projectId) =>
       delay(world.snapshot.scheduled.filter((r) => !projectId || r.projectId === projectId)),
     templates: () => delay(TEMPLATES),
-    reload: () => delay({ automations: world.snapshot.automations.map(item), errors: [] }),
+    reload: () =>
+      delay({ automations: world.snapshot.automations.map((a) => item(a)), errors: [] }),
     async starterSet(projectId, enable) {
       const automations = TEMPLATES.filter((t) => t.starter).map((t) => {
         const a = fromTemplate(t.id, projectId, enable);
@@ -311,7 +352,9 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
     ...mockSharingApi({
       find,
       all: (projectId) =>
-        world.snapshot.automations.filter((a) => !projectId || projectOf(a) === projectId),
+        world.snapshot.automations.filter(
+          (a) => !projectId || targetProjects(a).some((p) => p.id === projectId),
+        ),
       save,
     }),
   };

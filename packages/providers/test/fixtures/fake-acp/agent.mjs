@@ -18,6 +18,9 @@
 //   { "stopReason": "...", "usage": {} }  how the prompt ends (default end_turn)
 // FAKE_ACP_LOAD=fail makes session/load fail; otherwise it replays a short history first,
 // a subagent's child session included.
+// FAKE_ACP_LIFECYCLE=1 advertises sessionCapabilities resume/close/additionalDirectories:
+// session/resume then restores without replay (FAKE_ACP_RESUME=fail makes it fail), and
+// session/close is answered.
 // FAKE_ACP_HOLD=<method> with FAKE_ACP_GATE=<file>: that request (`initialize`, `session/new`,
 // ...) is answered only once the file exists, like a CLI slow to start; a gate file that says
 // "exit" makes the agent exit instead of answering.
@@ -80,7 +83,7 @@ const modelOption = (current = "auto") => ({
   ],
 });
 const modes = {
-  currentModeId: "agent",
+  currentModeId: process.env.FAKE_ACP_MODE ?? "agent",
   availableModes: [{ id: "agent" }, { id: "plan" }, { id: "ask" }],
 };
 
@@ -146,6 +149,10 @@ function handle(msg) {
       const caps = msg.params?.clientCapabilities ?? {};
       const subagents =
         process.env.FAKE_ACP_SUBAGENTS !== "0" && !!(caps.subagents || caps._meta?.subagents);
+      const lifecycle =
+        process.env.FAKE_ACP_LIFECYCLE === "1"
+          ? { resume: {}, close: {}, additionalDirectories: {} }
+          : {};
       return send({
         id: msg.id,
         result: {
@@ -154,7 +161,11 @@ function handle(msg) {
             loadSession: true,
             promptCapabilities: { image: true },
             mcpCapabilities: { http: true },
-            sessionCapabilities: { list: {}, ...(subagents ? { subagents: {} } : {}) },
+            sessionCapabilities: {
+              list: {},
+              ...(subagents ? { subagents: {} } : {}),
+              ...lifecycle,
+            },
           },
           authMethods: [{ id: "cursor_login", name: "Cursor" }],
         },
@@ -166,8 +177,7 @@ function handle(msg) {
       if (process.env.FAKE_ACP_LOAD === "fail") {
         return send({ id: msg.id, error: { code: -32002, message: "Session not found" } });
       }
-      session = msg.params.sessionId;
-      update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } });
+      session = msg.params.sessionId;      update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } });
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old answer" } });
       // An old subagent's run, child session included: history, never news.
       update({ sessionUpdate: "subagent_spawned", subagentSessionId: "sub-old", name: "Old task" });
@@ -177,8 +187,17 @@ function handle(msg) {
       );
       update({ sessionUpdate: "subagent_state_update", subagentSessionId: "sub-old", state: "completed" });
       // The replay includes the mode the old session ended in.
-      update({ sessionUpdate: "current_mode_update", currentModeId: "agent" });
+      update({ sessionUpdate: "current_mode_update", currentModeId: modes.currentModeId });
       return send({ id: msg.id, result: { modes, configOptions: [modelOption()] } });
+    case "session/resume":
+      if (process.env.FAKE_ACP_RESUME === "fail") {
+        return send({ id: msg.id, error: { code: -32002, message: "Session not found" } });
+      }
+      // No history replay: that is the point of resume over load.
+      session = msg.params.sessionId;
+      return send({ id: msg.id, result: { modes, configOptions: [modelOption()] } });
+    case "session/close":
+      return send({ id: msg.id, result: {} });
     case "session/set_mode":
       send({ id: msg.id, result: {} });
       return update({ sessionUpdate: "current_mode_update", currentModeId: msg.params.modeId });

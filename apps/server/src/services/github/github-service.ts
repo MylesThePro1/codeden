@@ -10,6 +10,7 @@ import {
   type GithubPrDetails,
   type GithubPrDiff,
   type GithubPrsResponse,
+  type GithubSyncStatus,
   isFactoryMode,
   type MergeFixReport,
   type MergeFixRun,
@@ -86,6 +87,16 @@ export interface WorkQueuePmRail {
   noticesWithIdPrefix(projectId: string, idPrefix: string): Notice[];
 }
 
+/**
+ * The Bitbucket read surface the forge-shaped routes delegate to for `bitbucket` projects
+ * (`BitbucketService` satisfies it structurally). Writes stay GitHub-only in this slice.
+ */
+export interface BitbucketReads {
+  connection(): Promise<GithubConnection>;
+  syncStatus(projectId: string): GithubSyncStatus;
+  syncNow(projectId: string): Promise<void>;
+}
+
 /** The factory rail the work queue's start action uses: item lookup, admit and tick. */
 export interface WorkQueueFactoryRail {
   itemForWork(
@@ -124,6 +135,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   pmRail?: () => WorkQueuePmRail;
   /** The factory rail for the work queue's start-factory-item action. */
   factoryRail?: () => WorkQueueFactoryRail;
+  /** Bitbucket reads for `bitbucket` projects (container wires the real service). */
+  bitbucket?: BitbucketReads;
   log?: (message: string) => void;
 }
 
@@ -491,15 +504,31 @@ export class GithubService {
       session.projectId && session.pr
         ? (this.data.pr(session.projectId, session.pr.number) ?? null)
         : null;
-    const local = !session.projectId || this.repoOrNull(session.projectId) === null;
-    const connection: GithubConnection = local
+    let project: Project | null = null;
+    if (session.projectId) {
+      try {
+        project = this.deps.projects.get(session.projectId);
+      } catch {
+        project = null;
+      }
+    }
+    const connection: GithubConnection = !project
       ? {
           connected: false,
           source: null,
           login: null,
-          message: "Local-only project: GitHub features are off",
+          message: "Local-only project: forge features are off",
         }
-      : await this.connection();
+      : project.kind === "bitbucket"
+        ? await this.bitbucketConnection()
+        : project.kind === "github"
+          ? await this.connection()
+          : {
+              connected: false,
+              source: null,
+              login: null,
+              message: "Local-only project: forge features are off",
+            };
     return { connection, issue: session.issue, pr };
   }
 
@@ -511,6 +540,13 @@ export class GithubService {
     limit: number,
   ): Promise<GithubIssuesResponse> {
     const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket") {
+      return {
+        connection: await this.bitbucketConnection(),
+        sync: this.deps.bitbucket?.syncStatus(projectId) ?? null,
+        issues: this.data.issues(projectId, state, limit),
+      };
+    }
     if (project.kind !== "github") return { connection: localConnection(), sync: null, issues: [] };
     return {
       connection: await this.connection(),
@@ -525,6 +561,13 @@ export class GithubService {
     limit: number,
   ): Promise<GithubPrsResponse> {
     const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket") {
+      return {
+        connection: await this.bitbucketConnection(),
+        sync: this.deps.bitbucket?.syncStatus(projectId) ?? null,
+        prs: this.data.prs(projectId, state, limit),
+      };
+    }
     if (project.kind !== "github") return { connection: localConnection(), sync: null, prs: [] };
     return {
       connection: await this.connection(),
@@ -550,7 +593,10 @@ export class GithubService {
       .list()
       .filter((p) => !query.projectId || p.id === query.projectId);
     const byId = new Map(scoped.map((p) => [p.id, p] as const));
-    const githubIds = scoped.filter((p) => p.kind === "github").map((p) => p.id);
+    // Forge projects contribute entries; local-only ones are listed but empty.
+    const forgeIds = scoped
+      .filter((p) => p.kind === "github" || p.kind === "bitbucket")
+      .map((p) => p.id);
     const after = query.cursor ? parseQueueCursor(query.cursor) : null;
     const wantIssues = query.kind === "all" || query.kind === "issue";
     // A label filter matches issues only: PRs carry no labels in the projection.
@@ -561,14 +607,14 @@ export class GithubService {
         : new Date(now() - query.olderThanDays * 86_400_000).toISOString();
 
     const issueRows = wantIssues
-      ? this.data.queueIssues(githubIds, after, query.limit + 1, {
+      ? this.data.queueIssues(forgeIds, after, query.limit + 1, {
           label: query.label,
           olderThanIso,
         })
       : [];
     const prRows = wantPrs
       ? this.data.queuePrs(
-          githubIds,
+          forgeIds,
           after,
           query.limit + 1,
           query.kind === "failing_checks",
@@ -598,14 +644,15 @@ export class GithubService {
     const entries: WorkQueueEntry[] = [];
     for (const row of issueRows) {
       const project = byId.get(row.projectId);
-      if (project?.kind !== "github") continue;
+      const forge = project ? forgeLabel(project) : null;
+      if (!project || !forge) continue;
       const sessionIds = issueSessions.get(`${row.projectId}:${row.number}`) ?? [];
       const issue = rowToIssue(row, sessionIds);
       entries.push({
         kind: "issue",
         projectId: issue.projectId,
         projectName: project.name,
-        repo: `${project.github.owner}/${project.github.repo}`,
+        repo: forge,
         number: issue.number,
         title: issue.title,
         url: issue.url,
@@ -621,7 +668,8 @@ export class GithubService {
     }
     for (const row of prRows) {
       const project = byId.get(row.projectId);
-      if (project?.kind !== "github") continue;
+      const forge = project ? forgeLabel(project) : null;
+      if (!project || !forge) continue;
       const pr = rowToPr(row);
       const linked = [
         ...(prSessions.get(`${row.projectId}:${row.number}`) ?? []),
@@ -634,7 +682,7 @@ export class GithubService {
         kind: "pr",
         projectId: pr.projectId,
         projectName: project.name,
-        repo: `${project.github.owner}/${project.github.repo}`,
+        repo: forge,
         number: pr.number,
         title: pr.title,
         url: pr.url,
@@ -662,10 +710,10 @@ export class GithubService {
     const page = entries.slice(0, query.limit);
     const last = page.at(-1);
     return {
-      connection: await this.connection(),
+      connection: await this.forgeConnection(),
       entries: page,
       nextCursor: entries.length > query.limit && last ? queueCursorOf(last) : null,
-      counts: { ...this.data.queueCounts(githubIds), projects: scoped.length },
+      counts: { ...this.data.queueCounts(forgeIds), projects: scoped.length },
       // The full directory (not just the filter scope) so the page's project filter never
       // collapses to the one selected project; local-only projects are labelled, not absent.
       projects: this.deps.projects.list().map((p) => this.workQueueProject(p, now())),
@@ -675,6 +723,28 @@ export class GithubService {
   /** One project's queue facet: kind, repo, sync freshness and factory eligibility. */
   private workQueueProject(project: Project, nowMs: number): WorkQueueProject {
     const factory = factoryEligibility(project);
+    if (project.kind === "bitbucket") {
+      const sync = this.data.syncState(project.id);
+      const paused = rateLimitPause(sync).active;
+      const syncState = paused
+        ? "stale"
+        : sync.lastSyncAt === null
+          ? "never_synced"
+          : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+            ? "stale"
+            : "synced";
+      return {
+        id: project.id,
+        name: project.name,
+        kind: "bitbucket",
+        repo: `${project.bitbucket.workspace}/${project.bitbucket.repo}`,
+        lastSyncAt: sync.lastSyncAt,
+        sync: syncState,
+        lastError: sync.lastError,
+        factoryEnabled: factory.enabled,
+        factoryBlockedBy: factory.blockedBy,
+      };
+    }
     if (project.kind !== "github") {
       return {
         id: project.id,
@@ -810,13 +880,13 @@ export class GithubService {
     number: number,
   ): WorkQueueEntry {
     const project = this.deps.projects.get(projectId);
-    if (project.kind !== "github") {
+    const repo = forgeLabel(project);
+    if (!repo) {
       throw notFound(
-        `${project.name} is a local-only project; it has no GitHub work queue entries`,
+        `${project.name} is a local-only project; it has no forge work queue entries`,
         "work_queue_entry_not_found",
       );
     }
-    const repo = `${project.github.owner}/${project.github.repo}`;
     if (kind === "issue") {
       const raw = this.data.issue(projectId, number);
       if (!raw)
@@ -864,25 +934,67 @@ export class GithubService {
     };
   }
 
+  /** The sync status of a project, from the forge that serves it. */
+  syncStatus(projectId: string): GithubSyncStatus {
+    const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket" && this.deps.bitbucket) {
+      return this.deps.bitbucket.syncStatus(projectId);
+    }
+    return this.sync.status(projectId);
+  }
+
   /** Sync a project now; errors surface (not connected, rate limited). */
   async syncNow(projectId: string): Promise<void> {
+    const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket") {
+      if (!this.deps.bitbucket) {
+        throw conflict("Bitbucket sync is unavailable here", "bitbucket_unavailable");
+      }
+      await this.deps.bitbucket.syncNow(projectId);
+      return;
+    }
     this.githubRepo(projectId);
     await this.sync.syncProject(projectId);
   }
 
   // ------------------------------------------------------------ helpers
 
-  /** The GitHub coordinates of a project, or a 409 for local-only projects. */
+  /** The GitHub coordinates of a project, or a 409 for projects without a GitHub remote. */
   githubRepo(projectId: string | null): GitHubRepo {
     if (!projectId) throw conflict("This session has no project", "no_project");
     const project: Project = this.deps.projects.get(projectId);
     if (project.kind !== "github") {
       throw conflict(
-        `${project.name} is a local-only project; GitHub features are off`,
+        project.kind === "bitbucket"
+          ? `${project.name} is a Bitbucket project; this GitHub feature is off`
+          : `${project.name} is a local-only project; GitHub features are off`,
         "not_a_github_project",
       );
     }
     return project.github;
+  }
+
+  /**
+   * The connection the all-projects work queue reports: GitHub's when it is connected, else
+   * Bitbucket's while any Bitbucket project exists, so a Bitbucket-only user is told which
+   * token to add instead of seeing a GitHub banner over Bitbucket entries.
+   */
+  private async forgeConnection(): Promise<GithubConnection> {
+    const github = await this.connection();
+    if (github.connected || !this.deps.bitbucket) return github;
+    const hasBitbucket = this.deps.projects.list().some((p) => p.kind === "bitbucket");
+    return hasBitbucket ? this.deps.bitbucket.connection() : github;
+  }
+
+  /** The Bitbucket connection the forge-shaped read routes report, or a not-connected state. */
+  private async bitbucketConnection(): Promise<GithubConnection> {
+    if (this.deps.bitbucket) return this.deps.bitbucket.connection();
+    return {
+      connected: false,
+      source: null,
+      login: null,
+      message: "Bitbucket is unavailable here",
+    };
   }
 
   private repoOrNull(projectId: string): GitHubRepo | null {
@@ -926,8 +1038,22 @@ function slimChecks(checks: GithubPr["checks"]): WorkQueueChecks {
   return { state, total, passed, failed, pending, failingChecks: failedCheckNames(checks) };
 }
 
+/** `owner/repo` (GitHub) or `workspace/repo` (Bitbucket) of a forge project; null when local. */
+function forgeLabel(project: Project): string | null {
+  if (project.kind === "github") return `${project.github.owner}/${project.github.repo}`;
+  if (project.kind === "bitbucket")
+    return `${project.bitbucket.workspace}/${project.bitbucket.repo}`;
+  return null;
+}
+
 /** Whether a project's factory runs, and why not when it doesn't (plain words). */
 function factoryEligibility(project: Project): { enabled: boolean; blockedBy: string | null } {
+  if (project.kind === "bitbucket") {
+    return {
+      enabled: false,
+      blockedBy: "Bitbucket project: the factory needs a GitHub project",
+    };
+  }
   if (project.kind !== "github") {
     return { enabled: false, blockedBy: "Local-only project: the factory needs a GitHub project" };
   }

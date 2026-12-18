@@ -67,12 +67,14 @@ CodeDen also re-checks silently on every launch and warns when something changes
 
 Click **+** next to **Projects** in the sidebar and choose:
 
-- **Local folder.** Browse your disk with the built-in folder picker. Any folder works; GitHub features switch on when it has a GitHub remote, including one added later (by you or an agent, see [GitHub](github.md#when-a-folder-gets-a-github-remote-later)).
+- **Local folder.** Browse your disk with the built-in folder picker. Any folder works; GitHub features switch on when it has a GitHub remote, including one added later (by you or an agent, see [GitHub](github.md#when-a-folder-gets-a-github-remote-later)). Use **New folder** in the CodeDen folder browser to create and select a child folder before adding the project.
 - **Clone from GitHub.** Paste a repository URL or `owner/repo` and CodeDen clones it.
 
 CodeDen then opens the new project's **New session** view, ready for your first task (the last step of first-run setup lands there too).
 
 To take a project off the list again, open its menu in the sidebar (right-click the project, or the **⋯** button that shows on hover) and choose **Archive project**. Its automations and factory stop and the worktrees of its sessions are cleaned up; your folder isn't touched. A project can't be archived while one of its sessions is working or waiting to start (created, queued, starting, running or waiting): stop those first, or archive a session that hasn't started yet. The server refuses the archive until then. While it is archived its sessions are read-only: you can still open them and read their transcripts, but nothing sends them a message (the composer says the project is archived, and the server refuses messages from anyone, the PM, automations and the factory included). Adding the same folder again brings the project back, with its sessions.
+
+**Delete project** is the separate, destructive action below **Archive project**, for local projects only. It permanently removes the project's registered folder and everything in it: source files, Git history, uncommitted changes and gitignored files included. Nothing goes to the recycle bin. The dialog names the exact absolute path and asks for an acknowledgement and the project's typed name first. It is refused while a session of the project is working or waiting to start, for GitHub projects, for linked or protected locations (your home, CodeDen's own data folder, system folders) and for folders that overlap another project. CodeDen archives the project record afterwards, so the session history stays; if the disk refuses part of the removal, the app says so, and the project stays registered.
 
 New projects get the **starter set** of automations added, all switched **off**. Turn on the ones you want later (see [Automations](automations.md)).
 

@@ -1,11 +1,12 @@
 import { createReadStream, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import {
-  AnySecretKey,
+  AcpSecretKey,
   acpSecretKey,
   CliUpdateRequest,
   FileReadQuery,
   FileWriteRequest,
+  FsCreateDirectoryRequest,
   HideProviderHistoryRequest,
   type HideProviderHistoryResponse,
   LoginToolId,
@@ -22,7 +23,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
-import { listDirectories } from "../services/files/fs-browser";
+import { createDirectory, listDirectories } from "../services/files/fs-browser";
 import { projectProviderModels } from "../services/providers/project-models";
 import { refreshProviderModels } from "../services/runner-port";
 import { contentDisposition } from "./content-disposition";
@@ -108,6 +109,9 @@ export function fileRoutes(s: AppServices) {
         );
       },
     )
+    .post("/fs/mkdir", jsonBody(FsCreateDirectoryRequest), (c) =>
+      c.json(createDirectory(c.req.valid("json"), s.paths.home)),
+    )
     .get("/files", queryOf(FileReadQuery), (c) => c.json(s.configFiles.read(c.req.valid("query"))))
     .put("/files", jsonBody(FileWriteRequest), (c) =>
       c.json(s.configFiles.write(c.req.valid("json"))),
@@ -144,14 +148,14 @@ export function artifactRoutes(s: AppServices) {
 export function secretRoutes(s: AppServices) {
   /** A keychain key: a built-in secret, or an env var of a registered ACP agent. */
   const keyParam = (raw: string) => {
-    const key = AnySecretKey.safeParse(raw);
-    if (!key.success) throw badRequest("Unknown secret", "unknown_secret");
+    const fixed = SecretKey.safeParse(raw);
+    if (fixed.success) return fixed.data;
+    const key = AcpSecretKey.safeParse(raw);
     const acp = parseAcpSecretKey(raw);
-    if (acp) {
-      const agent = s.settings.get().providers.acpAgents.find((a) => a.id === acp.agentId);
-      if (!agent?.envKeys.includes(acp.env)) {
-        throw badRequest("Unknown secret", "unknown_secret");
-      }
+    if (!key.success || !acp) throw badRequest("Unknown secret", "unknown_secret");
+    const agent = s.settings.get().providers.acpAgents.find((a) => a.id === acp.agentId);
+    if (!agent?.envKeys.includes(acp.env)) {
+      throw badRequest("Unknown secret", "unknown_secret");
     }
     return key.data;
   };

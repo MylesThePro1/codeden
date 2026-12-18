@@ -45,6 +45,10 @@ const HEAVY: { name: string; matches: (dep: string) => boolean }[] = [
     matches: (d) =>
       isPackage(d, "streamdown") || d.startsWith("@streamdown/") || isPackage(d, "shiki"),
   },
+  {
+    name: "the pt-BR locale pack",
+    matches: (d) => d === "src/lib/i18n/messages/pt-BR.ts",
+  },
 ];
 
 function isPackage(dep: string, pkg: string): boolean {

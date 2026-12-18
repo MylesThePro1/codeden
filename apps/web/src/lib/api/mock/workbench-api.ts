@@ -4,6 +4,7 @@ import {
   type CliUpdateStatus,
   CODEDEN_VERSION,
   type DiffResult,
+  type MinecraftToolchainReport,
   READ_ALOUD_SUMMARY_MAX_CHARS,
   type SetupStatus,
   type SystemUsage,
@@ -32,6 +33,12 @@ import type { MockWorld } from "./world";
 const delay = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
+/** Same separator style as the path the mock fixtures use. */
+const joinPath = (parent: string, name: string): string => {
+  const sep = parent.includes("\\") ? "\\" : "/";
+  return `${parent.replace(/[\\/]$/, "")}${sep}${name}`;
+};
+
 /** Providers whose (mock) history was hidden in this page load. */
 const hiddenHistory = new Set<string>();
 
@@ -53,6 +60,7 @@ const artifacts: Record<string, () => string> = {
 type WorkbenchApi = Pick<
   CodeDenClient,
   | "getSetupStatus"
+  | "getMinecraftToolchain"
   | "getCliUpdates"
   | "installCliUpdate"
   | "getUpdates"
@@ -69,6 +77,7 @@ type WorkbenchApi = Pick<
   | "installClaudeSdk"
   | "completeSetup"
   | "listDirectory"
+  | "createDirectory"
   | "getDiff"
   | "restoreFiles"
   | "gitStatus"
@@ -82,6 +91,7 @@ type WorkbenchApi = Pick<
   | "searchProjectMentions"
   | "listProjectSlashCommands"
   | "listProjectChecks"
+  | "applyProjectTypeSnippet"
   | "openTerminal"
   | "artifactUrl"
   | "remoteImageUrl"
@@ -89,7 +99,9 @@ type WorkbenchApi = Pick<
 
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
+  const createdFolders = new Map<string, string[]>();
   let codexFixed = false;
+  let setupCompleted = false;
   const upgraded = new Map<string, string>();
   const cliUpdates = (): CliUpdateStatus => ({
     enabled: true,
@@ -166,7 +178,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     );
     return {
       checkedAt: new Date().toISOString(),
-      setupCompleted: false,
+      setupCompleted,
       ready,
       checks,
       warnings: [],
@@ -175,6 +187,71 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
 
   return {
     getSetupStatus: (opts) => delay(setupStatus(), opts?.refresh ? 900 : 400),
+    getMinecraftToolchain: (opts) => {
+      const projects = world.snapshot.projects.filter(
+        (project) => !opts?.projectId || project.id === opts.projectId,
+      );
+      const checkedAt = Date.now();
+      return delay({
+        reports: projects.map((project, index): MinecraftToolchainReport => {
+          if (index > 0) {
+            return {
+              projectId: project.id,
+              projectName: project.name,
+              dir: project.path,
+              minecraftBuild: "unavailable",
+              reasons: [
+                { code: "server-dir-missing", detail: "no Paper/Purpur server markers" },
+                { code: "docker-not-found", detail: "docker is not installed" },
+              ],
+              java: null,
+              expectedJava: null,
+              gradle: { wrapper: false, files: [], version: null },
+              pluginYml: null,
+              serverDir: null,
+              docker: { installed: false, version: null },
+              checkedAt,
+              cached: false,
+            };
+          }
+          return {
+            projectId: project.id,
+            projectName: project.name,
+            dir: project.path,
+            minecraftBuild: "gradle-jdk25",
+            reasons: [
+              {
+                code: "docker-not-found",
+                detail: "docker is not installed; the compose deploy path is unavailable here",
+              },
+            ],
+            java: { major: 25, version: "25.0.3", vendor: "OpenJDK 64-Bit Server VM" },
+            expectedJava: 25,
+            gradle: {
+              wrapper: true,
+              files: ["gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties"],
+              version: "9.5.1",
+            },
+            pluginYml: { path: "src/main/resources/plugin.yml", apiVersion: "26.3" },
+            serverDir: {
+              markers: ["server.properties", "purpur.yml", "config/paper-global.yml"],
+              plugins: [
+                "LuckPerms",
+                "Vault",
+                "ViaVersion",
+                "Geyser",
+                "Floodgate",
+                "WorldGuard",
+                "WorldEdit",
+              ],
+            },
+            docker: { installed: false, version: null },
+            checkedAt,
+            cached: false,
+          };
+        }),
+      });
+    },
     getCliUpdates: () => delay(cliUpdates()),
     installCliUpdate: ({ id, latest }) => {
       if (latest) upgraded.set(id, latest);
@@ -261,8 +338,34 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       sdkInstallStarted ??= Date.now();
       return delay(sdkStatus(), 120);
     },
-    completeSetup: () => delay(undefined),
-    listDirectory: (path, opts) => delay(listDir(path, opts?.showHidden), 90),
+    completeSetup: () => {
+      setupCompleted = true;
+      return delay(undefined);
+    },
+    listDirectory: (path, opts) => {
+      const result = listDir(path, opts?.showHidden);
+      for (const name of createdFolders.get(result.path ?? "") ?? []) {
+        if (!opts?.showHidden && name.startsWith(".")) continue;
+        result.entries.push({
+          name,
+          path: joinPath(result.path ?? "", name),
+          hidden: name.startsWith("."),
+          isGitRepo: false,
+        });
+      }
+      return delay(result, 90);
+    },
+    createDirectory: async ({ parent, name }) => {
+      const existing = [
+        ...(createdFolders.get(parent) ?? []),
+        ...listDir(parent, true).entries.map((e) => e.name),
+      ];
+      if (existing.some((n) => n.toLowerCase() === name.toLowerCase())) {
+        throw new Error("That name is already in use");
+      }
+      createdFolders.set(parent, [...(createdFolders.get(parent) ?? []), name]);
+      return delay({ path: joinPath(parent, name) });
+    },
 
     getDiff: (sessionId, scope) => {
       const files = sessionDiffs[sessionId] ?? [];
@@ -330,9 +433,11 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         {
           checks: [{ command: "pnpm typecheck" }, { command: "pnpm test", timeoutSec: 900 }],
           problems: [],
+          suggestion: null,
         },
         20,
       ),
+    applyProjectTypeSnippet: () => delay({ checks: [], problems: [], suggestion: null }, 20),
     openTerminal: (opts) => mockTerminal(opts),
     artifactUrl: (id) => artifacts[id]?.() ?? generatedIllustration(id.length),
     // No server to fetch through in mock mode (dev only): the image loads directly.

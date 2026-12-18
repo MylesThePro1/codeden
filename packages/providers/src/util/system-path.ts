@@ -10,6 +10,9 @@ export const PATH_REGISTRY_KEYS = {
 /** Reads one `Path` value from the registry; `null` when it is not set or unreadable. */
 export type RegistryPathReader = (scope: keyof typeof PATH_REGISTRY_KEYS) => Promise<string | null>;
 
+/** Windows' default `PATHEXT`, for a launcher that started a process without one. */
+export const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
+
 export interface RefreshPathOptions {
   /** Defaults to `process.platform`. */
   platform?: NodeJS.Platform;
@@ -19,16 +22,59 @@ export interface RefreshPathOptions {
   readRegistry?: RegistryPathReader;
 }
 
+/** The environment's PATH variable name, kept as it is written (`Path` on Windows); "PATH" when there is none. */
+export function pathKey(env: NodeJS.ProcessEnv): string {
+  return Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+}
+
+/** Split a PATH value into entries: `;` on Windows, `:` elsewhere. Quoted and empty entries are handled. */
+export function splitPathValue(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  return value
+    .split(platform === "win32" ? ";" : ":")
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+}
+
+/**
+ * Merge PATH values, in order, into one: empty entries are dropped and duplicates kept once, at
+ * their first place (ignoring case and a trailing separator on Windows, as the OS does), so
+ * entries that were there keep their order. `undefined` values are skipped.
+ */
+export function mergePathValues(
+  values: readonly (string | undefined)[],
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const win = platform === "win32";
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const value of values) {
+    for (const entry of splitPathValue(value ?? "", platform)) {
+      const key = win ? normalizeDir(entry) : entry;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(entry);
+    }
+  }
+  return merged.join(win ? ";" : ":");
+}
+
 /**
  * Pick up PATH changes made since this process started (§14), e.g. a tool installed while
  * CodeDen runs. On Windows the user's and the machine's `Path` are read from the registry,
- * variables expanded, and folders that are not on this process's PATH yet are appended, so
- * everything started afterwards (checks, agents, terminals) sees them. Existing entries keep
- * their order. macOS and Linux have no such store; PATH is left as it is. Never throws.
- * Returns the folders that were added.
+ * variables expanded, and merged into this process's PATH: existing entries keep their order
+ * first, then the registry's new ones, with duplicates dropped. Everything started afterwards
+ * (checks, agents, terminals) sees them, and a process that started with no PATH at all gets
+ * one. The registry's `%PATH%` is expanded the way Windows does at logon, never against this
+ * process's own PATH, which would copy it into itself. `PATHEXT` is restored when missing.
+ * macOS and Linux have no such store; PATH is left as it is. Never throws. Returns the folders
+ * that were added.
  */
 export async function refreshProcessPath(opts: RefreshPathOptions = {}): Promise<string[]> {
-  if ((opts.platform ?? process.platform) !== "win32") return [];
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "win32") return [];
   const env = opts.env ?? process.env;
   const read = opts.readRegistry ?? readRegistryPath;
   let machine: string | null = null;
@@ -38,33 +84,23 @@ export async function refreshProcessPath(opts: RefreshPathOptions = {}): Promise
   } catch {
     return [];
   }
-  const fromRegistry = [machine, user]
-    .filter((v): v is string => !!v)
-    .flatMap((v) => splitWindowsPath(expandWindowsVars(v, env)));
   const key = pathKey(env);
-  const current = splitWindowsPath(env[key] ?? "");
-  const known = new Set(current.map(normalizeDir));
-  const added: string[] = [];
-  for (const dir of fromRegistry) {
-    const id = normalizeDir(dir);
-    if (known.has(id)) continue;
-    known.add(id);
-    added.push(dir);
+  const current = env[key] ?? "";
+  const withoutPath: NodeJS.ProcessEnv = { ...env };
+  for (const name of Object.keys(withoutPath)) {
+    if (name.toLowerCase() === "path") delete withoutPath[name];
   }
-  if (added.length > 0) env[key] = [...current, ...added].join(";");
+  // At logon the machine's Path is expanded first, then the user's, where %PATH% means the
+  // machine's so far. A %PATH% in the machine's own value means nothing yet: expanded empty.
+  const machinePath = expandWindowsVars(machine ?? "", { ...withoutPath, Path: "" });
+  const userPath = expandWindowsVars(user ?? "", { ...withoutPath, Path: machinePath });
+  const merged = mergePathValues([current, machinePath, userPath], platform);
+  const known = new Set(splitPathValue(current, platform).map(normalizeDir));
+  const added = splitPathValue(merged, platform).filter((dir) => !known.has(normalizeDir(dir)));
+  if (merged) env[key] = merged;
+  const pathExt = Object.keys(env).find((name) => name.toUpperCase() === "PATHEXT");
+  if (!pathExt || !env[pathExt]) env.PATHEXT = DEFAULT_PATHEXT;
   return added;
-}
-
-/** The environment's PATH variable name (`Path` on Windows, case-insensitively). */
-function pathKey(env: NodeJS.ProcessEnv): string {
-  return Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
-}
-
-function splitWindowsPath(value: string): string[] {
-  return value
-    .split(";")
-    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
-    .filter(Boolean);
 }
 
 function normalizeDir(dir: string): string {

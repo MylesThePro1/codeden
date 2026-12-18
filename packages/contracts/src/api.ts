@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AcpSecretKey } from "./acp-agents";
 import { Usage } from "./agent-events";
+import { BitbucketRepo } from "./bitbucket";
 import { CheckRounds } from "./checks";
 import {
   AutonomyLevel,
@@ -28,6 +29,7 @@ import {
   ProviderInfo,
   RuntimeResponse,
 } from "./provider";
+import { SecretKey } from "./secret-keys";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -82,6 +84,8 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
+  bitbucket: BitbucketRepo.nullable().default(null),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -944,6 +948,31 @@ export const FsListResponse = z.object({
 });
 export type FsListResponse = z.infer<typeof FsListResponse>;
 
+/** A single new directory name, portable across the supported platforms. */
+export const FolderName = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (name) =>
+      name === name.trim() &&
+      !name.endsWith(".") &&
+      !/[<>:"/\\|?*]/.test(name) &&
+      !Array.from(name).some((c) => c.charCodeAt(0) < 32) &&
+      !/^(?:\.git|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name),
+    "Enter a valid folder name, not a path or a reserved name",
+  );
+
+/** `POST /api/fs/mkdir`: create exactly one directory, without overwriting anything. */
+export const FsCreateDirectoryRequest = z.object({
+  parent: z.string().min(1),
+  name: FolderName,
+});
+export type FsCreateDirectoryRequest = z.infer<typeof FsCreateDirectoryRequest>;
+
+export const FsCreateDirectoryResponse = z.object({ path: z.string() });
+export type FsCreateDirectoryResponse = z.infer<typeof FsCreateDirectoryResponse>;
+
 /** Roots the config-file API may touch (§12.4): a project checkout or a provider's home. */
 export const FileRoot = z.enum(["project", "claude", "codex"]);
 export type FileRoot = z.infer<typeof FileRoot>;
@@ -983,21 +1012,6 @@ export const FileWriteRequest = z.object({
 export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 
 // ---------------------------------------------------------------- secrets
-
-/** Secrets CodeDen may keep in the OS keychain (§6). Values are never returned. */
-export const SecretKey = z.enum([
-  "elevenlabs.apiKey",
-  "openai.apiKey",
-  "gemini.apiKey",
-  "anthropic.apiKey",
-  /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
-  "github.token",
-]);
-export type SecretKey = z.infer<typeof SecretKey>;
-
-/** Any keychain entry: a built-in secret, or an env var of a registered ACP agent. */
-export const AnySecretKey = z.union([SecretKey, AcpSecretKey]);
-export type AnySecretKey = z.infer<typeof AnySecretKey>;
 
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),

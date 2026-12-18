@@ -22,6 +22,8 @@ export interface RunnerPort {
   providers(): ProviderInfo[];
   /** Agent-facing MCP proxy URL on the runner (§4.4), once configured. */
   mcpProxyUrl(): string | null;
+  /** Push the current workspaces roots (#172); absent on fakes without a client. */
+  pushWorktreeRoots?(): Promise<void>;
   /** Resolve true once connected, false after `timeoutMs`. */
   waitForConnection(timeoutMs: number): Promise<boolean>;
   request<N extends RunnerCommandName>(
@@ -224,6 +226,7 @@ export function runnerPort(
     runnerId: () => get()?.status.runnerId ?? null,
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
+    pushWorktreeRoots: () => get()?.pushWorktreeRoots() ?? Promise.resolve(),
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;

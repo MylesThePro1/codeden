@@ -2,10 +2,13 @@ import { z } from "zod";
 import { AcpAgentSettings } from "./acp-agents";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
+import { MemoryFlushSettings } from "./memory";
+import { TaskRoutingSettings } from "./model-providers";
+import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
-import { DictationEngine, WhisperModelId } from "./voice-api";
+import { DictationEngine, KokoroModelId, WhisperModelId } from "./voice-api";
 
 /** `auto` lets CodeDen pick the first ready provider (Claude, then Codex, then OpenCode). */
 export const ProviderChoice = z.union([z.literal("auto"), ProviderId]);
@@ -29,6 +32,9 @@ export type ReadAloudContent = z.infer<typeof ReadAloudContent>;
 export const READ_ALOUD_SUMMARY_MAX_CHARS = 220;
 /** Safety cap on `full` read-aloud (roughly five minutes of speech). */
 export const READ_ALOUD_FULL_MAX_CHARS = 5_000;
+/** Speech rates offered for reading a message aloud on demand (§11.3). */
+export const MANUAL_READ_ALOUD_MIN_RATE = 0.75;
+export const MANUAL_READ_ALOUD_MAX_RATE = 2;
 
 /**
  * Cut already-plain text to whole sentences within `maxChars`: as many leading sentences as fit,
@@ -127,6 +133,14 @@ const CustomModelList = z
 export const ACTIVE_TURNS_MAX = 64;
 
 /**
+ * The languages the web UI can be shown in. `en` is the base language and the fallback for
+ * every string a translation doesn't cover yet; `pt-BR` is the first extra language, whose
+ * catalog the web app loads on demand.
+ */
+export const UiLanguage = z.enum(["en", "pt-BR"]);
+export type UiLanguage = z.infer<typeof UiLanguage>;
+
+/**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
  * older files keep working as fields are added.
@@ -136,6 +150,11 @@ export const Settings = z.object({
   appearance: z
     .object({
       theme: z.enum(["system", "dark", "light"]).default("dark"),
+      /**
+       * The web UI's language. The web app uses the browser's language as its initial
+       * default only; once the user picks one, this saved value wins.
+       */
+      language: UiLanguage.default("en"),
     })
     .prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */
@@ -171,6 +190,19 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /** The Models.dev catalog used to suggest models for a provider. */
+      catalog: z
+        .object({
+          url: z.url().default("https://models.dev/api.json"),
+          /** How old the cached catalog may be before it is labelled stale (refreshed on request). */
+          ttlHours: z.int().min(1).max(720).default(24),
+        })
+        .prefault({}),
+      /**
+       * Routing by task complexity (design shape): rules that name a full model for a kind of
+       * task. Nothing routes yet; when it does, it must use an existing rail with bounded cost.
+       */
+      taskRouting: TaskRoutingSettings,
       /**
        * ACP agents the user registered (Settings → Providers): each one appears as a provider
        * driven by CodeDen's generic ACP client. Only command lines and env var names are here;
@@ -182,6 +214,13 @@ export const Settings = z.object({
        * that project's sessions (the orchestrator has none: it belongs to no project).
        */
       projectModels: z.record(z.string(), ProjectRoleModels).default({}),
+      /**
+       * Routers the user added (FreeLLMAPI, 9Router, LiteLLM…): OpenAI-compatible endpoints
+       * offered through OpenCode as custom providers, so their models appear as
+       * `<router>/<model>` ids. Non-secret: each API key lives in the OS keychain
+       * (`router.<id>.apiKey`). The last model list is kept here while a router is unreachable.
+       */
+      routers: z.array(RouterConfig).default([]),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */
@@ -262,8 +301,20 @@ export const Settings = z.object({
       readAloud: z
         .object({
           enabled: z.boolean().default(false),
-          engine: z.enum(["browser", "elevenlabs"]).default("browser"),
+          /**
+           * `browser`: the browser's speech voices; `local`: Kokoro running on the CodeDen
+           * server's CPU (downloaded on demand, offline); `elevenlabs`: the cloud proxy.
+           */
+          engine: z.enum(["browser", "local", "elevenlabs"]).default("browser"),
+          /** Browser or ElevenLabs voice id (Kokoro keeps its own in `local.voice`). */
           voice: z.string().nullable().default(null),
+          /** Local Kokoro (§11.3): which downloaded model and voice read aloud. */
+          local: z
+            .object({
+              model: KokoroModelId.default("kokoro-v1.0"),
+              voice: z.string().min(1).max(40).default("af_heart"),
+            })
+            .prefault({}),
           /** What gets read when a turn finishes (§11.3); see `ReadAloudContent`. */
           content: ReadAloudContent.default("summary"),
           /**
@@ -273,6 +324,24 @@ export const Settings = z.object({
           announceSpeaker: z.boolean().default(true),
           onlyWhenUnfocused: z.boolean().default(false),
           quietHours: QuietHours.nullable().default(null),
+        })
+        .prefault({}),
+      /**
+       * Reading one assistant message aloud on demand, from its Read aloud action (§11.3).
+       * Independent of `readAloud.enabled`: it always speaks the whole message (chunked, never
+       * capped or summarised) with local Kokoro or a verified on-device browser voice, never a cloud engine.
+       */
+      manualReadAloud: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** Speech rate, 1 is normal speed. */
+          rate: z
+            .number()
+            .min(MANUAL_READ_ALOUD_MIN_RATE)
+            .max(MANUAL_READ_ALOUD_MAX_RATE)
+            .default(1),
+          /** Leave fenced code blocks out of what is read. */
+          skipCode: z.boolean().default(true),
         })
         .prefault({}),
     })
@@ -351,6 +420,13 @@ export const Settings = z.object({
       boxDeviceLogin: z.boolean().default(false),
       retireBranches: z.boolean().default(false),
       branchDays: z.int().min(1).max(3650).default(30),
+      /**
+       * Folder new session workspaces are created in (#172), typically a Dev
+       * Drive on Windows. Null (default): `<home>/wt`. `CODEDEN_WORKTREES`
+       * wins over this setting when set. Existing workspaces stay where they
+       * are either way; both folders are managed until the old one is empty.
+       */
+      directory: z.string().min(1).max(4096).nullable().default(null),
     })
     .prefault({}),
   /**
@@ -425,6 +501,8 @@ export const Settings = z.object({
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** The pre-compaction memory flush (#84); off until the owner turns it on. */
+  memoryFlush: MemoryFlushSettings.prefault({}),
   /** Transcript search (§13): the searches the user saved to re-run. */
   search: z
     .object({

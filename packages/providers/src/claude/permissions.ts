@@ -1,6 +1,11 @@
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
-import { asksAtFull, touchesCodeden } from "../policy/assessment";
+import {
+  asksAtFull,
+  refusesAtUnrestricted,
+  touchesCodeden,
+  unrestrictedRefusal,
+} from "../policy/assessment";
 import { isInNotes } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import type { RiskContext } from "../policy/risk";
@@ -28,6 +33,8 @@ export type Gate = { ask: false } | { ask: true; action: ApprovalAction; reason:
  * - auto       -> `acceptEdits`, plus the risky-action classifier
  * - full       -> `bypassPermissions`, asking only for writes outside the worktree (the OS
  *                 temp directory counts as inside, except for secrets files there)
+ * - unrestricted -> `bypassPermissions` too: the hook never asks, and still denies the hard
+ *                 refusals (CodeDen's own credentials, logins, allow-lists, secrets)
  * Plan mode overrides all of them with `plan`. CodeDen's own credential files ask at every
  * level and are refused for read-only sessions (`../policy/codeden-home`).
  */
@@ -92,7 +99,11 @@ export class ClaudePolicy {
    * shell's current directory, as for `gate`.
    */
   denial(toolName: string, input: Record<string, unknown>, dir?: string): string | undefined {
-    if (this.isReadOnly && touchesCodeden(this.assess(toolName, input, dir))) {
+    const risk = this.assess(toolName, input, dir);
+    // Unrestricted never asks, but these stay refusals (assessment.refusesAtUnrestricted).
+    if (this.autonomy === "unrestricted" && refusesAtUnrestricted(risk))
+      return unrestrictedRefusal(risk);
+    if (this.isReadOnly && touchesCodeden(risk)) {
       return this.readOnly
         ? "This session is read-only: CodeDen's own home and credential files are off limits. Act through CodeDen tools instead."
         : "This session has read-only permissions: CodeDen's own home and credential files are off limits. Report what you found instead.";
@@ -169,8 +180,16 @@ export class ClaudePolicy {
       return { ask: false };
     }
     if (!risk.risky) return { ask: false };
+    // Unrestricted never asks: `denial()` already refused the hard refusals, and everything
+    // else is approved (and audited by the hook).
+    if (this.autonomy === "unrestricted") return { ask: false };
     if (this.autonomy === "full" && !asksAtFull(risk)) return { ask: false };
     return { ask: true, action: risk.action, reason: risk.reason };
+  }
+
+  /** The classifier's verdict for one call, e.g. to audit an Unrestricted auto-approval. */
+  riskOf(toolName: string, input: Record<string, unknown>, dir?: string) {
+    return this.assess(toolName, input, dir);
   }
 
   private assess(toolName: string, input: Record<string, unknown>, dir?: string) {

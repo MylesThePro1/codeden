@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ActivitySummary,
+  AddRemoteServerRequest,
+  AddRemoteServerResult,
   BrowserHostClientMessage,
   BrowserHostServerMessage,
   type DeepLinkTarget,
@@ -17,6 +19,10 @@ import {
   NativeBrowserShortcut,
   NativeBrowserShow,
   parseDeepLink,
+  REMOTE_SERVERS_MAX,
+  RemoteServer,
+  RemoteServersState,
+  RemoteServerView,
   Settings,
   summarizeActivity,
 } from "../src";
@@ -269,5 +275,65 @@ describe("desktop settings", () => {
     });
     expect(Settings.parse({ desktop: { nativeBrowser: false } }).desktop.nativeBrowser).toBe(false);
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+});
+
+describe("other CodeDen servers", () => {
+  const server: RemoteServer = {
+    id: "srv-1",
+    name: "Build box",
+    url: "https://build-box.tailnet.ts.net:8445",
+    createdAt: "2026-12-16T10:00:00.000Z",
+  };
+  const view: RemoteServerView = {
+    ...server,
+    health: { reachable: true, version: "0.13.2", checkedAt: "2026-12-16T10:01:00.000Z" },
+    hasToken: false,
+    warning: null,
+  };
+
+  it("round-trips a saved server and its state", () => {
+    expect(RemoteServer.parse(JSON.parse(JSON.stringify(server)))).toEqual(server);
+    expect(RemoteServerView.parse(JSON.parse(JSON.stringify(view)))).toEqual(view);
+    const state: RemoteServersState = { servers: [view], secrets: "keyring" };
+    expect(RemoteServersState.parse(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    expect(RemoteServersState.safeParse({ servers: [], secrets: "file" }).success).toBe(false);
+  });
+
+  it("bounds the list and the add request", () => {
+    expect(
+      RemoteServersState.safeParse({
+        servers: Array.from({ length: REMOTE_SERVERS_MAX + 1 }, () => view),
+        secrets: "memory",
+      }).success,
+    ).toBe(false);
+    expect(AddRemoteServerRequest.parse({ name: " box ", url: " https://x.example " })).toEqual({
+      name: "box",
+      url: "https://x.example",
+    });
+    expect(AddRemoteServerRequest.safeParse({ name: "", url: "https://x.example" }).success).toBe(
+      false,
+    );
+    expect(
+      AddRemoteServerRequest.safeParse({ name: "x", url: "https://x.example", token: "short" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("round-trips both add results", () => {
+    const results: AddRemoteServerResult[] = [
+      { ok: true, server: view },
+      {
+        ok: false,
+        code: "token_not_loopback",
+        problem: "The install token works only on the server's own computer.",
+      },
+    ];
+    for (const result of results) {
+      expect(AddRemoteServerResult.parse(JSON.parse(JSON.stringify(result)))).toEqual(result);
+    }
+    expect(AddRemoteServerResult.safeParse({ ok: false, code: "nope", problem: "x" }).success).toBe(
+      false,
+    );
   });
 });

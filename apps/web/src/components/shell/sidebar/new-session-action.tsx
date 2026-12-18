@@ -7,12 +7,14 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useT } from "@/lib/i18n";
 import { useSnapshot } from "@/lib/queries";
 import { useUiStore } from "@/stores/ui";
 import { ProjectTile } from "./project-group";
 
 /** Choosing a project before starting a new task avoids silently using the first repo. */
 export function NewSessionAction({ rail = false }: { rail?: boolean }) {
+  const t = useT();
   const { data } = useSnapshot();
   const add = () => {
     useUiStore.getState().setNavOpen(false);
@@ -23,8 +25,8 @@ export function NewSessionAction({ rail = false }: { rail?: boolean }) {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label="New session"
-          title="New session"
+          aria-label={t("nav.newSession")}
+          title={t("nav.newSession")}
           className={
             rail
               ? "flex size-9 items-center justify-center rounded-lg hover:bg-accent"
@@ -34,14 +36,14 @@ export function NewSessionAction({ rail = false }: { rail?: boolean }) {
           <SquarePen className="size-4" />
           {!rail && (
             <>
-              New session
+              {t("nav.newSession")}
               <Plus className="ml-auto size-3.5 text-muted-foreground" />
             </>
           )}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuLabel>Choose a project</DropdownMenuLabel>
+        <DropdownMenuLabel>{t("nav.chooseProject")}</DropdownMenuLabel>
         {data?.projects.map((p) => (
           <DropdownMenuItem key={p.id} asChild>
             <Link
@@ -55,7 +57,7 @@ export function NewSessionAction({ rail = false }: { rail?: boolean }) {
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem onSelect={add}>
-          <Plus /> Add project
+          <Plus /> {t("nav.addProject")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

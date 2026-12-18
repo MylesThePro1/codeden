@@ -2,6 +2,7 @@ import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contra
 import { errorMessage } from "../errors";
 import { type AgentChoice, type AgentWait, builderWanted, chooseAgent } from "./agent-choice";
 import { baseBranchOf, type FactoryContext } from "./context";
+import { freezeProjectChecks } from "./project-checks";
 import { revertBlocked, revertedName } from "./revert-blocked";
 import { claimSlot } from "./slots";
 
@@ -176,6 +177,8 @@ export async function startQueuedReverts(
       builderProvider: started.provider,
       note: "An agent is writing the revert",
     }));
+    // The revert PR gets the project's checks too, frozen from the main checkout.
+    freezeProjectChecks(ctx, project, ctx.store.item(item.id) ?? item, loop.tuning);
   }
   return next;
 }

@@ -11,6 +11,7 @@ import {
 } from "@/components/settings/settings-ui";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
+import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { useProjectActions } from "@/lib/project-actions";
 import { useSnapshotData } from "@/lib/queries";
 import { SessionsKeepingLevel } from "./sessions-keeping-level";
@@ -28,6 +29,7 @@ export function ProjectSettings({ project }: { project: Project }) {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const globalAutonomy = useSnapshotData<AutonomyLevel>((s) => s.settings.autonomy.default, "auto");
   const { setSessionDefaults } = useProjectActions();
+  const { choose, dialog } = useUnrestrictedConfirm();
   const level = project.autonomy ?? globalAutonomy;
   const inherits = project.defaultProvider === null;
   const toSettings = (
@@ -112,14 +114,23 @@ export function ProjectSettings({ project }: { project: Project }) {
       >
         <Segmented<AutonomyLevel | typeof SETTINGS_DEFAULT>
           value={project.autonomy ?? SETTINGS_DEFAULT}
-          onChange={(v) =>
-            void setSessionDefaults(project, { autonomy: v === SETTINGS_DEFAULT ? null : v })
-          }
+          onChange={(v) => {
+            if (v === SETTINGS_DEFAULT) {
+              void setSessionDefaults(project, { autonomy: null });
+              return;
+            }
+            choose(v, (level) => void setSessionDefaults(project, { autonomy: level }));
+          }}
           options={[
             { value: SETTINGS_DEFAULT, label: "Default" },
-            ...AUTONOMY_LEVELS.map((level) => ({ value: level, label: AUTONOMY[level].short })),
+            ...AUTONOMY_LEVELS.map((level) => ({
+              value: level,
+              label: AUTONOMY[level].short,
+              ...(level === "unrestricted" ? { className: "text-status-failed" } : {}),
+            })),
           ]}
         />
+        {dialog}
         <SessionsKeepingLevel projectId={project.id} level={level} />
       </SettingRow>
       <ProjectTokenSaverRow project={project} />

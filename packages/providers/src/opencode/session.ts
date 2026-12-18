@@ -5,6 +5,7 @@ import {
   PROVIDER_SUSPENDED_MESSAGE,
   PROVIDER_SUSPENDED_NOTICE,
   type ReasoningEffort,
+  type RouterRuntime,
   type RuntimeResponse,
   type SessionOptions,
   type UserInput,
@@ -46,6 +47,10 @@ export interface OpenCodeSessionConfig {
   databaseRetryDelaysMs?: readonly number[];
   /** Timeout of each HTTP request to the server (tests shorten it). */
   requestTimeoutMs?: number;
+  /** Aborting stops a server still starting (the runner's open budget/cancellation, #114). */
+  signal?: AbortSignal;
+  /** The user's routers at boot time (`provider.configure`), as custom providers. */
+  routers?: () => readonly RouterRuntime[];
 }
 
 /**
@@ -123,6 +128,7 @@ export class OpenCodeSession implements ProviderSession {
         cwd: opts.cwd,
         extraRoots: opts.additionalDirectories,
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
+        ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
         ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
@@ -378,12 +384,14 @@ export class OpenCodeSession implements ProviderSession {
       config: openCodeConfig({
         mcpServers: this.opts.mcpServers,
         ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
+        routers: this.config.routers?.() ?? [],
       }),
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
       ...(this.config.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.config.requestTimeoutMs }
         : {}),
+      ...(this.config.signal ? { signal: this.config.signal } : {}),
     });
     try {
       if (this.closed) throw new ProviderSessionError("closed", "Session is closed");

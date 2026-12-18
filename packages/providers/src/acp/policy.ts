@@ -1,5 +1,12 @@
 import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@codeden/contracts";
-import { allowsAtFull, asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
+import {
+  allowsAtFull,
+  asksAtFull,
+  mostSevere,
+  refusesAtUnrestricted,
+  touchesCodeden,
+  unrestrictedRefusal,
+} from "../policy/assessment";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
   classifyCommand,
@@ -15,7 +22,11 @@ import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items
 
 /** What CodeDen does with one `session/request_permission`. */
 export type AcpPolicyDecision =
-  | { kind: "allow" }
+  | {
+      kind: "allow";
+      /** Set when Unrestricted approved this without asking: what to audit (§11.2). */
+      autoApproved?: { action: ApprovalAction; reason: string };
+    }
   | { kind: "deny"; message: string }
   | { kind: "ask"; action: ApprovalAction; reason: string };
 
@@ -29,6 +40,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
       cwd: opts.cwd,
       extraRoots: opts.additionalDirectories,
       ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
+      ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
       ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
       ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
@@ -174,6 +186,8 @@ export class AcpPolicy {
     if (this.isReadOnly) {
       return { kind: "deny", message: `${this.readOnlyPrefix()}: this tool is not allowed.` };
     }
+    // Unrestricted never asks, even for a write CodeDen can't judge.
+    if (this.autonomy === "unrestricted") return this.autoApprove(action, reason);
     if (this.autonomy === "supervised" || action === "file_change") {
       return { kind: "ask", action, reason };
     }
@@ -221,10 +235,25 @@ export class AcpPolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
+    if (this.autonomy === "unrestricted") {
+      // Never asks: the hard refusals are refused, everything else is approved.
+      if (refusesAtUnrestricted(risk)) {
+        return { kind: "deny", message: unrestrictedRefusal(risk) };
+      }
+      return this.autoApprove(risk.action, risk.reason);
+    }
     // A verdict Full allows (#50) runs even for a read/search, which otherwise asks when risky.
     const always = (alwaysRisky && !allowsAtFull(risk)) || asksAtFull(risk);
     if (this.autonomy === "full" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };
+  }
+
+  /** An Unrestricted auto-approval, carrying what the caller records for the audit trail. */
+  private autoApprove(action: ApprovalAction, reason: string): AcpPolicyDecision {
+    return {
+      kind: "allow",
+      autoApproved: { action, reason: `No ask at Unrestricted: ${reason}` },
+    };
   }
 
   private key(call: AcpToolState): string {

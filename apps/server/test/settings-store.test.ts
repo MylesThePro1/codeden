@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SavedTranscriptSearch, Settings } from "@codeden/contracts";
@@ -185,5 +192,28 @@ describe("telling the user about a reset", () => {
     const b = fileResetInboxItem({ file, copy: `${file}.invalid-2`, reason: "x" }, notice);
     expect(a.id).toBe("inbox:file-reset:settings.json.invalid-1");
     expect(a.id).not.toBe(b.id);
+  });
+});
+
+describe("workspaces folder setting (#172)", () => {
+  it("stores an absolute folder outside the home, and refuses relative, home and linked ones", async () => {
+    const store = new SettingsStore(file);
+    const alt = mkdtempSync(join(tmpdir(), "codeden-alt-"));
+    const target = mkdtempSync(join(tmpdir(), "codeden-target-"));
+    try {
+      expect(store.update({ worktrees: { directory: alt } }).worktrees.directory).toBe(alt);
+      expect(onDisk().worktrees.directory).toBe(alt);
+      store.update({ worktrees: { directory: null } });
+      expect(onDisk().worktrees.directory).toBeNull();
+
+      expect(() => store.update({ worktrees: { directory: "relative" } })).toThrow(/absolute/);
+      expect(() => store.update({ worktrees: { directory: dir } })).toThrow(/home folder/);
+      const link = join(alt, "linked-wt");
+      symlinkSync(target, link, "junction");
+      expect(() => store.update({ worktrees: { directory: link } })).toThrow(/folder link/);
+    } finally {
+      await removeTree(alt);
+      await removeTree(target);
+    }
   });
 });

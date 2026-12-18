@@ -1,4 +1,5 @@
 import type {
+  BitbucketRepo,
   GitHubRepo,
   Project,
   ProjectDetection,
@@ -25,6 +26,7 @@ export interface ReconcileFacts {
 }
 
 const label = (r: Pick<GitHubRepo, "owner" | "repo">) => `${r.owner}/${r.repo}`;
+const bbLabel = (r: Pick<BitbucketRepo, "workspace" | "repo">) => `${r.workspace}/${r.repo}`;
 
 /** Same GitHub repository; GitHub owner and repository names are case-insensitive. */
 export function sameGithubRepo(
@@ -33,6 +35,17 @@ export function sameGithubRepo(
 ): boolean {
   return (
     a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase()
+  );
+}
+
+/** Same Bitbucket repository; workspace and repository slugs are case-insensitive. */
+export function sameBitbucketRepo(
+  a: Pick<BitbucketRepo, "workspace" | "repo">,
+  b: Pick<BitbucketRepo, "workspace" | "repo">,
+): boolean {
+  return (
+    a.workspace.toLowerCase() === b.workspace.toLowerCase() &&
+    a.repo.toLowerCase() === b.repo.toLowerCase()
   );
 }
 
@@ -144,6 +157,34 @@ function reconcileRemote(
     return keep("unchanged", `Connected to ${label(project.github)}`);
   }
 
+  const bb = detected.bitbucket;
+  if (project.kind === "bitbucket") {
+    if (!bb) {
+      const remoteUrl = detected.isGitRepo ? detected.remoteUrl : null;
+      return keep(
+        "unchanged",
+        remoteUrl
+          ? `origin now points to ${remoteUrl}, not Bitbucket; Bitbucket features still use ${bbLabel(project.bitbucket)}`
+          : `This folder has no Bitbucket remote on origin any more; Bitbucket features still use ${bbLabel(project.bitbucket)}`,
+      );
+    }
+    if (!sameBitbucketRepo(project.bitbucket, bb)) {
+      return update(
+        { ...project, bitbucket: bb },
+        "bitbucket_changed",
+        `Now connected to ${bbLabel(bb)} (was ${bbLabel(project.bitbucket)})`,
+      );
+    }
+    if (project.bitbucket.remoteUrl !== bb.remoteUrl) {
+      return update(
+        { ...project, bitbucket: { ...project.bitbucket, ...bb } },
+        "bitbucket_changed",
+        `Updated the remote of ${bbLabel(bb)} to ${bb.remoteUrl}`,
+      );
+    }
+    return keep("unchanged", `Connected to ${bbLabel(project.bitbucket)}`);
+  }
+
   if (gh) {
     return update(
       {
@@ -156,16 +197,30 @@ function reconcileRemote(
       `Connected to ${label(gh)}`,
     );
   }
-  if (!detected.isGitRepo) {
-    return keep("unchanged", "Not a git repository yet, so there is no GitHub remote");
+  if (bb) {
+    return update(
+      {
+        ...project,
+        kind: "bitbucket",
+        bitbucket: bb,
+        defaultBranch: project.defaultBranch ?? bb.defaultBranch,
+      },
+      "bitbucket_connected",
+      `Connected to ${bbLabel(bb)}`,
+    );
   }
-  const elsewhere = detected.remoteUrl ? ` (origin is ${detected.remoteUrl}, not GitHub)` : "";
+  if (!detected.isGitRepo) {
+    return keep("unchanged", "Not a git repository yet, so there is no GitHub or Bitbucket remote");
+  }
+  const elsewhere = detected.remoteUrl
+    ? ` (origin is ${detected.remoteUrl}, not GitHub or Bitbucket)`
+    : "";
   if (project.defaultBranch === null && detected.defaultBranch) {
     return update(
       { ...project, defaultBranch: detected.defaultBranch },
       "git_detected",
-      `Found a git repository on ${detected.defaultBranch}; still no GitHub remote on origin${elsewhere}`,
+      `Found a git repository on ${detected.defaultBranch}; still no forge remote on origin${elsewhere}`,
     );
   }
-  return keep("unchanged", `Still no GitHub remote on origin${elsewhere}`);
+  return keep("unchanged", `Still no forge remote on origin${elsewhere}`);
 }
