@@ -61,6 +61,7 @@ Status values:
 | 34 | Prison game systems (PrisonCore, Pickaxe, Gangs, PvP, BlackMarket, Legal, Events, Seasons) | **external** (project code) | Documented architecture patterns and schemas for agents to scaffold in the owner's plugin; CodeDen ships no prison plugin. |
 | 35 | Community and marketing operations | **external**, manual | Docs-only appendix (Discord, voting, content angles, season timeline). CodeDen detects nothing here. |
 | 36 | Romanica reference profile | **external** (docs) | The owner's 6-repo stack as a worked profile: generic builds per repo type when a project is opened, docs only here. No private address, invite or credential in the repository. |
+| 37 | Automation layer (Ashlar, Pterodactyl/PayNow MCP wrappers, skills) | **external** | MCP servers the owner installs or writes, registered through CodeDen's existing MCP rails. CodeDen bundles none of the code and hosts no credentials. |
 
 ## Verified versions (2026-12-16)
 
@@ -108,6 +109,7 @@ Checked against primary sources. "Latest" moves: re-check before copying into a 
 | Wrangler config | `wrangler.json`, `wrangler.jsonc` or `wrangler.toml` (JSON since Wrangler 3.91.0; `wrangler.jsonc` recommended) | developers.cloudflare.com |
 | PrisonTeam/Prison | version **3.3.1**, `spigot-api 1.13.2`, Java **8** toolchain, GPL v3; **no 26.x branch** | repo `gradle.properties`, `libs.versions.toml`, branches |
 | Mojang EULA / Commercial Usage Guidelines | **Could not be fetched in this session** (minecraft.net timed out); the EULA checklist is marked unverified | minecraft.net (attempted) |
+| Ashlar | Paper plugin + Node MCP server with 9 `mc_*` tools; Paper **26.2** tested (build 124), **26.3** tested (build 5, alpha, same jar, `api-version` 26.2), 26.x expected; **Java 25**; no 1.21.x, Folia or Bedrock | CogFlux/ashlar README |
 
 ### Brief claims that did not check out
 
@@ -2047,7 +2049,148 @@ See §12. Romanica specifics: advertise `play.romanica.net` (never a raw IP), ke
 Discord invite links out of the repository, and let the legal-system content angle (§12)
 carry the brand.
 
-## 16. Primary sources
+## 16. Automation layer: MCP presets, wrappers and skills
+
+The automation layer is a set of **external MCP servers the owner installs or writes**,
+plus project skills. CodeDen's side is only its existing MCP configuration rails and its
+checks loop: it bundles none of this code and hosts no credentials. Every wrapper below
+runs in the owner's infrastructure.
+
+### 16.1 Ashlar (live Paper MCP)
+
+Verified from `CogFlux/ashlar` (README, checked 2026-12-17):
+
+- **What it is**: a Paper plugin plus a Node MCP server. The plugin runs inside the
+  existing Paper server (a panel-hosted one works) and talks to the MCP server over a
+  WebSocket; the MCP server is a protocol adapter that can run over stdio or HTTP.
+- **Compatibility (verified)**: Paper **26.2** tested (build 124), Paper **26.3** tested
+  (build 5, alpha channel - the same jar, `api-version` stays 26.2), Paper 26.x expected.
+  **Java 25 required.** Not supported: Minecraft 1.21.x and older, Folia, Bedrock.
+  (So Ashlar is not a Folia option; keep that in mind for Romanica's Folia stack.)
+- **The nine tools**: `mc_status`, `mc_players`, `mc_survey`, `mc_render`, `mc_build`,
+  `mc_inspect`, `mc_snapshot`, `mc_restore`, `mc_command`.
+- **Two install rows**:
+  1. *External plugin*: the owner installs the Ashlar jar in the RomanicaPlugin server's
+     `plugins/`, sets `server.token` (a long random value, never committed), a port, and
+     optional `allowed-ips`, plus `mode: both | mcp | ingame | external`.
+  2. *Node MCP server*: the owner runs it on their machine (`MC_PLUGIN_URL=ws://...`),
+     as a local stdio server or over HTTP.
+- **CodeDen side**: register the MCP server as a preset through the existing MCP
+  configuration rails (the same local stdio Node server mechanics coordinated with the
+  web toolchain session, 665c515e). Never bundle Ashlar code.
+- **Use cases**: survey terrain, render images, build in bulk, inspect exact block data,
+  snapshot/restore regions, run console commands, list entities/players and read server
+  state.
+- **Server-data-as-authority principle**: for block IDs, NBT and state on the current
+  Minecraft version, ask the live server (`mc_inspect`, `mc_status`) instead of trusting
+  a model's training data. The server is the authority; the model's memory is a hint.
+- **Security**: the token authenticates; `allowed-ips` is optional (leave it empty behind
+  a home connection). Never commit `plugins/Ashlar/config.yml`.
+
+### 16.2 Pterodactyl MCP wrapper (template)
+
+A Node MCP server the owner builds and runs in their own infrastructure (no CodeDen code
+is bundled). Tools map to the verified Client API:
+
+| MCP tool | Client API | Dry-run default |
+|---|---|---|
+| `server_power` | `POST /servers/{id}/power` (`start`/`stop`/`restart`/`kill`) | yes for `stop`/`kill` |
+| `server_resources` | `GET /servers/{id}/resources` | read-only |
+| `server_console` | `GET /servers/{id}/websocket` (**WebSocket**, not SSE) | read-only |
+| `files_list` / `files_read` | `GET /files/list`, `GET /files/contents` | read-only |
+| `files_write` | `POST /files/write?file=...` | yes |
+| `files_delete` | `POST /files/delete` | yes |
+| `backups_create` / `backups_list` | `GET/POST /backups` | no |
+| `backups_restore` | `POST /backups/{id}/restore` | **yes, always confirm** |
+
+Rules: the key (`ptlc_`) comes from env only; respect the **256 requests/minute** limit (verified; the brief's 240 was wrong) with caching and batching; a `dry_run` flag defaults to true for destructive tools; power/file-write/backup-restore execute only on an explicit go; take a backup before a deploy; run the deploy loop with **max 3 retries then a human alert**. CodeDen registers it as a preset and hosts no panel credentials.
+
+### 16.3 PayNow MCP wrapper (template)
+
+Tools per the verified Management API groups: products CRUD, coupons, orders,
+subscriptions, gift cards, and a derived revenue summary (aggregate orders - there is no
+single verified "revenue" endpoint). Exact paths are in PayNow's OpenAPI reference, not
+here.
+
+Same rules: `PAYNOW_API_KEY`/`PAYNOW_STORE_ID` from env only, `dry_run` by default, and
+price/product changes are destructive actions that need explicit confirmation. The
+store-GUI P0 verification flow (§12.10) is unchanged by this wrapper.
+
+### 16.4 Mineflayer MCP/testbench row
+
+The MineflayerTestbench HTTP wrapper (§11) exposes bot scripts as an API. Assertions are
+fixed outcomes, not just "no crash": inventory contents, position within tolerance, chat
+text received, balance/rank after an action. That extends the part 2/3 test matrix. Bots
+run on the dev/CI machine only, never on the panel container.
+
+### 16.5 Compile-and-fix loop
+
+What CodeDen actually does (not a new feature): when a session is set to keep going until
+checks pass, `.codeden/project.json` `checks` run after each agent turn
+(`apps/server/src/services/sessions/checks-loop.ts`). A failing check's output is sent
+back to the agent for another round, capped by `maxRounds` (default 3, configurable on the
+session), with `maxConcurrentBuilds` limiting parallel builds. For Gradle, the wrapper
+and JDK gate are in `apps/runner/src/workspace/gradle.ts` and `checks.ts`.
+
+Gradle-specific guidance: read the **first** error from stderr, fix that, rebuild; don't
+chase the last line of a stack trace. Cap the iterations (the `maxRounds` cap exists for
+this reason) and surface the first error in your summary. A dependency-download failure is
+not a code error: stop and report it instead of looping.
+
+### 16.6 Skill files
+
+How this codebase loads project skills (verified in
+`apps/server/src/services/agent-config/catalog.ts`): **`<project>/.claude/skills`** for
+Claude and **`<project>/.agents/skills`** for Codex; user skills live in the home
+equivalents (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`). There is no
+`.codeden/skills` directory.
+
+Documented Romanica skill templates (each a `SKILL.md` with name/description and steps):
+
+| Skill | What it covers |
+|---|---|
+| `plugin-dev` | Paper plugin conventions, module layout, commands, events |
+| `mine-config` | mine YAML format, refill timers, generator usage |
+| `enchant-dev` | enchant class pattern, level curves, EV math |
+| `deploy` | backup → build → upload → start → verify → restore on failure |
+| `test` | Mineflayer matrix, anti-cheat false positives, performance gates |
+| `paynow` | product catalog, delivery commands, webhook flow |
+| `marketing` | wiki SEO, content cadence, server lists |
+| `season-reset` | archive → reset vault → carry-over → announce |
+| `troubleshoot` | console errors, OOM, plugin conflicts |
+
+Plan-before-code pipeline (the documented workflow): recon → plan → deps → implement →
+test → review → docs → report.
+
+### 16.7 Router pattern
+
+Honestly: CodeDen's **PM/orchestrator is the router**. The PM session splits a task into
+specialist sessions - this document's workstreams are the pattern - and each specialist
+runs with its own tools and context.
+
+Romanica roles mapped as session patterns (no new router code in this slice):
+
+| Session role | Job | MCP tools |
+|---|---|---|
+| mine-config | generate and test mines |
+| world-build | survey, build, render | Ashlar |
+| QA | Mineflayer tests, anti-cheat false positives |
+| deployer | Pterodactyl deploy loop | Pterodactyl wrapper |
+| store | PayNow catalog, GUI verification | PayNow wrapper |
+| content | wiki, quests, story |
+| ops | backup, monitoring, season reset | Pterodactyl wrapper |
+
+### 16.8 Safety invariants (every wrapper)
+
+- **Backup before deploy**, verify after (Done/console, plugins list, TPS), **restore on
+  failure**.
+- **`dry_run` by default** for destructive tools: `server_power` stop/kill, file delete,
+  backup restore, product price changes.
+- **Rate-limit** with caching and batching (256/min for the panel).
+- **State snapshot at session start** (plugins, TPS, revenue, members, commits) as recon,
+  so a change can be compared with what it replaced.
+
+## 17. Primary sources
 
 - Paper docs: getting started (Java 25), project setup (Gradle/paper-api), userdev
   (paperweight), Aikar's flags, profiling (spark), Folia support, plugin.yml,
@@ -2069,6 +2212,7 @@ carry the brand.
 - Helios Launcher: dscalzi/HeliosLauncher (MIT, Electron + Node).
 - Cloudflare: developers.cloudflare.com Wrangler configuration (JSON/JSONC/TOML support,
   custom domains).
+- Ashlar: CogFlux/ashlar README (Paper plugin + Node MCP server, tools, compatibility).
 - Oracle Java 25: the `java` man page (`ActiveProcessorCount`) and the G1 GC tuning
   guide (thread ergonomics, heap regions).
 
