@@ -62,7 +62,7 @@ group with its items.
 | F | Fork issues and PRs | `MylesThePro1/codeden` | all | 226/226 |
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
 | H | Everything else: embedded and niche | — | embedded-niche-toolchain | 8/8 |
-| I | Minecraft server pipeline | — | minecraft `de185791` | 52/52 |
+| I | Minecraft server pipeline | — | minecraft `de185791` | 59/59 |
 
 ## A: Upstream issues
 
@@ -1234,6 +1234,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 - PayNow plugin, paynow-gui, Velocity plugin.
 - Store features: subscriptions, coupons, gift cards, gifting, hosted
   store, Management API.
+- Catalog model superseded by I7.2 (store tiers); the payment mechanics stay.
 - Product catalog template.
 
 ### I3.3 Prison systems
@@ -1293,7 +1294,8 @@ Eight groups.
 
 ### I4.4 Store rule
 
-- Cosmetics only.
+- Cosmetics only. **Superseded by I7.2**: the store is now the revenue
+  engine.
 
 ### I4.5 Content gap
 
@@ -1367,6 +1369,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 
 - Cosmetics and convenience versus power.
 - The cape rule.
+- **Superseded by I7.3** (the revised EULA stance).
 
 ### I6.2 Retention
 
@@ -1385,6 +1388,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 ### I6.5 Competitive positioning
 
 - Anti pay-to-win stance, EV math.
+- **Superseded by I7.1 and I7.3** (OP Prison pivot).
 
 ### I6.6 Reliability
 
@@ -1403,6 +1407,57 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 
 - The 5-hour today plan and the 90-day roadmap.
 
+## I7: Owner positioning pivot (OP Prison)
+
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791`. Dated 2026-12-16. Seven groups. It supersedes the anti-P2W
+positioning and the cosmetics-only EULA reading of I3, I4 and I6; those rows
+stay and are marked superseded, not deleted.
+
+### I7.1 Positioning pivot
+
+- Romanica moves from Classic/anti-P2W to **OP Prison**.
+- What changes (store, marketing) and what stays (server stack, progression).
+
+### I7.2 Store tiers (revenue engine)
+
+- **Tier 1**: OP pickaxe enchants and bundles, including the **God Bundle**
+  anchor.
+- **Tier 2**: auto-miners and drones.
+- **Tier 3**: multipliers, boosters, token and gem packs.
+- **Tier 4**: quality of life.
+- **Tier 5**: cosmetics.
+- **Tier 6**: subscriptions, including the **Full OP Monthly** anchor.
+- **Tier 7**: event-limited.
+
+### I7.3 EULA stance (revised)
+
+- Grey-zone items are permitted **only** under the
+  convenience-not-exclusivity mitigation: everything purchasable is also
+  earnable through gameplay, more slowly.
+- Takedown and listing risk is recorded as **owner-accepted**.
+
+### I7.4 Marketing pivot
+
+- Market under the "OP Prison" category with OP content angles.
+
+### I7.5 Revenue projections
+
+- Revenue scenarios are labelled **projections**, not measured results.
+
+### I7.6 Superseded rows
+
+- I3.2 store catalog model → I7.2.
+- I4.4 cosmetics-only store rule → I7.2.
+- I6.1 EULA audit → I7.3.
+- I6.5 anti pay-to-win positioning → I7.1 and I7.3.
+
+### I7.7 Verification and boundaries
+
+- The mitigation and the risk acceptance are owner decisions, not legal
+  advice; they are marked unverified until the owner confirms.
+- Projections are unverified until revenue is measured.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1417,7 +1472,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | F | 226 | 226 | every number found across issues and PRs |
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
-| I | 52 | 52 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 |
+| I | 59 | 59 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 |
 
 ## Unverified register
 
@@ -1451,6 +1506,8 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I6 EULA reading | unverified | Not legal advice; the owner decides | Check with Mojang/Microsoft terms and the owner |
 | I6 retention, break-even and reliability figures | unverified | Brief figures, not measured | Instrument the server and recompute |
 | I6 Prison26 anchor | unverified | Not resolved in this session | Confirm the repository and licence |
+| I7 store tiers, mitigation and takedown risk | owner-accepted | The mitigation is convenience-not-exclusivity (everything is earnable, slower); risk acceptance is the owner's, not legal advice | Owner confirms; check store and platform terms |
+| I7 revenue scenarios | unverified | Labelled projections, not measured | Measure revenue after launch |
 
 ## GitHub enumeration
 
@@ -1515,3 +1572,4 @@ Unverified anchors:
 
 - Authored the A–I frame from live enumeration: A upstream issues, B upstream PRs, C CodeHarden, D ta1kun ports, E owner items, F fork issues, plus G/H/I.
 - G/H/I keep their earlier enumerations: G with G2–G6, H, and I with I2–I6.
+- Added I7, the 2026-12-16 OP Prison positioning pivot, which supersedes the anti-P2W and cosmetics-only rows of I3, I4 and I6 (marked, not deleted).
