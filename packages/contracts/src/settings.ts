@@ -131,6 +131,14 @@ const CustomModelList = z
 export const ACTIVE_TURNS_MAX = 64;
 
 /**
+ * The languages the web UI can be shown in. `en` is the base language and the fallback for
+ * every string a translation doesn't cover yet; `pt-BR` is the first extra language, whose
+ * catalog the web app loads on demand.
+ */
+export const UiLanguage = z.enum(["en", "pt-BR"]);
+export type UiLanguage = z.infer<typeof UiLanguage>;
+
+/**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
  * older files keep working as fields are added.
@@ -140,6 +148,11 @@ export const Settings = z.object({
   appearance: z
     .object({
       theme: z.enum(["system", "dark", "light"]).default("dark"),
+      /**
+       * The web UI's language. The web app uses the browser's language as its initial
+       * default only; once the user picks one, this saved value wins.
+       */
+      language: UiLanguage.default("en"),
     })
     .prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */

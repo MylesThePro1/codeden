@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BitbucketRepo } from "../bitbucket";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
 import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
@@ -117,14 +118,17 @@ export const GitHubRepo = z.object({
 export type GitHubRepo = z.infer<typeof GitHubRepo>;
 
 /**
- * A project. `github` projects get the full issue/PR/evidence flow; `local` projects
- * (no GitHub remote) get sessions, worktrees, checkpoints, diffs and automations only (§9).
- * The kind is detected when the project is added and again later (on server start, after
- * agent turns in local projects, on demand): a folder that gains a GitHub `origin` becomes a
- * `github` project. Losing the remote never downgrades a project on its own.
+ * A project. `github` projects get the full issue/PR/evidence flow; `bitbucket` projects get
+ * the same read-only issue/PR/checks projections from Bitbucket Cloud (writes and the factory
+ * stay GitHub-only in this slice); `local` projects (no forge remote) get sessions, worktrees,
+ * checkpoints, diffs and automations only (§9). The kind is detected when the project is added
+ * and again later (on server start, after agent turns in local projects, on demand): a folder
+ * that gains a forge `origin` becomes that forge's project. Losing the remote never downgrades
+ * a project on its own.
  */
 export const Project = z.discriminatedUnion("kind", [
   z.object({ ...projectBase, kind: z.literal("github"), github: GitHubRepo }),
+  z.object({ ...projectBase, kind: z.literal("bitbucket"), bitbucket: BitbucketRepo }),
   z.object({ ...projectBase, kind: z.literal("local") }),
 ]);
 export type Project = z.infer<typeof Project>;

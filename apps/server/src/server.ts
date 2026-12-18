@@ -355,6 +355,7 @@ async function startOwnedServer(
   services.turnLimit.start();
   services.orchestration.start();
   services.github.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
+  services.bitbucket.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
   // A folder may have gained a git checkout or a GitHub remote while CodeDen was away.
   services.redetector.start();
   services.usage.start();
@@ -371,6 +372,7 @@ async function startOwnedServer(
   services.autoRetry.start();
   services.limited.start();
   services.checksLoop.start();
+  services.hooksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
@@ -538,6 +540,7 @@ async function startOwnedServer(
       services.turnLimit.stop();
       services.orchestration.stop();
       services.github.stop();
+      services.bitbucket.stop();
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
       services.usage.stop();
@@ -553,6 +556,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.limited.stop();
       services.checksLoop.stop();
+      services.hooksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();

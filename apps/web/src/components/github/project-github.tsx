@@ -111,22 +111,27 @@ function ListBox({ children, empty }: { children: React.ReactNode[]; empty: stri
   );
 }
 
-/** Project GitHub tab (§9): pull requests and issues with labels, status and checks. */
+/**
+ * Project forge tab (§9): pull requests and issues with labels, status and checks. GitHub is
+ * the full flow; Bitbucket shares the read-only projections (its PR rows open on Bitbucket,
+ * whose details and writes are Phase 2).
+ */
 export function ProjectGithub({ project }: { project: Project }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [state, setState] = useState<GithubState>("open");
   const [openPr, setOpenPr] = useState<GithubPr | null>(null);
-  const github = project.kind === "github";
+  const forge = project.kind === "github" || project.kind === "bitbucket";
+  const bitbucket = project.kind === "bitbucket";
   const prs = useQuery({
     queryKey: ["github", "prs", project.id, state],
     queryFn: () => client.github.prs(project.id, state),
-    enabled: github,
+    enabled: forge,
   });
   const issues = useQuery({
     queryKey: ["github", "issues", project.id, state],
     queryFn: () => client.github.issues(project.id, state),
-    enabled: github,
+    enabled: forge,
   });
   const sync = useMutation({
     mutationFn: () => client.github.sync(project.id),
@@ -134,7 +139,7 @@ export function ProjectGithub({ project }: { project: Project }) {
     onError: (e) => toast.error("Sync failed", { description: e.message }),
   });
 
-  if (!github) {
+  if (!forge) {
     return <GithubUnavailable localOnly action={<CheckRemoteButton projectId={project.id} />} />;
   }
   const connection = prs.data?.connection ?? issues.data?.connection;
@@ -210,7 +215,12 @@ export function ProjectGithub({ project }: { project: Project }) {
         ) : (
           <ListBox empty="No pull requests.">
             {(prs.data?.prs ?? []).map((pr) => (
-              <PrRow key={pr.id} pr={pr} onOpen={() => setOpenPr(pr)} staleSince={staleSince} />
+              <PrRow
+                key={pr.id}
+                pr={pr}
+                onOpen={() => (bitbucket ? platform.openExternal(pr.url) : setOpenPr(pr))}
+                staleSince={staleSince}
+              />
             ))}
           </ListBox>
         )}
@@ -227,7 +237,7 @@ export function ProjectGithub({ project }: { project: Project }) {
           </ListBox>
         )}
       </section>
-      <Dialog open={Boolean(openPr)} onOpenChange={(o) => !o && setOpenPr(null)}>
+      <Dialog open={!bitbucket && Boolean(openPr)} onOpenChange={(o) => !o && setOpenPr(null)}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>Pull request #{openPr?.number}</DialogTitle>

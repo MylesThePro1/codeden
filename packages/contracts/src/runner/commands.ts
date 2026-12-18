@@ -10,8 +10,14 @@ import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
+import { HOOK_OUTPUT_LIMIT } from "../hooks";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, MinecraftSmokeConfig, ProjectConfigFile } from "../project-config";
+import {
+  CHECK_MAX_TIMEOUT_SEC,
+  HOOK_MAX_TIMEOUT_SEC,
+  MinecraftSmokeConfig,
+  ProjectConfigFile,
+} from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -398,6 +404,28 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
   /**
+   * Run one project hook command (§9.1) in the session's working directory and report how it
+   * ended, with the end of its combined output. Hooks are not checks: they hold no check slot
+   * and produce no check card. One hook runs per session at a time; `hook.cancel` and
+   * `session.stop` kill it. Fails with `cwd_missing` when the folder is gone and `hook_running`
+   * when the session already runs one.
+   */
+  z.object({
+    name: z.literal("hook.run"),
+    sessionId: Id,
+    cwd: z.string().min(1),
+    command: z.string().min(1).max(2000),
+    /** Kill the command's process tree after this long. */
+    timeoutMs: z
+      .int()
+      .positive()
+      .max(HOOK_MAX_TIMEOUT_SEC * 1000),
+    /** Add `CI=true` as agent sessions get it (§4.2). Default true. */
+    ciEnv: z.boolean().optional(),
+  }),
+  /** Kill the session's running hook, if any (`cancelled` says whether one ran). */
+  z.object({ name: z.literal("hook.cancel"), sessionId: Id }),
+  /**
    * Start a background command (#86) in the session's folder and answer at once with its
    * snapshot: the runner owns the process tree and emits `background.completed` when it ends,
    * however many turns later. Fails with `cwd_missing` when the folder is gone and
@@ -636,6 +664,18 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  "hook.run": z.object({
+    /** Null when it was killed (timed out, cancelled) or couldn't start. */
+    exitCode: z.int().nullable(),
+    timedOut: z.boolean(),
+    cancelled: z.boolean(),
+    durationMs: z.int().nonnegative(),
+    /** The end of its combined output, at most `HOOK_OUTPUT_LIMIT` characters. */
+    output: z.string().max(HOOK_OUTPUT_LIMIT),
+    /** The output was longer than `output`. */
+    truncated: z.boolean(),
+  }),
+  "hook.cancel": z.object({ cancelled: z.boolean() }),
   "background.start": BackgroundCommand,
   "background.poll": BackgroundCommand,
   "background.stop": BackgroundCommand,

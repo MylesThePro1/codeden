@@ -21,11 +21,13 @@ import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import { linkedComponent } from "../../paths";
+import { projectSkillsNote } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
 import type { DecisionsService } from "../decisions";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -43,6 +45,7 @@ import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
 import type { SessionRepo } from "./repo";
+import { repoMapNote } from "./repo-map";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { clearStartStep, setStartStep } from "./start-progress";
@@ -853,7 +856,14 @@ export class SessionLauncher {
     // Durable project memory (#84) rides the base prompt: it only has to reach the first
     // prompt, unlike the token saver note, which must hold for the whole conversation.
     const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
-    const withMemory = memory ? `${base}\n\n${memory}` : base;
+    const skills = projectSkillsNote(session.cwd);
+    // The repository map is opt-in per project: it costs time at every start (measured in
+    // `docs/competitive-gaps.md` §13), so only a project that asked for it pays.
+    const map =
+      session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
+        ? repoMapNote(session.cwd)
+        : null;
+    const withMemory = [base, memory, skills, map].filter(Boolean).join("\n\n");
     const decisions = this.decisionsPrompt(session.projectId);
     const withDecisions = decisions ? `${withMemory}\n\n${decisions}` : withMemory;
     const settings = this.deps.tokenSaver?.();

@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { useBrowserAutoOpen } from "@/components/workbench/browser-auto-open";
 import { RightPanel } from "@/components/workbench/right-panel";
 import { TerminalDrawer } from "@/components/workbench/terminal-drawer";
+import { useT } from "@/lib/i18n";
 import { useSession, useSnapshot } from "@/lib/queries";
 import { hasRightPanel } from "@/lib/session-workspace";
 import { useViewport } from "@/lib/viewport";
@@ -53,6 +54,7 @@ function useFirstRunRedirect() {
  * full-screen sheet; touch tablets in landscape keep the icon rail and an overlay panel.
  */
 export function AppShell() {
+  const t = useT();
   const layout = useLayoutStore();
   const viewport = useViewport();
   const setNavOpen = useUiStore((s) => s.setNavOpen);
@@ -81,7 +83,7 @@ export function AppShell() {
         ))}
       {!inlineSidebar ? null : !collapsed ? (
         <ResizeHandle
-          label="Resize sidebar"
+          label={t("shell.resizeSidebar")}
           value={layout.sidebarWidth}
           direction={1}
           onResize={layout.setSidebarWidth}
@@ -101,7 +103,7 @@ export function AppShell() {
             className="flex shrink-0 items-center justify-center gap-2 border-b bg-sidebar px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <Minimize2 className="size-3.5" />
-            Exit focus <Hotkey keys="Alt Shift F" />
+            {t("shell.exitFocus")} <Hotkey keys="Alt Shift F" />
           </button>
         )}
         <div className="flex min-h-0 flex-1 flex-col">
@@ -111,7 +113,7 @@ export function AppShell() {
           <>
             <ResizeHandle
               orientation="horizontal"
-              label="Resize terminal"
+              label={t("shell.resizeTerminal")}
               value={layout.drawerHeight}
               direction={-1}
               onResize={layout.setDrawerHeight}
@@ -132,8 +134,10 @@ export function AppShell() {
             className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none md:data-[side=right]:w-[min(42rem,85vw)]"
             data-testid="right-sheet"
           >
-            <SheetTitle className="sr-only">Session panel</SheetTitle>
-            <SheetDescription className="sr-only">Diff, files, browser and more</SheetDescription>
+            <SheetTitle className="sr-only">{t("shell.sessionPanel")}</SheetTitle>
+            <SheetDescription className="sr-only">
+              {t("shell.sessionPanelDescription")}
+            </SheetDescription>
             <RightPanel sessionId={panel} width="100%" />
           </SheetContent>
         </Sheet>
@@ -141,7 +145,7 @@ export function AppShell() {
       {panel && !focused && !viewport.sheetPanels && layout.rightOpen && (
         <>
           <ResizeHandle
-            label="Resize panel"
+            label={t("shell.resizePanel")}
             value={layout.rightWidth}
             direction={-1}
             onResize={layout.setRightWidth}
