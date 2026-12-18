@@ -194,7 +194,8 @@ adding a second diagnostics surface.
 | Side chats, stash view, `#` mentions, pooled limits, multi-account providers, stacked PRs | this document §4 | planned; no issue yet |
 
 The DX/UX deep-dive items (hunk review, per-tool permissions, follow mode, profiles, watch
-mode, `/init`, local-model detection) and its P3 decision rows are in §7.
+mode, `/init`, local-model detection) and its P3 decision rows are in §7. Connections are
+mapped in §8, and config depth, onboarding and feedback-loop surfaces in §9.
 
 No upstream issue, PR or comment was posted from this work.
 
@@ -382,3 +383,45 @@ parser) or the issue-tracker seam. Supporting it would mean a workspace provider
 `p4` workspaces, syncs and shelved changes onto sessions and checkpoints, and it has no public
 API surface like GitHub's. Not built, not scheduled; teams on Perforce should keep CodeDen on a
 git mirror or a git-backed project.
+
+## 9. Config depth, onboarding and feedback loops (owner brief part 3)
+
+Equivalence first: what the fork already does is listed before any gap. Nothing here is
+implemented in this PR; the rows say what exists, what is a design row and which session owns
+the missing mechanics.
+
+### Rules and configuration depth
+
+| Item | Fork today | Disposition |
+|---|---|---|
+| `AGENTS.md` support per agent | Memory marks `AGENTS.md` **All agents** (`docs/agent-config.md:17`), and Codex reads it natively; the catalog shows and edits it for Claude and Codex (`apps/server/src/services/agent-config/catalog.ts:45-59`). Each provider CLI decides how it loads it (Claude through an import or where no `CLAUDE.md` applies). | **Partial.** One shared file, no per-agent override matrix. |
+| Per-directory hierarchical `AGENTS.md` | Nested `AGENTS.md`/`CLAUDE.md` files are discovered (`apps/server/src/services/agent-config/discovery.ts:154`, `docs/agent-config.md:14`). | **Exists.** |
+| Inheritance (global → project → directory) and precedence | All memory files are loaded together; the provider defines precedence. CodeDen documents the order (`docs/agent-config.md`, "Rules files from other tools"). | **Partial.** Documented, not enforced by CodeDen. |
+| Rule-conflict detection | None. The only conflicts are editing ones (a file changed since it was loaded, `apps/server/src/services/agent-config/files.ts:117`); two rule files saying opposite things are not checked. | **Gap / design row.** A conflict view would compare loaded rules per provider, which needs the provider's own parse rules; not cheap. |
+| Per-agent overrides | None. A profile with its own rules/MCP/tools does not exist (ties the agent-profiles row in §7). | **Gap.** Needs the profiles entity first. |
+| Rule templates for project types | None. Starter checks and project templates are the starter-checks work (#103/#237); this audit only records the dependency. | **Design row**, coordinate #103/#237. |
+| Rule versioning | The rules are files in the repository, so git is the version history. CodeDen keeps no separate copy. | **Exists (row).** |
+| Rule testing via evals | No eval harness for rules in this fork. | **Cross-ref extensibility session**, no build here. |
+
+### Onboarding and UX
+
+| Item | Fork today | Disposition |
+|---|---|---|
+| `/init` generator | No CodeDen-side `/init`; a provider's own `/init` may appear when it reports the command. | **Gap**, cheap candidate (§7 P1). |
+| Setup wizard | Exists: three steps, "Check your tools", "Voice & notifications", "First project" (`apps/web/src/routes/setup.tsx:21`), backed by the setup checks. | **Exists.** |
+| Template projects | None: adding a project starts from a folder or a clone (`apps/server/src/services/projects/project-service.ts:117`), with no template gallery. | **Design row.** |
+| Guided first tasks | None: setup ends at the first project, with no checklist of tasks inside it. | **Design row.** |
+| In-app searchable docs | None: the docs are Markdown in the repository; the UI has no docs viewer or search. Command palette entries are actions, not documentation. | **Gap.** |
+| Command palette and keyboard shortcuts | Exists: `mod+k` palette (`apps/web/src/components/shell/command-palette.tsx`), 22 shortcuts grouped General/Navigation/Panels/Composer (`apps/web/src/lib/shortcuts.ts:34-56`), `?` opens the list. | **Exists.** Audit finds no missing core action; the gap is documentation (above). |
+| Notification center and activity feed | The Inbox is the notification center (`docs/orchestration.md:171`), with toasts, opt-in browser notifications and desktop notifications. `/api/activity` is a status read-model for the desktop app (`apps/server/src/routes/api.ts:81`, `ActivitySummary` in `packages/contracts/src/desktop.ts:19`), not a user-facing feed. | **Partial, status surfaces only.** The diagnostics read-model belongs to the extensibility session; do not duplicate it. |
+| Multi-window | The web UI is multi-tab/window by nature; the desktop app owns one window (`apps/desktop/src/main/window.ts:43`). | **Equivalence for web; partial for desktop.** |
+
+### Feedback loops (UX surface)
+
+| Item | Fork today | Disposition |
+|---|---|---|
+| Correction capture | No product surface for "that answer was wrong, here is the correction". The only correction loop is `delegate_task`'s schema-correction turn (`apps/server/src/services/delegate/delegate-text.ts:60`). | **Design row** on the extensibility session's memory/feedback data; no separate data model here. |
+| Session replay / annotation UI | No replay or annotation. The transcript is searchable and checkpoints restore code, but there is no timeline replay or comment-on-turn surface. | **Design row**, same ownership. |
+
+No new issue was filed for these: the design rows depend on the extensibility session's data model and on #103/#237 for templates, so they are recorded here as cross-refs rather than as parallel work.
+
