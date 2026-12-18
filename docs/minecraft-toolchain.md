@@ -2143,7 +2143,9 @@ How this codebase loads project skills (verified in
 `apps/server/src/services/agent-config/catalog.ts`): **`<project>/.claude/skills`** for
 Claude and **`<project>/.agents/skills`** for Codex; user skills live in the home
 equivalents (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`). There is no
-`.codeden/skills` directory.
+`.codeden/skills` directory. OpenCode also supports skills (its adapter reports
+`skills: true`) and discovers them through its own server config - the exact project
+path for OpenCode is **not verified here**.
 
 Documented Romanica skill templates (each a `SKILL.md` with name/description and steps):
 
