@@ -87,13 +87,15 @@ export function modelInfoFromOpenCode(
 
 /**
  * The usable models as `ModelInfo`, the default first, then grouped by provider in OpenCode's
- * order. Duplicate ids keep their first entry.
+ * order. Duplicate ids keep their first entry. `unavailable` marks models whose sub-provider
+ * has its own named problem (an unreachable router), over the connected check.
  */
 export function openCodeModelList(
   models: readonly OcModel[],
   providers: readonly OcProvider[],
   defaultModel?: Pick<OcModel, "id" | "providerID"> | null,
   connected?: readonly string[],
+  unavailable: Readonly<Record<string, ModelInfo["unavailable"]>> = {},
 ): ModelInfo[] {
   const names = new Map(providers.map((p) => [p.id, p.name ?? p.id]));
   const usable = new Set(usableSubProviders(providers, connected));
@@ -105,19 +107,15 @@ export function openCodeModelList(
     const id = modelId(m);
     if (seen.has(id)) continue;
     seen.add(id);
-    out.push(
-      modelInfoFromOpenCode(
-        m,
-        names.get(m.providerID),
-        id === defaultId,
-        usable.has(m.providerID)
-          ? undefined
-          : {
-              reason: `${m.providerID} is not connected in OpenCode`,
-              fixCommand: LOGIN_FIX_COMMAND,
-            },
-      ),
-    );
+    const blocked =
+      unavailable[m.providerID] ??
+      (usable.has(m.providerID)
+        ? undefined
+        : {
+            reason: `${m.providerID} is not connected in OpenCode`,
+            fixCommand: LOGIN_FIX_COMMAND,
+          });
+    out.push(modelInfoFromOpenCode(m, names.get(m.providerID), id === defaultId, blocked));
   }
   const providerOrder = [...new Set(out.map((m) => m.id.split("/")[0]))];
   return out.sort((a, b) => {

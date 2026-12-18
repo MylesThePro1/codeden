@@ -17,13 +17,14 @@ import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
+import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { budgetExceeded } from "./factory/policy";
-import { runnerAudit } from "./factory/runner-audit";
+import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
@@ -33,6 +34,7 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -44,10 +46,12 @@ import {
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { Checkout } from "./preview/checkout";
 import { FactoryPreviews } from "./preview/preview";
+import { readProjectConfig } from "./projects/project-config";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
 import { findModel } from "./providers/model-choice";
+import { RouterService } from "./routers/router-service";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -59,6 +63,7 @@ import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
@@ -83,6 +88,7 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
+import { MinecraftToolchain } from "./toolchains/minecraft";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -92,6 +98,7 @@ import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { DictationHints } from "./voice/hints/dictation-hints";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
+import { LocalTtsService, type LocalTtsServiceDeps } from "./voice/local-tts/local-tts-service";
 import { VoiceService } from "./voice/voice-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
@@ -136,6 +143,11 @@ export interface ServicesOptions {
     LocalSttServiceDeps,
     "fetch" | "platform" | "runtimePins" | "models" | "loadRuntime" | "idleUnloadMs"
   >;
+  /** Local Kokoro downloads and runtime (tests serve fixtures and inject a fake runtime). */
+  localTts?: Pick<
+    LocalTtsServiceDeps,
+    "fetch" | "platform" | "runtimePins" | "models" | "sharedFiles" | "loadKokoro" | "idleUnloadMs"
+  >;
   /** Orchestration seams and timings (§8): GitHub and automation ports, wake debounce. */
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
   /** GitHub API transport and poll intervals (tests point them at a fake GitHub). */
@@ -168,11 +180,14 @@ export interface ServicesOptions {
     DelegateServiceDeps,
     "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
   >;
+  /** Routers (Settings → Providers → Routers): HTTP for discovery and the runner notice. */
+  routers?: { fetch?: typeof fetch; onChanged?: () => void };
   log?: (message: string) => void;
 }
 
 /** Every application service, wired together. Routes and the realtime hub use these. */
 export interface AppServices {
+  decisions: DecisionsService;
   db: Db;
   store: EventStore;
   settings: SettingsStore;
@@ -186,6 +201,8 @@ export interface AppServices {
   secrets: SecretStore;
   utility: UtilityService;
   projects: ProjectService;
+  /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
+  minecraftToolchain: MinecraftToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -204,6 +221,8 @@ export interface AppServices {
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
+  /** Staged/durable project memory and its pre-compaction flush (#84). */
+  memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
@@ -217,6 +236,8 @@ export interface AppServices {
   voice: VoiceService;
   /** Local Whisper: runtime and model downloads, and transcription (§11.3). */
   localStt: LocalSttService;
+  /** Local Kokoro: runtime and model downloads, and speech synthesis on the CPU (§11.3). */
+  localTts: LocalTtsService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
   cliUpdates: CliUpdateService;
@@ -267,6 +288,8 @@ export interface AppServices {
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
+  /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
+  routers: RouterService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -309,6 +332,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   let sessions: SessionService | undefined;
   let limited: SessionLimited | undefined;
+  const decisions = new DecisionsService({ db: opts.db, projects });
   const inbox = new InboxService(
     opts.db,
     opts.store,
@@ -325,6 +349,21 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
+  // The memory flush (#84): utility one-shots through the home runner (the shared OpenCode
+  // server included), its model gated at flush time; settings/providers read fresh per flush.
+  const memory = new MemoryService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    settings: () => opts.settings.get(),
+    providers: () => opts.runner.providers(),
+    oneShot: runnerMemoryOneShot(opts.runner),
+    // `usage` is created below; the flush only reads it when a compaction runs, by then it exists.
+    rateLimitWindows: () => usage.rateLimitWindows(),
+    inbox,
+    log: opts.log,
+  });
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
@@ -336,6 +375,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     () => resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
   );
   const launcher = new SessionLauncher({
+    decisions,
     allocated: (path) => {
       meter.invalidate(path);
       worktreeCleanup.storage.invalidateReport();
@@ -369,6 +409,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
       return {
@@ -419,11 +460,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     questions,
     tokens: mcpTokens,
     utility,
+    memory,
     sandboxes,
     projectChecks: redetector,
     turnLimit,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
+  });
+  // One set of heavy-build slots per project: session checks and the factory's merge-gate
+  // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.
+  const buildLanes = new BuildLanes((projectId) => {
+    try {
+      const project = projects.get(projectId);
+      return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+    } catch {
+      return DEFAULT_BUILD_LIMIT;
+    }
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -439,6 +491,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    lanes: buildLanes,
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
@@ -547,6 +600,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.localStt,
     log: opts.log,
   });
+  const localTts = new LocalTtsService({
+    runtimeDir: join(opts.paths.deps, "tts"),
+    modelsDir: join(opts.paths.models, "tts"),
+    settings: opts.settings,
+    ...opts.localTts,
+    log: opts.log,
+  });
   const automations = new AutomationService({
     db: opts.db,
     store: opts.store,
@@ -630,6 +690,14 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const routers = new RouterService({
+    settings: opts.settings,
+    store: opts.store,
+    secrets: opts.secrets,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.routers?.onChanged ? { onChanged: opts.routers.onChanged } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
     repo: sessionRepo,
@@ -669,6 +737,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
+    runCheck: runnerCheck(sessionRepo, runners, sandboxes),
+    lanes: buildLanes,
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
     log: opts.log,
@@ -756,6 +826,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   const limitedService = limited;
   const services: AppServices = {
+    decisions,
     db: opts.db,
     store: opts.store,
     settings: opts.settings,
@@ -766,6 +837,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     utility,
     projects,
+    minecraftToolchain: new MinecraftToolchain({ exec }),
     redetector,
     sessionRepo,
     sessions,
@@ -783,6 +855,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     inbox,
+    memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,
       repo: sessionRepo,
@@ -843,6 +916,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       ...opts.voice,
     }),
     localStt,
+    localTts,
     setup,
     claudeSdk,
     usage,
@@ -884,6 +958,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     providerHistory,
+    routers,
     checksLoop,
     goalLoop,
     backgrounds,

@@ -234,6 +234,14 @@ describe("agent configuration API", () => {
       content: "x",
     });
     expect(git.status).toBe(403);
+    // NTFS does not tell `.GIT` from `.git`.
+    const gitCase = await h.api("PUT", "/agent-config/file", {
+      root: "project",
+      projectId: h.projectId,
+      path: ".GIT/CLAUDE.md",
+      content: "x",
+    });
+    expect(gitCase.status).toBe(403);
   });
 
   it("edits MCP servers in .mcp.json, ~/.claude.json and config.toml, with previews", async () => {

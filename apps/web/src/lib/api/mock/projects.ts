@@ -18,10 +18,17 @@ type MockProjectApi = Pick<
   | "refreshProject"
   | "disconnectGithub"
   | "archiveProject"
+  | "deleteProjectFolder"
 >;
 
 const NOT_GITHUB =
   "Docker sandboxes need a GitHub project: each container clones the repository from GitHub";
+
+/** `owner/repo` from a GitHub clone URL (`https://github.com/o/r(.git)`, `git@github.com:o/r`). */
+function githubFrom(url: string): { owner: string; repo: string } | null {
+  const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url.trim());
+  return m?.[1] && m[2] ? { owner: m[1], repo: m[2] } : null;
+}
 
 /** The mock machine has Docker; a local project still can't use it. */
 function mockBackends(project?: Project): BackendStatus[] {
@@ -70,7 +77,9 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           .slice(0, 40) || "project";
       const now = new Date().toISOString();
       const last = Math.max(-1, ...world.snapshot.projects.map((p) => p.sortOrder));
-      const project: Project = {
+      // Like the server: a clone from GitHub is a GitHub project (the URL names the remote).
+      const github = source.type === "clone" ? githubFrom(source.url) : null;
+      const base: Project = {
         id: uid("p"),
         kind: "local",
         name,
@@ -96,6 +105,18 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         updatedAt: now,
         archivedAt: null,
       };
+      const project: Project = github
+        ? {
+            ...base,
+            kind: "github",
+            github: {
+              owner: github.owner,
+              repo: github.repo,
+              remoteUrl: `https://github.com/${github.owner}/${github.repo}.git`,
+              defaultBranch: "main",
+            },
+          }
+        : base;
       world.emitDomain({ type: "project.created", sessionId: null, payload: { project } });
       return later(
         {
@@ -103,8 +124,15 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           detected: {
             isGitRepo: true,
             gitRoot: path,
-            remoteUrl: null,
-            github: null,
+            remoteUrl: github ? `https://github.com/${github.owner}/${github.repo}.git` : null,
+            github: github
+              ? {
+                  owner: github.owner,
+                  repo: github.repo,
+                  remoteUrl: `https://github.com/${github.owner}/${github.repo}.git`,
+                  defaultBranch: "main",
+                }
+              : null,
             defaultBranch: "main",
             currentBranch: "main",
             packageManager: "pnpm" as const,
@@ -207,6 +235,42 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         );
       }
       world.emitDomain({ type: "project.archived", sessionId: null, payload: { projectId } });
+      return later(undefined, 80);
+    },
+
+    async deleteProjectFolder(id, confirmation) {
+      const project = find(id);
+      // The mock has no disk: these mirror the server's checks, then the folder is "gone".
+      if (project.kind !== "local") {
+        throw new ApiRequestError(
+          409,
+          "project_not_local",
+          `${project.name} is a GitHub project. Disconnect GitHub first, or archive it.`,
+        );
+      }
+      if (project.archivedAt) {
+        throw new ApiRequestError(409, "project_archived", "This project is already archived.");
+      }
+      if (confirmation !== project.name) {
+        throw new ApiRequestError(
+          400,
+          "delete_confirmation_mismatch",
+          "Type the project name exactly to confirm deletion.",
+        );
+      }
+      if (world.snapshot.sessions.some((s) => s.projectId === id && isActiveSession(s))) {
+        throw new ApiRequestError(
+          409,
+          "project_has_active_sessions",
+          "Sessions of this project are still working or waiting to start. Stop them first.",
+        );
+      }
+      world.emitDomain({
+        type: "project.folder_deleted",
+        sessionId: null,
+        payload: { projectId: id, path: project.path, outcome: "complete", remaining: 0 },
+      });
+      world.emitDomain({ type: "project.archived", sessionId: null, payload: { projectId: id } });
       return later(undefined, 80);
     },
   };

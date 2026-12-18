@@ -1,7 +1,9 @@
 import {
+  ApplyProjectTypeRequest,
   ArchivedSessionsQuery,
   CreateProjectRequest,
   checksOf,
+  DeleteProjectFolderRequest,
   type ProjectChecksResponse,
   ProjectCommandsQuery,
   ReorderProjectsRequest,
@@ -14,6 +16,7 @@ import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { listFolderFiles } from "../services/files/session-files";
 import { inspectProjectConfig } from "../services/projects/project-config";
+import { applyStarterSnippet, projectTypeSuggestion } from "../services/projects/project-type";
 import { archivedSessionsPage } from "../services/sessions/archived";
 import { jsonBody, queryOf } from "./validate";
 
@@ -61,13 +64,32 @@ export function projectRoutes(s: AppServices) {
       ),
     )
     .get("/:id/checks", (c) => {
-      const { config, problems } = inspectProjectConfig(s.projects.get(c.req.param("id")).path);
-      return c.json<ProjectChecksResponse>({ checks: checksOf(config), problems });
+      const path = s.projects.get(c.req.param("id")).path;
+      const { config, problems } = inspectProjectConfig(path);
+      return c.json<ProjectChecksResponse>({
+        checks: checksOf(config),
+        problems,
+        suggestion: projectTypeSuggestion(path),
+      });
+    })
+    .post("/:id/project-type/apply", jsonBody(ApplyProjectTypeRequest), (c) => {
+      const { snippet, replaceChecks } = c.req.valid("json");
+      const path = s.projects.get(c.req.param("id")).path;
+      const config = applyStarterSnippet(path, snippet, { replaceChecks });
+      return c.json<ProjectChecksResponse>({
+        checks: checksOf(config),
+        problems: inspectProjectConfig(path).problems,
+        suggestion: projectTypeSuggestion(path),
+      });
     })
     .post("/:id/refresh", async (c) => c.json(await s.redetector.refresh(c.req.param("id"))))
     .post("/:id/disconnect-github", async (c) =>
       c.json(await s.projects.disconnectGithub(c.req.param("id"))),
     )
+    .post("/:id/delete-folder", jsonBody(DeleteProjectFolderRequest), (c) => {
+      s.projects.deleteFolder(c.req.param("id"), c.req.valid("json").confirmation, s.paths.home);
+      return c.json({ ok: true as const });
+    })
     .delete("/:id", (c) => {
       s.projects.archive(c.req.param("id"));
       return c.json({ ok: true as const });

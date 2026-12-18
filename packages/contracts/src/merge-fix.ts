@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubPrRef, Id, Timestamp } from "./common";
+import { pathKey } from "./path-names";
 
 /**
  * Autogo merge-conflict fixing (#130): when the owner clicks Merge on a PR GitHub reports as
@@ -129,9 +130,19 @@ export const MERGE_FIX_PROTECTED_RULES: readonly MergeFixProtectedRule[] = [
   },
 ];
 
-/** Normalise a path for stop-list matching: forward slashes, no leading `./`, lower case. */
+/**
+ * A path in the form the stop-list compares: as the file system names it (separators unified,
+ * `.`/`..` resolved, no trailing slash), folded since a conflict path is checked for a stop on
+ * every platform and matching more can only stop a fixer.
+ */
 function normPath(path: string): string {
-  return path.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  return pathKey(path, { foldCase: true });
+}
+
+/** True when `norm` is `prefix` or under it. */
+function underPrefix(norm: string, prefix: string): boolean {
+  const at = normPath(prefix);
+  return norm === at || norm.startsWith(`${at}/`);
 }
 
 /** The stop rules one path matches (usually none, occasionally more than one migration rule). */
@@ -140,8 +151,8 @@ export function mergeFixProtectedRulesFor(path: string): MergeFixProtectedRule[]
   const padded = `/${norm}`;
   return MERGE_FIX_PROTECTED_RULES.filter(
     (r) =>
-      (r.prefix !== undefined && norm.startsWith(r.prefix)) ||
-      (r.path !== undefined && norm === r.path) ||
+      (r.prefix !== undefined && underPrefix(norm, r.prefix)) ||
+      (r.path !== undefined && norm === normPath(r.path)) ||
       (r.contains !== undefined && padded.includes(r.contains)),
   );
 }

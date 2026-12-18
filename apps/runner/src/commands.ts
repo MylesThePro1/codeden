@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   McpLinkResponse,
+  RouterRuntime,
   RunnerBackendId,
   RunnerCommand,
   RunnerCommandResult,
@@ -68,6 +69,8 @@ export interface RunnerCore {
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
   /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
   configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
+  /** Apply the server's routers to the provider adapters (`provider.configure`). */
+  configureRouters?: (routers: readonly RouterRuntime[]) => void;
   /**
    * Managed workspaces roots (#172): `<home>/wt` plus any configured folder,
    * from `CODEDEN_WORKTREES` at startup and `runner.configure` pushes.
@@ -104,6 +107,9 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
           link: command.mcpLink ?? false,
         }),
       };
+    case "provider.configure":
+      core.configureRouters?.(command.routers);
+      return {};
     case "runner.shutdown":
       core.shutdown();
       return {};

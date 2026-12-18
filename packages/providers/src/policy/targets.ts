@@ -20,10 +20,10 @@ import {
   type PathContext,
   providerPath,
   resolveAgainst,
-  SHELL_DRIVES,
 } from "./paths";
 import { projectConfigWrite } from "./project-config";
 import { loginRisk, touchesProviderLogin } from "./provider-logins";
+import { SHELL_DRIVES } from "./ps-variables";
 import { braceAlternatives } from "./secrets";
 import type { ShellDialect } from "./shell";
 import type { Input } from "./stdin-scripts";

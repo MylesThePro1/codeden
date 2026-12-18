@@ -1,4 +1,5 @@
 import type {
+  RouterRuntime,
   RunnerBackendId,
   RunnerConnectionStatus,
   RunnerRecord,
@@ -60,6 +61,8 @@ export interface RunnerHubOptions {
   idleSuspendMemoryReserveMiB?: () => number | undefined;
   /** Managed workspaces roots (#172), pushed to the home runner only. */
   worktreeRoots?: () => readonly string[] | undefined;
+  /** The user's routers (with their keys), pushed to each runner and after each change. */
+  routers?: () => Promise<readonly RouterRuntime[]>;
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -166,6 +169,7 @@ export class RunnerHub implements RunnerRouter {
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
       worktreeRoots: record.home ? this.opts.worktreeRoots : undefined,
+      routers: this.opts.routers,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
       requestTimeoutFloorMs: this.opts.requestTimeoutFloorMs,
@@ -214,6 +218,14 @@ export class RunnerHub implements RunnerRouter {
   homeClient(): RunnerClient | undefined {
     for (const entry of this.entries.values()) if (entry.spec.home) return entry.client;
     return undefined;
+  }
+
+  /**
+   * Push the current routers to every connected runner (after a router change): each applies
+   * them to the provider servers it starts from then on, and lists its models again.
+   */
+  async configureRouters(): Promise<void> {
+    await Promise.all([...this.entries.values()].map((e) => e.client.configureRouters()));
   }
 
   home(): RunnerPort {

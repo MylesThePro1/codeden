@@ -1,6 +1,6 @@
 import type { Project } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { Archive, ArrowDown, ArrowUp, Brain, Pin, PinOff } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Brain, Pin, PinOff, Trash2 } from "lucide-react";
 import { useProjectActions } from "@/lib/project-actions";
 import type { RowMenuEntry } from "./row-menu";
 
@@ -12,12 +12,15 @@ export interface GroupPosition {
 
 /**
  * A project row's menu: its memory files, pin or unpin, keyboard-friendly moves within its
- * group, and archive, which `onArchive` confirms first (`ArchiveProjectDialog`).
+ * group, archive (confirmed by `ArchiveProjectDialog`) and, for a local project, delete
+ * (confirmed by `DeleteProjectDialog`). `onDelete` is null where the folder isn't a local
+ * registered one (a GitHub project's folder is a remote's checkout).
  */
 export function useProjectMenu(
   project: Project,
   position: GroupPosition,
   onArchive: () => void,
+  onDelete: (() => void) | null,
 ): RowMenuEntry[] {
   const actions = useProjectActions();
   const navigate = useNavigate();
@@ -49,5 +52,15 @@ export function useProjectMenu(
     },
     "separator",
     { label: "Archive project", icon: <Archive />, variant: "destructive", onSelect: onArchive },
+    ...(onDelete
+      ? [
+          {
+            label: "Delete project",
+            icon: <Trash2 />,
+            variant: "destructive" as const,
+            onSelect: onDelete,
+          },
+        ]
+      : []),
   ];
 }

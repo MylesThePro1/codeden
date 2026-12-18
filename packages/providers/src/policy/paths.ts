@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathKey } from "@codeden/contracts";
 import { currentFolderLength } from "./current-folder";
 import { fromDevicePath } from "./device-paths";
 import type { ShellDialect } from "./shell-builder";
@@ -267,7 +268,9 @@ function climbsOut(rel: string): boolean {
 
 function relative(root: string, target: string, ctx: PathContext): string {
   const p = pathApi(ctx);
-  const norm = (s: string) => (isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s));
+  // `pathKey` folds case exactly where this comparison did (Windows only) and leaves POSIX
+  // paths as they are; it also settles separators and `.`/`..` the same way `resolve` does.
+  const norm = (s: string) => pathKey(p.resolve(s), { platform: ctx.platform });
   return p.relative(norm(root), norm(target));
 }
 
@@ -283,15 +286,6 @@ export interface ProviderPath {
   /** The filesystem path, for a `FileSystem::` path and the `Temp:` drive. */
   path?: string;
 }
-
-/** PowerShell drives (and providers) that only hold the running shell's own state. */
-export const SHELL_DRIVES: ReadonlySet<string> = new Set([
-  "env",
-  "environment",
-  "variable",
-  "function",
-  "alias",
-]);
 
 /**
  * A path that doesn't depend on the current location: a drive letter (`C:`), a UNC path, the

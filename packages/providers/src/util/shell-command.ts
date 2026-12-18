@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { onPath, systemPowershell } from "./powershell";
 
 /**
  * The interactive shell CodeDen's terminals run (§12.1): `CODEDEN_SHELL`, else PowerShell on
@@ -10,8 +12,44 @@ export function defaultShell(
   platform: NodeJS.Platform = process.platform,
 ): string {
   if (env.CODEDEN_SHELL) return env.CODEDEN_SHELL;
-  if (platform === "win32") return "powershell.exe";
+  if (platform === "win32") return windowsShell(env);
   return env.SHELL || "/bin/bash";
+}
+
+/**
+ * Windows' shell: PowerShell 7 (`pwsh.exe`) when it is installed, on PATH or in its default
+ * `%ProgramFiles%\PowerShell\7`, else the Windows PowerShell that ships with Windows. A full
+ * path is preferred, because node-pty resolves a bare name on PATH only, and a launcher's PATH
+ * may lack either folder.
+ */
+export function windowsShell(env: NodeJS.ProcessEnv = process.env): string {
+  const installed = path.win32.join(
+    env.ProgramFiles || "C:\\Program Files",
+    "PowerShell",
+    "7",
+    "pwsh.exe",
+  );
+  const pwsh = onPath("pwsh.exe", env) ?? (existsSync(installed) ? installed : undefined);
+  if (pwsh) return pwsh;
+  return systemPowershell(env) ?? onPath("powershell.exe", env) ?? "powershell.exe";
+}
+
+export interface ShellArgsOptions {
+  /**
+   * An interactive terminal (the default): the user's profile loads, as in a real terminal,
+   * so aliases, the prompt and the PATH it sets are there. `false` for a command run: no
+   * profile, no prompt, so it can't change the command's behavior or output.
+   */
+  interactive?: boolean;
+}
+
+/**
+ * Arguments to start `shell` with. PowerShell gets `-NoLogo` (no banner), and a
+ * non-interactive run `-NoProfile -NonInteractive` as well. Other shells take none.
+ */
+export function shellArgs(shell: string, opts: ShellArgsOptions = {}): string[] {
+  if (shellSyntax(shell) !== "powershell") return [];
+  return opts.interactive === false ? ["-NoProfile", "-NonInteractive", "-NoLogo"] : ["-NoLogo"];
 }
 
 /** How a shell parses a command line. */

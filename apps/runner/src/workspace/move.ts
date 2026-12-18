@@ -11,8 +11,8 @@ import { CommandError } from "../errors";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
 import { deleteTree, errorCode } from "./delete-tree";
-import { worktreeState } from "./removal";
 import { managedRootOf, worktreeRootsOf } from "./trash";
+import { worktreeState } from "./worktree-state";
 
 type Move = RunnerCommandOf<"workspace.move">;
 type Result = RunnerCommandResult<"workspace.move">;

@@ -2,9 +2,13 @@
  * Small glob matcher for protected paths (§10.1): `**` matches any number of path segments,
  * `*` anything but `/`, `?` one character. Paths use forward slashes and are relative to the
  * repo root. A pattern without a slash matches the base name anywhere (`LICENSE`, `*.pem`).
- * Matching ignores case: on Windows and macOS `.CODEDEN/x` and `.codeden/x` are the same file
- * once checked out, so a protected path can't be reached by changing its case.
+ * A path is read the way the file system names it first (`pathKey`): `.`/`..` segments and a
+ * trailing slash cannot spell a protected path another way. Matching ignores case: on Windows
+ * and macOS `.CODEDEN/x` and `.codeden/x` are the same file once checked out, so a protected
+ * path can't be reached by changing its case, and matching more only escalates to a person.
  */
+
+import { pathKey } from "@codeden/contracts";
 
 const cache = new Map<string, RegExp>();
 
@@ -37,8 +41,7 @@ function toRegExp(pattern: string): RegExp {
 
 /** True when `path` matches `pattern`. */
 export function matchesGlob(path: string, pattern: string): boolean {
-  const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
-  return toRegExp(pattern).test(normalized);
+  return toRegExp(pattern).test(pathKey(path, { foldCase: true }));
 }
 
 /** The patterns `path` matches. */

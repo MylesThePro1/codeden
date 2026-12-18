@@ -24,6 +24,7 @@ import {
   linkedComponent,
   listInstalled,
   packageRoot,
+  projectTypeChecksWarning,
   readLiveRunnerLock,
   readPointer,
   SettingsStore,
@@ -224,6 +225,10 @@ export async function doctor(
       rows.push([mark, "Claude Code support", text]);
     }
   }
+  // A detected project type in the folder doctor runs from, with no checks configured (#103):
+  // empty checks look like passing checks, when really nothing ran. Silent otherwise.
+  const projectWarning = projectTypeChecksWarning(process.cwd());
+  if (projectWarning) rows.push(["!!", "Project checks", projectWarning]);
   for (const [mark, name, detail] of rows) console.log(`${mark}  ${name.padEnd(20)} ${detail}`);
 
   const fixes = status.checks.filter((c) => c.state !== "ok" && c.fix);
