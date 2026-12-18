@@ -119,6 +119,28 @@ describe("agent events", () => {
     expect(msg.kind === "user_message" && msg.input.attachments).toEqual([]);
   });
 
+  it("round-trips an Unrestricted auto-approval as an audit entry", () => {
+    const audit = {
+      id: "audit-t1",
+      kind: "approval_request",
+      status: "completed",
+      requestId: "audit-t1",
+      action: "outside_worktree",
+      title: "Edit /etc/hosts",
+      reason: "No ask at Unrestricted: Writes /etc/hosts, outside the worktree",
+      decision: "allow_once",
+      decidedBy: "policy",
+      autoApproved: {
+        level: "unrestricted",
+        reason: "No ask at Unrestricted: Writes /etc/hosts, outside the worktree",
+      },
+    };
+    expect(roundTrip(Item, audit)).toMatchObject({ autoApproved: { level: "unrestricted" } });
+    expect(
+      Item.safeParse({ ...audit, autoApproved: { level: "bogus", reason: "x" } }).success,
+    ).toBe(false);
+  });
+
   it("records who answered a question", () => {
     const answered = {
       id: "q",
