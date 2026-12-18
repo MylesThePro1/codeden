@@ -79,6 +79,7 @@ group with its items.
 | I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
 | J | Competitive gaps | — | competitive-ide-mcp `a7dfce87`, competitive-extensibility `9afe623b`, competitive-reach `1a2e5349` | 8/8 |
 | J2 | Competitive deep-dive | — | P0 `a7dfce87`, P1 `9afe623b`, P2/P3 `1a2e5349` | 10/10 |
+| K | Every connection CodeDen is missing | — | model-provider-layer (new, id not given), `a7dfce87`, `9afe623b`, `1a2e5349`, router `97f15ef7` | 16/16 |
 
 ## F0: Early reliability program (PRs #19–#83)
 
@@ -1737,6 +1738,93 @@ distribution). Ten groups.
 - Already shipped in the fork, so audit before planning: ACP client, MCP,
   delegate_task, rewind, attach.
 
+## K: Every connection CodeDen is missing
+
+Owner's source. Sessions: `model-provider-layer` (new, id not given) for the
+direct provider layer, converging with the #687 router session `97f15ef7`;
+IDE/MCP preset catalogue → `a7dfce87`; reach/forge/tracker/CI/messaging/cloud
+rows → `1a2e5349`; security/compliance classification → `9afe623b`.
+Sixteen groups.
+
+### K.1 Model providers (direct layer)
+
+- OpenAI, Anthropic, Gemini, xAI, Mistral, DeepSeek, OpenRouter, Bedrock,
+  Vertex, Azure Foundry.
+- Subscriptions: Copilot, ChatGPT, AI Ultra.
+- Local: Ollama, LM Studio.
+- Serving: vLLM, llama.cpp, SGLang.
+- Hosted inference providers, custom OpenAI-compatible endpoints, and the
+  Models.dev catalog.
+- Converges with the #687 provider routers (`97f15ef7`).
+
+### K.2 MCP server catalog
+
+- MCP servers by category, as presets.
+
+### K.3 Forges
+
+- Forges including Perforce, stacked PRs and Actions triggers.
+
+### K.4 Trackers
+
+- Linear, Jira, Asana, Notion, Trello.
+
+### K.5 CI/CD connections
+
+- CI/CD providers and their connection shapes.
+
+### K.6 Messaging
+
+- Slack, Teams, Discord, Telegram, iMessage, email, push.
+
+### K.7 IDEs
+
+- IDEs including Neovim, Xcode and Sublime.
+
+### K.8 Cloud, database, observability
+
+- Cloud, database and observability connections.
+
+### K.9 Design and docs
+
+- Design and documentation connections.
+
+### K.10 Protocols
+
+- ACPv2, MCP, OpenAPI, webhooks, gRPC.
+
+### K.11 Security and compliance
+
+- SSO, RBAC, audit, secrets, sandbox, egress, signing.
+
+### K.12 Local models
+
+- Local model runtimes and discovery.
+
+### K.13 Agent-to-agent
+
+- Agent-to-agent connections.
+
+### K.14 Local development tooling
+
+- LSP, tree-sitter, test runners, linters, package managers, Docker, Nix.
+
+### K.15 Connection hub
+
+- The connection-hub architecture diagram: one hub, many connectors, one
+  credential model.
+
+### K.16 Build priority
+
+| Tier | Scope (proposed) |
+| --- | --- |
+| P0 | Direct model providers, MCP catalog, IDE presets, security primitives |
+| P1 | Forges, trackers, CI/CD |
+| P2 | Messaging, cloud/DB/observability, design/docs |
+| P3 | Agent-to-agent, extended local tooling |
+
+The tiers are a proposal; the brief's own P0–P3 assignment is unverified.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1754,6 +1842,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
 | J | 8 | 8 | J.1–J.8; P0–P3 mapped to three sessions |
 | J2 | 10 | 10 | J2.1–J2.10; delta sessions `a7dfce87`, `9afe623b`, `1a2e5349` |
+| K | 16 | 16 | K.1–K.16; priority tiers are a proposal |
 
 ## Unverified register
 
@@ -1792,6 +1881,8 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I8 MCP tool counts and skill files | unverified | From the brief; tools not listed in this session | List each MCP server's tools and diff against the brief |
 | J competitor claims | unverified | Brief may be stale versus the competitors and the fork | Equivalence audit first: check the fork (#92, ACP, #162, #85, #87, attach, forge) then the competitor docs |
 | J2 competitor claims | unverified | Same stale-claim risk; ACP client, MCP, delegate_task, rewind and attach already shipped | Equivalence audit first, then plan per delta session |
+| K provider and connection list | unverified | From the brief; endpoints and SDKs not checked | Verify each connector against its vendor API |
+| K priority tiers | proposed | The brief's own P0–P3 assignment was not delivered | Owner confirms the tiers |
 
 ## GitHub enumeration
 
@@ -1861,3 +1952,4 @@ Unverified anchors:
 - Added J, the competitive gaps brief, with the P0–P3 priority mapping to three new sessions and the equivalence-audit-first note.
 - Added J2, the competitive deep-dive (Zed, Kilo, OpenCode, Devin, Cursor/Windsurf, Cline, Aider, the matrix, the subagent keystone) with its three delta sessions.
 - Owner directive "plan literally everything": added F0 (early reliability program, PRs #19–#83), the constraints and directives section, CodeHarden classes, ta1kun commit-level ports, the provider-expansion sessions, and the F program index.
+- Added K, the every-connection brief (model providers, MCP, forges, trackers, CI/CD, messaging, IDEs, cloud/DB/observability, design/docs, protocols, security, local models, agent-to-agent, local tooling, the hub) with a proposed P0–P3 tiering.
