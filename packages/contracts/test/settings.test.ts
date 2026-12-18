@@ -9,6 +9,22 @@ import {
   speechExcerpt,
 } from "../src";
 
+describe("Settings.appearance.language", () => {
+  it("defaults to English, so older settings files still parse", () => {
+    expect(defaultSettings().appearance.language).toBe("en");
+    expect(Settings.parse({ appearance: { theme: "light" } }).appearance.language).toBe("en");
+  });
+
+  it("round-trips the supported languages and rejects others", () => {
+    for (const language of ["en", "pt-BR"] as const) {
+      const parsed = Settings.parse({ appearance: { language } });
+      expect(parsed.appearance.language).toBe(language);
+      expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    }
+    expect(() => Settings.parse({ appearance: { language: "fr" } })).toThrow();
+  });
+});
+
 describe("Settings.providers.disabled", () => {
   it("defaults to none, round-trips provider ids and rejects malformed ones", () => {
     expect(defaultSettings().providers.disabled).toEqual([]);

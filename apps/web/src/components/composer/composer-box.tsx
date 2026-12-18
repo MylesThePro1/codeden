@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { type MessageKey, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { useComposerBounds } from "@/lib/toast-placement";
 import { cn } from "@/lib/utils";
@@ -30,10 +31,11 @@ import { DictationStrip } from "./dictation-strip";
 import { useDictation } from "./use-dictation";
 import { VoiceButton } from "./voice-button";
 
-export const composerPlaceholders: Record<Session["role"], string> = {
-  orchestrator: "Ask the orchestrator to start a project, triage issues or check on work…",
-  pm: "Message the project manager…",
-  agent: "Message the agent — @ to mention files, @thread to attach a session, / for commands",
+/** The placeholder each role's composer shows, as a key in the message catalog. */
+export const composerPlaceholderKeys: Record<Session["role"], MessageKey> = {
+  orchestrator: "composer.orchestrator",
+  pm: "composer.pm",
+  agent: "composer.agent",
 };
 
 /** A draft can be sent with text, attachments or both. */
@@ -98,6 +100,7 @@ export function ComposerBox({
   /** Overrides the dictation engine from Settings (tests). */
   dictationEngine?: SpeechToText;
 }) {
+  const t = useT();
   const draft = useComposerStore((s) => getDraft(s, draftKey));
   const focusToken = useComposerStore((s) => s.focusToken);
   const { setText, addAttachments, removeAttachment } = useComposerStore.getState();
@@ -147,7 +150,7 @@ export function ComposerBox({
       size="icon-sm"
       className="text-muted-foreground"
       onClick={coarse ? undefined : () => fileInput.current?.click()}
-      aria-label="Attach files"
+      aria-label={t("composer.attach")}
     >
       <Paperclip />
     </Button>
@@ -199,7 +202,7 @@ export function ComposerBox({
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={placeholder}
-            aria-label="Message"
+            aria-label={t("composer.message")}
             role={combobox ? "combobox" : undefined}
             aria-autocomplete={combobox ? "list" : undefined}
             aria-expanded={combobox ? combobox.open : undefined}
@@ -230,17 +233,17 @@ export function ComposerBox({
                 <DropdownMenuTrigger asChild>{attachButton}</DropdownMenuTrigger>
                 <DropdownMenuContent align="start" side="top">
                   <DropdownMenuItem onSelect={() => photoInput.current?.click()}>
-                    <ImageIcon /> Photos
+                    <ImageIcon /> {t("composer.photos")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
-                    <FileIcon /> Files
+                    <FileIcon /> {t("composer.files")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
               <Tooltip>
                 <TooltipTrigger asChild>{attachButton}</TooltipTrigger>
-                <TooltipContent>Attach files or paste an image</TooltipContent>
+                <TooltipContent>{t("composer.attachHint")}</TooltipContent>
               </Tooltip>
             )}
             {options}

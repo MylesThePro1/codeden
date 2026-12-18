@@ -11,6 +11,7 @@ import { ConflictCard } from "@/components/project/conflict-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
+import { type MessageKey, useT } from "@/lib/i18n";
 import {
   FACTORY_QUESTIONS,
   groupFactoryQuestions,
@@ -28,21 +29,23 @@ const NO_ITEMS: InboxItem[] = [];
 /** The filters conflicts are listed and counted under (`inboxCounts`). */
 const conflictFilters: ReadonlySet<InboxFilter> = new Set(["all", "asks"]);
 
-const FILTERS: { id: InboxFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "asks", label: "Needs an answer" },
-  { id: "reviews", label: "Reviews" },
-  { id: "problems", label: "Problems" },
+const FILTERS: { id: InboxFilter; labelKey: MessageKey }[] = [
+  { id: "all", labelKey: "inbox.filter.all" },
+  { id: "asks", labelKey: "inbox.filter.asks" },
+  { id: "reviews", labelKey: "inbox.filter.reviews" },
+  { id: "problems", labelKey: "inbox.filter.problems" },
 ];
 
-const failedRuns = (n: number) => `${n} failed run${n === 1 ? "" : "s"}`;
+const failedRuns = (t: ReturnType<typeof useT>, n: number) =>
+  t(n === 1 ? "inbox.failedRun" : "inbox.failedRuns", { count: n });
 
 /**
  * Bulk clean-up of the failed runs group (§11.1): dismiss the ones that don't wait on you at
  * once, with Undo. Shown while at least two would go.
  */
 function DismissFailedRuns({ items }: { items: InboxItem[] }) {
-  const dismiss = useBulkDismiss(failedRuns);
+  const t = useT();
+  const dismiss = useBulkDismiss((n) => failedRuns(t, n));
   const notices = splitForDismiss(items).dismiss;
   if (notices.length < 2) return null;
   return (
@@ -53,15 +56,16 @@ function DismissFailedRuns({ items }: { items: InboxItem[] }) {
       onClick={() => dismiss.mutate(notices)}
       disabled={dismiss.isPending}
     >
-      Dismiss all
+      {t("inbox.dismissAll")}
     </Button>
   );
 }
 
 /** Placeholder rows while the inbox loads: never a count or "all caught up" before it has. */
 function InboxLoading() {
+  const t = useT();
   return (
-    <div role="status" aria-label="Loading the inbox" aria-busy className="space-y-5">
+    <div role="status" aria-label={t("inbox.loadingInbox")} aria-busy className="space-y-5">
       <Skeleton className="h-3 w-28" />
       <Skeleton className="h-24 w-full rounded-xl" />
       <Skeleton className="h-24 w-full rounded-xl" />
@@ -75,6 +79,7 @@ function InboxLoading() {
  * scrolls that item into view and highlights it.
  */
 export function InboxPage({ focusItemId }: { focusItemId?: string }) {
+  const t = useT();
   const client = useClient();
   // Not `useSnapshotData`: its empty fallback would read as "nothing waiting" until the snapshot
   // arrives (a direct load, a deep link, a slow connection), so loading is told apart (#400).
@@ -146,8 +151,8 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
     <>
       <PageHeader
         icon={<Inbox />}
-        title="Inbox"
-        meta={countKnown("all") ? `${counts.all} waiting on you` : "Loading…"}
+        title={t("inbox.title")}
+        meta={countKnown("all") ? t("inbox.waiting", { count: counts.all }) : t("common.loading")}
         actions={
           <>
             <SelectBar selection={selection} view={viewItems} />
@@ -169,7 +174,7 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
                   filter === f.id && "bg-card font-medium text-foreground shadow-xs",
                 )}
               >
-                {f.label}
+                {t(f.labelKey)}
                 {countKnown(f.id) && (
                   <span className="text-3xs tabular-nums opacity-70">{counts[f.id]}</span>
                 )}
@@ -182,7 +187,7 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
           ) : body === "conflicts-error" ? (
             <EmptyState
               icon={<AlertTriangle />}
-              title="Couldn't check for merge conflicts"
+              title={t("inbox.conflictsError")}
               className="py-24"
               action={
                 <Button
@@ -191,21 +196,23 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
                   onClick={() => void conflicts.refetch()}
                   disabled={conflicts.isFetching}
                 >
-                  Try again
+                  {t("common.retry")}
                 </Button>
               }
             >
               {conflicts.error?.message}
             </EmptyState>
           ) : body === "empty" ? (
-            <EmptyState icon={<CheckCheck />} title="You're all caught up" className="py-24">
-              Questions, approvals, PRs ready for review and failed runs show up here.
+            <EmptyState icon={<CheckCheck />} title={t("inbox.caughtUp")} className="py-24">
+              {t("inbox.caughtUpHint")}
             </EmptyState>
           ) : (
             <div className="space-y-9">
               {showConflicts && (
                 <section>
-                  <SectionLabel className="mb-3">Conflicts · {conflictList.length}</SectionLabel>
+                  <SectionLabel className="mb-3">
+                    {t("inbox.conflicts", { count: conflictList.length })}
+                  </SectionLabel>
                   <div className="space-y-4">
                     {conflictList.map((c) => (
                       <div
@@ -253,7 +260,7 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
 
           {resolved.length > 0 && (
             <section className="mt-12">
-              <SectionLabel className="mb-3">Recently resolved</SectionLabel>
+              <SectionLabel className="mb-3">{t("inbox.recentlyResolved")}</SectionLabel>
               <div className="space-y-3">
                 {resolved.map((item) => (
                   <InboxEntry key={item.id} item={item} focused={item.id === focusItemId} />
