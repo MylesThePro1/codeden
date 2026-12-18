@@ -1,9 +1,12 @@
 import {
+  AddRemoteServerRequest,
+  type AddRemoteServerResult,
   type DesktopInfo,
   DesktopNotification,
   Id,
   type NativeBrowserBounds,
   NativeBrowserShow,
+  type RemoteServersState,
 } from "@codeden/contracts";
 import {
   BrowserWindow,
@@ -35,6 +38,13 @@ export interface BridgeHost {
     hide(sessionId: string): void;
     capture(sessionId: string): Promise<string | null>;
     inspect(sessionId: string): void;
+  };
+  /** Other CodeDen servers (§17): connection management, only from the local window. */
+  servers: {
+    state: () => Promise<RemoteServersState>;
+    add: (request: AddRemoteServerRequest) => Promise<AddRemoteServerResult>;
+    remove: (id: string) => Promise<boolean>;
+    open: (id: string) => Promise<boolean>;
   };
 }
 
@@ -126,5 +136,31 @@ export function registerBridge(host: BridgeHost): void {
     if (!trusted(event)) return;
     const sessionId = Id.safeParse(raw);
     if (sessionId.success) host.browser.inspect(sessionId.data);
+  });
+
+  // Other CodeDen servers: managed only from the window showing the local server. Remote
+  // windows have no preload, and a frame that isn't the local UI is refused.
+  ipcMain.handle(CHANNELS.serversList, (event) => (trusted(event) ? host.servers.state() : null));
+  ipcMain.handle(CHANNELS.serversAdd, (event, raw) => {
+    if (!trusted(event)) return null;
+    const request = AddRemoteServerRequest.safeParse(raw);
+    if (!request.success) {
+      return {
+        ok: false,
+        code: "invalid",
+        problem: "The server details are not valid.",
+      } satisfies AddRemoteServerResult;
+    }
+    return host.servers.add(request.data);
+  });
+  ipcMain.handle(CHANNELS.serversRemove, (event, raw) => {
+    if (!trusted(event)) return false;
+    const id = Id.safeParse(raw);
+    return id.success ? host.servers.remove(id.data) : false;
+  });
+  ipcMain.handle(CHANNELS.serversOpen, (event, raw) => {
+    if (!trusted(event)) return false;
+    const id = Id.safeParse(raw);
+    return id.success ? host.servers.open(id.data) : false;
   });
 }

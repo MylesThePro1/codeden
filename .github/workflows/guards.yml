@@ -1,0 +1,43 @@
+name: Guards
+
+# The fork-only guards, kept separate from ci.yml so CI's `pnpm test` invocation stays as it
+# is (another branch is changing how it starts workers):
+#
+# - the classifier guard classifies a verdict table with the base branch's and the head's
+#   approval classifier and fails when a verdict loosens (scripts/classifier-guard);
+# - the docs guard fails when a doc or comment mentions a removed file, or describes a
+#   behaviour on the removed list (scripts/docs-guard).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guards-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  classifier:
+    name: Classifier guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The full history, so the base branch's source can be copied out of git.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Compare classifier verdicts with the base branch
+        run: pnpm guard:classifier --base "origin/${{ github.base_ref || 'main' }}"
+
+  docs:
+    name: Docs guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Check docs and comments against the tree
+        run: pnpm guard:docs

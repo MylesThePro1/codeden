@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ErrorInfo, Id, JsonValue } from "./common";
+import { AutonomyLevel, ErrorInfo, Id, JsonValue } from "./common";
 import { AnswerFormat } from "./form-answers";
 import { UserInput } from "./input";
 
@@ -234,6 +234,19 @@ export const ApprovalRequestItem = z.object({
   options: z.array(ApprovalDecision).default(["allow_once", "allow_session", "deny"]),
   decision: ApprovalDecision.optional(),
   decidedBy: ApprovalDecider.optional(),
+  /**
+   * Set on the completed item when a permission level approved this action without
+   * asking the user (the Unrestricted level, §11.2): the level and why no ask was made.
+   * This is the audit entry - what (`title`, `command`, `paths`, `toolName`), why
+   * (`reason`), which session and when (the event around it) - so it stays in the
+   * event log and the transcript search.
+   */
+  autoApproved: z
+    .object({
+      level: AutonomyLevel,
+      reason: z.string(),
+    })
+    .optional(),
 });
 
 /** One question in a `user_question` item. */

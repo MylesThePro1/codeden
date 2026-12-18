@@ -16,10 +16,12 @@ import {
   type Usage,
   type UserInput,
 } from "@codeden/contracts";
+import { readProjectConfig } from "../../src/services/projects/project-config";
 import type { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
 import { AutoCompact, type AutoCompactDeps } from "../../src/services/sessions/auto-compact";
 import { AutoRetry } from "../../src/services/sessions/auto-retry";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "../../src/services/sessions/build-lanes";
 import { ChecksLoop } from "../../src/services/sessions/checks-loop";
 import { Outbox } from "../../src/services/sessions/outbox";
 import {
@@ -241,6 +243,10 @@ export function createChecksEnv(
     runnerOf: () => runner,
     send,
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // The project's own limit, read where sessions read it: from its folder, never a worktree.
+    lanes: new BuildLanes(
+      () => readProjectConfig(env.githubProject.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT,
+    ),
   });
   sessions.setCheckRuns(loop);
   const autoRetry = new AutoRetry({

@@ -13,7 +13,7 @@ export function ahead(m: number): string {
   return new Date(BASE + m * 60_000).toISOString();
 }
 
-export interface TurnSpec {
+interface TurnSpec {
   id: string;
   threadId: string;
   /** Minutes ago the turn started. */

@@ -24,6 +24,10 @@
 // is archived, then the answer sent, once it has passed.
 // FAKE_CODEX_TURN=lost answers every turn/start with Codex's "thread not found", as for a thread
 // the app-server has unloaded, even right after a resume.
+// FAKE_CODEX_TURN=no-complete persists the turn as completed and sends only
+// `thread/status/changed: idle` (no `turn/completed`), as Codex can when that one notification is
+// lost. FAKE_CODEX_TURN=idle-early sends `thread/status/changed: idle` while the turn is still in
+// progress, then the final answer and `turn/completed` later.
 // FAKE_CODEX_STEER=lost answers every turn/steer that way: Codex lost the thread under its turn.
 // FAKE_CODEX_THREADS names a JSON file of the threads in the Codex home (`{ id, preview }`):
 // thread/list returns those not archived, two per page.
@@ -38,6 +42,8 @@ const mode = process.env.FAKE_CODEX_MODEL_LIST;
 const turnMode = process.env.FAKE_CODEX_TURN;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 let turns = 0;
+/** The turns this process ran, as Codex persists them (`thread/turns/list` reads them back). */
+const history = [];
 let nextRequestId = 9000;
 const waiting = new Map();
 const scripted = process.env.FAKE_CODEX_REQUESTS
@@ -119,6 +125,26 @@ function echoUserMessage(turnId, params) {
 }
 let echoes = 0;
 
+/** The assistant's final message, as the real server reports it before the turn ends. */
+function finalAnswer(turnId) {
+  send({
+    method: "item/completed",
+    params: {
+      threadId: "thread-1",
+      turnId,
+      item: {
+        type: "agentMessage",
+        id: `${turnId}-final`,
+        text: "final answer",
+        phase: "final_answer",
+        memoryCitation: null,
+        delivery: null,
+        questions: null,
+      },
+    },
+  });
+}
+
 const archiveFile = process.env.FAKE_CODEX_ARCHIVE;
 const archived = () =>
   archiveFile && existsSync(archiveFile) ? new Set(JSON.parse(readFileSync(archiveFile, "utf8"))) : new Set();
@@ -194,12 +220,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (threadId === "old-codex") {
         return send({ id: msg.id, error: { code: -32601, message: "method not found" } });
       }
-      if (threadId !== "thread-source") {
+      const all =
+        threadId === "thread-1"
+          ? [...history].reverse()
+          : threadId === "thread-source"
+            ? ["turn-3", "turn-2", "turn-1"]
+            : null;
+      if (!all) {
         return send({ id: msg.id, error: { code: -32600, message: `thread not loaded: ${threadId}` } });
       }
-      const all = ["turn-3", "turn-2", "turn-1"];
       const from = Number(msg.params?.cursor ?? 0);
-      const data = all.slice(from, from + 2).map((id) => ({ id, items: [], status: "completed" }));
+      const data = all
+        .slice(from, from + 2)
+        .map((t) => (typeof t === "string" ? { id: t, items: [], status: "completed" } : t));
       const next = from + 2 < all.length ? String(from + 2) : null;
       return send({ id: msg.id, result: { data, nextCursor: next, backwardsCursor: null } });
     }
@@ -223,11 +256,30 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return fail(msg, `thread not found: ${msg.params.threadId}`);
       }
       if (turnMode === "fail") return fail(msg, "turn refused");
-      const turn = { id: `turn-${++turns}`, status: "completed", items: [], error: null };
-      send({ id: msg.id, result: { turn: { ...turn, status: "inProgress" } } });
+      const turn = {
+        id: `turn-${++turns}`,
+        status: "inProgress",
+        items: [],
+        itemsView: "summary",
+        error: null,
+        startedAt: Math.floor(Date.now() / 1000),
+        completedAt: null,
+        durationMs: null,
+      };
+      // As Codex persists it: thread/turns/list reads the same state back.
+      history.push(turn);
+      send({ id: msg.id, result: { turn: { ...turn } } });
       echoUserMessage(turn.id, msg.params);
       if (turnMode === "hang") return;
       if (turnMode === "exit") return setTimeout(() => process.exit(3), 50);
+      // The thread idle status Codex can send while a turn still runs (it names no turn),
+      // shortly after the turn's start so the client has it running when the status arrives.
+      if (turnMode === "idle-early") {
+        setTimeout(
+          () => send({ method: "thread/status/changed", params: { threadId: "thread-1", status: { type: "idle" } } }),
+          50,
+        );
+      }
       // Like the real server: the turn completes after the response has been handled.
       setTimeout(async () => {
         for (const [i, r] of scripted.entries()) {
@@ -246,8 +298,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             ...r.params,
           });
         }
-        if (turnMode !== "open") send({ method: "turn/completed", params: { threadId: "thread-1", turn } });
-      }, 50);
+        const done = {
+          ...turn,
+          status: "completed",
+          completedAt: Math.floor(Date.now() / 1000),
+          durationMs: 50,
+        };
+        // Persisted before the status report, as the real server does.
+        Object.assign(turn, done);
+        if (turnMode === "no-complete") {
+          finalAnswer(turn.id);
+          send({ method: "thread/status/changed", params: { threadId: "thread-1", status: { type: "idle" } } });
+          return;
+        }
+        if (turnMode === "idle-early") finalAnswer(turn.id);
+        if (turnMode !== "open") send({ method: "turn/completed", params: { threadId: "thread-1", turn: done } });
+      }, turnMode === "idle-early" ? 500 : 50);
       return;
     }
     case "turn/steer":

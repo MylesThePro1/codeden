@@ -33,6 +33,12 @@ import type { MockWorld } from "./world";
 const delay = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
 
+/** Same separator style as the path the mock fixtures use. */
+const joinPath = (parent: string, name: string): string => {
+  const sep = parent.includes("\\") ? "\\" : "/";
+  return `${parent.replace(/[\\/]$/, "")}${sep}${name}`;
+};
+
 /** Providers whose (mock) history was hidden in this page load. */
 const hiddenHistory = new Set<string>();
 
@@ -71,6 +77,7 @@ type WorkbenchApi = Pick<
   | "installClaudeSdk"
   | "completeSetup"
   | "listDirectory"
+  | "createDirectory"
   | "getDiff"
   | "restoreFiles"
   | "gitStatus"
@@ -84,6 +91,7 @@ type WorkbenchApi = Pick<
   | "searchProjectMentions"
   | "listProjectSlashCommands"
   | "listProjectChecks"
+  | "applyProjectTypeSnippet"
   | "openTerminal"
   | "artifactUrl"
   | "remoteImageUrl"
@@ -91,7 +99,9 @@ type WorkbenchApi = Pick<
 
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
+  const createdFolders = new Map<string, string[]>();
   let codexFixed = false;
+  let setupCompleted = false;
   const upgraded = new Map<string, string>();
   const cliUpdates = (): CliUpdateStatus => ({
     enabled: true,
@@ -168,7 +178,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     );
     return {
       checkedAt: new Date().toISOString(),
-      setupCompleted: false,
+      setupCompleted,
       ready,
       checks,
       warnings: [],
@@ -328,8 +338,34 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       sdkInstallStarted ??= Date.now();
       return delay(sdkStatus(), 120);
     },
-    completeSetup: () => delay(undefined),
-    listDirectory: (path, opts) => delay(listDir(path, opts?.showHidden), 90),
+    completeSetup: () => {
+      setupCompleted = true;
+      return delay(undefined);
+    },
+    listDirectory: (path, opts) => {
+      const result = listDir(path, opts?.showHidden);
+      for (const name of createdFolders.get(result.path ?? "") ?? []) {
+        if (!opts?.showHidden && name.startsWith(".")) continue;
+        result.entries.push({
+          name,
+          path: joinPath(result.path ?? "", name),
+          hidden: name.startsWith("."),
+          isGitRepo: false,
+        });
+      }
+      return delay(result, 90);
+    },
+    createDirectory: async ({ parent, name }) => {
+      const existing = [
+        ...(createdFolders.get(parent) ?? []),
+        ...listDir(parent, true).entries.map((e) => e.name),
+      ];
+      if (existing.some((n) => n.toLowerCase() === name.toLowerCase())) {
+        throw new Error("That name is already in use");
+      }
+      createdFolders.set(parent, [...(createdFolders.get(parent) ?? []), name]);
+      return delay({ path: joinPath(parent, name) });
+    },
 
     getDiff: (sessionId, scope) => {
       const files = sessionDiffs[sessionId] ?? [];
@@ -397,9 +433,11 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         {
           checks: [{ command: "pnpm typecheck" }, { command: "pnpm test", timeoutSec: 900 }],
           problems: [],
+          suggestion: null,
         },
         20,
       ),
+    applyProjectTypeSnippet: () => delay({ checks: [], problems: [], suggestion: null }, 20),
     openTerminal: (opts) => mockTerminal(opts),
     artifactUrl: (id) => artifacts[id]?.() ?? generatedIllustration(id.length),
     // No server to fetch through in mock mode (dev only): the image loads directly.

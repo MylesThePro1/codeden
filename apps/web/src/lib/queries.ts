@@ -184,12 +184,13 @@ export function useProjectArchived(projectId: string | null | undefined): boolea
   );
 }
 
-const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [] };
+const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [], suggestion: null };
 
 /**
  * The project's checks a new session would freeze (§9 Project checks), read from its
- * `.codeden/project.json`, with what is wrong with the file; empty while loading and when it has
- * none. Read again when the New session view opens, so an edit to the file shows up.
+ * `.codeden/project.json`, with what is wrong with the file and the detected-type suggestion;
+ * empty while loading and when it has none. Read again when the New session view opens, so an
+ * edit to the file shows up.
  */
 export function useProjectChecks(projectId: string): ProjectChecksResponse {
   const client = useClient();

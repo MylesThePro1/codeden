@@ -20,6 +20,8 @@ import type {
   ExecutionBackendsResponse,
   ForkSessionRequest,
   ForkSessionResponse,
+  FsCreateDirectoryRequest,
+  FsCreateDirectoryResponse,
   FsListResponse,
   GitCommitRequest,
   GitCommitResponse,
@@ -32,6 +34,7 @@ import type {
   InboxAnswer,
   InboxItem,
   LimitedAction,
+  ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
   MinecraftToolchainResponse,
@@ -39,6 +42,8 @@ import type {
   ProjectChecksResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
+  RecordDecisionRequest,
+  RecordDecisionResponse,
   RefreshModelsResponse,
   RefreshProjectResponse,
   ResolveConflictRequestInit,
@@ -91,6 +96,7 @@ import type {
   GithubApi,
   ImagesApi,
   OrchestrationApi,
+  RoutersApi,
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
@@ -314,6 +320,13 @@ export interface CodeDenClient {
    * while a session of the project is working or about to (`ACTIVE_SESSION_STATUSES`).
    */
   archiveProject(projectId: string): Promise<void>;
+  /**
+   * Permanently delete a `local` project's folder from disk, then archive its record (#182).
+   * `confirmation` must be the project's exact name. Refused (409) for a GitHub project, an
+   * already archived one, an active session (`project_has_active_sessions`), or a folder that
+   * is linked, protected or overlaps another project. Its sessions' history is kept.
+   */
+  deleteProjectFolder(projectId: string, confirmation: string): Promise<void>;
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
@@ -322,11 +335,15 @@ export interface CodeDenClient {
    * what needs an answer from the owner, in plain words across all projects.
    */
   dailyControlSummary(): Promise<DailyControlSummary>;
+  listDecisions(projectId?: string): Promise<ListDecisionsResponse>;
+  recordDecision(req: RecordDecisionRequest): Promise<RecordDecisionResponse>;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;
   /** OS keychain secrets (API keys). Values are never echoed back. */
   readonly secrets: SecretsApi;
+  /** OpenAI-compatible routers added in Settings → Providers → Routers. */
+  readonly routers: RoutersApi;
   /** Network access (§15.1): on/off, the password, signed-in devices. */
   readonly network: NetworkApi;
   /** Sign-in for remote devices (§15.1). */
@@ -376,6 +393,7 @@ export interface CodeDenClient {
   installClaudeSdk(): Promise<ClaudeSdkStatus>;
   completeSetup(): Promise<void>;
   listDirectory(path: string | null, opts?: { showHidden?: boolean }): Promise<FsListResponse>;
+  createDirectory(input: FsCreateDirectoryRequest): Promise<FsCreateDirectoryResponse>;
 
   // Workbench (§12).
   getDiff(sessionId: string, scope: DiffScope): Promise<DiffResult>;
@@ -397,6 +415,15 @@ export interface CodeDenClient {
    * what is wrong with its `.codeden/project.json`.
    */
   listProjectChecks(projectId: string): Promise<ProjectChecksResponse>;
+  /**
+   * Apply an owner-edited starter snippet (§9, #103) to the project's `.codeden/project.json`.
+   * Existing checks are replaced only when `replaceChecks` is set.
+   */
+  applyProjectTypeSnippet(
+    projectId: string,
+    snippet: string,
+    replaceChecks?: boolean,
+  ): Promise<ProjectChecksResponse>;
   openTerminal(opts: OpenTerminalOptions): TerminalChannel;
   /** The session browser: live viewer socket, tabs, navigation, dev servers (§12.2). */
   readonly browser: BrowserApi;
