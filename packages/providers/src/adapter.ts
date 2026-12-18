@@ -11,6 +11,7 @@ import type {
   ProviderInfo,
   ProviderStatus,
   ReasoningEffort,
+  RouterRuntime,
   RuntimeResponse,
   SessionOptions,
   UserInput,
@@ -75,6 +76,12 @@ export interface ProviderAdapter {
   hideVendorHistory?(resumeTokens: string[]): Promise<ProviderHistoryHideResult>;
   /** One-shot, tool-less model calls for side jobs (§7.4), when the provider supports them. */
   utilityModel?(): UtilityModel;
+  /**
+   * Runtime provider settings the server owns (`provider.configure`), here the user's
+   * routers: the whole list, applied to the servers started from now on. Optional: an
+   * adapter with nothing to configure ignores it. Must not throw.
+   */
+  configureRouters?(routers: readonly RouterRuntime[]): void;
 }
 
 /** Options for `ProviderAdapter.forkConversation`. */

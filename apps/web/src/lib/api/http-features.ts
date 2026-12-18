@@ -23,6 +23,9 @@ import {
   McpServerListResponse,
   McpServerTestResult,
   McpServerWriteResponse,
+  RouterListResponse,
+  RouterResponse,
+  RouterTestResult,
   SecretsStatus,
   SkillSwitchDiff,
   SkillSwitchResponse,
@@ -31,7 +34,14 @@ import {
   VoiceListResponse,
 } from "@codeden/contracts";
 import { openBrowserSocket } from "./browser-channel";
-import type { AgentConfigApi, BrowserApi, ImagesApi, SecretsApi, VoiceApi } from "./feature-apis";
+import type {
+  AgentConfigApi,
+  BrowserApi,
+  ImagesApi,
+  RoutersApi,
+  SecretsApi,
+  VoiceApi,
+} from "./feature-apis";
 import type { Fetcher } from "./http";
 
 const enc = encodeURIComponent;
@@ -203,5 +213,19 @@ export function httpSecretsApi(http: Fetcher): SecretsApi {
     async remove(key) {
       await http.call("DELETE", `/secrets/${enc(key)}`);
     },
+  };
+}
+
+/** `/api/routers`: the user's OpenAI-compatible routers and their keychain-backed keys. */
+export function httpRoutersApi(http: Fetcher): RoutersApi {
+  return {
+    list: () => http.get("/routers", (v) => RouterListResponse.parse(v)),
+    create: (input) => http.post("/routers", input, (v) => RouterResponse.parse(v)),
+    update: (id, input) =>
+      http.call("PATCH", `/routers/${enc(id)}`, input, (v) => RouterResponse.parse(v)),
+    async remove(id) {
+      await http.call("DELETE", `/routers/${enc(id)}`);
+    },
+    test: (id) => http.post(`/routers/${enc(id)}/test`, {}, (v) => RouterTestResult.parse(v)),
   };
 }

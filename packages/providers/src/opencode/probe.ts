@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import type { ModelInfo } from "@codeden/contracts";
+import type { ModelInfo, RouterRuntime } from "@codeden/contracts";
 import type { ResolvedCommand } from "../util/exec";
 import { openCodeModelList } from "./models";
 import type { OcCredential, OcProvider } from "./protocol";
 import { CATALOG_DEADLINE_MS, type CatalogPolling, readProviderCatalog } from "./ready";
+import { routerProviderConfig, routerUnavailability } from "./routers";
 import { OpenCodeServer } from "./server";
 
 /** How long a probe may take, server start-up included. */
@@ -30,6 +31,8 @@ export interface OpenCodeProbeOptions {
   timeoutMs?: number;
   /** A project's own config (`readProjectConfig`), for that project's list. */
   projectConfig?: Record<string, unknown>;
+  /** The user's routers, configured as custom providers (`provider.configure`). */
+  routers?: readonly RouterRuntime[];
   /** How the provider and model lists are polled (`readProviderCatalog`); tests shorten it. */
   catalog?: CatalogPolling;
 }
@@ -76,6 +79,7 @@ async function run(
     signal,
     startTimeoutMs: timeoutMs,
     requestTimeoutMs: timeoutMs,
+    config: routerProviderConfig(opts.routers ?? []),
     ...(opts.projectConfig ? { projectConfig: opts.projectConfig } : {}),
   });
   try {
@@ -104,7 +108,13 @@ async function run(
       ...(fingerprintInput
         ? { loginFingerprint: createHash("sha256").update(fingerprintInput).digest("hex") }
         : {}),
-      models: openCodeModelList(catalog.models, catalog.providers, catalog.defaultModel, connected),
+      models: openCodeModelList(
+        catalog.models,
+        catalog.providers,
+        catalog.defaultModel,
+        connected,
+        routerUnavailability(opts.routers ?? []),
+      ),
     };
   } finally {
     await server.close();

@@ -5,6 +5,7 @@ import {
   PROVIDER_SUSPENDED_MESSAGE,
   PROVIDER_SUSPENDED_NOTICE,
   type ReasoningEffort,
+  type RouterRuntime,
   type RuntimeResponse,
   type SessionOptions,
   type UserInput,
@@ -48,6 +49,8 @@ export interface OpenCodeSessionConfig {
   requestTimeoutMs?: number;
   /** Aborting stops a server still starting (the runner's open budget/cancellation, #114). */
   signal?: AbortSignal;
+  /** The user's routers at boot time (`provider.configure`), as custom providers. */
+  routers?: () => readonly RouterRuntime[];
 }
 
 /**
@@ -380,6 +383,7 @@ export class OpenCodeSession implements ProviderSession {
       config: openCodeConfig({
         mcpServers: this.opts.mcpServers,
         ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
+        routers: this.config.routers?.() ?? [],
       }),
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),

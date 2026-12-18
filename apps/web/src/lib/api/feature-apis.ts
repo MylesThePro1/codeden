@@ -64,6 +64,11 @@ import type {
   ProjectGroupsResponse,
   ProjectStatus,
   RoleMessageResponse,
+  RouterCreateInput,
+  RouterListResponse,
+  RouterResponse,
+  RouterTestResult,
+  RouterUpdateInput,
   SecretKey,
   SecretsStatus,
   SendOnceBatch,
@@ -241,6 +246,18 @@ export interface SecretsApi {
   status(): Promise<SecretsStatus>;
   set(key: SecretKey, value: string): Promise<void>;
   remove(key: SecretKey): Promise<void>;
+}
+
+/**
+ * `/api/routers`: the user's OpenAI-compatible routers. A key goes in (create/update) and is
+ * never returned; `test` reads the router's model list again.
+ */
+export interface RoutersApi {
+  list(): Promise<RouterListResponse>;
+  create(input: RouterCreateInput): Promise<RouterResponse>;
+  update(id: string, input: RouterUpdateInput): Promise<RouterResponse>;
+  remove(id: string): Promise<void>;
+  test(id: string): Promise<RouterTestResult>;
 }
 
 // ------------------------------------------------------------------ orchestration (§8)

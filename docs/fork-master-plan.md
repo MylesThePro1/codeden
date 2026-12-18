@@ -10,22 +10,27 @@ heading exists.
 One map of every source the fork's agents must handle, so no session starts
 cold and no area is missed because it was never written down. A source is
 "mapped" when its groups are enumerated, its rows are anchored (a GitHub
-repository, or a path in this fork) and every row is either verified or
-explicitly unverified with a reason.
+repository, a fork issue or a path in this fork) and every row is either
+verified or explicitly unverified with a reason.
 
 ## Method
 
 1. **Enumerate**: list the source's groups and every item named in the
    owner's brief.
-2. **Anchor**: record the GitHub repository or organisation that defines the
-   item, or, for the fork itself, the path in this repository.
-3. **Verify**: check each anchor (`gh api repos/<owner>/<name>`); mark it
-   `verified`, `unverified` (could not check) or `pending` (brief not
-   delivered yet).
+2. **Anchor**: record the GitHub repository, issue or PR that defines the
+   item, or the path in this fork.
+3. **Verify**: check each anchor (`gh api`, `gh issue list`, `gh pr list`);
+   mark it `verified`, `unverified` (could not check) or `pending` (brief not
+   delivered).
 4. **Count**: groups covered / groups enumerated, rows verified / rows total,
    per source.
 5. **Never guess silently**: every row that could not be verified goes into
    the unverified register with a reason and how to settle it.
+
+`workKey` is the CodeDen session key. The session map from the original brief
+is not in this session, so each row shows the worktree branch suffix (the last
+four hex characters, e.g. `e225`) or `unknown`; the full key is marked in the
+unverified register.
 
 ## The 11-group enumeration checklist
 
@@ -47,143 +52,557 @@ group with its items.
 
 ## Source index
 
-| Source | Scope | Brief | Session(s) | Status |
+| Source | Scope | Repository | Session(s) | Count |
 | --- | --- | --- | --- | --- |
-| A | Agent core and providers | proposed, not delivered | none | repo-derived, brief pending |
-| B | Backend and runner | proposed, not delivered | none | repo-derived, brief pending |
-| C | Web UI | proposed, not delivered | none | repo-derived, brief pending |
-| D | Desktop and mobile | proposed, not delivered | none | repo-derived, brief pending |
-| E | Platforms and toolchains | owner | web `665c515e`, linux `c6e7944d`, android `caf5858c`, xtool `eeee66aa` | briefed, docs planned |
-| F | Factory and orchestration | proposed, not delivered | none | repo-derived, brief pending |
-| G | Full game development pipeline | owner | game `1281e6f2` | mapped in this plan |
-| G2 | Roblox pipeline | owner | roblox `…-a4c3` | mapped in this plan |
-| G3 | 3D modeling and texturing pipeline | owner | game `1281e6f2` | mapped in this plan |
-| G4 | Nintendo platforms | owner | game `1281e6f2` | mapped in this plan |
-| G5 | Xbox platforms and cross-toolchain testing | owner | game `1281e6f2` | mapped in this plan |
-| G6 | PlayStation platforms | owner | game `1281e6f2` | mapped in this plan |
-| H | Everything else: embedded and niche | owner | embedded-niche-toolchain (id not given) | mapped in this plan |
-| I | Minecraft server pipeline | owner | minecraft `de185791` | mapped in this plan |
-| I2 | Minecraft hosting and autonomous testing | owner | minecraft `de185791` | mapped in this plan |
-| I3 | Minecraft prison, PayNow and marketing | owner | minecraft `de185791` | mapped in this plan |
-| I4 | Romanica worked reference profile | owner | minecraft `de185791` | mapped in this plan |
-| I5 | Romanica website, zero-budget and marketing | owner | minecraft `de185791` | mapped in this plan |
-| I6 | Romanica operations | owner | minecraft `de185791` | mapped in this plan |
+| A | Upstream issues | `leonvanzyl/codeden` | none | 22/22 open |
+| B | Upstream pull requests | `leonvanzyl/codeden` | none | 15/14 open |
+| C | CodeHarden hardening lists | `harperaa/codeharden` | none | 198/198 |
+| D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden` | none | 22/22 |
+| E | Owner items: #176, providers, toolchains | `MylesThePro1/codeden` | web, linux, android, xtool | 12/12 |
+| F | Fork issues and PRs | `MylesThePro1/codeden` | all | 226/226 |
+| G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
+| H | Everything else: embedded and niche | — | embedded-niche-toolchain | 8/8 |
+| I | Minecraft server pipeline | — | minecraft `de185791` | 59/59 |
 
-Sources E, G, G2, G3, G4, G5, G6, H, I, I2, I3, I4, I5 and I6 are the
-owner's. A–D and F are proposed here from the fork's own shape so the plan
-has a full A–I frame; if the owner's letters differ, only the labels change,
-not the content.
+## A: Upstream issues
 
-## A: Agent core and providers (proposed)
+The 22 open issues in `leonvanzyl/codeden` (all 340 issues exist; open ones are listed, plus any closed one with a fork link).
+Fork link is a port branch named `upstream-<n>-…` or a fork item with the same title.
 
-Repo-derived map; the owner's brief for this source has not been delivered.
+| # | Title | State | Port / fork link | workKey | Live PR | Status | Next action | Dependency |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| #554 | Feature Request: Gemini image generation by login, not API | OPEN | codeden/upstream-554-gemini-image-gen-7aa9 | 7aa9 | none | OPEN · port linked | review port |  |
+| #562 | Support Pi.dev | OPEN | codeden/upstream-562-pi-dev-provider-9b3a | 9b3a | none | OPEN · port linked | review port |  |
+| #564 | Proposal: UI translation (i18n) with Brazilian Portuguese (pt-BR) as the first extra lang… | OPEN | codeden/upstream-564-i18n-pt-br-c3f1 | c3f1 | #254 OPEN | OPEN · port linked | review port |  |
+| #567 | Support Claude in Chrome (mcp__claude-in-chrome__*) in CodeDen sessions | OPEN | codeden/upstream-567-claude-in-chrome-9a90 | 9a90 | none | OPEN · port linked | review port |  |
+| #573 | Feature: Giga-Factory | OPEN | codeden/upstream-573-giga-factory-evaluate-4add | 4add | #286 OPEN | OPEN · port linked | review port |  |
+| #599 | macOS desktop becomes unresponsive while an attached runner sustains one CPU core | OPEN | codeden/upstream-599-macos-cpu-spin-4e8e | 4e8e | none | OPEN · port linked | review port |  |
+| #603 | Global cap on concurrently active sessions, with a queue | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #609 | New feature: Add GitLab support via GitLab CLI (glab) | OPEN | codeden/upstream-609-gitlab-via-glab-427c | 427c | none | OPEN · port linked | review port |  |
+| #647 | Feature request: Open remote CodeDen servers in the desktop app | OPEN | codeden/upstream-647-remote-servers-in-608e | 608e | #251 MERGED | OPEN · port linked | review port |  |
+| #649 | Let the Software Factory split mixed features and choose builders by issue label | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #661 | Make dark mode easier to read in bright rooms | OPEN | codeden/upstream-661-bright-room-dark-mode-d358 | d358 | none | OPEN · port linked | review port |  |
+| #682 | Feature: Gitea (and Forgejo) support for issues, PRs, checks and the factories | OPEN | codeden/upstream-682-gitea-forgejo-support-cdb7 | cdb7 | none | OPEN · port linked | review port |  |
+| #685 | Windows Orchestrator stays on Working after Codex returns its final answer | OPEN | codeden/upstream-685-codex-stuck-working-9972 | 9972 | #260 MERGED | OPEN · port linked | review port |  |
+| #687 | Allow the addition of routers for providers/models, such as FreeLLMAPI. | OPEN | codeden/upstream-687-provider-routers-97f1 | 97f1 | #290 OPEN | OPEN · port linked | review port |  |
+| #695 | feat: an "Unrestricted" permission level above Full that never asks, subagents included | OPEN | codeden/upstream-695-unrestricted-permission-be02 | be02 | none | OPEN · port linked | review port |  |
+| #697 | BitBucket Support | OPEN | codeden/upstream-697-bitbucket-support-cac9 | cac9 | #263 OPEN | OPEN · port linked | review port |  |
+| #720 | Design: an issue-tracker seam (so a project's issues can live outside GitHub) | OPEN | codeden/upstream-720-tracker-seam-design-b8ce | b8ce | none | OPEN · port linked | review port |  |
+| #732 | Orchestrator and PMs on Cursor refuse CodeDen's tools because they run in Cursor's ask mo… | OPEN | codeden/upstream-732-cursor-ask-mode-tools-580c | 580c | none | OPEN · port linked | review port |  |
+| #737 | Add a project dialog doesn't fit on a phone | OPEN | codeden/upstream-737-mobile-add-project-dialog-77bb | 77bb | #236 MERGED | OPEN · port linked | review port |  |
+| #738 | Attach button on a phone doesn't offer the photo gallery | OPEN | codeden/upstream-738-mobile-attach-gallery-a102 | a102 | #235 MERGED | OPEN · port linked | review port |  |
+| #752 | When archiving a session, the associated worktree is not deleted. | OPEN | codeden/upstream-752-archive-worktree-leak-870c | 870c | none | OPEN · port linked | review port |  |
+| #754 | Dark Factory loses replacement PR association after automatic revert | OPEN | codeden/upstream-754-factory-revert-pr-6442 | 6442 | #230 MERGED | OPEN · port linked | review port |  |
 
-- **Session lifecycle and turns** — runner start, session boot queue, turn
-  loop, interrupts. Anchor: `apps/runner/src/runner.ts`.
-- **Provider adapters** — Claude Code, Codex, OpenCode, Cursor, Antigravity,
-  generic ACP and the Fake provider. Anchor: `packages/providers/src`.
-- **Contracts** — agent events, items, runner protocol, UI WebSocket, persisted
-  events, work, factory. Anchor: `packages/contracts/src`.
-- **Tools and permissions** — permission levels, risk classifier, approvals.
-- **Memory and context** — memory files, compaction, context budgets.
-- **Skills, commands and MCP servers**.
-- **Subagents and delegation**.
-- **Models and routing** — catalog, failover, health.
-- **Security** — install token, secrets, agent environment isolation.
-- **Testing** — Fake provider, contract round-trips.
-- **Docs and release** — `docs/agent-execution.md`, `docs/security.md`.
+## B: Upstream pull requests
 
-## B: Backend and runner (proposed)
+415 upstream PRs exist; the 15 open ones are listed, plus any closed or merged one with a fork link.
+The owner's brief said 14 open; gh shows 15 at generation time, so the brief is one behind.
 
-Repo-derived map; the owner's brief for this source has not been delivered.
+| # | Title | State | Port / fork link | workKey | Live PR | Status | Next action | Dependency |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| #596 | feat: project groups with shared skills and shared memory | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #604 | fix(runner): keep CodeDen responsive under streaming load | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #645 | feat: per-project tech debt view with idempotent issue import | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #667 | feat(web): selectable and customizable themes | OPEN | fork #184 | unknown | none | OPEN · port linked | review port |  |
+| #668 | fix(server): store runner events that arrive together in one transaction | OPEN | fork #60 | unknown | #60 MERGED | OPEN · port linked | review port |  |
+| #696 | feat: add an Unrestricted permission level that never asks | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #699 | refactor(server): move GitHub Issues behind a tracker-neutral IssueTracker seam | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #727 | feat(projects): let users permanently delete a local project folder from the sidebar | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #728 | feat(projects): let users create a new local project folder directly from the project pic… | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #729 | feat: configurable attachment limits and streaming file uploads | OPEN | fork #196 | unknown | none | OPEN · port linked | review port |  |
+| #731 | feat(voice): on-demand read aloud and native local Kokoro TTS | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #739 | fix(web): fit the Add project dialog and folder browser on a phone | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #740 | feat(web): offer Photos and Files when attaching on a touch screen | OPEN | none | unknown | none | OPEN | triage / port |  |
+| #753 | fix(providers): keep read-only role sessions in Cursor's agent mode | OPEN | fork #246 | unknown | #246 MERGED | OPEN · port linked | review port |  |
+| #755 | feat: add pluggable repo providers and full Gitea support | OPEN | none | unknown | none | OPEN | triage / port |  |
 
-- **Server** — Hono entry. Anchor: `apps/server/src/server.ts`.
-- **Runner** — process, event journal, lock file, WebSocket protocol server.
-  Anchor: `apps/runner/src`.
-- **Event log and projections** — SQLite with Drizzle, append-only events.
-  Anchor: `apps/server/src/events`, `apps/server/src/db`.
-- **UI WebSocket and RunnerClient**.
-- **Workspaces and worktrees**.
-- **Remote access and remote runners**.
-- **GitHub integration**.
-- **Security** — token on every request, localhost binding.
-- **Testing** — harness, migration chain, sharded suites.
-- **Docs** — `docs/architecture.md`, `docs/workspace-lifecycle.md`.
+## C: CodeHarden
 
-## C: Web UI (proposed)
+Full lists from `harperaa/codeharden`: 38 issues and 160 pull requests.
+"Possible port" is a title-token match (four or more shared significant words) against fork branches and issues; it is a lead, not proof.
 
-Repo-derived map; the owner's brief for this source has not been delivered.
+| Item | Title | State | Possible fork port | Note |
+| --- | --- | --- | --- | --- |
+| issue #31 | Fix failing build (macos-latest) on the default branch | CLOSED | none |  |
+| issue #32 | Say Hi | CLOSED | none |  |
+| issue #51 | Dev Servers page: see every dev preview across projects and stop them | CLOSED | none |  |
+| issue #57 | test: remaining coverage gaps from the 2026-11-26 review | CLOSED | none |  |
+| issue #59 | Dev preview: the confirmation dialog's buttons can fall off a short window | CLOSED | none |  |
+| issue #64 | feat(server): provider-neutral cloud sandbox layer with a scripted fake backend (cloud sa… | CLOSED | none |  |
+| issue #72 | Migrate the runner to cross-spawn 8 | OPEN | possible: fork #208 | title overlap 4 |
+| issue #76 | Fix failing build (macos-latest) on the default branch | CLOSED | none |  |
+| issue #79 | Desktop: the x64 app under Rosetta does not quit within 300 s of SIGTERM in the release c… | CLOSED | none |  |
+| issue #96 | Fix failing build and sign (macos-latest), build and sign (windows-latest) on the default… | CLOSED | none |  |
+| issue #100 | pnpm test fails to start on a busy machine: projects get different maxWorkers | OPEN | possible: fork #181 | title overlap 9 |
+| issue #101 | Test gaps: sandbox wake rules, Sandboxes page live actions, compute report, public link p… | CLOSED | none |  |
+| issue #105 | Check the published npm package after a publish | CLOSED | none |  |
+| issue #106 | setup-fork.sh: report whether the required status checks are set on the working branch | CLOSED | none |  |
+| issue #107 | CI: fail when a change to the approval classifier loosens a verdict against the base bran… | CLOSED | possible: fork #219 | title overlap 10 |
+| issue #108 | Docs guard: fail when a doc or comment describes behaviour that was removed | CLOSED | possible: fork #221 | title overlap 8 |
+| issue #109 | Sync reviews: one script for the mechanical steps, so the review judges only the diff | CLOSED | none |  |
+| issue #110 | Desktop release: start-and-quit check for the Windows and Linux installers | CLOSED | possible: fork #240 | title overlap 4 |
+| issue #111 | Scheduled end-to-end run on the working branch | CLOSED | none |  |
+| issue #118 | Verification phase 1: records and contracts | CLOSED | none |  |
+| issue #119 | Agent guide: say which shell command forms stop for approval, so sessions don't stall on … | CLOSED | none |  |
+| issue #126 | Config file editor: the .git write block is case-sensitive | CLOSED | none |  |
+| issue #127 | Git push route: a remote starting with - is read as a git option | CLOSED | none |  |
+| issue #129 | Migrate to hono 5 | CLOSED | none |  |
+| issue #130 | Desktop packaging: tar, minimatch and glob advisories need majors electron-builder doesn'… | CLOSED | none |  |
+| issue #133 | Verification phase 2a: verification mode's core run and the on-request path | CLOSED | none |  |
+| issue #136 | Fix failing Playwright end-to-end on the default branch | CLOSED | none |  |
+| issue #137 | Nightly end-to-end run failed | OPEN | none |  |
+| issue #139 | test: remaining coverage gaps from the 2026-12-10 review | CLOSED | none |  |
+| issue #143 | Fix failing Build, test and install on the default branch | CLOSED | none |  |
+| issue #144 | Verification phase 2b: preflight, outside review tools and the late-alert run | CLOSED | none |  |
+| issue #153 | Verification phase 2b follow-ups: late reports, comparison cache, failed-run report, scan… | CLOSED | none |  |
+| issue #154 | Verification phase 3: the Verification page | CLOSED | none |  |
+| issue #157 | Verification: outside-alert follow-ups from #156's review | CLOSED | none |  |
+| issue #166 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | none |  |
+| issue #171 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | none |  |
+| issue #173 | Fix failing Mirror upstream main, 48 hours behind on the default branch | CLOSED | none |  |
+| issue #182 | Fix failing Real-browser and real-process suites on the default branch | CLOSED | none |  |
+| PR #1 | feat: show the CodeHarden and upstream CodeDen versions everywhere a version is shown | MERGED | none |  |
+| PR #2 | feat: point self-update and desktop updates at CodeHarden's own channel | MERGED | none |  |
+| PR #3 | feat(release): add the manual npm release script and skill | MERGED | none |  |
+| PR #4 | feat: bring nine pending upstream pull requests into harden | MERGED | none |  |
+| PR #5 | feat(release): add release.sh and publish.sh, and run release.sh from the sync workflow | MERGED | none |  |
+| PR #6 | ci(sync): leave sync pull requests that touch scripts/harden/ for a manual merge | MERGED | none |  |
+| PR #7 | ci: run the tests locally before a push while CI's test step is switched off | MERGED | none |  |
+| PR #8 | feat(sync): fork-friendly variables and setup-fork.sh | MERGED | none |  |
+| PR #9 | feat: CodeHarden is its own app, with its own name, app id and home | MERGED | none |  |
+| PR #10 | ci: build and publish the desktop installers of a release, by hand | MERGED | none |  |
+| PR #11 | test(harden): fail when an upstream merge brings upstream's identity back | MERGED | none |  |
+| PR #12 | feat(web): name the page and the installed web app after the product | MERGED | none |  |
+| PR #13 | feat(server): give Docker sandboxes the fork's own names | MERGED | none |  |
+| PR #14 | ci: per-system signing secrets and a strict check for signed macOS builds | MERGED | none |  |
+| PR #15 | feat(harden): a red and white shield logo, the CodeHarden wordmark and its own icons | MERGED | none |  |
+| PR #16 | feat: Secure Foundation, a new project from the template with a hands-off setup (1 of 3) | MERGED | none |  |
+| PR #17 | feat: Secure Foundation Connections, sign-in state and login buttons for Convex and Doppl… | MERGED | none |  |
+| PR #18 | feat: Secure Foundation deploy option, a GitHub repository and a Vercel dev deploy, off b… | MERGED | none |  |
+| PR #19 | feat: Secure Foundation setup ends with what was created and where to remove it | MERGED | none |  |
+| PR #20 | fix(harden): the update banner of a source build says CodeHarden and no longer reports a … | MERGED | none |  |
+| PR #21 | sync: upstream 774f02fa (2026-11-23) | MERGED | none |  |
+| PR #22 | docs: the project vision is CodeHarden's own | MERGED | none |  |
+| PR #23 | fix(harden): make the first upstream sync mergeable (drift guard entry, pre-push hook) | MERGED | none |  |
+| PR #24 | ci: tests back in CI for pull requests into harden, a light pre-push hook, and the one-pu… | MERGED | none |  |
+| PR #25 | fix(harden): a session may sign in to npm for a publish, and a publish E404 is explained | MERGED | none |  |
+| PR #26 | feat(secure-foundation): one form with a Go button and a verification view | MERGED | none |  |
+| PR #27 | feat: dev preview, a project's dev server run where a session works | MERGED | none |  |
+| PR #28 | chore(sync): merge upstream 774f02fa (CodeDen 0.7.9); OpenCode slash commands stay plain … | MERGED | none |  |
+| PR #29 | feat(harden): follow-ups to upstream 0.7.9: provider switch off by default, the fork's co… | MERGED | none |  |
+| PR #30 | feat(secure-foundation): new projects start with automatic work off | MERGED | none |  |
+| PR #33 | feat(web): greet empty sessions with Hi | MERGED | none |  |
+| PR #34 | ci: require an approval before the installers are signed and published | MERGED | none |  |
+| PR #35 | feat(secure-foundation): fill in the dev preview's settings for a new project | MERGED | none |  |
+| PR #36 | docs(readme): say CodeHarden throughout, credit the CodeDen repository on top | MERGED | none |  |
+| PR #37 | fix(web): make the dev preview settings' button follow the state | MERGED | none |  |
+| PR #38 | feat(harden): hold the 48-hour sync cooldown on every path | MERGED | none |  |
+| PR #39 | feat(secure-foundation): list the repository secrets the project's workflows need | MERGED | none |  |
+| PR #40 | fix(server): Secure Foundation follows the template's install and dev deploy step by step | MERGED | none |  |
+| PR #41 | test(desktop): the update test expects the channel's own repository | MERGED | none |  |
+| PR #42 | fix(server): Secure Foundation checks the Claude token instead of asking for it | MERGED | none |  |
+| PR #43 | fix(server): Secure Foundation takes the template's "Skip for now" for the Claude token | MERGED | none |  |
+| PR #44 | feat(secure-foundation): requirements page before the workflow starts | MERGED | none |  |
+| PR #45 | feat(dev-preview): fill in the settings for a CodeHarden checkout | MERGED | none |  |
+| PR #46 | fix(desktop): refuse to pack installers as codeharden in a fork without PACKAGE_NAME | MERGED | none |  |
+| PR #47 | Update the project vision | MERGED | none |  |
+| PR #48 | feat(automations): ship the two upstream-sync review automations for hardened forks | MERGED | none |  |
+| PR #49 | feat(dev-preview): show the switch on every thread, off until a person switches it on | MERGED | none |  |
+| PR #50 | feat(automations): stagger a new project's scheduled starter automations | MERGED | possible: fork #242 | title overlap 5 |
+| PR #52 | fix(dev-preview): install again when the dependencies are gone, and suggest a prepare com… | MERGED | none |  |
+| PR #53 | feat(dev-preview): Dev Servers page to see every dev preview and stop them | MERGED | none |  |
+| PR #54 | sync: upstream b0b2a5a8 (2026-11-25) | CLOSED | none |  |
+| PR #55 | feat(harden): quarantine upstream commits for 48 hours before a sync | MERGED | none |  |
+| PR #56 | test: cover the sandbox clone check, the diff parsers and the role fallback rules | MERGED | none |  |
+| PR #58 | test: cover the running-server check, provider failures, skill switches and project config | MERGED | none |  |
+| PR #60 | fix(web): the dev preview confirmation fits a short window | MERGED | none |  |
+| PR #61 | sync: upstream b0b2a5a8 (2026-11-28) | MERGED | none |  |
+| PR #62 | feat(harden): one 48-hour wait for upstream changes, before they are processed | MERGED | none |  |
+| PR #63 | docs: plan for cloud sandbox runners (Vercel first) | CLOSED | none |  |
+| PR #65 | feat(server): provider-neutral cloud sandbox layer with a scripted fake backend | CLOSED | none |  |
+| PR #66 | feat: cloud sandbox runners (Vercel first) | CLOSED | none |  |
+| PR #67 | feat: cloud sandbox runners (Vercel first) | MERGED | none |  |
+| PR #68 | fix(harden): sync-merge.sh waits for the checks the approval label started | MERGED | none |  |
+| PR #69 | docs: bring the vision's upstream-sync sentence in line with the single 48-hour quarantine | MERGED | none |  |
+| PR #70 | feat(harden): decision style for the project managers and the orchestrator | MERGED | none |  |
+| PR #71 | feat(harden): Dashboard for everything that needs you, across projects | MERGED | none |  |
+| PR #73 | chore(deps): weekly dependency updates | MERGED | none |  |
+| PR #74 | sync: upstream c7824fb1 (2026-12-01) | MERGED | none |  |
+| PR #75 | docs(harden): keep sync review records in the session report | MERGED | none |  |
+| PR #77 | fix(desktop): give the server five minutes to start under Rosetta | MERGED | none |  |
+| PR #78 | docs: README with product images, cloud sandboxes and the Dashboard | MERGED | none |  |
+| PR #80 | fix(desktop): the quit watchdog ends an app whose shutdown hangs after Electron closed it… | MERGED | none |  |
+| PR #81 | feat(harden): a release code on the desktop installers' approval | MERGED | possible: fork #240 | title overlap 4 |
+| PR #82 | fix(desktop): ship the runner bundle so the desktop app can prepare Vercel sandboxes | MERGED | none |  |
+| PR #83 | docs: CodeHarden images throughout, images under the right sections | MERGED | none |  |
+| PR #84 | fix(desktop): review follow-ups for the runner bundle lookup | MERGED | possible: fork #218 | title overlap 4 |
+| PR #85 | fix(web): fill Set… with the token from the setup-token terminal, and tidy pasted tokens | MERGED | none |  |
+| PR #86 | fix(server): Vercel runner that starts after the first link; say why a sandbox start fail… | MERGED | none |  |
+| PR #87 | feat(harden): What's new lists every release since the running one | MERGED | none |  |
+| PR #88 | fix(harden): What's new keeps a version's own changelog notes when there is no list | MERGED | none |  |
+| PR #89 | feat(sandboxes): guided Vercel setup, required/optional panels, guarded project change | MERGED | none |  |
+| PR #90 | fix(server): count a sandbox run once and show compute apart from tokens | MERGED | none |  |
+| PR #91 | feat(harden): timestamps on a conversation's messages and turns | MERGED | possible: fork #233 | title overlap 5 |
+| PR #92 | feat(harden): Prod preview builds a session's branch and runs it beside the app | MERGED | none |  |
+| PR #93 | fix(harden): message timestamps review follow-ups | MERGED | none |  |
+| PR #94 | docs: recapture six product screenshots from the current build | MERGED | none |  |
+| PR #95 | fix(sandboxes): let a person state the Vercel plan when it can't be read | MERGED | none |  |
+| PR #97 | fix(harden): protected paths are compared the way the file system compares them | MERGED | possible: fork #234 | title overlap 7 |
+| PR #98 | fix(harden): Prod preview follow-up fixes | MERGED | none |  |
+| PR #99 | sync: upstream caebbedd (2026-12-02) | MERGED | none |  |
+| PR #102 | test: cover the compute ledger's day split, the Dashboard merge rule and the files a merg… | MERGED | none |  |
+| PR #103 | test(harden): direct tests for sandbox wakes, the live Sandboxes page, the compute report… | MERGED | none |  |
+| PR #104 | sync: upstream e386e200 (2026-12-06) | MERGED | none |  |
+| PR #112 | docs: how CodeHarden verifies changes, syncs, releases and updates | MERGED | none |  |
+| PR #113 | feat(harden): check the published npm package after a publish | MERGED | none |  |
+| PR #114 | docs: design for verification mode, records and the Verification page | MERGED | none |  |
+| PR #115 | feat(harden): setup-fork.sh reports the working branch's protection, read only | MERGED | none |  |
+| PR #116 | ci(harden): fail when a classifier change loosens a verdict against the base branch | MERGED | possible: fork #219 | title overlap 9 |
+| PR #117 | ci(desktop): start the Linux and Windows apps before their installers are uploaded | MERGED | possible: fork #240 | title overlap 4 |
+| PR #120 | feat(server): verification records and contracts (phase 1) | MERGED | none |  |
+| PR #121 | test(harden): docs guard fails when a doc or comment describes removed behaviour | MERGED | possible: fork #221 | title overlap 7 |
+| PR #122 | docs: verification design keeps lessons and uses unused efficiency; overview roadmap up t… | MERGED | none |  |
+| PR #123 | feat(harden): sync-review.sh for the sync reviews' mechanical steps | MERGED | none |  |
+| PR #124 | docs: say which shell command forms stop for approval in AGENTS.md | MERGED | none |  |
+| PR #125 | ci: nightly end-to-end run on the working branch | MERGED | none |  |
+| PR #128 | fix(runner): refuse a push remote that starts with - | MERGED | none |  |
+| PR #131 | chore(deps): weekly dependency updates | CLOSED | none |  |
+| PR #132 | docs: verification overview up to date | MERGED | none |  |
+| PR #134 | feat(server): verification mode's core run and the on-request path (phase 2a) | MERGED | none |  |
+| PR #135 | feat(sandboxes): OpenCode signs in at an OpenAI-compatible endpoint in sandboxes | MERGED | none |  |
+| PR #138 | fix(web): make the Playwright end-to-end suite pass on the Linux runner | MERGED | none |  |
+| PR #140 | test: cover GitHub event diffing, projection rows and the Dashboard brief's input | MERGED | none |  |
+| PR #141 | test(server): cover the remaining gaps from the 2026-12-10 coverage review | MERGED | none |  |
+| PR #142 | sync: upstream 621515ea (2026-12-10) | MERGED | none |  |
+| PR #145 | test(server): fix factory-hold-readings test after the upstream heldIssues change | MERGED | none |  |
+| PR #146 | test: restore the security and data-loss suites upstream #708 deleted | MERGED | none |  |
+| PR #147 | ci: split CI into parallel jobs with sharded tests, keep CI result | MERGED | none |  |
+| PR #148 | fix(providers): let read-only sessions run quoted operators every shell reads alike | MERGED | possible: fork #243 | title overlap 5 |
+| PR #149 | feat(server): verification phase 2b: preflight, outside review tools and the late-alert r… | MERGED | none |  |
+| PR #150 | test(providers): make the fork's OpenCode commands test independent of file order | MERGED | none |  |
+| PR #151 | test(providers): check the OpenCode command route ships switched off | MERGED | none |  |
+| PR #152 | test: fix the review findings on the restored suites | MERGED | none |  |
+| PR #155 | feat(verification): the Verification page under the Dashboard (phase 3a) | MERGED | none |  |
+| PR #156 | fix(server): verification phase 2b follow-ups (#153 items 1–13) | MERGED | none |  |
+| PR #158 | fix(server): outside-alert follow-ups from #156's review | MERGED | none |  |
+| PR #159 | feat: verification phase 3b: the factory's work, process records, fix-forward escapes and… | MERGED | none |  |
+| PR #160 | feat(verification): faster reruns, phase 4a: reuse the review, delta reviews, full run on… | MERGED | none |  |
+| PR #161 | fix(web): Verification row level with Dashboard, with an in-verification count | MERGED | none |  |
+| PR #162 | feat(web): fold the Verification page's projects, with a summary line and kept choices | MERGED | none |  |
+| PR #163 | fix(web): put Prod preview on Dev preview's line, and say what each is | MERGED | none |  |
+| PR #164 | fix(server): verification lists only CI checks every pull request gets | MERGED | none |  |
+| PR #165 | feat: verification learning loop (phase 5) | MERGED | none |  |
+| PR #167 | test(server): give the killed-server lifecycle test room to start on a busy CI runner | MERGED | possible: fork #218 | title overlap 4 |
+| PR #168 | sync: upstream 7f9a2093 (2026-12-11) | CLOSED | none |  |
+| PR #169 | fix(server): file APIs check the resolved path | MERGED | none |  |
+| PR #170 | fix(providers): read-only: refuse more GitHub write forms; ask before login-file reads | MERGED | possible: fork #243 | title overlap 6 |
+| PR #172 | fix(server): keep the server up when the sandbox sweep can't read the keychain | MERGED | none |  |
+| PR #174 | sync: upstream f1eb4547 (2026-12-13) | CLOSED | none |  |
+| PR #175 | sync: upstream 3468747d (2026-12-14) | CLOSED | none |  |
+| PR #176 | test: keep the fork's checks valid across the upstream 0.7.20 sync | CLOSED | none |  |
+| PR #177 | chore(deps): weekly dependency updates | MERGED | none |  |
+| PR #178 | sync: upstream f25e5bf8 (2026-12-15) | CLOSED | none |  |
+| PR #179 | docs(security): post-quantum plan for CodeHarden's own crypto | MERGED | none |  |
+| PR #180 | feat(cli): require Node.js 24.5.0 for hybrid post-quantum TLS, and guard the default | MERGED | possible: fork #225 | title overlap 5 |
+| PR #181 | docs(security): post-quantum git to GitHub over SSH remotes | MERGED | none |  |
+| PR #183 | test(server): keep the killed-server lifecycle test off the real keychain | MERGED | none |  |
+| PR #184 | sync: upstream 7745645a (2026-12-16) | CLOSED | none |  |
+| PR #185 | fix(server): keep the fork's sandboxes working with upstream's sandbox service | MERGED | none |  |
+| PR #186 | feat(server): don't offer upstream's Box backend in CodeHarden | MERGED | none |  |
+| PR #187 | feat(server): take more settings and actions from this computer only | MERGED | none |  |
+| PR #188 | test: keep the fork's tests valid across the upstream 0.13.2 sync | MERGED | none |  |
+| PR #189 | fix(server): keep worktree cleanup settings and open PRs' worktrees through upstream's cl… | MERGED | possible: fork #226 | title overlap 6 |
+| PR #190 | feat(server): keep the factory's app preview, and moving the user's checkout, off until t… | MERGED | none |  |
+| PR #191 | feat(server): keep the factory's "Require CI" rule through upstream's CI policy | MERGED | none |  |
+| PR #192 | feat(server): offer agent CLI updates only once a release is 48 hours public | MERGED | none |  |
+| PR #193 | test(server): hold the runner image's agent CLIs to exact releases | MERGED | none |  |
+| PR #194 | feat(server): cap the text dictation hints scan per message | MERGED | none |  |
+| PR #195 | test(scripts): check the call sites the upstream 0.13 sync brings, and list the fork's de… | MERGED | none |  |
+| PR #196 | feat: keep Antigravity CLI off, and ask before a repository's agent config is used | MERGED | possible: fork #197 | title overlap 7 |
+| PR #197 | fix(server): leave a settings file the schema refuses as it is | MERGED | none |  |
+| PR #198 | sync: upstream 7745645a (2026-12-16-2) | OPEN | none |  |
 
-- **Shell** — navigation, panels. Anchor: `apps/web/src/components/shell/`.
-- **Routes** — lazy pages, TanStack Router and Query.
-- **Thread view** and transcript rendering.
-- **Composer** — attachments, voice and dictation.
-- **Diff, terminal and code editor** — loaded on demand. Anchor:
-  `apps/web/src/components/on-demand.tsx`.
-- **Browser panel**.
-- **Settings and control pages**.
-- **Mock client** — in-memory client for development.
-- **State and API** — Zustand stores, server client.
-- **Accessibility, i18n, theming**.
-- **Entry-chunk budgets** — `apps/web/test/entry-chunk.test.ts`.
+## D: ta1kun fork PRs and commit-level ports
 
-## D: Desktop and mobile (proposed)
+All 22 PRs from `ta1kun/coden` were enumerated. A port is confirmed when its merge commit is in the fork's history;
+local refs (`ta1kun/prN`) without a merge are listed as such.
 
-Repo-derived map; the owner's brief for this source has not been delivered.
+| PR | Title | State | Commit-level port | Status | Next action |
+| --- | --- | --- | --- | --- | --- |
+| #1 | feat: Gitea and Forgejo as a project forge (#682) | CLOSED | not in fork history | pending | review close reason |
+| #2 | feat: Gitea and Forgejo as a project forge, on the fork's main (#682) | MERGED | merged in fork at c3717f58 | done | none |
+| #3 | fix: point a non-GitHub origin at the repository host instead of a dead end (#682) | MERGED | merged in fork at bccc05a5 | done | none |
+| #4 | feat: connect Gitea projects through gt (gitea-cli), with tea as fallback (#682) | MERGED | merged in fork at ca23e802 | done | none |
+| #5 | feat: upstream 0.7.14, and Gitea wherever a project meets its host (#682) | MERGED | merged in fork at 2fbeb0df | done | none |
+| #6 | feat(server): evidence files, automatic revert and host-aware factory notes on Gitea | MERGED | merged in fork at 3602fb99 | done | none |
+| #7 | feat(server): Docker sandboxes for Gitea projects | MERGED | merged in fork at 1b5adb07 | done | none |
+| #8 | feat(web): context meter in every chat's header | MERGED | merged in fork at e0a5f97f | done | none |
+| #9 | fix(web): show a chat's last context figure as soon as it opens | MERGED | merged in fork at d96bdedb | done | none |
+| #10 | chore: merge upstream v0.7.16 into the fork | MERGED | merged in fork at e62d8db5 | done | none |
+| #11 | chore: sync fork with upstream v0.7.18 | MERGED | merged in fork at 57ea73be | done | none |
+| #12 | feat(web): Alt+Enter inserts a newline in the composer | MERGED | merged in fork at b908ee71 | done | none |
+| #13 | fix(web): keep follow-up chips on one scrolling row | MERGED | merged in fork at dedefe39 | done | none |
+| #14 | fix(web): scroll the follow-up chip row with the mouse wheel | MERGED | merged in fork at 1a795e1a | done | none |
+| #15 | chore: merge upstream v0.7.19 into fork main | MERGED | merged in fork at 5b7a4952 | done | none |
+| #16 | feat(web): run shell code blocks in the bottom terminal | MERGED | local ref only (ta1kun/pr16) | pending | port |
+| #17 | chore: sync fork with upstream v0.7.20 | MERGED | not in fork history | pending | port |
+| #18 | fix(web): Add project and attachments on a phone, plus create folders from the picker | MERGED | not in fork history | pending | port |
+| #19 | chore: merge upstream v0.13.2 into fork main | MERGED | not in fork history | pending | port |
+| #20 | docs: FORK.md feature manifest, sync procedure and a CI check for lost fork features | MERGED | not in fork history | pending | port |
+| #21 | feat: choose where Add project clones a repository | MERGED | not in fork history | pending | port |
+| #22 | refactor: isolate fork features in fork-owned files | MERGED | not in fork history | pending | port |
 
-- **Electron main** — `apps/desktop/src/main/main.ts`.
-- **Preload bridge** — `window.codedenDesktop`.
-- **Server host** — `apps/desktop/src/server/host.ts`.
-- **Packaging and updater** — electron-builder, `latest*.yml`.
-- **UI platform adapter** — `apps/web/src/lib/platform-desktop.ts`.
-- **Mobile and responsive UI** — touch composer, attachment gallery, dialogs.
-- **Desktop end-to-end tests**.
-- **Docs** — `docs/desktop.md`.
+## E: Owner items
 
-## E: Platforms and toolchains
+| Item | Detail | Session / anchor | Evidence | Status | Next action |
+| --- | --- | --- | --- | --- | --- |
+| #176 | Remote agent API: scoped tokens so external agents (Claude/Codex/ChatGPT via your tunnel)… | no branch | issue OPEN | open | pick up |
+| provider: acp | adapter in packages/providers/src/acp | none | present in repo | mapped | none |
+| provider: antigravity | adapter in packages/providers/src/antigravity | none | present in repo | mapped | none |
+| provider: claude | adapter in packages/providers/src/claude | none | present in repo | mapped | none |
+| provider: codex | adapter in packages/providers/src/codex | none | present in repo | mapped | none |
+| provider: cursor | adapter in packages/providers/src/cursor | none | present in repo | mapped | none |
+| provider: fake | adapter in packages/providers/src/fake | none | present in repo | mapped | none |
+| provider: opencode | adapter in packages/providers/src/opencode | none | present in repo | mapped | none |
+| toolchain: web | session 665c515e; parts 1 and 2; planned docs/web-toolchain.md | 665c515e | briefed | mapped | none |
+| toolchain: linux | session c6e7944d; parts 1 and 2; planned docs/linux-toolchain.md | c6e7944d | briefed | mapped | none |
+| toolchain: android | session caf5858c; part 1; planned docs/android-toolchain.md | caf5858c | briefed | mapped | none |
+| toolchain: xtool (iOS on Windows) | session eeee66aa; part 1; planned docs/xtool-toolchain.md | eeee66aa | briefed | mapped | none |
 
-Owner's source. Four platforms, each with a session and a planned doc.
+## F: Fork issues and PRs
 
-### E-web
+Every number 1–226 in `MylesThePro1/coden`, issues and PRs together. `PR` is the live pull request for that item;
+`workKey` is the branch suffix when a branch exists; `Status` and `Next action` combine the issue and PR state.
 
-Session `665c515e`; doc `docs/web-toolchain.md`.
-
-- Part 1: base web toolchain brief.
-- **Part 2**: Figma MCP, DTCG design tokens and Style Dictionary, animation,
-  3D, charts, forms, state management and API layers.
-
-### E-linux
-
-Session `c6e7944d`; doc `docs/linux-toolchain.md`.
-
-- Part 1: base Linux toolchain brief.
-- **Part 2**: GUI toolkits, eBPF, io_uring, Landlock and seccomp, TUI
-  frameworks, Wayland, i18n, accessibility, release engineering and
-  virtualization.
-
-### E-android
-
-Session `caf5858c`; doc `docs/android-toolchain.md`.
-
-### E-xtool
-
-Session `eeee66aa`; doc `docs/xtool-toolchain.md`. iOS toolchain on Windows
-via xtool.
-
-## F: Factory and orchestration (proposed)
-
-Repo-derived map; the owner's brief for this source has not been delivered.
-
-- **Intake** — issues, project factory, specs.
-- **Roles** — PM, orchestrator, scout, builder, reviewer.
-- **Merge gates** and CI decisions.
-- **Budgets and limits** — per item, daily counters, digest.
-- **Work queue and projects**.
-- **Lessons and memory**.
-- **Automations**.
-- **Fleet and workers**.
-- **Docs** — `docs/factory-loop.md`, `docs/software-factory.md`,
-  `docs/orchestration.md`.
+| # | Title | Type | workKey | PR | Status | Next action | Dependency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| #1 | Sessions wait on "Starting" behind a full storage scan | issue | c164 | none | done | none |  |
+| #2 | Switch models when one is limited, and spread work across models | issue | 96e8 | none | done | none |  |
+| #3 | Limit active sessions across all projects, using free memory | issue | 9f14 | none | closed | verify |  |
+| #4 | Close idle OpenCode servers and reopen them when needed | issue | 305b | none | done | none |  |
+| #5 | Slow start-up shouldn't fail a session or look stuck | issue | 31ca | #38 MERGED | done | none |  |
+| #6 | Clean up build tools that sessions leave running | issue | 6609 | none | closed | verify |  |
+| #7 | Keep the app fast while many agents are writing | issue | 35c8 | #60 MERGED | done | none |  |
+| #8 | Performance mode for a 6-core laptop with 32 GB | issue | 5724 | none | closed | verify |  |
+| #9 | One place to answer and clear factory questions | issue | afd2 | #56 MERGED | done | none |  |
+| #10 | Choose which models may see private projects | issue | 11ce | #45 MERGED | done | none |  |
+| #11 | Keep this version up to date with the official one | issue | unknown | none | closed | verify |  |
+| #12 | Review the official open pull requests and issues | issue | 18bd | none | branch, no PR | open PR |  |
+| #13 | Factory sessions open without the codeden MCP tools, so their reports… | issue | unknown | none | closed | verify |  |
+| #14 | Titles and suggestions fail with "Model not found", starting a server… | issue | unknown | none | closed | verify |  |
+| #15 | Process clean-up never works when powershell.exe isn't on PATH | issue | unknown | none | closed | verify |  |
+| #16 | Turns fail with "Failed to execute statement" when many sessions run | issue | d785 | none | done | none |  |
+| #17 | Ask for fewer approvals without lowering safety | issue | 9b56 | #55 MERGED | done | none |  |
+| #18 | A control page for an owner running many projects | issue | e4ea | none | done | none |  |
+| #19 | fix(desktop): update from this fork's releases, not the official feed | PR | 5ff8 | #19 MERGED | done | none |  |
+| #20 | Clean up build tools that sessions leave running (#6) | PR | a262 | #20 MERGED | done | none |  |
+| #21 | fix(server): start sessions without waiting for the storage scan | PR | 8edc | #21 MERGED | done | none |  |
+| #22 | fix(factory): keep builder report tools listed for the session's whol… | PR | a5d4 | #22 MERGED | done | none |  |
+| #23 | fix(utility): reuse one OpenCode server, wait for its models and paus… | PR | 83f0 | #23 MERGED | done | none |  |
+| #24 | fix(runner): find PowerShell and taskkill outside PATH | PR | b0bb | #24 MERGED | done | none |  |
+| #25 | feat: fail over between models when one hits its limit | PR | d5f0 | #25 MERGED | done | none |  |
+| #26 | Survey the other CodeDen forks for fixes and features worth bringing … | issue | c345 | none | done | none |  |
+| #27 | Runner draining rejects new sessions outright; chats must always load | issue | 876c | #44 MERGED | done | none |  |
+| #28 | Factory panel shows 0/20 agents working while sessions are running | issue | eddc | #46 MERGED | done | none |  |
+| #29 | Orphaned approval prompts outlive their session and can't be cleared … | issue | b5e0 | #48 MERGED | done | none |  |
+| #30 | Control page: Proof — test results, screenshot/recording, what was no… | issue | 29b7 | #95 MERGED | done | none |  |
+| #31 | Control page: Deadlines — dated work moves up by itself and warns ear… | issue | 799a | #115 MERGED | done | none |  |
+| #32 | Control page: Send once — one instruction split by project, tracked u… | issue | unknown | none | closed | verify |  |
+| #33 | Control page: Daily summary across all projects, one screen, plain wo… | issue | c450 | #120 MERGED | done | none |  |
+| #34 | Control page: Project groups — related projects together, plan a cros… | issue | 3da3 | none | closed | verify |  |
+| #35 | Control page: Model scores — accepted, sent back, failed per model | issue | b89b | #110 MERGED | done | none |  |
+| #36 | Control page: Works on a phone — check upstream PRs 596, 739 and 740 … | issue | 5ba7 | #119 MERGED | done | none |  |
+| #37 | Control page: Income goal — progress toward a monthly number from a c… | issue | 3ae6 | #116 MERGED | done | none |  |
+| #38 | fix: keep a slow start from failing the session and show its step (#5) | PR | 31ca | #38 MERGED | done | none |  |
+| #39 | Provider endpoint unavailable retries same model forever (auto-failov… | issue | unknown | none | closed | verify |  |
+| #40 | fix(server): load Storage & runners page from cached sizes | PR | 5cd2 | #40 MERGED | done | none |  |
+| #41 | feat(orchestration): add send-once preview/send contracts and minimal… | PR | ecb9 | #41 MERGED | done | none |  |
+| #42 | Finish Control page Send once (real split/track/progress/edit) — #32 … | issue | 5914 | none | done | none |  |
+| #43 | fix(runner): harden build-daemon cleanup on session stop (#6) | PR | 6fbf | #43 MERGED | done | none |  |
+| #44 | fix: queue starts during runner drains and bound chat loads (#27) | PR | 876c | #44 MERGED | done | none |  |
+| #45 | feat: block may-train models on private projects (#10) | PR | 11ce | #45 MERGED | done | none |  |
+| #46 | fix(factory): count every working session and open PR in the panel (#… | PR | eddc | #46 MERGED | done | none |  |
+| #47 | feat(server): shared turn limit across all projects (#3) | PR | cf3a | #47 MERGED | done | none |  |
+| #48 | fix(server): expire orphaned approvals when a session ends (#29) | PR | b5e0 | #48 MERGED | done | none |  |
+| #49 | feat(factory): Finish and pause resumes the factory after a restart (… | PR | fd31 | #49 MERGED | done | none |  |
+| #50 | Full autonomy still asks for the most common safe actions (cross-work… | issue | 780f | #79 MERGED | done | none |  |
+| #51 | feat: performance mode for a 6-core laptop with 32 GB (#8) | PR | eb05 | #51 MERGED | done | none |  |
+| #52 | fix: auto model failover on limits and endpoint-unavailable (#2, #39) | PR | afd2 | #52 MERGED | done | none |  |
+| #53 | fix(providers): close idle OpenCode servers and resume them on the ne… | PR | f366 | #53 MERGED | done | none |  |
+| #54 | feat(factory): finish and pause resumes the factory after a restart | PR | fd31 | #54 MERGED | done | none |  |
+| #55 | feat(providers): ask less and recognise read-only PowerShell (#17) | PR | 9b56 | #55 MERGED | done | none |  |
+| #56 | feat: one place to answer and clear factory questions (#9) | PR | afd2 | #56 MERGED | done | none |  |
+| #57 | fix(providers): retry OpenCode when its shared database is busy (#16) | PR | 6a7a | #57 MERGED | done | none |  |
+| #58 | Factory reports "no build provider available" while providers are con… | issue | 0f51 | #72 MERGED | done | none |  |
+| #59 | feat(orchestration): finish Control page Send once end to end | PR | e9bb | #59 MERGED | done | none |  |
+| #60 | fix(server): store runner events that arrive together in one transact… | PR | 35c8 | #60 MERGED | done | none |  |
+| #61 | OpenCode model picker shows models ready when their sub-provider is n… | issue | b17a | #109 MERGED | done | none |  |
+| #62 | 403 model-access failures classified as 'isn't signed in' (opencode a… | issue | unknown | none | closed | verify |  |
+| #63 | Sign-in back-off persists after re-login when detection looks unchang… | issue | unknown | none | closed | verify |  |
+| #64 | Wedged-but-alive OpenCode server is reused instead of restarted (util… | issue | ac37 | #111 MERGED | done | none |  |
+| #65 | Realtime socket has no heartbeat: half-open connection never reconnec… | issue | unknown | none | closed | verify |  |
+| #66 | Draining runner shown as 'not connected' / 'Runner disconnected' with… | issue | unknown | none | closed | verify |  |
+| #67 | fix(providers): treat OpenCode's shared database contention as tempor… | PR | 6a7a | #67 MERGED | done | none |  |
+| #68 | fix(desktop): fork update feed and mine version order | PR | 1de0 | #68 MERGED | done | none |  |
+| #69 | fix(server): retry database writes when the database is busy (sweep o… | PR | 4105 | #69 MERGED | done | none |  |
+| #70 | feat(providers): ask less, recognise read-only PowerShell, and gate e… | PR | 9b56 | #70 MERGED | done | none |  |
+| #71 | fix(server): keep the storage meter's directory tree across restarts | PR | eb05 | #71 MERGED | done | none |  |
+| #72 | fix(factory): recover from unloaded providers and name the setting in… | PR | 0f51 | #72 MERGED | done | none |  |
+| #73 | fix: address CodeRabbit review of #52 endpoint failover | PR | afd2 | #73 MERGED | done | none |  |
+| #74 | fix: scope OpenCode sign-in back-off to its sub-provider; stop realti… | PR | ef11 | #74 MERGED | done | none |  |
+| #75 | Update comparator still offers plain official build to mine.1 installs | issue | unknown | none | closed | verify |  |
+| #76 | fix(orchestration): keep a conflicted send-once part's status | PR | e9bb | #76 MERGED | done | none |  |
+| #77 | fix(updates): any mine.N outranks plain of same base | PR | 1de0 | #77 MERGED | done | none |  |
+| #78 | fix(web): restore socket state after a doubly-failed resync reload | PR | ef11 | #78 MERGED | done | none |  |
+| #79 | feat(providers): run ordinary sibling-worktree work at Full (#50) | PR | 780f | #79 MERGED | done | none |  |
+| #80 | Automatic model health checks: switch DOWN on failure, switch back UP… | issue | 59c7 | #112 MERGED | done | none |  |
+| #81 | Toggle: allow open/free (may-train) models on private projects, with … | issue | 1018 | #108 MERGED | done | none |  |
+| #82 | fix(runner): finish recovery after journal append failures | PR | 9500 | #82 MERGED | done | none | #69 |
+| #83 | docs: competitor features survey with ranked shortlist for Romanica | PR | bac7 | #83 MERGED | done | none |  |
+| #84 | Pre-compaction memory flush + staged memory distillation (top competi… | issue | 3ea8 | #126 MERGED | done | none |  |
+| #85 | Verified Goal mode for interactive sessions (evidence-checked auto-co… | issue | b83d | #155 MERGED | done | none |  |
+| #86 | Background commands registry (timeout→background, completion wake-up,… | issue | dac1 | #152 MERGED | done | none |  |
+| #87 | In-place rewind with code/conversation split + guided partial summari… | issue | 7a79 | #159 MERGED | done | none |  |
+| #88 | Cross-provider delegate_task from a coding session (structured/groupe… | issue | 2c66 | #162 MERGED | done | none |  |
+| #89 | Visible Limited state + snooze / resume-at-reset for single-model ses… | issue | c41d | #141 MERGED | done | none | #80 |
+| #90 | User auto-compact window + idle compaction setting | issue | 0e57 | #121 MERGED | done | none |  |
+| #91 | Attach a thread/session as context (@thread) + in-session prompt jump | issue | b105 | none | closed | verify |  |
+| #92 | Lazy MCP server startup + per-tool output budgets | issue | 4b11 | #143 MERGED | done | none |  |
+| #93 | Per-session PR babysit watch for user-started sessions | issue | 5213 | #122 MERGED | done | none |  |
+| #94 | Agents at Full can read CodeDen's database, so other projects' chats … | issue | unknown | none | closed | verify |  |
+| #95 | feat(web): Control page Proof — test results, screenshots, not-checke… | PR | 29b7 | #95 MERGED | done | none |  |
+| #96 | Built-in app tester: recorded browser test runs that file Proof evide… | issue | unknown | none | closed | verify |  |
+| #97 | Scaling bench: measure 100-300 sessions incl. runner/provider memory … | issue | unknown | none | closed | verify |  |
+| #98 | docs: fix inaccuracies in competitor features survey (post-#83 review) | PR | bac7 | #98 MERGED | done | none |  |
+| #99 | Suspend idle provider sessions for every provider (generalise OpenCod… | issue | f1c5 | #163 MERGED | done | none |  |
+| #100 | Global heavy-build lanes across projects + shared build caches across… | issue | a47a | none | branch, no PR | open PR |  |
+| #101 | All-projects work queue: open issues, PRs and red CI from every proje… | issue | d730 | #151 MERGED | done | none |  |
+| #102 | PR checks with timing: queued vs running and slowest check, in-session | issue | e225 | none | closed | verify |  |
+| #103 | Project-type test harness: detected Paper/mod/launcher/web projects g… | issue | aa28 | none | done | none |  |
+| #104 | Minecraft smoke harness: boot Paper/mod server from a check, file the… | issue | b01e | #140 MERGED | done | none |  |
+| #105 | Factory merge gate: use .codeden/project.json checks instead of a sep… | issue | 15ee | none | done | none |  |
+| #106 | Factory: split mixed issues and route builders by issue label | issue | 71c9 | none | closed | verify |  |
+| #107 | Saved transcript searches with kind/date filters | issue | c47d | #156 MERGED | done | none |  |
+| #108 | feat: allow open/free (may-train) models on private projects by opt-i… | PR | 1018 | #108 MERGED | done | none |  |
+| #109 | fix: per-sub-provider OpenCode availability; 403 access denials are n… | PR | b17a | #109 MERGED | done | none |  |
+| #110 | feat(factory): cross-project model scores on the Control page (#35) | PR | b89b | #110 MERGED | done | none |  |
+| #111 | fix: restart wedged OpenCode servers, heartbeat the realtime socket, … | PR | ac37 | #111 MERGED | done | none |  |
+| #112 | feat(orchestration): automatic model health checks — switch down on f… | PR | 59c7 | #112 MERGED | done | none |  |
+| #113 | docs: add Phase 1 optimization measurement report | PR | 5cf3 | #113 MERGED | done | none |  |
+| #114 | Session starts must not fail on slow OpenCode server-ready waits unde… | issue | c49c | none | closed | verify |  |
+| #115 | feat(factory): due dates move work up the queue and warn once (#31) | PR | 799a | #115 MERGED | done | none |  |
+| #116 | feat(control): income goal progress from an owner-pasted figure | PR | 3ae6 | #116 MERGED | done | none |  |
+| #117 | feat(web): @thread attach + in-session prompt jump (#91) | PR | 8775 | #117 MERGED | done | none |  |
+| #118 | feat(orchestration): project groups with cross-project changes (#34) | PR | 3da3 | #118 MERGED | done | none |  |
+| #119 | fix(web): make the control page and factory view work on a phone (#36) | PR | 5ba7 | #119 MERGED | done | none |  |
+| #120 | feat(control): daily summary across all projects (#33) | PR | c450 | #120 MERGED | done | none |  |
+| #121 | feat(server): user auto-compact threshold and idle compaction | PR | 0e57 | #121 MERGED | done | none |  |
+| #122 | feat(server): opt-in per-session PR watch for user sessions (#93) | PR | 5213 | #122 MERGED | done | none |  |
+| #123 | "Retry is off: OpenCode is not installed" shown while OpenCode is ins… | issue | ae33 | #129 MERGED | done | none |  |
+| #124 | fix(server): repair migration chain fork from #121/#122 | PR | 5213 | #124 MERGED | done | none |  |
+| #125 | feat(web): @thread attach + in-session prompt jump | PR | 7bd0 | #125 MERGED | done | none |  |
+| #126 | feat(server): pre-compaction memory flush + staged distillation (#84) | PR | 3ea8 | #126 MERGED | done | none |  |
+| #127 | fix(runner): bound concurrent session boots with a queue (#114) | PR | cf3a | #127 MERGED | done | none |  |
+| #128 | Worktree removal stalls: workspace.remove times out behind DB-busy, r… | issue | unknown | none | closed | verify |  |
+| #129 | fix(providers): a failed check is not 'not installed' | PR | ae33 | #129 MERGED | done | none |  |
+| #130 | Autogo merge-conflict fixing: Merge click on a conflicted PR auto-sta… | issue | unknown | none | closed | verify |  |
+| #131 | Optimization #1: Break server SCC at composition root — write decompo… | issue | 85a6 | none | branch, no PR | open PR |  |
+| #132 | Optimization #2: Remove 5 grep-verified unused dependencies | issue | unknown | none | closed | verify |  |
+| #133 | Optimization #3: Audit 9,511-line dev-only web mock client against re… | issue | 3658 | #252 MERGED | done | none |  |
+| #134 | Optimization #3b: Dedupe handoff/review server pair and dialogs (~200… | issue | e2a2 | #245 MERGED | done | none |  |
+| #135 | Optimization #4: Fix small cycles — runner, desktop, providers policy… | issue | 3c55 | #229 MERGED | PR merged, issue open | close issue |  |
+| #136 | Optimization #5: knip + jscpd warn-only CI ratchets with generated-co… | issue | b492 | #231 MERGED | done | none |  |
+| #137 | Optimization #6: Investigate index.html preload of thread-view (326 k… | issue | 046c | #215 MERGED | done | none |  |
+| #138 | Optimization #7: Sourcemap attribution of 331 kB entry, then size-lim… | issue | 1900 | #203 MERGED | done | none |  |
+| #139 | Optimization #8/#9 PROTECTED (owner-gated): do not cut Drizzle snapsh… | issue | 5bc4 | #214 MERGED | done | none |  |
+| #140 | feat(checks): Minecraft smoke check in .codeden/project.json (#104) | PR | b01e | #140 MERGED | done | none |  |
+| #141 | feat(server): visible Limited state with snooze and resume-at-reset (… | PR | c41d | #141 MERGED | done | none | #166 |
+| #142 | feat(server): extend perf bench for 100-300 session scaling baseline | PR | 010e | #142 MERGED | done | none |  |
+| #143 | feat(runner): lazy MCP startup with per-tool output budgets (#92) | PR | 4b11 | #143 MERGED | done | none |  |
+| #144 | feat(web): PR check timing and slowest check in-session | PR | e225 | #144 MERGED | done | none |  |
+| #145 | fix(orchestration): enforce group membership on every send path, sync… | PR | 3da3 | #145 MERGED | done | none |  |
+| #146 | fix(factory): deadline review fixes — Invalid Date guards, retry warn… | PR | 799a | #146 MERGED | done | none |  |
+| #147 | chore(deps): remove 5 grep-verified unused dependencies | PR | d9ee | #147 MERGED | done | none |  |
+| #148 | fix(server): make worktree removal bounded, decoupled and cancellable… | PR | d493 | #148 MERGED | done | none |  |
+| #149 | feat(github): autogo merge-conflict fixing from the Merge click (#130) | PR | 5402 | #149 MERGED | done | none |  |
+| #150 | fix(factory): canonicalize model aliases and exclude archived project… | PR | b89b | #150 MERGED | done | none |  |
+| #151 | feat(github): all-projects work queue (#101) | PR | d730 | #151 MERGED | done | none |  |
+| #152 | feat: background commands registry (#86) | PR | dac1 | #152 MERGED | done | none |  |
+| #153 | fix(providers): guard CodeDen home at Full against short-name aliases… | PR | d59a | #153 MERGED | done | none |  |
+| #154 | fix(server): address #122 post-merge review findings on the PR watch | PR | 5213 | #154 MERGED | done | none |  |
+| #155 | feat(server): verified goal mode for interactive sessions | PR | b83d | #155 MERGED | done | none |  |
+| #156 | feat(web): saved transcript searches | PR | c47d | #156 MERGED | done | none |  |
+| #157 | feat(factory): split mixed issues and route builders by label (#649) | PR | 9475 | #157 MERGED | done | none |  |
+| #158 | fix(orchestration): health switch-up resends nothing completed; stale… | PR | 59c7 | #158 MERGED | done | none |  |
+| #159 | feat(sessions): in-place rewind with code/conversation split | PR | 7a79 | #159 MERGED | done | none |  |
+| #160 | perf(server): CPU profile 2026-12-14 — storage report cache cuts repe… | PR | 76af | #160 MERGED | done | none |  |
+| #161 | feat(browser): recorded app tests with assertions and run records | PR | 4534 | #161 MERGED | done | none |  |
+| #162 | feat: cross-provider delegate_task with grouped results | PR | 2c66 | #162 MERGED | done | none |  |
+| #163 | feat(providers): suspend idle sessions for every provider (#99) | PR | f1c5 | #163 MERGED | done | none |  |
+| #164 | fix: background command follow-ups (#86 review) | PR | unknown | #164 MERGED | done | none | #152 |
+| #165 | fix(sessions): rewind data-safety rails (#87 follow-up) | PR | 7a79 | #165 MERGED | done | none |  |
+| #166 | fix(server): repair migration chain fork (cute_lizard/slimy_whirlwind) | PR | c387 | #166 MERGED | done | none |  |
+| #167 | fix(sessions): selectable safety checkpoints, DESIGN wording, rewind … | PR | 7a79 | #167 MERGED | done | none |  |
+| #168 | GitHub API quota exhaustion stalls sync (stale PR badges) — pace sync… | issue | 61d3 | none | closed | verify |  |
+| #169 | fix(github): pace sync under quota, surface rate-limit pause (#168) | PR | 03ca | #169 MERGED | done | none |  |
+| #170 | Share OpenCode servers between sessions instead of one per session | issue | unknown | none | open | pick up |  |
+| #171 | Slim mode: more finished work per GB and per core | issue | unknown | none | open | pick up |  |
+| #172 | Let workspaces live on another drive (Dev Drive), without folder links | issue | unknown | none | open | pick up |  |
+| #173 | fix(github): pace on the binding rate-limit bucket (#168 follow-up) | PR | 03ca | #173 MERGED | done | none |  |
+| #174 | fix(providers): close env-alias lookahead, samePath symmetry, may-tra… | PR | 2084 | #174 MERGED | done | none |  |
+| #175 | Worktree cleanup still fails on git rev-parse timeouts under load — l… | issue | unknown | none | open | pick up |  |
+| #176 | Remote agent API: scoped tokens so external agents (Claude/Codex/Chat… | issue | unknown | none | open | pick up |  |
+| #177 | fix(github): bucket pacing minors (#168 follow-up) | PR | fb1c | #177 MERGED | done | none |  |
+| #178 | Add a project dialog doesn't fit on a phone | issue | unknown | none | closed | verify |  |
+| #179 | Support Pi.dev | issue | unknown | none | open | pick up |  |
+| #180 | Design: an issue-tracker seam (so a project's issues can live outside… | issue | unknown | none | open | pick up |  |
+| #181 | pnpm test fails to start on a busy machine: projects get different ma… | issue | unknown | none | closed | verify |  |
+| #182 | feat(projects): permanently delete a local project folder from the si… | issue | unknown | none | closed | verify |  |
+| #183 | Upstream #740: offer Photos and Files when attaching on a touch scree… | issue | unknown | none | closed | verify |  |
+| #184 | feat(web): selectable and customizable themes | issue | unknown | none | open | pick up |  |
+| #185 | UI translation (i18n) with Brazilian Portuguese (pt-BR) as the first … | issue | unknown | none | open | pick up |  |
+| #186 | Create a new local project folder from the project picker | issue | unknown | none | open | pick up |  |
+| #187 | GitLab support via GitLab CLI (glab) — first slice (upstream #609) | issue | unknown | none | open | pick up |  |
+| #188 | Feature: BitBucket support (fork slice of upstream #697) | issue | unknown | none | open | pick up |  |
+| #189 | Archiving a session can leave its worktree behind: every archive path… | issue | unknown | none | open | pick up |  |
+| #190 | Feature: Giga-Factory (upstream #573) | issue | unknown | none | open | pick up |  |
+| #191 | Feature: Gitea (and Forgejo) support for issues, PRs, checks and fact… | issue | unknown | none | open | pick up |  |
+| #192 | macOS desktop unresponsive while an attached runner sustains one CPU … | issue | unknown | none | open | pick up |  |
+| #193 | Gemini image generation by Google login, not API key (mirrors upstrea… | issue | unknown | none | open | pick up |  |
+| #194 | Dark Factory loses replacement PR association after automatic revert … | issue | unknown | none | closed | verify |  |
+| #195 | Make dark mode easier to read in bright rooms | issue | unknown | none | open | pick up |  |
+| #196 | feat: configurable attachment limits and streaming file uploads | issue | unknown | none | open | pick up |  |
+| #197 | Keep Antigravity CLI off by default, and ask before a repository's ag… | issue | unknown | none | open | pick up |  |
+| #198 | Orchestrator and PMs on Cursor refuse CodeDen's tools because they ru… | issue | unknown | none | closed | verify |  |
+| #199 | Project groups with shared skills and shared memory (upstream #596, f… | issue | unknown | none | open | pick up |  |
+| #200 | Feature request: Open remote CodeDen servers in the desktop app (mirr… | issue | unknown | none | open | pick up |  |
+| #201 | Per-project tech debt view: aggregate existing signals + idempotent G… | issue | unknown | none | open | pick up |  |
+| #202 | fix(server): store runner events that arrive together in one transact… | issue | unknown | none | closed | verify |  |
+| #203 | chore(web): attribute the entry chunk and add a size-limit ratchet (#… | PR | 1900 | #203 MERGED | done | none |  |
+| #204 | Nightly end-to-end run: make the nightly e2e reliable (mirrors CodeHa… | issue | unknown | none | open | pick up |  |
+| #205 | ci: add a full-history Gitleaks secret scan | issue | unknown | none | closed | verify |  |
+| #206 | feat: an "Unrestricted" permission level above Full that never asks, … | issue | unknown | none | open | pick up |  |
+| #207 | fix(runner): keep CodeDen responsive under streaming load (upstream #… | issue | unknown | none | open | pick up |  |
+| #208 | Migrate the runner to cross-spawn 8 | issue | unknown | none | closed | verify |  |
+| #209 | Harden agent CLI updates: 48-hour release wait, --ignore-scripts, nam… | issue | unknown | none | open | pick up |  |
+| #210 | Evaluate upstream #696: Unrestricted permission level (overlaps #695 … | issue | unknown | none | open | pick up |  |
+| #211 | feat(voice): on-demand read aloud and optional local Kokoro TTS (from… | issue | unknown | none | closed | verify |  |
+| #212 | Allow the addition of routers for providers/models, such as FreeLLMAPI | issue | unknown | none | open | pick up |  |
+| #213 | Codex Orchestrator stays Working after the final answer (upstream #68… | issue | unknown | none | closed | verify |  |
+| #214 | docs: decision package for #139 (Drizzle snapshots and contracts sche… | PR | 5bc4 | #214 MERGED | done | none |  |
+| #215 | perf(web): keep the thread view out of the entry chunk | PR | 046c | #215 MERGED | done | none |  |
+| #216 | Control page: Decisions - saved once, followed by every session; a ne… | issue | unknown | none | closed | verify |  |
+| #217 | Evaluate upstream #699 (tracker-neutral IssueTracker seam) against in… | issue | unknown | none | open | pick up |  |
+| #218 | Desktop lifecycle hardening: quit watchdog, server start budget, runn… | issue | unknown | none | open | pick up |  |
+| #219 | CI: fail when a change to the approval classifier loosens a verdict a… | issue | unknown | none | closed | verify |  |
+| #220 | Docs guard: fail when a doc or comment describes behaviour that was r… | issue | unknown | none | closed | verify |  |
+| #221 | Docs guard: fail when a doc or comment describes behaviour that was r… | issue | unknown | none | closed | verify |  |
+| #222 | Factory preview: gate the checkout fast-forward (and app preview) beh… | issue | unknown | none | open | pick up |  |
+| #223 | Remote devices can change private-runner, cleanup and branch settings… | issue | unknown | none | open | pick up |  |
+| #224 | Factory Require CI: decide whether a provably absent CI policy may st… | issue | unknown | none | open | pick up |  |
+| #225 | Node.js floor: require 24.5.0 for hybrid post-quantum TLS | issue | unknown | none | open | pick up |  |
+| #226 | Worktree cleanup: keep user settings and open-PR worktrees, and only … | issue | unknown | none | open | pick up |  |
 
 ## G: Full game development pipeline
 
@@ -815,6 +1234,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 - PayNow plugin, paynow-gui, Velocity plugin.
 - Store features: subscriptions, coupons, gift cards, gifting, hosted
   store, Management API.
+- Catalog model superseded by I7.2 (store tiers); the payment mechanics stay.
 - Product catalog template.
 
 ### I3.3 Prison systems
@@ -874,7 +1294,8 @@ Eight groups.
 
 ### I4.4 Store rule
 
-- Cosmetics only.
+- Cosmetics only. **Superseded by I7.2**: the store is now the revenue
+  engine.
 
 ### I4.5 Content gap
 
@@ -948,6 +1369,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 
 - Cosmetics and convenience versus power.
 - The cape rule.
+- **Superseded by I7.3** (the revised EULA stance).
 
 ### I6.2 Retention
 
@@ -966,6 +1388,7 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 ### I6.5 Competitive positioning
 
 - Anti pay-to-win stance, EV math.
+- **Superseded by I7.1 and I7.3** (OP Prison pivot).
 
 ### I6.6 Reliability
 
@@ -984,49 +1407,79 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 
 - The 5-hour today plan and the 90-day roadmap.
 
-## Session map
+## I7: Owner positioning pivot (OP Prison)
 
-| Session | Id | Branch | Scope |
+Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
+`de185791`. Dated 2026-12-16. Seven groups. It supersedes the anti-P2W
+positioning and the cosmetics-only EULA reading of I3, I4 and I6; those rows
+stay and are marked superseded, not deleted.
+
+### I7.1 Positioning pivot
+
+- Romanica moves from Classic/anti-P2W to **OP Prison**.
+- What changes (store, marketing) and what stays (server stack, progression).
+
+### I7.2 Store tiers (revenue engine)
+
+- **Tier 1**: OP pickaxe enchants and bundles, including the **God Bundle**
+  anchor.
+- **Tier 2**: auto-miners and drones.
+- **Tier 3**: multipliers, boosters, token and gem packs.
+- **Tier 4**: quality of life.
+- **Tier 5**: cosmetics.
+- **Tier 6**: subscriptions, including the **Full OP Monthly** anchor.
+- **Tier 7**: event-limited.
+
+### I7.3 EULA stance (revised)
+
+- Grey-zone items are permitted **only** under the
+  convenience-not-exclusivity mitigation: everything purchasable is also
+  earnable through gameplay, more slowly.
+- Takedown and listing risk is recorded as **owner-accepted**.
+
+### I7.4 Marketing pivot
+
+- Market under the "OP Prison" category with OP content angles.
+
+### I7.5 Revenue projections
+
+- Revenue scenarios are labelled **projections**, not measured results.
+
+### I7.6 Superseded rows
+
+- I3.2 store catalog model → I7.2.
+- I4.4 cosmetics-only store rule → I7.2.
+- I6.1 EULA audit → I7.3.
+- I6.5 anti pay-to-win positioning → I7.1 and I7.3.
+
+### I7.7 Verification and boundaries
+
+- The mitigation and the risk acceptance are owner decisions, not legal
+  advice; they are marked unverified until the owner confirms.
+- Projections are unverified until revenue is measured.
+
+## Completeness appendix
+
+The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
+
+| Source | Enumerated | Brief total | Note |
 | --- | --- | --- | --- |
-| fork-master-plan | `d7f6d190` | `codeden/fork-master-plan-everything-mapped-d7f6` | this plan |
-| web-toolchain | `665c515e` | `codeden/web-toolchain-integration-full-ui-665c` | E-web |
-| linux-toolchain | `c6e7944d` | `codeden/linux-toolchain-integration-full-pipelin-c6e7` | E-linux |
-| android-toolchain | `caf5858c` | `codeden/android-toolchain-integration-full-lifec-caf5` | E-android |
-| xtool-toolchain | `eeee66aa` | `codeden/xtool-ios-toolchain-integration-windows-eeee` | E-xtool |
-| game-toolchain | `1281e6f2` | `codeden/game-toolchain-integration-full-pipeline-1281` | G parts 1–2, G3–G6 |
-| roblox-toolchain | `…-a4c3` | `codeden/roblox-toolchain-integration-full-pipeli-a4c3` | G2 |
-| embedded-niche-toolchain | not given | not given | H |
-| minecraft-toolchain | `de185791` | not given | I, I2, I3, I4, I5, I6 |
-
-## Completeness counts
-
-| Source | Groups | Groups covered | Brief | Note |
-| --- | --- | --- | --- | --- |
-| A | 11 (repo-derived) | 11 | pending | map is repo-derived, not checked against the owner's brief |
-| B | 10 (repo-derived) | 10 | pending | same |
-| C | 11 (repo-derived) | 11 | pending | same |
-| D | 8 (repo-derived) | 8 | pending | same |
-| E | 4 platforms | 4 | delivered | web/linux part-2 topics included |
-| F | 9 (repo-derived) | 9 | pending | same |
-| G | 11 groups (part 1) + 10 areas (part 2) = 21 | 21 | delivered | full enumeration in G.1–G.11 and the part-2 addendum; all mapped to `1281e6f2` |
-| G2 | 11 (Roblox groups) | 11 | delivered | full enumeration in G2.1–G2.11; all mapped to `roblox-toolchain` `…-a4c3` |
-| G3 | 10 (modeling/texturing groups) | 10 | delivered | full enumeration in G3.1–G3.10; mapped to `game-toolchain` `1281e6f2` |
-| G4 | 8 (Nintendo groups) | 8 | delivered | full enumeration in G4.1–G4.8; mapped to `game-toolchain` `1281e6f2` |
-| G5 | 10 Xbox groups + 5 testing tiers = 15 | 15 | delivered | full enumeration in G5.1–G5.11; mapped to `game-toolchain` `1281e6f2` |
-| G6 | 10 (PlayStation groups) | 10 | delivered | full enumeration in G6.1–G6.10; mapped to `game-toolchain` `1281e6f2` |
-| H | 8 (embedded/niche groups) | 8 | delivered | full enumeration in H.1–H.8; mapped to `embedded-niche-toolchain` |
-| I | 10 (Minecraft groups) | 10 | delivered | full enumeration in I.1–I.10; mapped to `minecraft-toolchain`; version claims unverified |
-| I2 | 8 (hosting/testing groups) | 8 | delivered | full enumeration in I2.1–I2.8; 6-core parameterisation per the owner correction |
-| I3 | 8 (prison/PayNow/marketing groups) | 8 | delivered | full enumeration in I3.1–I3.8; exact JVM flags recorded |
-| I4 | 8 (Romanica profile groups) | 8 | delivered | full enumeration in I4.1–I4.8; privacy placeholders only |
-| I5 | 9 (website/budget/marketing groups) | 9 | delivered | full enumeration in I5.1–I5.9; costs unverified |
-| I6 | 9 (operations groups) | 9 | delivered | full enumeration in I6.1–I6.9; metrics and legal readings unverified |
+| A | 22 open (+20 linked) | 22 | exactly 22 open upstream issues; 340 exist in all |
+| B | 15 open (+4 linked) | 14 | brief says 14, gh shows 15; 415 exist in all |
+| C | 198 | 198 | 19 with a possible fork port (title match) |
+| D | 22 | 22 | 14 confirmed ports by merge commit |
+| E | 12 | 12 | #176 + 7 providers + 4 toolchains |
+| F | 226 | 226 | every number found across issues and PRs |
+| G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
+| H | 8 | 8 | H.1–H.8 |
+| I | 59 | 59 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 |
 
 ## Unverified register
 
 | Row | Status | Reason | How to settle |
 | --- | --- | --- | --- |
-| A–D, F source briefs | pending | Not delivered in this session; their maps are repo-derived | Owner delivers each brief; re-letter if the owner's taxonomy differs |
+| A, B, C, D, F: counts | live | Enumerated from gh at generation time; issue and PR states move | Re-run the fetch and regenerate |
+| workKey in every row | partial | The session map from the original brief is not in this session; only the branch suffix is known | Provide the session map |
 | Proprietary middleware and tools (Havok, Wwise, FMOD, PIX, Perforce, Incredibuild, TeamCity, console SDKs) | unverified | No public repository anchor | Vendor documentation and SDK access |
 | Game engine internal details | unverified | Engine repos are access-restricted or closed | Engine licences and devkits |
 | G part-2 vendor tools (EAC, BattlEye, DAWs, BlendCap, DeepMotion, Rokoko, Slang/Naga, rating authorities) | unverified | Closed source or vendor-hosted; network checks blocked in this session | Vendor documentation and SDK access |
@@ -1053,6 +1506,8 @@ Owner's source, a sub-source of I mapped to `minecraft-toolchain` =
 | I6 EULA reading | unverified | Not legal advice; the owner decides | Check with Mojang/Microsoft terms and the owner |
 | I6 retention, break-even and reliability figures | unverified | Brief figures, not measured | Instrument the server and recompute |
 | I6 Prison26 anchor | unverified | Not resolved in this session | Confirm the repository and licence |
+| I7 store tiers, mitigation and takedown risk | owner-accepted | The mitigation is convenience-not-exclusivity (everything is earnable, slower); risk acceptance is the owner's, not legal advice | Owner confirms; check store and platform terms |
+| I7 revenue scenarios | unverified | Labelled projections, not measured | Measure revenue after launch |
 
 ## GitHub enumeration
 
@@ -1115,38 +1570,6 @@ Unverified anchors:
 
 ## Changelog
 
-- Authored the full A–G frame and folded in the Source G delta (games
-  section) and the E part-2 entries.
-- Added G part 2 (anti-cheat, audio production, mocap/animation,
-  accessibility, UI/HUD, PEGI/ESRB/CERO, modding/Steam Workshop, live ops,
-  per-frame telemetry, shaders) and mapped it to `game-toolchain` =
-  `1281e6f2`; G now enumerates 21 areas.
-- Added Source G2 (Roblox pipeline) as its own source alongside G and mapped
-  it to `roblox-toolchain` `…-a4c3`.
-- Added Source G3 (3D modeling and texturing pipeline) and mapped it to
-  `game-toolchain` `1281e6f2`.
-- Added Source G4 (Nintendo platforms) as a G platform section mapped to
-  `game-toolchain` `1281e6f2`, with the NDA and no-CFW/no-backup/no-leaked-SDK
-  boundaries.
-- Added Source G5 (Xbox platforms) and the unified 5-tier testing pipeline,
-  both mapped to `game-toolchain` `1281e6f2`.
-- Added Source G6 (PlayStation platforms) with the TRC-NDA and
-  no-jailbreak/no-payload/no-leaked-SDK boundaries, mapped to
-  `game-toolchain` `1281e6f2`.
-- Added Source H (everything else: embedded and niche) mapped to
-  `embedded-niche-toolchain`, with the no-flashing/no-pairing/no-discovery
-  boundary.
-- Added Source I (Minecraft server pipeline) mapped to
-  `minecraft-toolchain`, with the brief's version numbers recorded as
-  unverified claims.
-- Added Source I2 (Minecraft hosting and autonomous testing) and the
-  owner's 6-core correction (was assumed 4).
-- Added Source I3 (Minecraft prison, PayNow and marketing) with the exact
-  6-core JVM flags.
-- Added Source I4 (Romanica worked reference profile) with privacy
-  placeholders only.
-- Added Source I5 (Romanica website, zero-budget and marketing) as the
-  operations appendix.
-- Added Source I6 (Romanica operations) with the EULA, retention,
-  onboarding, revenue, positioning, reliability and roadmap rows.
-
+- Authored the A–I frame from live enumeration: A upstream issues, B upstream PRs, C CodeHarden, D ta1kun ports, E owner items, F fork issues, plus G/H/I.
+- G/H/I keep their earlier enumerations: G with G2–G6, H, and I with I2–I6.
+- Added I7, the 2026-12-16 OP Prison positioning pivot, which supersedes the anti-P2W and cosmetics-only rows of I3, I4 and I6 (marked, not deleted).
