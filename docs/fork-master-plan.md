@@ -63,6 +63,7 @@ group with its items.
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
 | H | Everything else: embedded and niche | — | embedded-niche-toolchain | 8/8 |
 | I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
+| J | Competitive gaps | — | competitive-ide-mcp, competitive-extensibility, competitive-reach (ids not given) | 8/8 |
 
 ## A: Upstream issues
 
@@ -1508,6 +1509,69 @@ Owner's source. The automation layer maps to `minecraft-toolchain` =
 - Web-toolchain mechanics for a generic local-stdio MCP preset, mapped to
   `web-toolchain` = `665c515e`.
 
+## J: Competitive gaps
+
+Owner's source. Three new session requests: `competitive-ide-mcp`,
+`competitive-extensibility`, `competitive-reach` (ids not given). Eight
+groups. The brief is compared against other products, so every claim is
+audited for equivalence before it becomes work.
+
+### J.1 T3 Code
+
+- Native mobile, hosted relay, SSH, multi-forge, file browser, MCP server,
+  plan UI, mid-thread switching, thread lifecycle, composer, inline
+  comments, branch compare, push hooks, usage limits, accounts, provider
+  instances, background service, stacked PRs, headless, metrics.
+
+### J.2 Codex
+
+- Cloud, IDE, mobile, Slack, MCP client, goal mode, appshots, OS
+  sandboxing, multi-agent v2, SDK, auto-review, TOML config.
+
+### J.3 Claude Code
+
+- Subagents, hooks, checkpoints and rewind UI, skills and marketplace,
+  plugins, agent teams, slash commands, IDE, web, mobile push, permissions.
+
+### J.4 Hermes
+
+- Persistent memory, cron, messaging gateways, self-skills, kanban, local
+  models, browser, search, vision, LSP, rollback, ACP, IDE, delegate_task,
+  TTS.
+
+### J.5 Cross-cutting priorities
+
+| Priority | Scope | Candidate session |
+| --- | --- | --- |
+| P0 | IDE, MCP, mobile | `competitive-ide-mcp` |
+| P1 | Skills/marketplace, multi-forge, ACP, hooks | `competitive-extensibility` |
+| P2 | Subagents, memory, local models, cloud | `competitive-reach` (proposed) |
+| P3 | Messaging, LSP, diagnostics, search/vision | `competitive-reach` |
+
+### J.6 Stale claims: equivalence audit first
+
+The brief is stale in places. Before planning, check the fork:
+
+- MCP: fork issue #92, and MCP support exists in the runner.
+- ACP client: `packages/providers/src/acp`.
+- delegate_task: #162.
+- Goal mode: #85.
+- Rewind: #87.
+- Attach: thread attach.
+- Forge agents: Gitea/GitLab/Bitbucket work in flight.
+
+### J.7 Session mapping
+
+- `competitive-ide-mcp`: P0.
+- `competitive-extensibility`: P1.
+- `competitive-reach`: P2 and P3.
+
+### J.8 Verification
+
+- Competitor claims are unverified against their live docs; the fork-side
+  equivalence audit comes first.
+- Session ids are not given yet.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1523,6 +1587,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
 | I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
+| J | 8 | 8 | J.1–J.8; P0–P3 mapped to three sessions |
 
 ## Unverified register
 
@@ -1559,6 +1624,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I7 store tiers, mitigation and takedown risk | owner-accepted | The mitigation is convenience-not-exclusivity (everything is earnable, slower); risk acceptance is the owner's, not legal advice | Owner confirms; check store and platform terms |
 | I7 revenue scenarios | unverified | Labelled projections, not measured | Measure revenue after launch |
 | I8 MCP tool counts and skill files | unverified | From the brief; tools not listed in this session | List each MCP server's tools and diff against the brief |
+| J competitor claims | unverified | Brief may be stale versus the competitors and the fork | Equivalence audit first: check the fork (#92, ACP, #162, #85, #87, attach, forge) then the competitor docs |
 
 ## GitHub enumeration
 
@@ -1625,3 +1691,4 @@ Unverified anchors:
 - G/H/I keep their earlier enumerations: G with G2–G6, H, and I with I2–I6.
 - Added I7, the 2026-12-16 OP Prison positioning pivot, which supersedes the anti-P2W and cosmetics-only rows of I3, I4 and I6 (marked, not deleted).
 - Added I8, the Romanica tools/gaps automation layer (Ashlar, Pterodactyl, PayNow, Mineflayer, compile loop, skills, router, authority, safety invariants) plus the generic local-stdio MCP preset mechanics under web.
+- Added J, the competitive gaps brief, with the P0–P3 priority mapping to three new sessions and the equivalence-audit-first note.
