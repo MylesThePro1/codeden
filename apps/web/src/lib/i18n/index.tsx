@@ -23,8 +23,6 @@ export const DEFAULT_LANGUAGE: Language = "en";
 /** Saved when the user picks a language, so a deliberate English choice isn't re-detected. */
 const CHOSEN_KEY = "codeden.language.chosen";
 
-
-
 /** The first supported language among BCP 47 tags (any `pt-*` is Brazilian Portuguese here). */
 export function detectLanguage(tags?: readonly string[]): Language {
   const list =
