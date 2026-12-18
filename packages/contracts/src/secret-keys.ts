@@ -1,0 +1,28 @@
+import { z } from "zod";
+
+/**
+ * Secrets CodeDen may keep in the OS keychain (§6). Values are never returned, written to
+ * settings, transcripts or logs.
+ */
+export const SecretKey = z.enum([
+  "elevenlabs.apiKey",
+  "openai.apiKey",
+  "gemini.apiKey",
+  "anthropic.apiKey",
+  /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
+  "github.token",
+  /** Bitbucket Cloud token for `bitbucket` projects (sent as a bearer token, never logged). */
+  "bitbucket.token",
+]);
+export type SecretKey = z.infer<typeof SecretKey>;
+
+/** Keychain entry of one router's API key: `router.<router id>.apiKey`. */
+export type RouterSecretKey = `router.${string}.apiKey`;
+
+/** The keychain entry of a router's API key. The value itself is never put anywhere else. */
+export function routerSecretKey(routerId: string): RouterSecretKey {
+  return `router.${routerId}.apiKey`;
+}
+
+/** Every keychain entry CodeDen reads or writes: the fixed keys and one per router. */
+export type AnySecretKey = SecretKey | RouterSecretKey;

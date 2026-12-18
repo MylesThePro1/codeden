@@ -63,6 +63,18 @@ page slices (issues #30–#37 under the #18 umbrella).
 | Roo Code | Orchestrator (Boomerang) mode: parent delegates subtasks by mode via `new_task`, resumes with only the child's summary — https://docs.roocode.com/features/boomerang-tasks (current, Apache-2.0) | Same-session native subagents return summaries; PM delegates whole sessions | Cross-mode delegation from inside a session again (see T3 row) |
 | Continue | Glob-scoped rule files (`.continue/rules`, `globs:`/`alwaysApply:`) layered into the system prompt — https://docs.continue.dev/customization/rules (current, Apache-2.0) | Nested `AGENTS.md`/`CLAUDE.md` hierarchy + Memory tree already scopes instructions by folder | Mostly covered; glob-frontmatter is a second convention for little gain (§4) |
 
+### IDE, ACP and MCP exposure (owner brief part 2; full audit in `docs/decisions/ide-acp-mcp-exposure.md`)
+
+| App | Feature (source) | CodeDen today | Gap |
+|---|---|---|---|
+| Zed | External Agents over ACP, installed from the ACP Registry, plus Terminal Threads for any CLI agent grouped by project and scoped to the worktree — https://zed.dev/docs/ai/external-agents, https://zed.dev/docs/ai/terminal-threads (current, accessed 2026-12-16) | ACP client (v1) drives agents; terminals are worktree-scoped runner PTYs | Not an ACP agent, so Zed can't drive CodeDen; terminal-thread identity and bell notifications missing |
+| JetBrains | AI Assistant 2026.3 is an ACP client: registry install, custom agents in `acp.json`, MCP forwarding — https://www.jetbrains.com/help/ai-assistant/acp.html (2026.3) | Not an ACP agent | Same server-side gap as Zed |
+| VS Code | Native MCP support for Copilot with a Customization Marketplace (Preview); ACP only through extensions — https://code.visualstudio.com/docs/copilot/customization/mcp-servers (2026-12-15) | MCP endpoint exists but accepts only per-session provider tokens | No external token reaches it, no extension. **Priority slice**, depends on #176 |
+| ACP Registry | Curated, authenticated ACP agents installed by clients — https://agentclientprotocol.com/get-started/registry (current) | Generic ACP providers exist (#241), no registry install | One-click install missing |
+| OpenCode 2.0 | Code Mode is the MCP default: a minimal JS-like interpreter turns MCP servers/OpenAPI into scriptable functions; `codemode: false` opts out — https://opencode.ai/docs/mcp-servers, npm `@opencode/codemode` 2.5.1 README (2026-12-16) | Lazy MCP + output budgets (#92); code mode deliberately off for CodeDen's own server | No CodeDen-side script composition; planned, not trivially compatible (§5.4 of the decision doc) |
+| Cline | MCP Marketplace: one-click install from a curated registry, Cline clones and configures it itself — https://github.com/cline/mcp-marketplace (current) | MCP editors, connection test and "What's loaded" | No discovery/install; design only |
+| MCP Registry | Public registry API for MCP servers, v0.1 frozen — https://github.com/modelcontextprotocol/registry | None | Can read it; must not host one |
+
 ## 2. Ranked shortlist for Romanica
 
 Scoring: **Impact** 1–5 for one solo dev with 9 projects, heavy factory/automation,
@@ -95,6 +107,11 @@ Architect/editor pairing (Aider) folds into #4 as named delegate presets.
 Stall detection per child (Hermes) becomes a requirement inside #3/#4, not a
 standalone feature. One-command in-session review (Hermes `/review`) folds into
 #4's presets; CodeDen's standalone Review-with-another-agent already exists.
+
+The IDE/MCP exposure slices (VS Code first, then CodeDen as an ACP agent, the
+ACP registry, the MCP marketplace, Code Mode and OpenAPI) are ranked separately
+in `docs/decisions/ide-acp-mcp-exposure.md` §4: they are distribution and
+interop work, not workflow features, so they are not scored on this shortlist.
 
 ## 3. Top five: implementation sketches and safeguards
 
@@ -142,7 +159,7 @@ Contracts first: extend the existing per-turn checkpoint model with `rewind { tu
 - **Best-of-N / Arena blind voting** (Cursor 3.0, 2026-04-02, `/best-of-n`; Windsurf Wave 14 Arena): duplicates every task across models — indefensible when model limits are the scarce resource here. Fork + Compare + Review-with-another-agent already cover the careful version. Rejected.
 - **Skills/agent hubs and shareable agent links** (Hermes Skills Hub docs; Continue changelog v1.5.34, 2026-01-09): an external prompt/code supply chain plus a private-code leakage path against #45. CodeDen's native-file editors and automation export/import are the local-first equivalents. Hub part rejected.
 - **Inferred commitments** (OpenClaw automation docs, current): obligations the agent invents without an explicit user act are opaque auto-actions. The explicit versions (wake-ups, automations) already ship. Rejected half.
-- **Programmatic tool scripting as a primary mode** (Hermes `execute_code`; OpenCode Code Mode): CodeDen agents already prefer small reviewable scripts (#17); a sandbox for agent-written tool programs is high risk on Windows for marginal gain. Deferred.
+- **Programmatic tool scripting as a primary mode** (Hermes `execute_code`; OpenCode Code Mode): CodeDen agents already prefer small reviewable scripts (#17). Evaluated against the lazy-MCP rail (#92) in `docs/decisions/ide-acp-mcp-exposure.md` §5.4: **planned, not prototyped**. A CodeDen-side code mode needs a per-call approval bridge (a script otherwise hides which MCP tool ran with which arguments, which is why `codemode: false` is set for CodeDen's own server) and a trustworthy interpreter. The cheap experiment is provider-side only: leave OpenCode's Code Mode on for the user's own MCP servers and keep CodeDen's server direct.
 - **Repo map** (Aider): deferred, not rejected — L effort, tree-sitter indexing across many worktrees costs CPU this box doesn't have spare, and current providers explore adequately. Revisit if free/cheap-model volume grows.
 - **Mid-thread provider switching as the multi-harness mechanism** (T3 Code v0.1.0 warns it is lossy): parity already via hand-off briefs; #4 is the better primitive and T3 itself recommends delegation over switching.
 - **Already covered, claimed as no gap:** Roo sticky-model-per-mode and Continue glob rules (role defaults, nested memory files), OpenClaw cron run records (automations), Cline auto-compact cost visibility (turn footers/ledger), Claude Code subagent cost cards (CodeDen subagent cards).

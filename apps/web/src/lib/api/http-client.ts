@@ -12,6 +12,7 @@ import {
   DismissInboxResponse,
   ExecutionBackendsResponse,
   ForkSessionResponse,
+  FsCreateDirectoryResponse,
   FsListResponse,
   GitCommitResponse,
   GitPushResponse,
@@ -21,6 +22,7 @@ import {
   InboxItem,
   ListDecisionsResponse,
   LoginCommandResponse,
+  MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
   ProjectModelsResponse,
@@ -66,6 +68,7 @@ import {
   httpAgentConfigApi,
   httpBrowserApi,
   httpImagesApi,
+  httpRoutersApi,
   httpSecretsApi,
   httpVoiceApi,
 } from "./http-features";
@@ -259,11 +262,19 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),
+    routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     auth: httpAuthApi(origin),
 
     getSetupStatus: (o) =>
       get(`/setup/status${o?.refresh ? "?refresh=1" : ""}`, (v) => SetupStatus.parse(v)),
+    getMinecraftToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/minecraft${qs}`, (v) => MinecraftToolchainResponse.parse(v));
+    },
     getCliUpdates: (refresh) =>
       get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),
     installCliUpdate: (request) =>
@@ -305,6 +316,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/fs/list${qs}`, (v) => FsListResponse.parse(v));
     },
+    createDirectory: (input) => post("/fs/mkdir", input, (v) => FsCreateDirectoryResponse.parse(v)),
 
     getDiff: (id, scope) => post(`/sessions/${enc(id)}/diff`, scope, (v) => DiffResult.parse(v)),
     restoreFiles: (id, req) =>

@@ -51,6 +51,7 @@ import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
 import { findModel } from "./providers/model-choice";
+import { RouterService } from "./routers/router-service";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -87,6 +88,7 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
+import { MinecraftToolchain } from "./toolchains/minecraft";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -96,6 +98,7 @@ import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { DictationHints } from "./voice/hints/dictation-hints";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
+import { LocalTtsService, type LocalTtsServiceDeps } from "./voice/local-tts/local-tts-service";
 import { VoiceService } from "./voice/voice-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
@@ -140,6 +143,11 @@ export interface ServicesOptions {
     LocalSttServiceDeps,
     "fetch" | "platform" | "runtimePins" | "models" | "loadRuntime" | "idleUnloadMs"
   >;
+  /** Local Kokoro downloads and runtime (tests serve fixtures and inject a fake runtime). */
+  localTts?: Pick<
+    LocalTtsServiceDeps,
+    "fetch" | "platform" | "runtimePins" | "models" | "sharedFiles" | "loadKokoro" | "idleUnloadMs"
+  >;
   /** Orchestration seams and timings (§8): GitHub and automation ports, wake debounce. */
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
   /** GitHub API transport and poll intervals (tests point them at a fake GitHub). */
@@ -172,6 +180,8 @@ export interface ServicesOptions {
     DelegateServiceDeps,
     "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
   >;
+  /** Routers (Settings → Providers → Routers): HTTP for discovery and the runner notice. */
+  routers?: { fetch?: typeof fetch; onChanged?: () => void };
   log?: (message: string) => void;
 }
 
@@ -191,6 +201,8 @@ export interface AppServices {
   secrets: SecretStore;
   utility: UtilityService;
   projects: ProjectService;
+  /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
+  minecraftToolchain: MinecraftToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -224,6 +236,8 @@ export interface AppServices {
   voice: VoiceService;
   /** Local Whisper: runtime and model downloads, and transcription (§11.3). */
   localStt: LocalSttService;
+  /** Local Kokoro: runtime and model downloads, and speech synthesis on the CPU (§11.3). */
+  localTts: LocalTtsService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
   cliUpdates: CliUpdateService;
@@ -276,6 +290,8 @@ export interface AppServices {
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
+  /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
+  routers: RouterService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -591,6 +607,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.localStt,
     log: opts.log,
   });
+  const localTts = new LocalTtsService({
+    runtimeDir: join(opts.paths.deps, "tts"),
+    modelsDir: join(opts.paths.models, "tts"),
+    settings: opts.settings,
+    ...opts.localTts,
+    log: opts.log,
+  });
   const automations = new AutomationService({
     db: opts.db,
     store: opts.store,
@@ -674,6 +697,14 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const routers = new RouterService({
+    settings: opts.settings,
+    store: opts.store,
+    secrets: opts.secrets,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.routers?.onChanged ? { onChanged: opts.routers.onChanged } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
     repo: sessionRepo,
@@ -813,6 +844,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     utility,
     projects,
+    minecraftToolchain: new MinecraftToolchain({ exec }),
     redetector,
     sessionRepo,
     sessions,
@@ -891,6 +923,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       ...opts.voice,
     }),
     localStt,
+    localTts,
     setup,
     claudeSdk,
     usage,
@@ -932,6 +965,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     providerHistory,
+    routers,
     checksLoop,
     goalLoop,
     backgrounds,

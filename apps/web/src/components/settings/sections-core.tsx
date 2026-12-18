@@ -16,6 +16,7 @@ import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
 import { RoleModelList } from "./role-model-list";
+import { RouterSettings } from "./routers";
 import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
@@ -371,6 +372,7 @@ export function ProviderSettings() {
       </SettingsSection>
       <ModelVisibilitySettings />
       <CustomModelSettings />
+      <RouterSettings />
       <ProviderHistorySettings />
     </>
   );
