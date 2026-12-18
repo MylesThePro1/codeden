@@ -6,7 +6,6 @@ import { formAnswer, questionOf } from "../src/opencode/approvals";
 import { SseParser } from "../src/opencode/client";
 import {
   mcpServerConfig,
-  modelProviderConfig,
   modelRef,
   openCodeConfig,
   openCodeVariant,
@@ -18,6 +17,7 @@ import { guardPluginSource, HIDDEN_ENV_VARS } from "../src/opencode/plugin";
 import { mergeConfig, openCodeServerEnv } from "../src/opencode/server";
 import { TurnUsage } from "../src/opencode/usage";
 import { knownLocations } from "../src/util/known-locations";
+import { FAKE_ROUTER_CHAT_STREAM } from "./fixtures/fake-router";
 
 describe("OpenCode config", () => {
   it("parses provider/model ids, keeping slashes in the model id", () => {
@@ -89,63 +89,6 @@ describe("OpenCode config", () => {
     expect(
       mcpServerConfig({ transport: "http", name: "x", url: "http://h/mcp", toolTimeoutSec: 30 }),
     ).toMatchObject({ timeout: 30_000 });
-  });
-
-  it("injects model-provider presets as custom providers, keys as env refs only", () => {
-    const config = openCodeConfig({
-      mcpServers: [],
-      modelProviders: [
-        {
-          id: "my-router",
-          name: "My Router",
-          kind: "openai-compatible",
-          baseUrl: "https://router.example/v1",
-          authHeader: "authorization-bearer",
-          apiKeyEnv: "CODEDEN_MODEL_MY_ROUTER_API_KEY",
-          models: [{ id: "m1", label: "M1" }],
-        },
-        {
-          id: "local",
-          name: "Local",
-          kind: "openai-compatible",
-          baseUrl: "http://127.0.0.1:11434/v1",
-          authHeader: "authorization-bearer",
-          models: [],
-        },
-        {
-          id: "anthropic-x",
-          name: "Anthropic X",
-          kind: "anthropic-native",
-          baseUrl: "https://anthropic.example",
-          authHeader: "x-api-key",
-          apiKeyEnv: "A_KEY",
-          models: [],
-        },
-      ],
-    });
-    expect(config.provider).toEqual({
-      "my-router": {
-        npm: "@ai-sdk/openai-compatible",
-        name: "My Router",
-        options: {
-          baseURL: "https://router.example/v1",
-          apiKey: "{env:CODEDEN_MODEL_MY_ROUTER_API_KEY}",
-        },
-        models: { m1: { name: "M1" } },
-      },
-      local: {
-        npm: "@ai-sdk/openai-compatible",
-        name: "Local",
-        options: { baseURL: "http://127.0.0.1:11434/v1" },
-      },
-      "anthropic-x": {
-        npm: "@ai-sdk/anthropic",
-        name: "Anthropic X",
-        options: { baseURL: "https://anthropic.example", apiKey: "{env:A_KEY}" },
-      },
-    });
-    expect(JSON.stringify(config)).not.toContain("sk-");
-    expect(modelProviderConfig([])).toEqual({});
   });
 
   it("sends attachments as file and data URIs", () => {
@@ -249,6 +192,26 @@ describe("OpenCode config", () => {
     parser.push('data: {"a"');
     parser.push(':1}\r\n\r\nevent: x\ndata: {"b":2}\n\n: comment\n\n');
     expect(seen).toEqual(['{"a":1}', '{"b":2}']);
+  });
+
+  it("reads an OpenAI-compatible router's chat completion stream", () => {
+    // The router protocol a turn uses (through OpenCode): OpenAI chunks, then [DONE].
+    const seen: string[] = [];
+    const parser = new SseParser((d) => seen.push(d));
+    // Half a chunk first: a stream arrives in pieces.
+    const stream = FAKE_ROUTER_CHAT_STREAM;
+    parser.push(stream.slice(0, 40));
+    parser.push(stream.slice(40));
+    expect(seen.at(-1)).toBe("[DONE]");
+    const chunks = seen.slice(0, -1).map(
+      (data) =>
+        JSON.parse(data) as {
+          choices: { delta: { content?: string } }[];
+        },
+    );
+    expect(chunks.map((c) => c.choices[0]?.delta.content ?? "").join("")).toBe(
+      "Hello from the router.",
+    );
   });
 });
 

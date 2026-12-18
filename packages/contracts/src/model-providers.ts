@@ -2,11 +2,11 @@ import { z } from "zod";
 import { Timestamp } from "./common";
 
 /**
- * Direct model-provider presets (§7.2): the endpoints and credentials an agent can use for
- * its models, listed in Settings → Providers. CodeDen never runs a chat of its own on them;
- * they reach an agent through that agent's own provider config (`capabilities.customModelProviders`).
- * A preset holds no secret: its credential is an environment variable name or a marker that
- * the value lives in the OS keychain (see `ModelProviderSecretKey`).
+ * Direct model providers (§7.2): the endpoints, routers and local servers an agent can run
+ * models from. The user's saved list is `Settings.providers.routers` (`RouterConfig`): a
+ * router is a model provider, and these shapes add what a preset needs beyond its id, URL and
+ * model list (its wire shape, where its key comes from, what its API reports about caching).
+ * CodeDen never runs a chat of its own on them.
  */
 export const MODEL_PROVIDER_KINDS = [
   /** OpenAI `/chat/completions` + `/models`: OpenAI, xAI, Groq, local Ollama, routers, … */
@@ -19,10 +19,6 @@ export const MODEL_PROVIDER_KINDS = [
 export const ModelProviderKind = z.enum(MODEL_PROVIDER_KINDS);
 export type ModelProviderKind = z.infer<typeof ModelProviderKind>;
 
-/** A preset id, also the agent-side provider id its models run under (`<id>/<model>`). */
-export const ModelProviderId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
-export type ModelProviderId = z.infer<typeof ModelProviderId>;
-
 /** An environment variable name that may hold a key (never the key itself). */
 export const ModelProviderEnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
 
@@ -31,10 +27,10 @@ export const ModelProviderAuthHeader = z.enum(["authorization-bearer", "x-api-ke
 export type ModelProviderAuthHeader = z.infer<typeof ModelProviderAuthHeader>;
 
 /**
- * Where a preset's key comes from:
+ * Where a saved provider's key comes from:
  * - `none`: a local endpoint or one that needs no key.
  * - `env`: the named variable in the environment CodeDen's runner starts with.
- * - `keychain`: the OS keychain, under the preset's own key (`modelProvider.<id>.apiKey`).
+ * - `keychain`: the OS keychain, under the provider's own key (`router.<id>.apiKey` today).
  */
 export const ModelProviderCredential = z.discriminatedUnion("type", [
   z.object({ type: z.literal("none") }),
@@ -43,34 +39,19 @@ export const ModelProviderCredential = z.discriminatedUnion("type", [
 ]);
 export type ModelProviderCredential = z.infer<typeof ModelProviderCredential>;
 
-/** The keychain account a preset's key is stored under. Never holds the key itself. */
-export const MODEL_PROVIDER_SECRET_PREFIX = "modelProvider.";
-/** `modelProvider.<preset id>.apiKey`: a secret-store account, never a value. */
-export const ModelProviderSecretKey = z.templateLiteral([
-  "modelProvider.",
-  ModelProviderId,
-  ".apiKey",
-]);
-export type ModelProviderSecretKey = z.infer<typeof ModelProviderSecretKey>;
-export function modelProviderSecretKey(id: ModelProviderId): ModelProviderSecretKey {
-  if (!ModelProviderId.safeParse(id).success) throw new Error(`Invalid model provider id: ${id}`);
-  return `${MODEL_PROVIDER_SECRET_PREFIX}${id}.apiKey`;
-}
-
-/** Bounds for saved presets: a settings record, not a catalog of everything. */
-export const MODEL_PROVIDER_MAX_PRESETS = 100;
-export const MODEL_PROVIDER_MAX_MODELS = 2_000;
-
-/** One model a preset offers, by the provider's own id (a full id adds the preset: `<preset>/<id>`). */
+/** One model a provider lists, by its own id (a full id adds the provider: `<id>/<model>`). */
 export const ModelProviderModel = z.object({
-  id: z.string().trim().min(1).max(200),
-  label: z.string().trim().min(1).max(120).optional(),
+  /** The provider's own model id, used after the provider id: `<provider>/<id>`. */
+  id: z.string().min(1).max(200),
+  /** A display name the provider reports, when it differs from the id. */
+  label: z.string().min(1).max(200).optional(),
+  /** Context window the provider reports, when it does. */
   contextWindow: z.int().positive().optional(),
 });
 export type ModelProviderModel = z.infer<typeof ModelProviderModel>;
 
-/** A full CodeDen model id: `<preset id>/<provider model id>` (the model id may hold slashes). */
-export function qualifiedModelId(provider: ModelProviderId, model: string): string {
+/** A full CodeDen model id: `<provider id>/<model id>` (the model id may hold slashes). */
+export function qualifiedModelId(provider: string, model: string): string {
   return `${provider}/${model}`;
 }
 
@@ -83,10 +64,10 @@ export function splitQualifiedModelId(id: string): { provider: string; model: st
 
 /**
  * What a check found, named so the picker can say why models can't run (#61-#63):
- * `ready`; `disabled` (the preset is off); `not-running` (nothing listens on a local port);
+ * `ready`; `disabled` (the provider is off); `not-running` (nothing listens on a local port);
  * `wrong-port` (something answers, but not this provider's API); `auth` (401/403 or no key);
  * `unreachable` (network error, timeout or 5xx); `rate-limited` (429); `unsupported` (the
- * shape answered, but it isn't the kind the preset declares).
+ * shape answered, but it isn't the kind the provider declares).
  */
 export const ModelProviderHealthState = z.enum([
   "ready",
@@ -138,70 +119,6 @@ export function cacheSupportForKind(kind: ModelProviderKind): ModelProviderCache
   // OpenAI-compatible: cached tokens only when the provider sends them; no TTL, no writes.
   return { reports: "cached-input", controllable: false, ttlSeconds: null };
 }
-
-/**
- * A provider or router the user added. `baseUrl` is the API root (the OpenAI-compatible `/v1`
- * for those endpoints; `/v1` is added when the URL has no path). Its models are usable as full
- * `<id>/<model>` ids.
- */
-export const ModelProviderPreset = z.object({
-  id: ModelProviderId,
-  name: z.string().trim().min(1).max(80),
-  kind: ModelProviderKind.default("openai-compatible"),
-  baseUrl: z.url(),
-  /** Which header carries the key; local endpoints usually take none. */
-  authHeader: ModelProviderAuthHeader.default("authorization-bearer"),
-  credential: ModelProviderCredential.default({ type: "none" }),
-  /** Off: its models are left out of every list and never injected into a session. */
-  enabled: z.boolean().default(true),
-  /** A server on this machine (Ollama, LM Studio, …): probed locally, no key needed. */
-  local: z.boolean().default(false),
-  /** Last known models (from the endpoint, the catalog or added by hand). */
-  models: z.array(ModelProviderModel).max(MODEL_PROVIDER_MAX_MODELS).default([]),
-  /** Where `models` came from. */
-  modelsSource: z.enum(["endpoint", "catalog", "manual"]).optional(),
-  modelsFetchedAt: Timestamp.optional(),
-  /** The last check's result, so the picker degrades honestly while an endpoint is down. */
-  health: ModelProviderHealth.optional(),
-  /** What its wire shape reports about prompt caching (derived from `kind`, never invented). */
-  cacheSupport: ModelProviderCacheSupport,
-});
-export type ModelProviderPreset = z.infer<typeof ModelProviderPreset>;
-
-/** Presets by id, each entry's id equal to its key. */
-export const ModelProviderPresets = z
-  .record(ModelProviderId, ModelProviderPreset)
-  .superRefine((presets, ctx) => {
-    if (Object.keys(presets).length > MODEL_PROVIDER_MAX_PRESETS)
-      ctx.addIssue({
-        code: "custom",
-        message: `At most ${MODEL_PROVIDER_MAX_PRESETS} model providers`,
-      });
-    for (const [key, preset] of Object.entries(presets)) {
-      if (key !== preset.id)
-        ctx.addIssue({
-          code: "custom",
-          path: [key, "id"],
-          message: `Preset "${key}" must carry the same id`,
-        });
-    }
-  });
-export type ModelProviderPresets = z.infer<typeof ModelProviderPresets>;
-
-/** How a built-in provider family stands in this fork. */
-export const ModelProviderTemplateStatus = z.enum([
-  /** Its transport is implemented: a preset can use it now. */
-  "implemented",
-  /** Credentials come from a chain CodeDen doesn't own (AWS SigV4, GCP OAuth, Entra). */
-  "credential-chain",
-  /** Signing in happens in the agent that supports it; CodeDen never stores those tokens. */
-  "subscription",
-  /** A local server, found by probing localhost. */
-  "local",
-  /** Documented only; no transport CodeDen can honestly speak yet. */
-  "planned",
-]);
-export type ModelProviderTemplateStatus = z.infer<typeof ModelProviderTemplateStatus>;
 
 /**
  * Routing by task complexity (design shape; nothing routes yet). A rule names a kind of task
@@ -256,6 +173,21 @@ export function resolveTaskModel(
   )?.model;
 }
 
+/** How a built-in provider family stands in this fork. */
+export const ModelProviderTemplateStatus = z.enum([
+  /** Its transport is implemented: a provider can use it now. */
+  "implemented",
+  /** Credentials come from a chain CodeDen doesn't own (AWS SigV4, GCP OAuth, Entra). */
+  "credential-chain",
+  /** Signing in happens in the agent that supports it; CodeDen never stores those tokens. */
+  "subscription",
+  /** A local server, found by probing localhost. */
+  "local",
+  /** Documented only; no transport CodeDen can honestly speak yet. */
+  "planned",
+]);
+export type ModelProviderTemplateStatus = z.infer<typeof ModelProviderTemplateStatus>;
+
 /** Credential chains CodeDen can only detect, never obtain for the user. */
 export const ModelProviderCredentialChain = z.enum([
   "aws-sigv4",
@@ -266,7 +198,7 @@ export const ModelProviderCredentialChain = z.enum([
 ]);
 export type ModelProviderCredentialChain = z.infer<typeof ModelProviderCredentialChain>;
 
-/** A known provider family offered when adding a preset (not a saved setting). */
+/** A known provider family offered when adding one (not a saved setting). */
 export const ModelProviderTemplate = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(120),
@@ -294,6 +226,17 @@ export const CredentialChainStatus = z.object({
   signals: z.array(z.string()).default([]),
 });
 export type CredentialChainStatus = z.infer<typeof CredentialChainStatus>;
+
+/** One local server's probe, by the template it belongs to. */
+export const LocalProviderProbe = z.object({
+  templateId: z.string(),
+  name: z.string(),
+  baseUrl: z.url(),
+  state: ModelProviderHealthState,
+  message: z.string(),
+  models: z.array(ModelProviderModel).default([]),
+});
+export type LocalProviderProbe = z.infer<typeof LocalProviderProbe>;
 
 // ---------------------------------------------------------------- models.dev catalog
 
@@ -395,68 +338,8 @@ export const ModelCatalogStatus = z.object({
 });
 export type ModelCatalogStatus = z.infer<typeof ModelCatalogStatus>;
 
-// ---------------------------------------------------------------- API shapes
-
-/**
- * A preset as sent when adding or editing: its id is the path's, and checks are recomputed.
- * `models` omitted keeps the ones already known; sending a list replaces them as manual.
- */
-export const ModelProviderInput = z.object({
-  name: z.string().trim().min(1).max(80),
-  kind: ModelProviderKind.default("openai-compatible"),
-  baseUrl: z.url(),
-  authHeader: ModelProviderAuthHeader.default("authorization-bearer"),
-  credential: ModelProviderCredential.default({ type: "none" }),
-  enabled: z.boolean().default(true),
-  local: z.boolean().default(false),
-  models: z.array(ModelProviderModel).optional(),
-});
-export type ModelProviderInput = z.infer<typeof ModelProviderInput>;
-
-export const ModelProviderTestResult = z.object({
-  state: ModelProviderHealthState,
-  message: z.string(),
-  models: z.array(ModelProviderModel).default([]),
-  latencyMs: z.int().nonnegative().optional(),
-  httpStatus: z.int().optional(),
-});
-export type ModelProviderTestResult = z.infer<typeof ModelProviderTestResult>;
-
-/** The result of reading a preset's `/models`, merged into the preset. */
-export const ModelProviderDiscovery = z.object({
-  providerId: ModelProviderId,
-  models: z.array(ModelProviderModel),
-  source: z.enum(["endpoint", "catalog", "cache"]),
-  fetchedAt: Timestamp,
-  message: z.string().optional(),
-});
-export type ModelProviderDiscovery = z.infer<typeof ModelProviderDiscovery>;
-
-/** One local server's probe, by the template it belongs to. */
-export const LocalProviderProbe = z.object({
-  templateId: z.string(),
-  name: z.string(),
-  baseUrl: z.url(),
-  state: ModelProviderHealthState,
-  message: z.string(),
-  models: z.array(ModelProviderModel).default([]),
-});
-export type LocalProviderProbe = z.infer<typeof LocalProviderProbe>;
-
-export const ModelProviderListResponse = z.object({
-  presets: ModelProviderPresets,
-  templates: z.array(ModelProviderTemplate),
-  catalog: ModelCatalogStatus,
-});
-export type ModelProviderListResponse = z.infer<typeof ModelProviderListResponse>;
-
 export const ModelProviderCatalogSearchResponse = z.object({
   query: z.string(),
   providers: z.array(ModelCatalogProvider),
-});
-
-/** Which presets have a key in the secret store. Values are never part of it. */
-export const ModelProviderKeysResponse = z.object({
-  keys: z.record(ModelProviderId, z.boolean()),
 });
 export type ModelProviderCatalogSearchResponse = z.infer<typeof ModelProviderCatalogSearchResponse>;

@@ -1,28 +1,28 @@
-import type { SecretName } from "@codeden/contracts";
+import type { AnySecretKey } from "@codeden/contracts";
 
 /**
- * Secrets in the OS keychain (§6), e.g. an optional ElevenLabs key or a model provider's.
+ * Secrets in the OS keychain (§6), e.g. an optional ElevenLabs key or a router's API key.
  * Values never go to files, logs or API responses.
  */
 export interface SecretStore {
   readonly backend: "keyring" | "memory";
-  get(key: SecretName): Promise<string | null>;
-  set(key: SecretName, value: string): Promise<void>;
-  delete(key: SecretName): Promise<void>;
+  get(key: AnySecretKey): Promise<string | null>;
+  set(key: AnySecretKey, value: string): Promise<void>;
+  delete(key: AnySecretKey): Promise<void>;
 }
 
 /** In-memory store for tests and machines without a usable keychain. */
 export class MemorySecretStore implements SecretStore {
   readonly backend = "memory" as const;
-  private readonly values = new Map<SecretName, string>();
+  private readonly values = new Map<AnySecretKey, string>();
 
-  async get(key: SecretName): Promise<string | null> {
+  async get(key: AnySecretKey): Promise<string | null> {
     return this.values.get(key) ?? null;
   }
-  async set(key: SecretName, value: string): Promise<void> {
+  async set(key: AnySecretKey, value: string): Promise<void> {
     this.values.set(key, value);
   }
-  async delete(key: SecretName): Promise<void> {
+  async delete(key: AnySecretKey): Promise<void> {
     this.values.delete(key);
   }
 }
@@ -43,13 +43,13 @@ export class KeyringSecretStore implements SecretStore {
     private readonly service = "codeden",
   ) {}
 
-  async get(key: SecretName): Promise<string | null> {
+  async get(key: AnySecretKey): Promise<string | null> {
     return new this.Entry(this.service, key).getPassword();
   }
-  async set(key: SecretName, value: string): Promise<void> {
+  async set(key: AnySecretKey, value: string): Promise<void> {
     await new this.Entry(this.service, key).setPassword(value);
   }
-  async delete(key: SecretName): Promise<void> {
+  async delete(key: AnySecretKey): Promise<void> {
     await new this.Entry(this.service, key).deletePassword();
   }
 }

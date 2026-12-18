@@ -15,6 +15,7 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
+import { BitbucketService } from "./bitbucket/service";
 import { BrowserService } from "./browser/browser-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
@@ -51,6 +52,7 @@ import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
 import { findModel } from "./providers/model-choice";
+import { RouterService } from "./routers/router-service";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -66,6 +68,7 @@ import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
+import { HooksLoop } from "./sessions/hooks-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
@@ -179,12 +182,8 @@ export interface ServicesOptions {
     DelegateServiceDeps,
     "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
   >;
-  /** Model-provider transport and environment (tests point them at a fake). */
-  modelProviders?: {
-    fetch?: typeof fetch;
-    env?: NodeJS.ProcessEnv;
-    now?: () => number;
-  };
+  /** Routers (Settings → Providers → Routers): HTTP for discovery and the runner notice. */
+  routers?: { fetch?: typeof fetch; onChanged?: () => void };
   log?: (message: string) => void;
 }
 
@@ -250,14 +249,14 @@ export interface AppServices {
   configFiles: ConfigFiles;
   /** Provider memory, skills, subagents and MCP servers (§12.4). */
   agentConfig: AgentConfigService;
-  /** Direct model-provider presets, their keys and model discovery (§7.2). */
-  modelProviders: ModelProviderService;
   /** Orchestrator and PM sessions, digests, notices, conflicts (§8). */
   orchestration: OrchestrationService;
   /** The Control page income goal (#37): the owner's target and pasted figure. Owner-only. */
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
+  bitbucket: BitbucketService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -285,6 +284,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Event-driven project hooks after tool calls and turns (§9.1). */
+  hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
@@ -293,6 +294,10 @@ export interface AppServices {
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
+  /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
+  routers: RouterService;
+  /** Known provider templates, the Models.dev catalog, local probes and credential chains. */
+  modelProviders: ModelProviderService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -373,16 +378,6 @@ export function createServices(opts: ServicesOptions): AppServices {
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
-  const modelProviders = new ModelProviderService({
-    settings: opts.settings,
-    secrets: opts.secrets,
-    home: opts.paths.home,
-    userHome,
-    ...(opts.modelProviders?.fetch ? { fetch: opts.modelProviders.fetch } : {}),
-    ...(opts.modelProviders?.env ? { env: () => opts.modelProviders?.env ?? process.env } : {}),
-    ...(opts.modelProviders?.now ? { now: opts.modelProviders.now } : {}),
-    ...(opts.log ? { log: opts.log } : {}),
-  });
   const launcher = new SessionLauncher({
     decisions,
     allocated: (path) => {
@@ -424,7 +419,6 @@ export function createServices(opts: ServicesOptions): AppServices {
       };
     },
     startSlots,
-    modelProviders: () => modelProviders.sessionConfig(),
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -502,6 +496,19 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const hooksLoop = new HooksLoop({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    log: opts.log,
+  });
   const backgrounds = new BackgroundCommands({
     store: opts.store,
     repo: sessionRepo,
@@ -551,6 +558,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
+  const bitbucket = new BitbucketService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    secrets: opts.secrets,
+    fetch: opts.github?.fetch,
+    baseUrl: opts.github?.baseUrl,
+    idleIntervalMs: opts.github?.idleIntervalMs,
+    activeIntervalMs: opts.github?.activeIntervalMs,
+    log: opts.log,
+  });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -564,6 +582,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    bitbucket,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -697,6 +716,21 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const modelProviders = new ModelProviderService({
+    settings: opts.settings,
+    home: opts.paths.home,
+    userHome,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
+  const routers = new RouterService({
+    settings: opts.settings,
+    store: opts.store,
+    secrets: opts.secrets,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.routers?.onChanged ? { onChanged: opts.routers.onChanged } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
     repo: sessionRepo,
@@ -957,7 +991,10 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     providerHistory,
+    routers,
+    modelProviders,
     checksLoop,
+    hooksLoop,
     goalLoop,
     backgrounds,
     delegate,
@@ -1000,8 +1037,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
-    modelProviders,
     github,
+    bitbucket,
     orchestration,
     incomeGoal,
     automations,

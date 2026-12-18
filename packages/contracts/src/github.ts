@@ -608,8 +608,8 @@ export type WorkQueueSyncState = z.infer<typeof WorkQueueSyncState>;
 export const WorkQueueProject = z.object({
   id: Id,
   name: z.string(),
-  kind: z.enum(["github", "local"]),
-  /** `owner/repo` for a GitHub project; null for a local-only one. */
+  kind: z.enum(["github", "bitbucket", "local"]),
+  /** `owner/repo` (or `workspace/repo`) for a forge project; null for a local-only one. */
   repo: z.string().min(1).nullable(),
   /** When its GitHub projections were last synced; null local-only or never synced. */
   lastSyncAt: Timestamp.nullable(),

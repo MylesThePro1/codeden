@@ -25,6 +25,24 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
 }
 
 /**
+ * `workspace/repo` from a Bitbucket Cloud remote URL (https, ssh or scp-style); null for other
+ * hosts. Bitbucket's owner is called a workspace; ssh clones use `git@bitbucket.org:<ws>/<repo>`.
+ */
+export function parseBitbucketRemote(url: string): { workspace: string; repo: string } | null {
+  const trimmed = url.trim();
+  const patterns = [
+    /^https?:\/\/(?:[^@/]+@)?bitbucket\.org\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+    /^git@bitbucket\.org:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i,
+    /^ssh:\/\/git@bitbucket\.org(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  ];
+  for (const pattern of patterns) {
+    const m = pattern.exec(trimmed);
+    if (m?.[1] && m[2]) return { workspace: m[1], repo: m[2] };
+  }
+  return null;
+}
+
+/**
  * Validate a clone source. Accepts GitHub URLs, `owner/repo` shorthand (expanded to an https
  * GitHub URL) and other git URLs (https, ssh, file). Never anything that git could read as an
  * option.
@@ -140,6 +158,7 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     gitRoot: root ? resolve(root) : null,
     remoteUrl: null,
     github: null,
+    bitbucket: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -186,11 +205,14 @@ export async function detectProject(
   const defaultBranch =
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  const bb = remoteUrl ? parseBitbucketRemote(remoteUrl) : null;
   return {
     ...base,
     remoteUrl,
     currentBranch: current,
     defaultBranch,
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    bitbucket:
+      bb && remoteUrl ? { ...bb, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
   };
 }

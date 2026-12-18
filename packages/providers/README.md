@@ -42,7 +42,10 @@ The SDK is not redistributed in the published `codeden` package. `loadClaudeSdk(
 |---|---|---|---|
 | supervised | `default` + PreToolUse hook forces every edit/command to ask | `untrusted`, workspace-write sandbox | every edit and command goes to the user |
 | auto | `acceptEdits` + hook asks only when the classifier flags a call | `on-request`, workspace-write, network off | only calls the classifier flags go to the user |
-| full | `bypassPermissions` + hook asks only for writes outside the worktree | `never`, workspace-write, network on | only writes outside the worktree go to the user |
+| full | `bypassPermissions` + hook asks only for writes outside the worktree | `on-request`, workspace-write, network on | only writes outside the worktree go to the user |
+| unrestricted | `bypassPermissions`; the hook never asks and still denies the hard refusals | `on-request`, workspace-write, network on; every request is approved except the hard refusals, which are declined | every request is approved except the hard refusals |
+
+`unrestricted` is opt-in only, never a default. It never asks, but it does not approve everything: `refusesAtUnrestricted` (`src/policy/assessment.ts`) keeps CodeDen's own home and credentials, agent CLIs' logins, agents' own allow-lists, secrets access and unjudgeable command lines as refusals. Everything it does approve is recorded as a completed approval with `autoApproved` (the audit trail). Subagents inherit the level: provider-internal ones (Claude Task subagents, Codex spawned threads, OpenCode child sessions) go through the parent session's policy, and CodeDen delegate children are capped at their parent's level (`minAutonomy`).
 
 OpenCode has no OS sandbox. Its sessions get permission rules that make every `edit`, `shell`, `external_directory` and `webfetch` call ask (`SESSION_PERMISSIONS`), and `OpenCodePolicy` decides each ask with the same classifier as Claude: approved on the spot, refused with a reason, or shown to the user. Because the rules never change, an autonomy change applies from the next tool call (`liveAutonomy`). Read-only roles and the `read_only` level refuse edits and run only read-only commands (`readOnlyCommandDenial`).
 

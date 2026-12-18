@@ -61,7 +61,7 @@ async function snapshotItems(sessionId: string, hh: Harness = h) {
 async function bgCard(sessionId: string, commandId: string) {
   const items = await snapshotItems(sessionId);
   const item = items.find(
-    (i) => i["code"] === BACKGROUND_RUN_NOTICE && i["id"] === `background-${commandId}`,
+    (i) => i.code === BACKGROUND_RUN_NOTICE && i.id === `background-${commandId}`,
   );
   return item ? { item, data: BackgroundRunData.parse(item["data"]) } : undefined;
 }

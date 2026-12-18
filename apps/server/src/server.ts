@@ -40,7 +40,7 @@ import { loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
-import { withModelProviderModels } from "./services/model-providers/model-list";
+import { routerRuntime } from "./services/routers/router-service";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
@@ -150,8 +150,6 @@ export interface StartServerOptions {
   selfUpdate?: ServicesOptions["selfUpdate"];
   /** Update check transport and interval (tests). */
   updates?: ServicesOptions["updates"];
-  /** Model-provider transport and environment (tests point them at a fake). */
-  modelProviders?: ServicesOptions["modelProviders"];
   /** Worktree cleanup clock and sweep timings (tests). */
   worktreeCleanup?: ServicesOptions["worktreeCleanup"];
   /** Automatic retry waits (tests). */
@@ -232,6 +230,10 @@ async function startOwnedServer(
   let port = opts.port;
   let runner: RunnerClient | undefined;
   let closing: Promise<void> | undefined;
+  const secrets =
+    opts.secrets === "memory"
+      ? new MemorySecretStore()
+      : (opts.secrets ?? (await createSecretStore(log)));
 
   // Runners call back into the terminal and browser bridges and session recovery, which exist
   // once the services and routes below are made; nothing connects before `add` at the end.
@@ -243,6 +245,9 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    // The user's routers, read afresh at each handshake and after each change (their keys
+    // come from the keychain into the runner's memory, never a file).
+    routers: () => routerRuntime(settings.get().providers.routers, secrets),
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);
@@ -257,14 +262,6 @@ async function startOwnedServer(
       void services.recovery.onRunnerReady(runnerId);
     },
     requestTimeoutFloorMs: opts.runnerRequestTimeoutFloorMs,
-    // The user's model-provider presets show under an agent that can take them (§7.2), as
-    // full `<preset>/<model>` ids; the runner itself knows nothing of them.
-    providersTransform: (providers) =>
-      withModelProviderModels(
-        providers,
-        settings.get().providers.presets,
-        settings.get().providers.disabled,
-      ),
     log,
   });
   const runnerStatus = () => runners.status();
@@ -273,10 +270,6 @@ async function startOwnedServer(
     updateStatus: () => services.updates.snapshot(),
     artifacts: { artifactForPath: (path) => services.artifacts.artifactForPath(path) },
   });
-  const secrets =
-    opts.secrets === "memory"
-      ? new MemorySecretStore()
-      : (opts.secrets ?? (await createSecretStore(log)));
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const sandboxes = new SandboxService({
@@ -328,7 +321,21 @@ async function startOwnedServer(
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
     delegate: opts.delegate,
-    modelProviders: opts.modelProviders,
+    routers: {
+      onChanged: () => {
+        // Every runner applies the routers to the servers it starts from now on, and the home
+        // runner lists OpenCode's models again so the picker follows at once.
+        void runners.configureRouters();
+        const home = runners.home();
+        if (home.isConnected()) {
+          void home
+            .request({ name: "provider.detect", providerId: "opencode" })
+            .catch((error: unknown) =>
+              log(`routers: listing OpenCode models failed: ${String(error)}`),
+            );
+        }
+      },
+    },
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.
@@ -337,6 +344,7 @@ async function startOwnedServer(
   services.turnLimit.start();
   services.orchestration.start();
   services.github.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
+  services.bitbucket.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
   // A folder may have gained a git checkout or a GitHub remote while CodeDen was away.
   services.redetector.start();
   services.usage.start();
@@ -353,6 +361,7 @@ async function startOwnedServer(
   services.autoRetry.start();
   services.limited.start();
   services.checksLoop.start();
+  services.hooksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
@@ -520,6 +529,7 @@ async function startOwnedServer(
       services.turnLimit.stop();
       services.orchestration.stop();
       services.github.stop();
+      services.bitbucket.stop();
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
       services.usage.stop();
@@ -535,6 +545,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.limited.stop();
       services.checksLoop.stop();
+      services.hooksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();

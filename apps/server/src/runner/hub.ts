@@ -1,5 +1,5 @@
 import type {
-  ProviderInfo,
+  RouterRuntime,
   RunnerBackendId,
   RunnerConnectionStatus,
   RunnerRecord,
@@ -59,6 +59,8 @@ export interface RunnerHubOptions {
   mcpLink?: McpHandler;
   /** Idle-suspension memory reserve (MiB) pushed to each runner on connect (#99). */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /** The user's routers (with their keys), pushed to each runner and after each change. */
+  routers?: () => Promise<readonly RouterRuntime[]>;
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -68,11 +70,6 @@ export interface RunnerHubOptions {
   drainTimeoutMs?: number;
   /** No command to any runner gives up sooner than this (`RunnerClientOptions`). */
   requestTimeoutFloorMs?: number;
-  /**
-   * Adds what the server knows beyond a runner's own provider list (the user's
-   * model-provider presets, §7.2) wherever it is read.
-   */
-  providersTransform?: (providers: ProviderInfo[]) => ProviderInfo[];
   log?: (message: string) => void;
 }
 
@@ -110,16 +107,8 @@ export class RunnerHub implements RunnerRouter {
   private closed = false;
 
   constructor(private readonly opts: RunnerHubOptions) {
-    this.homePort = runnerPort(
-      () => this.homeClient(),
-      undefined,
-      undefined,
-      this.transformProviders,
-    );
+    this.homePort = runnerPort(() => this.homeClient());
   }
-
-  private readonly transformProviders = (providers: ProviderInfo[]): ProviderInfo[] =>
-    this.opts.providersTransform ? this.opts.providersTransform(providers) : providers;
 
   /**
    * Create a runner's client (`start` it next), registering the runner first (a
@@ -177,6 +166,7 @@ export class RunnerHub implements RunnerRouter {
       mcpUpstreamUrl: mcpOverLink ? undefined : this.opts.mcpUpstreamUrl?.(),
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
+      routers: this.opts.routers,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
       requestTimeoutFloorMs: this.opts.requestTimeoutFloorMs,
@@ -189,11 +179,7 @@ export class RunnerHub implements RunnerRouter {
     const remote = record.home
       ? undefined
       : () => ({ platform: client.hostInfo?.platform, backend: client.hostInfo?.backend });
-    this.entries.set(spec.id, {
-      spec,
-      client,
-      port: runnerPort(() => client, describe, remote, this.transformProviders),
-    });
+    this.entries.set(spec.id, { spec, client, port: runnerPort(() => client, describe, remote) });
     return client;
   }
 
@@ -220,6 +206,14 @@ export class RunnerHub implements RunnerRouter {
   homeClient(): RunnerClient | undefined {
     for (const entry of this.entries.values()) if (entry.spec.home) return entry.client;
     return undefined;
+  }
+
+  /**
+   * Push the current routers to every connected runner (after a router change): each applies
+   * them to the provider servers it starts from then on, and lists its models again.
+   */
+  async configureRouters(): Promise<void> {
+    await Promise.all([...this.entries.values()].map((e) => e.client.configureRouters()));
   }
 
   home(): RunnerPort {
@@ -250,12 +244,7 @@ export class RunnerHub implements RunnerRouter {
 
   /** The home runner's connection and every runner record with its live state. */
   status(): RunnersStatus {
-    const runner = this.homeClient()?.status;
-    if (!runner) return { runner: DISABLED, runners: this.list() };
-    return {
-      runner: { ...runner, providers: this.transformProviders(runner.providers) },
-      runners: this.list(),
-    };
+    return { runner: this.homeClient()?.status ?? DISABLED, runners: this.list() };
   }
 
   /** Every runner record, the home runner first, with live state from its client. */

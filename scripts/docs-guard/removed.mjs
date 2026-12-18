@@ -109,6 +109,6 @@ export const ALLOWED = [
   {
     file: "docs/minecraft-toolchain.md",
     reference: "docs/api.md",
-    reason: "Mineflayer's own docs/api.md (an external package), not a repository file.",
+    reason: "Mineflayer's own docs/api.md in its repository, not a CodeDen file.",
   },
 ];

@@ -35,6 +35,7 @@ import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
+import { routerRoutes } from "./routers";
 import { searchRoutes } from "./search";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
@@ -114,6 +115,7 @@ export function createApi(ctx: ApiContext) {
       .route("/search", searchRoutes(s))
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
+      .route("/routers", routerRoutes(s))
       .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage))
       .route("/toolchain", toolchainRoutes(s))
@@ -185,12 +187,7 @@ export function createApi(ctx: ApiContext) {
               try {
                 const project = s.projects.get(projectId);
                 catalog = withCustomModels(
-                  await projectEffectiveProviders(
-                    s.runner,
-                    project,
-                    s.runner.providers(),
-                    s.settings.get().providers.presets,
-                  ),
+                  await projectEffectiveProviders(s.runner, project, s.runner.providers()),
                   custom,
                 );
               } catch {

@@ -1,8 +1,8 @@
 import type {
+  ModelProviderAuthHeader,
   ModelProviderHealthState,
   ModelProviderKind,
   ModelProviderModel,
-  ModelProviderPreset,
   ModelProviderTemplate,
 } from "@codeden/contracts";
 import { listModels, type ModelEndpoint, ModelProviderError } from "@codeden/providers";
@@ -28,15 +28,21 @@ export interface ProbeOptions {
   headers?: Record<string, string>;
 }
 
-/** A preset as a model endpoint (its key held in memory for this call only). */
-export function endpointFor(
-  preset: Pick<ModelProviderPreset, "kind" | "baseUrl" | "authHeader">,
-  opts: ProbeOptions = {},
-): ModelEndpoint {
+/** What a probe needs to know about an endpoint (a saved provider or a template). */
+export interface ProbeTarget {
+  kind: ModelProviderKind;
+  baseUrl: string;
+  authHeader?: ModelProviderAuthHeader;
+  local?: boolean;
+  name: string;
+}
+
+/** A target as a model endpoint (its key held in memory for this call only). */
+export function endpointFor(target: ProbeTarget, opts: ProbeOptions = {}): ModelEndpoint {
   return {
-    kind: preset.kind,
-    baseUrl: preset.baseUrl,
-    authHeader: preset.authHeader,
+    kind: target.kind,
+    baseUrl: target.baseUrl,
+    ...(target.authHeader ? { authHeader: target.authHeader } : {}),
     ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
     ...(opts.headers ? { headers: opts.headers } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
@@ -50,7 +56,7 @@ export function endpointFor(
  * missing or refused, an endpoint out of reach.
  */
 export async function probePreset(
-  preset: Pick<ModelProviderPreset, "kind" | "baseUrl" | "authHeader" | "local" | "name">,
+  preset: ProbeTarget,
   opts: ProbeOptions = {},
 ): Promise<ProbeResult> {
   const started = Date.now();
@@ -72,11 +78,12 @@ export async function probePreset(
       latencyMs: Date.now() - started,
     };
   } catch (error) {
-    const state = stateForError(error, preset.local);
+    const local = preset.local === true;
+    const state = stateForError(error, local);
     const detail = error instanceof ModelProviderError ? error.message : "unknown error";
     return {
       state,
-      message: messageFor(state, preset, detail),
+      message: messageFor(state, { ...preset, local }, detail),
       models: [],
       ...(error instanceof ModelProviderError && error.opts.status !== undefined
         ? { httpStatus: error.opts.status }

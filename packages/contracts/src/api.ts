@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Usage } from "./agent-events";
+import { BitbucketRepo } from "./bitbucket";
 import { CheckRounds } from "./checks";
 import {
   AutonomyLevel,
@@ -20,7 +21,6 @@ import { ProjectExecutionBackend } from "./execution";
 import { SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
-import type { ModelProviderSecretKey } from "./model-providers";
 import {
   BrokenExecutable,
   ModelTraining,
@@ -28,6 +28,7 @@ import {
   ProviderInfo,
   RuntimeResponse,
 } from "./provider";
+import { SecretKey } from "./secret-keys";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -82,6 +83,8 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
+  bitbucket: BitbucketRepo.nullable().default(null),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -1008,23 +1011,6 @@ export const FileWriteRequest = z.object({
 export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 
 // ---------------------------------------------------------------- secrets
-
-/** Secrets CodeDen may keep in the OS keychain (§6). Values are never returned. */
-export const SecretKey = z.enum([
-  "elevenlabs.apiKey",
-  "openai.apiKey",
-  "gemini.apiKey",
-  "anthropic.apiKey",
-  /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
-  "github.token",
-]);
-export type SecretKey = z.infer<typeof SecretKey>;
-
-/**
- * Every account the secret store may hold: the fixed keys above and one per model-provider
- * preset (`ModelProviderSecretKey`). Values are never returned.
- */
-export type SecretName = SecretKey | ModelProviderSecretKey;
 
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),

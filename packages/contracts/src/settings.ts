@@ -2,7 +2,8 @@ import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
 import { MemoryFlushSettings } from "./memory";
-import { ModelProviderPresets, TaskRoutingSettings } from "./model-providers";
+import { TaskRoutingSettings } from "./model-providers";
+import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
@@ -131,6 +132,14 @@ const CustomModelList = z
 export const ACTIVE_TURNS_MAX = 64;
 
 /**
+ * The languages the web UI can be shown in. `en` is the base language and the fallback for
+ * every string a translation doesn't cover yet; `pt-BR` is the first extra language, whose
+ * catalog the web app loads on demand.
+ */
+export const UiLanguage = z.enum(["en", "pt-BR"]);
+export type UiLanguage = z.infer<typeof UiLanguage>;
+
+/**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
  * older files keep working as fields are added.
@@ -140,6 +149,11 @@ export const Settings = z.object({
   appearance: z
     .object({
       theme: z.enum(["system", "dark", "light"]).default("dark"),
+      /**
+       * The web UI's language. The web app uses the browser's language as its initial
+       * default only; once the user picks one, this saved value wins.
+       */
+      language: UiLanguage.default("en"),
     })
     .prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */
@@ -175,15 +189,7 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
-      /**
-       * Model-provider presets the user added (Settings → Providers → Model providers): direct
-       * endpoints, routers and local servers an agent can run models from, by preset id. Each
-       * preset's key is in the OS keychain or an environment variable, never here; its models
-       * are usable as full `<preset>/<model>` ids. One shape covers routers (#687/#212) too: a
-       * router is an `openai-compatible` preset.
-       */
-      presets: ModelProviderPresets.default({}),
-      /** The Models.dev catalog used to suggest models for a preset. */
+      /** The Models.dev catalog used to suggest models for a provider. */
       catalog: z
         .object({
           url: z.url().default("https://models.dev/api.json"),
@@ -201,6 +207,13 @@ export const Settings = z.object({
        * that project's sessions (the orchestrator has none: it belongs to no project).
        */
       projectModels: z.record(z.string(), ProjectRoleModels).default({}),
+      /**
+       * Routers the user added (FreeLLMAPI, 9Router, LiteLLM…): OpenAI-compatible endpoints
+       * offered through OpenCode as custom providers, so their models appear as
+       * `<router>/<model>` ids. Non-secret: each API key lives in the OS keychain
+       * (`router.<id>.apiKey`). The last model list is kept here while a router is unreachable.
+       */
+      routers: z.array(RouterConfig).default([]),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */

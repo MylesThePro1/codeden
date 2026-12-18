@@ -80,8 +80,8 @@ page slices (issues #30–#37 under the #18 umbrella).
 | Surface | Today (primary source) | CodeDen before | This fork's slice |
 |---|---|---|---|
 | Aggregating many model providers | OpenCode lists models from models.dev, provider integrations and its config — https://opencode.ai/docs/models/ (current, accessed 2026-12-16); the models.dev catalog at https://models.dev/api.json had 330 providers when checked | Only what each agent CLI reported | Same reach, plus CodeDen-owned presets and a bounded Models.dev cache for discovery |
-| Custom providers and routers | OpenCode's own provider config (upstream #585/#643); fork issue #212 | Router work only inside OpenCode's global config | One `ModelProviderPreset` shape (`openai-compatible` covers routers), add/edit/test/remove API, keys in the keychain |
-| Local model servers | OpenAI-compatible endpoints of Ollama, LM Studio, vLLM, SGLang, llama.cpp | Only through each agent's own config | Presets with bounded localhost probes and named not-running / wrong-port / auth states |
+| Custom providers and routers | OpenCode's own provider config (upstream #585/#643); fork issue #212 | Router work only inside OpenCode's global config | The router rail is the one saved shape (`RouterConfig`, extended with wire kind and key source); direct APIs and local servers are entries of it, keys in the keychain or an env var |
+| Local model servers | OpenAI-compatible endpoints of Ollama, LM Studio, vLLM, SGLang, llama.cpp | Only through each agent's own config | Templates with bounded localhost probes and named not-running / wrong-port / auth states |
 | Prompt-cache visibility | Anthropic Messages usage (cache read/write fields), OpenAI-compatible `prompt_tokens_details.cached_tokens`, Gemini `usageMetadata.cachedContentTokenCount` | Nothing surfaced | Per-shape capability flags and the usage fields the API actually sends; no invented hit rate or TTL (design row) |
 | Routing by task complexity | No CodeDen rail today | Every task uses the session's model | Settings shape (`providers.taskRouting`) + a pure resolver; no inference is started (design row) |
 
