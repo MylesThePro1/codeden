@@ -18,6 +18,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { ForgeRemote } from "./forges";
 import { SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
@@ -83,6 +84,12 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /**
+   * The forge `origin` names (GitHub, Bitbucket or Azure DevOps), independent of the
+   * forge-specific fields beside it: the project model still keys off `github`/`bitbucket`
+   * until the issue-tracker seam lands (#720/#180).
+   */
+  forge: ForgeRemote.nullable().default(null),
   /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
   bitbucket: BitbucketRepo.nullable().default(null),
   defaultBranch: z.string().nullable(),

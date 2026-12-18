@@ -29,6 +29,7 @@ import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
+import { AzureDevOpsService, type AzureDevOpsServiceDeps } from "./forges/azure/service";
 import { createGitBroker, type GitBroker } from "./git-broker";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
@@ -155,6 +156,8 @@ export interface ServicesOptions {
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
   /** GitHub API transport and poll intervals (tests point them at a fake GitHub). */
   github?: Pick<GithubServiceDeps, "fetch" | "baseUrl" | "idleIntervalMs" | "activeIntervalMs">;
+  /** Azure DevOps read path transport and API version (tests point them at a fake Azure). */
+  azure?: Pick<AzureDevOpsServiceDeps, "fetch" | "apiVersion">;
   /** Automation clock, scheduler timings and file rescans (tests). */
   automations?: Pick<
     AutomationServiceDeps,
@@ -256,6 +259,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Azure DevOps, read-only: remote detection, repositories, PRs + builds, work items. */
+  azure: AzureDevOpsService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
   bitbucket: BitbucketService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
@@ -613,6 +618,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.github,
     log: opts.log,
   });
+  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // The factory and issue triage share it, so both trust the same issue authors.
   const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
   const trustedAuthors = projectTrustedAuthors(projects);
@@ -1046,6 +1052,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    azure,
     bitbucket,
     orchestration,
     incomeGoal,
