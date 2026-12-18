@@ -296,6 +296,8 @@ export interface CodeDenClient {
   storage(): Promise<StorageReport>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
+  /** Move every local workspace into the configured folder (#172). */
+  moveWorkspaces(): Promise<WorkspaceResult>;
   executionBackends(query?: {
     projectId?: string;
     refresh?: boolean;
