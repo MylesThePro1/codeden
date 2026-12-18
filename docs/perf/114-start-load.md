@@ -17,9 +17,12 @@ keeping one concurrent-start arm (this one's Fake + serve-ready arms map onto #1
 Three arms, each launching all starts concurrently (no sequential POST→idle loop):
 
 - **fake-concurrent**: real server + runner (Fake provider) via `startHarness`;
-  30 × `POST /sessions` in flight at once, timed POST→idle with one shared poll loop.
-  Admission pinned at `CODEDEN_PARALLEL_STARTS=3` (the 6-core default
+  36 × `POST /sessions` in flight at once (30 + 6 overflow), timed POST→idle with one
+  shared poll loop. Admission pinned at `CODEDEN_PARALLEL_STARTS=3` (the 6-core default
   `min(4, cores/2)`), so the single per-runner limiter binds as it would on the target.
+  Per start it records **queue wait** (launch until the "waiting for a start slot" step
+  ends) and **end-to-end** (launch→idle, which includes that wait); the 31st+ starts are
+  reported as their own tail. That is the user-visible "stuck on Starting" time.
 - **serve-ready-concurrent**: 30 concurrent `OpenCodeServer.start` against the
   delayed-ready fake `opencode serve` stub (the `opencode-slow-start` fixture),
   URL line delayed 2.5 s — exercises the serve-ready wait the Fake arm never touches.
@@ -87,6 +90,48 @@ Raw JSON: `114-start-load.recovery.json` (all arms) and
   the two runs, on a box several times slower than the already-saturated original run.
   These p50/p95 are load artifacts, not target numbers.
 
+### Queued-start latency (36 launched, admission 3)
+
+The audit's load gate only ever measured admitted boots: with admission 3, at least 33
+of 36 starts wait for a slot, and that wait is what a user sees as stuck. Measured
+explicitly on the same saturated box (raw JSON `114-start-load.queue.json`):
+
+| Metric | All 36 starts | 31st+ starts (6) |
+| --- | --- | --- |
+| Queue wait (launch → slot) p50 | 163.7 s | 316.3 s |
+| Queue wait p95 | 360.2 s | 372.9 s |
+| End-to-end (launch → idle, incl. queue) p50 | 202.4 s | 379.6 s |
+| End-to-end p95 | 399.3 s | 406.3 s |
+
+- 0 failures (0 timeout), max 36 in flight, wall 536 s; box CPU 99.9% and 76–78
+  box-wide `node.exe` processes during the arm (a proxy for concurrent agent sessions:
+  the box is deliberately busy with agent-per-issue work).
+- Queue wait dominates end-to-end: ~360 s of the ~399 s p95 is waiting for a slot.
+  That is the "Starting" symptom as a capacity limit (admission 3 on a loaded box),
+  not a start failure: no start timed out, and the budget timer only starts once the
+  slot is taken, so the wait itself never causes a start-timeout.
+
+### Send latency under load (36 concurrent prompts)
+
+After the starts went idle, each session got one prompt at once, in the same run
+(raw JSON `114-start-load.send.json`):
+
+| Metric | Value |
+| --- | --- |
+| `session.send` round trip p50 / p95 / max | 2.99 s / 16.42 s / 17.41 s |
+| Delivered / queued / steered | 35 / 0 / 0, plus 1 retryable `409 workspace_busy` |
+| Timeout failures | 0 |
+
+- The POST is the server's send path: when it delivers, it awaits the runner's
+  `session.send`, so this is the round trip that times out under load. The runner's
+  deadline is a fixed 30 s from command receipt (`RunnerClient.request` default), and
+  the runner handler awaits the previous turn's checkpoint chain before sending. At
+  p95 16.4 s more than half of that deadline is gone on this box, and the owner sees
+  send timeouts at 60+ sessions. Deadline-from-dequeue for sends is not part of this
+  PR: it is filed as a follow-up (see the PR body).
+- The one failure is a retryable `409 workspace_busy` (workspace transition still in
+  progress right after the start), not a timeout.
+
 ## Caveats
 
 - **Wrong machine, recorded**: this host is a 6-physical-core laptop with 12 logical
@@ -96,6 +141,9 @@ Raw JSON: `114-start-load.recovery.json` (all arms) and
   `apps/server/scripts/perf-start-load.ts` on the 6-core box before treating the
   p50/p95 as target numbers. PR #127's artifact had the same defect (12-core host).
 - One sample per arm on a saturated shared box; repeat before comparing small deltas.
+- **Concurrent load is a proxy**: each arm records box-wide `node.exe` processes
+  before/after (76-78 during the queue run) and box CPU. The box is deliberately busy
+  with agent-per-issue work, so absolute latencies are upper bounds, not targets.
 - Fake provider is in-process and the serve arms use the fake-opencode stub, not a real
   `opencode` binary: real per-start process cost (MCP servers, plugins, model calls)
   is not measured here.
