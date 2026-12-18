@@ -441,6 +441,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     settings: () => opts.settings.get(),
     stopSession: (id) => (sessions as SessionService).stop(id),
+    liveTokenSessions: () => mcpTokens.liveSessionIds(),
     hasLease: (id) =>
       sessions.isDelivering(id) || sessions.hasOutbox(id) || checksLoop.isRunning(id),
     restore: async (id) => {
