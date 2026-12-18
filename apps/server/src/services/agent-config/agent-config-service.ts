@@ -21,6 +21,7 @@ import {
   type SlashCommand,
 } from "@codeden/contracts";
 import { badRequest, ServiceError } from "../errors";
+import { isInside } from "../files/path-guard";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -36,7 +37,7 @@ import {
 } from "./catalog";
 import { AgentConfigFiles } from "./files";
 import { HookShelf } from "./hook-shelf";
-import { AgentConfigHooks } from "./hooks-service";
+import { AgentConfigHooks, guard } from "./hooks-service";
 import { applyChange, claudeProjectKey, diffChange, readServers, sourceFor } from "./mcp";
 import { loadedOpenCodeCommands } from "./opencode-commands";
 import { claudeAutoMemoryDir, findGitRoot, mainRepoRoot, readJson } from "./paths";
@@ -343,6 +344,12 @@ export class AgentConfigService {
 
   private mcpWrite(target: McpServerTarget, spec: McpServerUpsertRequest["spec"] | undefined) {
     const source = this.mcpSource(target);
+    const project = target.projectId ? this.project(target.projectId) : null;
+    // The file is fixed; a link in its place must not redirect the write out of its folder.
+    guard({
+      root: project && isInside(project.path, source.file) ? project.path : this.deps.home,
+      file: source.file,
+    });
     const backupPath = applyChange(source, target.name, spec, (f) => this.files.backup(f));
     return { file: source.file, backupPath, servers: this.mcpList(target.projectId) };
   }

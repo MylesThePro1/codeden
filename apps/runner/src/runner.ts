@@ -360,6 +360,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     log,
     mcpTools,
     isDraining: () => draining,
+    configureRouters: (routers) => {
+      for (const adapter of registry.list()) adapter.configureRouters?.(routers);
+    },
     drain: ({ reason, timeoutMs, exitWhenDrained }) => {
       if (!draining) {
         draining = true;

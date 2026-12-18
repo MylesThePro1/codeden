@@ -1,4 +1,10 @@
-import type { Project, ProjectChecksResponse, Session, Snapshot } from "@codeden/contracts";
+import type {
+  MinecraftToolchainResponse,
+  Project,
+  ProjectChecksResponse,
+  Session,
+  Snapshot,
+} from "@codeden/contracts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
@@ -54,6 +60,29 @@ export function useRecheckSetup() {
   return useMutation({
     mutationFn: () => client.getSetupStatus({ refresh: true }),
     onSuccess: (next) => queryClient.setQueryData(setupKey, next),
+  });
+}
+
+export const minecraftToolchainKey = ["minecraft-toolchain"] as const;
+
+/** Detected Minecraft toolchain state per project (bounded server probes, cached). */
+export function useMinecraftToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: minecraftToolchainKey,
+    queryFn: () => client.getMinecraftToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshMinecraftToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getMinecraftToolchain({ refresh: true }),
+    onSuccess: (next: MinecraftToolchainResponse) =>
+      queryClient.setQueryData(minecraftToolchainKey, next),
   });
 }
 
@@ -155,12 +184,13 @@ export function useProjectArchived(projectId: string | null | undefined): boolea
   );
 }
 
-const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [] };
+const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [], suggestion: null };
 
 /**
  * The project's checks a new session would freeze (§9 Project checks), read from its
- * `.codeden/project.json`, with what is wrong with the file; empty while loading and when it has
- * none. Read again when the New session view opens, so an edit to the file shows up.
+ * `.codeden/project.json`, with what is wrong with the file and the detected-type suggestion;
+ * empty while loading and when it has none. Read again when the New session view opens, so an
+ * edit to the file shows up.
  */
 export function useProjectChecks(projectId: string): ProjectChecksResponse {
   const client = useClient();

@@ -188,6 +188,9 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "goal.failed":
       // Audit only (#85): the goal itself rides on the session row via `session.updated`.
       return [];
+    case "project.folder_deleted":
+      // Audit only (#182): the project row is archived by the `project.archived` beside it.
+      return [];
     case "settings.updated":
     case "automation.updated":
     case "pty.exited":

@@ -11,6 +11,7 @@ import type {
   ProviderInfo,
   ProviderStatus,
   ReasoningEffort,
+  RouterRuntime,
   RuntimeResponse,
   SessionOptions,
   UserInput,
@@ -50,7 +51,12 @@ export interface ProviderAdapter {
    * Optional. Returns the unsubscribe function.
    */
   onModelsChanged?(listener: () => void): () => void;
-  openSession(opts: SessionOptions): Promise<ProviderSession>;
+  /**
+   * Open a session. `ctx.signal` aborts a still-opening start (#114): an adapter that can
+   * stop its start-up passes it through (OpenCode aborts the serve-ready wait); the runner
+   * bounds the open with its own timeout either way and closes a session that opens late.
+   */
+  openSession(opts: SessionOptions, ctx?: { signal?: AbortSignal }): Promise<ProviderSession>;
   /**
    * Copy the conversation behind `resumeToken` into a new one and return the copy's resume
    * token; the original is never written to. Present exactly when `capabilities().fork`.
@@ -70,6 +76,12 @@ export interface ProviderAdapter {
   hideVendorHistory?(resumeTokens: string[]): Promise<ProviderHistoryHideResult>;
   /** One-shot, tool-less model calls for side jobs (§7.4), when the provider supports them. */
   utilityModel?(): UtilityModel;
+  /**
+   * Runtime provider settings the server owns (`provider.configure`), here the user's
+   * routers: the whole list, applied to the servers started from now on. Optional: an
+   * adapter with nothing to configure ignores it. Must not throw.
+   */
+  configureRouters?(routers: readonly RouterRuntime[]): void;
 }
 
 /** Options for `ProviderAdapter.forkConversation`. */

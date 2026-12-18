@@ -1,0 +1,75 @@
+{
+  "issue": 114,
+  "commit": "fdf7af04960458c5c9ed07885c6a9bdf104f602f",
+  "sourceVersion": "0.13.2",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "cores": 12,
+    "availableParallelism": 12,
+    "memoryBytes": 34128322560,
+    "loadavg": [0, 0, 0]
+  },
+  "parallelStarts": 3,
+  "arms": [
+    {
+      "arm": "fake-concurrent",
+      "sessions": 30,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 220088.4,
+      "startsPerMinute": 8.2,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 72981.1,
+        "p95": 140338.9,
+        "max": 141472.8
+      },
+      "boxCpuPct": 100,
+      "benchRssMb": 278.79
+    },
+    {
+      "arm": "serve-ready-concurrent",
+      "sessions": 30,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 5525.9,
+      "startsPerMinute": 325.7,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 4329,
+        "p95": 4859.2,
+        "max": 4910.2
+      },
+      "boxCpuPct": 100,
+      "benchRssMb": 279.64
+    },
+    {
+      "arm": "serve-ready-slow",
+      "sessions": 30,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 24991.3,
+      "startsPerMinute": 72,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 23153.6,
+        "p95": 23586.7,
+        "max": 23637.3
+      },
+      "boxCpuPct": 100,
+      "benchRssMb": 282.96
+    }
+  ],
+  "caveats": [
+    "One sample on a shared machine; repeat before comparing small deltas.",
+    "Box CPU is sampled from os.cpus() over each arm; per-child provider CPU/RSS is not attributed.",
+    "Fake arm provider is in-process; serve arms use the fake-opencode stub, not a real opencode binary.",
+    "Admission pinned at CODEDEN_PARALLEL_STARTS=3 (the 6-core default min(4,cores/2)); host cores may differ from the 6-core target.",
+    "Success-path latency is governed by the stub delay / Fake turn, not by the start budget; budgets only decide when a slow start fails."
+  ]
+}
