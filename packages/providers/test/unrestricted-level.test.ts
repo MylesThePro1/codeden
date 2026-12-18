@@ -1,5 +1,5 @@
 import { AgentEvent } from "@codeden/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcpToolState } from "../src/acp/items";
 import { AcpPolicy } from "../src/acp/policy";
 import { ApprovalBroker } from "../src/approvals";
@@ -68,8 +68,15 @@ const GUARDED_COMMANDS = [
 const OUTSIDE = "/home/me/other/notes.md";
 const OUTSIDE_COMMAND = `rm -rf ${OUTSIDE}`;
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("Unrestricted (#695): the risk classifier", () => {
   it("flags changes to what every level guards, or to places it can't know, for every level", () => {
+    // Without a home in the context the classifier uses the process's: the fixture's, so the
+    // POSIX fixtures hold on a Windows machine too.
+    vi.stubEnv("HOME", "/home/me");
     for (const command of GUARDED_COMMANDS) {
       expect(asksAtEveryLevel(classifyCommand(command, ctx)), command).toBe(true);
     }
