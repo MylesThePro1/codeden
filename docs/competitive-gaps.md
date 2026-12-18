@@ -7,16 +7,16 @@ feature survey lives in [competitor-features.md](competitor-features.md) and is 
 Nothing in this document was posted upstream, and no account or credential was created.
 
 Summary: of the seven "already shipped" claims in the brief, four are verified in this tree
-(goal mode, rewind/queue/steer, image attach, `delegate_task`) and three are still in flight
-(forges, remote servers, scoped tokens). Only the last three are treated as gaps, and only one
-is built here: the read-only Azure DevOps slice.
+(goal mode, rewind/queue/steer, image attach, `delegate_task`). Remote servers landed on main
+while this branch was open, so two claims remain in flight (forges, scoped tokens) and only
+those are treated as gaps. One is built here: the read-only Azure DevOps slice.
 
 ## 1. Equivalence audit
 
 | Brief's claim | What this fork has (evidence) | Status |
 |---|---|---|
 | GitLab #609, BitBucket #697, Gitea #682 agents in flight | No forge code beyond GitHub: `apps/server/src/services/github/` is the only forge service, and a project is `github` or `local` (`packages/contracts/src/entities/project.ts:126-129`). Fork issues [#187](https://github.com/MylesThePro1/codeden/issues/187), [#188](https://github.com/MylesThePro1/codeden/issues/188), [#191](https://github.com/MylesThePro1/codeden/issues/191) are open; upstream #609/#697/#682 are open. | In flight, not landed here |
-| #647 remote servers | The desktop app attaches only to a server on the same machine: `http://127.0.0.1:<port>` from the home's lock (`apps/desktop/src/main/connection.ts:36-48`). Fork [#200](https://github.com/MylesThePro1/codeden/issues/200) is open. | In flight |
+| #647 remote servers | Landed on main while this branch was open: the desktop app saves other CodeDen servers (`apps/desktop/src/main/remote-servers.ts`, `remote-windows.ts`, `remote-health.ts`), with tokens in the OS keychain, never in the saved file or a log. The old same-machine-only path is `connection.ts:36-48`. | Verified (was in flight) |
 | #176 scoped tokens | [#176](https://github.com/MylesThePro1/codeden/issues/176) is open. Remote devices sign in with the network password and a 90-day device session (`docs/remote-access.md:107-111`); agents already get role-scoped MCP tokens (`docs/DESIGN.md:46`), but external agents have no scoped token. | In flight |
 | #85 goal mode merged | Closed as done. `Session.goal` (`packages/contracts/src/entities/session.ts:183`), the verifier loop (`apps/server/src/services/sessions/goal-loop.ts`), docs in `docs/DESIGN.md`. | Verified |
 | #87 rewind/queue/steer merged | Closed as done. In-place rewind (`apps/server/src/services/sessions/rewind.ts:31`), the queued-message outbox (`apps/server/src/services/sessions/outbox.ts`), steering a running turn (`packages/contracts/src/workbench.ts:62-64`, `session.steer` in `packages/contracts/src/runner/commands.ts:251`). | Verified |
@@ -102,8 +102,8 @@ as #176: CodeDen ships endpoint and configuration guidance, no tunnel daemon and
 (`packages/contracts/src/runners.ts:20`); the exec link exists
 (`docs/remote-runners.md:193`) and an SSH exec link is the recommended first transport for
 machines the server can't exec into (`:232`). Tracked in
-[#276](https://github.com/MylesThePro1/codeden/issues/276), with the desktop app opening a
-remote server URL (#200/#647) as its UI follow-up.
+[#276](https://github.com/MylesThePro1/codeden/issues/276). Desktop remote-server access
+(#200/#647) landed on main separately, so only the runner transport is left here.
 
 ## 4. Thread lifecycle and composer
 
@@ -187,7 +187,7 @@ adding a second diagnostics surface.
 | Azure DevOps projection, UI, writes, PR files/reviews | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker seam (#180/#217) for a first-class project |
 | Session pin/snooze | [#266](https://github.com/MylesThePro1/codeden/issues/266) | none |
 | Messaging bridge | [#272](https://github.com/MylesThePro1/codeden/issues/272) | #176 scoped tokens |
-| SSH runner transport, remote server in desktop | [#276](https://github.com/MylesThePro1/codeden/issues/276) | none for `ssh`; #200/#647 for the desktop UI |
+| SSH runner transport | [#276](https://github.com/MylesThePro1/codeden/issues/276) | none |
 | GitLab, Bitbucket, Gitea | #187, #188, #191 | their sessions and the seam |
 | Native mobile shell | this document §5.1 | #176, owner's app-store decision |
 | Hosted relay | this document §5.2 | wontfix by design |
@@ -237,7 +237,7 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 | Linear/Jira ticket assignment | No tracker code beyond GitHub. The `IssueTracker` design (#180/#720) has `setLabels`, `setStatus`, `link` and capability flags that map onto Jira/Linear; #217 is the #699 evaluation. | Document the mapping only; no new tracker in this fork. The Azure slice is a code-host read path, not a tracker adapter. |
 | Perforce hosting | No support (`rg -i perforce` finds nothing). | Docs row only: CodeDen works with git; Perforce would need a workspace provider, not a remote parser. Not planned. |
 | CLI/headless full mode | `codeden serve` and `--no-open` exist (§3). | Covered. |
-| Local models (Ollama, LM Studio, llama.cpp) | Reachable through OpenCode's provider config (provider ids with slashes are handled, `packages/providers/src/opencode/config.ts:69`); CodeDen has no Ollama/LM Studio detection or setup of its own. The router session (97f15ef7) is in flight. | Partial: equivalence through OpenCode config; detection/setup gap documented. Don't build a second provider registry here. |
+| Local models (Ollama, LM Studio, llama.cpp) | Reachable through OpenCode's provider config (provider ids with slashes are handled, `packages/providers/src/opencode/config.ts:69`); CodeDen has no Ollama/LM Studio detection or setup of its own. Provider/model routers landed on main (#290); they route to configured endpoints, they don't detect a local runtime. | Partial: equivalence through OpenCode config; detection/setup gap documented. Don't build a second provider registry here. |
 | Messaging | See §5.3 (#272). | Planned, blocked on #176. |
 
 ### P3 decision rows (no work)
@@ -290,12 +290,12 @@ flowchart LR
 | Edge | Status | Evidence |
 |---|---|---|
 | Browser/phone → server | **Exists** over LAN/VPN, Tailscale Serve HTTPS, or `ssh -L` | `docs/remote-access.md:24-105`; §3 above |
-| Desktop → server | **Partial**: same machine only | `apps/desktop/src/main/connection.ts:36-48`; #200/#647 |
+| Desktop → server | **Exists**: same machine, or a saved remote server with its token in the keychain | `apps/desktop/src/main/remote-servers.ts`; `connection.ts:36-48` for the local attach |
 | External agent → server | **Gap**: password device sessions exist, scoped agent tokens don't | #176; `docs/remote-access.md:107-111` |
 | Chat bot → server | **Gap** | #272; §5.3 |
 | Server ↔ runner | **Exists** for loopback, Docker exec and Upstash Box; SSH missing | `docs/remote-runners.md:193`; #276 |
 | Runner ↔ provider | **Exists** | `packages/providers` |
-| Provider ↔ local models | **Partial** through OpenCode's provider config | §7 distribution; router session 97f15ef7 |
+| Provider ↔ local models | **Partial** through OpenCode's provider config, now with routers (#290) | §7 distribution |
 | Server ↔ code hosts | **Partial**: GitHub full, Azure read-only, others in flight | §2; #187/#188/#191 |
 | Server ↔ trackers | **Partial**: GitHub Issues only; seam in flight | #180/#217/#720 |
 | Server ↔ CI | **Partial**: GitHub Actions checks read by the factory loop | `docs/software-factory.md`; `apps/server/src/services/github/sync.ts` |
