@@ -26,6 +26,11 @@ import type {
  * - full       -> workspace-write + `on-request`, with network on: the same, and only writes
  *                 outside the worktree reach the user (with `never`, `git commit` could not run
  *                 at all: the sandbox keeps `.git` read-only)
+ * - unrestricted -> the same as full: CodeDen's policy auto-approves every request except
+ *                 the hard refusals (`./policy`). Deliberately not Codex's `never` approvals
+ *                 with the danger-full-access sandbox: then Codex would run everything,
+ *                 CodeDen's own credentials included, without CodeDen ever seeing it, and
+ *                 the refusals the Unrestricted level keeps could not be enforced.
  */
 export function codexPolicy(
   autonomy: AutonomyLevel,

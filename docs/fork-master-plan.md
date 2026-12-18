@@ -62,7 +62,7 @@ group with its items.
 | F | Fork issues and PRs | `MylesThePro1/codeden` | all | 226/226 |
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
 | H | Everything else: embedded and niche | — | embedded-niche-toolchain | 8/8 |
-| I | Minecraft server pipeline | — | minecraft `de185791` | 59/59 |
+| I | Minecraft server pipeline | — | minecraft `de185791`, web `665c515e` | 69/69 |
 
 ## A: Upstream issues
 
@@ -1458,6 +1458,56 @@ stay and are marked superseded, not deleted.
   advice; they are marked unverified until the owner confirms.
 - Projections are unverified until revenue is measured.
 
+## I8: Romanica tools and gaps
+
+Owner's source. The automation layer maps to `minecraft-toolchain` =
+`de185791`; I8.10 maps to `web-toolchain` = `665c515e`. Ten groups.
+
+### I8.1 Ashlar MCP
+
+- Ashlar MCP on live Paper: 9 tools.
+- Tool count and names are unverified until listed.
+
+### I8.2 Pterodactyl MCP wrapper
+
+- Wrapper tools, including console over SSE and backups.
+
+### I8.3 PayNow MCP wrapper
+
+- Products, coupons, orders, subscriptions, gift cards, revenue.
+
+### I8.4 Mineflayer MCP and testbench
+
+- Mineflayer MCP and testbench with fixed assertions.
+
+### I8.5 Compile-and-fix loop
+
+- At most 15 iterations.
+
+### I8.6 Skill files
+
+- plugin-dev, mine-config, enchant-dev, deploy, test, paynow, marketing,
+  season-reset, troubleshoot.
+- Plan-before-code pipeline.
+
+### I8.7 Multi-agent router
+
+- Router pattern mapped to CodeDen's PM/orchestrator.
+
+### I8.8 Server data as authority
+
+- The server's data is the source of truth; tools read it, they do not
+  invent it.
+
+### I8.9 Safety invariants
+
+- `dry_run`, backup-first, rate limits, state snapshot.
+
+### I8.10 Generic local-stdio MCP preset (web)
+
+- Web-toolchain mechanics for a generic local-stdio MCP preset, mapped to
+  `web-toolchain` = `665c515e`.
+
 ## Completeness appendix
 
 The acceptance bar is a count per source; `{n}/{total}` means rows enumerated over the rows the brief names.
@@ -1472,7 +1522,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | F | 226 | 226 | every number found across issues and PRs |
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
 | H | 8 | 8 | H.1–H.8 |
-| I | 59 | 59 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 |
+| I | 69 | 69 | I 10 + I2 8 + I3 8 + I4 8 + I5 9 + I6 9 + I7 7 + I8 10 |
 
 ## Unverified register
 
@@ -1508,6 +1558,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | I6 Prison26 anchor | unverified | Not resolved in this session | Confirm the repository and licence |
 | I7 store tiers, mitigation and takedown risk | owner-accepted | The mitigation is convenience-not-exclusivity (everything is earnable, slower); risk acceptance is the owner's, not legal advice | Owner confirms; check store and platform terms |
 | I7 revenue scenarios | unverified | Labelled projections, not measured | Measure revenue after launch |
+| I8 MCP tool counts and skill files | unverified | From the brief; tools not listed in this session | List each MCP server's tools and diff against the brief |
 
 ## GitHub enumeration
 
@@ -1573,3 +1624,4 @@ Unverified anchors:
 - Authored the A–I frame from live enumeration: A upstream issues, B upstream PRs, C CodeHarden, D ta1kun ports, E owner items, F fork issues, plus G/H/I.
 - G/H/I keep their earlier enumerations: G with G2–G6, H, and I with I2–I6.
 - Added I7, the 2026-12-16 OP Prison positioning pivot, which supersedes the anti-P2W and cosmetics-only rows of I3, I4 and I6 (marked, not deleted).
+- Added I8, the Romanica tools/gaps automation layer (Ashlar, Pterodactyl, PayNow, Mineflayer, compile loop, skills, router, authority, safety invariants) plus the generic local-stdio MCP preset mechanics under web.
