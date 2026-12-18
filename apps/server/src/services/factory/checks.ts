@@ -18,6 +18,7 @@ import {
   isUiFile,
   protectedHits,
 } from "./policy";
+import type { ProjectChecksGate } from "./project-checks";
 import { type RecheckCause, recheckWhy } from "./recheck";
 import { changeSize, overSizeLimit, sizeLimitText } from "./size";
 
@@ -54,6 +55,11 @@ export interface CheckInputs {
   /** Result of the configured audit command; null while not run (or not configured). */
   audit: { ok: boolean; detail: string } | null;
   auditConfigured: boolean;
+  /**
+   * The project's own checks in the merge gate (`project-checks.ts`): the frozen commands and
+   * their run's result. Absent or `off` when the setting is off.
+   */
+  projectChecks?: ProjectChecksGate | null;
   /**
    * True once CI had its time to start on this head commit (measured from when the factory
    * first saw the head); before that "no checks" counts as not reported yet.
@@ -330,6 +336,31 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
       "pass",
       tests.length ? `${tests.length} test files changed` : "Reviewer: no tests needed",
     );
+
+  // The project's own checks (`.codeden/project.json`), when the gate uses them: a failure
+  // names the command, a run in progress waits, and an opted-in project with none configured
+  // says so instead of passing silently.
+  const projectChecks = i.projectChecks;
+  if (projectChecks && projectChecks.mode !== "off") {
+    const current = out.get("tests");
+    if (projectChecks.commands.length === 0) {
+      if (current?.state !== "fail")
+        set("tests", "skipped", "Project checks are not configured in .codeden/project.json");
+    } else if (!projectChecks.result) {
+      if (current?.state !== "fail")
+        set("tests", "pending", projectChecks.waiting ?? "Project checks are running");
+    } else if (!projectChecks.result.ok) {
+      set("tests", "fail", projectChecks.result.detail);
+    } else if (current?.state === "pass") {
+      set(
+        "tests",
+        "pass",
+        [current.detail, `Project checks passed (${projectChecks.commands.length})`]
+          .filter(Boolean)
+          .join("; "),
+      );
+    }
+  }
 
   const ci = out.get("ci")?.state;
   if (i.revert) {

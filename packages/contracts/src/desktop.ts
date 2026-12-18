@@ -231,6 +231,96 @@ export const DesktopNotification = z.object({
 });
 export type DesktopNotification = z.infer<typeof DesktopNotification>;
 
+// ---------------------------------------------------------------- other CodeDen servers
+
+/** Most servers the desktop app lists besides the one on this computer. */
+export const REMOTE_SERVERS_MAX = 20;
+
+/**
+ * A CodeDen server besides the one on this computer that the desktop app can open in its own
+ * window (§17): another machine on the LAN or VPN, or another CodeDen home. Only connection
+ * details are stored; a token, when there is one, lives in the OS keychain.
+ */
+export const RemoteServer = z.object({
+  id: Id,
+  name: z.string().min(1).max(80),
+  /** Its origin, e.g. `https://box.tailnet.ts.net:8445` (no path, query or credentials). */
+  url: z.string().min(8).max(2000),
+  createdAt: Timestamp,
+});
+export type RemoteServer = z.infer<typeof RemoteServer>;
+
+/** The last health check of one server (kept in memory, never stored). */
+export const RemoteServerHealth = z.object({
+  reachable: z.boolean(),
+  /** The version `/api/health` reported, when it answered. */
+  version: z.string().nullable(),
+  /** When it was checked; null before the first check. */
+  checkedAt: Timestamp.nullable(),
+});
+export type RemoteServerHealth = z.infer<typeof RemoteServerHealth>;
+
+/** A saved server as the UI sees it: connection details, last health and a cleartext warning. */
+export const RemoteServerView = RemoteServer.extend({
+  health: RemoteServerHealth,
+  /** A token is saved for it in the OS keychain (only a server on this computer accepts one). */
+  hasToken: z.boolean(),
+  /** Why this address is less safe (plain http to another machine), or null. */
+  warning: z.string().nullable(),
+});
+export type RemoteServerView = z.infer<typeof RemoteServerView>;
+
+/** `servers.list()`: what is saved, and where its tokens are kept. */
+export const RemoteServersState = z.object({
+  servers: z.array(RemoteServerView).max(REMOTE_SERVERS_MAX),
+  /** `memory`: no OS keychain here, so saved tokens last only until the app quits. */
+  secrets: z.enum(["keyring", "memory"]),
+});
+export type RemoteServersState = z.infer<typeof RemoteServersState>;
+
+/**
+ * `servers.add()`: `token` is a server's install token, which only a server on this computer
+ * accepts (its loopback, perhaps through a tunnel). A server on another machine signs in with
+ * its own password in its window, so the install token is never sent to it (§15.1).
+ */
+export const AddRemoteServerRequest = z.object({
+  name: z.string().trim().min(1).max(80),
+  url: z.string().trim().min(1).max(2000),
+  token: z.string().min(32).max(512).optional(),
+});
+export type AddRemoteServerRequest = z.infer<typeof AddRemoteServerRequest>;
+
+/** Why `servers.add()` didn't save a server. */
+export const AddRemoteServerProblem = z.enum([
+  "invalid",
+  "unreachable",
+  "token_not_loopback",
+  "duplicate",
+  "limit",
+  "storage",
+]);
+export type AddRemoteServerProblem = z.infer<typeof AddRemoteServerProblem>;
+
+/** What `servers.add()` answers: the saved server, or why it wasn't saved. */
+export const AddRemoteServerResult = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), server: RemoteServerView }),
+  z.object({ ok: z.literal(false), code: AddRemoteServerProblem, problem: z.string().max(2000) }),
+]);
+export type AddRemoteServerResult = z.infer<typeof AddRemoteServerResult>;
+
+/**
+ * `window.codedenDesktop.servers`: connection management for CodeDen servers besides the one
+ * on this computer. The local server stays the app's own; these open in their own windows.
+ */
+export interface CodedenDesktopServersApi {
+  list(): Promise<RemoteServersState>;
+  add(request: AddRemoteServerRequest): Promise<AddRemoteServerResult>;
+  /** Forget a server: its window closes and its saved token is deleted. */
+  remove(id: string): Promise<boolean>;
+  /** Open (or focus) a server's window. */
+  open(id: string): Promise<boolean>;
+}
+
 /**
  * `window.codedenDesktop`, exposed by the desktop app's preload script through
  * `contextBridge`. The UI never asks "am I in Electron?": it checks that this object exists
@@ -252,6 +342,8 @@ export interface CodedenDesktopApi {
   onNavigate(listener: (path: string) => void): () => void;
   /** Native browser views (§17 Phase 2); absent from older apps. */
   browser?: CodedenDesktopBrowserApi;
+  /** Other CodeDen servers (§17); absent from older apps. */
+  servers?: CodedenDesktopServersApi;
 }
 
 // ---------------------------------------------------------------- native browser views

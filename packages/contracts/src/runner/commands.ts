@@ -20,6 +20,7 @@ import {
   SessionOptions,
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
+import { RouterRuntime } from "../routers";
 import { RecoveryPoint, WorkspaceInspection } from "../workspaces";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
@@ -107,6 +108,15 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** The project's folder on the runner's machine (its main checkout). */
     projectDir: z.string().min(1),
     refresh: z.boolean().optional(),
+  }),
+  /**
+   * Runtime provider settings the server owns: the user's routers, as the whole list (an
+   * empty one clears them). Applied to the provider adapters that offer them (OpenCode, as
+   * custom providers); API keys stay in the runner's memory.
+   */
+  z.object({
+    name: z.literal("provider.configure"),
+    routers: z.array(RouterRuntime),
   }),
   /** One tool-less utility-model call (§7.4) through a provider's `utilityModel()`. */
   z.object({
@@ -245,6 +255,14 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     input: UserInput.optional(),
     /** Snapshot the cwd at session start and every turn end (§9). Default true in git repos. */
     checkpoints: z.boolean().optional(),
+    /**
+     * The server's remaining adaptive budget for this start (#114), measured from when its
+     * boot began (its start slot was taken), not from when this command was sent: time the
+     * start waited queued for a slot never charges against it. The runner gives `openSession`
+     * (slightly less than) this long from receipt, so the runner's step/elapsed verdict
+     * normally lands first; its own adaptive budget applies when this is omitted.
+     */
+    timeoutMs: z.int().positive().max(900_000).optional(),
   }),
   /** Start a new turn. */
   z.object({ name: z.literal("session.send"), sessionId: Id, input: UserInput }),
@@ -545,6 +563,7 @@ export const RunnerCommandResults = {
     providers: z.array(ProviderInfo).optional(),
   }),
   "provider.models": ProjectModels,
+  "provider.configure": Empty,
   "provider.oneShot": z.object({ text: z.string(), model: z.string() }),
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,

@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerBox } from "@/components/composer/composer-box";
 import { useComposerStore } from "@/stores/composer";
@@ -99,5 +99,23 @@ describe("ComposerBox attach on a touch screen", () => {
 
     expect(opened).toEqual([files]);
     expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+
+  it("attaches an image picked from Photos", async () => {
+    restorePointer = setPointer(true);
+    const { container } = renderComposer("attach-touch-pick");
+    const { photos } = fileInputs(container);
+    const photo = new File([new Uint8Array([137, 80, 78, 71])], "pixel.png", {
+      type: "image/png",
+    });
+
+    fireEvent.change(photos, { target: { files: [photo] } });
+
+    await waitFor(() => {
+      const [attachment] =
+        useComposerStore.getState().drafts["attach-touch-pick"]?.attachments ?? [];
+      expect(attachment?.type).toBe("image");
+      expect(attachment?.name).toBe("pixel.png");
+    });
   });
 });

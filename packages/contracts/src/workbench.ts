@@ -183,7 +183,11 @@ export type GitCommitResponse = z.infer<typeof GitCommitResponse>;
 
 /** `POST /api/sessions/:id/git/push`. */
 export const GitPushRequest = z.object({
-  remote: z.string().min(1).optional(),
+  remote: z
+    .string()
+    .min(1)
+    .refine((remote) => !remote.startsWith("-"), "A remote cannot start with '-'")
+    .optional(),
   forceWithLease: z.boolean().optional(),
 });
 export type GitPushRequest = z.infer<typeof GitPushRequest>;
