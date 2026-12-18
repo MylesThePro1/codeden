@@ -15,6 +15,7 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
+import { BitbucketService } from "./bitbucket/service";
 import { BrowserService } from "./browser/browser-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
@@ -66,6 +67,7 @@ import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
+import { HooksLoop } from "./sessions/hooks-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
@@ -252,6 +254,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
+  bitbucket: BitbucketService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -279,6 +283,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Event-driven project hooks after tool calls and turns (§9.1). */
+  hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
@@ -487,6 +493,19 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const hooksLoop = new HooksLoop({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    log: opts.log,
+  });
   const backgrounds = new BackgroundCommands({
     store: opts.store,
     repo: sessionRepo,
@@ -536,6 +555,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
+  const bitbucket = new BitbucketService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    secrets: opts.secrets,
+    fetch: opts.github?.fetch,
+    baseUrl: opts.github?.baseUrl,
+    idleIntervalMs: opts.github?.idleIntervalMs,
+    activeIntervalMs: opts.github?.activeIntervalMs,
+    log: opts.log,
+  });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -549,6 +579,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    bitbucket,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -952,6 +983,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     providerHistory,
     routers,
     checksLoop,
+    hooksLoop,
     goalLoop,
     backgrounds,
     delegate,
@@ -995,6 +1027,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    bitbucket,
     orchestration,
     incomeGoal,
     automations,

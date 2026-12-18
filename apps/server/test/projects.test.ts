@@ -11,6 +11,7 @@ import { resolveTool, runTool } from "../src/services/exec";
 import {
   detectPackageManager,
   normalizeCloneUrl,
+  parseBitbucketRemote,
   parseGitHubRemote,
 } from "../src/services/projects/detect";
 import { ProjectService, redactUrls, slugify } from "../src/services/projects/project-service";
@@ -27,6 +28,19 @@ describe("project detection helpers", () => {
       expect(parseGitHubRemote(url)).toEqual({ owner: "octo", repo: "app" });
     }
     expect(parseGitHubRemote("https://gitlab.com/octo/app.git")).toBeNull();
+  });
+
+  it("parses Bitbucket remotes in every common form", () => {
+    for (const url of [
+      "https://bitbucket.org/octo/app.git",
+      "https://bitbucket.org/octo/app",
+      "git@bitbucket.org:octo/app.git",
+      "ssh://git@bitbucket.org/octo/app.git",
+    ]) {
+      expect(parseBitbucketRemote(url)).toEqual({ workspace: "octo", repo: "app" });
+    }
+    expect(parseBitbucketRemote("https://github.com/octo/app.git")).toBeNull();
+    expect(parseBitbucketRemote("https://bitbucket.org/octo")).toBeNull();
   });
 
   it("validates clone sources", () => {
@@ -119,6 +133,22 @@ describe("ProjectService", () => {
     await expect(
       service.create({ source: { type: "clone", url: pathToFileURL(origin).href } }),
     ).rejects.toMatchObject({ code: "destination_exists" });
+  });
+
+  it("detects a Bitbucket remote as a bitbucket project", async () => {
+    const path = join(dir, "bb");
+    mkdirSync(path);
+    git(path, "init", "-q", "-b", "main");
+    const created = await service.create({ source: { type: "local", path } });
+    expect(created.project.kind).toBe("local");
+    git(path, "remote", "add", "origin", "git@bitbucket.org:octo/demo.git");
+    // Refresh reads the remote without asking it, so no network is involved.
+    const refreshed = await service.refresh(created.project.id);
+    expect(refreshed.project).toMatchObject({
+      kind: "bitbucket",
+      bitbucket: { workspace: "octo", repo: "demo", defaultBranch: "main" },
+    });
+    expect(refreshed.outcome).toBe("bitbucket_connected");
   });
 });
 

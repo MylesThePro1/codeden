@@ -6,6 +6,7 @@ import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kil
 import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { Switch } from "@/components/ui/switch";
+import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
@@ -23,6 +24,8 @@ import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
 
 export function GeneralSettings() {
+  const t = useT();
+  const { language, setLanguage } = useI18n();
   const { settings, update } = useSettings();
   const preference = useThemeStore((s) => s.preference);
   const setPreference = useThemeStore((s) => s.setPreference);
@@ -32,8 +35,11 @@ export function GeneralSettings() {
   const setSystemUsage = useLayoutStore((s) => s.setSystemUsageVisible);
   return (
     <>
-      <SettingsSection title="Appearance">
-        <SettingRow label="Theme" help="Dark is the default; light mirrors it.">
+      <SettingsSection title={t("settings.appearance.title")}>
+        <SettingRow
+          label={t("settings.appearance.theme")}
+          help={t("settings.appearance.themeHelp")}
+        >
           <Segmented<ThemePreference>
             value={preference}
             onChange={(v) => {
@@ -41,29 +47,47 @@ export function GeneralSettings() {
               update({ appearance: { theme: v } });
             }}
             options={[
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
-              { value: "system", label: "System" },
-            ]}
-          />
-        </SettingRow>
-        <SettingRow label="Display density" help="Spacing and text size on this device.">
-          <Segmented<typeof density>
-            value={density}
-            onChange={setDensity}
-            options={[
-              { value: "comfortable", label: "Comfortable" },
-              { value: "compact", label: "Compact" },
+              { value: "dark", label: t("settings.appearance.dark") },
+              { value: "light", label: t("settings.appearance.light") },
+              { value: "system", label: t("settings.appearance.system") },
             ]}
           />
         </SettingRow>
         <SettingRow
-          label="System usage"
-          help="CPU, memory and GPU load at the foot of a session's side panel."
+          label={t("settings.appearance.density")}
+          help={t("settings.appearance.densityHelp")}
+        >
+          <Segmented<typeof density>
+            value={density}
+            onChange={setDensity}
+            options={[
+              { value: "comfortable", label: t("settings.appearance.comfortable") },
+              { value: "compact", label: t("settings.appearance.compact") },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t("settings.appearance.language")}
+          help={t("settings.appearance.languageHelp")}
+        >
+          <Segmented<Language>
+            value={language}
+            onChange={(next) => {
+              // A deliberate choice, even English, is no longer the browser's default.
+              markLanguageChosen();
+              setLanguage(next);
+              update({ appearance: { language: next } });
+            }}
+            options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t("settings.appearance.systemUsage")}
+          help={t("settings.appearance.systemUsageHelp")}
         >
           <Switch
             checked={systemUsage}
-            aria-label="Show system usage"
+            aria-label={t("settings.appearance.showSystemUsage")}
             onCheckedChange={setSystemUsage}
           />
         </SettingRow>

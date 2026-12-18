@@ -43,6 +43,7 @@ import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
+import { HookRunner } from "./workspace/hooks";
 import { emptyTrash } from "./workspace/trash";
 
 export interface StartRunnerOptions {
@@ -276,6 +277,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return lazyHost;
     }));
   const checks = new CheckRunner(supervisor);
+  const hooks = new HookRunner(supervisor);
   const backgrounds = new BackgroundRegistry(supervisor, emit);
   const host = new SessionHost(registry, emit, {
     log,
@@ -297,7 +299,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       : {}),
     // A running check or background command (#86) is work: an idle session under one never
     // suspends (#99).
-    backgroundBusy: (sessionId) => checks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
+    backgroundBusy: (sessionId) =>
+      checks.isBusy(sessionId) || hooks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
   });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
@@ -344,6 +347,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     browser,
     files,
     checks,
+    hooks,
     backgrounds,
     docker:
       opts.docker !== undefined
