@@ -13,7 +13,7 @@ import {
 import { listModels, ModelProviderError } from "@codeden/providers";
 import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
-import { notFound } from "../errors";
+import { badRequest, notFound } from "../errors";
 import type { SecretStore } from "../secrets";
 
 /**
@@ -89,6 +89,33 @@ export function routerIdFromName(name: string, taken: ReadonlySet<string>): stri
 /** The base URL without a trailing slash; `/models` is appended to it. */
 export function normalizeRouterBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, "");
+}
+
+/** Query parameters that would put a key into settings.json if a URL carried them. */
+const SENSITIVE_QUERY = /^(api[-_]?key|key|token|access[-_]?token|auth|authorization|secret)$/i;
+
+/**
+ * A saved base URL is plain http(s): no user name, password or key-like query parameter, so a
+ * secret can never land in settings.json through the URL. Query parameters the provider needs
+ * (an Azure `api-version`) stay allowed.
+ */
+export function assertSafeRouterBaseUrl(baseUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw badRequest("The provider URL is not a valid URL", "invalid_url");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw badRequest("The provider URL must be http or https", "invalid_url");
+  if (url.username || url.password)
+    throw badRequest("The provider URL must not carry a user name or password", "invalid_url");
+  for (const name of url.searchParams.keys())
+    if (SENSITIVE_QUERY.test(name))
+      throw badRequest(
+        `The provider URL has "${name}" in it; put the key in the keychain instead, never in settings`,
+        "invalid_url",
+      );
 }
 
 /**
@@ -264,10 +291,12 @@ export class RouterService {
     const routers = this.deps.settings.get().providers.routers;
     const id = routerIdFromName(input.name, new Set(routers.map((router) => router.id)));
     const kind = input.kind ?? "openai-compatible";
+    const baseUrl = normalizeRouterBaseUrl(input.baseUrl);
+    assertSafeRouterBaseUrl(baseUrl);
     const base: RouterConfig = {
       id,
       name: input.name,
-      baseUrl: normalizeRouterBaseUrl(input.baseUrl),
+      baseUrl,
       kind,
       authHeader: input.authHeader ?? "authorization-bearer",
       credential: input.credential ?? { type: "keychain" },
@@ -295,6 +324,7 @@ export class RouterService {
     if (index < 0) throw notFound(`No router "${id}"`, "unknown_router");
     const before = routers[index] as RouterConfig;
     const baseUrl = input.baseUrl ? normalizeRouterBaseUrl(input.baseUrl) : before.baseUrl;
+    if (input.baseUrl) assertSafeRouterBaseUrl(baseUrl);
     const kind = input.kind ?? before.kind ?? "openai-compatible";
     const endpointChanged =
       baseUrl !== before.baseUrl ||

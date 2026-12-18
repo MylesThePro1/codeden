@@ -6,7 +6,11 @@ import { ModelProviderTemplate, type RouterConfig } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { ModelProviderService } from "../src/services/model-providers/model-provider-service";
 import { probeLocalTemplate } from "../src/services/model-providers/probe";
-import { discoverRouterModels, routerRuntime } from "../src/services/routers/router-service";
+import {
+  assertSafeRouterBaseUrl,
+  discoverRouterModels,
+  routerRuntime,
+} from "../src/services/routers/router-service";
 import { MemorySecretStore } from "../src/services/secrets";
 import { SettingsStore } from "../src/settings-store";
 
@@ -130,6 +134,20 @@ describe("model provider metadata", () => {
     expect(chains.find((c) => c.templateId === "vertex")?.detected).toBe(false);
     expect(JSON.stringify(chains)).not.toContain("personal");
     expect(JSON.stringify(chains)).not.toContain("tenant-value");
+  });
+
+  it("refuses a base URL that would put a key in settings", () => {
+    expect(() => assertSafeRouterBaseUrl("https://router.example/v1")).not.toThrow();
+    expect(() =>
+      assertSafeRouterBaseUrl("https://router.example/v1?api-version=2024-10-21"),
+    ).not.toThrow();
+    for (const bad of [
+      "https://user:pass@router.example/v1",
+      "https://router.example/v1?api_key=sk-leaked",
+      "ftp://router.example/v1",
+    ]) {
+      expect(() => assertSafeRouterBaseUrl(bad)).toThrow(/provider URL/i);
+    }
   });
 
   it("skips a provider turned off and resolves an env credential by name", async () => {
