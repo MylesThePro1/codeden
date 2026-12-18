@@ -1517,36 +1517,57 @@ Then:
 first wiki pages. The 90-day table above is the owner's plan, not a commitment CodeDen
 tracks.
 
-### 12.11 EULA compliance checklist
+### 12.11 EULA compliance: both texts, and the owner's operating rule
 
-*Not legal advice.* This is a checklist against Mojang's published EULA and Commercial
-Usage Guidelines. **The current texts could not be fetched in this session** (minecraft.net
-timed out), so every row below is **unverified against the current text** and must be
-checked at minecraft.net before relying on it.
+*Not legal advice.* This section presents two separate things honestly: what Mojang's
+published guidelines say, and the rule the owner has chosen to operate by. They are not
+the same, and the second does not replace the first.
 
-- Cosmetics are the allowed core: visual items with no gameplay effect.
-- **No capes or cape-like items** (per the owner's brief; verify - this is the kind of
-  detail the guidelines change).
-- The entitlement test: **no competitive advantage, and it doesn't ruin others'
-  experience.** A purchase may not make you stronger, faster or richer in game terms.
-- **Rank progression is never purchasable.** Owner rule, and it should be stated on the
-  store and in `/store` docs.
-- Never sell access to the server itself, nor items that gate content free players can
-  otherwise earn.
+**Mojang's text (unverified in this session).** minecraft.net timed out again, so no
+guideline quote could be checked today. The published EULA and Commercial Usage
+Guidelines apply, and the test commonly summarised from them is: a purchase must not
+give a **competitive advantage**, and must not **ruin others' experience**. Cosmetics are
+clearly allowed; capes and cape-like items are prohibited (owner's brief; verify). Check
+the current text at minecraft.net before relying on any row here.
 
-Per-product audit template:
+**The owner's operating rule (chosen 2026-12-16, and what this project actually
+follows):** every purchasable item MUST also be **earnable through gameplay, just
+slower** - convenience, not exclusivity. Nothing purchasable may be gameplay-impossible
+for a free player. This is a *grey-zone mitigation*, not a Mojang safe harbour: it
+reduces the risk that a store looks like pay-to-win, but it cannot eliminate it.
 
-| Product | What it grants | Gameplay power? | Verdict | Fix if grey |
+**Owner-accepted risk, stated plainly:** a Mojang takedown request, a server-list
+delisting or a payment-processor review can happen to any server selling gameplay-advantage
+items. The owner accepts that risk by choosing this model. CodeDen documents it and gives
+no legal advice.
+
+Superseded: the earlier "rank progression is never purchasable / cosmetics only" rule is
+**superseded by the owner's 2026-12-16 OP Prison decision**. It is kept here as history,
+not as the current rule.
+
+Tier audit against the operating rule:
+
+| Tier | Examples | Mojang test | Under earnable-slower rule |
+|---|---|---|---|
+| 5 Cosmetics | pets, particles, tags, skins | clearly allowed | allowed (no gameplay effect) |
+| 5 One-time ranks | cosmetic rank / tag | allowed if cosmetic only | allowed; earnable rank path must exist |
+| 1 Enchants | Auto-Sell, Nuke, Fortune+ | **grey**: gameplay power | grey, acceptable only if the same enchant is earnable (slower) |
+| 2 Auto-miners / drones | offline production | **grey**: power/income | grey, acceptable only if earnable (slower) |
+| 3 Multipliers / boosters | 2x/5x/10x sell, rank-up | **grey**: power | grey, acceptable only if earnable (slower) |
+| 3 Token / gem packs | Auctoritas / Civitas | **grey** if they gate power | grey, acceptable only if the currency is earnable |
+| 4 QoL | backpacks, homes, kit slots | usually allowed | allowed, cap it |
+| 6 Subscriptions | monthly ranks, auto-miner, full OP | **grey**: recurring power | grey under the same rule |
+| 7 Event-limited | season exclusives | **grey** if power | grey; a free-earn path in-season is required |
+| Capes / cape-like | - | **prohibited** | prohibited regardless |
+
+Audit template per product:
+
+| Product | Grants | Free earn path | Earnable-slower? | Verdict |
 |---|---|---|---|---|
-| Crate key | random reward | **grey** if the pool has enchants/multipliers | grey | cosmetic/convenience pool only, or make power earnable free |
-| Token pack | currency | **grey** if tokens gate ranks/power | grey | tokens speed up, never gate; free players can earn the same |
-| Cosmetic | visual | no | allowed | - |
-| Convenience (auto-sell, backpack, plot, kit slots) | quality of life | no direct power | allowed per owner rule | cap it |
-| Rank | progression | yes if sold | **forbidden** | never sell |
+| ... | ... | (command/play time) | yes/no | allowed / grey-acceptable / prohibited |
 
-The documented fix pattern: crates and tokens grant **cosmetics + convenience** (auto-sell,
-backpack, plot, kit slots), **or** everything they speed up is earnable by free players too
-(tokens shorten the grind, never unlock a gate).
+The rule is only met when the "Free earn path" column is filled in for every grey-zone
+row. A product with no free path is a policy violation, not a grey area.
 
 ### 12.12 Retention
 
@@ -1660,16 +1681,122 @@ stays custom. Its current build targets **Spigot 1.13.2 and Java 8** (master and
 verified), so the brief's claim that it supports 26.3 is **unverified and contradicted** by
 the repository - there is no 26.x branch at check time.
 
-### 12.17 Positioning
+### 12.17 Positioning (OP Prison pivot, 2026-12-16)
 
-- Anti-pay-to-win: nothing that grants power is sold, and ranks are earned (12.11).
-- Story-driven: Era Aeternitatis and the legal system are the differentiator.
-- EV-math transparency: publish the enchant EV table (12.9) - players can do the math
-  anyway, so do it for them.
+**Owner decision:** Romanica is positioned as **OP Prison**. This supersedes the earlier
+anti-P2W / classic-prison framing (kept above as history, marked superseded), and the
+store is now the revenue engine.
 
-Tagline guidance: lead with the player's experience ("become a Roman legend"), not with
-features or "OP" claims; keep the no-P2W promise where the store is, and never compare
-with a competitor's player count (unverifiable and volatile).
+| Row | Direction |
+|---|---|
+| Category | Say "**OP Prison**" plainly in the title and the short description - it is what players search for |
+| Store | The OP catalog (12.18) is the monetization; link it from spawn, `/store` and Discord |
+| God Bundle anchor | A named high anchor (placeholder $299.99) makes mid bundles and the subscription look small; anchoring is a pricing heuristic, test it |
+| Subscription-first | Lead with the monthly value (Full OP Monthly, placeholder $49.99) to smooth revenue; one-off products are the upsell |
+| OP content angles | "bundle breaks the server", "auto-miner overnight", "free vs OP" comparisons |
+| Tagline | Refresh for OP, e.g. "Romanica - OP Prison: rise from the mines to the Legions" (guidance) |
+| Competitors | No precise online counts: they are volatile and unverifiable. Compare qualitatively only |
+
+### 12.18 OP store catalog (template - placeholder prices, owner-tunable)
+
+**Every price is a placeholder.** The two anchors the owner named - God Bundle
+$299.99 and Full OP Monthly $49.99/mo - are placeholders to tune too. No price belongs in
+code: the store is the source of truth and the plugin reads product ids. Delivery
+commands are placeholder strings for this template only.
+
+**Tier 1 - Pickaxe enchants (PayNow products):**
+
+| Product | Placeholder delivery |
+|---|---|
+| Auto-Sell | `imperium enchant give {customer.minecraft.uuid} auto-sell 1` |
+| Multi-Mine I / II / III | `imperium enchant give {customer.minecraft.uuid} multi-mine <n>` |
+| Nuke | `imperium enchant give {customer.minecraft.uuid} nuke 1` |
+| Black Hole | `imperium enchant give {customer.minecraft.uuid} black-hole 1` |
+| Meteor | `imperium enchant give {customer.minecraft.uuid} meteor 1` |
+| Airstrike | `imperium enchant give {customer.minecraft.uuid} airstrike 1` |
+| Fortune+ I / II / III | `imperium enchant give {customer.minecraft.uuid} fortune-plus <n>` |
+| Explosive Mining | `imperium enchant give {customer.minecraft.uuid} explosive-mining 1` |
+| Speed+ I / II / III | `imperium enchant give {customer.minecraft.uuid} speed-plus <n>` |
+| Combo | `imperium enchant give {customer.minecraft.uuid} combo 1` |
+| Auctoritas Surge | `imperium enchant give {customer.minecraft.uuid} auctoritas-surge 1` |
+| Denarius Surge | `imperium enchant give {customer.minecraft.uuid} denarius-surge 1` |
+| Miner / Grinder / Tycoon bundles | one command per included enchant |
+| **God Bundle (anchor)** | $299.99 placeholder; every Tier 1 enchant, expanded server-side |
+
+**Tier 2 - Auto-miners and drones:**
+
+| Product | Placeholder delivery |
+|---|---|
+| Auto-Miner Basic / Advanced / Elite (Elite: offline mining) | `imperium automine give {customer.minecraft.uuid} <tier>` |
+| Drone Basic / Advanced / Elite | `imperium drone give {customer.minecraft.uuid} <tier>` |
+| Auto-Miner + Drone bundle | both |
+
+**Tier 3 - Multipliers and boosters:**
+
+| Product | Placeholder delivery |
+|---|---|
+| Sell multiplier 2x / 5x / 10x (24h) | `imperium booster sell <n> 24h` |
+| Rank-up booster | `imperium booster rankup 1` |
+| Prestige booster | `imperium booster prestige 1` |
+| Rebirth booster | `imperium booster rebirth 1` |
+| Token pack (Auctoritas) | `imperium tokens give {customer.minecraft.uuid} <n>` |
+| Gem pack (Civitas) | `imperium gems give {customer.minecraft.uuid} <n>` |
+
+**Tier 4 - Quality of life:** backpack sizes, kit slots, plot/legion upgrades,
+teleport-cooldown removal, extra homes.
+
+**Tier 5 - Cosmetics:** Roman-themed pets, particles, name tags, pickaxe skins, and
+one-time cosmetic ranks (the part-3 rows, unchanged).
+
+**Tier 6 - Subscriptions:** monthly ranks, Auto-Miner Monthly, and the **Full OP Monthly**
+anchor at $49.99/mo (placeholder).
+
+**Tier 7 - Event-limited:** season-exclusive enchant/pet/tag, season-reset booster,
+flash-mine key.
+
+Template rules: every grey product needs a free earn path (12.11); the GUI shows owned
+state (12.19); bundles expand server-side, never from the client; grants are idempotent
+by order id.
+
+### 12.19 OP code work rows
+
+| Work | What | Size (owner estimate) |
+|---|---|---|
+| YourPickaxe +18 OP enchant classes | each enchant a class with a level curve and config | L |
+| PrisonCore auto-miner/drone entity systems | entities, offline production, caps and audit | L |
+| Economy multipliers/boosters | timed multipliers, stacking rules, ledger entries | M |
+| GUIs: store catalog + bundles + owned state | holder-pattern menus, product ids, owned flags | M |
+| Events: flash-mine key + season-limited items | event keys and limited grants | S |
+| Seasons: season-limited OP items | season gating and carry-over | S |
+
+The sizes are **planning placeholders**, not the owner's numbers: replace them with the
+owner's estimates. Nothing here is implemented in CodeDen.
+
+### 12.20 Revenue scenarios (labelled projections)
+
+Rough planning model, **not a forecast**. Assumptions: ~71 Discord members (owner
+estimate, unverified), PayNow **Free** plan 3.5% + method fee ignored, $26/mo hosting, no
+refunds or chargebacks, and the buyer counts below are pure assumptions.
+
+| Scenario | Buyers/mo | AOV | Subscriptions | Gross | Fee 3.5% | Net after hosting |
+|---|---|---|---|---|---|---|
+| Classic (cosmetics) | 4 | $8 | 0 | $32 | $1.12 | $4.88 |
+| OP store | 8 | $25 | 0 | $200 | $7.00 | $167.00 |
+| OP + subscriptions | 10 | $30 | 12 × $9.99 = $119.88 | $419.88 | $14.70 | $379.18 |
+
+The point is the shape, not the numbers: subscription revenue dominates, and the OP
+catalog raises AOV. Replace every input with measured data before spending against it.
+
+### 12.21 The 5-hour plan
+
+| Window | Focus | Result |
+|---|---|---|
+| 0:00-0:30 | Store GUI P0 verification (12.10) | checkout → webhook → delivery proven |
+| 0:30-1:30 | First 15 OP products | products live with placeholder commands |
+| 1:30-2:15 | Bundles and anchors | Miner/Grinder/Tycoon + God Bundle |
+| 2:15-3:15 | Coupon/test flow | a test-environment purchase verified (the 100% coupon path is unverified) |
+| 3:15-4:15 | Wiki and server-list updates | pages and listings refreshed |
+| 4:15-5:00 | Verification and rollback notes | everything checked, rollback recorded |
 
 ## 13. Security
 
@@ -1857,10 +1984,12 @@ half-rename is worse than either name.
 
 - Denarius is the main currency, implemented as the Vault `Economy` provider (§4.3), with
   the ledger as the source of truth.
-- **Policy: no rank for money.** The store sells cosmetics and convenience only; ranks
-  come from playing the cursus honorum. State this in the store and in `/store` docs.
-  Minecraft's commercial guidelines are the owner's to check - CodeDen gives no legal
-  advice.
+- **Superseded by the owner's 2026-12-16 OP Prison decision:** the earlier "no rank for
+  money - cosmetics and convenience only" policy is history. The operating rule now is
+  **every purchasable item must also be earnable through gameplay, just slower**
+  (§12.11), and the store is the revenue engine (§12.18). Kept here as history rather
+  than deleted silently. Minecraft's commercial guidelines are the owner's to check -
+  CodeDen gives no legal advice.
 
 #### Era Aeternitatis (faction story)
 
@@ -1884,8 +2013,11 @@ The brief lists these as features; they may be partial. Each is marked
 
 ### 15.3 Store catalog (Romanica)
 
-**Policy first: cosmetics and convenience only - no ranks or gameplay advantage for
-money.** This table refines §10's template; every price is a placeholder to replace.
+**Superseded by the owner's 2026-12-16 OP Prison decision.** The earlier cosmetics-only
+table is kept below as history; the current catalog is §12.18 (OP tiers), under the
+operating rule in §12.11 (every purchasable item must also be earnable, just slower).
+
+Historical (cosmetics-only) table:
 
 | Product | Type | Placeholder | Notes |
 |---|---|---|---|
@@ -1895,8 +2027,6 @@ money.** This table refines §10's template; every price is a placeholder to rep
 | Cosmetic crate | one-time | `$x.xx` | cosmetic pool only |
 | Season pass | seasonal | `$x.xx` | cosmetic/convenience track |
 | Gift card | gift | `$x.xx` | redeemable |
-
-There are **no rank products**. Ranks are earned in game.
 
 ### 15.4 Mineflayer Romanica tests (template rows)
 
