@@ -36,6 +36,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
+import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -296,6 +297,8 @@ export interface AppServices {
   providerHistory: ProviderHistoryService;
   /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
   routers: RouterService;
+  /** Known provider templates, the Models.dev catalog, local probes and credential chains. */
+  modelProviders: ModelProviderService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -721,6 +724,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const modelProviders = new ModelProviderService({
+    settings: opts.settings,
+    home: opts.paths.home,
+    userHome,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const routers = new RouterService({
     settings: opts.settings,
     store: opts.store,
@@ -990,6 +1000,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     routers,
+    modelProviders,
     checksLoop,
     hooksLoop,
     goalLoop,

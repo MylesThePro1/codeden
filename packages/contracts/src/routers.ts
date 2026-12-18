@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { ProviderId } from "./common";
+import {
+  ModelProviderAuthHeader,
+  ModelProviderCacheSupport,
+  ModelProviderCredential,
+  ModelProviderKind,
+} from "./model-providers";
 
 /**
  * Provider/model routers (FreeLLMAPI, 9Router, LiteLLM, a local gateway…): OpenAI-compatible
@@ -23,15 +29,26 @@ export const RouterModel = z.object({
 export type RouterModel = z.infer<typeof RouterModel>;
 
 /**
- * One router in the user's settings. Non-secret only: the id prefixes its models, and the
- * last model list is kept so the picker still shows something while the router is down.
+ * One model provider in the user's settings (a router, a direct API, a local server). Non-secret
+ * only: the id prefixes its models, and the last model list is kept so the picker still shows
+ * something while the endpoint is down. A router is the `openai-compatible` case.
  */
 export const RouterConfig = z.object({
-  /** Stable id (`[a-z][a-z0-9-]*`), made from the name when the router is added. */
+  /** Stable id (`[a-z][a-z0-9-]*`), made from the name when the provider is added. */
   id: ProviderId,
   name: z.string().trim().min(1).max(100),
-  /** The OpenAI-compatible base URL, e.g. `https://router.example/v1`. */
+  /** The API root, e.g. `https://router.example/v1` or `http://127.0.0.1:11434/v1`. */
   baseUrl: z.url(),
+  /** Which wire shape it speaks (`ModelProviderKind`); absent means OpenAI-compatible. */
+  kind: ModelProviderKind.optional(),
+  /** Which header carries its key; absent means a bearer token. */
+  authHeader: ModelProviderAuthHeader.optional(),
+  /** Where its key comes from; absent means the OS keychain (the router rail's key). */
+  credential: ModelProviderCredential.optional(),
+  /** Off: its models leave every list, like a provider turned off. Absent means on. */
+  enabled: z.boolean().optional(),
+  /** A server on this machine: probed on localhost, usually no key. */
+  local: z.boolean().optional(),
   /** The models `GET {baseUrl}/models` last listed (or the user listed). */
   models: z.array(RouterModel).default([]),
   /** When the models were last read; null when never. */
@@ -54,6 +71,13 @@ export type RouterRuntime = z.infer<typeof RouterRuntime>;
 export const RouterCreateInput = z.object({
   name: z.string().trim().min(1).max(100),
   baseUrl: z.url(),
+  /** Which wire shape it speaks; default OpenAI-compatible. */
+  kind: ModelProviderKind.optional(),
+  authHeader: ModelProviderAuthHeader.optional(),
+  /** Where the key comes from (default: the OS keychain). */
+  credential: ModelProviderCredential.optional(),
+  /** A server on this machine. */
+  local: z.boolean().optional(),
   /** Stored in the OS keychain, never echoed back. */
   apiKey: z.string().min(1).max(10_000).optional(),
   /** Models to use instead of discovery (a router with no `/models` endpoint). */
@@ -65,6 +89,11 @@ export type RouterCreateInput = z.infer<typeof RouterCreateInput>;
 export const RouterUpdateInput = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   baseUrl: z.url().optional(),
+  kind: ModelProviderKind.optional(),
+  authHeader: ModelProviderAuthHeader.optional(),
+  credential: ModelProviderCredential.optional(),
+  enabled: z.boolean().optional(),
+  local: z.boolean().optional(),
   /** A new key, replacing the stored one. */
   apiKey: z.string().min(1).max(10_000).optional(),
   /** Models to use instead of discovery; `[]` clears them. */
@@ -72,8 +101,14 @@ export const RouterUpdateInput = z.object({
 });
 export type RouterUpdateInput = z.infer<typeof RouterUpdateInput>;
 
-/** A router as the UI sees it: its settings, and whether a key is stored (never the key). */
-export const RouterView = RouterConfig.extend({ hasApiKey: z.boolean() });
+/**
+ * A provider as the UI sees it: its settings, whether a key is stored (never the key), and
+ * what its wire shape reports about prompt caching (derived from `kind`).
+ */
+export const RouterView = RouterConfig.extend({
+  hasApiKey: z.boolean(),
+  cacheSupport: ModelProviderCacheSupport.optional(),
+});
 export type RouterView = z.infer<typeof RouterView>;
 
 /** `GET /api/routers`. */

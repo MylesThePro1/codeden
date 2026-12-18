@@ -30,6 +30,7 @@ import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from
 import { imageRoutes } from "./images";
 import { inboxRoutes } from "./inbox";
 import { memoryRoutes } from "./memory";
+import { modelProviderRoutes } from "./model-providers";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
@@ -115,6 +116,7 @@ export function createApi(ctx: ApiContext) {
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
       .route("/routers", routerRoutes(s))
+      .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage))
       .route("/toolchain", toolchainRoutes(s))
       .route("/updates", updateRoutes(s))
