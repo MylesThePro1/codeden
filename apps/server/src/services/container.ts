@@ -66,6 +66,7 @@ import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
+import { HooksLoop } from "./sessions/hooks-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
@@ -279,6 +280,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Event-driven project hooks after tool calls and turns (§9.1). */
+  hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
@@ -487,6 +490,19 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const hooksLoop = new HooksLoop({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    log: opts.log,
+  });
   const backgrounds = new BackgroundCommands({
     store: opts.store,
     repo: sessionRepo,
@@ -952,6 +968,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     providerHistory,
     routers,
     checksLoop,
+    hooksLoop,
     goalLoop,
     backgrounds,
     delegate,

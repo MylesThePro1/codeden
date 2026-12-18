@@ -41,6 +41,7 @@ import { AgentConfigHooks, guard } from "./hooks-service";
 import { applyChange, claudeProjectKey, diffChange, readServers, sourceFor } from "./mcp";
 import { loadedOpenCodeCommands } from "./opencode-commands";
 import { claudeAutoMemoryDir, findGitRoot, mainRepoRoot, readJson } from "./paths";
+import { projectSkillCommands } from "./project-skills";
 import { withReferences } from "./references";
 import { AgentConfigSkills } from "./skills-service";
 import { loadedClaudeCommands, mergeSlashCommands, skillCommand } from "./slash-commands";
@@ -280,9 +281,14 @@ export class AgentConfigService {
     skills: AgentSkill[],
   ): SlashCommand[] {
     const home = this.deps.home;
-    if (provider === "opencode") return loadedOpenCodeCommands(home, cwd, gitRoot);
+    // CodeDen's own project skills work on every provider (they expand in the server), after
+    // the provider's, so a provider-native skill of the same name keeps routing to it.
+    const project = projectSkillCommands(cwd);
+    if (provider === "opencode") {
+      return [...loadedOpenCodeCommands(home, cwd, gitRoot), ...project];
+    }
     const custom = provider === "claude" ? loadedClaudeCommands(home, cwd, gitRoot) : [];
-    return [...skills.filter((s) => s.enabled).map(skillCommand), ...custom];
+    return [...skills.filter((s) => s.enabled).map(skillCommand), ...custom, ...project];
   }
 
   /**
