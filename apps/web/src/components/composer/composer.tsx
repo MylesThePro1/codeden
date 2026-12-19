@@ -18,6 +18,7 @@ import {
   draftInput,
   isSendKey,
 } from "./composer-box";
+import { insertNewlineOnAltEnter } from "./composer-newline.fork";
 import { SessionOptions } from "./session-options";
 import {
   type Suggestion,
@@ -132,6 +133,7 @@ export function Composer({
       onStop();
       return;
     }
+    insertNewlineOnAltEnter(e);
     if (isSendKey(e)) {
       e.preventDefault();
       submit(running && canSteer && (e.ctrlKey || e.metaKey) ? "steer" : undefined);
