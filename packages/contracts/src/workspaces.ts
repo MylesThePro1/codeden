@@ -95,8 +95,10 @@ export const WorkspaceState = z.object({
   /**
    * Bounded automatic worktree-removal retries (#128): how many removal runs have failed since
    * the last manual retry, when the next automatic one is due (absent once retries stop), the
-   * last error, and whether the user cancelled automatic retries. Absent when no removal is
-   * failing; cleared on success and on a manual retry.
+   * last error, and whether the user cancelled automatic retries. `kept` is an explicit keep
+   * reason (uncommitted changes, another session using the folder): the worktree is
+   * deliberately left and is not retried automatically. Absent when no removal is failing;
+   * cleared on success and on a manual retry.
    */
   cleanup: z
     .object({
@@ -104,6 +106,7 @@ export const WorkspaceState = z.object({
       nextRetryAt: z.iso.datetime().optional(),
       lastError: z.string().optional(),
       cancelled: z.boolean().optional(),
+      kept: z.string().optional(),
     })
     .optional(),
   /** Admission refused before a provider received the request. */
