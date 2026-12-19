@@ -57,7 +57,7 @@ describe("Settings.providers.acpAgents", () => {
     const parsed = Settings.parse({
       providers: {
         acpAgents: [
-          { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--experimental-acp"] },
+          { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--acp"] },
           {
             id: "grok",
             label: "Grok",
@@ -71,7 +71,7 @@ describe("Settings.providers.acpAgents", () => {
       id: "gemini",
       label: "Gemini CLI",
       command: "gemini",
-      args: ["--experimental-acp"],
+      args: ["--acp"],
       envKeys: [],
     });
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);

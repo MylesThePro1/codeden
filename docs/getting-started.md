@@ -20,6 +20,8 @@ CodeDen uses your installed CLIs and their logins, including claude.ai, ChatGPT,
 
 **Grok Build.** Install [Grok Build](https://docs.x.ai/build/overview) (`irm https://x.ai/cli/unified/install.ps1 | iex` on Windows, `curl -fsSL https://x.ai/cli/unified/install.sh | bash` elsewhere), then run `grok login` or set `XAI_API_KEY`. CodeDen drives it through its ACP server (`grok agent stdio`) and reuses your CLI login.
 
+**Gemini CLI** also works through the generic ACP client: in **Settings → Providers**, add an ACP agent with command `gemini` and argument `--acp` (verified on Gemini CLI 0.73.0). CodeDen reuses the login you already have and never calls `authenticate`, so the login method you chose is left alone; its capabilities are only what the agent reports.
+
 **Kiro.** Install [Kiro CLI](https://kiro.dev/docs/getting-started/installation/) and run `kiro-cli login`. CodeDen reuses your CLI login (or the `KIRO_API_KEY` your environment sets), requires Kiro CLI 3.0 or newer, and never starts Kiro's browser sign-in on its own. Kiro's own saved permission rules can run tools without asking; CodeDen warns about them in the session.
 
 **Pi.** Install [Pi](https://pi.dev) and run `pi auth login` to connect a model provider. CodeDen drives your installed `pi` through its RPC mode with your own login; it adds no credentials of its own.
