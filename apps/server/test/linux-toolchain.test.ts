@@ -115,6 +115,7 @@ describe("Linux toolchain detection", () => {
     expect(report.reasons).toEqual([]);
     const probe = (id: string) => report.probes.find((p) => p.id === id);
     expect(probe("gcc")).toMatchObject({ state: "ok", version: "15.2.0" });
+    expect(probe("libc")).toMatchObject({ state: "ok", version: "2.42", detail: "glibc 2.42" });
     expect(probe("docker")).toMatchObject({ state: "ok", version: "28.5.1" });
     expect(probe("gtk4")).toMatchObject({ state: "ok", version: "4.20.1" });
     expect(probe("session")).toMatchObject({ state: "ok", version: "wayland" });
@@ -166,7 +167,10 @@ describe("Linux toolchain detection", () => {
 
   it("reports an old Alpine kernel and a bare toolchain as partial", async () => {
     const report = await tool(
-      { "uname -r": { stdout: "4.19.0-lts" } },
+      {
+        "uname -r": { stdout: "4.19.0-lts" },
+        "ldd --version": { stderr: "musl libc (x86_64)\nVersion 1.2.5" },
+      },
       {
         "/etc/os-release": ALPINE,
       },

@@ -138,7 +138,8 @@ function firstLine(text: string): string {
 /** Run one bounded probe and map its result to a named state. */
 export async function runProbe(exec: Exec, spec: ProbeSpec): Promise<LinuxProbe> {
   const result = await exec(spec.command, spec.args, { timeoutMs: TOOL_TIMEOUT_MS });
-  const version = firstVersion(`${result.stdout}\n${result.stderr}`);
+  const output = `${result.stdout}\n${result.stderr}`;
+  const version = firstVersion(output);
   const base = { id: spec.id, group: spec.group };
   if (result.notFound) {
     return { ...base, state: "missing", version: null, detail: `${spec.command} is not installed` };
@@ -151,7 +152,19 @@ export async function runProbe(exec: Exec, spec: ProbeSpec): Promise<LinuxProbe>
       detail: `${spec.command} did not answer within ${TOOL_TIMEOUT_MS / 1000}s`,
     };
   }
-  if (version) return { ...base, state: "ok", version, detail: `${spec.id} ${version}` };
+  if (version) {
+    // The libc row matters most for what it is: musl (Alpine) and glibc (the others) differ
+    // in compatibility, and both print a bare version.
+    if (spec.id === "libc") {
+      const kind = /musl/i.test(output)
+        ? "musl"
+        : /glibc|GNU libc|GNU C Library/i.test(output)
+          ? "glibc"
+          : "libc";
+      return { ...base, state: "ok", version, detail: `${kind} ${version}` };
+    }
+    return { ...base, state: "ok", version, detail: `${spec.id} ${version}` };
+  }
   if (result.code !== 0) {
     const state: LinuxProbeState = spec.missingOnError ? "missing" : "not-running";
     return {

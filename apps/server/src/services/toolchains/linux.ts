@@ -297,8 +297,8 @@ export class LinuxToolchain {
         ioUring === null
           ? "kernel version unknown"
           : ioUring
-            ? `kernel ${kernel} has io_uring (5.1+)`
-            : `kernel ${kernel} is older than 5.1, the first io_uring kernel`,
+            ? `kernel ${kernel} supports io_uring`
+            : `kernel ${kernel} is too old for io_uring`,
     });
 
     const ioUringDisabled = this.readHostFile("/proc/sys/kernel/io_uring_disabled");
@@ -314,7 +314,7 @@ export class LinuxToolchain {
       version: ioUringDisabled?.trim() ?? null,
       detail:
         ioUringDisabled === null
-          ? "/proc/sys/kernel/io_uring_disabled is not readable (kernel before 6.6 has no such knob)"
+          ? "/proc/sys/kernel/io_uring_disabled is not readable (the kernel may predate the knob)"
           : ioUringDisabled.trim() === "0"
             ? "io_uring is enabled for this process"
             : `io_uring is disabled by kernel.io_uring_disabled=${ioUringDisabled.trim()} (1: unprivileged only, 2: everyone)`,
@@ -400,12 +400,13 @@ export class LinuxToolchain {
       detail: landlockDetail,
     });
 
+    const kvm = this.pathExists("/dev/kvm");
     probes.push({
       id: "kvm",
       group: "virtualization",
-      state: this.pathExists("/dev/kvm") ? "ok" : "missing",
+      state: kvm ? "ok" : "missing",
       version: null,
-      detail: this.pathExists("/dev/kvm")
+      detail: kvm
         ? "/dev/kvm exists: hardware virtualization is exposed"
         : "/dev/kvm is absent: no hardware virtualization (nested VMs, slow emulation only)",
     });
