@@ -11,6 +11,8 @@ export interface StartAgentOptions {
   label: string;
   /** Authentication method to run after `initialize` when the agent offers it. */
   authMethod?: string;
+  /** Extra fields sent with `authenticate` (a vendor's headless marker, say). */
+  authParams?: Record<string, unknown>;
   /**
    * Started with the agent and awaited before `authenticate`: an error message stops the
    * handshake there (the agent never gets the chance to open a browser login).
@@ -83,7 +85,10 @@ export async function startAgent(
     if (opts.authMethod && methods.some((m) => m?.id === opts.authMethod)) {
       const refused = guard ? await Promise.race([guard, timeout]) : undefined;
       if (refused) throw new AcpRpcError(-32001, refused);
-      await Promise.race([rpc.request("authenticate", { methodId: opts.authMethod }), timeout]);
+      await Promise.race([
+        rpc.request("authenticate", { methodId: opts.authMethod, ...opts.authParams }),
+        timeout,
+      ]);
     }
     return { rpc, info: info ?? {} };
   } catch (error) {

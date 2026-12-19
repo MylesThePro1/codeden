@@ -15,10 +15,12 @@ const asksEverywhere = (risk) => refusesReadOnly(risk) || risk.always === true;
 /**
  * Whether Full asks about a verdict. This mirrors `asksAtFull` in
  * `packages/providers/src/policy/assessment.ts`; it is repeated here because the base copy may
- * not export it.
+ * not export it. Every field that turns an ask off must be read here too, or the guard would
+ * not see the loosening it causes.
  */
 const asksAtFull = (risk) =>
   risk.fullAllows !== true &&
+  risk.fullApproves !== true &&
   (asksEverywhere(risk) ||
     risk.action === "outside_worktree" ||
     risk.action === "secrets" ||

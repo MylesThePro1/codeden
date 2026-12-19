@@ -15,6 +15,7 @@ import {
   Keyboard,
   type LucideIcon,
   Mic,
+  Palette,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
+import { AppearanceSettings } from "@/components/settings/sections-appearance";
 import {
   AutonomySettings,
   GeneralSettings,
@@ -93,6 +95,12 @@ const SECTIONS: {
     labelKey: "settings.section.general",
     icon: Settings2,
     render: () => <GeneralSettings />,
+  },
+  {
+    id: "appearance",
+    labelKey: "settings.appearance.title",
+    icon: Palette,
+    render: () => <AppearanceSettings />,
   },
   {
     id: "minecraft",
