@@ -1,7 +1,7 @@
 import type { DevServerConfig } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ProjectConfigProblems } from "@/components/composer/project-config-problems";
 import { SettingRow, SettingsSection } from "@/components/settings/settings-ui";
@@ -38,10 +38,13 @@ export function ProjectDevServer({ projectId }: { projectId: string }) {
   const [cwd, setCwd] = useState("");
   const [setup, setSetup] = useState("");
   const data = settings.data;
+  // The hash of the file the form was filled from: a plain refetch with the same file keeps
+  // unsaved edits; a save (or someone else's edit) brings a new hash and resets the form.
+  const applied = useRef<string | null | undefined>(undefined);
 
-  // The server's copy is the baseline: it arrives once, and again after a save.
   useEffect(() => {
-    if (!data) return;
+    if (!data || applied.current === data.sha256) return;
+    applied.current = data.sha256;
     setCommand(data.devServer?.command ?? "");
     setPort(data.devServer?.port ? String(data.devServer.port) : "");
     setCwd(data.devServer?.cwd ?? "");
