@@ -22,7 +22,7 @@ export function promptFor(
       else named.push(attachment.name ?? "an attached image");
       continue;
     }
-    if (attachment.source.type === "artifact") {
+    if (attachment.source.type === "artifact" || attachment.source.type === "upload") {
       throw new Error("Artifact attachments must be resolved to a path or base64 before sending");
     }
     sent.push({

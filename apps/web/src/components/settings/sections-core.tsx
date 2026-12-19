@@ -1,4 +1,9 @@
-import { ACTIVE_TURNS_MAX, type Role } from "@codeden/contracts";
+import {
+  ACTIVE_TURNS_MAX,
+  MAX_ATTACHMENT_LIMIT_MB,
+  MAX_ATTACHMENT_TOTAL_LIMIT_MB,
+  type Role,
+} from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
@@ -180,6 +185,34 @@ export function GeneralSettings() {
           <Switch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Attachment size limit"
+          help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}). Files are stored for the agent to open with its tools; a bigger limit doesn't give the model a bigger context.`}
+        >
+          <NumberField
+            min={1}
+            max={MAX_ATTACHMENT_LIMIT_MB}
+            aria-label="Attachment size limit in MB"
+            value={settings.attachments.maxFileMb}
+            onChange={(maxFileMb) => update({ attachments: { maxFileMb } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Attachments per message"
+          help={`Total size of one message's attachments, in MB (up to ${MAX_ATTACHMENT_TOTAL_LIMIT_MB}); zero means no total limit.`}
+        >
+          <NumberField
+            min={0}
+            max={MAX_ATTACHMENT_TOTAL_LIMIT_MB}
+            aria-label="Total attachment limit per message in MB"
+            value={settings.attachments.maxTotalMb}
+            onChange={(maxTotalMb) => update({ attachments: { maxTotalMb } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
           />
         </SettingRow>
         <SettingRow

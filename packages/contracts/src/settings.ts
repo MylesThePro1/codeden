@@ -2,6 +2,12 @@ import { z } from "zod";
 import { AcpAgentSettings } from "./acp-agents";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
+import {
+  DEFAULT_ATTACHMENT_LIMIT_MB,
+  DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  MAX_ATTACHMENT_LIMIT_MB,
+  MAX_ATTACHMENT_TOTAL_LIMIT_MB,
+} from "./input";
 import { MemoryFlushSettings } from "./memory";
 import { TaskRoutingSettings } from "./model-providers";
 import { RouterConfig } from "./routers";
@@ -517,6 +523,23 @@ export const Settings = z.object({
           idleMinutes: z.int().min(1).max(1440).nullable().default(null),
         })
         .prefault({}),
+    })
+    .prefault({}),
+  /**
+   * Files and images attached to a message in the app. Each is uploaded on its own and streamed
+   * to disk, so the limit bounds disk use, not memory. The agent gets the stored file's path: a
+   * larger limit lets bigger files reach its tools, it doesn't widen the model's context.
+   */
+  attachments: z
+    .object({
+      /** Largest file, in MB (1024 × 1024 bytes), that one attachment may be. */
+      maxFileMb: z.int().min(1).max(MAX_ATTACHMENT_LIMIT_MB).default(DEFAULT_ATTACHMENT_LIMIT_MB),
+      /** Largest total of one message's attachments, in MB; 0 means no total limit. */
+      maxTotalMb: z
+        .int()
+        .min(0)
+        .max(MAX_ATTACHMENT_TOTAL_LIMIT_MB)
+        .default(DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB),
     })
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
