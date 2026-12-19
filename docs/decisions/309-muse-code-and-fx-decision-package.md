@@ -5,6 +5,10 @@ Muse Code (Meta) and fx (Vercel Labs) are, which interfaces they actually expose
 they are present on this machine, and which CodeDen integration each piece of evidence
 supports. Filed issue: <https://github.com/MylesThePro1/codeden/issues/309>.
 
+Outcome so far: fx is integrated as an ACP provider (`changes/309-fx-provider.md`).
+Muse Code is not integrated: its stable MSP adapter needs a machine with `muse` installed
+to develop and verify against, and its ACP route is explicitly experimental.
+
 ## 1. Scope and rules
 
 The question is how (and whether) to add `muse` and `fx` as providers. CodeDen's rule is
