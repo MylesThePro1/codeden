@@ -57,6 +57,7 @@ describe("usage contracts", () => {
       reportedCostUsd: 0.01,
       costUsd: 0.01,
       costSource: "reported",
+      kind: "work",
       ts: "2026-11-07T10:00:00.000Z",
     };
     expect(UsageEntry.parse(entry)).toEqual(entry);
