@@ -1,4 +1,5 @@
 import {
+  type GithubIssue,
   type IssueTracker,
   noTrackerCapabilities,
   type TrackerAuthor,
@@ -135,22 +136,7 @@ function keyOf(number: number): string {
 }
 
 /** The GitHub projection as the tracker-neutral issue shape. */
-function toTrackerIssue(issue: {
-  projectId: string;
-  number: number;
-  title: string;
-  state: "open" | "closed";
-  url: string;
-  labels: string[];
-  author: string | null;
-  body: string | null;
-  comments: number;
-  createdAt: string | null;
-  updatedAt: string;
-  closedAt: string | null;
-  stateReason?: "completed" | "not_planned" | "duplicate" | null;
-  sessionIds: string[];
-}): TrackerIssue {
+function toTrackerIssue(issue: GithubIssue): TrackerIssue {
   return {
     projectId: issue.projectId,
     tracker: "github",
