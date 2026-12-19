@@ -32,7 +32,8 @@ export const MCP_PRESETS: readonly McpPreset[] = [
   {
     id: "shadcn",
     label: "shadcn",
-    description: "Browse, search and add components from shadcn registries; runs the shadcn CLI through npx",
+    description:
+      "Browse, search and add components from shadcn registries; runs the shadcn CLI through npx",
     name: "shadcn",
     spec: { type: "stdio", command: "npx", args: ["shadcn@latest", "mcp"] },
   },

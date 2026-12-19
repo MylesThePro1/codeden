@@ -13,7 +13,8 @@
       "!apps/server/drizzle",
       "!**/*.gen.ts",
       "!pnpm-lock.yaml",
-      "!**/*.md"
+      "!**/*.md",
+      "!apps/server/test/fixtures/web-toolchain/broken"
     ]
   },
   "formatter": {
