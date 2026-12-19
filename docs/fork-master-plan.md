@@ -134,8 +134,6 @@ these PRs are merged and are kept as history, not dropped.
 The 22 open issues in `leonvanzyl/codeden` (all 340 issues exist; open ones are listed, plus any closed one with a fork link).
 Fork link is a port branch named `upstream-<n>-…` or a fork item with the same title.
 
-| # | Title | State | Port / fork link | workKey | Live PR | Status | Next action | Dependency |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | #554 | Feature Request: Gemini image generation by login, not API | OPEN | codeden/upstream-554-gemini-image-gen-7aa9 | 7aa9 | none | OPEN · port linked | review port |  |
 | #562 | Support Pi.dev | OPEN | codeden/upstream-562-pi-dev-provider-9b3a | 9b3a | none | OPEN · port linked | review port |  |
 | #564 | Proposal: UI translation (i18n) with Brazilian Portuguese (pt-BR) as the first extra lang… | OPEN | codeden/upstream-564-i18n-pt-br-c3f1 | c3f1 | #254 OPEN | OPEN · port linked | review port |  |
@@ -150,14 +148,16 @@ Fork link is a port branch named `upstream-<n>-…` or a fork item with the same
 | #682 | Feature: Gitea (and Forgejo) support for issues, PRs, checks and the factories | OPEN | codeden/upstream-682-gitea-forgejo-support-cdb7 | cdb7 | none | OPEN · port linked | review port |  |
 | #685 | Windows Orchestrator stays on Working after Codex returns its final answer | OPEN | codeden/upstream-685-codex-stuck-working-9972 | 9972 | #260 MERGED | OPEN · port linked | review port |  |
 | #687 | Allow the addition of routers for providers/models, such as FreeLLMAPI. | OPEN | codeden/upstream-687-provider-routers-97f1 | 97f1 | #290 OPEN | OPEN · port linked | review port |  |
-| #695 | feat: an "Unrestricted" permission level above Full that never asks, subagents included | OPEN | codeden/upstream-695-unrestricted-permission-be02 | be02 | none | OPEN · port linked | review port |  |
 | #697 | BitBucket Support | OPEN | codeden/upstream-697-bitbucket-support-cac9 | cac9 | #263 OPEN | OPEN · port linked | review port |  |
 | #720 | Design: an issue-tracker seam (so a project's issues can live outside GitHub) | OPEN | codeden/upstream-720-tracker-seam-design-b8ce | b8ce | none | OPEN · port linked | review port |  |
-| #732 | Orchestrator and PMs on Cursor refuse CodeDen's tools because they run in Cursor's ask mo… | OPEN | codeden/upstream-732-cursor-ask-mode-tools-580c | 580c | none | OPEN · port linked | review port |  |
-| #737 | Add a project dialog doesn't fit on a phone | OPEN | codeden/upstream-737-mobile-add-project-dialog-77bb | 77bb | #236 MERGED | OPEN · port linked | review port |  |
-| #738 | Attach button on a phone doesn't offer the photo gallery | OPEN | fork #119 (owner-verified) | 5ba7 | #119 MERGED | OPEN · covered by fork | verify |  |
-| #752 | When archiving a session, the associated worktree is not deleted. | OPEN | codeden/upstream-752-archive-worktree-leak-870c | 870c | none | OPEN · port linked | review port |  |
 | #754 | Dark Factory loses replacement PR association after automatic revert | OPEN | codeden/upstream-754-factory-revert-pr-6442 | 6442 | #230 MERGED | OPEN · port linked | review port |  |
+| #756 | GitHub Actions Usage & Budget Management for Software and Dark Factories | OPEN | factory/budget | unknown | none | OPEN | triage as factory/budget |  |
+| #759 | Process hangs with high CPU/RAM usage with `npx codeden` in WSL | OPEN | reliability | unknown | none | OPEN | triage as reliability |  |
+| #763 | Risk classifier: inline scripts with JSDoc `/**` or `../` imports ask at every level | OPEN | autonomy/autoapprove session 28dd90a6 | 28dd | none | OPEN · owner-mapped | verify mapping |  |
+| #765 | Per-project switch to let agent-started sessions run Unrestricted (off by default) | OPEN | autonomy/autoapprove session 28dd90a6 | 28dd | none | OPEN · owner-mapped | verify mapping |  |
+| #771 | Let a project run teardown commands and declare disposable ignored files, so worktrees wi… | OPEN | worktree/cleanup session 870c494c | 870c | none | OPEN · owner-mapped | verify mapping |  |
+
+Snapshot note: the brief's 22 open issues are listed. Live `gh` at generation shows 24: #772 and #773 are newer than the brief. Since the snapshot, upstream closed #695, #732, #737, #738 and #752 (the fork already covered #738 via #119 and #752 via the worktree/cleanup line `870c494c`). Rows mapped to sessions are owner-mapped, not gh-verified.
 
 ## B: Upstream pull requests
 
@@ -1937,7 +1937,7 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 
 | Source | Enumerated | Brief total | Note |
 | --- | --- | --- | --- |
-| A | 22 open (+20 linked) | 22 | exactly 22 open upstream issues; 340 exist in all |
+| A | 22 (+20 linked) | 22 | brief snapshot 22; live gh shows 24 (#772, #773 newer) |
 | B | 15 open (+4 linked) | 14 | brief says 14, gh shows 15; 415 exist in all |
 | C | 198 | 198 | 19 with a possible fork port (title match) |
 | D | 41 | 41 | 22 ta1kun PRs (14 merge-confirmed ports) + 14 commit-level ports + 5 named fixes |
@@ -2062,3 +2062,4 @@ Unverified anchors:
 - Owner directive "plan literally everything": added F0 (early reliability program, PRs #19–#83), the constraints and directives section, CodeHarden classes, ta1kun commit-level ports, the provider-expansion sessions, and the F program index.
 - Added K, the every-connection brief (model providers, MCP, forges, trackers, CI/CD, messaging, IDEs, cloud/DB/observability, design/docs, protocols, security, local models, agent-to-agent, local tooling, the hub) with a proposed P0–P3 tiering.
 - Added L, the remaining-gaps brief (context engineering, memory, caching/cost, evals, security architecture, advanced orchestration, testing infra, rules, feedback, onboarding, analytics, protocols, stack priority, the five-layer meta-architecture) with the equivalence caveats.
+- Refreshed Source A to the live snapshot: added #756, #759, #763, #765 and #771 with owner mappings, and noted the upstream closures (#695, #732, #737, #738, #752).
