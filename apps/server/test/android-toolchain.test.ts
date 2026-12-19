@@ -15,9 +15,8 @@ import {
   ANDROID_PROBE_TIMEOUTS,
   type AndroidProjectRef,
   AndroidToolchain,
-  gradleBlockNames,
-  gradleModules,
 } from "../src/services/toolchains/android";
+import { gradleBlockNames, gradleModules } from "../src/services/toolchains/android-project";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "android-toolchain");
 const SDK = join(FIXTURES, "sdk");
