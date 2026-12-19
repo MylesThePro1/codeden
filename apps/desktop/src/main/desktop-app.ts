@@ -19,10 +19,12 @@ import { exportDiagnostics } from "./diagnostics-menu";
 import { armQuitWatchdog, forceExit } from "./exit";
 import { registerBridge } from "./ipc";
 import { appMenuTemplate } from "./menu";
+import { armQuitTimer } from "./quit-timer";
 import { loadAfterReady, waitForServer } from "./recovery";
 import { createServerSecrets, RemoteServers } from "./remote-servers";
 import { RemoteWindows } from "./remote-windows";
 import { homeFiles, mayReconnect, serverHealthy } from "./server-plan";
+import type { ServerProcess } from "./server-process";
 import {
   applyLaunchAtLogin,
   fileLogger,
@@ -79,6 +81,8 @@ export class DesktopApp {
   private readonly diagnostics: Diagnostics;
   private uiLoad: Connection | undefined;
   private connecting = false;
+  /** The server being started, before `conn` exists (so a quit can still stop it). */
+  private startingServer: ServerProcess | undefined;
   private quitReady = false;
   private standaloneTimer: NodeJS.Timeout | undefined;
 
@@ -210,9 +214,13 @@ export class DesktopApp {
             return this.window.showRecovery();
           });
         },
+        onServer: (server) => {
+          this.startingServer = server;
+        },
         log: this.log,
       });
     } catch (error) {
+      if (this.quitting) return;
       this.log(`app: no server: ${String(error)}`);
       await dialog.showMessageBox({
         type: "error",
@@ -224,6 +232,7 @@ export class DesktopApp {
       return;
     } finally {
       this.connecting = false;
+      this.startingServer = undefined;
     }
     if (this.quitting) {
       await this.conn.server?.stop({ stopRunner: false });
@@ -366,11 +375,12 @@ export class DesktopApp {
     this.diagnostics.record({ kind: "quit", reason: this.quitInitiator });
     // Every step below is bounded, but quitting must finish even if one isn't: a timer here,
     // and a separate process for when the main thread itself is stuck in native shutdown.
-    const watchdog = setTimeout(() => {
-      this.log(`app: still quitting after ${QUIT_LIMIT_MS / 1000} s; exiting now`);
-      forceExit(0);
-    }, QUIT_LIMIT_MS);
-    const hardStop = armQuitWatchdog(QUIT_LIMIT_MS + 5_000, this.log);
+    const watchdog = armQuitTimer(QUIT_LIMIT_MS, this.log, forceExit);
+    const hardStop = armQuitWatchdog(
+      QUIT_LIMIT_MS + 5_000,
+      this.log,
+      join(homeFiles(this.args.home).logs, "desktop.log"),
+    );
     void (async () => {
       try {
         this.window?.allowClose();
@@ -389,6 +399,11 @@ export class DesktopApp {
           return;
         }
         await this.conn?.server?.stop({ stopRunner: false });
+        // A server still starting has no Connection yet: stop it too, so quitting never
+        // leaves it orphaned (it is stopped gracefully, like any other).
+        if (this.startingServer && this.startingServer !== this.conn?.server) {
+          await this.startingServer.stop({ stopRunner: false, timeoutMs: 5_000, graceMs: 2_000 });
+        }
         this.tray?.destroy();
       } catch (error) {
         // A failed step must not leave the app unable to quit.

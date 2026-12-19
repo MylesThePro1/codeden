@@ -40,6 +40,8 @@ export interface RunnerSpec {
   lockFile: string;
   /** Loopback: how to start it when none is live; `null` only attaches to a running one. */
   launch: RunnerLaunchConfig | null;
+  /** Loopback: why launching is unavailable, shown when no runner is live. */
+  launchProblem?: string;
   pool?: RunnerRecord["pool"];
   sandboxRef?: string | null;
   projectId?: string | null;
@@ -168,6 +170,7 @@ export class RunnerHub implements RunnerRouter {
       db: this.opts.db,
       store: this.opts.store,
       launch: spec.launch,
+      launchProblem: spec.launchProblem,
       mcpUpstreamUrl: mcpOverLink ? undefined : this.opts.mcpUpstreamUrl?.(),
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,

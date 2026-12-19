@@ -37,6 +37,7 @@ import {
   defaultRunnerLaunch,
   type RunnerLaunchConfig,
   type RunnerStartTimeouts,
+  runnerLaunchProblem,
 } from "./runner/launcher";
 import { isRemoteRequest, loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
@@ -535,6 +536,8 @@ async function startOwnedServer(
       ...(opts.openCodeExecutable ? ["--opencode", opts.openCodeExecutable] : []),
     ];
     const launch = opts.runner ?? defaultRunnerLaunch(args) ?? null;
+    const launchProblem = launch ? undefined : runnerLaunchProblem();
+    if (launchProblem) log(`runner: ${launchProblem}`);
     runner = runners.add({
       id: HOME_RUNNER_ID,
       backend: "local",
@@ -542,6 +545,7 @@ async function startOwnedServer(
       dir: paths.home,
       lockFile: paths.runnerLock,
       launch,
+      launchProblem,
       startTimeouts: opts.runnerStartTimeouts,
     });
     const started = runner.start();
