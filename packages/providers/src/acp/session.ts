@@ -403,10 +403,10 @@ export class AcpSession implements ProviderSession {
   }
 
   /**
-   * Put the agent in the mode the session needs: planning, read-only, or full tools.
-   * Read-only roles (orchestrator, PMs) keep the full-tools mode: a read-only mode such as
-   * Cursor's `ask` tells the model not to call tools that change anything, CodeDen's included,
-   * and the policy already refuses their edits and writing commands.
+   * Put the agent in the mode the session needs: planning, read-only, or full tools. Read-only
+   * roles (orchestrator, PMs) keep full tools: they act through CodeDen's tools, which a
+   * read-only mode such as Cursor's `ask` tells the model not to call. The policy still refuses
+   * their edits and writing commands.
    */
   private async applyMode(): Promise<void> {
     const { modes } = this.config.spec;

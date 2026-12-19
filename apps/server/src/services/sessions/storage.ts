@@ -175,6 +175,7 @@ export class StorageService {
         INSPECT_TIMEOUT_MS,
       );
       if (check.blocker) return state("blocked", check.blocker);
+      if (check.missing) return state("ready", "Folder already gone");
       if (check.changes) return state("changes", "Local changes need review");
       return state("ready", s.pr?.state === "merged" ? "Merged and clean" : "Clean checkout");
     } catch {

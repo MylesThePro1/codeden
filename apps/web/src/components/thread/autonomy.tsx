@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * The permission levels of an agent session (§11.2), from Read-only to Unrestricted, with one
- * plain line each. Stored as `autonomy`; shown everywhere as "Permissions".
+ * plain line each. Stored as `autonomy`; shown everywhere as "Permissions". Unrestricted is
+ * styled as a warning wherever it shows and is chosen only through `useUnrestrictedConfirm`.
  */
 export const AUTONOMY: Record<
   AutonomyLevel,
@@ -77,6 +78,7 @@ export function AutonomyBadge({ level, className }: { level: AutonomyLevel; clas
       title={`Permissions: ${a.description}`}
       className={cn(
         "inline-flex h-6 items-center gap-1.5 rounded-md border border-border/80 px-2 text-2xs text-muted-foreground",
+        level === "unrestricted" && "border-destructive/50 bg-destructive/10 text-destructive",
         className,
       )}
     >

@@ -189,7 +189,10 @@ export function StorageSettings() {
                   Storage is running low. Release verified folders before starting more tasks.
                 </p>
               )}
-              <p>Logical size includes shared files. Actual disk recovery can be smaller.</p>
+              <p>
+                Files shared between workspaces count once. Releasing one frees only the files it
+                alone holds.
+              </p>
               <p>
                 History {bytes(data.databaseBytes)} · Artifacts {bytes(data.artifactBytes)} · Trash{" "}
                 {bytes(data.trashBytes)} · Box backups {bytes(data.backupBytes ?? 0)}

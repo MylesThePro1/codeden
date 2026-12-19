@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "@codeden/contracts";
@@ -131,4 +131,17 @@ test("a restart reuses the saved root sizes and skips unchanged workspaces", asy
   expect(second.pendingSize(root)).toBe(false);
   const dirs = (second as unknown as { dirs: Map<string, unknown> }).dirs;
   expect(dirs.has(root)).toBe(true);
+});
+
+test("counts a file hard-linked into several workspaces once against the budget", async () => {
+  const a = join(home, "wt", "project", "a");
+  const b = join(home, "wt", "project", "b");
+  // pnpm links one store file into every worktree's node_modules.
+  writeFileSync(join(a, "shared.js"), Buffer.alloc(3000));
+  linkSync(join(a, "shared.js"), join(b, "shared.js"));
+  writeFileSync(join(b, "own.js"), Buffer.alloc(500));
+
+  const meter = new StorageMeter(home);
+  expect(await meter.refresh()).toBe(3500);
+  expect(await meter.size(b)).toEqual({ bytes: 2000, singleLinkBytes: 500 });
 });

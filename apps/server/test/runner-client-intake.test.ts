@@ -18,6 +18,7 @@ import { type Database, openDatabase } from "../src/db/client";
 import { items } from "../src/db/schema";
 import { lastAckedSeq } from "../src/events/ingest";
 import { EventStore } from "../src/events/store";
+import type { McpHandler } from "../src/mcp/endpoint";
 import { RunnerClient } from "../src/runner/client";
 import { INTAKE_MAX_BATCH } from "../src/runner/event-intake";
 import type { LinkProcess } from "../src/runner/transport-exec";
@@ -130,8 +131,9 @@ function scriptedLink(): LinkProcess {
   };
 }
 
-async function connect(): Promise<ScriptedLink> {
+async function connect(mcpLink?: McpHandler): Promise<ScriptedLink> {
   client = new RunnerClient({
+    ...(mcpLink ? { mcpLink } : {}),
     home: dir,
     lockFile: join(dir, "runner.json"),
     launch: null,
@@ -198,6 +200,18 @@ describe("RunnerClient event intake", () => {
     await link.write([started(1, "a"), delta(2, "a", "hello"), ptyOutput("$ ")]);
     // The stream was handled in the same read, before the next turn of the event loop.
     expect(streams.map((s) => s.storedTexts)).toEqual([["hello"]]);
+  });
+
+  it("stores queued events before an MCP request that came after them is answered", async () => {
+    // What the agent's tool call would read: the transcript when the request reaches the handler.
+    const seen: (string | undefined)[][] = [];
+    const link = await connect(async () => {
+      seen.push(transcript());
+      return new Response(null, { status: 204 });
+    });
+    const request = { type: "mcp.request", id: "m1", method: "POST", headers: {} };
+    await link.write([started(1, "a"), delta(2, "a", "before the tool call"), request]);
+    expect(seen).toEqual([["before the tool call"]]);
   });
 
   it("acks once per batch, after its commit, with the batch's highest seq", async () => {

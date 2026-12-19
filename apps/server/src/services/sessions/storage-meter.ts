@@ -63,7 +63,11 @@ function limiter(max: number) {
 
 const limit = limiter(16);
 
-/** Bound each slice of directory work. Never follow links, including pnpm junctions. */
+/**
+ * Bound each slice of directory work. Never follow links, including pnpm junctions. A file
+ * hard-linked from several places (pnpm's store into every worktree's `node_modules`) counts
+ * its share at each link, so the workspaces together count it once, as the disk stores it.
+ */
 async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size> {
   const rootMtime = await dirMtime(root);
   if (rootMtime < 0) return zero;
@@ -104,7 +108,7 @@ async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size>
         if (entry.isSymbolicLink()) continue;
         const s = await limit(() => lstat(file).catch(() => null));
         if (!s?.isFile() || s.isSymbolicLink()) continue;
-        dirBytes += s.size;
+        dirBytes += s.size / Math.max(1, s.nlink);
         if (s.nlink === 1) dirSingle += s.size;
       }
     }
@@ -112,7 +116,7 @@ async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size>
     bytes += dirBytes;
     singleLinkBytes += dirSingle;
   }
-  return { bytes, singleLinkBytes };
+  return { bytes: Math.round(bytes), singleLinkBytes };
 }
 
 export function children(dir: string) {

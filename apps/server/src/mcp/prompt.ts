@@ -1,5 +1,6 @@
 import type { Project, ProjectGroup, Session } from "@codeden/contracts";
 import { CODEDEN_HOME_RULE, rolePrompt } from "../services/orchestration/prompts";
+import { allowedLevel } from "../services/sessions/permissions";
 
 /** Name of CodeDen's MCP server inside agent sessions (tools appear as `codeden` tools). */
 export const MCP_SERVER_NAME = "codeden";
@@ -45,7 +46,7 @@ function workspaceLine(session: PromptSession): string {
  */
 function permissionLine(session: PromptSession): string {
   const where = session.worktreePath ? "your worktree" : "your working directory";
-  switch (session.autonomy) {
+  switch (allowedLevel(session.autonomy, session)) {
     case "read_only":
       return "- Your permission level is Read-only: you can read and run the project's checks, but not edit files, commit or push. Report what you found instead of asking to change things.";
     case "supervised":

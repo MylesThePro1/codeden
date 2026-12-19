@@ -126,7 +126,9 @@ export function ProjectSettings({ project }: { project: Project }) {
             ...AUTONOMY_LEVELS.map((level) => ({
               value: level,
               label: AUTONOMY[level].short,
-              ...(level === "unrestricted" ? { className: "text-status-failed" } : {}),
+              ...(level === "unrestricted"
+                ? { className: "text-status-failed", title: AUTONOMY[level].description }
+                : {}),
             })),
           ]}
         />

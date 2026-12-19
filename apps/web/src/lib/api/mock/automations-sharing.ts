@@ -81,11 +81,12 @@ function mockPreview(file: AutomationImportFile): AutomationImportPreviewItem {
     guards: AutomationGuards.parse({}),
     workKey: field("workKey") ?? `automation:${slug(file.name.replace(/\.md$/i, ""))}`,
   };
+  const autonomyName: string | undefined = autonomy;
   return {
     fileName: file.name,
     automation,
     error: null,
-    fullPermissions: autonomy === "full" || autonomy === "unrestricted",
+    fullPermissions: autonomyName === "full" || autonomyName === "unrestricted",
   };
 }
 

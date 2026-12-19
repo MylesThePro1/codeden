@@ -338,8 +338,10 @@ export class OpenCodeSession implements ProviderSession {
     if (route.type === "command") {
       return retryOnDatabaseContention(() => runCommand(server.client, path, route, input), delays);
     }
-    const body = toPromptBody(this.withInstructions(input));
-    const moved = body.text.length - input.text.length;
+    const instructed = this.withInstructions(input);
+    const body = toPromptBody(instructed);
+    // Instructions go before the text; notes about large attachments after it.
+    const moved = instructed.text.length - input.text.length;
     // A queued prompt is not repeated: only a request OpenCode refused (the shared database
     // was busy, so nothing ran) is retried, with the same body, in this same session (#16).
     await retryOnDatabaseContention(
