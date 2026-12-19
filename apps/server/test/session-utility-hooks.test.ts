@@ -44,6 +44,7 @@ function start(presence?: SessionPresence): void {
       isRunning: () => false,
       hasOutbox: () => false,
       flushOutbox: async () => {},
+      reconcileQueued: async () => {},
     } as unknown as SessionService,
     settings: { get: () => Settings.parse({}) } as SettingsStore,
     utility,
