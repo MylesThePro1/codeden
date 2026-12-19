@@ -7,6 +7,7 @@ export * from "./async-queue";
 export * from "./claude";
 export * from "./codex";
 export * from "./cursor";
+export * from "./fx";
 export {
   MODEL_DATA_POLICIES,
   type ModelDataPolicyEntry,
