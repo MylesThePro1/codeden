@@ -1,0 +1,9 @@
+
+ RUN  v5.1.0 C:/Users/mstud/.codeden/wt/codeden/9b3afd3b/packages/providers
+
+
+ Test Files  3 passed (3)
+      Tests  25 passed (25)
+   Start at  22:46:51
+   Duration  18.16s (tests 69%, import 21%, transform 10%)
+
