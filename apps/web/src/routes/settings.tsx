@@ -8,6 +8,7 @@ import {
   Cpu,
   Gamepad2,
   GitPullRequest,
+  Hammer,
   HardDrive,
   ImageIcon,
   Info,
@@ -32,6 +33,7 @@ import { DesktopSettings } from "@/components/settings/sections-desktop";
 import { GameToolchainSettings } from "@/components/settings/sections-game";
 import { GithubSettings } from "@/components/settings/sections-github";
 import { ImageSettings } from "@/components/settings/sections-images";
+import { IosToolchainSettings } from "@/components/settings/sections-ios";
 import { NotificationSettings } from "@/components/settings/sections-media";
 import { MinecraftToolchainSettings } from "@/components/settings/sections-minecraft";
 import { NetworkSettings } from "@/components/settings/sections-network";
@@ -95,6 +97,12 @@ const SECTIONS: {
     labelKey: "settings.section.minecraft",
     icon: Blocks,
     render: () => <MinecraftToolchainSettings />,
+  },
+  {
+    id: "ios",
+    labelKey: "settings.section.ios",
+    icon: Hammer,
+    render: () => <IosToolchainSettings />,
   },
   {
     id: "android",

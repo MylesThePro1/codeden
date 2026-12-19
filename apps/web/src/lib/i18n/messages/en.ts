@@ -64,6 +64,7 @@ export const en = {
   "settings.section": "Settings section",
   "settings.section.general": "General",
   "settings.section.minecraft": "Minecraft toolchain",
+  "settings.section.ios": "iOS toolchain",
   "settings.section.android": "Android toolchain",
   "settings.section.game": "Game toolchain",
   "settings.section.storage": "Storage & runners",
