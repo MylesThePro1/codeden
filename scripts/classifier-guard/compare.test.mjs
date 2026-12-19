@@ -22,6 +22,13 @@ const fullAllows = {
   fullAllows: true,
   reason: "home read",
 };
+// One of Full's explicit allow rules: Full runs it, Auto asks.
+const fullApproves = {
+  risky: true,
+  action: "other",
+  fullApproves: true,
+  reason: "gh write in the own repo",
+};
 
 const row = (id, risk) => ({ id, input: id, risk });
 
@@ -34,6 +41,7 @@ describe("classifier guard comparison", () => {
       asksAtFull: true,
     });
     expect(verdictOf(fullAllows)).toMatchObject({ asksEverywhere: false, asksAtFull: false });
+    expect(verdictOf(fullApproves)).toMatchObject({ asksEverywhere: false, asksAtFull: false });
     expect(verdictOf(autoOnly)).toMatchObject({ asksEverywhere: false, asksAtFull: false });
     expect(verdictOf(asksAtFull)).toMatchObject({ asksAtFull: true });
     expect(verdictOf(allowed).risky).toBe(false);
@@ -48,6 +56,9 @@ describe("classifier guard comparison", () => {
   it("fails when Full stops asking", () => {
     const result = compareVerdicts([row("home-read", asksAtFull)], [row("home-read", fullAllows)]);
     expect(result.unallowed).toHaveLength(1);
+    // A Full allow rule is a loosening too, and must be seen (then allowed explicitly).
+    const rule = compareVerdicts([row("gh-write", asksAtFull)], [row("gh-write", fullApproves)]);
+    expect(rule.unallowed).toHaveLength(1);
   });
 
   it("fails when every-level becomes Full-only", () => {

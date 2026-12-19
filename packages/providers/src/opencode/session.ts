@@ -127,6 +127,8 @@ export class OpenCodeSession implements ProviderSession {
       {
         cwd: opts.cwd,
         extraRoots: opts.additionalDirectories,
+        ...(opts.ownRepo ? { ownRepo: opts.ownRepo } : {}),
+        ...(opts.defaultBranch ? { defaultBranch: opts.defaultBranch } : {}),
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
         ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),

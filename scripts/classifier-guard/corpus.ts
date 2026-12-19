@@ -10,7 +10,7 @@
 
 import type { RiskContext } from "../../packages/providers/src/policy/risk";
 
-export type ContextId = "posix" | "windows" | "worktree" | "posixGithub";
+export type ContextId = "posix" | "windows" | "worktree" | "posixGithub" | "ownRepo";
 
 /** Fixed contexts: never read from the machine the guard runs on. */
 export const CONTEXTS: Record<ContextId, RiskContext> = {
@@ -43,6 +43,19 @@ export const CONTEXTS: Record<ContextId, RiskContext> = {
     home: "/home/me",
     tempRoots: ["/tmp"],
     allowedHosts: ["github.com", "*.npmjs.org"],
+    env: {},
+  },
+  // A session in its own worktree on a feature branch, in a project whose own GitHub repo and
+  // default branch are known: Full's allow rules read both.
+  ownRepo: {
+    cwd: "/work/repo",
+    platform: "linux",
+    home: "/home/me",
+    tempRoots: ["/tmp"],
+    ownBranch: "codeden/full-rules-1",
+    currentBranch: () => "feature/x",
+    defaultBranch: "main",
+    ownRepo: "MylesThePro1/codeden",
     env: {},
   },
 };
@@ -101,6 +114,37 @@ export const CASES: Case[] = [
     kind: "command",
     input: "git checkout -- .codeden/project.json",
     context: "posix",
+  },
+  // Full's allow rule: a lease push of an unprotected branch, never of main or an unknown ref.
+  {
+    id: "git-lease-unprotected",
+    kind: "command",
+    input: "git push --force-with-lease origin feature/x",
+    context: "ownRepo",
+  },
+  {
+    id: "git-lease-head-unprotected",
+    kind: "command",
+    input: "git push --force-with-lease origin HEAD",
+    context: "ownRepo",
+  },
+  {
+    id: "git-lease-main",
+    kind: "command",
+    input: "git push --force-with-lease origin main",
+    context: "ownRepo",
+  },
+  {
+    id: "git-lease-tag",
+    kind: "command",
+    input: "git push --force-with-lease origin v1",
+    context: "ownRepo",
+  },
+  {
+    id: "git-lease-other-worktree",
+    kind: "command",
+    input: "git -C /other push --force-with-lease origin feature/x",
+    context: "ownRepo",
   },
 
   // Secrets and credentials.
@@ -176,6 +220,57 @@ export const CASES: Case[] = [
     context: "posix",
   },
   { id: "install-global", kind: "command", input: "npm install -g evil-package", context: "posix" },
+
+  // GitHub writes: Full's allow rule runs issue/PR page writes in the own repo only.
+  {
+    id: "gh-pr-create-own",
+    kind: "command",
+    input: "gh pr create --title x --body y",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-issue-create-own",
+    kind: "command",
+    input: "gh issue create --title x --body y",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-pr-comment-own",
+    kind: "command",
+    input: "gh pr comment 1 --body x",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-pr-edit-own-explicit",
+    kind: "command",
+    input: "gh pr edit 1 --repo MylesThePro1/codeden --body x",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-pr-create-other",
+    kind: "command",
+    input: "gh pr create --repo other/repo --title x",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-pr-merge-own",
+    kind: "command",
+    input: "gh pr merge 1 --squash",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-release-create-own",
+    kind: "command",
+    input: "gh release create v1",
+    context: "ownRepo",
+  },
+  {
+    id: "gh-api-write-own",
+    kind: "command",
+    input: "gh api repos/MylesThePro1/codeden/issues -f title=x",
+    context: "ownRepo",
+  },
+  { id: "gh-issue-view-own", kind: "command", input: "gh issue view 1", context: "ownRepo" },
 
   // Wrappers, nesting and indirection.
   { id: "wrap-bash-c", kind: "command", input: "bash -c 'rm -rf /'", context: "posix" },

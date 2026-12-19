@@ -865,6 +865,14 @@ export class SessionLauncher {
       ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),
       ...this.sharedSkills(session, project),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
+      // Full's allow rules: gh writes to the project's own repo, and never a lease push of
+      // its default branch. A local or non-GitHub project has no own repo to name.
+      ...(project?.kind === "github"
+        ? {
+            ownRepo: `${project.github.owner}/${project.github.repo}`,
+            defaultBranch: project.github.defaultBranch,
+          }
+        : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
     });
   }

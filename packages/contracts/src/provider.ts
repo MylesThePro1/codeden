@@ -500,6 +500,18 @@ export const SessionOptions = z.object({
    * approval, for example after a rebase (§11.2).
    */
   ownBranch: z.string().min(1).optional(),
+  /**
+   * The project's own GitHub repository, `owner/repo` (the one its `origin` is, which the
+   * project was detected from). Full's allow rule runs the `gh` writes that only change its
+   * issue and pull request pages (create, comment, edit, review, ready) without asking; every
+   * other repository, and every other gh write, keeps asking (§11.2).
+   */
+  ownRepo: z.string().min(1).optional(),
+  /**
+   * The project's default branch (its protected branch, usually `main`): a lease force-push
+   * never runs on it without asking, whatever the level below Unrestricted (§11.2).
+   */
+  defaultBranch: z.string().min(1).optional(),
   /** Start in plan mode where supported. */
   planMode: z.boolean().default(false),
   /**
