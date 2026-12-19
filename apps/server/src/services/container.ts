@@ -96,6 +96,7 @@ import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
 import { AndroidToolchain } from "./toolchains/android";
 import { GameToolchain } from "./toolchains/game";
+import { IosToolchain } from "./toolchains/ios";
 import { MinecraftToolchain } from "./toolchains/minecraft";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
@@ -212,6 +213,8 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
+  iosToolchain: IosToolchain;
   /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
   androidToolchain: AndroidToolchain;
   /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
@@ -934,6 +937,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    iosToolchain: new IosToolchain({ exec }),
     androidToolchain: new AndroidToolchain({ exec }),
     gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,

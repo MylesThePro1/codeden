@@ -1,6 +1,7 @@
 import type {
   AndroidToolchainResponse,
   GameToolchainResponse,
+  IosToolchainResponse,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
@@ -85,6 +86,28 @@ export function useRefreshMinecraftToolchain() {
     mutationFn: () => client.getMinecraftToolchain({ refresh: true }),
     onSuccess: (next: MinecraftToolchainResponse) =>
       queryClient.setQueryData(minecraftToolchainKey, next),
+  });
+}
+
+export const iosToolchainKey = ["ios-toolchain"] as const;
+
+/** This host's iOS/macOS toolchain state (bounded server probes, cached). */
+export function useIosToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: iosToolchainKey,
+    queryFn: () => client.getIosToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshIosToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getIosToolchain({ refresh: true }),
+    onSuccess: (next: IosToolchainResponse) => queryClient.setQueryData(iosToolchainKey, next),
   });
 }
 

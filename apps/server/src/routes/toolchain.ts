@@ -1,6 +1,7 @@
 import type {
   AndroidToolchainResponse,
   GameToolchainResponse,
+  IosToolchainResponse,
   MinecraftToolchainResponse,
 } from "@codeden/contracts";
 import { Hono } from "hono";
@@ -21,6 +22,9 @@ const listQuery = z.object({
  *   acceleration, Gradle wrapper, Android project markers.
  * - `game`: engine project markers, Godot/Unity/Unreal tools, Blender/REAPER, git-lfs,
  *   middleware config presence and shader/profiler tools, probed on the runner's machine.
+ * - `ios`: this host's Xcode/xcodebuild, Swift, xtool, darwin Swift SDK, SourceKit-LSP,
+ *   lldb, Simulator orchestrators, usbmuxd/usbipd, signing identities, resource tools,
+ *   Instruments and WSL.
  */
 export function toolchainRoutes(s: AppServices) {
   return new Hono()
@@ -33,6 +37,14 @@ export function toolchainRoutes(s: AppServices) {
         ),
       );
       const body: MinecraftToolchainResponse = { reports };
+      return c.json(body);
+    })
+    .get("/ios", queryOf(listQuery), async (c) => {
+      const q = c.req.valid("query");
+      const report = await s.iosToolchain.detect(s.projects.list(), {
+        refresh: q.refresh !== undefined,
+      });
+      const body: IosToolchainResponse = { report };
       return c.json(body);
     })
     .get("/android", queryOf(listQuery), async (c) => {
