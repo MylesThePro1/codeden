@@ -113,7 +113,12 @@ export class CliUpdateService {
     if (toolId === "opencode" && isNewerVersion("2.0.0", current)) {
       // OpenCode 1 has a different package and its updater cannot install OpenCode 2.
       error = "Install OpenCode 2 from First-run setup, then check again.";
-    } else if (updateAvailable || toolId === "cursor" || toolId === "antigravity" || toolId === "fx") {
+    } else if (
+      updateAvailable ||
+      toolId === "cursor" ||
+      toolId === "antigravity" ||
+      toolId === "fx"
+    ) {
       command = await cliCommand(toolId, executablePath, latest, this.deps.exec, this.deps.home);
       if (!command) error = "Update this copy with its original installer, then check again.";
     }

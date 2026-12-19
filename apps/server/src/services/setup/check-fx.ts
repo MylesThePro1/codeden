@@ -6,12 +6,10 @@ import { lookupTool } from "./tool-lookup";
  * is installed. A session that needs a login says how to sign in.
  */
 export async function checkFx({ locate, platform }: CheckEnv): Promise<CheckResult> {
-  const tool = await lookupTool(
-    locate,
-    "fx",
-    base("fx"),
-    { message: "fx is not installed", fix: installFix("fx", platform) },
-  );
+  const tool = await lookupTool(locate, "fx", base("fx"), {
+    message: "fx is not installed",
+    fix: installFix("fx", platform),
+  });
   if (!tool.found) return tool.result;
   return {
     ...base("fx"),

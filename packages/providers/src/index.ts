@@ -7,7 +7,6 @@ export * from "./async-queue";
 export * from "./claude";
 export * from "./codex";
 export * from "./cursor";
-export * from "./fx";
 export {
   MODEL_DATA_POLICIES,
   type ModelDataPolicyEntry,
@@ -16,6 +15,7 @@ export {
 } from "./data-policy";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
+export * from "./fx";
 export * from "./image";
 export { ModelCatalog } from "./models";
 export * from "./opencode";

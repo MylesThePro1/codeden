@@ -86,8 +86,7 @@ export class FxAdapter implements ProviderAdapter {
     });
     if (!lookup.command) {
       // Found but unverified: surface the real failure, not an absence (#123).
-      if (lookup.unverified?.length)
-        throw new Error(unverifiedMessage("fx", lookup.unverified));
+      if (lookup.unverified?.length) throw new Error(unverifiedMessage("fx", lookup.unverified));
       throw new Error("fx is not installed (no `fx` on PATH)");
     }
     this.found = lookup.command;
@@ -172,9 +171,5 @@ export class FxAdapter implements ProviderAdapter {
 /** A session that couldn't start because fx isn't signed in says how to sign in. */
 function signInError(error: unknown): unknown {
   if (classifyAcpError(error) !== "auth") return error;
-  return new ProviderSessionError(
-    "not_logged_in",
-    "fx is not signed in. Run `fx login`.",
-    "auth",
-  );
+  return new ProviderSessionError("not_logged_in", "fx is not signed in. Run `fx login`.", "auth");
 }

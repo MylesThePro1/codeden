@@ -1,5 +1,9 @@
 import type { SetupCheck, SetupCommand, SetupToolId } from "@codeden/contracts";
-import { antigravityInstallCommand, cursorInstallCommand, fxInstallCommand } from "@codeden/providers";
+import {
+  antigravityInstallCommand,
+  cursorInstallCommand,
+  fxInstallCommand,
+} from "@codeden/providers";
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
 import type { Locate } from "./tool-lookup";

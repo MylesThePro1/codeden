@@ -7,9 +7,9 @@ import {
 } from "@codeden/providers";
 import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
-import { checkFx } from "./check-fx";
 import { base, type CheckEnv, type CheckResult, installFix, MIN_NODE_MAJOR } from "./check-base";
 import { checkCursor } from "./check-cursor";
+import { checkFx } from "./check-fx";
 import {
   expiresWithin,
   parseClaudeAuth,
