@@ -55,6 +55,14 @@ interface Entry {
   bytes: number;
 }
 
+interface PendingEntry extends Entry {
+  line: string;
+}
+
+/** Streamed records one append may hold, and the serialized bytes it may reach. */
+const STREAM_BATCH_ENTRIES = 16;
+const STREAM_BATCH_BYTES = 128 * 1024;
+
 export interface JournalOptions {
   /** Compact once this many acked events are still in the file. Default 1,000. */
   compactEntries?: number;
@@ -69,6 +77,8 @@ export interface JournalOptions {
   owned?: () => boolean;
   /** Called once when a failed append requires recovery from disk. */
   onAppendError?: (error: Error) => void;
+  /** Called with each record once its append succeeded, in sequence order. */
+  onAppend?: (message: RunnerEventMessage) => void;
 }
 
 /**
@@ -82,8 +92,9 @@ export interface JournalOptions {
  * ack costs no more than its append did. State always goes first, so `lastSeq` outlives the
  * events a compaction drops. `close` persists and compacts at once. After a crash the journal
  * may still hold events the server already acked; the server's `resume` acks them again and
- * they are not replayed. Once another runner owns the files (`handOver`, or `owned` false before
- * a save), this journal writes nothing more to them.
+ * they are not replayed. Streamed records queued with `queueDelta` are written in one bounded
+ * append per turn, before anything appended after them. Once another runner owns the files
+ * (`handOver`, or `owned` false before a save), this journal writes nothing more to them.
  */
 export class Journal {
   private readonly file: string;
@@ -93,6 +104,7 @@ export class Journal {
   private readonly persistMs: number;
   private readonly owned: () => boolean;
   private readonly onAppendError: ((error: Error) => void) | undefined;
+  private readonly onAppend: ((message: RunnerEventMessage) => void) | undefined;
   /** Another runner took the files over: nothing is written to them any more. */
   private handedOver = false;
   private state: JournalState;
@@ -103,6 +115,13 @@ export class Journal {
   private ackedBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private appendError: Error | undefined;
+  /** Streamed records waiting for the next turn's single append. */
+  private pending: PendingEntry[] = [];
+  private pendingBytes = 0;
+  private flushTimer: ReturnType<typeof setImmediate> | undefined;
+  private appendCount = 0;
+  private appendMaxMs = 0;
+  private queuedBytesPeak = 0;
 
   constructor(dir: string, opts: JournalOptions = {}) {
     mkdirSync(dir, { recursive: true });
@@ -113,6 +132,7 @@ export class Journal {
     this.persistMs = opts.persistMs ?? 250;
     this.owned = opts.owned ?? (() => true);
     this.onAppendError = opts.onAppendError;
+    this.onAppend = opts.onAppend;
     this.state = this.loadState();
     const { entries, torn } = this.loadEntries();
     this.entries = entries;
@@ -138,33 +158,85 @@ export class Journal {
     return this.entries.length - this.head;
   }
 
-  /** Assign the next seq, persist the event, and return the wire message. */
-  append(event: RunnerEvent): RunnerEventMessage {
-    if (this.appendError) throw this.appendError;
-    this.state.lastSeq += 1;
-    const msg: RunnerEventMessage = {
-      type: "event",
-      seq: this.state.lastSeq,
-      ts: new Date().toISOString(),
-      event,
+  /** Serialized bytes appended but not yet acked, plus those waiting for their append. */
+  get queuedBytes(): number {
+    return this.fileBytes - this.ackedBytes + this.pendingBytes;
+  }
+
+  /** What the last period appended and how long it took, for the runner's diagnostics (#599). */
+  takeAppendDiagnostics(): {
+    appendCount: number;
+    appendMaxMs: number;
+    journalQueuedBytes: number;
+  } {
+    const metrics = {
+      appendCount: this.appendCount,
+      appendMaxMs: this.appendMaxMs,
+      journalQueuedBytes: Math.max(this.queuedBytes, this.queuedBytesPeak),
     };
-    const line = `${JSON.stringify(msg)}\n`;
-    if (!this.handedOver) {
-      try {
-        retryTransientFs(() => appendFileSync(this.file, line));
-      } catch (error) {
-        // A partial write can contain whole records. Only restart may recover their sequence
-        // numbers from disk. Stop writing and compacting until then.
-        this.appendError = error instanceof Error ? error : new Error(String(error));
-        this.cancelPersist();
-        this.onAppendError?.(this.appendError);
-        throw this.appendError;
-      }
+    this.appendCount = 0;
+    this.appendMaxMs = 0;
+    this.queuedBytesPeak = this.queuedBytes;
+    return metrics;
+  }
+
+  /**
+   * Assign the next seq, persist the event, and return the wire message. Pending streamed
+   * records go first, so a durable event never overtakes a delta that came before it.
+   */
+  append(event: RunnerEvent): RunnerEventMessage {
+    this.flushDeltas();
+    const entry = this.prepare(event);
+    this.write([entry]);
+    return entry.msg;
+  }
+
+  /**
+   * Coalesce streamed deltas from this event-loop turn into one bounded append: at most
+   * `STREAM_BATCH_ENTRIES` records or `STREAM_BATCH_BYTES` serialized bytes, whichever comes
+   * first. A record larger than the byte bound is written on its own. The batch is written on
+   * the next turn (`setImmediate`), right before anything else the journal appends, and at
+   * `close`, so sequence order and the journal's recovery rules are unchanged.
+   */
+  queueDelta(event: RunnerEvent): void {
+    if (this.handedOver) return;
+    if (this.appendError) throw this.appendError;
+    const entry = this.prepare(event);
+    if (
+      this.pending.length === STREAM_BATCH_ENTRIES ||
+      this.pendingBytes + entry.bytes > STREAM_BATCH_BYTES
+    ) {
+      this.flushDeltas();
     }
-    const bytes = Buffer.byteLength(line);
-    this.entries.push({ msg, bytes });
-    this.fileBytes += bytes;
-    return msg;
+    if (this.handedOver) return;
+    if (entry.bytes > STREAM_BATCH_BYTES) {
+      this.write([entry]);
+      return;
+    }
+    this.pending.push(entry);
+    this.pendingBytes += entry.bytes;
+    this.queuedBytesPeak = Math.max(this.queuedBytesPeak, this.queuedBytes);
+    this.flushTimer ??= setImmediate(() => {
+      try {
+        this.flushDeltas();
+      } catch (error) {
+        // A failed append already stopped the journal and told the runner, which recovers from
+        // disk; anything else is a bug and must not be swallowed by the timer.
+        if (error !== this.appendError || !this.onAppendError) throw error;
+      }
+    });
+  }
+
+  /** Write the pending streamed records now. */
+  flushDeltas(): void {
+    if (this.flushTimer) clearImmediate(this.flushTimer);
+    this.flushTimer = undefined;
+    if (this.appendError) throw this.appendError;
+    if (this.pending.length === 0) return;
+    const entries = this.pending;
+    this.pending = [];
+    this.pendingBytes = 0;
+    this.write(entries);
   }
 
   /** Acknowledge everything with `seq <= seq` (cumulative ack). */
@@ -189,6 +261,12 @@ export class Journal {
 
   /** Persist the acked position and drop every acked event from the file (runner shutdown). */
   close(): void {
+    try {
+      this.flushDeltas();
+    } catch (error) {
+      // A failed append already stopped the journal and told the runner: closing is best effort.
+      if (error !== this.appendError) throw error;
+    }
     this.persist(true);
   }
 
@@ -198,7 +276,49 @@ export class Journal {
    */
   handOver(): void {
     this.handedOver = true;
+    if (this.flushTimer) clearImmediate(this.flushTimer);
+    this.flushTimer = undefined;
+    this.pending = [];
+    this.pendingBytes = 0;
     this.cancelPersist();
+  }
+
+  /** The next message, numbered after everything written and every pending record. */
+  private prepare(event: RunnerEvent): PendingEntry {
+    const msg: RunnerEventMessage = {
+      type: "event",
+      seq: this.state.lastSeq + this.pending.length + 1,
+      ts: new Date().toISOString(),
+      event,
+    };
+    const line = `${JSON.stringify(msg)}\n`;
+    return { msg, line, bytes: Buffer.byteLength(line) };
+  }
+
+  /** Append a batch in one synchronous write, then record and publish it. */
+  private write(batch: PendingEntry[]): void {
+    if (!this.handedOver && !this.owned()) this.handOver();
+    if (this.handedOver) return;
+    const startedAt = performance.now();
+    try {
+      retryTransientFs(() => appendFileSync(this.file, batch.map((entry) => entry.line).join("")));
+    } catch (error) {
+      // A partial write can contain whole records. Only restart may recover their sequence
+      // numbers from disk. Stop writing and compacting until then.
+      this.appendError = error instanceof Error ? error : new Error(String(error));
+      this.cancelPersist();
+      this.onAppendError?.(this.appendError);
+      throw this.appendError;
+    }
+    this.appendCount += 1;
+    this.appendMaxMs = Math.max(this.appendMaxMs, performance.now() - startedAt);
+    for (const { msg, bytes } of batch) {
+      this.entries.push({ msg, bytes });
+      this.fileBytes += bytes;
+      this.state.lastSeq = msg.seq;
+    }
+    this.queuedBytesPeak = Math.max(this.queuedBytesPeak, this.queuedBytes);
+    for (const { msg } of batch) this.onAppend?.(msg);
   }
 
   private advanceHead(ackedSeq: number): void {

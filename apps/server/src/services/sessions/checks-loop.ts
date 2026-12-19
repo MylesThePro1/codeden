@@ -9,6 +9,7 @@ import {
   checkRunItemId,
   checkTimeoutMs,
   type Item,
+  isGameCheck,
   isMinecraftCheck,
   type Project,
   type RawEventEnvelope,
@@ -195,10 +196,13 @@ export class ChecksLoop {
               name: "check.run",
               sessionId,
               cwd: session.cwd,
-              // A Minecraft smoke check (#104) carries its config; a command check its shell line.
+              // A Minecraft smoke check (#104) or a game check carries its config; a command
+              // check its shell line.
               ...(isMinecraftCheck(check)
                 ? { minecraft: check.minecraft }
-                : { command: check.command }),
+                : isGameCheck(check)
+                  ? { game: check.game }
+                  : { command: check.command }),
               timeoutMs,
               ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
             },

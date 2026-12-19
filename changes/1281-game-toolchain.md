@@ -1,0 +1,5 @@
+---
+section: added
+---
+
+- **Game development toolchain.** CodeDen now detects game engines and tools already on the machine and can run headless Godot, Unity, Unreal and Blender checks from `.codeden/project.json` (a `game` check, run as an argv and never a shell) - it never installs an engine, DCC tool or SDK and never touches a licence. Settings → Game toolchain shows the detected engines with what can build and the exact blocker when nothing can, plus detected Blender/REAPER, git-lfs, middleware config presence, shader/profiler tools and homebrew console toolchains (devkitPro, Xbox GDK, PlayStation). `docs/game-toolchain.md` covers the whole pipeline: engines, rendering APIs, the 3D modeling/texturing chain, DCC interchange, middleware, anti-cheat, audio production, mocap, accessibility, UI/HUD, age ratings, modding, live ops/telemetry, optimization budgets, platforms (including Nintendo, Xbox and PlayStation), CI tiers, a unified testing pipeline, AI usage boundaries and distribution.

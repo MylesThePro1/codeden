@@ -4,6 +4,7 @@ import type { AppServices } from "../services/container";
 import { errorMessage, ServiceError } from "../services/errors";
 import {
   type AnyServerTool,
+  type ToolAnnotations,
   type ToolAvailabilityContext,
   ToolError,
   type ToolImage,
@@ -15,6 +16,8 @@ export interface ListedTool {
   name: string;
   description: string;
   inputSchema: { type: "object"; [key: string]: unknown };
+  /** What it does to the world, a hint for clients such as Cursor's `ask` mode. */
+  annotations?: ToolAnnotations;
   _meta?: Record<string, unknown>;
 }
 
@@ -180,6 +183,7 @@ export function describeTool(tool: AnyServerTool): ListedTool {
     name: tool.name,
     description: tool.description,
     inputSchema: { ...schema, type: "object" },
+    ...(tool.annotations ? { annotations: tool.annotations } : {}),
     // Claude Code keeps tools marked this way out of tool-search deferral.
     ...(tool.alwaysLoad ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
   };

@@ -216,6 +216,7 @@ export const sampleProject: Project = {
   timezone: null,
   agentCiEnv: true,
   blockTrainingModels: true,
+  groupSharing: { skills: true, memory: true },
   execution: { backend: "local" },
   pinned: false,
   sortOrder: 0,

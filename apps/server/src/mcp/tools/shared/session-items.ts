@@ -20,6 +20,23 @@ export function questionItem(
   return undefined;
 }
 
+/** A session's approval item by its request id (what the approval is for). */
+export function approvalItem(
+  db: Db,
+  sessionId: string,
+  requestId: string,
+): ItemOf<"approval_request"> | undefined {
+  const rows = db
+    .select()
+    .from(items)
+    .where(and(eq(items.sessionId, sessionId), eq(items.kind, "approval_request")))
+    .all();
+  for (const row of rows) {
+    if (row.data.kind === "approval_request" && row.data.requestId === requestId) return row.data;
+  }
+  return undefined;
+}
+
 /** The latest non-empty assistant message on a session's root thread. */
 export function lastAssistantMessage(db: Db, session: Session): string | null {
   if (!session.rootThreadId) return null;

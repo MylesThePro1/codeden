@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -12,12 +13,14 @@ import type {
 import { FORK_POINT_MISSING, type ProviderRegistry, refreshProcessPath } from "@codeden/providers";
 import type { BrowserCommandHandlers } from "./browser";
 import { CommandError } from "./errors";
+import { detectGameToolchain } from "./game/detect";
 import {
   createCheckpoint,
   diffCheckpoints,
   listCheckpoints,
   restoreFiles,
 } from "./git/checkpoints";
+import { cwdMissing } from "./git/exec";
 import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
@@ -363,6 +366,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
 
     case "ports.list":
       return { ports: await listPorts(command.probe) };
+
+    case "game.detect":
+      if (!existsSync(command.cwd)) throw cwdMissing(command.cwd);
+      return detectGameToolchain(command.cwd, { refresh: command.refresh });
 
     case "mcp.test": {
       // Loaded on first use: the MCP client adds about 300 ms to every runner start otherwise.

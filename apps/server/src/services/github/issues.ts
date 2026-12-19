@@ -14,10 +14,13 @@ import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import { type GithubClient, GithubRateLimitError } from "./client";
 import { diffIssue, type RestIssue, toGithubIssue } from "./diff";
+import type { Forge } from "./forge";
 import type { GithubStore } from "./store";
 
 export interface IssueDeps {
   client: GithubClient;
+  /** The forge behind `repo`: GitHub, or Gitea behind the same shapes. */
+  forge: (repo: GitHubRepo) => Forge;
   store: GithubStore;
   events: EventStore;
 }
@@ -80,7 +83,10 @@ export interface CommentFillOutcome {
  * a silent degrade once hid a 403 rate limit behind a "successful" poll.
  */
 export async function fillNewComments(
-  deps: Pick<IssueDeps, "client" | "store"> & { log?: (message: string) => void },
+  deps: Pick<IssueDeps, "store"> & {
+    forge: (repo: GitHubRepo) => Forge;
+    log?: (message: string) => void;
+  },
   repo: GitHubRepo,
   events: NewEvent[],
   opts: { skip?: boolean } = {},
@@ -104,16 +110,9 @@ export async function fillNewComments(
     const prev = deps.store.issue(payload.issue.projectId, payload.issue.number);
     const added = Math.max(1, payload.issue.comments - (prev?.comments ?? 0));
     try {
-      const listed = await deps.client.run(async (octokit) => {
-        const res = await octokit.rest.issues.listComments({
-          owner: repo.owner,
-          repo: repo.repo,
-          issue_number: payload.issue.number,
-          per_page: 100,
-          ...(prev ? { since: prev.updatedAt } : {}),
-        });
-        return res.data;
-      });
+      const listed = await deps
+        .forge(repo)
+        .listComments(repo, payload.issue.number, prev ? { since: prev.updatedAt } : {});
       payload.comments = listed.slice(-Math.min(added, MAX_NEW_COMMENTS)).map((c) => {
         const raw = c.body ?? "";
         const body = withoutMarker(raw);

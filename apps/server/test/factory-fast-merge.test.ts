@@ -1,5 +1,6 @@
 import { agentEventToNewEvent, type FactoryLimits } from "@codeden/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ServiceError } from "../src/services/errors";
 import {
   clashGroup,
   fastMergeVerdict,
@@ -339,6 +340,28 @@ describe("the fast merge policy", () => {
     expect(refusals(b.id)).toEqual([]);
     expect(merged()).toEqual([b.pr.ref.number]);
     expect(item(b.id).mergePath).toBe("fast");
+  });
+
+  it("counts no refusal when GitHub refuses a merge over conflicts; the conflict repair takes it", async () => {
+    await start();
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    review(b.id);
+    const merge = env.gh.merge.bind(env.gh);
+    let refused = false;
+    vi.spyOn(env.gh, "merge").mockImplementation(async (...args) => {
+      if (refused) return merge(...args);
+      refused = true;
+      b.pr.mergeable = "conflicting";
+      throw new ServiceError(409, "github_conflict", "Merge conflict");
+    });
+    await tick();
+    expect(refusals(b.id)).toEqual([]);
+    expect(item(b.id).note).toBe(
+      "GitHub refused the merge over merge conflicts; the conflict repair takes it",
+    );
+    // The next pass reads the PR conflicting and asks its agent to rebase it.
+    await tick();
+    expect(item(b.id).nudges.rebase_1).toBeDefined();
   });
 
   it("doesn't hold ready PRs behind one that waits for CI on a new head", async () => {

@@ -26,7 +26,39 @@ import type { WorktreeCleanup } from "./worktree-cleanup";
  * action always rescans.
  */
 const REPORT_CACHE_MS = 10_000;
+/**
+ * How long the server waits for one workspace inspect on the runner (the row's, or a branch
+ * retirement's). It covers a read-only git call that had to retry with its longer budget
+ * (#175: 60 s, then 180 s) plus the rest of the inspection.
+ */
+const INSPECT_TIMEOUT_MS = 5 * 60_000;
+/**
+ * Budgets for the read-only git calls of the storage scan (#175): a loaded machine can starve
+ * even `rev-parse` past a short timeout, and a skipped project only undercounts the meter.
+ * One retry, three times the first budget.
+ */
+const READ_GIT_TIMEOUTS_MS = [8_000, 24_000] as const;
 const git = promisify(execFile);
+
+/** A read-only git call: retried once on timeout, never on another failure. */
+async function readGit(cwd: string, args: string[]) {
+  for (let attempt = 0; ; attempt++) {
+    const timeout =
+      READ_GIT_TIMEOUTS_MS[Math.min(attempt, READ_GIT_TIMEOUTS_MS.length - 1)] ?? 8_000;
+    try {
+      return await git("git", args, {
+        cwd,
+        windowsHide: true,
+        timeout,
+        maxBuffer: 16_000_000,
+      });
+    } catch (error) {
+      const failed = error as { killed?: boolean; code?: string };
+      const timedOut = failed.killed === true || failed.code === "ETIMEDOUT";
+      if (!timedOut || attempt >= READ_GIT_TIMEOUTS_MS.length - 1) throw error;
+    }
+  }
+}
 const ok = (message: string): WorkspaceResult => ({ ok: true, message });
 const fail = (message: string): WorkspaceResult => ({ ok: false, message });
 const key = (dir: string) =>
@@ -140,7 +172,7 @@ export class StorageService {
           sessionId: s.id,
           branch: s.branch,
         },
-        120000,
+        INSPECT_TIMEOUT_MS,
       );
       if (check.blocker) return state("blocked", check.blocker);
       if (check.changes) return state("changes", "Local changes need review");
@@ -192,25 +224,20 @@ export class StorageService {
     const common = new Set<string>();
     for (const p of projects.list({ includeArchived: true })) {
       if (!p.isGitRepo) continue;
-      const opts = { cwd: p.path, windowsHide: true, timeout: 8000, maxBuffer: 16000000 };
       try {
-        const { stdout } = await git(
-          "git",
-          ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-          opts,
-        );
+        const { stdout } = await readGit(p.path, [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+        ]);
         if (common.has(stdout)) continue;
         common.add(stdout);
-        const refs = await git(
-          "git",
-          [
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads/codeden/",
-            "refs/codeden/checkpoints/",
-          ],
-          opts,
-        );
+        const refs = await readGit(p.path, [
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/heads/codeden/",
+          "refs/codeden/checkpoints/",
+        ]);
         for (const line of refs.stdout.split("\n")) {
           if (line.startsWith("refs/heads/")) branches++;
           if (line.startsWith("refs/codeden/")) checkpoints++;
@@ -524,15 +551,18 @@ export class StorageService {
         return fail("Another session still needs the branch");
       const path = s.worktreePath;
       return repo.exclusive([id], async () => {
-        const check = await runnerForSession(this.deps, id).request({
-          name: "workspace.inspect",
-          sessionId: id,
-          path,
-          branch: s.branch,
-          repoPath: project.path,
-          retire: r,
-          users: [],
-        });
+        const check = await runnerForSession(this.deps, id).request(
+          {
+            name: "workspace.inspect",
+            sessionId: id,
+            path,
+            branch: s.branch,
+            repoPath: project.path,
+            retire: r,
+            users: [],
+          },
+          INSPECT_TIMEOUT_MS,
+        );
         if (check.blocker) return fail(check.blocker);
         repo.workspaceUpdate([id], (s) => ({ ...s, workspace: { ...s.workspace, retired: true } }));
         return ok("Local branch retired. Recovery reference kept.");

@@ -33,6 +33,8 @@ const FIXED_SLOTS: Record<string, number> = {
   opencode: 2,
   cursor: 3,
   antigravity: 4,
+  kiro: 5,
+  pi: 6,
 };
 
 /**

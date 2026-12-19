@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   CODEDEN_VERSION,
   isFactorySession,
+  onGithub,
   type Project,
   type RunnerPool,
   type RunnerRecord,
@@ -93,6 +94,7 @@ export class RunnerPools {
       !this.deps.box?.recovery?.park ||
       !p ||
       p.kind !== "github" ||
+      !onGithub(p) ||
       s.role !== "agent" ||
       s.projectId !== p.id
     )
@@ -124,6 +126,7 @@ export class RunnerPools {
         backend === "upstash-box" &&
         trustedBuilder &&
         p.kind === "github" &&
+        onGithub(p) &&
         cfg?.factoryBoxProjects.includes(p.id) &&
         this.deps.box?.recovery?.park
       ) {
