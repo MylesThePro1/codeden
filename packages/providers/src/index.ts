@@ -36,6 +36,13 @@ export {
 export * from "./registry";
 export * from "./replay";
 export { agentEnv } from "./util/agent-env";
+export {
+  type DatabaseFailure,
+  type DatabaseFailureKind,
+  databaseFailure,
+  describeDatabaseFailure,
+  withDatabaseDetail,
+} from "./util/database-error";
 export { brokenInstallMessage } from "./util/detect-exe";
 export { type DiskStat, DiskWorkspace, tempPathFor } from "./util/disk-workspace";
 export {

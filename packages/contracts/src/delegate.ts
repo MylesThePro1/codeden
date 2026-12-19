@@ -32,6 +32,15 @@ export type DelegateWorktree = z.infer<typeof DelegateWorktree>;
 export const DELEGATE_SCHEMA_MAX_CHARS = 16_000;
 
 /**
+ * A caller-supplied JSON Schema for a delegate child's result. Its nested parts stay
+ * unconstrained here on purpose: a full JSON value schema is recursive, and some providers
+ * refuse a tool whose schema references itself (the model never sees this tool's schema
+ * otherwise). The value is kept whole and checked with Ajv where it is used
+ * (`compileDelegateSchema`), so the child still gets the exact schema the parent wrote.
+ */
+export const DelegateOutputSchema = z.union([z.boolean(), z.record(z.string(), z.unknown())]);
+
+/**
  * `delegate_task` input: the goal and context for one child session. `group` batches results:
  * children in one group come back as a single message to the parent, held until `groupSize`
  * children of the group have reported (or, without a size, until the group's completions go
@@ -62,7 +71,7 @@ export const DelegateTaskRequest = z.object({
    * A JSON Schema the child's result must match. One bounded correction turn tries to fix a
    * mismatch; after that the raw result is kept and flagged `schema_valid: false`.
    */
-  outputSchema: z.json().optional(),
+  outputSchema: DelegateOutputSchema.optional(),
   /** Batch name for grouped results (per parent). */
   group: z.string().trim().min(1).max(100).optional(),
   /** How many children this group waits for before its one message is sent. */
@@ -104,7 +113,7 @@ export const DelegateLink = z.object({
   groupSize: z.int().min(1).max(20).optional(),
   preset: DelegatePreset.optional(),
   goal: z.string().min(1),
-  outputSchema: z.json().optional(),
+  outputSchema: DelegateOutputSchema.optional(),
 });
 export type DelegateLink = z.infer<typeof DelegateLink>;
 

@@ -1,7 +1,13 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentEventToNewEvent, type Session, type UserInput } from "@codeden/contracts";
+import {
+  agentEventToNewEvent,
+  type InboxItem,
+  type JsonValue,
+  type Session,
+  type UserInput,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
@@ -54,10 +60,24 @@ function service(opts: { status: Session["status"]; send: (text: string) => Prom
     }),
   } as unknown as RunnerPort;
   const launcher = { fail: vi.fn(), resume: vi.fn() };
+  const items = new Map<string, InboxItem>();
+  const inbox = {
+    find: (id: string) => items.get(id),
+    put: (item: InboxItem) => {
+      items.set(item.id, item);
+      return item;
+    },
+    close: (item: InboxItem, status: "resolved" | "dismissed", resolution: JsonValue) => {
+      const closed = { ...item, status, resolution };
+      items.set(item.id, closed);
+      return closed;
+    },
+  };
   const sessions = new SessionService({
     repo,
     runner,
     outbox,
+    inbox,
     launcher: launcher as unknown as SessionLauncher,
     artifacts: {
       externalizeAttachments: (i: UserInput) => i,
@@ -65,7 +85,7 @@ function service(opts: { status: Session["status"]; send: (text: string) => Prom
     },
     outboxRetryMs: 1_000,
   } as unknown as SessionServiceDeps);
-  return { sessions, launcher, sent };
+  return { sessions, launcher, sent, inbox };
 }
 
 describe("queued message delivery", () => {
@@ -142,19 +162,32 @@ describe("queued message delivery", () => {
     expect(sent).toEqual(["after the failure"]);
   });
 
-  it("keeps the message and fails the session once on a delivery error that is not transient", async () => {
-    const { sessions, launcher } = service({
+  it("keeps the message, retries it and says why on a delivery error that is not transient", async () => {
+    vi.useFakeTimers();
+    let refuse = true;
+    const { sessions, launcher, sent, inbox } = service({
       status: "idle",
       send: async () => {
-        throw new RunnerCommandError("provider_error", "The provider refused");
+        if (refuse) throw new RunnerCommandError("provider_error", "The provider refused");
       },
     });
     outbox.push("s1", input("one"));
     await sessions.flushOutbox("s1");
     expect(texts()).toEqual(["one"]);
-    expect(launcher.fail).toHaveBeenCalledTimes(1);
-    await sessions.flushOutbox("s1");
-    expect(launcher.fail).toHaveBeenCalledTimes(1);
+    // The session is not ended, and the wait is not silent: one item says why.
+    expect(launcher.fail).not.toHaveBeenCalled();
+    expect(repo.get("s1").status).toBe("idle");
+    expect(inbox.find("inbox:queued-stuck:s1")).toMatchObject({
+      status: "open",
+      sessionId: "s1",
+    });
+    expect(inbox.find("inbox:queued-stuck:s1")?.body).toContain("The provider refused");
+    // It is retried on its own, and delivers once the cause is gone.
+    refuse = false;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(sent).toEqual(["one"]);
+    expect(texts()).toEqual([]);
+    expect(inbox.find("inbox:queued-stuck:s1")?.status).toBe("resolved");
   });
 
   it("queues a message from a PM or the orchestrator while the runner is away; the user's fails", async () => {

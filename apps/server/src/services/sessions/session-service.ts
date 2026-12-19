@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AutonomyLevel,
@@ -29,10 +30,13 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import {
+  adaptiveSessionSendBudgetMs,
+  inboxAttempts,
   isActiveSession,
   newSessionGoal,
   type Project,
   projectBlocksTraining,
+  StartLatencyWindow,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
@@ -40,7 +44,7 @@ import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import { expandProjectSkill } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
@@ -76,7 +80,12 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import { isSnoozed } from "./limited";
 import type { Outbox } from "./outbox";
-import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
+import {
+  isSigninError,
+  isTransientRunnerError,
+  isTurnRunningError,
+  OutboxHolds,
+} from "./outbox-holds";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
@@ -168,6 +177,8 @@ export class SessionService {
   private checkRuns: CheckRuns | undefined;
   private backgrounds: BackgroundRuns | undefined;
   private readonly holds: OutboxHolds;
+  /** Recent session.send round trips, for sizing the next send's deadline (#280). */
+  private readonly sendLatency = new StartLatencyWindow(32);
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
    * answer). Another message for one of them waits in the queue instead of racing it into a
@@ -960,6 +971,7 @@ export class SessionService {
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);
+      this.clearQueuedStuck(id);
     } catch (error) {
       if (isTurnLimitError(error)) {
         // Held behind the line: the wait is on the session, and the slot's release retries it.
@@ -983,13 +995,59 @@ export class SessionService {
         this.deps.outbox.restore(next);
         return;
       }
+      // A sign-in problem needs the user: the message waits in its place and the provider's
+      // one sign-in item says what to run. The session stays open for when the login works.
+      if (isSigninError(error)) {
+        this.holds.hold(id, false);
+        this.deps.outbox.restore(next);
+        return;
+      }
       const transient = isTransientRunnerError(error);
       this.holds.hold(id, transient);
       this.deps.outbox.restore(next);
-      if (!transient && session.status !== "failed") {
-        this.deps.launcher.fail(id, `send-${Date.now()}`, error);
-      }
+      // Not the end of the session: the message stays queued and is retried. One item says
+      // why it is waiting, so a stuck queue is never silent.
+      if (!transient) this.warnQueuedStuck(session, error);
     }
+  }
+
+  /**
+   * A queued message that can't be delivered yet: one open inbox item per session says why.
+   * The message stays queued and is retried; a later delivery closes the item.
+   */
+  private warnQueuedStuck(session: Session, error: unknown): void {
+    const now = new Date().toISOString();
+    const id = `inbox:queued-stuck:${session.id}`;
+    const existing = this.deps.inbox.find(id);
+    this.deps.inbox.put({
+      id,
+      kind: "message",
+      status: "open",
+      priority: "normal",
+      notify: "needs_you",
+      title: `A queued message isn't sent yet: ${session.title ?? session.purpose}`,
+      body: `${errorMessage(error)} It stays queued and CodeDen keeps trying; sending a message yourself also retries it.`,
+      projectId: session.projectId,
+      sessionId: session.id,
+      threadId: null,
+      itemId: null,
+      requestId: null,
+      issue: null,
+      pr: null,
+      automationRunId: null,
+      attempts: existing ? inboxAttempts(existing) + 1 : 1,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      resolvedAt: null,
+      resolution: null,
+    });
+  }
+
+  /** The queued message went: its "not sent yet" item, if open, closes. */
+  private clearQueuedStuck(sessionId: string): void {
+    const item = this.deps.inbox.find(`inbox:queued-stuck:${sessionId}`);
+    if (item?.status !== "open") return;
+    this.deps.inbox.close(item, "resolved", { by: "codeden", note: "the queued message was sent" });
   }
 
   private waitForLogin(id: string, error: RunnerLoginRequired) {
@@ -1265,6 +1323,29 @@ export class SessionService {
     setImmediate(() => void this.flushOutbox(id).catch(() => undefined));
   }
 
+  /**
+   * Hand one turn to the runner with a deadline for the whole command (#280): the runner's
+   * checkpoint wait before the provider sees it is part of the send, so a fixed short deadline
+   * failed turns that were merely waiting. Recent measured round trips size the next one.
+   */
+  private async sendWithBudget(
+    runner: RunnerPort,
+    session: Session,
+    input: UserInput,
+  ): Promise<void> {
+    const budget = adaptiveSessionSendBudgetMs({
+      measuredP95Ms: this.sendLatency.p95(),
+      activeSends: this.delivering.size + this.launching.size,
+      cores: availableParallelism(),
+    });
+    const startedAt = Date.now();
+    try {
+      await runner.request({ name: "session.send", sessionId: session.id, input }, budget);
+    } finally {
+      this.sendLatency.push(Date.now() - startedAt);
+    }
+  }
+
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
     const sandboxes = this.deps.sandboxes;
@@ -1302,7 +1383,7 @@ export class SessionService {
         return;
       }
       try {
-        await runner.request({ name: "session.send", sessionId: session.id, input });
+        await this.sendWithBudget(runner, session, input);
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;
