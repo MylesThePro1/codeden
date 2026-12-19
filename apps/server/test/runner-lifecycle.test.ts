@@ -155,6 +155,7 @@ describe("runner lifecycle (real processes)", () => {
       token: TOKEN,
       enableFakeProvider: true,
       waitForRunner: true,
+      secrets: "memory",
     });
     const client = server.runner;
     await waitUntil(() => oldExited, 20_000);
@@ -196,6 +197,7 @@ describe("runner lifecycle (real processes)", () => {
       token: TOKEN,
       waitForRunner: true,
       log: (m) => logs.push(m),
+      secrets: "memory",
     });
     const lock = readLiveRunnerLock(join(home, "runner", "runner.json"));
     expect(lock?.pid).not.toBe(process.pid);
@@ -230,6 +232,7 @@ describe("runner lifecycle (real processes)", () => {
       // Well under the delay: the start counts as slow, and the runner must still be kept.
       runnerStartTimeouts: { slowAfterMs: 300 },
       log: (m) => logs.push(m),
+      secrets: "memory",
     });
     const client = server.runner;
     const seen = () => {
@@ -259,6 +262,7 @@ describe("runner lifecycle (real processes)", () => {
         env: { FAKE_RUNNER_MODE: "crash" },
       },
       log: (m) => logs.push(m),
+      secrets: "memory",
     });
     const client = server.runner;
     await waitUntil(() => client?.status.state === "disconnected", 15_000);
