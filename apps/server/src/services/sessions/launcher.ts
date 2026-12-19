@@ -99,6 +99,11 @@ export interface LauncherDeps extends RunnerDeps {
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
+   * Whether agent CLIs may use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`); absent means no.
+   */
+  repositoryAgentConfig?: () => boolean;
+  /**
    * A project's durable memory note (#84), read at session start so a new session recalls what
    * earlier sessions in the same project approved; null (or absent) starts it as before.
    */
@@ -865,7 +870,16 @@ export class SessionLauncher {
       ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),
       ...this.sharedSkills(session, project),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
+      // Full's allow rules: gh writes to the project's own repo, and never a lease push of
+      // its default branch. A local or non-GitHub project has no own repo to name.
+      ...(project?.kind === "github"
+        ? {
+            ownRepo: `${project.github.owner}/${project.github.repo}`,
+            defaultBranch: project.github.defaultBranch,
+          }
+        : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(this.deps.repositoryAgentConfig?.() ? { allowRepositoryAgentConfig: true } : {}),
     });
   }
 

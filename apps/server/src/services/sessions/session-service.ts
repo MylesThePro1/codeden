@@ -10,6 +10,7 @@ import type {
   JsonValue,
   ProviderInfo,
   QueuedMessage,
+  QueuedMessageHold,
   QueueSender,
   RespondRequest,
   ReviewSessionRequest,
@@ -40,7 +41,7 @@ import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import { expandProjectSkill } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
@@ -154,6 +155,12 @@ const NOT_STARTED = new Set(["created", "queued", "starting"]);
 const FLUSHABLE = new Set(["idle", "interrupted", "failed"]);
 /** Final outcomes a stop never rewrites: the session's status keeps saying what happened. */
 const FINISHED = new Set(["completed", "failed", "stopped"]);
+/**
+ * How long the next queued message may wait on a session that says a turn runs before the
+ * queue checks with the runner that the turn is real (a lost turn end would otherwise leave
+ * it waiting forever).
+ */
+const QUEUE_STALL_MS = 2 * 60_000;
 
 /**
  * Agent sessions: start (with the §8.4 conflict check), messages, steering, interrupts,
@@ -179,6 +186,8 @@ export class SessionService {
    * waits in the queue, which moves on with the rest, instead of starting a turn on it.
    */
   private readonly retiring = new Set<string>();
+  /** One queue reconciliation at a time (the watchdog, recovery and the turn limit may all ask). */
+  private reconciling = false;
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.holds = new OutboxHolds({
@@ -613,18 +622,34 @@ export class SessionService {
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);
-    if (BUSY.has(session.status) || delivering) {
+    // A busy status only counts while a turn or an open request is really behind it: a lost
+    // turn end or an answered request must not leave the owner unable to send. An old queued
+    // message is the proof it is stale; a fresh one waits (a turn may be starting).
+    const busy = BUSY.has(session.status);
+    const live = busy && this.hasLiveTurn(session);
+    if (busy && !live) {
+      const next = this.deps.outbox.peek(id);
+      if (next && Date.now() - Date.parse(next.createdAt) >= QUEUE_STALL_MS) {
+        if (this.settleStaleTurn(id)) await this.flushOutbox(id);
+        return this.enqueue(id, req.input, from);
+      }
+    }
+    if (busy || delivering) {
       if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
+      // An upload is taken once: store it before steering, so a fallback to the queue reuses
+      // the stored form instead of an upload id that is gone.
+      const input = this.storable(session, req.input);
       if (req.whenBusy === "steer" && !delivering) {
         try {
-          await this.steer(id, req.input);
+          await this.steer(id, input);
           return { status: "steered" };
         } catch (error) {
           const code = runnerErrorCode(error);
           // The provider has no turn to steer after all (it just ended, or the provider ended it
-          // because it lost the conversation): the message goes as the next turn.
+          // because it lost the conversation): settle the status and let the queue go next.
           if (code === "no_turn") {
-            const queued = this.enqueue(id, req.input, from);
+            this.deps.repo.update(id, (s) => (BUSY.has(s.status) ? { ...s, status: "idle" } : s));
+            const queued = this.enqueue(id, input, from);
             this.flushIfSettled(id);
             return queued;
           }
@@ -632,38 +657,40 @@ export class SessionService {
           if (code !== "compacting") throw error;
         }
       }
-      return this.enqueue(id, req.input, from);
+      return this.enqueue(id, input, from);
     }
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
+    // Same as above: a message that may fall back to the queue keeps its stored form.
+    const input = this.storable(session, req.input);
     try {
-      await this.sendNow(session, req.input, from);
+      await this.sendNow(session, input, from);
     } catch (error) {
       // No shared turn slot yet: the message waits in the queue, in its place, and goes when
       // one frees (the session already says why and where).
       if (isTurnLimitError(error)) {
         if (req.whenBusy === "reject") throw error;
-        return this.enqueue(id, req.input, from, place);
+        return this.enqueue(id, input, from, place);
       }
       if (error instanceof RunnerLoginRequired && from === "user") {
-        const queued = this.enqueue(id, req.input, from, place);
+        const queued = this.enqueue(id, input, from, place);
         this.waitForLogin(id, error);
         return queued;
       }
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
-        const queued = this.enqueue(id, req.input, from, place);
-        this.flushIfSettled(id);
-        return queued;
+        // Say the turn is running, so its end is what delivers the queue (not an immediate retry).
+        this.deps.repo.update(id, (s) => (s.status === "idle" ? { ...s, status: "running" } : s));
+        return this.enqueue(id, input, from, place);
       }
       // CodeDen's own roles never lose a message to a runner restart: it waits in the queue.
       // The user sees the error instead; a wake (`reject`) is retried by its scheduler.
       if (from === "user" || req.whenBusy === "reject" || !isTransientRunnerError(error)) {
         throw error;
       }
-      this.holds.hold(id, true);
-      return this.enqueue(id, req.input, from, place);
+      this.holds.hold(id, true, `The message could not be sent: ${errorMessage(error)}`);
+      return this.enqueue(id, input, from, place);
     }
     this.holds.release(id);
     return { status: "sent" };
@@ -686,8 +713,20 @@ export class SessionService {
   }
 
   async interrupt(id: string): Promise<void> {
-    const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
+    await this.endTurn(id);
+  }
+
+  /**
+   * Interrupt the running turn but keep its queued messages: they go next, in order ("send
+   * now" on a turn that cannot be steered).
+   */
+  async interruptKeepingQueue(id: string): Promise<void> {
+    await this.endTurn(id);
+  }
+
+  private async endTurn(id: string): Promise<void> {
+    const session = this.deps.repo.get(id);
     // Stop ends the check run AND the background trees (#86 review): neither is skipped for
     // the other. Between turns that is the whole request — a check run only ever happens
     // between turns, so cancelling one also settles it. Backgrounds stopped during a turn
@@ -703,11 +742,17 @@ export class SessionService {
       handled = true;
     }
     if (handled) return;
-    await this.runnerOf(id)
-      .request({ name: "session.interrupt", sessionId: id })
-      .catch((e) => {
-        throw toServiceError(e);
-      });
+    try {
+      await this.runnerOf(id).request({ name: "session.interrupt", sessionId: id });
+    } catch (error) {
+      const code = runnerErrorCode(error);
+      // Nothing to interrupt: the turn the status names is gone. Settle it so the queue goes.
+      if (code === "unknown_session" || code === "no_turn") {
+        this.settleStaleTurn(id, true);
+        return;
+      }
+      throw toServiceError(error);
+    }
   }
 
   /**
@@ -945,16 +990,29 @@ export class SessionService {
     if (this.holds.isHeld(id) || this.delivering.has(id) || this.retiring.has(id)) return;
     const next = this.deps.outbox.peek(id);
     if (!next) return;
-    const session = this.deps.repo.get(id);
+    let session = this.deps.repo.get(id);
     // Limited (#89): queued messages wait until a resume (or the user's message) clears it.
     if (session.limited) return;
     if (session.workspace?.waiting?.login) return;
+    // A busy status with no turn behind it and an old message waiting: settle it, so the
+    // queue goes instead of waiting for a turn end that will never come. A fresh entry is
+    // left alone (its turn may have started and not been recorded yet).
+    if (
+      BUSY.has(session.status) &&
+      !this.hasLiveTurn(session) &&
+      Date.now() - Date.parse(next.createdAt) >= QUEUE_STALL_MS
+    ) {
+      if (!this.settleStaleTurn(id)) return;
+      session = this.deps.repo.get(id);
+    }
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);
+      // Delivered: a hold from an earlier failure has nothing left to retry.
+      this.holds.release(id);
     } catch (error) {
       if (isTurnLimitError(error)) {
         // Held behind the line: the wait is on the session, and the slot's release retries it.
@@ -963,7 +1021,9 @@ export class SessionService {
       }
       if (isTurnRunningError(error)) {
         this.deps.outbox.restore(next);
-        this.flushIfSettled(id);
+        // A turn the server did not know about runs on the runner: say so, so its end (not an
+        // immediate retry) delivers the queue.
+        this.deps.repo.update(id, (s) => (s.status === "idle" ? { ...s, status: "running" } : s));
         return;
       }
       if (error instanceof RunnerLoginRequired) {
@@ -971,20 +1031,115 @@ export class SessionService {
         this.waitForLogin(id, error);
         return;
       }
+      const reason = `The queued message could not be sent: ${errorMessage(error)}`;
+      this.holds.hold(id, isTransientRunnerError(error), reason);
+      this.deps.outbox.restore(next);
       // The model newly may train (#10): the message waits in its place, undelivered, until the
       // model changes or the project allows it. The session itself has not failed.
-      if (error instanceof ServiceError && error.code === "model_may_train") {
-        this.holds.hold(id, false);
-        this.deps.outbox.restore(next);
-        return;
-      }
-      const transient = isTransientRunnerError(error);
-      this.holds.hold(id, transient);
-      this.deps.outbox.restore(next);
-      if (!transient && session.status !== "failed") {
+      if (error instanceof ServiceError && error.code === "model_may_train") return;
+      if (!isTransientRunnerError(error) && session.status !== "failed") {
         this.deps.launcher.fail(id, `send-${Date.now()}`, error);
       }
     }
+  }
+
+  /** The hold on a session's queue delivery, for the tray; undefined when it is not held. */
+  holdInfo(id: string): QueuedMessageHold | undefined {
+    return this.holds.info(id);
+  }
+
+  /** An explicit send-now: drop a delivery hold so the queue is tried again now. */
+  releaseQueueHold(id: string): void {
+    this.holds.release(id);
+  }
+
+  /**
+   * Settle a busy status that nothing is behind (no running turn, no open approval): close
+   * what a lost turn end left open and go idle. Returns whether it settled. Only call this
+   * where staleness is established, never in the fresh window after a send; `force` is for
+   * when the runner itself said no turn is running.
+   */
+  settleStaleTurn(id: string, force = false): boolean {
+    const session = this.deps.repo.find(id)?.session;
+    if (!session || !BUSY.has(session.status)) return false;
+    // `force` is for when the runner itself said no turn is running; otherwise a running
+    // turn or an open request is a reason to keep the status.
+    if (!force && this.hasLiveTurn(session)) return false;
+    this.deps.log?.(`queue: ${id} was ${session.status} with no turn behind it; settling it`);
+    // No turn to wait for: drop its place in the shared line too.
+    this.deps.turnLimit?.forget(id);
+    this.deps.repo.closeOrphanedTurns(id);
+    this.deps.repo.update(id, (s) => (BUSY.has(s.status) ? { ...s, status: "idle" } : s));
+    return true;
+  }
+
+  /**
+   * Reconcile queued messages with the sessions and runners they wait on (the watchdog, on a
+   * timer and after a restart). A settled session drains its queue even when the event that
+   * would have nudged it was lost; a session that says a turn runs but whose runner has none
+   * (a lost turn end) gets that turn closed and the queue goes. A really running turn is left
+   * alone: its end delivers the queue. Never throws.
+   */
+  async reconcileQueued(): Promise<void> {
+    if (this.reconciling) return;
+    this.reconciling = true;
+    try {
+      // One runner.status per runner per pass: many sessions share a runner.
+      const runners = new Map<string, Map<string, string> | null>();
+      for (const id of this.deps.outbox.sessionsWithMessages()) {
+        try {
+          const found = this.deps.repo.find(id);
+          if (!found) continue;
+          const session = found.session;
+          if (session.archivedAt || isArchivedRoleSession(session)) continue;
+          if (session.limited || session.workspace?.waiting?.login) continue;
+          if (inArchivedProject(this.deps.projects, session)) continue;
+          if (FLUSHABLE.has(session.status)) {
+            await this.flushOutbox(id);
+            continue;
+          }
+          if (!BUSY.has(session.status)) continue;
+          const next = this.deps.outbox.peek(id);
+          if (!next || Date.now() - Date.parse(next.createdAt) < QUEUE_STALL_MS) continue;
+          const hosted = await this.runnerSessions(session, runners);
+          if (!hosted) continue;
+          const state = hosted.get(id);
+          // running: a real turn, its end delivers the queue. closing: the runner is ending it.
+          if (state === "running" || state === "closing") continue;
+          this.deps.log?.(
+            `queue: ${id} says a turn runs but its runner has none (${state ?? "not hosted"}); closing it and delivering`,
+          );
+          this.settleStaleTurn(id);
+          await this.flushOutbox(id);
+        } catch (error) {
+          this.deps.log?.(`queue: reconciling ${id}: ${errorMessage(error)}`);
+        }
+      }
+    } finally {
+      this.reconciling = false;
+    }
+  }
+
+  /** The runner's sessions and their states, cached per runner for one reconciliation pass. */
+  private async runnerSessions(
+    session: Session,
+    cache: Map<string, Map<string, string> | null>,
+  ): Promise<Map<string, string> | null> {
+    const runner = this.runnerOf(session.id);
+    const key = runner.runnerId() ?? "";
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    let sessions: Map<string, string> | null = null;
+    if (runner.isConnected()) {
+      try {
+        const status = await runner.request({ name: "runner.status" }, 10_000);
+        sessions = new Map(status.sessions.map((s) => [s.sessionId, s.state]));
+      } catch {
+        sessions = null;
+      }
+    }
+    cache.set(key, sessions);
+    return sessions;
   }
 
   private waitForLogin(id: string, error: RunnerLoginRequired) {
@@ -1045,6 +1200,8 @@ export class SessionService {
   turnSettled(id: string): void {
     if (this.delivering.has(id) || this.launching.has(id)) return;
     this.deps.turnLimit?.release(id);
+    // A turn that was rejected leaves nothing to serve: no phantom place in the line.
+    this.forgetTurnWait(id);
   }
 
   /** The shared turn limit setting changed: read the machine again and retry waiting turns. */
@@ -1090,6 +1247,15 @@ export class SessionService {
     return this.deps.outbox.count(id) > 0;
   }
 
+  /** Whether a turn is waiting to be served for this session: a message, a start or a launch. */
+  hasPendingTurn(id: string): boolean {
+    return (
+      this.deps.outbox.count(id) > 0 ||
+      this.launching.has(id) ||
+      !!this.deps.repo.find(id)?.startMeta?.pending
+    );
+  }
+
   /**
    * Drop a session's queued messages from one sender (the factory withdrawing requests that no
    * longer apply). A message already taken out for delivery is gone from the queue and stays sent.
@@ -1102,6 +1268,11 @@ export class SessionService {
   }
 
   // ---------------------------------------------------------------- internals
+
+  /** Whether a busy status has something real behind it: a running turn or an open request. */
+  private hasLiveTurn(session: Session): boolean {
+    return this.deps.repo.hasRunningTurn(session.id) || this.deps.repo.hasOpenRequest(session.id);
+  }
 
   /**
    * The session's model now may train in a blocking project, though it did not when the model
@@ -1346,6 +1517,16 @@ export class SessionService {
       sessionId: session.id,
       projectId: session.projectId,
     });
+  }
+
+  /**
+   * The input with its uploads stored, when it names any: an upload is taken once, so a path
+   * that may hand it to the runner and then fall back to the queue keeps this stored form.
+   */
+  private storable(session: Session, input: UserInput): UserInput {
+    return input.attachments.some((a) => a.source?.type === "upload")
+      ? this.externalize(session, input)
+      : input;
   }
 
   /**

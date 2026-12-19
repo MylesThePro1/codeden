@@ -77,6 +77,8 @@ export function homePaths(home: string) {
     /** Legacy workspaces folder; new workspaces may live in the resolved one (#172). */
     worktrees: join(home, "wt"),
     artifacts: join(home, "artifacts"),
+    /** Attachments uploaded in the app, waiting for the message that sends them. */
+    uploads: join(home, "uploads"),
     logs: join(home, "logs"),
     /** The orchestrator's working directory (§8.1). */
     orchestrator: join(home, "orchestrator"),

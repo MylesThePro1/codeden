@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import {
   type AcpAgentSetting,
   CODEDEN_VERSION,
@@ -515,6 +516,28 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   writeFileSync(tmp, `${JSON.stringify(lock, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, lockFile);
   log(`runner ${journal.runnerId} listening on 127.0.0.1:${port}`);
+  // What a stuck or streaming runner spends its main thread on (#599): event-loop lag, journal
+  // append and replay time, and queued bytes. Logged only when a period did something.
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
+  const diagnostics = setInterval(() => {
+    const eventLoopMaxMs = Math.round(loopDelay.max / 1e6);
+    loopDelay.reset();
+    const { appendCount, appendMaxMs, journalQueuedBytes } = journal.takeAppendDiagnostics();
+    const { replayMaxMs = 0, socketQueuedBytes = 0 } = attached?.takeDiagnostics() ?? {};
+    if (
+      !appendCount &&
+      !replayMaxMs &&
+      !journalQueuedBytes &&
+      !socketQueuedBytes &&
+      eventLoopMaxMs < 100
+    )
+      return;
+    log(
+      `runner diagnostics: eventLoopMaxMs=${eventLoopMaxMs} appendCount=${appendCount} appendMaxMs=${appendMaxMs.toFixed(1)} replayMaxMs=${replayMaxMs.toFixed(1)} journalQueuedBytes=${journalQueuedBytes} socketQueuedBytes=${socketQueuedBytes}`,
+    );
+  }, 60_000);
+  diagnostics.unref();
   // Ask providers for their models now, so pickers are right before the first session.
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
@@ -548,6 +571,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     closing ??= (async () => {
       // Stop advertising first so a new server spawns a fresh runner instead of reconnecting.
       clearInterval(lockWatch);
+      clearInterval(diagnostics);
+      loopDelay.disable();
       host.stopIdleSweep();
       removeLock();
       stopProviderUpdates();

@@ -8,6 +8,26 @@ export type ServerToolContext<S extends ToolScope = ToolScope> = ToolContext<S> 
 };
 
 /**
+ * What a tool does to the world, as MCP clients read it (`annotations` in `tools/list`): honest
+ * hints for modes that gate a call on them (Cursor's `ask` mode refuses tools that don't say they
+ * only read), never a permission. The registry's role check and the provider policy decide what
+ * may run, whatever is declared here.
+ *
+ * Every hint is declared explicitly, so none falls back on MCP's defaults (`readOnlyHint` false,
+ * `destructiveHint` true, `idempotentHint` false, `openWorldHint` true).
+ */
+export interface ToolAnnotations {
+  /** It only reads: nothing in its environment changes (no writes, messages or started work). */
+  readOnlyHint: boolean;
+  /** It may delete, stop, cancel, skip, close or overwrite existing work or state. */
+  destructiveHint: boolean;
+  /** Calling it again with the same arguments leaves the same state (reads and setters). */
+  idempotentHint: boolean;
+  /** It acts on an open world of external entities (GitHub, the user, another agent, a model). */
+  openWorldHint: boolean;
+}
+
+/**
  * A CodeDen tool (§8.3): one registry, exposed to agents over MCP and callable by API
  * handlers, so agents and the UI share the same services and can never drift apart.
  */
@@ -21,6 +41,11 @@ export interface ServerTool<TInput extends z.ZodType = z.ZodType, S extends Tool
   /** What the handler is bound to, resolved from the caller's token. */
   scope: S;
   input: TInput;
+  /**
+   * What the tool does to the world, for MCP clients that gate calls on it (see
+   * {@link ToolAnnotations}). Declare it for every tool an agent or role can call.
+   */
+  annotations?: ToolAnnotations;
   /** Core tools load upfront; the rest may be deferred behind the agent's tool search. */
   alwaysLoad?: boolean;
   /**

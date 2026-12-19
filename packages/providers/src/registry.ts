@@ -4,8 +4,10 @@ import { AntigravityAdapter } from "./antigravity/adapter";
 import { ClaudeAdapter } from "./claude/adapter";
 import { CodexAdapter } from "./codex/adapter";
 import { CursorAdapter } from "./cursor/adapter";
+import { GrokAdapter } from "./grok/adapter";
 import { KiroAdapter } from "./kiro/adapter";
 import { OpenCodeAdapter } from "./opencode/adapter";
+import { PiAdapter } from "./pi/adapter";
 
 /** The set of adapters a runner has loaded, keyed by id. */
 export class ProviderRegistry {
@@ -75,7 +77,7 @@ export class ProviderRegistry {
   }
 }
 
-/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, Kiro CLI). */
+/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, Kiro CLI, Pi, Grok Build). */
 export function builtinProviders(): ProviderAdapter[] {
   return [
     new ClaudeAdapter(),
@@ -84,6 +86,8 @@ export function builtinProviders(): ProviderAdapter[] {
     new CursorAdapter(),
     new AntigravityAdapter(),
     new KiroAdapter(),
+    new PiAdapter(),
+    new GrokAdapter(),
   ];
 }
 
@@ -95,7 +99,7 @@ export function defaultProviderRegistry(): ProviderRegistry {
   return defaultRegistry;
 }
 
-/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `kiro`). */
+/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `kiro`, `pi`, `grok`). */
 export function getProvider(id: string): ProviderAdapter | undefined {
   return defaultProviderRegistry().get(id);
 }

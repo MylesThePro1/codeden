@@ -49,6 +49,36 @@ CodeDen doesn't need anything extra to work away from home: put your phone and y
 
 Never forward CodeDen's port on your router to the internet.
 
+## Through an SSH tunnel
+
+If you can reach the computer over SSH, you can forward CodeDen's port instead of joining a VPN.
+On the computer you are sitting at:
+
+```
+ssh -N -L 4317:127.0.0.1:4317 me@myserver
+```
+
+Then open `http://127.0.0.1:4317/?token=<install token>` in your browser. The server prints that
+URL with `codeden --no-open` while a server is running (the token is also in
+`~/.codeden/install-token`). Leave network access off, or keep it loopback-only
+(`codeden network on --loopback-only`): the tunnel is the only way in, and CodeDen sees the
+connection as coming from the computer itself, exactly as if you were sitting at it. Anyone who
+can SSH in can already read that token, so the tunnel is no weaker a door than your SSH login.
+
+- `-N` runs the tunnel without a remote shell; forward another local port if 4317 is taken
+  (`-L 9000:127.0.0.1:4317`).
+- A phone, or anything that needs notifications or dictation, still needs HTTPS: use Tailscale
+  Serve (above) for that.
+- CodeDen ships no SSH tunnel daemon or relay; this is your own SSH client.
+
+## Headless machines
+
+`codeden serve` runs the server in the foreground without opening a browser (and without
+printing the sign-in URL), so it fits a server with no desktop. `codeden --no-open` does the
+same for the default command, and `codeden status`, `codeden stop`, `codeden password` and
+`codeden network` work without the UI. Reach it with an SSH tunnel, a VPN, or a proxy as above.
+
+
 ## What a plain http address can't do
 
 Network access serves CodeDen over plain `http://` (there's no certificate for an address like `192.168.1.20`). Phones only allow some features on secure (`https://`) pages, so on a phone or tablet:

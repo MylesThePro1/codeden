@@ -15,11 +15,13 @@ export {
 } from "./data-policy";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
+export * from "./grok";
 export * from "./image";
 export * from "./kiro";
 export * from "./model-api";
 export { ModelCatalog } from "./models";
 export * from "./opencode";
+export * from "./pi";
 export { isInWorkspace, isSecretPath, type PathContext } from "./policy/paths";
 export { isProviderLoginFile } from "./policy/provider-logins";
 export { readOnlyCommandDenial } from "./policy/read-only";

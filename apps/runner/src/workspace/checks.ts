@@ -5,6 +5,7 @@ import {
   type RunnerCommandResult,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
+import { runGameCheck } from "../game/check";
 import { cwdMissing } from "../git/exec";
 import type { ProcessSupervisor } from "../process/supervisor";
 import { planGradleCheck, probeJavaMajor } from "./gradle";
@@ -18,8 +19,10 @@ import { runMinecraftSmoke } from "./minecraft-smoke";
  * (`RunShellOptions.endTree`, which its result doesn't wait for); its timeout and `check.cancel`
  * always end it and free the session's slot. A Minecraft smoke check (#104) instead boots its
  * server argv without a shell, waits for the ready text and stops it on stdin, its whole tree
- * killed on any path (`minecraft-smoke.ts`). The server decides what runs, from the checks it
- * froze on the session; nothing here reads `.codeden/project.json`.
+ * killed on any path (`minecraft-smoke.ts`); a game check resolves a Godot/Unity/Unreal/Blender
+ * action to an argv and refuses it when the tool is absent (`game/check.ts`,
+ * `docs/game-toolchain.md`). The server decides what runs, from the checks it froze on the
+ * session; nothing here reads `.codeden/project.json`.
  */
 export class CheckRunner {
   private readonly running = new Map<string, AbortController>();
@@ -36,14 +39,18 @@ export class CheckRunner {
     if (this.running.has(cmd.sessionId)) {
       throw new CommandError("check_running", "A check is already running for this session");
     }
-    if (cmd.minecraft && cmd.command) {
+    const shapes = [cmd.command, cmd.minecraft, cmd.game].filter((s) => s !== undefined).length;
+    if (shapes > 1) {
       throw new CommandError(
         "check_invalid",
-        "A check is either a shell command or a Minecraft smoke check, not both",
+        "A check is one of a shell command, a Minecraft smoke check or a game check",
       );
     }
-    if (!cmd.minecraft && !cmd.command) {
-      throw new CommandError("check_invalid", "A check needs a command or a Minecraft smoke check");
+    if (shapes === 0) {
+      throw new CommandError(
+        "check_invalid",
+        "A check needs a command, a Minecraft smoke check or a game check",
+      );
     }
     const abort = new AbortController();
     this.running.set(cmd.sessionId, abort);
@@ -59,6 +66,16 @@ export class CheckRunner {
           timeoutMs: cmd.timeoutMs,
           signal: abort.signal,
           // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
+          env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
+        });
+      }
+      if (cmd.game) {
+        return await runGameCheck({
+          supervisor: this.supervisor,
+          cwd: cmd.cwd,
+          config: cmd.game,
+          timeoutMs: cmd.timeoutMs,
+          signal: abort.signal,
           env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
         });
       }

@@ -29,7 +29,9 @@ import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
+import { AzureDevOpsService, type AzureDevOpsServiceDeps } from "./forges/azure/service";
 import { createGitBroker, type GitBroker } from "./git-broker";
+import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
 import { GitLabService } from "./gitlab/gitlab-service";
@@ -95,11 +97,16 @@ import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
 import { AndroidToolchain } from "./toolchains/android";
+import { GameToolchain } from "./toolchains/game";
+import { IosToolchain } from "./toolchains/ios";
+import { LinuxToolchain } from "./toolchains/linux";
 import { MinecraftToolchain } from "./toolchains/minecraft";
+import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
+import { UploadStore } from "./uploads";
 import { billingFromSetup } from "./usage/billing";
 import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
@@ -159,6 +166,8 @@ export interface ServicesOptions {
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
   /** GitHub API transport and poll intervals (tests point them at a fake GitHub). */
   github?: Pick<GithubServiceDeps, "fetch" | "baseUrl" | "idleIntervalMs" | "activeIntervalMs">;
+  /** Azure DevOps read path transport and API version (tests point them at a fake Azure). */
+  azure?: Pick<AzureDevOpsServiceDeps, "fetch" | "apiVersion">;
   /** Automation clock, scheduler timings and file rescans (tests). */
   automations?: Pick<
     AutomationServiceDeps,
@@ -210,8 +219,16 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded distro/build/packaging/runtime probes for Linux toolchain projects. */
+  linuxToolchain: LinuxToolchain;
+  /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
+  webToolchain: WebToolchain;
+  /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
+  iosToolchain: IosToolchain;
   /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
   androidToolchain: AndroidToolchain;
+  /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
+  gameToolchain: GameToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -237,6 +254,8 @@ export interface AppServices {
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
+  /** Attachments uploaded in the app before the message that sends them. */
+  uploads: UploadStore;
   /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
   browser: BrowserService;
   /** Recorded app tests (#96): run, persist and list them. */
@@ -264,6 +283,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Azure DevOps, read-only: remote detection, repositories, PRs + builds, work items. */
+  azure: AzureDevOpsService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
   bitbucket: BitbucketService;
   /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
@@ -330,14 +351,30 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
       busy: homeSlots,
     });
+  // Gitea/Forgejo servers come from the Gitea CLI logins and from settings; one instance
+  // serves detection, sync and the read endpoints.
+  const gitea = new GiteaForges({
+    exec,
+    secrets: opts.secrets,
+    hosts: () => opts.settings.get().gitea.hosts,
+    fetch: opts.github?.fetch,
+  });
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
-  const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
+  const uploads = new UploadStore(opts.paths.uploads);
+  const artifacts = new ArtifactService(
+    opts.db,
+    opts.store,
+    opts.paths.artifacts,
+    uploads,
+    () => opts.settings.get().attachments,
+  );
   const outbox = new Outbox(opts.db, opts.store);
   const mcpTokens = new McpTokenStore(opts.db);
   const questions = new QuestionBroker({
@@ -430,6 +467,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
@@ -477,6 +515,7 @@ export function createServices(opts: ServicesOptions): AppServices {
         };
       }),
     onSlot: (id) => sessions?.onTurnSlot(id),
+    hasWork: (id) => !sessions || sessions.hasPendingTurn(id),
     ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),
     log: opts.log,
   });
@@ -616,6 +655,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -634,10 +674,13 @@ export function createServices(opts: ServicesOptions): AppServices {
         services.factory.itemForWork(projectId, kind, number),
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
+      takeIn: (projectId, kind, number) => services.factory.startWork(projectId, kind, number),
     }),
+    gitea,
     ...opts.github,
     log: opts.log,
   });
+  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
   const gitlab = new GitLabService({
     glab: new Glab({ exec }),
@@ -914,7 +957,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    linuxToolchain: new LinuxToolchain({ exec }),
+    webToolchain: new WebToolchain(),
+    iosToolchain: new IosToolchain({ exec }),
     androidToolchain: new AndroidToolchain({ exec }),
+    gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,
     sessionRepo,
     sessions,
@@ -942,6 +989,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     artifacts,
+    /** Attachments uploaded in the app before the message that sends them. */
+    uploads,
     browser,
     appTest: new AppTestService({
       runner: opts.runner,
@@ -1083,6 +1132,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    azure,
     bitbucket,
     gitlab,
     orchestration,

@@ -18,6 +18,7 @@ import {
   acpMcpServers,
   agentCan,
   findOption,
+  modeIds,
   modelsOf,
   optionValues,
   skippedNotice,
@@ -333,6 +334,7 @@ export class AcpSession implements ProviderSession {
         args: spec.args,
         label: spec.label,
         ...(spec.authMethod ? { authMethod: spec.authMethod } : {}),
+        ...(spec.authParams ? { authParams: spec.authParams } : {}),
         ...(spec.authGuard
           ? {
               authGuard: () =>
@@ -420,6 +422,8 @@ export class AcpSession implements ProviderSession {
     if (!want) return;
     const rpc = this.rpc;
     if (!rpc || !this.acpSession || want === this.mode) return;
+    // An agent that lists no modes has no mode to switch: it runs in its own default.
+    if (!this.config.spec.requireMode && modeIds(this.setup).length === 0) return;
     const next = await setMode(rpc, this.acpSession, this.setup, want);
     if (!next) {
       if (this.config.spec.requireMode) {

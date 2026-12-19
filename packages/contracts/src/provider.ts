@@ -500,6 +500,18 @@ export const SessionOptions = z.object({
    * approval, for example after a rebase (§11.2).
    */
   ownBranch: z.string().min(1).optional(),
+  /**
+   * The project's own GitHub repository, `owner/repo` (the one its `origin` is, which the
+   * project was detected from). Full's allow rule runs the `gh` writes that only change its
+   * issue and pull request pages (create, comment, edit, review, ready) without asking; every
+   * other repository, and every other gh write, keeps asking (§11.2).
+   */
+  ownRepo: z.string().min(1).optional(),
+  /**
+   * The project's default branch (its protected branch, usually `main`): a lease force-push
+   * never runs on it without asking, whatever the level below Unrestricted (§11.2).
+   */
+  defaultBranch: z.string().min(1).optional(),
   /** Start in plan mode where supported. */
   planMode: z.boolean().default(false),
   /**
@@ -526,6 +538,12 @@ export const SessionOptions = z.object({
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * The person allowed agent CLIs to use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`). Absent: a provider that would read such config
+   * from the workspace refuses to start in one that has it, and says how to allow it.
+   */
+  allowRepositoryAgentConfig: z.boolean().optional(),
   /**
    * True when the session's model is known to may train on what it is sent (#10, #94): the
    * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`

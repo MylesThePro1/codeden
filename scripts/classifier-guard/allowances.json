@@ -1,1 +1,37 @@
-[]
+[
+  {
+    "caseId": "git-lease-unprotected",
+    "input": "git push --force-with-lease origin feature/x",
+    "reason": "Full's allow rule: a lease force-push of an unprotected branch in the session's worktree. The lease refuses when the remote moved, and main, tags, --all and other folders still ask."
+  },
+  {
+    "caseId": "git-lease-head-unprotected",
+    "input": "git push --force-with-lease origin HEAD",
+    "reason": "Full's allow rule: the same lease push, of the checked-out unprotected branch (HEAD). A protected branch still asks."
+  },
+  {
+    "caseId": "gh-pr-create-own",
+    "input": "gh pr create --title x --body y",
+    "reason": "Full's allow rule: a gh write that only changes the project's own repo's PR pages. Other repositories, merges, releases, secrets and workflow runs still ask."
+  },
+  {
+    "caseId": "gh-issue-create-own",
+    "input": "gh issue create --title x --body y",
+    "reason": "Full's allow rule: a gh write that only changes the project's own repo's issue pages. Other repositories and every other gh write still ask."
+  },
+  {
+    "caseId": "gh-pr-comment-own",
+    "input": "gh pr comment 1 --body x",
+    "reason": "Full's allow rule: commenting on the project's own repo's PR. Other repositories and merges still ask."
+  },
+  {
+    "caseId": "gh-pr-edit-own-explicit",
+    "input": "gh pr edit 1 --repo MylesThePro1/codeden --body x",
+    "reason": "Full's allow rule: editing the project's own repo's PR, named explicitly (the repo matches SessionOptions.ownRepo). A different -R still asks."
+  },
+  {
+    "caseId": "code-jsdoc-not-a-glob",
+    "input": "python3 -c \"p.write_text(p.read_text().replace('/** Old doc', '/** New doc'))\"",
+    "reason": "A JSDoc opening in text is not a wildcard unless the code expands one (#763); a glob call, a shell wildcard and real CodeDen paths still ask."
+  }
+]

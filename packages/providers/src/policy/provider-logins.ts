@@ -10,7 +10,7 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
 
 /**
  * The agent CLIs' own logins (§11.2, §15): Claude Code's, Codex's, Antigravity CLI's, Gemini CLI's, OpenCode's,
- * Cursor CLI's, Kiro CLI's and the GitHub CLI's OAuth tokens and keys, kept as plain files in the user's
+ * Cursor CLI's, Grok Build's, Kiro CLI's, Pi's and the GitHub CLI's OAuth tokens and keys, kept as plain files in the user's
  * home. An agent that reads or copies one can take over the account, so reading, copying,
  * moving, archiving or searching one (or the folder that holds it) asks at every level, Full
  * included. Writing one already asks as a write outside the worktree. Their settings (Codex's
@@ -19,9 +19,9 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
  * Names alone are in `./login-names` (what `isSecretPath` knows). Here the session's home and
  * environment add the folders themselves and homes moved by a variable: `CODEX_HOME`,
  * `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, `XDG_DATA_HOME` (OpenCode, Kiro CLI), `XDG_CONFIG_HOME` and
- * `GH_CONFIG_DIR` (GitHub CLI, Cursor CLI), `CURSOR_CONFIG_DIR` and, on Windows, `APPDATA`
- * (`GitHub CLI`) and `LOCALAPPDATA` (Kiro CLI). A path may start with any of them
- * (`$CODEX_HOME/auth.json`, `%APPDATA%\…`).
+ * `GH_CONFIG_DIR` (GitHub CLI, Cursor CLI), `CURSOR_CONFIG_DIR`, `PI_CODING_AGENT_DIR` and, on
+ * Windows, `APPDATA` (`GitHub CLI`) and `LOCALAPPDATA` (Kiro CLI). A path may start with any of
+ * them (`$CODEX_HOME/auth.json`, `%APPDATA%\…`).
  */
 
 /** A verdict on an agent CLI's login, which every level asks about. */
@@ -55,6 +55,7 @@ function locations(ctx: PathContext, home: string): Record<string, string[]> {
     XDG_CONFIG_HOME: config,
     GH_CONFIG_DIR: set("GH_CONFIG_DIR", p.join(config[0] as string, "gh")),
     CURSOR_CONFIG_DIR: set("CURSOR_CONFIG_DIR", p.join(home, ".cursor")),
+    PI_CODING_AGENT_DIR: set("PI_CODING_AGENT_DIR", p.join(home, ".pi", "agent")),
     APPDATA: set("APPDATA", p.join(home, "AppData", "Roaming")),
     LOCALAPPDATA: set("LOCALAPPDATA", p.join(home, "AppData", "Local")),
   };
@@ -83,10 +84,12 @@ export function providerLoginFolders(ctx: PathContext): string[] {
     ...under("APPDATA", "GitHub CLI"),
     ...under("CURSOR_CONFIG_DIR"),
     ...under("XDG_CONFIG_HOME", "cursor"),
+    p.join(home, ".grok"),
     // Kiro CLI keeps its login in `data.sqlite3` (`auth_kv`) in its data folder.
     ...under("XDG_DATA_HOME", "kiro-cli"),
     p.join(home, "Library", "Application Support", "kiro-cli"),
     ...under("LOCALAPPDATA", "Kiro-Cli"),
+    ...under("PI_CODING_AGENT_DIR"),
   ];
   return folders.map((dir) => resolveAgainst(dir, ctx));
 }

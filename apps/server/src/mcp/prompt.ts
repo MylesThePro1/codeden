@@ -1,4 +1,4 @@
-import type { Project, ProjectGroup, Session } from "@codeden/contracts";
+import { onGithub, type Project, type ProjectGroup, type Session } from "@codeden/contracts";
 import { CODEDEN_HOME_RULE, rolePrompt } from "../services/orchestration/prompts";
 
 /** Name of CodeDen's MCP server inside agent sessions (tools appear as `codeden` tools). */
@@ -8,7 +8,7 @@ export const MCP_SERVER_NAME = "codeden";
 export type PromptSession = Pick<Session, "role" | "startedBy" | "worktreePath" | "autonomy">;
 
 /** The session's project, when it has one: GitHub projects get the pull request flow. */
-export type PromptProject = Pick<Project, "kind"> | null;
+export type PromptProject = Project | null;
 
 /**
  * The decisions that are the user's to make. Everything else an agent decides itself, states
@@ -70,7 +70,7 @@ function gitLines(session: PromptSession, project: PromptProject): string[] {
   const lines = [
     "- This worktree and its branch are yours: edit files, run the project's checks and commit as you go without asking, unless your brief says otherwise.",
   ];
-  if (project?.kind !== "github") return lines;
+  if (!project || !onGithub(project)) return lines;
   lines.push(
     session.startedBy.kind === "user"
       ? "- Open a pull request with `create_pull_request` when the user asks for one; otherwise offer it with `suggest_followups` instead of asking."

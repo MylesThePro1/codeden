@@ -19,7 +19,7 @@ export const AcpAgentSetting = z.object({
   label: z.string().trim().min(1).max(60),
   /** The executable to run, on PATH or a path. */
   command: z.string().trim().min(1).max(500),
-  /** Arguments that start its ACP server on stdio, e.g. `["--experimental-acp"]`. */
+  /** Arguments that start its ACP server on stdio, e.g. `["--acp"]`. */
   args: z.array(z.string().max(1000)).max(100).default([]),
   /**
    * Names of the environment variables the agent reads its credentials from. Their values

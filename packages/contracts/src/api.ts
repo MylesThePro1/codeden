@@ -19,6 +19,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { ForgeRemote } from "./forges";
 import { GitLabRepo } from "./gitlab";
 import { SetSessionGoal } from "./goal";
 import { ProjectGroupSharingPatch } from "./group-sharing";
@@ -76,6 +77,12 @@ export const CreateProjectRequest = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   defaultProvider: ProviderId.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
+  /**
+   * Create on Gitea when `origin` matched a configured Gitea/Forgejo server. Omitted: the forge
+   * detection found (GitHub, or Gitea when only a Gitea server matched; `detected.gitea` says
+   * which). Never applied to a remote outside the user's own Gitea servers.
+   */
+  forge: z.literal("gitea").optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 
@@ -86,6 +93,12 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /**
+   * The forge `origin` names (GitHub, Bitbucket or Azure DevOps), independent of the
+   * forge-specific fields beside it: the project model still keys off `github`/`bitbucket`
+   * until the issue-tracker seam lands (#720/#180).
+   */
+  forge: ForgeRemote.nullable().default(null),
   /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
   bitbucket: BitbucketRepo.nullable().default(null),
   /**
@@ -94,6 +107,12 @@ export const ProjectDetection = z.object({
    * project kind of its own (see `docs/gitlab.md`).
    */
   gitlab: GitLabRepo.nullable().default(null),
+  /**
+   * Gitea/Forgejo coordinates when `origin` is on one of the user's Gitea CLI servers (or a
+   * configured host): a suggestion the user picks in the project's settings, never applied on
+   * its own. Absent from older servers and when nothing matched.
+   */
+  gitea: GitHubRepo.nullable().optional(),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -799,9 +818,9 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `kiro`: Kiro CLI, `kiro-cli`), then `gh`,
- * `glab`, `git`, the browser, Node.js and `processes` (process listing, which leftover clean-up
- * depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `grok`: Grok Build, `grok`; `kiro`: Kiro
+ * CLI, `kiro-cli`; `pi`: Pi), then `gh`, `glab`, `git`, the browser, Node.js and `processes`
+ * (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -809,8 +828,11 @@ export const SetupToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
   "kiro",
+  "pi",
   "gh",
+  "glab",
   "glab",
   "git",
   "browser",
@@ -821,8 +843,8 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`; `kiro` runs `kiro-cli login`; `glab` runs
- * `glab auth login`).
+ * `agent login`; `antigravity` runs `agy login`; `grok` runs `grok login`; `kiro` runs
+ * `kiro-cli login`; `pi` runs `pi auth login`; `glab` runs `glab auth login`).
  */
 export const LoginToolId = z.enum([
   "claude",
@@ -830,7 +852,9 @@ export const LoginToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
   "kiro",
+  "pi",
   "gh",
   "glab",
 ]);

@@ -2,10 +2,17 @@ import { z } from "zod";
 import { AcpAgentSettings } from "./acp-agents";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
+import {
+  DEFAULT_ATTACHMENT_LIMIT_MB,
+  DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  MAX_ATTACHMENT_LIMIT_MB,
+  MAX_ATTACHMENT_TOTAL_LIMIT_MB,
+} from "./input";
 import { MemoryFlushSettings } from "./memory";
 import { TaskRoutingSettings } from "./model-providers";
 import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
+import { AppearanceSettings } from "./theme";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, KokoroModelId, WhisperModelId } from "./voice-api";
@@ -147,20 +154,28 @@ export type UiLanguage = z.infer<typeof UiLanguage>;
  */
 export const Settings = z.object({
   schemaVersion: z.literal(1).default(1),
-  appearance: z
-    .object({
-      theme: z.enum(["system", "dark", "light"]).default("dark"),
-      /**
-       * The web UI's language. The web app uses the browser's language as its initial
-       * default only; once the user picks one, this saved value wins.
-       */
-      language: UiLanguage.default("en"),
-    })
-    .prefault({}),
+  /** Light/dark mode, the theme of each mode, custom themes (see `theme.ts`) and the language. */
+  appearance: AppearanceSettings.extend({
+    /**
+     * The web UI's language. The web app uses the browser's language as its initial
+     * default only; once the user picks one, this saved value wins.
+     */
+    language: UiLanguage.default("en"),
+  }).prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */
   autonomy: z
     .object({
       default: AutonomyLevel.default("auto"),
+    })
+    .prefault({}),
+  /**
+   * Gitea/Forgejo instances whose remotes count as forge projects (§9), besides the public
+   * instances CodeDen knows (`gitea.com`, `codeberg.org`). Entries are URL authorities:
+   * `git.example.com`, or `git.example.com:3000` for a non-default port.
+   */
+  gitea: z
+    .object({
+      hosts: z.array(z.string().trim().min(1)).default([]),
     })
     .prefault({}),
   providers: z
@@ -188,8 +203,19 @@ export const Settings = z.object({
        * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
        * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
        * them, and starting a session on one is refused. Sessions already on one keep working.
+       *
+       * Antigravity CLI starts off: it reads a repository's own agent config, so a person turns
+       * it on once they mean to use it (Settings → Providers, or removing it from this list).
        */
-      disabled: z.array(ProviderId).default([]),
+      disabled: z.array(ProviderId).default(["antigravity"]),
+      /**
+       * Whether an agent CLI may use a repository's own agent config (`.agents/settings.json`,
+       * `.agents/hooks.json`, `.agents/mcp_config.json`): those can change its permissions, run
+       * hooks and start MCP servers, and anyone who can commit to the repository chooses them.
+       * Off: a session doesn't start in a workspace that has one, and the message names the
+       * files and how to allow it. On: the agent CLI reads them as it would.
+       */
+      repositoryAgentConfig: z.boolean().default(false),
       /** The Models.dev catalog used to suggest models for a provider. */
       catalog: z
         .object({
@@ -449,6 +475,16 @@ export const Settings = z.object({
        */
       prFeedback: z.boolean().default(true),
       /**
+       * Fix merge conflicts automatically when a merge is attempted: clicking Merge on a
+       * conflicting pull request, or a merge GitHub refuses for conflicts, starts its one
+       * merge-fix session (or rejoins the session already on its branch), which merges the
+       * base branch, resolves the conflicts and pushes. Every dispatch starts an agent
+       * session, which costs provider usage like any other turn. Off: the merge is attempted
+       * as before and GitHub's refusal is shown; conflicts are resolved by hand. The
+       * factory's own conflict repair is part of its merge checks and is unaffected.
+       */
+      autoMergeFix: z.boolean().default(true),
+      /**
        * Continue an agent session by itself after a turn fails for a passing reason: an
        * overloaded API or dropped connection (after 20 s, 90 s and 5 min, then it gives up) or
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.
@@ -504,6 +540,23 @@ export const Settings = z.object({
           idleMinutes: z.int().min(1).max(1440).nullable().default(null),
         })
         .prefault({}),
+    })
+    .prefault({}),
+  /**
+   * Files and images attached to a message in the app. Each is uploaded on its own and streamed
+   * to disk, so the limit bounds disk use, not memory. The agent gets the stored file's path: a
+   * larger limit lets bigger files reach its tools, it doesn't widen the model's context.
+   */
+  attachments: z
+    .object({
+      /** Largest file, in MB (1024 × 1024 bytes), that one attachment may be. */
+      maxFileMb: z.int().min(1).max(MAX_ATTACHMENT_LIMIT_MB).default(DEFAULT_ATTACHMENT_LIMIT_MB),
+      /** Largest total of one message's attachments, in MB; 0 means no total limit. */
+      maxTotalMb: z
+        .int()
+        .min(0)
+        .max(MAX_ATTACHMENT_TOTAL_LIMIT_MB)
+        .default(DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB),
     })
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
