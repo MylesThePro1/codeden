@@ -1,4 +1,4 @@
-import { MERGE_FIX_MAX_ROUNDS } from "@codeden/contracts";
+import { MERGE_FIX_MAX_ROUNDS, Settings } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
 
@@ -518,6 +518,51 @@ describe("autogo merge-conflict fixing (#130)", () => {
     const cold = env.coldMergeFix();
     expect(cold.latestForPr(P, n)?.id).toBe(second.mergeFix?.id);
     expect(cold.runForSession(author.id)?.id).toBe(second.mergeFix?.id);
+  });
+
+  it("a Merge GitHub refuses for conflicts starts exactly one fixer from the failure path", async () => {
+    const pr = env.gh.addPr(HEAD);
+    await env.service.syncNow(P);
+    expect(env.service.listPrs(P)[0]).toMatchObject({ number: pr.number, mergeable: "mergeable" });
+    // GitHub refuses the merge and then reports the PR conflicting, like a base that moved.
+    env.gh.mergeRefusals.push({
+      status: 409,
+      message: "Merge conflict",
+      after: () =>
+        env.gh.touch(pr.number, (i) => {
+          if (i.pr) i.pr.mergeable = "CONFLICTING";
+        }),
+    });
+    const res = await env.service.requestMerge(`${P}:${pr.number}`, { method: "squash" });
+    expect(res).toMatchObject({ merged: false, sha: null });
+    expect(res.mergeFix).toMatchObject({ state: "fixing", prNumber: pr.number });
+    expect(env.mergeFixStarts).toHaveLength(1);
+    expect(env.mergeFixStarts[0]?.workKey).toBe(`pr:${pr.number}`);
+    // A second click while it runs is a no-op: still one fixer.
+    const again = await env.service.requestMerge(`${P}:${pr.number}`, { method: "squash" });
+    expect(again.mergeFix?.id).toBe(res.mergeFix?.id);
+    expect(env.mergeFixStarts).toHaveLength(1);
+  });
+
+  it("does not start a fixer when the refused merge turns out mergeable", async () => {
+    const pr = env.gh.addPr(HEAD);
+    await env.service.syncNow(P);
+    env.gh.mergeRefusals.push({ status: 409, message: "Head branch was modified" });
+    await expect(
+      env.service.requestMerge(`${P}:${pr.number}`, { method: "squash" }),
+    ).rejects.toMatchObject({ code: "github_conflict" });
+    expect(env.mergeFixStarts).toHaveLength(0);
+  });
+
+  it("starts no fixer when automatic merge-fix is off, and shows the merge error", async () => {
+    env.settings = Settings.parse({ sessions: { autoMergeFix: false } });
+    const pr = env.gh.addPr(HEAD, {}, { mergeable: "CONFLICTING" });
+    await env.service.syncNow(P);
+    env.gh.mergeRefusals.push({ status: 409, message: "Merge conflict" });
+    await expect(
+      env.service.requestMerge(`${P}:${pr.number}`, { method: "squash" }),
+    ).rejects.toMatchObject({ code: "github_conflict" });
+    expect(env.mergeFixStarts).toHaveLength(0);
   });
 
   it("a rebase force-push is disclosed on the PR and flagged on the run", async () => {
