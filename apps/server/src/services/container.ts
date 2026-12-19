@@ -643,6 +643,7 @@ export function createServices(opts: ServicesOptions): AppServices {
         services.factory.itemForWork(projectId, kind, number),
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
+      takeIn: (projectId, kind, number) => services.factory.startWork(projectId, kind, number),
     }),
     gitea,
     ...opts.github,

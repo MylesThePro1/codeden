@@ -840,6 +840,13 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         if (project.killSwitch) {
           return Promise.reject(new Error("Factory kill switch is on"));
         }
+        if (req.kind === "pr") {
+          return Promise.reject(
+            new Error(
+              "The factory starts from issues, not pull requests: send the pull request to the PM instead.",
+            ),
+          );
+        }
         return delay({
           status: "tick_requested" as const,
           itemId: null,
