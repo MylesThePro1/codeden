@@ -369,7 +369,7 @@ describe("orchestration (§8): role sessions, digest, tools, notices, conflicts"
     expect(patched.body).toMatchObject({ model: "fake-2", effort: "high" });
     const meta = () =>
       h.server.services.sessionRepo.find(id)?.startMeta as { pendingConfig?: unknown };
-    expect(meta().pendingConfig).toEqual({ model: "fake-2", effort: "high" });
+    expect(meta().pendingConfig).toEqual({ model: "fake-2", effort: "high", modelMayTrain: false });
     await h.api("POST", `/sessions/${id}/messages`, { input: { text: "second" } });
     await waitUntil(async () => (meta().pendingConfig === undefined ? true : undefined));
     expect(SessionDetail.parse((await h.api("GET", `/sessions/${id}`)).body).session.model).toBe(
