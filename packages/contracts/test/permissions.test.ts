@@ -63,6 +63,17 @@ describe("permission levels (§11.2)", () => {
     expect(SessionOptions.safeParse({ ...base, artifactsDir: "" }).success).toBe(false);
   });
 
+  it("round-trips the allowance of a repository's agent config, and leaves it out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "auto" } as const;
+    expect(SessionOptions.parse(base).allowRepositoryAgentConfig).toBeUndefined();
+    const opts = SessionOptions.parse({ ...base, allowRepositoryAgentConfig: true });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.allowRepositoryAgentConfig).toBe(true);
+    expect(SessionOptions.safeParse({ ...base, allowRepositoryAgentConfig: "yes" }).success).toBe(
+      false,
+    );
+  });
+
   it("round-trips modelMayTrain, and leaves it out by default", () => {
     const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "full" } as const;
     expect(SessionOptions.parse(base).modelMayTrain).toBeUndefined();

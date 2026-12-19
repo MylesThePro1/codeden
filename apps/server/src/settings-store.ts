@@ -16,13 +16,24 @@ export class SettingsStore {
     const existed = existsSync(file);
     const { value, reset } = loadUserJsonFile(file, Settings);
     const previous = existed
-      ? (readJsonFile(file) as { worktrees?: { policy?: unknown } } | null)
+      ? (readJsonFile(file) as {
+          worktrees?: { policy?: unknown };
+          providers?: { repositoryAgentConfig?: unknown };
+        } | null)
       : null;
+    // A file written before Antigravity started off, and before the repository-config
+    // allowance existed: turn Antigravity off once. After the next save the allowance is in
+    // the file, so a person who turns Antigravity back on keeps it on.
+    const beforeAntigravityOff =
+      previous !== null && previous.providers?.repositoryAgentConfig === undefined;
+    if (beforeAntigravityOff && !value.providers.disabled.includes("antigravity")) {
+      value.providers.disabled.push("antigravity");
+    }
     if (previous?.worktrees && previous.worktrees.policy !== 2) {
       value.worktrees.cleanup = true;
       value.worktrees.afterDays = 1;
       writeJsonFile(file, value);
-    } else if (!existed) writeJsonFile(file, value);
+    } else if (!existed || beforeAntigravityOff) writeJsonFile(file, value);
     this.current = value;
     this.reset = reset;
   }

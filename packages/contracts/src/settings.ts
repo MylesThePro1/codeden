@@ -168,8 +168,19 @@ export const Settings = z.object({
        * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
        * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
        * them, and starting a session on one is refused. Sessions already on one keep working.
+       *
+       * Antigravity CLI starts off: it reads a repository's own agent config, so a person turns
+       * it on once they mean to use it (Settings → Providers, or removing it from this list).
        */
-      disabled: z.array(ProviderId).default([]),
+      disabled: z.array(ProviderId).default(["antigravity"]),
+      /**
+       * Whether an agent CLI may use a repository's own agent config (`.agents/settings.json`,
+       * `.agents/hooks.json`, `.agents/mcp_config.json`): those can change its permissions, run
+       * hooks and start MCP servers, and anyone who can commit to the repository chooses them.
+       * Off: a session doesn't start in a workspace that has one, and the message names the
+       * files and how to allow it. On: the agent CLI reads them as it would.
+       */
+      repositoryAgentConfig: z.boolean().default(false),
       /**
        * A project's own ordered model lists, by project id: they replace the role's list for
        * that project's sessions (the orchestrator has none: it belongs to no project).

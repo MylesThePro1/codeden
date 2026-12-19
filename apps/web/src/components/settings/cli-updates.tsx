@@ -93,7 +93,7 @@ function ProviderRow({
         </div>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-        {!ready && !off && (
+        {!ready && (
           <Link to="/setup" className="text-xs font-medium underline underline-offset-4">
             Open setup
           </Link>

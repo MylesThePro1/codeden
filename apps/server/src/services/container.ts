@@ -361,6 +361,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
       return {

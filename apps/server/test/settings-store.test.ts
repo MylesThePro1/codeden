@@ -187,3 +187,21 @@ describe("telling the user about a reset", () => {
     expect(a.id).not.toBe(b.id);
   });
 });
+
+describe("Antigravity starts off", () => {
+  it("turns it off once in a settings file from before the change, and keeps a later choice", () => {
+    writeFileSync(file, JSON.stringify({ appearance: { theme: "light" } }));
+    const store = new SettingsStore(file);
+    expect(store.get().providers.disabled).toContain("antigravity");
+    expect(store.get().providers.repositoryAgentConfig).toBe(false);
+
+    // The person turns it on: the next load keeps it on (the saved file has the allowance field).
+    store.update({ providers: { disabled: [] } });
+    expect(new SettingsStore(file).get().providers.disabled).toEqual([]);
+  });
+
+  it("leaves a file written after the change as it is", () => {
+    writeFileSync(file, JSON.stringify(Settings.parse({ providers: { disabled: [] } })));
+    expect(new SettingsStore(file).get().providers.disabled).toEqual([]);
+  });
+});

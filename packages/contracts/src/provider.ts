@@ -505,6 +505,12 @@ export const SessionOptions = z.object({
    */
   artifactsDir: z.string().min(1).optional(),
   /**
+   * The person allowed agent CLIs to use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`). Absent: a provider that would read such config
+   * from the workspace refuses to start in one that has it, and says how to allow it.
+   */
+  allowRepositoryAgentConfig: z.boolean().optional(),
+  /**
    * True when the session's model is known to may train on what it is sent (#10, #94): the
    * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
    * reads and ordinary work there ask at every level), because the classifier cannot tell a

@@ -298,6 +298,21 @@ export function ProviderSettings() {
         <CliUpdates />
       </div>
       <SettingsSection
+        title="Repository agent config"
+        description="A repository can carry agent config that changes an agent CLI's permissions, runs hooks and starts MCP servers. Only use it for repositories you trust."
+      >
+        <SettingRow
+          label="Use a repository's own agent config"
+          help="Off: a session doesn't start in a workspace that has .agents/settings.json, .agents/hooks.json or .agents/mcp_config.json, and says which files it found. On: the agent CLI reads them."
+        >
+          <Switch
+            aria-label="Use a repository's own agent config"
+            checked={settings.providers.repositoryAgentConfig}
+            onCheckedChange={(v) => update({ providers: { repositoryAgentConfig: v } })}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection
         title="Defaults per role"
         description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
       >

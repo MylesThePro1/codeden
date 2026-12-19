@@ -75,6 +75,11 @@ export interface LauncherDeps extends RunnerDeps {
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
+   * Whether agent CLIs may use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`); absent means no.
+   */
+  repositoryAgentConfig?: () => boolean;
+  /**
    * Idle suspension (#99, `Settings.sessions.providerIdle*`): minutes a session's process is
    * kept idle, and the roles never suspended. Absent: the runner's own defaults stand.
    */
@@ -717,6 +722,7 @@ export class SessionLauncher {
       ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(this.deps.repositoryAgentConfig?.() ? { allowRepositoryAgentConfig: true } : {}),
     });
   }
 

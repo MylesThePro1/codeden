@@ -111,7 +111,7 @@ Cursor's CLI asks before the tool calls its own rules gate, over its ACP server 
 
 Antigravity CLI uses `agy acp --process-per-session`. CodeDen selects `default` mode for normal work and handles each permission request over ACP. CodeDen never selects Auto or Accept Edits in the CLI.
 
-**Check your Antigravity permissions.** CodeDen can only review calls that reach it. If your settings allow actions without asking, set `toolPermission` to `strict` in `~/.gemini/antigravity-cli/settings.json`. CodeDen checks for incompatible presets and allow rules before starting and leaves your settings and deny rules in place. Review workspace hooks and MCP servers before trusting a project. They can run outside the flow of tool approvals.
+**Check your Antigravity permissions.** CodeDen can only review calls that reach it. If your settings allow actions without asking, set `toolPermission` to `strict` in `~/.gemini/antigravity-cli/settings.json`. CodeDen checks for incompatible presets and allow rules before starting and leaves your settings and deny rules in place. Review workspace hooks and MCP servers before trusting a project. They can run outside the flow of tool approvals. Antigravity CLI also starts off in Settings → Providers, and a session doesn't start in a workspace that carries `.agents/settings.json`, `.agents/hooks.json` or `.agents/mcp_config.json` until you allow a repository's agent config there.
 
 ### Agents' own allow-lists
 
