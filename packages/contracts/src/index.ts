@@ -2,6 +2,7 @@
  * @codeden/contracts: the shared, zod-typed language of CodeDen.
  * Everything that crosses a process or network boundary is defined here first.
  */
+export * from "./acp-agents";
 export * from "./agent-config";
 export * from "./agent-config-hooks";
 export * from "./agent-config-loaded";

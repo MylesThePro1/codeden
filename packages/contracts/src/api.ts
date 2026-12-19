@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcpSecretKey } from "./acp-agents";
 import { Usage } from "./agent-events";
 import { BitbucketRepo } from "./bitbucket";
 import { CheckRounds } from "./checks";
@@ -1031,6 +1032,11 @@ export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),
   keys: z.array(z.object({ key: SecretKey, set: z.boolean() })),
+  /**
+   * The env vars of registered ACP agents, and whether each has a value in the keychain.
+   * Values are never returned, and an agent's env var appears even when it is unset.
+   */
+  acpKeys: z.array(z.object({ key: AcpSecretKey, set: z.boolean() })).default([]),
 });
 export type SecretsStatus = z.infer<typeof SecretsStatus>;
 

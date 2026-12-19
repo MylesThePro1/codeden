@@ -255,6 +255,8 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    // The user's ACP agents, read afresh at each handshake and pushed again when they change.
+    acpAgents: () => settings.get().providers.acpAgents,
     worktreeRoots: () => resolveWorktrees(paths.home, settings.get().worktrees.directory).roots,
     // The user's routers, read afresh at each handshake and after each change (their keys
     // come from the keychain into the runner's memory, never a file).

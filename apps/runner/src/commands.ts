@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  AcpAgentSetting,
   McpLinkResponse,
   RouterRuntime,
   RunnerBackendId,
@@ -70,6 +71,8 @@ export interface RunnerCore {
   drain: (opts: { reason: string; timeoutMs?: number; exitWhenDrained?: boolean }) => void;
   /** Point the MCP proxy at an upstream; returns the agent-facing proxy URL. */
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
+  /** Register, update or remove the user's ACP agents (Settings → Providers). */
+  configureAcpAgents?: (agents: readonly AcpAgentSetting[]) => void;
   /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
   configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
   /** Apply the server's routers to the provider adapters (`provider.configure`). */
@@ -103,6 +106,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "runner.configure":
       core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
+      if (command.acpAgents) core.configureAcpAgents?.(command.acpAgents);
       if (command.worktreeRoots) core.worktreeRoots = [...command.worktreeRoots];
       return {
         mcpProxyUrl: core.configureMcp({
