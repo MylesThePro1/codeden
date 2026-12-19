@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ProjectDetection } from "./api";
 import { Project } from "./entities/project";
-import { ProjectCheck } from "./project-config";
+import { DevServerConfig, ProjectCheck } from "./project-config";
 import { ProjectTypeSuggestion } from "./project-type";
 
 /**
@@ -93,3 +93,37 @@ export type ProjectChecksResponse = z.infer<typeof ProjectChecksResponse>;
  */
 export const DeleteProjectFolderRequest = z.object({ confirmation: z.string().min(1) });
 export type DeleteProjectFolderRequest = z.infer<typeof DeleteProjectFolderRequest>;
+
+/**
+ * `GET /api/projects/:id/dev-server`: the project's dev server and setup commands from
+ * `.codeden/project.json` in its own folder, as a new session would freeze them, with what the
+ * folder suggests when they are empty. `valid` is false when the file is not valid JSON or not
+ * a valid config: the whole file is ignored until it is fixed, so the UI refuses to save over
+ * it. `sha256` identifies the file as read (null when missing), for an optimistic save.
+ */
+export const ProjectDevServerResponse = z.object({
+  devServer: DevServerConfig.nullable(),
+  setup: z.array(z.string()),
+  /** Detected from `package.json` scripts and the lockfile; only fills empty fields. */
+  suggestion: z.object({
+    command: z.string().nullable(),
+    setup: z.array(z.string()),
+  }),
+  problems: z.array(z.string()).default([]),
+  valid: z.boolean(),
+  sha256: z.string().nullable(),
+});
+export type ProjectDevServerResponse = z.infer<typeof ProjectDevServerResponse>;
+
+/**
+ * `PUT /api/projects/:id/dev-server`: save the dev server and setup commands (null or an
+ * empty list removes them; every other key of `.codeden/project.json` is kept). `expectedSha256`
+ * is the `sha256` last read: a file changed since then is refused (`409 project_config_changed`)
+ * rather than overwritten.
+ */
+export const UpdateProjectDevServerRequest = z.object({
+  devServer: DevServerConfig.nullable(),
+  setup: z.array(z.string().trim().min(1).max(2000)).max(32),
+  expectedSha256: z.string().nullable(),
+});
+export type UpdateProjectDevServerRequest = z.infer<typeof UpdateProjectDevServerRequest>;

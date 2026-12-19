@@ -25,6 +25,7 @@ import {
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
+  ProjectDevServerResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
   RecordDecisionRequest,
@@ -348,6 +349,12 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
         `/projects/${enc(id)}/project-type/apply`,
         { snippet, replaceChecks: replaceChecks ?? false },
         (v) => ProjectChecksResponse.parse(v),
+      ),
+    getProjectDevServer: (id) =>
+      get(`/projects/${enc(id)}/dev-server`, (v) => ProjectDevServerResponse.parse(v)),
+    saveProjectDevServer: (id, request) =>
+      call("PUT", `/projects/${enc(id)}/dev-server`, request, (v) =>
+        ProjectDevServerResponse.parse(v),
       ),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,
