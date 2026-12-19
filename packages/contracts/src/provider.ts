@@ -534,11 +534,18 @@ export const RuntimeResponse = z.discriminatedUnion("kind", [
     message: z.string().optional(),
     /** Who decided; default the user. CodeDen's own decisions are recorded as `policy`. */
     decidedBy: ApprovalDecider.optional(),
+    /**
+     * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+     * Recorded in the inbox resolution and the audit trail; the agent never sees it.
+     */
+    actor: z.string().min(1).max(100).optional(),
   }),
   z.object({
     kind: z.literal("answer"),
     /** Selected option labels and/or free text, keyed by question id. */
     answers: z.record(z.string(), z.array(z.string())),
+    /** The token label that answered, for a remote agent (#176); recorded like an approval's. */
+    actor: z.string().min(1).max(100).optional(),
   }),
   /** Withdraw the request (session stopping, request superseded). */
   z.object({ kind: z.literal("cancel") }),

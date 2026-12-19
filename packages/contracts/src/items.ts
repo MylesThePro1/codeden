@@ -183,9 +183,10 @@ export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 
 /**
  * Who decided an approval: the user, CodeDen's policy (an action the permission level allows,
- * or a denial in a session nobody is watching), or a PM.
+ * or a denial in a session nobody is watching), a PM, or a remote agent acting through one of
+ * the user's scoped tokens (#176; the inbox resolution names the token's label).
  */
-export const ApprovalDecider = z.enum(["user", "policy", "pm"]);
+export const ApprovalDecider = z.enum(["user", "policy", "pm", "remote"]);
 export type ApprovalDecider = z.infer<typeof ApprovalDecider>;
 
 /**
@@ -247,6 +248,11 @@ export const ApprovalRequestItem = z.object({
       reason: z.string(),
     })
     .optional(),
+  /**
+   * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+   * Kept on the item so the inbox resolution names it, like `decidedBy`.
+   */
+  actor: z.string().min(1).max(100).optional(),
 });
 
 /** One question in a `user_question` item. */
