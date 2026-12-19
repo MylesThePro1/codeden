@@ -36,7 +36,7 @@ export function ThreadActions({ session, running }: { session: Session; running:
           onClick={() => stop.mutate()}
           disabled={stop.isPending}
           aria-label="Stop turn"
-          title={`Stop the turn (${formatCombo(shortcut("stop").combo)})`}
+          title={`Stop the turn (${formatCombo(shortcut("stop").combo)} or ${formatCombo(shortcut("stopEsc").combo)})`}
         >
           <Square className="size-2.5! fill-current" /> Stop
         </Button>
