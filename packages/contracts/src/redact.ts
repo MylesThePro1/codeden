@@ -238,25 +238,6 @@ const keyValues: Rule = (text, mask) => {
   return { text: out + text.slice(last), count };
 };
 
-/** An extension that reads as a file's: short, starting with a letter (`ts`, `js`, `json5`). */
-const FILE_EXTENSION = /^[a-z][a-z0-9]{0,4}$/i;
-
-/**
- * Whether a dotted key names a file (`token.ts`, `/app/src/token.ts`) rather than a config
- * entry (`db.password`): its last dot is followed by a short extension, and its last word
- * doesn't name a secret (`api.token`, `secret.key`).
- */
-function fileKey(key: string): boolean {
-  const dot = key.lastIndexOf(".");
-  if (dot < 0 || !FILE_EXTENSION.test(key.slice(dot + 1))) return false;
-  const words = key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  return !secretWord(words.at(-1) ?? "", words.at(-2));
-}
-
 /**
  * An extension that reads as a file's: a short word starting with a letter (`ts`, `js`,
  * `json5`, `svelte`, `service`). A long word is a config key's segment (`token.generation`),
