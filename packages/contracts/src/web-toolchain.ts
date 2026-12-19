@@ -113,11 +113,105 @@ export type WebFrameworkProbe = z.infer<typeof WebFrameworkProbe>;
 export const WebDeployTarget = z.enum(["vercel", "netlify", "cloudflare", "firebase", "docker"]);
 export type WebDeployTarget = z.infer<typeof WebDeployTarget>;
 
+/** The front-end library layers detected from a project's manifest. */
+export const WebLibraryCategory = z.enum([
+  "animation",
+  "3d",
+  "charts",
+  "forms",
+  "typography",
+  "icons",
+  "images",
+  "state",
+  "data",
+]);
+export type WebLibraryCategory = z.infer<typeof WebLibraryCategory>;
+
+/** One library found in a layer, with the manifest entry that named it. */
+export const WebLibraryProbe = z.object({
+  category: WebLibraryCategory,
+  /** Package name found, e.g. `motion`, `three`, `recharts`. */
+  name: z.string().min(1),
+  evidence: z.array(z.string().min(1)).min(1),
+});
+export type WebLibraryProbe = z.infer<typeof WebLibraryProbe>;
+
+/** Design-to-code tools this slice can name. */
+export const DesignToCodeTool = z.enum(["figma"]);
+export type DesignToCodeTool = z.infer<typeof DesignToCodeTool>;
+
+/**
+ * - `configured`: the project's `.mcp.json` registers the tool's MCP server;
+ * - `not-configured`: nothing registers it there, and `reason` names what was looked for.
+ */
+export const DesignToCodeState = z.enum(["configured", "not-configured"]);
+export type DesignToCodeState = z.infer<typeof DesignToCodeState>;
+
+export const DesignToCodeReasonCode = z.enum([
+  "mcp-config-missing",
+  "mcp-config-invalid",
+  "figma-server-missing",
+  "figma-server-not-http",
+]);
+export type DesignToCodeReasonCode = z.infer<typeof DesignToCodeReasonCode>;
+
+/**
+ * Whether the project is wired to a design-to-code MCP server. Detection reads the project's
+ * `.mcp.json` only (user-scope servers in `~/.claude.json` are not probed); CodeDen never
+ * handles the tool's login - the MCP client signs in, and tokens stay in its own config.
+ */
+export const DesignToCodeProbe = z.object({
+  tool: DesignToCodeTool,
+  state: DesignToCodeState,
+  reason: DesignToCodeReasonCode.nullable(),
+  /** What was found, e.g. `.mcp.json (figma: http https://mcp.figma.com/mcp)`. */
+  evidence: z.array(z.string().min(1)),
+  /** Whether a Code Connect config (`figma.config.json`) is in the project. */
+  codeConnect: z.boolean(),
+});
+export type DesignToCodeProbe = z.infer<typeof DesignToCodeProbe>;
+
+/**
+ * - `none`: no DTCG token source;
+ * - `authored`: DTCG JSON tokens are in the project;
+ * - `build`: tokens plus Style Dictionary, so a build step can generate CSS variables,
+ *   Tailwind themes and native outputs.
+ */
+export const DesignTokensState = z.enum(["none", "authored", "build"]);
+export type DesignTokensState = z.infer<typeof DesignTokensState>;
+
+/** The design-token source a project has, and whether a generator is installed. */
+export const DesignTokensProbe = z.object({
+  state: DesignTokensState,
+  /** DTCG token files found, relative to the project folder (bounded scan). */
+  files: z.array(z.string()),
+  styleDictionary: z.boolean(),
+  evidence: z.array(z.string()),
+});
+export type DesignTokensProbe = z.infer<typeof DesignTokensProbe>;
+
+/** Deepest object nesting `isDtcgTokens` walks before giving up. */
+const DTCG_MAX_DEPTH = 8;
+
+/**
+ * Whether a parsed JSON value looks like a DTCG token tree: some object in it carries
+ * `$value` (a token) or `$type` (a typed group). Bounded by depth, so a huge document
+ * costs no more than `DTCG_MAX_DEPTH` levels of walking.
+ */
+export function isDtcgTokens(value: unknown, depth = 0): boolean {
+  if (depth > DTCG_MAX_DEPTH || typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return value.some((entry) => isDtcgTokens(entry, depth + 1));
+  const record = value as Record<string, unknown>;
+  if ("$value" in record || "$type" in record) return true;
+  return Object.values(record).some((entry) => isDtcgTokens(entry, depth + 1));
+}
+
 /**
  * One project's web toolchain report: the named overall state, the framework and package
- * manager it found, one row per pipeline stage, deploy markers and the reasons behind the
- * verdict. Probes read files only - no installs, downloads, builds or dev servers - and the
- * report is cached per project folder until refreshed.
+ * manager it found, one row per pipeline stage, the design-to-code and design-token probes,
+ * the front-end library layers, deploy markers and the reasons behind the verdict. Probes
+ * read files only - no installs, downloads, builds or dev servers - and the report is cached
+ * per project folder until refreshed.
  */
 export const WebToolchainReport = z.object({
   projectId: z.string(),
@@ -129,6 +223,10 @@ export const WebToolchainReport = z.object({
   packageManager: PackageManager.nullable(),
   /** One entry per stage id, in `WebToolchainStageId` order. */
   stages: z.array(WebToolchainStage),
+  designToCode: DesignToCodeProbe,
+  designTokens: DesignTokensProbe,
+  /** Libraries found per layer, in `WebLibraryCategory` order. */
+  libraries: z.array(WebLibraryProbe),
   deployTargets: z.array(WebDeployTarget),
   reasons: z.array(WebToolchainReason),
   /** When the probes last ran (epoch ms). */
