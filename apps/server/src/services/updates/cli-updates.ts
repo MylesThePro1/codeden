@@ -98,10 +98,11 @@ export class CliUpdateService {
     const toolId = parsed.data;
     let latest: string | null = null;
     let error: string | null = null;
-    if (!SELF_UPDATING.has(toolId)) {
-      // A tool without an npm package (self-updating ones return above) has no release to read.
-      const pkg = (CLI_PACKAGES as Partial<Record<CliTool, string>>)[toolId];
-      if (!pkg) return null;
+    const pkg =
+      toolId === "claude" || toolId === "codex" || toolId === "opencode"
+        ? CLI_PACKAGES[toolId]
+        : null;
+    if (pkg && !SELF_UPDATING.has(toolId)) {
       const channel = id === "claude" ? claudeChannel(this.deps.home) : "latest";
       const key = `${toolId}/${channel}`;
       let entry = this.cache.get(key);

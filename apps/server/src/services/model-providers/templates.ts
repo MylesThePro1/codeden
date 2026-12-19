@@ -259,7 +259,8 @@ const TEMPLATES = [
     kind: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
     status: "local",
-    notes: "Probed on localhost; no key. Nothing is downloaded or installed.",
+    notes:
+      "Probed on localhost; no key. Nothing is downloaded or installed. GPU offload is Ollama's own setting (OLLAMA_NUM_GPU or its model options).",
   },
   {
     id: "lmstudio",
@@ -267,7 +268,7 @@ const TEMPLATES = [
     kind: "openai-compatible",
     baseUrl: "http://127.0.0.1:1234/v1",
     status: "local",
-    notes: "Start its local server; no key.",
+    notes: "Start its local server; no key. Its GPU offload is set in LM Studio itself.",
   },
   {
     id: "vllm",
@@ -275,7 +276,8 @@ const TEMPLATES = [
     kind: "openai-compatible",
     baseUrl: "http://127.0.0.1:8000/v1",
     status: "local",
-    notes: "Its OpenAI-compatible server; no key unless you started it with one.",
+    notes:
+      "Its OpenAI-compatible server; no key unless you started it with one. GPU use is its own flags (--gpu-memory-utilization, --tensor-parallel-size).",
   },
   {
     id: "sglang",
@@ -291,7 +293,8 @@ const TEMPLATES = [
     kind: "openai-compatible",
     baseUrl: "http://127.0.0.1:8080/v1",
     status: "local",
-    notes: "`llama-server`'s OpenAI-compatible endpoint; no key.",
+    notes:
+      "`llama-server`'s OpenAI-compatible endpoint; no key. `-ngl` offloads layers to the GPU.",
   },
 ] as const;
 

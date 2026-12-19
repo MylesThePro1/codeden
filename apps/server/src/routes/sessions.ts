@@ -142,7 +142,7 @@ export function sessionRoutes(s: AppServices, installToken: string) {
       )
       // The queued-message tray. Each answers 409 `already_sent` once delivery took the message.
       .get("/:id/queue", (c) => {
-        const body: QueuedMessageList = { messages: s.queue.list(c.req.param("id")) };
+        const body: QueuedMessageList = s.queue.list(c.req.param("id"));
         return c.json(body);
       })
       .patch("/:id/queue/:messageId", jsonBody(EditQueuedMessageRequest), (c) =>

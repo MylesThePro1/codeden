@@ -11,7 +11,7 @@
       "**",
       "!**/dist",
       "!apps/server/drizzle",
-      "!apps/server/test/fixtures/web-toolchain/broken",
+      "!apps/server/test/fixtures/web-toolchain/broken/package.json",
       "!**/*.gen.ts",
       "!pnpm-lock.yaml",
       "!**/*.md"

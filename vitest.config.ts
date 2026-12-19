@@ -73,6 +73,7 @@ const SERVER_FRESH = needsFreshModules("apps/server").filter(
  */
 const RUNNER_WORKTREE_TESTS = [
   "test/workspace.test.ts",
+  "test/workspace-cleanup.test.ts",
   "test/workspace-fork.test.ts",
   "test/workspace-remove.test.ts",
   "test/workspace-clone.test.ts",

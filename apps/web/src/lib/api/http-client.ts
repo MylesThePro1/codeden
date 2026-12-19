@@ -20,10 +20,12 @@ import {
   GitCommitResponse,
   GitPushResponse,
   GitStatusResponse,
+  GpuProbe,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
   IosToolchainResponse,
+  LinuxToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   MinecraftToolchainResponse,
@@ -296,6 +298,13 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/toolchain/minecraft${qs}`, (v) => MinecraftToolchainResponse.parse(v));
     },
+    getLinuxToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/linux${qs}`, (v) => LinuxToolchainResponse.parse(v));
+    },
     getIosToolchain: (o) =>
       get(`/toolchain/ios${o?.refresh ? "?refresh=1" : ""}`, (v) => IosToolchainResponse.parse(v)),
     getAndroidToolchain: (o) => {
@@ -343,6 +352,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
     getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
+    getGpu: (o) => get(`/system/gpu${o?.refresh ? "?refresh=1" : ""}`, (v) => GpuProbe.parse(v)),
     async completeSetup() {
       await post("/setup/complete");
     },

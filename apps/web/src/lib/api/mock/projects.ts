@@ -157,6 +157,11 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
                   defaultBranch: "main",
                 }
               : null,
+            forge: github
+              ? { kind: "github", owner: github.owner, repo: github.repo }
+              : bitbucket
+                ? { kind: "bitbucket", workspace: bitbucket.workspace, repo: bitbucket.repo }
+                : null,
             bitbucket: bitbucket
               ? {
                   workspace: bitbucket.workspace,

@@ -1,6 +1,6 @@
 import { type InboxItem, inboxAttempts } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
-import { RotateCcw, X } from "lucide-react";
+import { RotateCcw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
@@ -10,9 +10,11 @@ import { useSession } from "@/lib/queries";
 /**
  * A worktree/container removal that kept failing (§9, #128): Retry now archives again, which
  * removes at once (and resolves this item when it works); Cancel stops the server's bounded
- * automatic retries. The state line reads the session's persisted cleanup state — attempts,
- * next retry time, cancelled — never a promise the server doesn't keep. A container kept for
- * unpushed work has no such state; its item body already says what to do.
+ * automatic retries. A permanent refusal (unpushed commits, undeclared ignored files) also
+ * offers Release anyway, which archives with force. The state line reads the session's
+ * persisted cleanup state — attempts, next retry time, cancelled, permanent — never a promise
+ * the server doesn't keep. A container kept for unpushed work has no such state; its item body
+ * already says what to do.
  */
 export function CleanupFailedActions({
   item,
@@ -65,18 +67,35 @@ export function CleanupFailedActions({
     onSuccess: () => toast.success("Automatic removal retries cancelled"),
   });
   const pending = busy || removeAgain.isPending || cancel.isPending;
+  const permanent = cleanup?.permanent === true || item.permanent === true;
   const state = cleanup?.cancelled
     ? "Removal cancelled — CodeDen won't retry automatically."
-    : cleanup?.nextRetryAt
-      ? `Retrying automatically: attempt ${attempts} failed. Next try ${until(cleanup.nextRetryAt)}.`
-      : cleanup
-        ? `Failed after ${attempts} attempt${attempts === 1 ? "" : "s"} — automatic retries have stopped.`
-        : null;
+    : permanent
+      ? "This won't clear by retrying: fix what the item names, then Retry now."
+      : cleanup?.nextRetryAt
+        ? `Retrying automatically: attempt ${attempts} failed. Next try ${until(cleanup.nextRetryAt)}.`
+        : cleanup
+          ? `Failed after ${attempts} attempt${attempts === 1 ? "" : "s"} — automatic retries have stopped.`
+          : null;
   return (
     <>
       <Button size="sm" onClick={() => removeAgain.mutate(false)} disabled={pending}>
         <RotateCcw /> {removeAgain.isPending ? "Removing…" : "Retry now"}
       </Button>
+      {permanent && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            // The item body names exactly what goes: this deletes the worktree as it is.
+            if (window.confirm("Release the worktree anyway? What the item lists is deleted."))
+              removeAgain.mutate(true);
+          }}
+          disabled={pending}
+        >
+          <Trash2 /> Release anyway
+        </Button>
+      )}
       {cleanup && !cleanup.cancelled && (
         <Button size="sm" variant="outline" onClick={() => cancel.mutate()} disabled={pending}>
           <X /> {cancel.isPending ? "Cancelling…" : "Cancel"}
