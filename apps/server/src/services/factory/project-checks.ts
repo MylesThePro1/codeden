@@ -143,7 +143,7 @@ async function runFrozenChecks(
   running: Running,
 ): Promise<{ ok: boolean; detail: string } | null> {
   const ticket = ctx.lanes.take(project.id, (place) => {
-    running.place = place;
+    running.place = place.project;
   });
   try {
     if (!(await ticket.granted)) return null;

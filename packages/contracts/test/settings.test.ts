@@ -392,6 +392,22 @@ describe("Settings.attachments", () => {
   });
 });
 
+describe("Settings.limits", () => {
+  it("lets Automatic pick the build lanes by default, so older settings files still load", () => {
+    expect(defaultSettings().limits).toEqual({ buildLanes: "auto" });
+    expect(Settings.parse({ worktrees: { cleanup: false } }).limits.buildLanes).toBe("auto");
+  });
+
+  it("round-trips a lane count and rejects nonsense", () => {
+    const parsed = Settings.parse({ limits: { buildLanes: 3 } });
+    expect(parsed.limits.buildLanes).toBe(3);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(Settings.safeParse({ limits: { buildLanes: 0 } }).success).toBe(false);
+    expect(Settings.safeParse({ limits: { buildLanes: 1.5 } }).success).toBe(false);
+    expect(Settings.safeParse({ limits: { buildLanes: "many" } }).success).toBe(false);
+  });
+});
+
 describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
     expect(defaultSettings().sessions).toEqual({

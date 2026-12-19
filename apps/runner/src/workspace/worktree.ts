@@ -15,6 +15,7 @@ import { git, gitOk, isWorkTree } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import type { ProcessSupervisor } from "../process/supervisor";
 import { endProcessesInside } from "../process/worktree-processes";
+import { buildCacheProcessEnv } from "./build-cache";
 import { prepareClone } from "./clone";
 import { PROJECT_CONFIG_PATH, readProjectConfig } from "./project-config";
 import { recoverCheckout } from "./recovery";
@@ -291,6 +292,7 @@ export async function prepareWorkspace(
       commands,
       supervisor: ctx.supervisor,
       emit: ctx.emit,
+      env: buildCacheProcessEnv(cmd.buildCache, ctx.home),
     });
   }
   if (!held) return { ...target, config, setup };

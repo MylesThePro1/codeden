@@ -213,10 +213,19 @@ describe("project checks contracts", () => {
       outcome: "continuing",
     };
     expect(roundTrip(CheckRunData, data)).toEqual(data);
-    const waiting = { ...data, waiting: 2 };
+    const waiting = { ...data, waiting: 2, globalWaiting: { ahead: 3, lanes: 2 } };
     delete (waiting as { outcome?: unknown }).outcome;
-    expect(roundTrip(CheckRunData, waiting).waiting).toBe(2);
+    expect(roundTrip(CheckRunData, waiting)).toMatchObject({
+      waiting: 2,
+      globalWaiting: { ahead: 3, lanes: 2 },
+    });
     expect(CheckRunData.safeParse({ ...data, waiting: 0 }).success).toBe(false);
+    expect(
+      CheckRunData.safeParse({ ...data, globalWaiting: { ahead: -1, lanes: 2 } }).success,
+    ).toBe(false);
+    expect(CheckRunData.safeParse({ ...data, globalWaiting: { ahead: 0, lanes: 0 } }).success).toBe(
+      false,
+    );
     const item = roundTrip(Item, {
       id: "checks-t1",
       kind: "notice",

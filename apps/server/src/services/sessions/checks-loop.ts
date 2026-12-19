@@ -22,6 +22,7 @@ import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import type { RunnerPort } from "../runner-port";
+import { buildCacheEnv } from "./build-cache";
 import type { BuildLanes, BuildLaneTicket } from "./build-lanes";
 import { cardMessage, checksMessage, failingChecks, loopSkipReason } from "./checks";
 import type { SessionRepo } from "./repo";
@@ -177,18 +178,23 @@ export class ChecksLoop {
       // them, across its sessions and the factory's gate, and the rest wait in line.
       if (projectId !== null) {
         ticket = this.deps.lanes.take(projectId, (place) => {
-          run.data.waiting = place;
+          run.data.waiting = place.project;
+          run.data.globalWaiting = place.global
+            ? { ahead: place.ahead, lanes: place.lanes }
+            : undefined;
           this.card(sessionId, run);
         });
         run.ticket = ticket;
         const granted = await ticket.granted;
         run.data.waiting = undefined;
+        run.data.globalWaiting = undefined;
         if (!granted || run.outcome) return;
       }
       for (const [index, check] of commands.entries()) {
         if (run.outcome) return;
         this.setCheck(sessionId, run, index, { status: "running" });
         const timeoutMs = checkTimeoutMs(check);
+        const buildCache = buildCacheEnv(project ?? null);
         let result: CheckResult;
         try {
           const r = await this.deps.runnerOf(sessionId).request(
@@ -205,6 +211,7 @@ export class ChecksLoop {
                   : { command: check.command }),
               timeoutMs,
               ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+              ...(buildCache ? { buildCache } : {}),
             },
             timeoutMs + RUNNER_MARGIN_MS,
           );
@@ -298,6 +305,7 @@ export class ChecksLoop {
       run.ticket?.release();
       run.ticket = undefined;
       run.data.waiting = undefined;
+      run.data.globalWaiting = undefined;
     }
     run.data.checks = run.data.checks.map((c) =>
       c.status === "pending" || c.status === "running"

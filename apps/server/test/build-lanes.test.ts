@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BuildLanes } from "../src/services/sessions/build-lanes";
+import { automaticBuildLanes, BuildLanes } from "../src/services/sessions/build-lanes";
 
 /** Heavy-build admission (`maxConcurrentBuilds`), shared by session checks and the factory gate. */
 describe("build lanes", () => {
@@ -9,8 +9,8 @@ describe("build lanes", () => {
     const first = lanes.take("p");
     expect(await first.granted).toBe(true);
     const places: number[] = [];
-    const second = lanes.take("p", (n) => places.push(n));
-    const third = lanes.take("p", (n) => places.push(n));
+    const second = lanes.take("p", (p) => places.push(p.project));
+    const third = lanes.take("p", (p) => places.push(p.project));
     expect(places).toEqual([1, 2]);
     // Another project has its own line.
     const other = lanes.take("q");
@@ -36,5 +36,15 @@ describe("build lanes", () => {
     // Releasing twice is harmless.
     fourth.release();
     fourth.release();
+  });
+
+  it("Automatic keeps a core for the server and UI, and never promises memory it lacks", () => {
+    const GB = 1024 ** 3;
+    // cores - 1, so the server, UI and OS keep one (five on a six-core box).
+    expect(automaticBuildLanes({ cores: 6, freeBytes: 32 * GB })).toBe(5);
+    // Two lanes at least on a small machine, so one project's factory is not starved.
+    expect(automaticBuildLanes({ cores: 2, freeBytes: 32 * GB })).toBe(2);
+    // Nearly out of memory: one lane, however many cores.
+    expect(automaticBuildLanes({ cores: 16, freeBytes: 512 * 1024 ** 2 })).toBe(1);
   });
 });

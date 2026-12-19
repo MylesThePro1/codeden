@@ -5,6 +5,7 @@ import {
   CheckRunData,
   MinecraftSmokeConfig,
   type SessionChecks,
+  Settings,
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -183,6 +184,79 @@ describe("keep going until checks pass (#371)", () => {
     await until(() => c.card(b, second)?.data.waiting === undefined);
     await until(c.hanging);
     expect(c.checkRuns()).toEqual(["pnpm typecheck", "pnpm typecheck"]);
+  });
+
+  it("caps heavy builds machine-wide, fairly between projects, and shows the global place", async () => {
+    // A fresh env with two machine-wide lanes.
+    await c.close();
+    c = createChecksEnv({ settings: () => Settings.parse({ limits: { buildLanes: 2 } }) });
+    // Both projects allow two builds of their own: the machine-wide budget is what binds.
+    const allow = (path: string) => {
+      mkdirSync(join(path, ".codeden"), { recursive: true });
+      writeFileSync(
+        join(path, ".codeden", "project.json"),
+        JSON.stringify({ maxConcurrentBuilds: 2 }),
+      );
+    };
+    allow(c.env.githubProject.path);
+    allow(c.env.localProject.path);
+    c.script.set("pnpm typecheck", ["hang"]);
+
+    // Two runs of project A fill the machine's two lanes.
+    const a1 = c.newSession();
+    c.turn(a1, user("a1"));
+    await until(() => c.checkRuns().length === 1);
+    const a2 = c.newSession();
+    c.turn(a2, user("a2"));
+    await until(() => c.checkRuns().length === 2);
+
+    // A's next two and B's two wait, in the machine-wide line as well as their own.
+    const a3 = c.newSession();
+    const a3Turn = c.turn(a3, user("a3"));
+    const a4 = c.newSession();
+    const a4Turn = c.turn(a4, user("a4"));
+    const b1 = c.newSession(CHECKS, c.env.localProject.id);
+    const b1Turn = c.turn(b1, user("b1"));
+    const b2 = c.newSession(CHECKS, c.env.localProject.id);
+    const b2Turn = c.turn(b2, user("b2"));
+    await until(() => c.card(b2, b2Turn)?.data.waiting === 2);
+    // Projects take turns from where the last lane went (A): B, A, B, A.
+    expect(c.card(b1, b1Turn)?.data.globalWaiting).toEqual({ ahead: 0, lanes: 2 });
+    expect(c.card(a3, a3Turn)?.data.globalWaiting).toEqual({ ahead: 1, lanes: 2 });
+    expect(c.card(b2, b2Turn)?.data.globalWaiting).toEqual({ ahead: 2, lanes: 2 });
+    expect(c.card(a4, a4Turn)?.data.globalWaiting).toEqual({ ahead: 3, lanes: 2 });
+    expect(c.card(b2, b2Turn)?.item.message).toBe("Waiting for a build slot (2 ahead, 2 lanes)");
+
+    // Both lanes free: the turn-taking gives them to A's next and B's next, not to A's second.
+    await c.sessions.interrupt(a1);
+    await c.sessions.interrupt(a2);
+    await until(() => c.card(a3, a3Turn)?.data.waiting === undefined);
+    await until(() => c.card(b1, b1Turn)?.data.waiting === undefined);
+    expect(c.card(a4, a4Turn)?.data.waiting).toBe(1);
+    expect(c.card(b2, b2Turn)?.data.waiting).toBe(1);
+    expect(c.checkRuns()).toHaveLength(4);
+
+    // Stopping a waiting run takes it out of the line, card and all.
+    await c.sessions.interrupt(b2);
+    expect(c.card(b2, b2Turn)?.data.outcome).toBe("stopped");
+    expect(c.card(b2, b2Turn)?.data.waiting).toBeUndefined();
+    expect(c.card(b2, b2Turn)?.data.globalWaiting).toBeUndefined();
+  });
+
+  it("gives a check the shared build caches its project opted into", async () => {
+    const project = c.env.githubProject;
+    mkdirSync(join(project.path, ".codeden"), { recursive: true });
+    writeFileSync(
+      join(project.path, ".codeden", "project.json"),
+      JSON.stringify({ sharedCargoTarget: true, gradleBuildCache: true }),
+    );
+    const id = c.newSession();
+    c.turn(id, user("x"));
+    await until(() => c.calls.some((r) => r.name === "check.run"));
+    const run = c.calls.find((r) => r.name === "check.run");
+    expect(run).toMatchObject({
+      buildCache: { projectId: project.id, cargo: true, gradle: true },
+    });
   });
 
   it("marks a card a restart left running as interrupted", async () => {

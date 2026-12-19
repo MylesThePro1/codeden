@@ -107,10 +107,15 @@ export const CheckRunData = z.object({
   maxRounds: CheckRounds,
   checks: z.array(CheckResult).min(1),
   /**
-   * Where it waits for a build slot, when the project limits how many checks run at once
-   * (`maxConcurrentBuilds`): 1 is next. Absent once it runs.
+   * Its place in the project's build line, when it waits for one (`maxConcurrentBuilds`):
+   * 1 is next. Absent once it runs.
    */
   waiting: z.int().positive().optional(),
+  /**
+   * The machine-wide build line (`limits.buildLanes`, #100) when every lane is taken: how many
+   * runs are ahead of it in the fair order, and how many lanes run at once across all projects.
+   */
+  globalWaiting: z.object({ ahead: z.int().nonnegative(), lanes: z.int().positive() }).optional(),
   /** Set once the run has ended. */
   outcome: CheckRunOutcome.optional(),
 });
