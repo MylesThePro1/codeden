@@ -1,6 +1,8 @@
 # Remote agents: scoped tokens
 
-CodeDen can give an external agent its own **scoped token**, so an agent acting for you (Claude Code, Codex, a ChatGPT-style MCP client) can see what CodeDen is doing and act on your inbox while you're away from the computer. CodeDen ships the endpoint, the tokens and this document: **no relay, no cloud service, no mobile app**. The agent reaches your computer through a network path you already control, or through `127.0.0.1` when it runs on the same machine.
+CodeDen can give an external agent its own **scoped token**, so an agent acting for you (Claude Code, Codex, a ChatGPT-style MCP client) can see what CodeDen is doing and act on your inbox while you're away from the computer. CodeDen ships the endpoint, the tokens and this document: **no relay, no cloud service, no mobile app**.
+
+**The main case is an agent on your own computer** (Claude Code with its remote-control feature, Codex desktop, or any local agent you drive from your phone through its vendor's own remote session): it reaches CodeDen on `127.0.0.1`, so no tunnel or VPN is involved at all. The token is still scoped and audited there, because several agent processes and contexts share one PC. A network path you already control (LAN, Tailscale/VPN, or your own HTTPS tunnel) only matters for the secondary case, an agent running on another machine.
 
 The endpoint is an MCP server (Streamable HTTP) at `/remote/mcp`, separate from CodeDen's internal `/mcp` (which stays loopback-only and takes session tokens).
 
@@ -106,18 +108,19 @@ url = "http://127.0.0.1:4317/remote/mcp"
 http_headers = { Authorization = "Bearer cda_…" }
 ```
 
-**ChatGPT desktop and other MCP clients**: add a remote MCP server/connector with the URL your tunnel exposes and the bearer header, where the client lets you set headers. Many hosted clients require OAuth instead, which CodeDen does not implement in this version: if the app can't send an `Authorization` header, run a small local MCP bridge on the computer that adds it, or ask the agent on your computer to use CodeDen's tools itself. CodeDen makes no assumptions about a specific client's UI; the transport is standard Streamable HTTP.
+**ChatGPT desktop and other MCP clients**: add a remote MCP server/connector with `http://127.0.0.1:4317/remote/mcp` (or your HTTPS tunnel URL when the client runs elsewhere) and the bearer header, where the client lets you set headers. Many hosted clients require OAuth instead, which CodeDen does not implement in this version: if the app can't send an `Authorization` header, run a small local MCP bridge on the computer that adds it. A cloud-only chat with no runtime on your PC is out of scope (see "Reaching your computer"). CodeDen makes no assumptions about a specific client's UI; the transport is standard Streamable HTTP.
 
 Start with a read-only request (`list_projects` or `list_inbox`) to check the connection before giving the agent `control`.
 
 ## Reaching your computer
 
-CodeDen binds `127.0.0.1` by default. The opt-in network listener (network access) is what lets another device connect; this feature adds no listener of its own.
+CodeDen binds `127.0.0.1` by default. This feature adds no listener: an agent on the same computer needs nothing else, and one on another device rides the existing opt-in network listener (network access).
 
-- **Same computer** (the agent runs on the PC): use `http://127.0.0.1:4317/remote/mcp`. Nothing else is needed.
-- **Tailscale (recommended)**: install it on the computer and the device, sign both into the same tailnet, and use the computer's `100.x.y.z` address shown in Settings › Network access. Keep **Funnel off**: CodeDen is for your devices, not the public internet.
-- **Your own VPN or LAN**: the same address list works over WireGuard, your router's VPN or Wi-Fi. Guest networks often isolate devices.
+- **Same computer (the main case)**: the agent runs on the PC (Claude Code's remote control, Codex desktop, a local bridge) and uses `http://127.0.0.1:4317/remote/mcp`. No tunnel, VPN or network access setting is needed. Several agent processes share the PC, which is why the token is still scoped, labelled and audited.
+- **Agent on another device**: turn network access on (Settings › Network access) and allow remote tokens, then use an address that device can reach. Over your own VPN, Tailscale is the easiest: install it on both devices, sign into the same tailnet, and use the computer's `100.x.y.z` address shown in Settings › Network access. Keep **Funnel off**: CodeDen is for your devices, not the public internet. WireGuard, your router's VPN or the LAN work the same way; guest networks often isolate devices.
 - **HTTPS through a tunnel or reverse proxy**: CodeDen does not terminate TLS. Put Tailscale Serve, Cloudflare Tunnel or your own proxy in front of `127.0.0.1:4317`; the proxy owns the certificate. For a proxy on this computer, add its address once with `codeden network origin add https://<host>[:port]` and consider `codeden network on --loopback-only` (see [remote-access.md](remote-access.md)).
+
+**Out of scope: cloud-only chat.** A ChatGPT or Claude web app with no runtime on your PC cannot reach a home computer without a public relay, and CodeDen ships none. Use an agent that runs on your machine (or your own tunnel and a client that can send an `Authorization` header).
 
 > **Plain http is not private.** Over LAN or a plain tunnel, anything on the path can read the bearer token and the answers. Use a VPN, or HTTPS through a proxy you control. Never forward CodeDen's port on your router to the internet.
 >
