@@ -61,6 +61,7 @@ export * from "./input";
 export * from "./ios-toolchain";
 export * from "./issue-tracker";
 export * from "./items";
+export * from "./linux-toolchain";
 export * from "./mcp-status";
 export * from "./memory";
 export * from "./merge-fix";
