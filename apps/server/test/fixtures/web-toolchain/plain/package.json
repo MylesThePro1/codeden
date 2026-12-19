@@ -1,0 +1,6 @@
+{
+  "name": "plain",
+  "scripts": {
+    "test": "node --test"
+  }
+}
