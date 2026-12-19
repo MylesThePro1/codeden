@@ -2,17 +2,41 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import type { RecoveryPoint, RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
+import type {
+  ProjectCleanup,
+  RecoveryPoint,
+  RunnerCommandOf,
+  RunnerCommandResult,
+  WorkspaceBlockerCode,
+} from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { snapshotTree } from "../git/checkpoints";
-import { git, gitText } from "../git/exec";
-import { currentBranch } from "../git/ops";
+import { git, gitText, splitNul } from "../git/exec";
+import { currentBranch, defaultBranch } from "../git/ops";
+import { classifyIgnored } from "./ignored";
 import { isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
 import { worktreeState } from "./worktree-state";
 
 type Inspect = RunnerCommandOf<"workspace.inspect">;
 type Result = RunnerCommandResult<"workspace.inspect">;
 const refuse = (why: string) => new CommandError("workspace_protected", why);
+/** The checkout moved under the release: a later attempt can find it settled. */
+const changed = (why: string) => new CommandError("workspace_changed", why);
+const EMPTY_CLEANUP: ProjectCleanup = { teardown: [], disposable: [] };
+/** The head as a person reads it in a message. */
+const short = (sha: string) => sha.slice(0, 12);
+/** Every entry, up to a readable length, then how many were left out. */
+function names(list: readonly string[]): string {
+  let shown = "";
+  let count = 0;
+  for (const name of list) {
+    const next = shown ? `${shown}, ${name}` : name;
+    if (next.length > 1_500) break;
+    shown = next;
+    count++;
+  }
+  return count < list.length ? `${shown} (and ${list.length - count} more)` : shown;
+}
 const prefix = (id: string) =>
   `refs/codeden/recovery/${createHash("sha256").update(id).digest("hex")}/`;
 async function pin(cwd: string, id: string, sha: string) {
@@ -39,8 +63,19 @@ async function files(cwd: string) {
   ]);
   return changes.stdout.length > 0;
 }
-/** Unknown ignored files may be the only copy. Allow only regenerable output directories. */
-async function hazard(cwd: string): Promise<string | null> {
+export interface Hazard {
+  code: WorkspaceBlockerCode;
+  message: string;
+}
+
+/**
+ * Unknown ignored files may be the only copy: allow regenerable build/cache output, a project's
+ * disposable globs, and anything a project's teardown commands are declared to clean up.
+ */
+async function hazard(
+  cwd: string,
+  cleanup: ProjectCleanup = EMPTY_CLEANUP,
+): Promise<Hazard | null> {
   const meta = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
   for (const f of [
     "index.lock",
@@ -53,41 +88,127 @@ async function hazard(cwd: string): Promise<string | null> {
     "sequencer",
     "info/sparse-checkout",
   ]) {
-    if (existsSync(join(meta, f))) return "Git operation or sparse checkout needs attention";
+    if (existsSync(join(meta, f)))
+      return { code: "git_state", message: "Git operation or sparse checkout needs attention" };
   }
   if (existsSync(join(cwd, ".gitmodules")) || (await gitText(cwd, ["ls-files", "--unmerged"])))
-    return "Submodules or unresolved files need inspection";
+    return { code: "submodules", message: "Submodules or unresolved files need inspection" };
   const flags = (await git(cwd, ["ls-files", "-v", "-z"])).stdout.toString().split("\0");
-  if (flags.some((f) => /^[a-zS] /.test(f))) return "Index flags may hide local changes";
-  const ignored = (
-    await git(cwd, [
-      "ls-files",
-      "-z",
-      "--others",
-      "--ignored",
-      "--exclude-standard",
-      "--directory",
-      "--no-empty-directory",
-    ])
-  ).stdout
-    .toString()
-    .split("\0");
-  if (
-    ignored.some(
-      (f) =>
-        f &&
-        !/(^|\/)(node_modules|dist|\.cache|coverage|build|\.turbo|\.next|\.vite|target|\.pnpm|\.output)\//.test(
-          f,
-        ),
-    )
-  )
-    return "Ignored files outside known build directories";
+  if (flags.some((f) => /^[a-zS] /.test(f)))
+    return { code: "index_flags", message: "Index flags may hide local changes" };
+  const ignored = await classifyIgnored(cwd, cleanup.disposable);
+  if (ignored.unknown.length > 0 && cleanup.teardown.length === 0) {
+    return {
+      code: "ignored_files",
+      message:
+        `Ignored files outside known build directories: ${names(ignored.unknown)}. ` +
+        "Declare them under cleanup.disposable (or add cleanup.teardown) in .codeden/project.json if they can be deleted with the worktree, or move them out.",
+    };
+  }
   return null;
+}
+
+/** The worktree's tracked changes, by path (renames name the new path). */
+async function trackedChanges(cwd: string): Promise<string[]> {
+  const fields = splitNul(
+    (await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no"])).stdout,
+  );
+  const changed: string[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i] ?? "";
+    if (!field) continue;
+    changed.push(field.slice(3));
+    // In -z format a rename or copy is followed by its original path as its own field.
+    if (/[RC]/.test(field.slice(0, 2))) i++;
+  }
+  return changed;
+}
+
+/** A remote-tracking ref containing `head`, origin first. */
+async function remoteContaining(cwd: string, head: string): Promise<string | null> {
+  const out = await gitText(cwd, [
+    "for-each-ref",
+    "--contains",
+    head,
+    "--format=%(refname)",
+    "refs/remotes/",
+  ]).catch(() => "");
+  const refs = out.split(/\r?\n/).filter(Boolean);
+  return refs.find((r) => r.startsWith("refs/remotes/origin/")) ?? refs[0] ?? null;
+}
+
+/** Commits of HEAD that no remote holds (no remotes: that the default branch doesn't). */
+async function commitsOutside(cwd: string, repo: string, branch: string | null): Promise<number> {
+  const remotes = (await gitText(cwd, ["remote"]).catch(() => "")).split(/\r?\n/).filter(Boolean);
+  const exclude: string[] = [];
+  if (remotes.length > 0) exclude.push("--remotes");
+  else {
+    const base = await defaultBranch(repo).catch(() => null);
+    // Never exclude the very branch being released: its own commits would all look merged.
+    if (base && base !== branch) exclude.push(base);
+  }
+  const count = await gitText(cwd, [
+    "rev-list",
+    "--count",
+    "HEAD",
+    ...(exclude.length ? ["--not", ...exclude] : []),
+  ]);
+  return Number(count) || 0;
+}
+
+interface Drift {
+  blocker?: { code: WorkspaceBlockerCode; message: string };
+  /** Why the checkout may be released despite the branch it records not being checked out. */
+  reason?: string;
+}
+
+/**
+ * The branch recorded for a session is not the one checked out (it moved, was rebased or
+ * merged elsewhere, or HEAD detached). Release is safe only when tracked files are clean and
+ * the head is pushed or has no unmerged commits; otherwise say exactly what differs.
+ */
+async function drift(
+  cwd: string,
+  repo: string,
+  branch: string | null,
+  head: string,
+): Promise<Drift> {
+  if (!branch)
+    return {
+      blocker: {
+        code: "branch_changed",
+        message:
+          "Branch changed or detached: the session recorded no branch. Inspect before release.",
+      },
+    };
+  const changed = await trackedChanges(cwd);
+  if (changed.length > 0)
+    return {
+      blocker: {
+        code: "branch_changed",
+        message: `Branch changed or detached: tracked files have uncommitted changes (${names(changed)}). Commit or discard them before release.`,
+      },
+    };
+  const remote = await remoteContaining(cwd, head);
+  if (remote)
+    return {
+      reason: `the branch moved or detached, but ${short(head)} is pushed (${remote.replace("refs/remotes/", "")})`,
+    };
+  const outside = await commitsOutside(cwd, repo, branch);
+  if (outside === 0)
+    return { reason: `the branch moved or detached, but ${short(head)} has no unmerged commits` };
+  return {
+    blocker: {
+      code: "branch_changed",
+      message: `Branch changed or detached: ${outside} local commit${outside === 1 ? " is" : "s are"} not on origin (HEAD ${short(head)}). Push the branch, or release the worktree anyway.`,
+    },
+  };
 }
 export async function inspectWorkspace(
   cmd: Inspect,
   home: string,
   roots?: readonly string[],
+  cleanup: ProjectCleanup = EMPTY_CLEANUP,
 ): Promise<Result> {
   const { repoPath: repo, path, branch, sessionId: id } = cmd;
   const result: Result = {
@@ -98,25 +219,29 @@ export async function inspectWorkspace(
     bytes: 0,
     singleLinkBytes: 0,
   };
-  const blocked = (blocker: string) => ({ ...result, blocker });
-  if (!isManagedWorktreePath(home, path, roots)) return blocked("Outside CodeDen storage");
+  const blocked = (blocker: string, blockerCode?: WorkspaceBlockerCode) => ({
+    ...result,
+    blocker,
+    ...(blockerCode ? { blockerCode } : {}),
+  });
+  if (!isManagedWorktreePath(home, path, roots)) return blocked("Outside CodeDen storage", "path");
   if (cmd.retire) {
     const r = cmd.retire;
     if (!branch || branch !== r.branch || !branch.startsWith("codeden/") || existsSync(path))
-      return blocked("Only released task branches can be retired");
+      return blocked("Only released task branches can be retired", "checkout");
     await verify(repo, id, r);
     const ref = `refs/heads/${branch}`;
     const list = await gitText(repo, ["worktree", "list", "--porcelain"]);
-    if (list.split(/\r?\n/).includes(`branch ${ref}`)) return blocked("Branch in use");
+    if (list.split(/\r?\n/).includes(`branch ${ref}`)) return blocked("Branch in use", "checkout");
     if ((await gitText(repo, ["rev-parse", "--verify", ref])) !== r.head)
-      return blocked("Branch moved since release");
+      return blocked("Branch moved since release", "checkout");
     await git(repo, ["update-ref", "-d", ref, r.head]);
     return result;
   }
   const info = await worktreeState(repo, path);
-  if (info.state === "missing") return blocked("Checkout is missing");
+  if (info.state === "missing") return blocked("Checkout is missing", "path");
   if (info.state !== "registered" || info.containsOther || info.locked)
-    return blocked("Unverified, nested or locked checkout");
+    return blocked("Unverified, nested or locked checkout", "path");
   const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (
     (await lstat(path)).isSymbolicLink() ||
@@ -124,44 +249,60 @@ export async function inspectWorkspace(
   )
     return blocked(
       "Storage path is redirected through a folder link; point the workspaces folder at the real folder instead",
+      "path",
     );
   const common = async (cwd: string) =>
     realpath(await gitText(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
   if ((await common(repo)) !== (await common(path)))
-    return blocked("Checkout belongs to another repository");
+    return blocked("Checkout belongs to another repository", "checkout");
   result.branch = await currentBranch(path);
-  result.head = await gitText(path, ["rev-parse", "--verify", "HEAD"]);
+  const head = await gitText(path, ["rev-parse", "--verify", "HEAD"]);
+  result.head = head;
   result.changes = await files(path);
-  if (!branch || result.branch !== branch)
-    return blocked("Branch changed or detached. Inspect before release.");
-  const why = await hazard(path);
-  if (why) return blocked(why);
-  if (!cmd.reserve) return result;
-  if (result.changes && cmd.reserve !== "save") return result;
-  const recovery: RecoveryPoint = { head: result.head, branch };
+  let releaseReason: string | undefined;
+  if (!branch || result.branch !== branch) {
+    const verdict = await drift(path, repo, branch, head);
+    if (verdict.blocker) return blocked(verdict.blocker.message, verdict.blocker.code);
+    releaseReason = verdict.reason;
+  }
+  const hazardFound = await hazard(path, cleanup);
+  if (hazardFound) return blocked(hazardFound.message, hazardFound.code);
+  const inspected: Result = { ...result, ...(releaseReason ? { releaseReason } : {}) };
+  if (!cmd.reserve) return inspected;
+  if (inspected.changes && cmd.reserve !== "save") return inspected;
+  const recovery: RecoveryPoint = {
+    head,
+    branch: branch ?? "",
+    // The branch a drifted checkout actually has, so the final check compares what it found.
+    ...(inspected.branch === branch ? {} : { checkedOut: inspected.branch }),
+  };
   await pin(repo, id, recovery.head);
-  if (result.changes) {
+  if (inspected.changes) {
     recovery.index = await gitText(path, ["write-tree"]);
     recovery.tree = await snapshotTree(path);
     await pin(repo, id, recovery.index);
     await pin(repo, id, recovery.tree);
   }
   await verify(repo, id, recovery);
-  return { ...result, recovery };
+  return { ...inspected, recovery };
 }
 /** Re-read mutable state after stopping the provider and immediately before moving the directory. */
-export async function checkExpected(path: string, r: RecoveryPoint) {
+export async function checkExpected(
+  path: string,
+  r: RecoveryPoint,
+  cleanup: ProjectCleanup = EMPTY_CLEANUP,
+) {
   if (
-    (await currentBranch(path)) !== r.branch ||
+    (await currentBranch(path)) !== (r.checkedOut === undefined ? r.branch : r.checkedOut) ||
     (await gitText(path, ["rev-parse", "HEAD"])) !== r.head
   )
-    throw refuse("The checkout changed during release");
-  const why = await hazard(path);
-  if (why) throw refuse(why);
+    throw changed("The checkout changed during release");
+  const hazardFound = await hazard(path, cleanup);
+  if (hazardFound) throw refuse(hazardFound.message);
   if (r.tree) {
     if ((await gitText(path, ["write-tree"])) !== r.index || (await snapshotTree(path)) !== r.tree)
-      throw refuse("Changes were made while saving");
-  } else if (await files(path)) throw refuse("New uncommitted changes");
+      throw changed("Changes were made while saving");
+  } else if (await files(path)) throw changed("New uncommitted changes");
 }
 export async function recoverCheckout(repo: string, path: string, id: string, r: RecoveryPoint) {
   await verify(repo, id, r);
@@ -187,6 +328,7 @@ export async function recoverCheckout(repo: string, path: string, id: string, r:
     await git(path, ["restore", `--source=${r.tree}`, "--worktree", "--", "."]);
     await git(path, ["read-tree", r.index]);
   }
-  await checkExpected(path, r);
+  // The restored checkout is on `branch`, whatever was checked out at release.
+  await checkExpected(path, { ...r, checkedOut: undefined });
   return { cwd: path, branch: r.branch, created: true };
 }

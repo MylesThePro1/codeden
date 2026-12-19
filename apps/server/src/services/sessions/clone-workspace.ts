@@ -1,4 +1,4 @@
-import type { Project, Session, WorkspaceRequest } from "@codeden/contracts";
+import type { BuildCacheEnv, Project, Session, WorkspaceRequest } from "@codeden/contracts";
 import { ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { RunnerPort } from "../runner-port";
@@ -32,7 +32,7 @@ export async function prepareCloneWorkspace(
   session: Session,
   project: Project,
   req: WorkspaceRequest,
-  opts: { fork: boolean; gate: SetupGateDeps },
+  opts: { fork: boolean; gate: SetupGateDeps; buildCache?: BuildCacheEnv },
 ): Promise<PreparedWorkspace> {
   if (opts.fork) {
     throw new ServiceError(
@@ -74,6 +74,7 @@ export async function prepareCloneWorkspace(
       fetch: true,
       setupCommands: req.setupCommands ?? [],
       seenSetups: seenSetups(project),
+      ...(opts.buildCache ? { buildCache: opts.buildCache } : {}),
       ...(credential ? { credential } : {}),
     },
     opts.gate.timeoutMs,

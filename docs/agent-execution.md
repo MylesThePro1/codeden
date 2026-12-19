@@ -204,7 +204,7 @@ These are checked in the issues:
 |---|---|---|---|
 | Claude Code | Agent SDK `query()` with streaming input, over the user's `claude` | `claude -p --session-id/--resume` per turn | **Resume:** the same session files. **Fork:** `--fork-session` exists, but without `upToMessageId`. **Subagents:** `stream-json` still tags `parent_tool_use_id`, but the SDK's transcript readers are gone. **Permissions:** `canUseTool` and the in-process PreToolUse hook (read-only and plan-mode rules) become `--permission-prompt-tool` and hooks in a settings file. **Steering:** lost. **Interrupt:** killing the turn's process. **Startup:** the CLI starts and MCP reconnects on every turn |
 | Codex | `codex app-server` | `codex exec --json` per turn | Loses approvals and escalations through the classifier, steering, elicitations, sub-agent threads and `thread/fork` |
-| OpenCode | A private `opencode serve` per session | `opencode run` | Loses permission asks, questions and the event stream |
+| OpenCode | Shared `opencode serve` servers (one per matching start settings, #170) | `opencode run` | Loses permission asks, questions and the event stream |
 | Cursor, Antigravity CLI | ACP | Their print modes | Lose permission requests, plan approval and session load |
 
 **Keep the SDK and the protocol adapters.** A provider home needs only an environment variable, which every adapter already passes (`claudeEnv` merges `SessionOptions.env`). The only Claude-specific cost is the SDK helpers in §4.3. `persistSession: false` would break resume and fork. `sessionStore` (alpha in SDK 0.3.318) mirrors transcripts to a store CodeDen owns. That is a later option so a conversation can survive a lost sandbox (remote-runners phase 7).

@@ -47,8 +47,27 @@ export const QueuedMessage = z.object({
 });
 export type QueuedMessage = z.infer<typeof QueuedMessage>;
 
-/** `GET /api/sessions/:id/queue`: the session's queued messages, next to be delivered first. */
-export const QueuedMessageList = z.object({ messages: z.array(QueuedMessage) });
+/**
+ * Why a session's queue is not being delivered right now: the last delivery failure, how
+ * many times it has failed, and when it is retried. Delivery always retries, with a growing
+ * delay; a hold that keeps failing is visible here instead of leaving the queue silent.
+ */
+export const QueuedMessageHold = z.object({
+  reason: z.string(),
+  retryAt: Timestamp,
+  attempts: z.int().positive(),
+});
+export type QueuedMessageHold = z.infer<typeof QueuedMessageHold>;
+
+/**
+ * `GET /api/sessions/:id/queue`: the session's queued messages, next to be delivered first,
+ * and the hold on their delivery when there is one. One answer for the tray's count, the
+ * next message's wait and the reason it is stuck.
+ */
+export const QueuedMessageList = z.object({
+  messages: z.array(QueuedMessage),
+  hold: QueuedMessageHold.nullable().optional(),
+});
 export type QueuedMessageList = z.infer<typeof QueuedMessageList>;
 
 /**
@@ -59,13 +78,17 @@ export const EditQueuedMessageRequest = z.object({ text: z.string().max(200_000)
 export type EditQueuedMessageRequest = z.infer<typeof EditQueuedMessageRequest>;
 
 /**
- * `POST /api/sessions/:id/queue/:messageId/send-now`: steer the running turn with a queued
- * message (needs `capabilities.steer`). Answers 409 `no_turn` when no turn is running (the
- * queue sends it next) and 409 `unsupported` when the provider cannot steer.
+ * `POST /api/sessions/:id/queue/:messageId/send-now`: get a queued message moving now.
+ * `steered`: the running turn took it. `interrupted`: the running turn was ended (the queue
+ * is kept) so the queue goes next, in order. `sent`: the message left the queue (delivered,
+ * or taken for delivery). `queued`: the queue was nudged and the message is still waiting
+ * (a message ahead of it went, or delivery is held).
  * `DELETE /api/sessions/:id/queue/:messageId` answers `{ ok: true }`; both answer 409
  * `already_sent` once delivery has taken the message.
  */
-export const SendQueuedNowResponse = z.object({ status: z.literal("steered") });
+export const SendQueuedNowResponse = z.object({
+  status: z.enum(["steered", "interrupted", "sent", "queued"]),
+});
 export type SendQueuedNowResponse = z.infer<typeof SendQueuedNowResponse>;
 
 /** Structured result an agent reports with the `finish` tool (§8.3). */

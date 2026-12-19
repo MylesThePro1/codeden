@@ -67,6 +67,7 @@ function recovery(runnerState: "idle" | "running" | "suspended") {
   const sessions = {
     launching: new Map<string, Promise<void>>(),
     isDelivering: () => false,
+    hasOutbox: () => false,
     continueAfterRestart: continued,
     flushOutbox: flushed,
     releaseOutboxes: () => {},

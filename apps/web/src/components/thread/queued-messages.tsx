@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { attachmentGallery } from "@/lib/attachments";
-import { ageShort } from "@/lib/format";
+import { ageShort, until } from "@/lib/format";
 import { useSnapshotData } from "@/lib/queries";
 import { queueKey, queuePosition, senderLabel, useQueuedMessages } from "@/lib/queue";
 import { cn } from "@/lib/utils";
@@ -57,12 +57,12 @@ function QueuedRow({
   session,
   message,
   index,
-  canSteer,
+  sendNowTitle,
 }: {
   session: Session;
   message: QueuedMessage;
   index: number;
-  canSteer: boolean;
+  sendNowTitle: string;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -88,8 +88,16 @@ function QueuedRow({
   });
   const sendNow = useMutation({
     mutationFn: () => client.queue.sendNow(session.id, message.id),
-    onSuccess: () => {
-      toast("Sent to the running turn");
+    onSuccess: ({ status }) => {
+      toast(
+        status === "steered"
+          ? "Sent into the running turn"
+          : status === "interrupted"
+            ? "Turn interrupted: the queue goes next"
+            : status === "sent"
+              ? "Sent"
+              : "Sending the queue now",
+      );
       void refresh();
     },
     onError,
@@ -167,18 +175,16 @@ function QueuedRow({
       </div>
       {draft === null && (
         <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          {canSteer && (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Send now"
-              title="Send now, into the running turn"
-              disabled={busy}
-              onClick={() => sendNow.mutate()}
-            >
-              <SendHorizontal />
-            </Button>
-          )}
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Send now"
+            title={sendNowTitle}
+            disabled={busy}
+            onClick={() => sendNow.mutate()}
+          >
+            <SendHorizontal />
+          </Button>
           <Button
             size="icon-xs"
             variant="ghost"
@@ -208,9 +214,10 @@ function QueuedRow({
 /**
  * Messages waiting for the running turn to end, just above the composer: each with its
  * position, sender, text and thumbnails, and edit, delete and send-now actions. Send-now
- * steers the running turn, so it shows only while a turn runs on a provider that can steer.
- * A delivered message leaves the tray and shows in the transcript. The header says how long
- * the next message has waited, in the waiting colour once that is long.
+ * steers a running turn when the provider can, interrupts it when it can't (the queue goes
+ * next), and delivers the queue when the session is idle. A delivered message leaves the
+ * tray and shows in the transcript. The header says how long the next message has waited, in
+ * the waiting colour once that is long, and why delivery is held when it is.
  */
 export const QueuedMessages = memo(function QueuedMessages({
   session,
@@ -219,12 +226,19 @@ export const QueuedMessages = memo(function QueuedMessages({
   session: Session;
   running: boolean;
 }) {
-  const { data: messages = [] } = useQueuedMessages(session.id);
+  const { data } = useQueuedMessages(session.id);
+  const messages = data?.messages ?? [];
+  const hold = data?.hold;
   const providerCanSteer = useSnapshotData(
     (s) => s.runner.providers.find((p) => p.id === session.provider)?.capabilities.steer ?? false,
     false,
   );
   const canSteer = running && providerCanSteer;
+  const sendNowTitle = !running
+    ? "Send the queue now"
+    : canSteer
+      ? "Send now, into the running turn"
+      : "Interrupt the turn and send this next";
   const now = useNow();
   if (messages.length === 0) return null;
   const next = messages[0]?.createdAt;
@@ -240,21 +254,37 @@ export const QueuedMessages = memo(function QueuedMessages({
           <ListOrdered className="size-3" />
           <span className="font-medium text-foreground/80">{messages.length} queued</span>
           <span>· sent one at a time when the current turn ends</span>
-          {next && waited >= 60_000 && (
+          {hold ? (
             <span
-              className={cn(
-                "ml-auto shrink-0 tabular-nums",
-                waited >= LONG_WAIT_MS && "font-medium text-status-waiting",
-              )}
-              title={`The next message was queued ${new Date(next).toLocaleString()}`}
+              className="ml-auto min-w-0 shrink truncate font-medium text-status-waiting"
+              title={`${hold.reason} (retried ${until(hold.retryAt, now)})`}
             >
-              next waiting {ageShort(next, now)}
+              retrying {until(hold.retryAt, now)}: {hold.reason}
             </span>
+          ) : (
+            next &&
+            waited >= 60_000 && (
+              <span
+                className={cn(
+                  "ml-auto shrink-0 tabular-nums",
+                  waited >= LONG_WAIT_MS && "font-medium text-status-waiting",
+                )}
+                title={`The next message was queued ${new Date(next).toLocaleString()}`}
+              >
+                next waiting {ageShort(next, now)}
+              </span>
+            )
           )}
         </div>
         <ul className="max-h-64 divide-y divide-border/60 overflow-y-auto scroll-thin">
           {messages.map((m, i) => (
-            <QueuedRow key={m.id} session={session} message={m} index={i} canSteer={canSteer} />
+            <QueuedRow
+              key={m.id}
+              session={session}
+              message={m}
+              index={i}
+              sendNowTitle={sendNowTitle}
+            />
           ))}
         </ul>
       </div>

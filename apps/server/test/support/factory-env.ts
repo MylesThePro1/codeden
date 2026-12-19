@@ -101,6 +101,8 @@ export interface FactoryEnv {
   providers: string[];
   /** The models a provider lists (none unless a test sets them), as the runner reports them. */
   models: Record<string, ModelInfo[]>;
+  /** Extra capabilities per provider, over the scripted ones (e.g. `projectModels`). */
+  capabilities: Record<string, Partial<ProviderInfo["capabilities"]>>;
   /** What detection reports per provider, over "installed and signed in". */
   detected: Record<string, Partial<ProviderStatus>>;
   /** How many times the factory asked the runner to detect providers. */
@@ -219,6 +221,7 @@ export function createFactoryEnv(
     billing: {},
     providers: opts.providers ?? ["claude", "codex"],
     models: {},
+    capabilities: {},
     detected: {},
     detections: 0,
     rateLimits: [],
@@ -320,7 +323,10 @@ export function createFactoryEnv(
             id,
             displayName: id,
             models: env.models[id] ?? [],
-            capabilities: { modelSpeed: env.models[id]?.some((m) => m.speeds?.length) },
+            capabilities: {
+              modelSpeed: env.models[id]?.some((m) => m.speeds?.length),
+              ...env.capabilities[id],
+            },
           }) as ProviderInfo,
       ),
     isConnected: () => true,

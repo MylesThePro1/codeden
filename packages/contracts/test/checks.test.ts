@@ -48,6 +48,33 @@ describe("project checks contracts", () => {
     }
   });
 
+  it("reads a project's cleanup declaration, defaulting to nothing", () => {
+    expect(ProjectConfigFile.parse({}).cleanup).toEqual({ teardown: [], disposable: [] });
+    const config = roundTrip(ProjectConfigFile, {
+      cleanup: { teardown: ["docker compose down"], disposable: [".venv/**", "**/__pycache__/**"] },
+    });
+    expect(config.cleanup).toEqual({
+      teardown: ["docker compose down"],
+      disposable: [".venv/**", "**/__pycache__/**"],
+    });
+    // Strict: a typo is a config error, not silently ignored.
+    expect(
+      ProjectConfigFile.safeParse({ cleanup: { teardown: ["x"], disposable: [], extra: 1 } })
+        .success,
+    ).toBe(false);
+    expect(ProjectConfigFile.safeParse({ cleanup: { teardown: [""] } }).success).toBe(false);
+    // Globs stay inside the worktree.
+    for (const outside of ["../x", "/etc/**", "C:/Windows/**"]) {
+      expect(
+        ProjectConfigFile.safeParse({ cleanup: { disposable: [outside] } }).success,
+        outside,
+      ).toBe(false);
+    }
+    expect(
+      ProjectConfigFile.safeParse({ cleanup: { teardown: Array(11).fill("x") } }).success,
+    ).toBe(false);
+  });
+
   it("reads a Minecraft smoke check from .codeden/project.json with its defaults (#104)", () => {
     const config = roundTrip(ProjectConfigFile, {
       checks: [
@@ -213,10 +240,19 @@ describe("project checks contracts", () => {
       outcome: "continuing",
     };
     expect(roundTrip(CheckRunData, data)).toEqual(data);
-    const waiting = { ...data, waiting: 2 };
+    const waiting = { ...data, waiting: 2, globalWaiting: { ahead: 3, lanes: 2 } };
     delete (waiting as { outcome?: unknown }).outcome;
-    expect(roundTrip(CheckRunData, waiting).waiting).toBe(2);
+    expect(roundTrip(CheckRunData, waiting)).toMatchObject({
+      waiting: 2,
+      globalWaiting: { ahead: 3, lanes: 2 },
+    });
     expect(CheckRunData.safeParse({ ...data, waiting: 0 }).success).toBe(false);
+    expect(
+      CheckRunData.safeParse({ ...data, globalWaiting: { ahead: -1, lanes: 2 } }).success,
+    ).toBe(false);
+    expect(CheckRunData.safeParse({ ...data, globalWaiting: { ahead: 0, lanes: 0 } }).success).toBe(
+      false,
+    );
     const item = roundTrip(Item, {
       id: "checks-t1",
       kind: "notice",

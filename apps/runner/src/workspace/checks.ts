@@ -8,6 +8,7 @@ import { CommandError } from "../errors";
 import { runGameCheck } from "../game/check";
 import { cwdMissing } from "../git/exec";
 import type { ProcessSupervisor } from "../process/supervisor";
+import { buildCacheProcessEnv } from "./build-cache";
 import { planGradleCheck, probeJavaMajor } from "./gradle";
 import { runMinecraftSmoke } from "./minecraft-smoke";
 
@@ -32,6 +33,8 @@ export class CheckRunner {
     private readonly env: NodeJS.ProcessEnv = process.env,
     /** The java major for the Gradle JDK gate; injectable for tests. */
     private readonly javaMajor: () => number | null | Promise<number | null> = probeJavaMajor,
+    /** This runner's home: shared build caches live under it (#100). */
+    private readonly home: string = "",
   ) {}
 
   async run(cmd: RunnerCommandOf<"check.run">): Promise<RunnerCommandResult<"check.run">> {
@@ -57,6 +60,11 @@ export class CheckRunner {
     const started = Date.now();
     let output = "";
     let total = 0;
+    // Shared build caches (#100), then the CI marker agent shells get (§4.2), when asked.
+    const env = {
+      ...buildCacheProcessEnv(cmd.buildCache, this.home, this.env),
+      ...(cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" }),
+    };
     try {
       if (cmd.minecraft) {
         return await runMinecraftSmoke({
@@ -65,8 +73,7 @@ export class CheckRunner {
           config: cmd.minecraft,
           timeoutMs: cmd.timeoutMs,
           signal: abort.signal,
-          // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
-          env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
+          env,
         });
       }
       if (cmd.game) {
@@ -76,7 +83,7 @@ export class CheckRunner {
           config: cmd.game,
           timeoutMs: cmd.timeoutMs,
           signal: abort.signal,
-          env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
+          env,
         });
       }
       // A Gradle wrapper check is resolved first: the platform wrapper, and a JDK gate when
@@ -101,7 +108,7 @@ export class CheckRunner {
         cwd: cmd.cwd,
         timeoutMs: cmd.timeoutMs,
         // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
-        env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
+        env,
         label: `check: ${command}`,
         signal: abort.signal,
         // A server or watcher a check leaves behind goes with it, and can't hold up its end.

@@ -20,7 +20,7 @@ import { supportedSpeed } from "../providers/model-speed";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import { type AgentChoice, supportedEffort } from "./agent-choice";
+import { type AgentChoice, DEFAULT_MODEL_ID, supportedEffort } from "./agent-choice";
 import type {
   ProviderAvailability,
   ProviderCause,
@@ -266,17 +266,26 @@ export class FactorySessions {
     agent: StartOn,
   ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
     const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
-    const effort = supportedEffort(info, agent.model, agent.effort);
-    const speed = supportedSpeed(info, agent.model, agent.speed);
-    const model =
-      agent.model ??
-      (speed ? (info?.models.find((m) => m.isDefault) ?? info?.models[0])?.id : null);
+    const asked = agent.model === DEFAULT_MODEL_ID ? null : agent.model;
+    // Never leave the model to the provider: its own default can be a model it no longer
+    // serves, which fails every turn with "Model unavailable". Pin the default instead.
+    const model = asked ?? this.startableModel(agent.provider);
+    const effort = supportedEffort(info, model, agent.effort);
+    const speed = supportedSpeed(info, model, agent.speed);
     return {
       provider: agent.provider,
       ...(agent.provider !== "auto" ? { speed } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
     };
+  }
+
+  /** The model a start on `provider` takes when none is chosen: its default, else the first that can run. */
+  private startableModel(provider: string): string | null {
+    const models = this.models(provider).filter((m) => m.id !== DEFAULT_MODEL_ID);
+    const order = [...models.filter((m) => m.isDefault), ...models];
+    const first = order.find((m) => !this.modelUnavailable(provider, m.id)) ?? order[0];
+    return first?.id ?? null;
   }
 
   /** The provider's name for notes ("Codex"), from the runner's provider list. */

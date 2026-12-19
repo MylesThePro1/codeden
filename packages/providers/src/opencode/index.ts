@@ -1,6 +1,7 @@
 /**
- * OpenCode adapter: a private `opencode serve --stdio` per session, driven over OpenCode's v2
- * HTTP API with its event stream (SSE). Types for the routes used are in `./protocol`.
+ * OpenCode adapter: shared `opencode serve --stdio` servers (one per matching start settings,
+ * issue #170), driven over OpenCode's v2 HTTP API with its event stream (SSE). Types for the
+ * routes used are in `./protocol`.
  */
 export { OPENCODE_PROVIDER_ID, OpenCodeAdapter, type OpenCodeAdapterOptions } from "./adapter";
 export { OpenCodeClient, OpenCodeHttpError, SseParser } from "./client";

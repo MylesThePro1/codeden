@@ -11,11 +11,6 @@ export const CLI_PACKAGES = {
   opencode: "@opencode/cli",
 } satisfies Record<Exclude<CliTool, "cursor" | "antigravity" | "kiro" | "pi" | "grok">, string>;
 
-/** Whether the tool's CLI is one of the npm packages above (narrows for indexing). */
-export function npmTool(id: CliTool): id is keyof typeof CLI_PACKAGES {
-  return id in CLI_PACKAGES;
-}
-
 export interface CliCommand {
   file: string;
   args: string[];

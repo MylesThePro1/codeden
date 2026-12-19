@@ -12,7 +12,7 @@ import { z } from "zod";
 import { conflict, forbidden, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { SetupService } from "../setup/setup-service";
-import { CLI_PACKAGES, type CliCommand, cliCommand, npmTool } from "./cli-commands";
+import { CLI_PACKAGES, type CliCommand, cliCommand } from "./cli-commands";
 import { DEFAULT_REGISTRY } from "./registry";
 
 const RELEASE = z.string().regex(/^\d+\.\d+\.\d+$/);
@@ -98,14 +98,18 @@ export class CliUpdateService {
     const toolId = parsed.data;
     let latest: string | null = null;
     let error: string | null = null;
-    if (!SELF_UPDATING.has(toolId) && npmTool(toolId)) {
+    const pkg =
+      toolId === "claude" || toolId === "codex" || toolId === "opencode"
+        ? CLI_PACKAGES[toolId]
+        : null;
+    if (pkg && !SELF_UPDATING.has(toolId)) {
       const channel = id === "claude" ? claudeChannel(this.deps.home) : "latest";
       const key = `${toolId}/${channel}`;
       let entry = this.cache.get(key);
       if (refresh || !entry || Date.now() - entry.at >= SIX_HOURS) {
         entry = {
           at: Date.now(),
-          result: release(CLI_PACKAGES[toolId], channel, this.deps.fetch ?? fetch),
+          result: release(pkg, channel, this.deps.fetch ?? fetch),
         };
         this.cache.set(key, entry);
       }

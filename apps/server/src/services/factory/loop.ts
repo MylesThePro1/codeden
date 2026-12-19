@@ -21,6 +21,8 @@ import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
 import { enforceItemBudgets } from "./item-budget";
 import { settleLateStarts } from "./late-start";
 import { briefLessons } from "./lessons";
+import { fallbackText, recordModelFallback } from "./model-warning";
+import { failItem } from "./outcomes";
 import { openPrFiles, scheduleOrder } from "./overlap";
 import { budgetExceeded, localDay, mayBuild, queueOrder } from "./policy";
 import { freezeProjectChecks } from "./project-checks";
@@ -330,7 +332,7 @@ async function startBuilder(
   vision: string,
   loop: FactoryLoop,
 ): Promise<boolean> {
-  const { choice, routedLabel, notice } = await chooseBuilderForItem(
+  const { choice, routedLabel, notice, fallback, failure } = await chooseBuilderForItem(
     ctx,
     project,
     item,
@@ -338,6 +340,12 @@ async function startBuilder(
     "build",
     item.trust === "trusted" && !!item.issue,
   );
+  if (failure) {
+    // A saved model the provider no longer offers, with nothing else ready: no session can
+    // start, so the item says why instead of failing one dead session after another.
+    failItem(ctx, loop, item, failure, { countsAsFailure: false });
+    return false;
+  }
   if ("waiting" in choice) {
     ctx.store.updateItem(item.id, (i) => ({ ...i, note: choice.waiting }));
     return false;
@@ -356,13 +364,14 @@ async function startBuilder(
     }
     if (res.status !== "started" && res.status !== "queued") return false;
     const session = ctx.repo.find(res.sessionId)?.session;
+    if (fallback) recordModelFallback(ctx, item, fallback);
     ctx.store.updateItem(item.id, (i) => ({
       ...i,
       stage: "building",
       builderSessionId: res.sessionId,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
       builderLabelRule: routedLabel,
-      note: notice,
+      note: [notice, fallback ? fallbackText(fallback) : null].filter(Boolean).join(" · ") || null,
     }));
     // The project's checks, from its main checkout: the PR branch can't change its own gate.
     freezeProjectChecks(ctx, project, ctx.store.item(item.id) ?? item, loop.tuning);

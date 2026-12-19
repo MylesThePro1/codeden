@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
+import type { ProjectCleanup, RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { git } from "../git/exec";
 import { checkExpected } from "./recovery";
@@ -24,6 +24,7 @@ export async function assertRemovable(
   cmd: RunnerCommandOf<"workspace.remove">,
   home: string,
   roots?: readonly string[],
+  cleanup?: ProjectCleanup,
 ): Promise<WorktreeInfo> {
   const path = resolve(cmd.path);
   const info = await worktreeState(cmd.repoPath, path);
@@ -45,7 +46,7 @@ export async function assertRemovable(
     );
   }
   if (cmd.expected) {
-    await checkExpected(path, cmd.expected);
+    await checkExpected(path, cmd.expected, cleanup);
     return info;
   }
   if (await isDirty(path)) {
@@ -75,9 +76,10 @@ export async function removeWorkspace(
   home: string,
   log?: (message: string) => void,
   roots?: readonly string[],
+  cleanup?: ProjectCleanup,
 ): Promise<RunnerCommandResult<"workspace.remove">> {
   const path = resolve(cmd.path);
-  const info = await assertRemovable(cmd, home, roots);
+  const info = await assertRemovable(cmd, home, roots, cleanup);
   const registered = info.state === "registered";
   const discardedChanges = registered && cmd.force === true && (await isDirty(path));
   try {

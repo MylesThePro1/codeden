@@ -1,6 +1,6 @@
 import type { ThemePresetId } from "@codeden/contracts";
 import { CODEDEN_DARK, CODEDEN_LIGHT } from "./codeden-tokens";
-import { CONTRAST_DARK, CONTRAST_LIGHT, DUSK, HEARTH } from "./preset-tokens";
+import { CONTRAST_DARK, CONTRAST_LIGHT, DUSK, HEARTH, MIDNIGHT } from "./preset-tokens";
 import type { ThemeTokens } from "./tokens";
 
 export type ThemeKind = "dark" | "light";
@@ -23,10 +23,18 @@ export const THEME_PRESETS: Record<ThemePresetId, ThemePreset> = {
   "codeden-dark": {
     id: "codeden-dark",
     name: "CodeDen Dark",
-    description: "CodeDen's own dark theme: cool slate with an ember accent. The default.",
+    description: "CodeDen's own dark theme: cool slate with an ember accent, for bright rooms.",
     kind: "dark",
     tokens: CODEDEN_DARK,
     builtIn: true,
+  },
+  midnight: {
+    id: "midnight",
+    name: "Midnight",
+    description: "The original near-black dark theme: deepest slate with an ember accent.",
+    kind: "dark",
+    tokens: MIDNIGHT,
+    builtIn: false,
   },
   "contrast-dark": {
     id: "contrast-dark",

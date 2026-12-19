@@ -87,6 +87,10 @@ export async function startHarness(
     turnLimit: { machine: async () => ({ freeBytes: 64 * 1024 ** 3, cores: 64 }) },
     ...extra,
   });
+  // One test file runs many sessions in one server, so the machine-wide agent limit would
+  // queue them by accident: give it room here (it has its own test). A test that needs it can
+  // set it back with `server.services.settings.update`.
+  server.services.settings.update({ limits: { maxActiveSessions: 100 } });
   const api = async (method: string, path: string, body?: unknown) => {
     const send = () =>
       fetch(`${server.url}/api${path}`, {

@@ -160,7 +160,7 @@ export function inlineCodePaths(code: string, depth = 0): string[] {
     if (depth < 2 && /["'`]/.test(text)) out.push(...inlineCodePaths(text, depth + 1));
     const path = text.replace(/^\+?(?:<|>>?)\s*/, "").trim();
     if (!path || NOT_A_FILE.test(path)) continue;
-    if (!globs && /[*?\[]/.test(path)) continue;
+    if (!globs && /[*?[]/.test(path)) continue;
     out.push(path);
   }
   return out;

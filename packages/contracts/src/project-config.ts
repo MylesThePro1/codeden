@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AppTestDefinition } from "./app-test";
-import { ProviderId } from "./common";
+import { Id, ProviderId } from "./common";
 import { GameCheck, gameCheckLabel } from "./game-toolchain";
 
 /** Dev-server definition in `.codeden/project.json` (also frozen on a session for app tests). */
@@ -20,6 +20,22 @@ export const CHECK_DEFAULT_TIMEOUT_SEC = 600;
 export const CHECK_MAX_TIMEOUT_SEC = 3600;
 /** Most checks a project may define. */
 export const MAX_PROJECT_CHECKS = 20;
+
+/**
+ * Shared build caches a check or setup run may use (§9 Build caches), resolved from the
+ * project's `.codeden/project.json`. Empty unless the project opted into one.
+ */
+export const BuildCacheEnv = z.object({
+  /** The project whose cache folder is shared, under the runner's home. */
+  projectId: Id,
+  /** Share one Cargo target directory across the project's worktrees, never across projects. */
+  cargo: z.boolean().optional(),
+  /** Enable Gradle's build cache, added to the user's own Gradle options. */
+  gradle: z.boolean().optional(),
+  /** Use `sccache` as `RUSTC_WRAPPER` when it is installed. */
+  sccache: z.boolean().optional(),
+});
+export type BuildCacheEnv = z.infer<typeof BuildCacheEnv>;
 
 /**
  * A shell-command check (§9 Project checks): a command such as `pnpm typecheck` or `pnpm test`
@@ -127,6 +143,35 @@ const insideRelative = (what: string) =>
 const insideRelativeList = (what: string) => z.array(insideRelative(what)).max(32).default([]);
 
 const logLines = () => z.array(z.string().trim().min(1).max(500)).max(32).default([]);
+
+/** How long one teardown command may run before it is killed (2 minutes). */
+export const CLEANUP_TEARDOWN_TIMEOUT_SEC = 120;
+/** Most commands `cleanup.teardown` may list. */
+export const MAX_PROJECT_TEARDOWN = 10;
+/** Most globs `cleanup.disposable` may list. */
+export const MAX_PROJECT_DISPOSABLE = 32;
+
+/**
+ * Project-declared worktree cleanup (`.codeden/project.json` `cleanup`). `teardown` commands run
+ * in a worktree just before CodeDen removes it (stopping a dev server or Compose project, say);
+ * each is bounded and its output is audited. `disposable` globs name ignored files that are safe
+ * to delete with the worktree, for what the known build/cache names don't cover: each is
+ * relative to the worktree root, can never match a tracked file, and is only ever matched
+ * inside the worktree. A worktree with ignored files that are neither known build output nor
+ * disposable is kept, naming them, unless the project declares teardown commands.
+ */
+export const ProjectCleanup = z
+  .object({
+    /** Commands run in order in the worktree before it is removed. */
+    teardown: z.array(z.string().trim().min(1).max(2000)).max(MAX_PROJECT_TEARDOWN).default([]),
+    /** Globs (relative, inside the worktree) of ignored files that may be deleted with it. */
+    disposable: z
+      .array(insideRelative("cleanup.disposable[]"))
+      .max(MAX_PROJECT_DISPOSABLE)
+      .default([]),
+  })
+  .strict();
+export type ProjectCleanup = z.infer<typeof ProjectCleanup>;
 
 /**
  * A Minecraft smoke check (§9 Project checks, #104): boot a dedicated Paper or mod server in an
@@ -298,11 +343,30 @@ export const ProjectConfigFile = z.object({
    */
   maxConcurrentBuilds: z.int().min(1).max(20).default(1),
   /**
+   * Share one Cargo target directory across the project's worktrees (under the runner's home),
+   * so the same dependency graph isn't rebuilt in each. Cargo's own locking serialises the
+   * builds, and it is never shared across projects.
+   */
+  sharedCargoTarget: z.boolean().default(false),
+  /**
+   * Turn on Gradle's build cache (content-addressed, under the user's Gradle home) for the
+   * project's checks and setup. Opt-in; a project that turns caching off itself wins.
+   */
+  gradleBuildCache: z.boolean().default(false),
+  /** Use `sccache` as the Rust compiler wrapper when it is installed. */
+  sccache: z.boolean().default(false),
+  /**
    * Event-driven hooks (§9.1): commands run when a session's agent loop reaches an event.
    * Read by the server from the project's own folder (never a session's worktree), so an agent
    * can't add a hook to the session it runs in; hooks never run for read-only sessions.
    */
   hooks: z.array(ProjectHook).max(MAX_PROJECT_HOOKS).default([]),
+  /**
+   * What may be cleaned up in a worktree before CodeDen removes it (see `ProjectCleanup`):
+   * teardown commands and disposable ignored-file globs. Read by the runner from the
+   * project's own folder, never a worktree's copy.
+   */
+  cleanup: ProjectCleanup.default({ teardown: [], disposable: [] }),
   /**
    * Opt-in repository map in an agent session's prompt: a bounded outline of the checkout's
    * source files and their top-level symbols. Off by default: building one costs hundreds of
@@ -364,9 +428,13 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\`, \`"antigravity"\`, \`"kiro"\` or \`"pi"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true, "plugins": ["build/libs/MyPlugin.jar"], "expectLog": ["MyPlugin enabled"], "forbidLog": ["failed to enable"] }, "timeoutSec": 600 }\`: CodeDen copies the jar (and plugins/mods) into an isolated run dir under the session folder's \`run/\`, writes offline loopback properties on a free port (or \`port\`) with a heap cap (\`heapMb\`, default ${MINECRAFT_HEAP_DEFAULT_MB}), boots it with no shell, waits for \`readyText\` (default "Done ("), sends any \`commands\` then \`stopCommand\` (default "stop") to its stdin and passes only when its stop line (\`stopText\`, default "Stopping") appears, it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s), every \`expectLog\` text appeared and no \`forbidLog\` text did; otherwise the server's process tree is killed, never left running. \`eula: true\` is required — the owner's acceptance recorded in version control; without it nothing launches. Its redacted log (bounded) goes to \`logFile\` inside the run dir (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`). A game check \`{ "game": { "engine": "godot", "action": "export-release", "preset": "Windows Desktop", "output": "build/game.exe" }, "timeoutSec": 900 }\` runs the engine headless as an argv, never a shell (Godot import/check/script/export, Unity batchmode build/test, Unreal BuildCookRun, Blender --background --python), and is refused with a named reason when the engine or tool is not on the machine: CodeDen never installs engines or manages their licences (docs/game-toolchain.md). Sessions that keep going until checks pass run them after each turn.
-- \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
+- \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line, and a machine-wide build-lane limit applies on top.
+- \`sharedCargoTarget\`: \`true\` shares one Cargo target directory across the project's worktrees, so dependencies aren't rebuilt in each (false by default).
+- \`gradleBuildCache\`: \`true\` turns on Gradle's build cache for the project's checks and setup (false by default).
+- \`sccache\`: \`true\` uses \`sccache\` as the Rust compiler wrapper when it is installed (false by default).
 - \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
 - \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`post_tool\` (after a tool call; \`matcher\` filters by tool name), \`turn_end\` (after a root turn), and \`pre_tool\`/\`turn_start\` (accepted, not run yet). At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
+- \`cleanup\`: what CodeDen may clean up in a worktree before removing it: \`{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }\`. \`teardown\` commands run in the worktree (each bounded to ${CLEANUP_TEARDOWN_TIMEOUT_SEC} s, at most ${MAX_PROJECT_TEARDOWN}) and their output is recorded; \`disposable\` globs (at most ${MAX_PROJECT_DISPOSABLE}, relative to the worktree root) mark ignored files that are safe to delete with it. They never match tracked files and never reach outside the worktree. Known build and cache folders (\`node_modules\`, \`dist\`, \`.venv\`, \`__pycache__\`, \`.pytest_cache\`, \`target\`, \`.gradle\` and the like) need no glob.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;

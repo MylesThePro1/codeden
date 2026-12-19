@@ -1,24 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { AppearanceSettings, defaultSettings, Settings, ThemeColor } from "../src";
+import {
+  AppearanceSettings,
+  DARK_THEME_PRESETS,
+  defaultSettings,
+  LIGHT_THEME_PRESETS,
+  Settings,
+  ThemeColor,
+} from "../src";
 
 describe("Settings.appearance (themes)", () => {
-  it("defaults to CodeDen's own themes, so older settings files load unchanged", () => {
+  it("defaults to Midnight and CodeDen Light, so older settings files load unchanged", () => {
     expect(defaultSettings().appearance).toEqual({
       theme: "dark",
-      darkTheme: "codeden-dark",
+      darkTheme: "midnight",
       lightTheme: "codeden-light",
       // The UI language shares `appearance` (it is not part of `AppearanceSettings`).
       language: "en",
       custom: {
-        dark: { base: "codeden-dark", tokens: {} },
+        dark: { base: "midnight", tokens: {} },
         light: { base: "codeden-light", tokens: {} },
       },
     });
     // Saved before presets existed: only the mode.
     const older = Settings.parse({ appearance: { theme: "light" } }).appearance;
     expect(older.theme).toBe("light");
-    expect(older.darkTheme).toBe("codeden-dark");
+    expect(older.darkTheme).toBe("midnight");
     expect(older.lightTheme).toBe("codeden-light");
+  });
+
+  it("round-trips every preset in its slot", () => {
+    for (const id of DARK_THEME_PRESETS) {
+      expect(Settings.parse({ appearance: { darkTheme: id } }).appearance.darkTheme).toBe(id);
+    }
+    for (const id of LIGHT_THEME_PRESETS) {
+      expect(Settings.parse({ appearance: { lightTheme: id } }).appearance.lightTheme).toBe(id);
+    }
   });
 
   it("round-trips presets and custom themes", () => {

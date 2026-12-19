@@ -398,6 +398,26 @@ export class SessionRepo {
   }
 
   /**
+   * Agent sessions holding a slot of the machine-wide limit (`limits.maxActiveSessions`):
+   * starting, in a turn or waiting on the user, in every project. A session between turns
+   * (`idle`) or still queued holds none. `exceptId` leaves out the session being admitted.
+   */
+  activeAgents(exceptId?: string): number {
+    const row = this.db
+      .select({ n: count() })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.role, "agent"),
+          inArray(sessions.status, ["starting", "running", "waiting"]),
+          exceptId ? ne(sessions.id, exceptId) : undefined,
+        ),
+      )
+      .get();
+    return row?.n ?? 0;
+  }
+
+  /**
    * Agent sessions in a turn right now (running, or blocked on the user), across every
    * project: what the shared turn limit counts as holding a slot (#3).
    */
@@ -736,6 +756,34 @@ export class SessionRepo {
       .where(and(eq(turns.sessionId, sessionId), eq(turns.id, turnId)))
       .get();
     return row ? rowToTurn(row) : null;
+  }
+
+  /** Whether the session has a turn still open (its start stored, no end yet). */
+  hasRunningTurn(sessionId: string): boolean {
+    const row = this.db
+      .select({ id: turns.id })
+      .from(turns)
+      .where(and(eq(turns.sessionId, sessionId), eq(turns.status, "running")))
+      .limit(1)
+      .get();
+    return row !== undefined;
+  }
+
+  /** Whether an approval or provider question of the session is still open. */
+  hasOpenRequest(sessionId: string): boolean {
+    const row = this.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          eq(items.sessionId, sessionId),
+          inArray(items.kind, ["approval_request", "user_question"]),
+          eq(items.status, "in_progress"),
+        ),
+      )
+      .limit(1)
+      .get();
+    return row !== undefined;
   }
 
   /** The index of the checkpoint written when a turn ended (§9), or null when there is none. */

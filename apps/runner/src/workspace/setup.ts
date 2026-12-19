@@ -19,6 +19,8 @@ export interface RunSetupOptions {
   timeoutMs?: number;
   /** Flush buffered output at least this often. Default 250ms. */
   flushMs?: number;
+  /** Extra environment for each command (shared build caches, #100). */
+  env?: Record<string, string>;
 }
 
 /** Max output journaled per command; the rest is dropped with a notice. */
@@ -50,6 +52,7 @@ export async function runSetup(opts: RunSetupOptions): Promise<SetupStep[]> {
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       label: `setup: ${command}`,
+      ...(opts.env ? { env: opts.env } : {}),
       onOutput: (chunk) => {
         tail = (tail + chunk).slice(-SETUP_TAIL_LIMIT);
         if (truncated) return;

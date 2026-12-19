@@ -1,13 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  agentEventToNewEvent,
-  type InboxItem,
-  type JsonValue,
-  type Session,
-  type UserInput,
-} from "@codeden/contracts";
+import { agentEventToNewEvent, type Session, type UserInput } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
@@ -15,6 +9,7 @@ import { RunnerCommandError } from "../src/runner/client";
 import type { RunnerPort } from "../src/services/runner-port";
 import type { SessionLauncher } from "../src/services/sessions/launcher";
 import { Outbox } from "../src/services/sessions/outbox";
+import { QueueService } from "../src/services/sessions/queue";
 import { SessionRepo } from "../src/services/sessions/repo";
 import { SessionService, type SessionServiceDeps } from "../src/services/sessions/session-service";
 import { sampleSession } from "./helpers";
@@ -46,13 +41,30 @@ const texts = () => outbox.list("s1").map((m) => m.input.text);
 const unavailable = () => new RunnerCommandError("runner_unavailable", "Runner is not connected");
 
 /** A session service over the real repo and outbox, with a scripted runner. */
-function service(opts: { status: Session["status"]; send: (text: string) => Promise<void> }) {
+function service(opts: {
+  status: Session["status"];
+  send: (text: string) => Promise<void>;
+  hosted?: { sessionId: string; state: "idle" | "running" | "closing" | "suspended" }[];
+}) {
   repo.update("s1", (s) => ({ ...s, status: opts.status }));
   const sent: string[] = [];
   const runner = {
     isConnected: () => true,
+    runnerId: () => "r1",
     providers: () => [],
     request: vi.fn(async (command: { name: string; input?: UserInput }) => {
+      if (command.name === "runner.status") {
+        return {
+          sessions: (opts.hosted ?? []).map((s) => ({
+            ...s,
+            providerId: "fake",
+            resumeToken: null,
+          })),
+          ptys: [],
+          journal: { lastSeq: 0, unacked: 0 },
+          draining: false,
+        };
+      }
       if (command.name !== "session.send") return {};
       await opts.send(command.input?.text ?? "");
       sent.push(command.input?.text ?? "");
@@ -60,24 +72,10 @@ function service(opts: { status: Session["status"]; send: (text: string) => Prom
     }),
   } as unknown as RunnerPort;
   const launcher = { fail: vi.fn(), resume: vi.fn() };
-  const items = new Map<string, InboxItem>();
-  const inbox = {
-    find: (id: string) => items.get(id),
-    put: (item: InboxItem) => {
-      items.set(item.id, item);
-      return item;
-    },
-    close: (item: InboxItem, status: "resolved" | "dismissed", resolution: JsonValue) => {
-      const closed = { ...item, status, resolution };
-      items.set(item.id, closed);
-      return closed;
-    },
-  };
   const sessions = new SessionService({
     repo,
     runner,
     outbox,
-    inbox,
     launcher: launcher as unknown as SessionLauncher,
     artifacts: {
       externalizeAttachments: (i: UserInput) => i,
@@ -85,7 +83,7 @@ function service(opts: { status: Session["status"]; send: (text: string) => Prom
     },
     outboxRetryMs: 1_000,
   } as unknown as SessionServiceDeps);
-  return { sessions, launcher, sent, inbox };
+  return { sessions, launcher, sent };
 }
 
 describe("queued message delivery", () => {
@@ -162,10 +160,28 @@ describe("queued message delivery", () => {
     expect(sent).toEqual(["after the failure"]);
   });
 
-  it("keeps the message, retries it and says why on a delivery error that is not transient", async () => {
+  it("keeps the message and fails the session once on a delivery error that is not transient", async () => {
+    const { sessions, launcher } = service({
+      status: "idle",
+      send: async () => {
+        throw new RunnerCommandError("provider_error", "The provider refused");
+      },
+    });
+    outbox.push("s1", input("one"));
+    await sessions.flushOutbox("s1");
+    expect(texts()).toEqual(["one"]);
+    expect(launcher.fail).toHaveBeenCalledTimes(1);
+    await sessions.flushOutbox("s1");
+    expect(launcher.fail).toHaveBeenCalledTimes(1);
+    // The hold says why, and it is a wait with an end, not a silent forever.
+    expect(sessions.holdInfo("s1")).toMatchObject({ attempts: 1 });
+    expect(sessions.holdInfo("s1")?.reason).toContain("The provider refused");
+  });
+
+  it("retries a failed delivery by itself: a permanent-looking failure never strands the queue", async () => {
     vi.useFakeTimers();
     let refuse = true;
-    const { sessions, launcher, sent, inbox } = service({
+    const { sessions, sent } = service({
       status: "idle",
       send: async () => {
         if (refuse) throw new RunnerCommandError("provider_error", "The provider refused");
@@ -173,21 +189,134 @@ describe("queued message delivery", () => {
     });
     outbox.push("s1", input("one"));
     await sessions.flushOutbox("s1");
-    expect(texts()).toEqual(["one"]);
-    // The session is not ended, and the wait is not silent: one item says why.
-    expect(launcher.fail).not.toHaveBeenCalled();
-    expect(repo.get("s1").status).toBe("idle");
-    expect(inbox.find("inbox:queued-stuck:s1")).toMatchObject({
-      status: "open",
-      sessionId: "s1",
-    });
-    expect(inbox.find("inbox:queued-stuck:s1")?.body).toContain("The provider refused");
-    // It is retried on its own, and delivers once the cause is gone.
+    expect(sent).toEqual([]);
+    expect(sessions.holdInfo("s1")?.attempts).toBe(1);
+
     refuse = false;
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    // No event and no manual retry: the hold's own backoff (retryMs × 4 for a refusal) retries.
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(sent).toEqual(["one"]);
     expect(texts()).toEqual([]);
-    expect(inbox.find("inbox:queued-stuck:s1")?.status).toBe("resolved");
+    expect(sessions.holdInfo("s1")).toBeUndefined();
+  });
+
+  it("send now starts a turn even when a hold had paused delivery", async () => {
+    let refuse = true;
+    const { sessions, sent } = service({
+      status: "idle",
+      send: async () => {
+        if (refuse) throw new RunnerCommandError("provider_error", "The provider refused");
+      },
+    });
+    outbox.push("s1", input("one"));
+    await sessions.flushOutbox("s1");
+    expect(sessions.holdInfo("s1")).toBeDefined();
+    expect(sent).toEqual([]);
+
+    refuse = false;
+    const queue = new QueueService({
+      outbox,
+      repo,
+      sessions,
+      artifacts: { artifactForPath: () => undefined },
+      providers: () => [],
+    });
+    const one = outbox.peek("s1");
+    if (!one) throw new Error("missing queued message");
+    await expect(queue.sendNow("s1", one.id)).resolves.toEqual({ status: "sent" });
+    expect(sent).toEqual(["one"]);
+    expect(texts()).toEqual([]);
+  });
+
+  it("drains a queue left by a restart, holds and all gone", async () => {
+    vi.useFakeTimers();
+    const first = service({
+      status: "idle",
+      send: async () => {
+        throw new RunnerCommandError("provider_error", "The provider refused");
+      },
+    });
+    outbox.push("s1", input("one"));
+    await first.sessions.flushOutbox("s1");
+    expect(first.sessions.holdInfo("s1")).toBeDefined();
+
+    // A restart: a new service over the same log has no holds and reconciles the queue.
+    const second = service({ status: "idle", send: async () => {} });
+    await second.sessions.reconcileQueued();
+    expect(second.sent).toEqual(["one"]);
+    expect(texts()).toEqual([]);
+  });
+
+  it("a send behind a phantom turn starts exactly one turn and clears the stranded entry", async () => {
+    // A lost turn end left the session busy, with an old message queued behind it.
+    const { sessions, sent } = service({ status: "waiting", send: async () => {} });
+    const old = outbox.push(
+      "s1",
+      input("old"),
+      "user",
+      new Date(Date.now() - 5 * 60_000).toISOString(),
+    );
+    await expect(
+      sessions.send("s1", { input: input("new"), whenBusy: "queue" }, "user"),
+    ).resolves.toEqual({ status: "queued" });
+    // Exactly one turn, for the oldest message; the new one waits behind it.
+    expect(sent).toEqual(["old"]);
+    expect(outbox.list("s1").map((m) => m.input.text)).toEqual(["new"]);
+    expect(outbox.dequeuedReason("s1", old.id)).toBe("sent");
+    expect(repo.get("s1").status).toBe("running");
+  });
+
+  it("reconciles an idle session's queue with no event to nudge it", async () => {
+    const { sessions, sent } = service({ status: "idle", send: async () => {} });
+    outbox.push("s1", input("one"));
+    await sessions.reconcileQueued();
+    expect(sent).toEqual(["one"]);
+  });
+
+  it("closes a turn the runner no longer has and delivers the queue", async () => {
+    const { sessions, sent } = service({
+      status: "running",
+      hosted: [{ sessionId: "s1", state: "idle" }],
+      send: async () => {},
+    });
+    outbox.push("s1", input("one"), "user", new Date(Date.now() - 5 * 60_000).toISOString());
+    await sessions.reconcileQueued();
+    // The lost turn was closed and the waiting message started its own turn.
+    expect(sent).toEqual(["one"]);
+    expect(texts()).toEqual([]);
+    expect(repo.get("s1").status).toBe("running");
+  });
+
+  it("leaves a turn the runner is really running alone", async () => {
+    const { sessions, sent } = service({
+      status: "running",
+      hosted: [{ sessionId: "s1", state: "running" }],
+      send: async () => {},
+    });
+    outbox.push("s1", input("one"), "user", new Date(Date.now() - 5 * 60_000).toISOString());
+    await sessions.reconcileQueued();
+    expect(repo.get("s1").status).toBe("running");
+    expect(sent).toEqual([]);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("a refused turn leaves no hold: the turn's end delivers the message", async () => {
+    let turnRunning = true;
+    const { sessions, sent } = service({
+      status: "running",
+      send: async () => {
+        if (turnRunning) throw new RunnerCommandError("turn_running", "A turn is already running");
+      },
+    });
+    outbox.push("s1", input("one"));
+    await sessions.flushOutbox("s1");
+    expect(texts()).toEqual(["one"]);
+    expect(sessions.holdInfo("s1")).toBeUndefined();
+
+    turnRunning = false;
+    repo.update("s1", (s) => ({ ...s, status: "idle" }));
+    await sessions.flushOutbox("s1");
+    expect(sent).toEqual(["one"]);
   });
 
   it("queues a message from a PM or the orchestrator while the runner is away; the user's fails", async () => {

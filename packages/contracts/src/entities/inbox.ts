@@ -130,6 +130,11 @@ export const InboxItem = z.object({
    * updates it in place, counting here, with the latest error as its `body`.
    */
   attempts: z.int().positive().optional(),
+  /**
+   * The failure a retry can't clear (a moved branch with unpushed work, ignored files nobody
+   * declared disposable, a lock): the item asks for a fix or a release, and no sweep retries it.
+   */
+  permanent: z.boolean().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
   resolvedAt: Timestamp.nullable(),

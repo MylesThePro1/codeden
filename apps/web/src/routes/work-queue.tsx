@@ -65,7 +65,7 @@ function SyncNote({ project }: { project: WorkQueueProject | undefined }) {
 
 interface RowActionHandlers {
   sent: boolean;
-  busy: boolean;
+  busy: "pm" | "factory" | null;
   onSendToPm: (entry: WorkQueueEntry) => void;
   onStartFactory: (entry: WorkQueueEntry) => void;
 }
@@ -91,20 +91,20 @@ function RowActions({
         size="xs"
         variant="ghost"
         className="px-1.5 text-[11px]"
-        disabled={busy || sent}
+        disabled={busy !== null || sent}
         title={sent ? "Already sent to this project's PM" : "Hand this to the project's PM"}
         aria-label={sent ? "Already sent to the PM" : "Send to PM"}
         onClick={() => onSendToPm(entry)}
         data-testid="work-queue-send-to-pm"
       >
-        {sent ? "Sent to PM" : "Send to PM"}
+        {busy === "pm" ? "Sending…" : sent ? "Sent to PM" : "Send to PM"}
       </Button>
       <Button
         type="button"
         size="xs"
         variant="ghost"
         className="px-1.5 text-[11px]"
-        disabled={busy || !factoryEnabled}
+        disabled={busy !== null || !factoryEnabled}
         title={factoryEnabled ? "Start factory work on this" : factoryReason}
         aria-label={
           factoryEnabled ? "Start in factory" : `Start in factory unavailable: ${factoryReason}`
@@ -112,7 +112,7 @@ function RowActions({
         onClick={() => onStartFactory(entry)}
         data-testid="work-queue-start-factory"
       >
-        Start in factory
+        {busy === "factory" ? "Starting…" : "Start in factory"}
       </Button>
     </span>
   );
@@ -244,7 +244,7 @@ export function WorkQueuePage() {
   const [olderThanDays, setOlderThanDays] = useState<number | null>(null);
   const [openPrId, setOpenPrId] = useState<string | null>(null);
   const [sentKeys, setSentKeys] = useState<ReadonlySet<string>>(new Set());
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ key: string; action: "pm" | "factory" } | null>(null);
   const queue = useInfiniteQuery({
     queryKey: ["github", "work-queue", kind, projectId, label ?? "", olderThanDays ?? 0],
     queryFn: ({ pageParam }) =>
@@ -265,18 +265,17 @@ export function WorkQueuePage() {
   const projects = pages[0]?.projects ?? [];
   const projectById = new Map(projects.map((p) => [p.id, p]));
 
-  const act = async (entry: WorkQueueEntry, run: () => Promise<void>) => {
-    const key = entryKey(entry);
-    setBusyKey(key);
+  const act = async (entry: WorkQueueEntry, action: "pm" | "factory", run: () => Promise<void>) => {
+    setBusy({ key: entryKey(entry), action });
     try {
       await run();
     } finally {
-      setBusyKey(null);
+      setBusy(null);
     }
   };
 
   const sendToPm = (entry: WorkQueueEntry) =>
-    void act(entry, async () => {
+    void act(entry, "pm", async () => {
       const res = await client.github.sendToPm({
         projectId: entry.projectId,
         kind: entry.kind,
@@ -297,13 +296,19 @@ export function WorkQueuePage() {
     });
 
   const startFactory = (entry: WorkQueueEntry) =>
-    void act(entry, async () => {
+    void act(entry, "factory", async () => {
       const res = await client.github.startFactoryItem({
         projectId: entry.projectId,
         kind: entry.kind,
         number: entry.number,
       });
-      toast.success("Factory", { description: res.reason });
+      if (res.status === "already_in_factory") {
+        toast.info("Factory", { description: res.reason });
+      } else {
+        toast.success(res.status === "admitted" ? "Let into the factory" : "Factory", {
+          description: res.reason,
+        });
+      }
     }).catch((e: unknown) => {
       toast.error("Couldn't start factory work", {
         description: e instanceof Error ? e.message : String(e),
@@ -312,7 +317,7 @@ export function WorkQueuePage() {
 
   const handlersFor = (entry: WorkQueueEntry): RowActionHandlers => ({
     sent: sentKeys.has(entryKey(entry)),
-    busy: busyKey === entryKey(entry),
+    busy: busy?.key === entryKey(entry) ? busy.action : null,
     onSendToPm: sendToPm,
     onStartFactory: startFactory,
   });

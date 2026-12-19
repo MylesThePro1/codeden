@@ -138,6 +138,8 @@ const CustomModelList = z
 
 /** The most turns `Settings.sessions.maxActiveTurns` takes as a number. */
 export const ACTIVE_TURNS_MAX = 64;
+/** The most build lanes `Settings.limits.buildLanes` takes as a number. */
+export const BUILD_LANES_MAX = 64;
 
 /**
  * The languages the web UI can be shown in. `en` is the base language and the fallback for
@@ -339,6 +341,13 @@ export const Settings = z.object({
             .object({
               model: KokoroModelId.default("kokoro-v1.0"),
               voice: z.string().min(1).max(40).default("af_heart"),
+              /**
+               * Try the graphics card's execution provider for Kokoro (CUDA on Windows and
+               * Linux, CoreML on macOS). The runtime CodeDen ships is CPU-only, so this falls
+               * back to the CPU; a GPU-enabled sherpa-onnx runtime is the user's own install
+               * (docs/gpu.md). Off by default: never required.
+               */
+              gpu: z.boolean().default(false),
             })
             .prefault({}),
           /** What gets read when a turn finishes (§11.3); see `ReadAloudContent`. */
@@ -453,6 +462,25 @@ export const Settings = z.object({
        * are either way; both folders are managed until the old one is empty.
        */
       directory: z.string().min(1).max(4096).nullable().default(null),
+    })
+    .prefault({}),
+  /** Machine-wide limits shared by every project (§8.4). */
+  limits: z
+    .object({
+      /**
+       * Heavy build runs at once across every project, or `auto`: from the machine's cores and
+       * free memory. A project may still cap itself lower (`maxConcurrentBuilds`); this is the
+       * machine's budget, and projects take turns in it. A safety valve, not a throughput
+       * ceiling: Automatic is deliberately generous.
+       */
+      buildLanes: z.union([z.literal("auto"), z.int().min(1).max(BUILD_LANES_MAX)]).default("auto"),
+      /**
+       * Agent sessions working at once, across every project. One beyond it waits in the queue
+       * and starts when a slot frees. The orchestrator and project managers don't count, so the
+       * control layer is never locked out, and the factory's own per-project limit still
+       * applies on top.
+       */
+      maxActiveSessions: z.int().min(1).max(100).default(4),
     })
     .prefault({}),
   /**

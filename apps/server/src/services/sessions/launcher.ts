@@ -40,6 +40,8 @@ import {
   runnerForSession,
   runnerUnavailable,
 } from "../runner-port";
+import { agentSlotReason } from "./agent-slots";
+import { buildCacheEnv } from "./build-cache";
 import { type PreparedWorkspace, prepareCloneWorkspace } from "./clone-workspace";
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
@@ -125,6 +127,11 @@ export interface LauncherDeps extends RunnerDeps {
    */
   startSlots?: StartSlots;
   /**
+   * The machine-wide limit on agent sessions working at once (#603). A start beyond it waits
+   * in the queue; the orchestrator and project managers are exempt. Absent: no limit there.
+   */
+  limit?: () => number;
+  /**
    * Pins the `session.start` budget (#114): tests set it so a timeout is quick. Without
    * it the budget is adaptive - floor {@link START_BUDGET_FLOOR_MS}, cap
    * {@link START_BUDGET_CAP_MS}, grown by measured start latency, starts active/waiting
@@ -201,6 +208,11 @@ export class SessionLauncher {
    * runner didn't answer is recorded as such (`unanswered-start.ts`): the session may still open.
    */
   async launch(sessionId: string, opts: LaunchOptions): Promise<void> {
+    const waiting = this.slotWait(sessionId);
+    if (waiting !== null) {
+      this.queueForSlot(sessionId, opts, waiting);
+      return;
+    }
     try {
       await this.start(sessionId, opts);
     } catch (error) {
@@ -305,6 +317,52 @@ export class SessionLauncher {
       },
     }));
     this.deps.log?.(`session ${sessionId}: runner ${code}; retrying in ${delayMs} ms`);
+  }
+
+  /**
+   * The machine-wide agent limit when this session has to wait for a slot (#603), null when it
+   * may start now. The session's own place is left out of the count, so one that was just
+   * admitted by the queue passes; a role session or an unknown one never waits.
+   */
+  private slotWait(sessionId: string): number | null {
+    const limit = this.deps.limit?.() ?? 0;
+    if (limit <= 0) return null;
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (session?.role !== "agent") return null;
+    return this.deps.repo.activeAgents(sessionId) >= limit ? limit : null;
+  }
+
+  /**
+   * Keep a start in the queue until a slot of the machine-wide agent limit frees (#603). The
+   * queue starts it, oldest first; the end of a slot-holding session wakes the queue. A fork,
+   * handoff or review keeps its plan in `forkStart`, which the queue starts it from.
+   */
+  private queueForSlot(sessionId: string, opts: LaunchOptions, limit: number): void {
+    const { repo } = this.deps;
+    // Stopped meanwhile (or moved on): never bring it back as queued, as a runner wait doesn't.
+    if (repo.find(sessionId)?.session.status !== "starting") return;
+    if (!opts.fork) {
+      repo.setStartMeta(sessionId, (m) => ({
+        ...defaultMeta(opts.workspace),
+        ...m,
+        pending: {
+          workspace: opts.workspace,
+          ...(opts.input ? { input: opts.input } : {}),
+          ...(opts.attempts ? { attempts: opts.attempts } : {}),
+        },
+      }));
+    }
+    repo.update(sessionId, (s) => ({
+      ...s,
+      status: "queued",
+      workspace: {
+        ...s.workspace,
+        waiting: {
+          reason: agentSlotReason(limit),
+          retryAt: new Date(Date.now() + 30_000).toISOString(),
+        },
+      },
+    }));
   }
 
   /**
@@ -1047,6 +1105,7 @@ export class SessionLauncher {
       return prepareCloneWorkspace(this.deps.git, runner, session, project, req, {
         fork: fork !== undefined,
         gate: this.gate(runner),
+        buildCache: buildCacheEnv(project),
       });
     }
     if (req.mode === "worktree") await this.deps.beforeAllocate?.();
@@ -1084,6 +1143,7 @@ export class SessionLauncher {
     // local one is merely behind (§9); the pull request still targets the default branch.
     const fetch =
       req.fetch ?? (project.kind === "github" && req.mode === "worktree" && !req.baseRef);
+    const buildCache = buildCacheEnv(project);
     try {
       const result = await runner.request(
         {
@@ -1096,6 +1156,7 @@ export class SessionLauncher {
           baseRef,
           setupCommands: req.setupCommands ?? [],
           seenSetups: seenSetups(project),
+          ...(buildCache ? { buildCache } : {}),
           ...(fetch ? { fetch: true } : {}),
           ...(fork?.restoreCheckpoint ? { restoreCheckpoint: fork.restoreCheckpoint } : {}),
         },

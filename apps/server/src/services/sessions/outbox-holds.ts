@@ -1,3 +1,4 @@
+import type { QueuedMessageHold } from "@codeden/contracts";
 import { runnerErrorCode } from "../runner-port";
 
 /**
@@ -13,19 +14,6 @@ export function isTransientRunnerError(error: unknown): boolean {
 export const TURN_RUNNING_TEXT = /turn is already running/i;
 
 /**
- * A failure that needs the user's sign-in (a 401, "not logged in", a missing key), not the end
- * of the session: the message waits until the login works. A 403 denying access to a model is
- * not a sign-in problem, so it is left to fail with its own explanation.
- */
-export function isSigninError(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error ?? "");
-  if (/forbidden|permission|access denied|not allowed/i.test(text)) return false;
-  return /\bauth|unauthori[sz]ed|not logged in|log ?in required|sign ?in|api key|credential/i.test(
-    text,
-  );
-}
-
-/**
  * The runner refused a new turn because the provider is still running one, which the server
  * had not seen yet. Not a failure: the message waits for that turn to end. Runners before
  * `turn_running` report it as `command_failed` with the provider's message.
@@ -38,22 +26,44 @@ export function isTurnRunningError(error: unknown): boolean {
   );
 }
 
+/** The provider has no running turn after all (it ended while the steer was on its way). */
+export function isNoTurnError(error: unknown): boolean {
+  return runnerErrorCode(error) === "no_turn";
+}
+
+/**
+ * A failure that needs the user's sign-in (a 401, "not logged in", a missing key), not the end
+ * of the session: the message waits until the login works. A 403 denying access to a model is
+ * not a sign-in problem, so it is left to fail with its own explanation.
+ */
+export function isSigninError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  if (/forbidden|permission|access denied|not allowed/i.test(text)) return false;
+  return /\bauth|unauthori[sz]ed|not logged in|log ?in required|sign ?in|api key|credential/i.test(
+    text,
+  );
+}
+
+/** A hold's reason and when it retries (what the queued-message tray shows). */
+export type HoldInfo = QueuedMessageHold;
+
 /**
  * Sessions whose queued-message delivery failed. The message went back in its place and
- * delivery pauses, so a failing send never loops on the status change it causes. It resumes
- * after `retryMs` when the failure was transient, or after the longer `stuckRetryMs` when it
- * was not (a checkout in use, a sign-in) - never silently forever - when the runner is ready
- * again (`releaseAll`), or once any message reaches the session (`release`).
+ * delivery pauses, so a failing send never loops on the status change it causes. A hold
+ * always retries, with a delay that doubles per failure up to a cap: a failure that looked
+ * permanent (a provider error, a blocked model) can never strand a message silently for
+ * days. It resumes early when the runner is ready again (`releaseAll`) or once any message
+ * reaches the session (`release`), and the tray shows `info` while it waits.
  */
 export class OutboxHolds {
-  private readonly held = new Map<string, NodeJS.Timeout | undefined>();
+  private readonly held = new Map<string, { timer: NodeJS.Timeout; info: HoldInfo }>();
 
   constructor(
     private readonly opts: {
-      /** Wait before retrying a transient failure (default 30 s). */
+      /** First retry delay (default 30 s). */
       retryMs?: number;
-      /** Wait before retrying a failure that needs the user or another task to clear (default 5 min). */
-      stuckRetryMs?: number;
+      /** The longest retry delay (default 5 min). */
+      maxRetryMs?: number;
       /** Retry delivery for a session whose hold ran out. */
       onRetry: (sessionId: string) => void;
     },
@@ -63,21 +73,35 @@ export class OutboxHolds {
     return this.held.has(sessionId);
   }
 
-  /** Pause delivery; it resumes on its own after the wait that fits the failure. */
-  hold(sessionId: string, retry: boolean): void {
+  /** The hold on a session's delivery, for the tray; undefined when it is not held. */
+  info(sessionId: string): HoldInfo | undefined {
+    return this.held.get(sessionId)?.info;
+  }
+
+  /**
+   * Pause delivery after a failure. `retry` false means the failure looked permanent (a
+   * blocked model, a refusal): it still retries, starting further back.
+   */
+  hold(sessionId: string, retry: boolean, reason = "Delivery failed"): void {
+    const attempts = (this.held.get(sessionId)?.info.attempts ?? 0) + 1;
     this.release(sessionId);
-    const delay = retry ? (this.opts.retryMs ?? 30_000) : (this.opts.stuckRetryMs ?? 5 * 60_000);
+    const base = this.opts.retryMs ?? 30_000;
+    const max = this.opts.maxRetryMs ?? 5 * 60_000;
+    const delay = Math.min(base * 2 ** (attempts - 1) * (retry ? 1 : 4), max);
     const timer = setTimeout(() => {
       this.held.delete(sessionId);
       this.opts.onRetry(sessionId);
     }, delay);
     timer.unref?.();
-    this.held.set(sessionId, timer);
+    this.held.set(sessionId, {
+      timer,
+      info: { reason, retryAt: new Date(Date.now() + delay).toISOString(), attempts },
+    });
   }
 
   release(sessionId: string): void {
-    const timer = this.held.get(sessionId);
-    if (timer) clearTimeout(timer);
+    const hold = this.held.get(sessionId);
+    if (hold) clearTimeout(hold.timer);
     this.held.delete(sessionId);
   }
 
