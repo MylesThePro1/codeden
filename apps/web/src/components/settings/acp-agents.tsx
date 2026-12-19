@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
+import { ACP_AGENT_PRESETS, type AcpAgentPreset } from "./acp-agent-presets";
 import { SecretField } from "./secret-field";
 import { useSettings } from "./settings-ui";
 
@@ -150,6 +151,13 @@ export function AcpAgentDialog({
   const [args, setArgs] = useState(agent?.args.join("\n") ?? "");
   const [envText, setEnvText] = useState(agent?.envKeys.join(", ") ?? "");
   const [error, setError] = useState<string | null>(null);
+  const applyPreset = (preset: AcpAgentPreset) => {
+    setId(preset.agent.id);
+    setLabel(preset.agent.label);
+    setCommand(preset.agent.command);
+    setArgs(preset.agent.args.join("\n"));
+    setError(null);
+  };
   const others = settings.providers.acpAgents.filter((a) => a.id !== agent?.id);
   const next: AcpAgentSetting = {
     id: id.trim(),
@@ -201,6 +209,22 @@ export function AcpAgentDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-sm">
+          {!agent && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-2xs text-muted-foreground">Presets</span>
+              {ACP_AGENT_PRESETS.map((preset) => (
+                <Button
+                  key={preset.agent.id}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => applyPreset(preset)}
+                >
+                  {preset.name}
+                </Button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-[8rem_1fr] items-center gap-2">
             <Label htmlFor="acp-id">Id</Label>
             <Input

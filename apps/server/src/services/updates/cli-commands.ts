@@ -11,6 +11,11 @@ export const CLI_PACKAGES = {
   opencode: "@opencode/cli",
 } satisfies Record<Exclude<CliTool, "cursor" | "antigravity" | "kiro" | "pi" | "grok">, string>;
 
+/** The npm package of a CLI whose releases CodeDen checks itself, when it has one. */
+export function cliPackage(id: CliTool): string | undefined {
+  return id === "claude" || id === "codex" || id === "opencode" ? CLI_PACKAGES[id] : undefined;
+}
+
 export interface CliCommand {
   file: string;
   args: string[];
@@ -64,13 +69,7 @@ export async function cliCommand(
     display: shellCommandLine(defaultShell(), program, args),
   });
   if (/[\r\n]/.test(file) || (process.platform === "win32" && /[%!"^]/.test(file))) return null;
-  if (
-    id === "cursor" ||
-    id === "antigravity" ||
-    id === "kiro" ||
-    id === "pi" ||
-    id === "grok"
-  ) {
+  if (id === "cursor" || id === "antigravity" || id === "kiro" || id === "pi" || id === "grok") {
     return command(file, "update");
   }
   if (!latest || !/^\d+\.\d+\.\d+$/.test(latest)) return null;
