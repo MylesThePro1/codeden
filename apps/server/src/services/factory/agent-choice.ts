@@ -9,6 +9,7 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
+import { freeModelBlockReason } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import {
   findModel,
@@ -328,7 +329,6 @@ export function chooseAgent(
   ];
   const turn = targets.length > 1 ? (wanted.turn ?? 0) % targets.length : 0;
   const ordered = [...targets.slice(turn), ...targets.slice(0, turn)];
-  const wantedModel = chosen ? pickModel(ctx, project, wanted.provider, wanted.model) : null;
   for (const target of ordered) {
     if (target.provider === "auto" || !available.includes(target.provider)) continue;
     const model = pickModel(ctx, project, target.provider, target.model);
@@ -347,25 +347,34 @@ export function chooseAgent(
     };
   }
   const warm = slots.find((s) => s.warm && !s.reason);
-  if (!chosen && warm && modelAllowed(project, ctx.sessions.provider(warm.id), null))
-    return { provider: warm.id, model: null, effort: null };
+  if (!chosen && warm) {
+    const model = pickModel(ctx, project, warm.id, null);
+    if (model !== "none") return { provider: warm.id, model, effort: null };
+  }
   // A provider the runner doesn't offer must not read as available: starting on it fails every
   // tick and never reaches the fallback below, deadlocking the queue (#58). With nothing offered
-  // yet, the wait below re-checks next tick instead.
+  // yet, the wait below re-checks next tick instead. A provider is always named with a concrete
+  // free model, even under `auto`: leaving it to the provider lets it pick its own default,
+  // which can be a paid model or one it no longer serves.
   const offered = chosen ? registered.includes(wanted.provider) : registered.length > 0;
   if (
     offered &&
     blocked.length === 0 &&
     providers.length === available.length &&
-    wantedModel !== "none" &&
     (!chosen || modelAllowed(project, ctx.sessions.provider(wanted.provider), wanted.model))
   ) {
-    return {
-      provider: wanted.provider,
-      model: chosen ? wanted.model : null,
-      speed: chosen ? wanted.speed : undefined,
-      effort: chosen ? (wanted.effort ?? null) : null,
-    };
+    const model = pickModel(ctx, project, wanted.provider, chosen ? wanted.model : null);
+    if (model !== "none") {
+      return {
+        provider: wanted.provider,
+        model,
+        speed: chosen && model === wanted.model ? wanted.speed : undefined,
+        effort:
+          chosen && model === wanted.model
+            ? (wanted.effort ?? null)
+            : highestEffort(findModel(ctx.sessions.provider(wanted.provider), model)),
+      };
+    }
   }
   if (available.length === 0) {
     return { waiting: noProviderWaiting(ctx, wanted, what, blocked, registered) };
@@ -394,9 +403,10 @@ export function chooseAgent(
 
 /**
  * The first model of `provider` that can take work now: the preferred one, then the provider's
- * default, then the rest. `none` when it lists models and every one is backed off (or may train
- * in a project that blocks it, #10); without a list (not detected yet) only the provider-level
- * back-off is known.
+ * default, then the rest, and only a FREE one (the owner's free-models-only directive, applied
+ * from the live catalog). `none` when it lists models and every one is backed off, may train in
+ * a project that blocks it (#10), or is paid/unknown; with no list yet nothing can be judged, so
+ * it waits (`none`) rather than starting on an unknown model.
  */
 function pickModel(
   ctx: FactoryContext,
@@ -426,11 +436,17 @@ function pickModel(
   ];
   for (const id of new Set(order)) {
     if (!modelAllowed(project, info, id)) continue;
-    if (!ctx.sessions.modelUnavailable(provider, id)) return id;
+    if (ctx.sessions.modelUnavailable(provider, id)) continue;
+    const entry = findModel({ models }, id);
+    // Unknown free status blocks: only a model the catalog explicitly reports free may run.
+    if (freeModelBlockReason(entry ?? { id }, provider) !== null) continue;
+    return id;
   }
+  // Nothing listed yet (the provider still loading): free status can't be judged here; the
+  // launcher checks the live catalog again before a session reaches the provider.
   if (models.length === 0) {
     if (ctx.sessions.modelUnavailable(provider, null)) return "none";
-    return modelAllowed(project, info, preferred) ? preferred : "none";
+    return preferred ?? null;
   }
   return "none";
 }

@@ -1,5 +1,6 @@
 import {
   type FollowupSuggestion,
+  nextFreeModel,
   READ_ALOUD_FULL_MAX_CHARS,
   READ_ALOUD_SUMMARY_MAX_CHARS,
   type Session,
@@ -106,6 +107,12 @@ export interface OneShotPort {
   ): Promise<string>;
   /** Providers that can run one-shots, in preference order. */
   available(): string[];
+  /**
+   * The model a one-shot runs on `providerId` under the owner's free-models-only directive:
+   * the asked one when the live catalog reports it free, else the next free model of the same
+   * provider, or null when no free model may run there (never a paid one).
+   */
+  freeModel(providerId: string, wanted: string | null): string | null;
 }
 
 export function runnerOneShot(runner: RunnerPort): OneShotPort {
@@ -128,6 +135,10 @@ export function runnerOneShot(runner: RunnerPort): OneShotPort {
         )
       ).text,
     available: () => runner.providers().map((p) => p.id),
+    freeModel: (providerId, wanted) => {
+      const choice = nextFreeModel(runner.providers(), { provider: providerId, model: wanted });
+      return choice.ok ? choice.model : null;
+    },
   };
 }
 
@@ -305,33 +316,37 @@ export class ProviderUtilityService implements UtilityService {
       .available()
       .filter((id) => !providers.disabled.includes(id));
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
-    const modelOf = (providerId: string): string | null =>
-      providerId === chosen ? (utilityModel.model ?? null) : null;
     const order = [chosen, ...UTILITY_PREFERENCE].filter(
-      (id, i, all): id is string =>
-        !!id &&
-        available.includes(id) &&
-        all.indexOf(id) === i &&
-        (!opts.gate || opts.gate(id, modelOf(id))),
+      (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
     );
-    if (order.length === 0) {
+    // The free-models-only directive: a provider runs only on a free model, the asked one when
+    // it is free, else the next free one; a provider with none is skipped, never run paid.
+    const targets = order.flatMap((providerId) => {
+      const model = this.deps.oneShot.freeModel(
+        providerId,
+        providerId === chosen ? (utilityModel.model ?? null) : null,
+      );
+      if (model === null) return [];
+      if (opts.gate && !opts.gate(providerId, model)) return [];
+      return [{ providerId, model }];
+    });
+    if (targets.length === 0) {
       if (!this.reportedNoProvider) {
         this.warn(
-          `utility: no provider can run the utility model (runner lists: ${available.join(", ") || "none"})`,
+          `utility: no provider can run the utility model on a free model (runner lists: ${available.join(", ") || "none"})`,
         );
       }
       this.reportedNoProvider = true;
       return null;
     }
     this.reportedNoProvider = false;
-    for (const providerId of order) {
+    for (const { providerId, model } of targets) {
       try {
-        const model = providerId === chosen ? (utilityModel.model ?? undefined) : undefined;
         const text = await this.deps.oneShot.oneShot(providerId, {
           prompt,
           system,
           model,
-          speed: providerId === chosen && model ? (utilityModel.speed ?? undefined) : undefined,
+          speed: providerId === chosen ? (utilityModel.speed ?? undefined) : undefined,
           timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
         });
         if (text.trim()) {

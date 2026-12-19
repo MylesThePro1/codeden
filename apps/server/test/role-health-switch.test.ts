@@ -33,6 +33,7 @@ const provider = (id: string, models: { id: string; training?: string }[]): Prov
       id: m.id,
       label: m.id,
       efforts: [],
+      free: true,
       dataPolicy: {
         training: m.training ?? "unknown",
         retention: "unknown",

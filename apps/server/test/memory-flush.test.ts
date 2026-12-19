@@ -40,6 +40,7 @@ const mayTrainInfo = () =>
       label: "Free MT",
       efforts: [],
       isDefault: true,
+      free: true,
       dataPolicy: {
         training: "may-train",
         retention: "unknown",
@@ -56,6 +57,7 @@ const noTrainInfo = () =>
       label: "Opus",
       efforts: [],
       isDefault: true,
+      free: true,
       dataPolicy: {
         training: "no-train",
         retention: "unknown",

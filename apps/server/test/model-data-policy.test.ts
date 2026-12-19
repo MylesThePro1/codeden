@@ -26,6 +26,7 @@ const provider: ProviderInfo = {
       id: MAY_TRAIN,
       label: "Free model",
       efforts: [],
+      free: true,
       dataPolicy: {
         training: "may-train",
         retention: "kept",
@@ -38,6 +39,7 @@ const provider: ProviderInfo = {
       label: "Safe model",
       efforts: [],
       isDefault: true,
+      free: true,
       dataPolicy: {
         training: "no-train",
         retention: "unknown",

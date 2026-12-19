@@ -18,7 +18,11 @@ import type { RemoteAgentStore } from "../remote/store";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage, forbidden } from "../services/errors";
-import { resolveModelList, withCustomModels } from "../services/providers/model-choice";
+import {
+  assertFreeModel,
+  resolveFreeModelList,
+  withCustomModels,
+} from "../services/providers/model-choice";
 import { projectEffectiveProviders } from "../services/providers/project-models";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
@@ -219,17 +223,55 @@ export function createApi(ctx: ApiContext) {
           if (Array.isArray(entries)) custom[id] = entries as { id: string; label?: string }[];
         const loaded = withCustomModels(s.runner.providers(), custom);
         if (patch.providers && loaded.length > 0) {
-          const resolve = <T extends { provider: string; model: string }>(entries: T[]): T[] => {
+          const resolve = <T extends { provider: string; model: string }>(
+            entries: T[],
+            what: string,
+          ): T[] => {
             try {
-              return resolveModelList(loaded, entries);
+              return resolveFreeModelList(loaded, entries, what);
             } catch (error) {
-              throw badRequest(errorMessage(error), "unknown_model");
+              const code = (error as { code?: string }).code;
+              throw badRequest(
+                errorMessage(error),
+                code === "unknown_model" ? "unknown_model" : "model_not_free",
+              );
+            }
+          };
+          const checkFree = (
+            entry: { provider?: string; model?: string | null } | undefined,
+            what: string,
+            current: { provider: string; model: string | null },
+          ) => {
+            if (!entry) return;
+            const provider = entry.provider !== undefined ? entry.provider : current.provider;
+            if (!provider || provider === "auto") {
+              if (entry.model)
+                throw badRequest(
+                  `${what} "${entry.model}" needs a provider: choose one, or set the provider to auto and the model to empty.`,
+                  "model_not_free",
+                );
+              return;
+            }
+            const model =
+              entry.model !== undefined
+                ? entry.model
+                : provider === current.provider
+                  ? current.model
+                  : null;
+            try {
+              assertFreeModel(loaded, { provider, model: model ?? null }, what);
+            } catch (error) {
+              throw badRequest(errorMessage(error), "model_not_free");
             }
           };
           for (const role of ["orchestrator", "pm", "agent"] as const) {
             const entry = patch.providers[role];
-            if (entry && Array.isArray(entry.models)) entry.models = resolve(entry.models);
+            if (entry && Array.isArray(entry.models))
+              entry.models = resolve(entry.models, `${role} model`);
+            checkFree(entry, `${role} default model`, s.settings.get().providers[role]);
           }
+          const utility = patch.utilityModel;
+          checkFree(utility, "Utility model", s.settings.get().utilityModel);
           const projectModels = patch.providers.projectModels;
           if (projectModels && typeof projectModels === "object") {
             for (const [projectId, lists] of Object.entries(projectModels)) {
@@ -250,9 +292,13 @@ export function createApi(ctx: ApiContext) {
                 entries: T[],
               ): T[] => {
                 try {
-                  return resolveModelList(catalog, entries);
+                  return resolveFreeModelList(catalog, entries, "Project model");
                 } catch (error) {
-                  throw badRequest(errorMessage(error), "unknown_model");
+                  const code = (error as { code?: string }).code;
+                  throw badRequest(
+                    errorMessage(error),
+                    code === "unknown_model" ? "unknown_model" : "model_not_free",
+                  );
                 }
               };
               for (const role of ["orchestrator", "pm", "agent"] as const) {

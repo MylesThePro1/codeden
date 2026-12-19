@@ -74,8 +74,12 @@ function scriptModel(parts: unknown = PARTS) {
 }
 
 const models = () => {
-  env.models.claude = [ModelInfo.parse({ id: "sonnet", label: "Sonnet", isDefault: true })];
-  env.models.codex = [ModelInfo.parse({ id: "opus-5-5", label: "Opus 5.5", isDefault: true })];
+  env.models.claude = [
+    ModelInfo.parse({ id: "sonnet", label: "Sonnet", isDefault: true, free: true }),
+  ];
+  env.models.codex = [
+    ModelInfo.parse({ id: "opus-5-5", label: "Opus 5.5", isDefault: true, free: true }),
+  ];
 };
 
 describe("splitting mixed issues (#649)", () => {
@@ -511,7 +515,7 @@ describe("label trust (#649 review)", () => {
     env = createFactoryEnv({ providers: ["claude", "codex"] });
     const { enable, tick, item } = factorySteps(() => env);
     models();
-    env.models.codex = [ModelInfo.parse({ id: "mini", label: "Mini", isDefault: true })];
+    env.models.codex = [ModelInfo.parse({ id: "mini", label: "Mini", isDefault: true, free: true })];
     await enable("software_factory", {
       tuning: {
         builderProvider: "claude",
