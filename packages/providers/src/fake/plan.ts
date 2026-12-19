@@ -63,6 +63,7 @@ export async function proposePlan(turn: FakeTurn, prompt: string): Promise<boole
       status: approved ? "completed" : "declined",
       decision,
       decidedBy: response.kind === "approval" ? (response.decidedBy ?? "user") : "user",
+      ...(response.kind === "approval" && response.actor ? { actor: response.actor } : {}),
     },
   });
   if (approved) {

@@ -12,6 +12,12 @@ export type {
   AcpSessionConfig,
 } from "./extensions";
 export {
+  acpModelInfos,
+  fallbackAcpModels,
+  GenericAcpAdapter,
+  type GenericAcpAdapterOptions,
+} from "./generic";
+export {
   type AcpToolFacts,
   type AcpToolState,
   mcpOf,
@@ -21,6 +27,7 @@ export {
 } from "./items";
 export { AcpEventMapper, planTodos, todoStatus } from "./mapper";
 export { AcpPolicy } from "./policy";
+export { type AcpProbeFailure, type AcpProbeResult, probeAcpAgent } from "./probe";
 export { clientCapabilities, startAgent } from "./process";
 export * from "./protocol";
 export { AcpRpc, AcpRpcError, METHOD_NOT_FOUND } from "./rpc";

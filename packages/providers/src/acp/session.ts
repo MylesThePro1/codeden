@@ -416,6 +416,8 @@ export class AcpSession implements ProviderSession {
         : this.policy.isReadOnly && !this.opts.readOnly && modes.readOnly
           ? modes.readOnly
           : modes.agent;
+    // An adapter that knows no mode ids (a generic ACP agent) leaves the agent's own mode.
+    if (!want) return;
     const rpc = this.rpc;
     if (!rpc || !this.acpSession || want === this.mode) return;
     const next = await setMode(rpc, this.acpSession, this.setup, want);

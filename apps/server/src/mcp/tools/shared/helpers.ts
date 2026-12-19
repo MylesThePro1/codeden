@@ -1,4 +1,4 @@
-import type { Project, Session, WorkSummary } from "@codeden/contracts";
+import { onGithub, type Project, type Session, type WorkSummary } from "@codeden/contracts";
 import { and, eq, like } from "drizzle-orm";
 import { sessions } from "../../../db/schema";
 import type { AppServices } from "../../../services/container";
@@ -19,9 +19,9 @@ export function projectFor(services: AppServices, projectId: string): Project {
 /** A GitHub project, or a tool error for local-only projects (no issue/PR flow, §9). */
 export function githubProject(services: AppServices, projectId: string): Project {
   const project = projectFor(services, projectId);
-  if (project.kind !== "github") {
+  if (!onGithub(project)) {
     throw new ToolError(
-      `${project.name} is a local project without a GitHub remote: no issues or PRs.`,
+      `${project.name} is not a GitHub project: no issues or PRs through these tools.`,
     );
   }
   return project;

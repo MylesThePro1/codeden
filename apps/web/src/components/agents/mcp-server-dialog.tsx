@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { emptyMcpForm, formToSpec, type McpForm, mcpFormValid, specToForm } from "./mcp-form";
+import { MCP_PRESETS } from "./mcp-presets";
 import { McpTestResultView, useMcpTest } from "./mcp-test-result";
 import { PatchDialog } from "./patch-dialog";
 
@@ -165,6 +166,26 @@ export function McpServerDialog({
                   ]}
                 />
                 <Segmented value={scope} onChange={setScope} options={SCOPES[provider]} />
+              </div>
+            )}
+            {!locked && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-2xs text-muted-foreground">Start from</span>
+                {MCP_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    title={preset.description}
+                    onClick={() => {
+                      setName(preset.name);
+                      setForm(specToForm(preset.spec));
+                    }}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
               </div>
             )}
             {needsProject && (

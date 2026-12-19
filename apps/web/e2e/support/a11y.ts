@@ -17,7 +17,14 @@ export async function expectAccessible(page: Page, options: A11yOptions = {}) {
   let scan = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]);
   if (options.include) scan = scan.include(options.include);
   for (const selector of options.exclude ?? []) scan = scan.exclude(selector);
-  const results = await scan.analyze();
+  const results = (await scan.analyze()) as {
+    violations: {
+      id: string;
+      impact?: string | null;
+      help: string;
+      nodes: { target: string[] }[];
+    }[];
+  };
   const blocking = results.violations.filter(
     (v) => v.impact === "serious" || v.impact === "critical",
   );

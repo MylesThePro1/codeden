@@ -427,6 +427,7 @@ export class FakeSession implements ProviderSession {
         status: allowed ? "completed" : "declined",
         decision,
         decidedBy: response.kind === "approval" ? (response.decidedBy ?? "user") : "user",
+        ...(response.kind === "approval" && response.actor ? { actor: response.actor } : {}),
       },
     });
     if (!allowed) {

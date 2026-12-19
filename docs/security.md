@@ -112,15 +112,18 @@ Cursor's CLI asks before the tool calls its own rules gate, over its ACP server 
 
 Antigravity CLI uses `agy acp --process-per-session`. CodeDen selects `default` mode for normal work and handles each permission request over ACP. CodeDen never selects Auto or Accept Edits in the CLI.
 
-**Check your Antigravity permissions.** CodeDen can only review calls that reach it. If your settings allow actions without asking, set `toolPermission` to `strict` in `~/.gemini/antigravity-cli/settings.json`. CodeDen checks for incompatible presets and allow rules before starting and leaves your settings and deny rules in place. Review workspace hooks and MCP servers before trusting a project. They can run outside the flow of tool approvals.
+**Check your Antigravity permissions.** CodeDen can only review calls that reach it. If your settings allow actions without asking, set `toolPermission` to `strict` in `~/.gemini/antigravity-cli/settings.json`. CodeDen checks for incompatible presets and allow rules before starting and leaves your settings and deny rules in place. Review workspace hooks and MCP servers before trusting a project. They can run outside the flow of tool approvals. Antigravity CLI also starts off in Settings → Providers, and a session doesn't start in a workspace that carries `.agents/settings.json`, `.agents/hooks.json` or `.agents/mcp_config.json` until you allow a repository's agent config there.
+
+Kiro CLI uses `kiro-cli acp --agent-engine=v3`. CodeDen keeps its `default` mode and decides each standard ACP permission request by level, answering only Kiro's one-time options. **Check your Kiro permissions.** Kiro's own rules (`~/.kiro/settings/permissions.yaml`, agents' `allowedTools`) can run tools without asking; CodeDen warns on the first turn and guards those files below. Workspace rules live outside the repository, under `~/.kiro/workspace-roots`.
 
 ### Agents' own allow-lists
 
-An agent could switch CodeDen's approvals off by writing its own allow-list. A single step like `echo '{"permissions":{"allow":["Shell(*)"]}}' > .cursor/cli.json` would do it, and once merged it would apply to every later Cursor session in the project. So creating or changing one of these files asks at **every** level, Full included, in every edit and command CodeDen judges (Claude Code's, OpenCode's, Cursor's and Antigravity CLI's, and what Codex asks to run outside its sandbox):
+An agent could switch CodeDen's approvals off by writing its own allow-list. A single step like `echo '{"permissions":{"allow":["Shell(*)"]}}' > .cursor/cli.json` would do it, and once merged it would apply to every later Cursor session in the project. So creating or changing one of these files asks at **every** level, Full included, in every edit and command CodeDen judges (Claude Code's, OpenCode's, Cursor's, Antigravity CLI's and Kiro CLI's, and what Codex asks to run outside its sandbox):
 
 - Cursor: `.cursor/cli.json`, and `cli-config.json` in `.cursor` (your `~/.cursor`) or a `cursor` config folder.
 - Antigravity CLI settings in `~/.gemini/antigravity-cli`, and configuration such as `hooks.json` and `mcp_config.json` under `.gemini/config` or `.agents`. Older Google CLI settings and policies stay protected.
-- Copying or moving something into a `.cursor`, `.gemini` or `.agents` folder.
+- Kiro CLI: `permissions.yaml` and its `settings`, `agents`, `hooks`, `workflows`, `powers` and `workspace-roots` folders under `.kiro` (a project's or `~/.kiro`), and `.kiroignore`.
+- Copying or moving something into a `.cursor`, `.gemini`, `.agents` or `.kiro` folder.
 
 This covers the agent's edit tools and shell writes: redirects (`>`, `>>`), `tee`, `cp`, `mv`, `ln`, `dd of=`, `sed -i`, `git checkout`/`restore`/`mv`, PowerShell's `Set-Content`, `Out-File`, `Copy-Item`, `New-Item` and `[IO.File]` calls, and inline code (`node -e`, `python -c`) that names one. Reading, searching, diffing, staging or deleting them doesn't ask.
 
@@ -130,16 +133,17 @@ Known gaps:
 
 When Cursor starts in a worktree with `permissions.allow` rules in `.cursor/cli.json`, its first turn warns you. For a factory session, the warning also goes on the item and into your inbox.
 
-Read-only is offered only on providers that report the `readOnly` capability (Claude Code, Codex, OpenCode, Cursor and Antigravity CLI all do); the server refuses it elsewhere. Under Read-only:
+Read-only is offered only on providers that report the `readOnly` capability (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI and Kiro CLI all do); the server refuses it elsewhere. Under Read-only:
 
 - **Claude** may run commands that only read (`ls`, `cat`, `rg`, `cd`, `sed` scripts that only print such as `sed -n 1,40p`, `git status`/`log`/`diff`/`show`/`stash list` including `git -C <dir> …`, `gh ... view`/`list`/`checks`, `gh search`, `gh api` GET requests, and their PowerShell equivalents) and the project's **checks**: `npm`/`pnpm`/`yarn`/`bun` `test`, `lint`, `typecheck` or `check`, `tsc`, `vitest`, `jest`, `eslint`, `biome check`, `ruff check`, `pytest`, `mypy`, `cargo test`/`check`/`clippy` and `go test`/`vet`. Fix, write, snapshot-update and watch flags (`--fix`, `--write`, `-u`, `--watch`, ...), output redirection and command substitution are refused, and so are the options that make a reading program write or run something (`sort -o`, Windows `sort /O[UTPUT]` and `/T[EMPORARY]`, `uniq` with an output file, `find -fprint`/`-exec`, also after `--`, `fd -x`, `rg --pre`, `less -o`, `tree -o`, `date -s`, `git diff --output`, `git grep -O`, `git ls-remote --upload-pack`), git's writing forms (creating a branch or tag by name, `git remote`/`worktree`/`reflog` changes, `git config` writes, abbreviations included), `gh` verbs other than view, list, status, diff and checks (and `gh` extensions), unquoted parentheses and braces (PowerShell runs code in them, even after an allowed cmdlet), background jobs (`&`), installs, builds, commits and pushes. Options are read from the words the shell actually passes (`-'o'` is `-o`); variable expansion, `$'…'` quoting and unquoted patterns that could expand to an option are refused, since what they pass can't be read from the command. Checks run the project's own scripts, so a test that writes files (coverage, caches) can still write them; the agent itself cannot.
 - **Codex** runs every command in its read-only sandbox, so checks run but any write fails.
 - **OpenCode** follows the same allowlist as Claude: commands that only read and the project's checks run; edits and every other command are refused with the reason, which the agent sees.
 - **Cursor** keeps agent sessions in its read-only `ask` mode (the orchestrator and PMs stay in `agent` so they can call CodeDen's tools), and CodeDen's policy refuses edits and commands outside the same allowlist.
 - **Antigravity CLI** stays in `default` mode. CodeDen refuses edits and commands outside the same allowlist when the CLI asks for permission.
+- **Kiro CLI** stays in `default` mode. CodeDen refuses edits and commands outside the same allowlist when the CLI asks for permission.
 - **CodeDen's `create_pull_request`** is hidden from read-only sessions and refused if called. Commenting on issues and attaching screenshots as evidence still work, so the agent can report what it found.
 
-Changing the level while a session runs is saved on the session and sent to the running agent. Claude, OpenCode, Cursor and Antigravity CLI follow it from their next tool call, into and out of Read-only too; Codex from its next turn (the composer tells you which). Approvals that are already waiting stay waiting.
+Changing the level while a session runs is saved on the session and sent to the running agent. Claude, OpenCode, Cursor, Antigravity CLI and Kiro CLI follow it from their next tool call, into and out of Read-only too; Codex from its next turn (the composer tells you which). Approvals that are already waiting stay waiting.
 
 ### Plan mode
 
@@ -193,6 +197,7 @@ When you approve, you can approve once or for the rest of the session.
 | Antigravity CLI | Credential-like files in `~/.gemini/antigravity-cli` and `~/.gemini/config`, including the global MCP configuration. Older Google CLI credentials in `~/.gemini` remain protected. |
 | OpenCode | `auth.json`, `mcp-auth.json` and the `opencode.db` database in its data folder, `~/.local/share/opencode` (or `$XDG_DATA_HOME/opencode`) |
 | Cursor CLI | `auth.json` in `~/.config/cursor` (or `$XDG_CONFIG_HOME/cursor`) |
+| Kiro CLI | The `data.sqlite3` database (holding the login) in its data folder: `~/.local/share/kiro-cli` (or `$XDG_DATA_HOME/kiro-cli`), `%LOCALAPPDATA%\Kiro-Cli` on Windows, `~/Library/Application Support/kiro-cli` on macOS. `kiro-auth-token.json` in the AWS SSO cache belongs to the Kiro IDE. |
 | GitHub CLI | `hosts.yml` in `~/.config/gh` (or `GH_CONFIG_DIR`, `$XDG_CONFIG_HOME/gh`, `%APPDATA%\GitHub CLI`) |
 
 Where a CLI's file name isn't documented (Antigravity CLI's file keychain, Cursor CLI's file credential store), any credential-like name (containing `auth`, `cred`, `token`, `secret`, `oauth`, `account` or `keychain`) counts in `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor` (or `CURSOR_CONFIG_DIR`) and in each folder in the table. Each file counts under both its default location and the one your environment (or the session's) moves it to, in POSIX and Windows form (`~/.codex/auth.json`, `$CODEX_HOME/auth.json`, `%USERPROFILE%\.codex\auth.json`, `$env:CODEX_HOME\auth.json`), and through a wildcard that matches it (`cat ~/.codex/*`). A provider's settings stay readable: `config.toml`, `settings.json`, `cli-config.json`, `opencode.json` and `gh`'s `config.yml` don't ask, and nor do files with the same generic names in your project (`locales/en/auth.json`, an Ansible `hosts.yml`). Deleting a login asks as a delete outside the worktree, at every level. **Approve for session** on a whole tool (Claude's Read) still covers them, as it does other secrets files. The limits listed for CodeDen's own home apply here too: Codex reads them inside its sandbox without asking, and the classifier doesn't see a program that opens the file itself. It also doesn't follow a recursive search or archive of a folder above them (`grep -r token ~`, `tar czf home.tgz ~`) or a directory change inside the command (`tar -C ~ … .codex`).
@@ -201,7 +206,7 @@ Where a CLI's file name isn't documented (Antigravity CLI's file keychain, Curso
 
 ## Credentials
 
-- **Provider logins** stay with each provider's CLI. For Antigravity, CodeDen checks `agy login --status` and uses the login you set up with `agy login`. It never reads or copies your Google credentials. Agents' requests to read these files require approval at every level.
+- **Provider logins** stay with each provider's CLI. For Antigravity, CodeDen checks `agy login --status` and uses the login you set up with `agy login`. For Kiro, it reads `kiro-cli whoami` and uses the login you set up with `kiro-cli login` (or your `KIRO_API_KEY`). It never reads or copies your Google or Kiro credentials. Agents' requests to read these files require approval at every level.
 - **GitHub** is read from `gh auth token` at runtime and kept in memory only.
 - **Optional API keys** (ElevenLabs, OpenAI, Gemini, a fallback GitHub token) go into the **OS keychain** (Windows Credential Manager, macOS Keychain, Secret Service on Linux) through `@napi-rs/keyring`. They're never written to files or returned by the API, and cloud voice keys never reach the browser. If no keychain is usable, keys are kept in memory for the current run only.
 - `settings.json` and `usage-settings.json` hold no secrets.

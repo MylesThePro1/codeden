@@ -77,6 +77,23 @@ describe("SettingsStore with a broken settings.json", () => {
     expect(onDisk()).toEqual(Settings.parse({}));
   });
 
+  it("does not rewrite a file the schema refuses, worktree policy included", () => {
+    const original = `${JSON.stringify(
+      {
+        appearance: { theme: "purple" },
+        worktrees: { cleanup: false, afterDays: 30 },
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(file, original);
+
+    new SettingsStore(file);
+
+    expect(backups()).toHaveLength(1);
+    expect(backupText()).toBe(original);
+  });
+
   it("starts a missing file from defaults with no copy and no reset", () => {
     const store = new SettingsStore(file);
     expect(store.get()).toEqual(Settings.parse({}));
@@ -192,6 +209,24 @@ describe("telling the user about a reset", () => {
     const b = fileResetInboxItem({ file, copy: `${file}.invalid-2`, reason: "x" }, notice);
     expect(a.id).toBe("inbox:file-reset:settings.json.invalid-1");
     expect(a.id).not.toBe(b.id);
+  });
+});
+
+describe("Antigravity starts off", () => {
+  it("turns it off once in a settings file from before the change, and keeps a later choice", () => {
+    writeFileSync(file, JSON.stringify({ appearance: { theme: "light" } }));
+    const store = new SettingsStore(file);
+    expect(store.get().providers.disabled).toContain("antigravity");
+    expect(store.get().providers.repositoryAgentConfig).toBe(false);
+
+    // The person turns it on: the next load keeps it on (the saved file has the allowance field).
+    store.update({ providers: { disabled: [] } });
+    expect(new SettingsStore(file).get().providers.disabled).toEqual([]);
+  });
+
+  it("leaves a file written after the change as it is", () => {
+    writeFileSync(file, JSON.stringify(Settings.parse({ providers: { disabled: [] } })));
+    expect(new SettingsStore(file).get().providers.disabled).toEqual([]);
   });
 });
 

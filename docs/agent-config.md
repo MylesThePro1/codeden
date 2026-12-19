@@ -92,6 +92,10 @@ The **MCP servers** tab lists every server each provider will load, by scope, in
 
 Every change shows its diff first.
 
+### Start from a preset
+
+**Add server** can start from a known server instead of an empty form. **Claude in Chrome** fills in the stdio bridge Claude Code ships to its Chrome extension, `claude --claude-in-chrome-mcp`, saved under the name `chrome`: Claude Code reserves `claude-in-chrome` for its own copy and skips a configured server with that name. CodeDen writes only that entry. The extension is yours to install and connect, and Claude Code must be signed in to a Claude account (an API key keeps Chrome integration off); it registers the browser's native-messaging host the first time Chrome integration is enabled. Review the values, **Test** the connection, then save.
+
 ### Test a server
 
 **Test** (the plug icon on a server's row, or the **Test** button in the add/edit dialog) checks that a server works before an agent needs it. The dialog tests the values in the form, so you can try a server before you save it. The test runs in the runner, next to your code:

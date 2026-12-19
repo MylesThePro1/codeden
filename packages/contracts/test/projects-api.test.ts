@@ -6,8 +6,10 @@ import {
   FsCreateDirectoryRequest,
   FsCreateDirectoryResponse,
   Project,
+  ProjectDevServerResponse,
   ProjectRefreshOutcome,
   RefreshProjectResponse,
+  UpdateProjectDevServerRequest,
 } from "../src";
 import { sampleProject, ts } from "./fixtures";
 
@@ -29,6 +31,7 @@ const detected = {
     remoteUrl: "https://github.com/acme/codeden.git",
     defaultBranch: "main",
   },
+  gitlab: null,
   defaultBranch: "main",
   currentBranch: "main",
   packageManager: "pnpm",
@@ -103,6 +106,40 @@ describe("project re-detection", () => {
       ts,
     });
     expect(event.type === "project.folder_deleted" && event.payload.outcome).toBe("partial");
+  });
+});
+
+describe("dev server settings contracts", () => {
+  const settings = {
+    devServer: { command: "pnpm dev", port: 5173, cwd: "web" },
+    setup: ["pnpm install"],
+    suggestion: { command: "pnpm run dev", setup: ["pnpm install --frozen-lockfile"] },
+    problems: [],
+    valid: true,
+    sha256: "a".repeat(64),
+  };
+
+  it("round-trips the settings, with and without a dev server", () => {
+    expect(roundTrip(ProjectDevServerResponse, settings)).toEqual(settings);
+    const empty = roundTrip(ProjectDevServerResponse, {
+      ...settings,
+      devServer: null,
+      setup: [],
+      suggestion: { command: null, setup: [] },
+      problems: ["checks: expected array, received string"],
+      valid: false,
+      sha256: null,
+    });
+    expect(empty.devServer).toBeNull();
+    expect(empty.sha256).toBeNull();
+  });
+
+  it("round-trips a save and rejects an empty command", () => {
+    const request = { devServer: { command: "npm run dev" }, setup: [], expectedSha256: null };
+    expect(roundTrip(UpdateProjectDevServerRequest, request)).toEqual(request);
+    expect(
+      UpdateProjectDevServerRequest.safeParse({ ...request, devServer: { command: "" } }).success,
+    ).toBe(false);
   });
 });
 

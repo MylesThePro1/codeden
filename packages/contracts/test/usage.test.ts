@@ -62,7 +62,9 @@ describe("usage contracts", () => {
       kind: "work",
       ts: "2026-11-07T10:00:00.000Z",
     };
-    expect(UsageEntry.parse(entry)).toEqual(entry);
+    // `kind` has a default for rows written before goal turns were ledgered separately.
+    expect(UsageEntry.parse(entry)).toEqual({ ...entry, kind: "work" });
+    expect(UsageEntry.parse({ ...entry, kind: "goal" }).kind).toBe("goal");
     const price = {
       provider: "codex",
       model: "gpt-5.2",

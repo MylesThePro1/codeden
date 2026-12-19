@@ -9,6 +9,12 @@ export const commentOnIssueTool = defineTool({
     "Post a Markdown comment on a GitHub issue or pull request in your project. `number` defaults to your session's issue, then its PR. Keep it short and factual; use attach_evidence for screenshots and test output.",
   roles: ["agent", "pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   isAvailable: inGithubProject,
   input: z.object({
     number: z.int().positive().optional().describe("Issue or PR number"),

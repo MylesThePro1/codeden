@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  AcpAgentSetting,
   McpLinkResponse,
   RouterRuntime,
   RunnerBackendId,
@@ -11,12 +13,14 @@ import type {
 import { FORK_POINT_MISSING, type ProviderRegistry, refreshProcessPath } from "@codeden/providers";
 import type { BrowserCommandHandlers } from "./browser";
 import { CommandError } from "./errors";
+import { detectGameToolchain } from "./game/detect";
 import {
   createCheckpoint,
   diffCheckpoints,
   listCheckpoints,
   restoreFiles,
 } from "./git/checkpoints";
+import { cwdMissing } from "./git/exec";
 import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
@@ -70,6 +74,8 @@ export interface RunnerCore {
   drain: (opts: { reason: string; timeoutMs?: number; exitWhenDrained?: boolean }) => void;
   /** Point the MCP proxy at an upstream; returns the agent-facing proxy URL. */
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
+  /** Register, update or remove the user's ACP agents (Settings → Providers). */
+  configureAcpAgents?: (agents: readonly AcpAgentSetting[]) => void;
   /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
   configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
   /** Apply the server's routers to the provider adapters (`provider.configure`). */
@@ -103,6 +109,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "runner.configure":
       core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
+      if (command.acpAgents) core.configureAcpAgents?.(command.acpAgents);
       if (command.worktreeRoots) core.worktreeRoots = [...command.worktreeRoots];
       return {
         mcpProxyUrl: core.configureMcp({
@@ -359,6 +366,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
 
     case "ports.list":
       return { ports: await listPorts(command.probe) };
+
+    case "game.detect":
+      if (!existsSync(command.cwd)) throw cwdMissing(command.cwd);
+      return detectGameToolchain(command.cwd, { refresh: command.refresh });
 
     case "mcp.test": {
       // Loaded on first use: the MCP client adds about 300 ms to every runner start otherwise.

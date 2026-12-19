@@ -26,6 +26,11 @@ export const FILE_RESET_NOTICES = {
     after:
       "Until then network access is off and every remote device is signed out; set a password in Settings › Network access to turn it on again.",
   },
+  remoteAgents: {
+    what: "Remote agent tokens",
+    after:
+      "Until then remote agent access is off and the agents' tokens no longer work; create new tokens on the computer running CodeDen.",
+  },
 } satisfies Record<string, FileResetNotice>;
 
 /** One line for logs and the terminal. Holds paths and the reason only, never file contents. */

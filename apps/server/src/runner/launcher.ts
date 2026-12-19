@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { RunnerLock } from "@codeden/contracts";
 import { ownNodeEnv } from "@codeden/providers";
 import { isProcessAlive, readLiveRunnerLock } from "./lock";
@@ -28,17 +28,73 @@ export interface RunnerStartTimeouts {
 export const DEFAULT_RUNNER_SLOW_AFTER_MS = 20_000;
 export const DEFAULT_RUNNER_START_TIMEOUT_MS = 5 * 60_000;
 
+/** Where the running server code lives, which decides how the runner is found. */
+export type RunnerBundleOrigin = "package" | "desktop" | "checkout" | "unknown";
+
+/** A packaged desktop app: `<...>/Resources/app/dist` (macOS) or `<...>/resources/app/dist`. */
+const DESKTOP_DIST = /[\\/](?:Resources|resources)[\\/]app[\\/]dist$/;
+
+/**
+ * The nearest folder above `here` with pnpm's workspace marker, when this is a checkout.
+ * Never crossed into an installed package: `node_modules` is checked first by the caller.
+ */
+function workspaceRoot(here: string): string | undefined {
+  let dir = resolve(here);
+  for (;;) {
+    if (existsSync(join(dir, "pnpm-workspace.yaml"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/**
+ * Which build the server code runs from: an installed npm package (any path with a
+ * `node_modules` segment, which must never be read as a checkout), a packaged desktop app, a
+ * development checkout (a workspace above it), or something else.
+ */
+export function runnerBundleOrigin(here = import.meta.dirname): RunnerBundleOrigin {
+  const dir = resolve(here);
+  if (dir.split(sep).includes("node_modules")) return "package";
+  if (DESKTOP_DIST.test(dir)) return "desktop";
+  if (workspaceRoot(dir)) return "checkout";
+  return "unknown";
+}
+
+/**
+ * Why no runner can be launched from `here`, naming the build and what to do about it.
+ */
+export function runnerLaunchProblem(here = import.meta.dirname): string {
+  switch (runnerBundleOrigin(here)) {
+    case "package":
+      return "the installed codeden package has no runner bundle (runner.js next to the server code): reinstall it";
+    case "desktop":
+      return "the CodeDen desktop app has no runner bundle (runner.js next to the server code): reinstall the app";
+    case "checkout":
+      return "the checkout has no runner bundle: run `pnpm build`, or start the runner with `codeden`";
+    default:
+      return "no runner bundle (runner.js) was found next to the server code";
+  }
+}
+
 /**
  * Work out how to launch the runner when the caller didn't say:
- * - a bundle ships `runner.js` next to the server code;
- * - in the monorepo, run `apps/runner/src/main.ts` through tsx.
+ * - a bundle ships `runner.js` next to the server code (npm package, desktop app, built CLI);
+ * - in a development checkout, run `apps/runner/src/main.ts` through tsx.
+ *
+ * The source fallback only applies in a checkout: an installed package or a packaged desktop
+ * app must use its own bundle, so a missing one is reported (`runnerLaunchProblem`) instead of
+ * resolving some unrelated path outside the install.
  */
-export function defaultRunnerLaunch(extraArgs: string[] = []): RunnerLaunchConfig | undefined {
-  const here = import.meta.dirname;
+export function defaultRunnerLaunch(
+  extraArgs: string[] = [],
+  here = import.meta.dirname,
+): RunnerLaunchConfig | undefined {
   const bundled = resolve(here, "runner.js");
   if (existsSync(bundled)) return { command: process.execPath, args: [bundled, ...extraArgs] };
-  const source = resolve(here, "../../../runner/src/main.ts");
-  if (existsSync(source)) {
+  const root = runnerBundleOrigin(here) === "checkout" ? workspaceRoot(here) : undefined;
+  const source = root ? resolve(root, "apps", "runner", "src", "main.ts") : undefined;
+  if (source && existsSync(source)) {
     const tsx = import.meta.resolve("tsx");
     return { command: process.execPath, args: ["--import", tsx, source, ...extraArgs] };
   }

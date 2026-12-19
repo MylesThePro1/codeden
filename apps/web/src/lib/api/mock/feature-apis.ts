@@ -2,12 +2,12 @@ import type {
   AgentConfigDiff,
   AgentConfigFileContent,
   AgentConfigLocator,
+  AnySecretKey,
   ImageEnginesResponse,
   McpServerEntry,
   RouterCreateInput,
   RouterUpdateInput,
   RouterView,
-  SecretKey,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
 import type { AgentConfigApi, ImagesApi, RoutersApi, SecretsApi, VoiceApi } from "../feature-apis";
@@ -298,7 +298,7 @@ function mockVoice(): VoiceApi {
 }
 
 function mockSecrets(): SecretsApi {
-  const set = new Set<SecretKey>();
+  const set = new Set<AnySecretKey>();
   return {
     status: () =>
       delay({
@@ -306,6 +306,7 @@ function mockSecrets(): SecretsApi {
         keys: (
           ["elevenlabs.apiKey", "openai.apiKey", "gemini.apiKey", "anthropic.apiKey"] as const
         ).map((k) => ({ key: k, set: set.has(k) })),
+        acpKeys: [],
       }),
     async set(k) {
       set.add(k);

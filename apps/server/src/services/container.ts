@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Project, type Session } from "@codeden/contracts";
+import { acpSecretKey, messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -31,8 +31,11 @@ import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { AzureDevOpsService, type AzureDevOpsServiceDeps } from "./forges/azure/service";
 import { createGitBroker, type GitBroker } from "./git-broker";
+import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
+import { GitLabService } from "./gitlab/gitlab-service";
+import { Glab } from "./gitlab/glab";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
@@ -92,11 +95,16 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
+import { AndroidToolchain } from "./toolchains/android";
+import { GameToolchain } from "./toolchains/game";
+import { IosToolchain } from "./toolchains/ios";
 import { MinecraftToolchain } from "./toolchains/minecraft";
+import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
+import { UploadStore } from "./uploads";
 import { billingFromSetup } from "./usage/billing";
 import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
@@ -125,7 +133,7 @@ export interface ServicesOptions {
   sandboxes?: SandboxService;
   secrets: SecretStore;
   exec?: Exec;
-  /** Finds claude, codex and gh for the setup checks (tests fake it with `exec`). */
+  /** Finds claude, codex, gh and glab for the setup checks (tests fake it with `exec`). */
   locate?: Locate;
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
@@ -209,6 +217,14 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
+  webToolchain: WebToolchain;
+  /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
+  iosToolchain: IosToolchain;
+  /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
+  androidToolchain: AndroidToolchain;
+  /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
+  gameToolchain: GameToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -232,6 +248,8 @@ export interface AppServices {
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
+  /** Attachments uploaded in the app before the message that sends them. */
+  uploads: UploadStore;
   /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
   browser: BrowserService;
   /** Recorded app tests (#96): run, persist and list them. */
@@ -263,6 +281,8 @@ export interface AppServices {
   azure: AzureDevOpsService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
   bitbucket: BitbucketService;
+  /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
+  gitlab: GitLabService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -325,14 +345,30 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
       busy: homeSlots,
     });
+  // Gitea/Forgejo servers come from the Gitea CLI logins and from settings; one instance
+  // serves detection, sync and the read endpoints.
+  const gitea = new GiteaForges({
+    exec,
+    secrets: opts.secrets,
+    hosts: () => opts.settings.get().gitea.hosts,
+    fetch: opts.github?.fetch,
+  });
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
-  const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
+  const uploads = new UploadStore(opts.paths.uploads);
+  const artifacts = new ArtifactService(
+    opts.db,
+    opts.store,
+    opts.paths.artifacts,
+    uploads,
+    () => opts.settings.get().attachments,
+  );
   const outbox = new Outbox(opts.db, opts.store);
   const mcpTokens = new McpTokenStore(opts.db);
   const questions = new QuestionBroker({
@@ -409,6 +445,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
     repo: sessionRepo,
     projects,
+    // Built below with the orchestration service; read only when a session starts.
+    groups: () => orchestration.groups,
     runner: opts.runner,
     runners,
     inbox,
@@ -423,6 +461,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
@@ -432,6 +471,17 @@ export function createServices(opts: ServicesOptions): AppServices {
       };
     },
     startSlots,
+    // A registered ACP agent's credentials: names in settings, values in the keychain.
+    acpEnv: async (providerId) => {
+      const agent = opts.settings.get().providers.acpAgents.find((a) => a.id === providerId);
+      if (!agent?.envKeys.length) return undefined;
+      const values: Record<string, string> = {};
+      for (const env of agent.envKeys) {
+        const value = await opts.secrets.get(acpSecretKey(agent.id, env));
+        if (value) values[env] = value;
+      }
+      return Object.keys(values).length ? values : undefined;
+    },
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -596,6 +646,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -615,10 +666,19 @@ export function createServices(opts: ServicesOptions): AppServices {
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
     }),
+    gitea,
     ...opts.github,
     log: opts.log,
   });
   const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
+  // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
+  const gitlab = new GitLabService({
+    glab: new Glab({ exec }),
+    projects: () => projects.list({ includeArchived: true }),
+    exec,
+    env: process.env,
+    log: opts.log,
+  });
   // The factory and issue triage share it, so both trust the same issue authors.
   const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
   const trustedAuthors = projectTrustedAuthors(projects);
@@ -756,6 +816,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     stopSession: (id) => (sessions as SessionService).stop(id),
     hasLease: (id) =>
       sessions.isDelivering(id) || sessions.hasOutbox(id) || checksLoop.isRunning(id),
+    // While session starts hold this runner's slots (#114), automatic removals wait.
+    saturated: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
     restore: async (id) => {
       await launcher.restoreWorktree(sessionRepo.get(id));
     },
@@ -885,6 +947,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    webToolchain: new WebToolchain(),
+    iosToolchain: new IosToolchain({ exec }),
+    androidToolchain: new AndroidToolchain({ exec }),
+    gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,
     sessionRepo,
     sessions,
@@ -911,6 +977,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     artifacts,
+    /** Attachments uploaded in the app before the message that sends them. */
+    uploads,
     browser,
     appTest: new AppTestService({
       runner: opts.runner,
@@ -1054,6 +1122,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     github,
     azure,
     bitbucket,
+    gitlab,
     orchestration,
     incomeGoal,
     automations,

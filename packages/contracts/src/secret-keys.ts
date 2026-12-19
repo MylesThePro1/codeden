@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AcpSecretKey } from "./acp-agents";
 
 /**
  * Secrets CodeDen may keep in the OS keychain (§6). Values are never returned, written to
@@ -15,6 +16,8 @@ export const SecretKey = z.enum([
   "azure.token",
   /** Bitbucket Cloud token for `bitbucket` projects (sent as a bearer token, never logged). */
   "bitbucket.token",
+  /** Gitea/Forgejo API token, when no Gitea CLI login supplies one (never logged). */
+  "gitea.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 
@@ -26,5 +29,5 @@ export function routerSecretKey(routerId: string): RouterSecretKey {
   return `router.${routerId}.apiKey`;
 }
 
-/** Every keychain entry CodeDen reads or writes: the fixed keys and one per router. */
-export type AnySecretKey = SecretKey | RouterSecretKey;
+/** Every keychain entry CodeDen reads or writes: the fixed keys, one per router, and one per ACP agent env var. */
+export type AnySecretKey = SecretKey | RouterSecretKey | AcpSecretKey;

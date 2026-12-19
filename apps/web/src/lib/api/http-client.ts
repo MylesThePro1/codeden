@@ -1,6 +1,8 @@
 import {
+  AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
+  AttachmentUpload,
   BoxAccountResult,
   ClaudeSdkStatus,
   CliUpdateStatus,
@@ -14,17 +16,20 @@ import {
   ForkSessionResponse,
   FsCreateDirectoryResponse,
   FsListResponse,
+  GameToolchainResponse,
   GitCommitResponse,
   GitPushResponse,
   GitStatusResponse,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
+  IosToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
+  ProjectDevServerResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
   RecordDecisionRequest,
@@ -55,6 +60,7 @@ import {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  TerminalRunCheckResponse,
   ToolOutputResponse,
   TranscriptSearchResponse,
   UpdateStatus,
@@ -151,11 +157,24 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const body: SendMessageRequestInit = { input, whenBusy: whenBusy[mode] };
       await post(`/sessions/${enc(id)}/messages`, body);
     },
+    async uploadAttachment(file) {
+      const query = new URLSearchParams({ name: file.name || "attachment" });
+      if (file.type) query.set("mediaType", file.type);
+      const res = await http.raw("POST", `/artifacts/uploads?${query}`, {
+        body: file,
+        contentType: "application/octet-stream",
+      });
+      return AttachmentUpload.parse(await res.json());
+    },
     async interrupt(id) {
       await post(`/sessions/${enc(id)}/interrupt`);
     },
     compactSession: (id) =>
       post(`/sessions/${enc(id)}/compact`, {}, (v) => CompactSessionResponse.parse(v)),
+    checkTerminalRun: (id, command) =>
+      post(`/sessions/${enc(id)}/terminal/check`, { command }, (v) =>
+        TerminalRunCheckResponse.parse(v),
+      ),
     rewindSession: (id, req) =>
       post(`/sessions/${enc(id)}/rewind`, req, (v) => RewindSessionResponse.parse(v)),
     rewindPreview: (id, turnId) =>
@@ -277,6 +296,22 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/toolchain/minecraft${qs}`, (v) => MinecraftToolchainResponse.parse(v));
     },
+    getIosToolchain: (o) =>
+      get(`/toolchain/ios${o?.refresh ? "?refresh=1" : ""}`, (v) => IosToolchainResponse.parse(v)),
+    getAndroidToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/android${qs}`, (v) => AndroidToolchainResponse.parse(v));
+    },
+    getGameToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/game${qs}`, (v) => GameToolchainResponse.parse(v));
+    },
     getCliUpdates: (refresh) =>
       get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),
     installCliUpdate: (request) =>
@@ -348,6 +383,12 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
         `/projects/${enc(id)}/project-type/apply`,
         { snippet, replaceChecks: replaceChecks ?? false },
         (v) => ProjectChecksResponse.parse(v),
+      ),
+    getProjectDevServer: (id) =>
+      get(`/projects/${enc(id)}/dev-server`, (v) => ProjectDevServerResponse.parse(v)),
+    saveProjectDevServer: (id, request) =>
+      call("PUT", `/projects/${enc(id)}/dev-server`, request, (v) =>
+        ProjectDevServerResponse.parse(v),
       ),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,

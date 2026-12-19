@@ -27,6 +27,7 @@ import type { DecisionsService } from "../decisions";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import type { ProjectGroupsService } from "../orchestration/project-groups";
 import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, resolveModel } from "../providers/model-choice";
@@ -56,6 +57,12 @@ import { setUnanswered, unansweredCode } from "./unanswered-start";
 export interface LauncherDeps extends RunnerDeps {
   repo: SessionRepo;
   projects: ProjectService;
+  /**
+   * The project groups (#199), for the memory prompt and the skills a member agent session
+   * gets. A function because the orchestration service that owns them is built after this
+   * launcher. Absent: no group features.
+   */
+  groups?: () => Pick<ProjectGroupsService, "sharedSkillsFor" | "promptMemoryGroup">;
   inbox: InboxService;
   /**
    * CodeDen's data directory (§6), sent with every session so the agent's policy guards the
@@ -92,6 +99,11 @@ export interface LauncherDeps extends RunnerDeps {
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
+   * Whether agent CLIs may use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`); absent means no.
+   */
+  repositoryAgentConfig?: () => boolean;
+  /**
    * A project's durable memory note (#84), read at session start so a new session recalls what
    * earlier sessions in the same project approved; null (or absent) starts it as before.
    */
@@ -101,6 +113,12 @@ export interface LauncherDeps extends RunnerDeps {
    * kept idle, and the roles never suspended. Absent: the runner's own defaults stand.
    */
   idleSuspend?: () => { minutes: number; exemptRoles: readonly string[] };
+  /**
+   * The env vars of a registered ACP agent (Settings → Providers), by provider id: their
+   * names are in settings, their values in the OS keychain. Returned for the agent process
+   * only, never written down. Absent: no ACP agents.
+   */
+  acpEnv?: (providerId: string) => Promise<Record<string, string> | undefined>;
   /**
    * How many sessions may open at once per runner (#5). Shared with the utility jobs, which
    * yield while the machine is busy.
@@ -636,6 +654,23 @@ export class SessionLauncher {
     this.deps.inbox.raiseRunFailed(session, key, message);
   }
 
+  /**
+   * The env a session's agent process gets: sandbox credentials (given, or fetched for a
+   * runner that needs them), plus the keychain values of a registered ACP agent's env vars.
+   * Undefined when neither applies. The ACP values are handed to the process only, never
+   * stored.
+   */
+  private async sessionEnv(
+    runner: RunnerPort,
+    session: Session,
+    supplied?: Record<string, string>,
+  ): Promise<Record<string, string> | undefined> {
+    const credentials = supplied ?? (await this.credentials(runner, session));
+    const acp = await this.deps.acpEnv?.(session.provider);
+    if (!credentials && !acp) return undefined;
+    return { ...credentials, ...acp };
+  }
+
   private async credentials(runner: RunnerPort, session: Session) {
     if (!clonesWorkspaces(runner)) return undefined;
     const remote = runner.providers().find((p) => p.id === session.provider)?.capabilities;
@@ -681,7 +716,7 @@ export class SessionLauncher {
     supplied?: Record<string, string>,
     bootBegan: number = Date.now(),
   ) {
-    const env = supplied ?? (await this.credentials(runner, session));
+    const env = await this.sessionEnv(runner, session, supplied);
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,
@@ -833,9 +868,31 @@ export class SessionLauncher {
       // A model known to may train (#10, #94) gets no sibling-worktree allowance under the
       // home: sent with the session so its policy can withdraw it (see `inWorktrees`).
       ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),
+      ...this.sharedSkills(session, project),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(this.deps.repositoryAgentConfig?.() ? { allowRepositoryAgentConfig: true } : {}),
     });
+  }
+
+  /**
+   * The groups' skills for an agent session in a workspace of its own (a worktree, or a
+   * sandbox's clone): the runner writes them there and removes the copies the groups no longer
+   * list, so a project that left its group loses them on the next open. Sent as an empty list
+   * when there are none, so stale copies are cleaned up. A session in the project's own
+   * checkout (or a PM) gets none: CodeDen never adds files to the user's folder.
+   */
+  private sharedSkills(session: Session, project: Project | null) {
+    const groups = this.deps.groups?.();
+    if (!groups || !project || session.role !== "agent") return {};
+    const ownWorkspace =
+      session.worktreePath !== null || clonesWorkspaces(runnerForSession(this.deps, session.id));
+    if (!ownWorkspace) return {};
+    return {
+      sharedSkills: groups.sharedSkillsFor(project.id, {
+        modelMayTrain: this.modelMayTrain(session),
+      }),
+    };
   }
 
   /** Whether the session's model is known to may train on what it is sent (#10, #94). */
@@ -852,7 +909,8 @@ export class SessionLauncher {
    * compaction; the others get CodeDen's prompt unchanged.
    */
   private systemPrompt(session: Session, project: Project | null): string {
-    const base = codedenSystemPrompt(session, project);
+    const group = project ? (this.deps.groups?.().promptMemoryGroup(project.id) ?? null) : null;
+    const base = codedenSystemPrompt(session, project, group);
     // Durable project memory (#84) rides the base prompt: it only has to reach the first
     // prompt, unlike the token saver note, which must hold for the whole conversation.
     const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;

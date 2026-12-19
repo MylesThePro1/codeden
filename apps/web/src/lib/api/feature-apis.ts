@@ -9,6 +9,7 @@ import type {
   AgentConfigWriteRequest,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AnySecretKey,
   AppTestRunRequest,
   AppTestRunResponse,
   AppTestRunsResponse,
@@ -25,6 +26,7 @@ import type {
   CreateProjectGroupRequest,
   CrossProjectChangePreview,
   CrossProjectChangeResult,
+  DeleteGroupMemoryEntryResponse,
   DeleteProjectGroupResponse,
   DevServersResponse,
   GithubConnection,
@@ -36,6 +38,8 @@ import type {
   GithubPrDiff,
   GithubPrsResponse,
   GithubSyncStatus,
+  GroupMemoryEntriesResponse,
+  GroupMemoryEntry,
   HookChangeRequest,
   HookListResponse,
   HookWriteResponse,
@@ -69,7 +73,6 @@ import type {
   RouterResponse,
   RouterTestResult,
   RouterUpdateInput,
-  SecretKey,
   SecretsStatus,
   SendOnceBatch,
   SendOnceBatchesResponse,
@@ -85,6 +88,7 @@ import type {
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
+  StageGroupMemoryRequest,
   StartFreshRoleResponse,
   StartWorkQueueFactoryItemRequest,
   StartWorkQueueFactoryItemResponse,
@@ -94,6 +98,7 @@ import type {
   TriageIssueResult,
   TtsRequest,
   UpdateIncomeFigureRequest,
+  UpdateProjectGroupRequest,
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
@@ -244,8 +249,8 @@ export interface VoiceApi {
 
 export interface SecretsApi {
   status(): Promise<SecretsStatus>;
-  set(key: SecretKey, value: string): Promise<void>;
-  remove(key: SecretKey): Promise<void>;
+  set(key: AnySecretKey, value: string): Promise<void>;
+  remove(key: AnySecretKey): Promise<void>;
 }
 
 /**
@@ -314,8 +319,22 @@ export interface OrchestrationApi {
   /** Project groups (#34): the owner's organisation of related projects. */
   projectGroups(): Promise<ProjectGroupsResponse>;
   createProjectGroup(request: CreateProjectGroupRequest): Promise<ProjectGroup>;
-  renameProjectGroup(groupId: string, name: string): Promise<ProjectGroup>;
+  /** Rename, describe, share or change the skills of a group; only what is sent changes. */
+  updateProjectGroup(groupId: string, patch: UpdateProjectGroupRequest): Promise<ProjectGroup>;
   deleteProjectGroup(groupId: string): Promise<DeleteProjectGroupResponse>;
+  /** Shared memory entries of a group, every state, for the owner's review. */
+  projectGroupMemory(groupId: string): Promise<GroupMemoryEntriesResponse>;
+  /** Stage an entry as the user (no project source). */
+  stageGroupMemory(groupId: string, request: StageGroupMemoryRequest): Promise<GroupMemoryEntry>;
+  /** Edit a staged entry before deciding it. */
+  updateGroupMemoryEntry(groupId: string, entryId: string, text: string): Promise<GroupMemoryEntry>;
+  /** Share a staged entry with the group, or reject it. */
+  decideGroupMemoryEntry(
+    groupId: string,
+    entryId: string,
+    decision: "share" | "reject",
+  ): Promise<GroupMemoryEntry>;
+  deleteGroupMemoryEntry(groupId: string, entryId: string): Promise<DeleteGroupMemoryEntryResponse>;
   /** Add a project to a group; adding one already in it changes nothing. */
   addProjectToGroup(groupId: string, projectId: string): Promise<ProjectGroup>;
   /** Remove a project from a group; deletes no work, sessions or history in it. */

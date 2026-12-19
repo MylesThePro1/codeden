@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  type AcpAgentSetting,
   CODEDEN_VERSION,
   HOME_RUNNER_ID,
   type RouterRuntime,
@@ -71,6 +72,8 @@ export interface RunnerClientOptions {
   store: EventStore;
   /** Loopback: how to start a runner when none is live; `null` only attaches to one. */
   launch: RunnerLaunchConfig | null;
+  /** Loopback: why launching is unavailable, shown when no runner is live. */
+  launchProblem?: string;
   /** Called on every connection status change. */
   onStatus?: (status: RunnerConnectionStatus) => void;
   /** Ephemeral stream data (terminal output, browser frames). */
@@ -97,6 +100,12 @@ export interface RunnerClientOptions {
    * handshake and pushed with `runner.configure`. 0 turns the pressure trigger off.
    */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /**
+   * The user's registered ACP agents (Settings → Providers), read at every handshake and
+   * pushed with `runner.configure` so the runner loads them as providers. Also re-sent while
+   * connected when the settings change (`configureAcpAgents`).
+   */
+  acpAgents?: () => readonly AcpAgentSetting[];
   /**
    * Managed workspaces roots on this runner (#172), pushed with
    * `runner.configure` after each handshake. Only set for the home runner.
@@ -245,6 +254,22 @@ export class RunnerClient {
   /** Where the runner runs, from its last `welcome`; null before one (or from older runners). */
   get hostInfo(): RunnerHostInfo | null {
     return this.where;
+  }
+
+  /**
+   * Push the user's ACP agents to a connected runner (Settings → Providers changed): the
+   * runner registers, updates or removes them without a restart. A runner that is away
+   * gets the list at its next handshake; nothing throws here.
+   */
+  async configureAcpAgents(agents: readonly AcpAgentSetting[]): Promise<void> {
+    if (this.current.state !== "connected") return;
+    const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
+    await this.request({
+      name: "runner.configure",
+      mcpUpstreamUrl: mcpUpstreamUrl ?? null,
+      ...(this.opts.mcpLink ? { mcpLink: true } : {}),
+      acpAgents: [...agents],
+    });
   }
 
   /** The current exec link process's pid, when the link is a local child process. */
@@ -481,6 +506,7 @@ export class RunnerClient {
       home: this.opts.home,
       lockFile: this.opts.lockFile,
       launch: this.opts.launch,
+      launchProblem: this.opts.launchProblem,
       startTimeouts: this.opts.startTimeouts,
       signal,
       log: this.opts.log,
@@ -645,12 +671,16 @@ export class RunnerClient {
     // The proxy tunnels over this connection, or forwards to the server's loopback `/mcp`.
     const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
     const memoryReserveMiB = this.opts.idleSuspendMemoryReserveMiB?.();
+    const acpAgents = this.opts.acpAgents?.();
     // Workspaces roots (#172) go only to a runner on this disk: the home
     // runner (no backend reported, or `local`), never a sandbox's clone host.
     const worktreeRoots =
       !msg.backend || msg.backend === "local" ? this.opts.worktreeRoots?.() : undefined;
     const configured =
-      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined || worktreeRoots !== undefined
+      mcpUpstreamUrl !== undefined ||
+      memoryReserveMiB !== undefined ||
+      acpAgents !== undefined ||
+      worktreeRoots !== undefined
         ? this.request({
             name: "runner.configure",
             mcpUpstreamUrl: mcpUpstreamUrl ?? null,
@@ -658,6 +688,7 @@ export class RunnerClient {
             ...(memoryReserveMiB !== undefined
               ? { idleSuspendMemoryReserveMiB: memoryReserveMiB }
               : {}),
+            ...(acpAgents !== undefined ? { acpAgents: [...acpAgents] } : {}),
             ...(worktreeRoots !== undefined ? { worktreeRoots: [...worktreeRoots] } : {}),
           })
             .then((r) => {

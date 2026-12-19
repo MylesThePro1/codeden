@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$1" in
+  version) echo 'Android Debug Bridge version 1.0.41' ;;
+  devices) printf 'List of devices attached\nemulator-5554\tdevice\n' ;;
+esac

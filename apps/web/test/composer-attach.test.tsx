@@ -45,6 +45,9 @@ describe("ComposerBox attach on a touch screen", () => {
 
   beforeEach(() => {
     useComposerStore.setState({ drafts: {}, options: {} });
+    // jsdom has no object URLs for the composer's local image thumbnails.
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
   });
   afterEach(() => {
     restorePointer();

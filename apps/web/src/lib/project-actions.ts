@@ -121,6 +121,28 @@ export function useProjectActions() {
           return false;
         }
       },
+      /**
+       * Opt this project in or out of its groups' shared skills/memory (#199). The group opts
+       * in; this only declines, and never overrides the model data policy above.
+       */
+      setGroupSharing: async (project: Project, patch: Partial<Project["groupSharing"]>) => {
+        const value = { ...project.groupSharing, ...patch };
+        const set = (v: typeof value) =>
+          setProjects((list) =>
+            list.map((p) => (p.id === project.id ? { ...p, groupSharing: v } : p)),
+          );
+        set(value);
+        try {
+          await client.updateProject(project.id, { groupSharing: patch });
+          return true;
+        } catch (error) {
+          set(project.groupSharing);
+          toast.error(`Couldn't change ${project.name}'s group sharing`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
       /** Where the project's new agent sessions run (`Project.execution`); refused with a toast. */
       setExecutionBackend: async (project: Project, backend: ProjectExecutionBackend) => {
         const set = (value: ProjectExecutionBackend) =>
