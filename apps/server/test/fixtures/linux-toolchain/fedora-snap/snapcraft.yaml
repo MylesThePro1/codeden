@@ -1,0 +1,10 @@
+name: imperium-tools
+base: core26
+version: "1.0"
+summary: Example
+description: Example
+grade: stable
+confinement: strict
+parts:
+  app:
+    plugin: cmake

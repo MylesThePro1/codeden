@@ -378,7 +378,6 @@ describe("all-projects work queue", () => {
         notices.byIdPrefix(projectId, prefix).some((n) => n.deliveredAt === null),
       noticesWithIdPrefix: (projectId, prefix) => notices.byIdPrefix(projectId, prefix),
     };
-
     const first = await env.service.sendWorkQueueItemToPm({
       projectId: P1,
       kind: "pr",
@@ -408,6 +407,57 @@ describe("all-projects work queue", () => {
     expect(third.noticeId).toBe(`work-queue.send-to-pm:${P1}:pr:5:2`);
     expect(created).toHaveLength(2);
     expect(env.events.filter((e) => e.type === "notice.created")).toHaveLength(2);
+  });
+
+  it("keeps entries apart when one number is a prefix of another (#1 after #10)", async () => {
+    seed();
+    env.db.db
+      .insert(githubIssues)
+      .values(issueToRow(issueRow(P1, 10, at("14:00:00")), SYNCED))
+      .run();
+    const notices = new NoticeStore(env.db.db, env.store);
+    rails.pm = {
+      notify: (draft, wake) => notices.create({ ...draft, wake }),
+      hasUndeliveredNotice: (projectId, prefix) =>
+        notices.byIdPrefix(projectId, prefix).some((n) => n.deliveredAt === null),
+      noticesWithIdPrefix: (projectId, prefix) => notices.byIdPrefix(projectId, prefix),
+    };
+    const ten = await env.service.sendWorkQueueItemToPm({
+      projectId: P1,
+      kind: "issue",
+      number: 10,
+    });
+    expect(ten.status).toBe("sent");
+    // #10's pending notice must not read as #1's.
+    const one = await env.service.sendWorkQueueItemToPm({
+      projectId: P1,
+      kind: "issue",
+      number: 1,
+    });
+    expect(one).toMatchObject({ status: "sent", noticeId: `work-queue.send-to-pm:${P1}:issue:1` });
+    const again = await env.service.sendWorkQueueItemToPm({
+      projectId: P1,
+      kind: "issue",
+      number: 1,
+    });
+    expect(again.status).toBe("already_pending");
+  });
+
+  it("says an archived project's PM can't be reached instead of reporting a send", async () => {
+    seed();
+    const notices = new NoticeStore(env.db.db, env.store);
+    rails.pm = {
+      notify: (draft, wake) => notices.create({ ...draft, wake }),
+      hasUndeliveredNotice: () => false,
+      noticesWithIdPrefix: () => [],
+    };
+    const archived = { ...env.githubProject, archivedAt: at("14:00:00") };
+    env.store.append([
+      { type: "project.updated", sessionId: null, payload: { project: archived } },
+    ]);
+    await expect(
+      env.service.sendWorkQueueItemToPm({ projectId: P1, kind: "issue", number: 1 }),
+    ).rejects.toMatchObject({ code: "project_archived" });
   });
 
   it("starts factory work only where the factory runs: disabled, admitted, ticked, already-there", async () => {
@@ -467,6 +517,34 @@ describe("all-projects work queue", () => {
     expect(already).toMatchObject({ status: "already_in_factory", itemId: "fi-1" });
     expect(already.reason).toContain("building");
     expect(calls).toHaveLength(2);
+  });
+
+  it("prefers the factory's own intake when the rail has one", async () => {
+    seed();
+    const factoryProject = {
+      ...env.githubProject,
+      autonomyMode: "software_factory",
+    } as Project;
+    env.store.append([
+      { type: "project.updated", sessionId: null, payload: { project: factoryProject } },
+    ]);
+    const calls: string[] = [];
+    rails.factory = {
+      itemForWork: () => null,
+      admit: async () => undefined,
+      tick: async () => undefined,
+      takeIn: async (projectId, kind, number) => {
+        calls.push(`takeIn:${projectId}:${kind}:${number}`);
+        return { status: "tick_requested", itemId: "fi-9", reason: "Issue taken in." };
+      },
+    };
+    const res = await env.service.startWorkQueueFactoryItem({
+      projectId: P1,
+      kind: "issue",
+      number: 1,
+    });
+    expect(res).toMatchObject({ status: "tick_requested", itemId: "fi-9" });
+    expect(calls).toEqual([`takeIn:${P1}:issue:1`]);
   });
 
   it("rejects a malformed cursor (strict ISO only)", async () => {

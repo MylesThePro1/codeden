@@ -28,7 +28,10 @@ export function grokInstallCommand(platform: NodeJS.Platform = process.platform)
  * `<grok> version` (the subcommand the CLI reference documents) must exit 0 and print a
  * version. Used instead of the default `--version` check.
  */
-export async function grokVersion(command: ResolvedCommand, timeoutMs = 8_000): Promise<Validation> {
+export async function grokVersion(
+  command: ResolvedCommand,
+  timeoutMs = 8_000,
+): Promise<Validation> {
   const run = await runCommand(command, ["version"], { timeoutMs });
   if (run.error) return { ok: false, reason: `could not be started (${run.error.message})` };
   if (run.timedOut) {
@@ -40,7 +43,9 @@ export async function grokVersion(command: ResolvedCommand, timeoutMs = 8_000): 
   }
   if (run.code !== 0) return { ok: false, reason: `exited with code ${run.code} on \`version\`` };
   const version = parseVersion(run.stdout) ?? parseVersion(run.stderr);
-  return version ? { ok: true, version } : { ok: false, reason: "printed no version for `version`" };
+  return version
+    ? { ok: true, version }
+    : { ok: false, reason: "printed no version for `version`" };
 }
 
 /**

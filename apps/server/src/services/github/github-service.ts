@@ -111,6 +111,16 @@ export interface WorkQueueFactoryRail {
   ): { id: string; stage: string } | null;
   admit(projectId: string, itemId: string): Promise<unknown>;
   tick(projectId: string): Promise<unknown>;
+  /**
+   * Take the entry in now (the real factory): admits an ignored item, reports one already
+   * there, or takes an issue the loop never picked up on its own. Older rails may lack it;
+   * the action then falls back to item lookup, admit and tick.
+   */
+  takeIn?(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): Promise<StartWorkQueueFactoryItemResponse>;
 }
 
 export interface GithubServiceDeps extends RunnerDeps {
@@ -825,19 +835,28 @@ export class GithubService {
     const rail = this.deps.pmRail?.();
     if (!rail) throw conflict("PM messaging is unavailable here", "pm_unavailable");
     const entry = this.workQueueEntryOrThrow(req.projectId, req.kind, req.number);
+    const project = this.deps.projects.get(req.projectId);
+    if (project.archivedAt) {
+      throw conflict(
+        `${project.name} is archived: its PM isn't woken, so the message can't be delivered`,
+        "project_archived",
+      );
+    }
     const prefix = `work-queue.send-to-pm:${req.projectId}:${req.kind}:${req.number}`;
-    if (rail.hasUndeliveredNotice(req.projectId, prefix)) {
-      const pending = rail
-        .noticesWithIdPrefix(req.projectId, prefix)
-        .find((n) => n.deliveredAt === null);
+    // The family is exact: `...:issue:5` must not match `...:issue:50`'s notices.
+    const family = rail
+      .noticesWithIdPrefix(req.projectId, prefix)
+      .filter((n) => n.id === prefix || n.id.startsWith(`${prefix}:`));
+    const pending = family.find((n) => n.deliveredAt === null);
+    if (pending) {
       return {
         status: "already_pending",
-        noticeId: pending?.id ?? prefix,
+        noticeId: pending.id,
         reason:
           "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
       };
     }
-    const sent = rail.noticesWithIdPrefix(req.projectId, prefix).length;
+    const sent = family.length;
     const text = [
       `From the Work queue: please look at ${req.kind === "issue" ? "issue" : "pull request"} #${req.number} in ${entry.projectName} — ${entry.title}`,
       entry.url,
@@ -880,6 +899,7 @@ export class GithubService {
       throw conflict(eligibility.blockedBy ?? "The factory is unavailable", "factory_disabled");
     }
     this.workQueueEntryOrThrow(req.projectId, req.kind, req.number);
+    if (rail.takeIn) return rail.takeIn(req.projectId, req.kind, req.number);
     const item = rail.itemForWork(req.projectId, req.kind, req.number);
     if (item) {
       if (item.stage === "ignored") {

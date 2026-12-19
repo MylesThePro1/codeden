@@ -28,6 +28,7 @@ import { browserRoutes, sessionBrowserRoutes } from "./browser";
 import { controlRoutes } from "./control";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
+import { forgeRoutes } from "./forges";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
 import { gitlabRoutes, projectGitlabRoutes } from "./gitlab";
 import { imageRoutes } from "./images";
@@ -126,6 +127,7 @@ export function createApi(ctx: ApiContext) {
       .route("/factory", factoryRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
+      .route("/forges", forgeRoutes(s))
       .route("/gitlab", gitlabRoutes(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))

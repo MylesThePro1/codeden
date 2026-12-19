@@ -29,6 +29,7 @@ import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
+import { AzureDevOpsService, type AzureDevOpsServiceDeps } from "./forges/azure/service";
 import { createGitBroker, type GitBroker } from "./git-broker";
 import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
@@ -97,6 +98,7 @@ import { SystemUsageSampler } from "./system-usage";
 import { AndroidToolchain } from "./toolchains/android";
 import { GameToolchain } from "./toolchains/game";
 import { IosToolchain } from "./toolchains/ios";
+import { LinuxToolchain } from "./toolchains/linux";
 import { MinecraftToolchain } from "./toolchains/minecraft";
 import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
@@ -163,6 +165,8 @@ export interface ServicesOptions {
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
   /** GitHub API transport and poll intervals (tests point them at a fake GitHub). */
   github?: Pick<GithubServiceDeps, "fetch" | "baseUrl" | "idleIntervalMs" | "activeIntervalMs">;
+  /** Azure DevOps read path transport and API version (tests point them at a fake Azure). */
+  azure?: Pick<AzureDevOpsServiceDeps, "fetch" | "apiVersion">;
   /** Automation clock, scheduler timings and file rescans (tests). */
   automations?: Pick<
     AutomationServiceDeps,
@@ -214,6 +218,8 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded distro/build/packaging/runtime probes for Linux toolchain projects. */
+  linuxToolchain: LinuxToolchain;
   /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
   webToolchain: WebToolchain;
   /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
@@ -274,6 +280,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Azure DevOps, read-only: remote detection, repositories, PRs + builds, work items. */
+  azure: AzureDevOpsService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
   bitbucket: BitbucketService;
   /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
@@ -502,6 +510,7 @@ export function createServices(opts: ServicesOptions): AppServices {
         };
       }),
     onSlot: (id) => sessions?.onTurnSlot(id),
+    hasWork: (id) => !sessions || sessions.hasPendingTurn(id),
     ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),
     log: opts.log,
   });
@@ -660,11 +669,13 @@ export function createServices(opts: ServicesOptions): AppServices {
         services.factory.itemForWork(projectId, kind, number),
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
+      takeIn: (projectId, kind, number) => services.factory.startWork(projectId, kind, number),
     }),
     gitea,
     ...opts.github,
     log: opts.log,
   });
+  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
   const gitlab = new GitLabService({
     glab: new Glab({ exec }),
@@ -941,6 +952,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    linuxToolchain: new LinuxToolchain({ exec }),
     webToolchain: new WebToolchain(),
     iosToolchain: new IosToolchain({ exec }),
     androidToolchain: new AndroidToolchain({ exec }),
@@ -1114,6 +1126,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    azure,
     bitbucket,
     gitlab,
     orchestration,
