@@ -119,6 +119,9 @@ export class Journal {
   private pending: PendingEntry[] = [];
   private pendingBytes = 0;
   private flushTimer: ReturnType<typeof setImmediate> | undefined;
+  private appendCount = 0;
+  private appendMaxMs = 0;
+  private queuedBytesPeak = 0;
 
   constructor(dir: string, opts: JournalOptions = {}) {
     mkdirSync(dir, { recursive: true });
@@ -160,6 +163,23 @@ export class Journal {
     return this.fileBytes - this.ackedBytes + this.pendingBytes;
   }
 
+  /** What the last period appended and how long it took, for the runner's diagnostics (#599). */
+  takeAppendDiagnostics(): {
+    appendCount: number;
+    appendMaxMs: number;
+    journalQueuedBytes: number;
+  } {
+    const metrics = {
+      appendCount: this.appendCount,
+      appendMaxMs: this.appendMaxMs,
+      journalQueuedBytes: Math.max(this.queuedBytes, this.queuedBytesPeak),
+    };
+    this.appendCount = 0;
+    this.appendMaxMs = 0;
+    this.queuedBytesPeak = this.queuedBytes;
+    return metrics;
+  }
+
   /**
    * Assign the next seq, persist the event, and return the wire message. Pending streamed
    * records go first, so a durable event never overtakes a delta that came before it.
@@ -195,6 +215,7 @@ export class Journal {
     }
     this.pending.push(entry);
     this.pendingBytes += entry.bytes;
+    this.queuedBytesPeak = Math.max(this.queuedBytesPeak, this.queuedBytes);
     this.flushTimer ??= setImmediate(() => {
       try {
         this.flushDeltas();
@@ -278,6 +299,7 @@ export class Journal {
   private write(batch: PendingEntry[]): void {
     if (!this.handedOver && !this.owned()) this.handOver();
     if (this.handedOver) return;
+    const startedAt = performance.now();
     try {
       retryTransientFs(() => appendFileSync(this.file, batch.map((entry) => entry.line).join("")));
     } catch (error) {
@@ -288,11 +310,14 @@ export class Journal {
       this.onAppendError?.(this.appendError);
       throw this.appendError;
     }
+    this.appendCount += 1;
+    this.appendMaxMs = Math.max(this.appendMaxMs, performance.now() - startedAt);
     for (const { msg, bytes } of batch) {
       this.entries.push({ msg, bytes });
       this.fileBytes += bytes;
       this.state.lastSeq = msg.seq;
     }
+    this.queuedBytesPeak = Math.max(this.queuedBytesPeak, this.queuedBytes);
     for (const { msg } of batch) this.onAppend?.(msg);
   }
 
