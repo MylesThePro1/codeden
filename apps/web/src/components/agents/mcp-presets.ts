@@ -22,6 +22,21 @@ export interface McpPreset {
  */
 export const MCP_PRESETS: readonly McpPreset[] = [
   {
+    id: "figma",
+    label: "Figma",
+    description:
+      "Figma's hosted MCP server for design context and Code Connect; sign in through your MCP client, CodeDen handles no Figma credentials",
+    name: "figma",
+    spec: { type: "http", url: "https://mcp.figma.com/mcp" },
+  },
+  {
+    id: "shadcn",
+    label: "shadcn",
+    description: "Browse, search and add components from shadcn registries; runs the shadcn CLI through npx",
+    name: "shadcn",
+    spec: { type: "stdio", command: "npx", args: ["shadcn@latest", "mcp"] },
+  },
+  {
     id: "claude-in-chrome",
     label: "Claude in Chrome",
     description:

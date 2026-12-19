@@ -1,0 +1,14 @@
+{
+  "color": {
+    "brand": {
+      "$type": "color",
+      "$value": "#123456"
+    }
+  },
+  "space": {
+    "sm": {
+      "$type": "dimension",
+      "$value": "4px"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "angular-app",
+  "private": true,
+  "scripts": {
+    "test": "ng test"
+  },
+  "dependencies": {
+    "@angular/core": "21.0.0",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@angular/cli": "21.0.0",
+    "typescript": "7.0.2"
+  }
+}

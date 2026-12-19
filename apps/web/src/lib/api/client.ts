@@ -36,6 +36,7 @@ import type {
   HideProviderHistoryResponse,
   InboxAnswer,
   InboxItem,
+  IosToolchainResponse,
   LimitedAction,
   LinuxToolchainResponse,
   ListDecisionsResponse,
@@ -384,6 +385,13 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<LinuxToolchainResponse>;
+  /**
+   * This host's iOS/macOS toolchain detection (Xcode/xcodebuild, Swift, xtool, darwin SDK,
+   * SourceKit-LSP, lldb, Simulator orchestrators, usbmuxd/usbipd, signing, resource tools,
+   * Instruments, WSL) for the settings surface. Bounded server probes, cached until
+   * `refresh`.
+   */
+  getIosToolchain(opts?: { refresh?: boolean }): Promise<IosToolchainResponse>;
   /**
    * Android toolchain detection (JDK, Android CLI, SDK tree, adb, emulator acceleration,
    * Gradle wrapper, project markers) for the settings surface. Bounded server probes,

@@ -7,6 +7,7 @@ import {
   type DiffResult,
   type GameEngineDetection,
   type GameToolchainReport,
+  type IosToolchainReport,
   type LinuxToolchainReport,
   type MinecraftToolchainReport,
   READ_ALOUD_SUMMARY_MAX_CHARS,
@@ -65,6 +66,7 @@ type WorkbenchApi = Pick<
   CodeDenClient,
   | "getSetupStatus"
   | "getMinecraftToolchain"
+  | "getIosToolchain"
   | "getLinuxToolchain"
   | "getAndroidToolchain"
   | "getGameToolchain"
@@ -360,6 +362,164 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
           };
         }),
       });
+    },
+    getIosToolchain: (opts) => {
+      const absent = { found: false, version: null, source: null } as const;
+      const report: IosToolchainReport = {
+        platform: "win32",
+        iosBuild: "xtool",
+        reasons: [
+          {
+            code: "not-macos",
+            detail: "xcodebuild and the Simulator run only on macOS; this host is win32",
+          },
+          { code: "tools-only-in-wsl", detail: "found in WSL (Ubuntu), not natively on Windows" },
+        ],
+        stages: [
+          { id: "toolchain", state: "ready", reasons: [] },
+          {
+            id: "project",
+            state: "ready",
+            reasons: [
+              {
+                code: "external-tool",
+                detail: "1 of 1 project folder(s) look like Apple projects",
+              },
+            ],
+          },
+          {
+            id: "diagnostics",
+            state: "planned",
+            reasons: [
+              {
+                code: "planned-surface",
+                detail: "SourceKit-LSP is installed; the editor rail is planned",
+              },
+            ],
+          },
+          {
+            id: "build",
+            state: "external",
+            reasons: [{ code: "external-tool", detail: "xtool builds with the darwin SDK" }],
+          },
+          {
+            id: "test",
+            state: "partial",
+            reasons: [
+              { code: "external-tool", detail: "swift test runs host logic tests" },
+              { code: "unverified", detail: "XCTest through xtool is unverified" },
+            ],
+          },
+          {
+            id: "simulator",
+            state: "external",
+            reasons: [
+              {
+                code: "external-tool",
+                detail: "a Simulator orchestrator is installed (x86sim 0.17.0)",
+              },
+            ],
+          },
+          {
+            id: "device",
+            state: "external",
+            reasons: [
+              {
+                code: "external-tool",
+                detail: "xtool installs to a device; the USB link is present",
+              },
+            ],
+          },
+          {
+            id: "signing",
+            state: "external",
+            reasons: [
+              { code: "external-tool", detail: "xtool signs and keeps its own identity store" },
+            ],
+          },
+          {
+            id: "debugging",
+            state: "planned",
+            reasons: [
+              {
+                code: "planned-surface",
+                detail: "lldb is installed; the debugger surface is planned",
+              },
+            ],
+          },
+          {
+            id: "resources",
+            state: "planned",
+            reasons: [
+              {
+                code: "unverified",
+                detail: "xtool's asset-catalog and storyboard support is in flux",
+              },
+            ],
+          },
+          {
+            id: "archive",
+            state: "unavailable",
+            reasons: [
+              {
+                code: "not-macos",
+                detail: "archiving and IPA export need xcodebuild, which is macOS-only",
+              },
+            ],
+          },
+          {
+            id: "distribute",
+            state: "external",
+            reasons: [
+              {
+                code: "external-tool",
+                detail: "App Store Connect upload is a release step you run",
+              },
+              { code: "planned-surface", detail: "CodeDen has no upload surface" },
+            ],
+          },
+          {
+            id: "ci",
+            state: "external",
+            reasons: [
+              { code: "external-tool", detail: "run the same commands on GitHub Actions runners" },
+            ],
+          },
+          {
+            id: "profiling",
+            state: "unavailable",
+            reasons: [{ code: "not-macos", detail: "Instruments is macOS-only" }],
+          },
+        ],
+        tools: {
+          xcode: { state: "not-found", version: null, detail: null },
+          swift: { found: true, version: "6.4.4", source: "wsl" },
+          xtool: { found: true, version: "xtool 1.25.1", source: "wsl" },
+          sdk: { found: true, version: "darwin", source: "wsl" },
+          sourcekitLsp: { found: true, version: "SourceKit-LSP", source: "wsl" },
+          lldb: { found: true, version: "lldb version 21.0.0", source: "wsl" },
+          simulator: { found: true, version: "x86sim 0.17.0", source: "wsl" },
+          usbmuxd: absent,
+          usbipd: { found: true, version: "4.0.0", source: "native" },
+          instruments: absent,
+          signing: { identities: [], source: "xtool" },
+          resources: { ibtool: false, actool: false },
+          wsl: { found: true, distros: ["Ubuntu"], detail: null },
+        },
+        projects: world.snapshot.projects.slice(0, 1).map((project) => ({
+          projectId: project.id,
+          projectName: project.name,
+          dir: project.path,
+          packageSwift: true,
+          xcodeproj: [],
+          xcworkspace: [],
+          infoPlist: [],
+          entitlements: [],
+        })),
+        checkedAt: Date.now(),
+        cached: false,
+      };
+      return delay({ report }, opts?.refresh ? 900 : 400);
     },
     getAndroidToolchain: (opts) => {
       const projects = world.snapshot.projects.filter(

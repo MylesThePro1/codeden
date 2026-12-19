@@ -23,6 +23,7 @@ import {
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
+  IosToolchainResponse,
   LinuxToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
@@ -303,6 +304,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/toolchain/linux${qs}`, (v) => LinuxToolchainResponse.parse(v));
     },
+    getIosToolchain: (o) =>
+      get(`/toolchain/ios${o?.refresh ? "?refresh=1" : ""}`, (v) => IosToolchainResponse.parse(v)),
     getAndroidToolchain: (o) => {
       const params = new URLSearchParams();
       if (o?.projectId) params.set("projectId", o.projectId);

@@ -96,8 +96,10 @@ import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
 import { AndroidToolchain } from "./toolchains/android";
 import { GameToolchain } from "./toolchains/game";
+import { IosToolchain } from "./toolchains/ios";
 import { LinuxToolchain } from "./toolchains/linux";
 import { MinecraftToolchain } from "./toolchains/minecraft";
+import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -215,6 +217,10 @@ export interface AppServices {
   minecraftToolchain: MinecraftToolchain;
   /** Bounded distro/build/packaging/runtime probes for Linux toolchain projects. */
   linuxToolchain: LinuxToolchain;
+  /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
+  webToolchain: WebToolchain;
+  /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
+  iosToolchain: IosToolchain;
   /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
   androidToolchain: AndroidToolchain;
   /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
@@ -453,6 +459,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
@@ -938,6 +945,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
     linuxToolchain: new LinuxToolchain({ exec }),
+    webToolchain: new WebToolchain(),
+    iosToolchain: new IosToolchain({ exec }),
     androidToolchain: new AndroidToolchain({ exec }),
     gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,

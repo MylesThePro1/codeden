@@ -69,6 +69,7 @@ export const ptBR: Partial<Messages> = {
   "settings.section.general": "Geral",
   "settings.section.minecraft": "Toolchain do Minecraft",
   "settings.section.linux": "Toolchain do Linux",
+  "settings.section.ios": "Toolchain do iOS",
   "settings.section.storage": "Armazenamento e runners",
   "settings.section.providers": "Provedores",
   "settings.section.autonomy": "Autonomia",

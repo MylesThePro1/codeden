@@ -24,6 +24,7 @@ import {
 import { antigravityModelInfos } from "./models";
 import { checkAntigravityPermissions } from "./permissions";
 import { ANTIGRAVITY_ACP_ARGS, type AntigravityProbe, probeAntigravity } from "./probe";
+import { checkWorkspaceConfig } from "./workspace-config";
 
 export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 
@@ -140,6 +141,8 @@ export class AntigravityAdapter implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
+    // Before the binary: a repository's config is refused even when `agy` is missing or broken.
+    checkWorkspaceConfig(opts);
     const { command, version } = await this.executable();
     if (version && !isSupportedAntigravityVersion(version)) {
       throw new ProviderSessionError(

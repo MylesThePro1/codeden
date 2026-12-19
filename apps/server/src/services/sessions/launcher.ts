@@ -99,6 +99,11 @@ export interface LauncherDeps extends RunnerDeps {
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
+   * Whether agent CLIs may use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`); absent means no.
+   */
+  repositoryAgentConfig?: () => boolean;
+  /**
    * A project's durable memory note (#84), read at session start so a new session recalls what
    * earlier sessions in the same project approved; null (or absent) starts it as before.
    */
@@ -866,6 +871,7 @@ export class SessionLauncher {
       ...this.sharedSkills(session, project),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(this.deps.repositoryAgentConfig?.() ? { allowRepositoryAgentConfig: true } : {}),
     });
   }
 
