@@ -14,6 +14,8 @@ export const SecretKey = z.enum([
   "github.token",
   /** Bitbucket Cloud token for `bitbucket` projects (sent as a bearer token, never logged). */
   "bitbucket.token",
+  /** Gitea/Forgejo API token, when no Gitea CLI login supplies one (never logged). */
+  "gitea.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 
