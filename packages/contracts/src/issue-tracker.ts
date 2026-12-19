@@ -177,12 +177,14 @@ export interface IssueTracker {
   /** Issue numbers named by closing keywords in a pull request body. */
   parseClosingRefs(body: string): number[];
 
-  // Capability-gated operations (implemented only where the flag is on).
+  // Capability-gated operations: an adapter implements one only when its tracker can do
+  // it. An optional method may still be absent with the related flag on: GitHub closes
+  // issues from pull request bodies but has no separate link call.
   /** The issue's phases, in order (`phases`). */
   listPhases?(): Promise<Array<{ key: string; title: string; state: "open" | "closed" }>>;
   /** Tick or untick one checklist item (`checklists`). */
   setChecklistItem?(number: number, item: string, done: boolean): Promise<void>;
-  /** Link a pull request to an issue natively (`nativePrLinking`). */
+  /** Link a pull request to an issue, where the tracker has a call for it. */
   link?(number: number, pr: { number: number; url: string }): Promise<void>;
 }
 
