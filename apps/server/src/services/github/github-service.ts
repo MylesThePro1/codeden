@@ -47,6 +47,7 @@ import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
 import type { SecretStore } from "../secrets";
 import type { SessionRepo } from "../sessions/repo";
+import { TrackerRegistry } from "../tracker/tracker-registry";
 import { remoteWorkspaceFs } from "../workspace-fs/workspace-fs";
 import { type AttachEvidenceInput, type AttachEvidenceResult, attachEvidence } from "./attach";
 import { GithubAuth } from "./auth";
@@ -138,6 +139,12 @@ export class GithubService {
   readonly client: GithubClient;
   readonly data: GithubStore;
   readonly sync: GithubSync;
+  /**
+   * Issue trackers by project (#180). It lives here for now because the GitHub adapter is
+   * built from this service; it moves to the orchestration container when a second tracker
+   * exists.
+   */
+  readonly trackers: TrackerRegistry;
   /** Autogo merge-conflict fixing (#130): the owner's conflicting Merge click and its runs. */
   readonly mergeFix: MergeFixService;
   private readonly followUp: PrFollowUp;
@@ -159,6 +166,10 @@ export class GithubService {
       activeIntervalMs: deps.activeIntervalMs,
       jitterMs: deps.syncJitterMs,
       log: deps.log,
+    });
+    this.trackers = new TrackerRegistry({
+      projects: () => deps.projects.list(),
+      github: this,
     });
     this.followUp = new PrFollowUp({
       client: this.client,
