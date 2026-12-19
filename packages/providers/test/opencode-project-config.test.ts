@@ -262,12 +262,15 @@ describe("OpenCode sessions with a project's config", () => {
     const events = await turn(session, "hello");
     expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
     const start = starts()[0];
-    expect(start?.cwd).toBe(worktree);
     expect(start?.config).toMatchObject({ provider: { "9router": { name: "9Router" } } });
     expect(start?.config?.permission).toBeUndefined();
     expect(start?.config?.plugins).toBeUndefined();
-    expect(start?.config?.mcp).toMatchObject({ servers: { codeden: { type: "remote" } } });
+    // The MCP server is registered at the worktree's location on the shared server (#170).
+    expect(requests(/^\/api\/experimental\/mcp\/codeden$/)[0]?.body).toMatchObject({
+      config: { type: "remote", url: "http://127.0.0.1:1/mcp" },
+    });
     const create = requests(/^\/api\/session$/)[0]?.body as Record<string, unknown>;
+    expect(create.location).toEqual({ directory: worktree });
     expect(create.model).toMatchObject({ providerID: "9router", id: "Worker" });
     expect(create.permissions).toEqual(
       expect.arrayContaining([

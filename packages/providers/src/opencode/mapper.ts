@@ -82,6 +82,11 @@ export class OpenCodeEventMapper {
     return this.subagents.ctxFor(session);
   }
 
+  /** Whether an OpenCode session is this session or one of its subagents (a shared server). */
+  ownsSession(session: string): boolean {
+    return session === this.rootSession || this.subagents.isChildSession(session);
+  }
+
   /** The tool call a permission request or form belongs to. */
   tool(callId: string | undefined): ToolState | undefined {
     return callId ? this.tools.get(callId) : undefined;

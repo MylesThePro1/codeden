@@ -17,6 +17,7 @@ import { locateOpenCode } from "./locate";
 import { fallbackOpenCodeModels, modelEfforts } from "./models";
 import { OpenCodeUtilityModel } from "./one-shot";
 import { guardPluginDir } from "./plugin";
+import { OpenCodeServerPool } from "./pool";
 import { type OpenCodeProbe, probeOpenCode } from "./probe";
 import { OpenCodeProjectModels } from "./project-models";
 import type { CatalogPolling } from "./ready";
@@ -97,7 +98,7 @@ export interface OpenCodeAdapterOptions {
   requestTimeoutMs?: number;
 }
 
-/** OpenCode through a private `opencode serve` per session, over its v2 HTTP API (§7.2). */
+/** OpenCode through shared `opencode serve` servers, over its v2 HTTP API (§7.2, issue #170). */
 export class OpenCodeAdapter implements ProviderAdapter {
   readonly id = OPENCODE_PROVIDER_ID;
   readonly displayName = "OpenCode";
@@ -117,6 +118,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
   });
 
   constructor(private readonly options: OpenCodeAdapterOptions = {}) {}
+
+  /** The OpenCode servers this runner's sessions share (issue #170). */
+  private readonly servers = new OpenCodeServerPool();
+  /** Whether this OpenCode has the runtime MCP route; shared sessions register MCP with it. */
+  private readonly mcpRuntime: { supported?: boolean } = {};
 
   /** `opencode`, looked up every time: the runner outlives updates and reinstalls. */
   private executable(): ResolvedCommand | undefined {
@@ -204,6 +210,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const listFor = () => this.projectLists.cached(opts.projectDir) ?? this.catalog.list();
     const session = new OpenCodeSession(opts, {
       executable,
+      servers: this.servers,
+      mcpRuntime: this.mcpRuntime,
       ...(this.options.idleTimeoutMs !== undefined
         ? { idleTimeoutMs: this.options.idleTimeoutMs }
         : {}),
