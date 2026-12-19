@@ -9,8 +9,8 @@ import { Timestamp } from "./common";
 export const UpdateMode = z.enum(["off", "notify", "auto"]);
 export type UpdateMode = z.infer<typeof UpdateMode>;
 
-/** Local agent tools with a known update method. Cursor and Antigravity check inside their own updaters. */
-export const CliTool = z.enum(["claude", "codex", "opencode", "antigravity", "cursor"]);
+/** Local agent tools with a known update method. Cursor, Antigravity and Kiro check inside their own updaters. */
+export const CliTool = z.enum(["claude", "codex", "opencode", "antigravity", "cursor", "kiro"]);
 export type CliTool = z.infer<typeof CliTool>;
 
 /** A detected CLI and its published release. A failed lookup leaves latest null. */

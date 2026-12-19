@@ -16,6 +16,7 @@ export {
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
 export * from "./image";
+export * from "./kiro";
 export * from "./model-api";
 export { ModelCatalog } from "./models";
 export * from "./opencode";

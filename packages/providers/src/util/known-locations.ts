@@ -17,7 +17,7 @@ export interface KnownLocationOptions {
  * Tools that package managers install globally (npm, pnpm, Bun, Volta, Homebrew): after their
  * own installer's folders, their global bin folders are tried too (`globalBinDirs`).
  */
-const GLOBAL_TOOLS = new Set(["claude", "codex", "opencode", "agy", "gh"]);
+const GLOBAL_TOOLS = new Set(["claude", "codex", "opencode", "agy", "kiro-cli", "gh"]);
 
 /**
  * Where a tool's own installer puts it, checked after PATH (§14), then, for the agent CLIs and
@@ -106,6 +106,10 @@ function installerLocations(name: string, opts: KnownLocationOptions): string[] 
       return win
         ? [p.join(env.LOCALAPPDATA || p.join(home, "AppData", "Local"), "agy", "bin", "agy.exe")]
         : [p.join(home, ".local", "bin", "agy")];
+    case "kiro-cli":
+      // The install script: `~/.local/bin` on macOS and Linux. On Windows the docs name no
+      // folder (its PowerShell installer leaves the CLI on PATH), so only PATH is tried.
+      return win ? [] : [p.join(home, ".local", "bin", "kiro-cli")];
     case "gh":
       if (win) {
         const programFiles = env.ProgramFiles || "C:\\Program Files";

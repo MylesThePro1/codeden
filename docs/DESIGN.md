@@ -42,7 +42,7 @@ Installed with `npx codeden`, or as the desktop app (§17). Open source under th
 | Database | SQLite through the built-in `node:sqlite` and Drizzle (`drizzle-orm/node-sqlite`), WAL mode |
 | Web UI | React 19 + Vite single-page app; Tailwind v4 + shadcn/ui; TanStack Router + TanStack Query; Zustand. **Not Next.js** |
 | API typing | Hono typed RPC client for HTTP; shared zod schemas for the WebSocket event model |
-| Agents | Claude Code through the **Claude Agent SDK**, using the user's installed `claude` binary. Codex through **`codex app-server`** (JSON-RPC, with types generated from the installed Codex). OpenCode through a private **`opencode serve`** per session (its v2 HTTP API and event stream). Cursor through its CLI's **`agent acp`**, driven by a generic **ACP** (Agent Client Protocol) client that other ACP agents can reuse; Antigravity CLI through **`agy acp --process-per-session`** on the same client. In a sandbox the same adapters run inside the remote runner; batch modes (`claude -p`, `codex exec`) are not used |
+| Agents | Claude Code through the **Claude Agent SDK**, using the user's installed `claude` binary. Codex through **`codex app-server`** (JSON-RPC, with types generated from the installed Codex). OpenCode through a private **`opencode serve`** per session (its v2 HTTP API and event stream). Cursor through its CLI's **`agent acp`**, driven by a generic **ACP** (Agent Client Protocol) client that other ACP agents can reuse; Antigravity CLI through **`agy acp --process-per-session`** and Kiro CLI through **`kiro-cli acp --agent-engine=v3`** on the same client. In a sandbox the same adapters run inside the remote runner; batch modes (`claude -p`, `codex exec`) are not used |
 | Agent ↔ app | One internal **MCP server** (Streamable HTTP) with **role-scoped tokens** (orchestrator, PM, agent) |
 | Process model | **Server and runner are separate processes** from day one (§4). The server can drive several runners: the home runner next to it, and one per sandboxed session (§4.2) |
 | Execution backends | `local` (worktrees on this machine) is the default and needs nothing extra. Opt-in per project or session: `docker` (plain Docker Engine, a container per session) and `upstash-box` (a dedicated Box by default, with opt-in private pools for trusted work). The whole runner runs inside the sandbox and clones the repo there ([remote-runners.md](remote-runners.md)) |
@@ -300,6 +300,14 @@ interface ProviderSession {
   - **Models.** Until a session reports the account's models, offer Default. Use the session's model and `thought_level` options to change model and reasoning effort, in that order. Only offer effort levels reported for a model.
   - **Plan mode.** The agent's `plan` mode with CodeDen refusing edits and writing commands. Disable it when absent from the session's modes.
   - **Limits.** No structured questions, child threads, steering, rollback, fork (so no in-place conversation rewind), on-demand compaction or utility model.
+- **Kiro CLI.** The `kiro` adapter uses `kiro-cli acp --agent-engine=v3` through the generic client, one process per session.
+  - **Finding it.** Check PATH, then `~/.local/bin/kiro-cli` on macOS and Linux (Windows has no documented folder; its installer leaves the CLI on PATH). Require 3.0.0+, the V3 harness. Detection probes ACP with `initialize` only.
+  - **Sign-in.** Read `kiro-cli whoami` and offer `kiro-cli login`. Reuse the cached login without calling ACP `authenticate`; `KIRO_API_KEY` is the CLI's own headless login. No token files or login output go into CodeDen.
+  - **Modes.** Keep `default`. Kiro's modes over ACP are agent profiles, which CodeDen doesn't map to plan mode, so Plan is off and read-only sessions rely on CodeDen's policy.
+  - **Tool calls.** Standard ACP permission options, decided by CodeDen's policy; only one-time options are chosen. MCP identities come from `_meta.kiro.mcpTool` (V3) or the legacy `mcpToolIdentity`, and only for calls of kind `other`; annotations are hints and are not trusted. HTTP MCP servers, images and resume follow the handshake.
+  - **Models.** Until a session reports the account's models, offer Default. Change model through the `model` option and effort through `effortLevel`.
+  - **Saved permission rules.** `~/.kiro/settings/permissions.yaml` and agent `allowedTools` can run tools without asking; the first turn warns about them (workspace rules live outside the repository, under `~/.kiro/workspace-roots`). Writes to Kiro's permission files ask at every level.
+  - **Limits.** No structured questions, child threads, steering, rollback, fork, on-demand compaction or utility model.
 
 ### 7.3 Normalized event model
 
@@ -1167,6 +1175,7 @@ Browser speech recognition doesn't work inside Electron, so dictation there uses
 | Cursor | Fourth provider | Cursor through its CLI's ACP server (`agent acp`) and a generic ACP client (§7.2): setup, models, approvals, plan mode, questions, todos, interrupt and resume, then subagents as child threads and image generation |
 | Remote runners | Sandboxed agent sessions | Eight phases ([remote-runners.md](remote-runners.md) §18): several runners with per-session routing; the exec link (`codeden runner-link`); clone workspaces, file access and MCP over the link; the Docker backend; the runner picker and health; the Upstash Box backend; idle pause, cleanup and compute cost; the self-hosting guide |
 | Antigravity CLI | Fifth provider | Antigravity CLI over ACP (§7.2), with setup, model selection, thinking levels, permission requests, planning, interrupt and resume |
+| Kiro CLI | Sixth provider | Kiro CLI over ACP (§7.2), with setup, model selection, effort levels, permission requests, interrupt and resume |
 | Later | | More ACP agents, OpenCode's revert, fork and plan agent, more runner backends (Docker Sandboxes, SSH/VPS, a dial-out link), local-only projects in sandboxes, webhooks, GitLab and other forges, remote/mobile access |
 
 ## 20. Spikes before M1 (de-risk first)

@@ -1,5 +1,9 @@
 import type { SetupCheck, SetupCommand, SetupToolId } from "@codeden/contracts";
-import { antigravityInstallCommand, cursorInstallCommand } from "@codeden/providers";
+import {
+  antigravityInstallCommand,
+  cursorInstallCommand,
+  kiroInstallCommand,
+} from "@codeden/providers";
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
 import type { Locate } from "./tool-lookup";
@@ -12,6 +16,7 @@ const LABELS: Record<SetupToolId, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  kiro: "Kiro CLI",
   gh: "GitHub CLI",
   glab: "GitLab CLI",
   git: "git",
@@ -44,6 +49,12 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         kind: "install",
         command: antigravityInstallCommand(platform),
         url: "https://antigravity.google/docs/cli/getting-started/",
+      };
+    case "kiro":
+      return {
+        kind: "install",
+        command: kiroInstallCommand(platform),
+        url: "https://kiro.dev/docs/getting-started/installation/",
       };
     case "gh":
       return {
