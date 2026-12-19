@@ -5,6 +5,8 @@ export const AUTO_ORDER: readonly string[] = [
   "opencode",
   "cursor",
   "antigravity",
+  "kiro",
+  "pi",
 ];
 
 /**

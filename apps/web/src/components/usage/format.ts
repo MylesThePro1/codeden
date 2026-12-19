@@ -132,4 +132,6 @@ export const PROVIDER_NAMES: Record<string, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  kiro: "Kiro CLI",
+  pi: "Pi",
 };

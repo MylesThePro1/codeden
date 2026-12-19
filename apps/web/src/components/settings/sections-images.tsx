@@ -152,7 +152,7 @@ export function ImageSettings() {
         </SettingRow>
         <SettingRow
           label="Gemini API key"
-          help="For Gemini image models. Stored in the OS keychain."
+          help="For Gemini image models. Stored in the OS keychain. A Google sign-in or Gemini Pro subscription can't be used instead."
         >
           <SecretField secret="gemini.apiKey" label="Gemini key" onChange={recheck} />
         </SettingRow>

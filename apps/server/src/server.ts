@@ -27,6 +27,8 @@ import { ensureHome, ensureWorktreesRoot, type HomePaths, resolveWorktrees } fro
 import { BROWSER_LOOPBACK_ONLY_PATHS, mountBrowserSockets } from "./realtime/browser-routes";
 import { WsHub } from "./realtime/hub";
 import { TerminalBridge } from "./realtime/terminals";
+import { createRemoteMcpHandler } from "./remote/mcp";
+import { RemoteAgentStore } from "./remote/store";
 import { createApi } from "./routes/api";
 import { findWebDir, mountWeb } from "./routes/static";
 import type { RunnerClient } from "./runner/client";
@@ -35,8 +37,9 @@ import {
   defaultRunnerLaunch,
   type RunnerLaunchConfig,
   type RunnerStartTimeouts,
+  runnerLaunchProblem,
 } from "./runner/launcher";
-import { loopbackOrigins, securityMiddleware } from "./security";
+import { isRemoteRequest, loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
@@ -406,6 +409,15 @@ async function startOwnedServer(
     securityLogFile: paths.remoteAccessLog,
     log,
   });
+  // Scoped tokens for external agents (#176): hashes only, managed from this computer.
+  const remoteAgents = new RemoteAgentStore(paths.remoteAgents, Date.now, (reset) =>
+    reportFileReset(reset, FILE_RESET_NOTICES.remoteAgents, { store, log }),
+  );
+  if (remoteAgents.enabled && remoteAgents.allowRemote) {
+    log(
+      "remote agent tokens are allowed from other devices: use https through your own tunnel or VPN; CodeDen does not terminate TLS",
+    );
+  }
   const sessionCookie = () => `codeden_session_${port}`;
   const tokenCookie = () => `codeden_token_${port}`;
   const allowedOrigins = () => {
@@ -422,8 +434,10 @@ async function startOwnedServer(
       allowedOrigins,
       // `/mcp` authenticates agents with per-session tokens instead of the install token.
       publicPaths: new Set(["/api/health", "/mcp"]),
+      // The remote agent endpoint authenticates with its own scoped tokens (#176).
+      selfAuthenticatedPaths: new Set(["/remote/mcp"]),
       // Agents and the desktop app only: never reachable from another device.
-      loopbackOnlyPaths: new Set(["/mcp", ...BROWSER_LOOPBACK_ONLY_PATHS]),
+      loopbackOnlyPaths: new Set(["/mcp", "/api/remote-agents", ...BROWSER_LOOPBACK_ONLY_PATHS]),
       remote: {
         enabled: () => network.enabled,
         ownHosts: () => network.ownHosts(),
@@ -439,6 +453,7 @@ async function startOwnedServer(
     runnerStatus,
     startedAt,
     network: { network, sessionCookie, tokenCookie, token: opts.token },
+    remoteAgents,
     log,
     shutdown: ({ stopRunner }) => {
       opts.onShutdownStart?.();
@@ -455,6 +470,8 @@ async function startOwnedServer(
   app.route("/api", api);
   const mcp = createMcpHandler({ tokens: services.mcpTokens, registry: services.tools, log });
   app.all("/mcp", (c) => mcp(c.req.raw));
+  const remoteMcp = createRemoteMcpHandler({ store: remoteAgents, services, log });
+  app.all("/remote/mcp", (c) => remoteMcp(c.req.raw, { remote: isRemoteRequest(c) }));
   app.get(
     "/ws",
     upgradeWebSocket(() => hub.handlers()),
@@ -519,6 +536,8 @@ async function startOwnedServer(
       ...(opts.openCodeExecutable ? ["--opencode", opts.openCodeExecutable] : []),
     ];
     const launch = opts.runner ?? defaultRunnerLaunch(args) ?? null;
+    const launchProblem = launch ? undefined : runnerLaunchProblem();
+    if (launchProblem) log(`runner: ${launchProblem}`);
     runner = runners.add({
       id: HOME_RUNNER_ID,
       backend: "local",
@@ -526,6 +545,7 @@ async function startOwnedServer(
       dir: paths.home,
       lockFile: paths.runnerLock,
       launch,
+      launchProblem,
       startTimeouts: opts.runnerStartTimeouts,
     });
     const started = runner.start();

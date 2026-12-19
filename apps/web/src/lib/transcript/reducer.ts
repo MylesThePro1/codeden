@@ -100,6 +100,7 @@ export function transcriptFromSnapshot(snap: SessionSnapshot): TranscriptState {
   state.provider = snap.session.provider;
   state.effort = snap.session.effort;
   state.earlierTurns = snap.earlierTurns;
+  state.usage = snap.usage ?? null;
   for (const t of snap.threads) {
     state.threads[t.id] = {
       id: t.id,

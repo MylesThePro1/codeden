@@ -71,7 +71,7 @@ group with its items.
 | A | Upstream issues | `leonvanzyl/codeden` | none | 22/22 open |
 | B | Upstream pull requests | `leonvanzyl/codeden` | none | 15/14 open |
 | C | CodeHarden hardening lists | `harperaa/codeharden` | none | 198/198 |
-| D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden` | none | 41/41 |
+| D | ta1kun fork PRs and commit-level ports | `ta1kun/codeden`, `ryanthabot/codeden` | none | 41/41 + 31/31 |
 | E | Owner items: #176, providers, toolchains | `MylesThePro1/codeden` | web, linux, android, xtool | 12/12 |
 | F | Fork issues and PRs | `MylesThePro1/codeden` | all | 244/244 |
 | G | Full game development pipeline | — | game `1281e6f2` | 75/75 |
@@ -134,8 +134,6 @@ these PRs are merged and are kept as history, not dropped.
 The 22 open issues in `leonvanzyl/codeden` (all 340 issues exist; open ones are listed, plus any closed one with a fork link).
 Fork link is a port branch named `upstream-<n>-…` or a fork item with the same title.
 
-| # | Title | State | Port / fork link | workKey | Live PR | Status | Next action | Dependency |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | #554 | Feature Request: Gemini image generation by login, not API | OPEN | codeden/upstream-554-gemini-image-gen-7aa9 | 7aa9 | none | OPEN · port linked | review port |  |
 | #562 | Support Pi.dev | OPEN | codeden/upstream-562-pi-dev-provider-9b3a | 9b3a | none | OPEN · port linked | review port |  |
 | #564 | Proposal: UI translation (i18n) with Brazilian Portuguese (pt-BR) as the first extra lang… | OPEN | codeden/upstream-564-i18n-pt-br-c3f1 | c3f1 | #254 OPEN | OPEN · port linked | review port |  |
@@ -150,14 +148,16 @@ Fork link is a port branch named `upstream-<n>-…` or a fork item with the same
 | #682 | Feature: Gitea (and Forgejo) support for issues, PRs, checks and the factories | OPEN | codeden/upstream-682-gitea-forgejo-support-cdb7 | cdb7 | none | OPEN · port linked | review port |  |
 | #685 | Windows Orchestrator stays on Working after Codex returns its final answer | OPEN | codeden/upstream-685-codex-stuck-working-9972 | 9972 | #260 MERGED | OPEN · port linked | review port |  |
 | #687 | Allow the addition of routers for providers/models, such as FreeLLMAPI. | OPEN | codeden/upstream-687-provider-routers-97f1 | 97f1 | #290 OPEN | OPEN · port linked | review port |  |
-| #695 | feat: an "Unrestricted" permission level above Full that never asks, subagents included | OPEN | codeden/upstream-695-unrestricted-permission-be02 | be02 | none | OPEN · port linked | review port |  |
 | #697 | BitBucket Support | OPEN | codeden/upstream-697-bitbucket-support-cac9 | cac9 | #263 OPEN | OPEN · port linked | review port |  |
 | #720 | Design: an issue-tracker seam (so a project's issues can live outside GitHub) | OPEN | codeden/upstream-720-tracker-seam-design-b8ce | b8ce | none | OPEN · port linked | review port |  |
-| #732 | Orchestrator and PMs on Cursor refuse CodeDen's tools because they run in Cursor's ask mo… | OPEN | codeden/upstream-732-cursor-ask-mode-tools-580c | 580c | none | OPEN · port linked | review port |  |
-| #737 | Add a project dialog doesn't fit on a phone | OPEN | codeden/upstream-737-mobile-add-project-dialog-77bb | 77bb | #236 MERGED | OPEN · port linked | review port |  |
-| #738 | Attach button on a phone doesn't offer the photo gallery | OPEN | fork #119 (owner-verified) | 5ba7 | #119 MERGED | OPEN · covered by fork | verify |  |
-| #752 | When archiving a session, the associated worktree is not deleted. | OPEN | codeden/upstream-752-archive-worktree-leak-870c | 870c | none | OPEN · port linked | review port |  |
 | #754 | Dark Factory loses replacement PR association after automatic revert | OPEN | codeden/upstream-754-factory-revert-pr-6442 | 6442 | #230 MERGED | OPEN · port linked | review port |  |
+| #756 | GitHub Actions Usage & Budget Management for Software and Dark Factories | OPEN | factory/budget | unknown | none | OPEN | triage as factory/budget |  |
+| #759 | Process hangs with high CPU/RAM usage with `npx codeden` in WSL | OPEN | reliability | unknown | none | OPEN | triage as reliability |  |
+| #763 | Risk classifier: inline scripts with JSDoc `/**` or `../` imports ask at every level | OPEN | autonomy/autoapprove session 28dd90a6 | 28dd | none | OPEN · owner-mapped | verify mapping |  |
+| #765 | Per-project switch to let agent-started sessions run Unrestricted (off by default) | OPEN | autonomy/autoapprove session 28dd90a6 | 28dd | none | OPEN · owner-mapped | verify mapping |  |
+| #771 | Let a project run teardown commands and declare disposable ignored files, so worktrees wi… | OPEN | worktree/cleanup session 870c494c | 870c | none | OPEN · owner-mapped | verify mapping |  |
+
+Snapshot note: the brief's 22 open issues are listed. Live `gh` at generation shows 24: #772 and #773 are newer than the brief. Since the snapshot, upstream closed #695, #732, #737, #738 and #752 (the fork already covered #738 via #119 and #752 via the worktree/cleanup line `870c494c`). Rows mapped to sessions are owner-mapped, not gh-verified.
 
 ## B: Upstream pull requests
 
@@ -186,6 +186,16 @@ The owner's brief said 14 open; gh shows 15 at generation time, so the brief is 
 
 Full lists from `harperaa/codeharden`: 38 issues and 160 pull requests.
 Classes: `applied` = a merged fork port; `applies` = a fork port exists but is unmerged, or needs triage; `not-applicable` = CodeHarden's own identity, release or sync; `rejected-reason` = checked and declined (none recorded yet). Matching is a title-token lead, not proof.
+
+### C open issues (live)
+
+| # | Title | State | Class | Note |
+| --- | --- | --- | --- | --- |
+| #72 | Migrate the runner to cross-spawn 8 | OPEN | applies | owner: port in fork PR #249 |
+| #100 | pnpm test fails to start on a busy machine: projects get different maxWorkers | OPEN | applies | owner: port in fork PR #228 |
+| #225 | Sidebar: Verification row renders indented at launch, then snaps left after a c… | OPEN | applies | no fork match yet; triage |
+| #232 | Stopping an OpenCode session doesn't end its process | OPEN | applies | no fork match yet; triage |
+| #235 | Approval gate asks "Accesses CodeDen's own home" for ordinary commands inside a… | OPEN | applies | no fork match yet; triage |
 
 | Item | Title | State | Class | Note |
 | --- | --- | --- | --- | --- |
@@ -440,6 +450,44 @@ local refs (`ta1kun/prN`) without a merge are listed as such.
 | label paths | no matching fork PR found by title |  | unverified | search the history by commit |
 | queue-once senders | feat(orchestration): finish Control page Send once end to end | MERGED | fork PR #59 | done |
 | queued-wait display | perf(start): measure queued-start wait, the 31st+ tail and session.send under load (#114 … | OPEN | fork PR #267 | verify |
+
+### D2: ryanthabot fork (31 open)
+
+The owner's paste lists 31 open issues (23 active, not marked per row here). Classes are title-match leads against this fork.
+
+| # | Title | State | Class | Fork evidence |
+| --- | --- | --- | --- | --- |
+| #12 | A control page for an owner running many projects | OPEN | already-fixed | merged match: fork #18 (overlap 5) |
+| #18 | Control page: Daily summary across all projects, one screen, plain words | OPEN | already-fixed | merged match: fork #33 (overlap 9) |
+| #71 | Updates wait for a click: the update mode defaults to notify instead of auto | OPEN | applies | no fork match yet; triage |
+| #129 | A bare push is judged by the upstream alone, but push.default and remote refspe… | OPEN | applies | no fork match yet; triage |
+| #134 | Restoring an abandoned role session leaves it stopped, so its restored queue is… | OPEN | applies | no fork match yet; triage |
+| #135 | An abandoned switch that started a new session archives it in the DB but never … | OPEN | applies | no fork match yet; triage |
+| #136 | The local audit can stay pending forever on a dirty builder worktree: nothing a… | OPEN | applies | no fork match yet; triage |
+| #145 | The upstream sync writes values into GITHUB_OUTPUT unescaped, so a conflict pat… | OPEN | applies | no fork match yet; triage |
+| #159 | A retarget inside a subshell or `bash -c` still bypasses the upstream check | OPEN | applies | no fork match yet; triage |
+| #160 | Review verdicts stored before the redaction fix still hold secrets and are re-s… | OPEN | applies | no fork match yet; triage |
+| #161 | The revert's requeue note keeps the raw start failure | OPEN | applies | no fork match yet; triage |
+| #164 | Redact before applying the verdict's length limits, so masking can't push a sto… | OPEN | applies | no fork match yet; triage |
+| #166 | The switch/retry probe waits a fixed 20 ms for the retry, so it can pass withou… | OPEN | applies | no fork match yet; triage |
+| #173 | Settings ΓåÆ Providers help text says the role switch happens only at a usage l… | OPEN | applies | no fork match yet; triage |
+| #174 | The archived-waiter test no longer exercises resumeTurnWaiters' archived cleanu… | OPEN | applies | no fork match yet; triage |
+| #175 | The upstream-sync workflow test asserts the headRefOid check but not the BASE g… | OPEN | applies | no fork match yet; triage |
+| #185 | gh release/run download writes files wherever --dir/-O points without asking, e… | OPEN | applies | no fork match yet; triage |
+| #187 | A pending provider switch's 2-minute timeout timer keeps the server alive on sh… | OPEN | applies | no fork match yet; triage |
+| #271 | The max-timer chunking is written twice, in auto-retry and in RoleLimitSwitch | OPEN | applies | no fork match yet; triage |
+| #276 | A role moved off a provider that failed to start never returns to it once the p… | OPEN | applies | no fork match yet; triage |
+| #285 | DESIGN.md and docs/factory-loop.md still say to resume the loop by hand after a… | OPEN | applies | no fork match yet; triage |
+| #289 | A limit wait persisted before this fix on an already-archived session can still… | OPEN | applies | no fork match yet; triage |
+| #290 | An ext:: URL set through -c remote.origin.url (or GIT_CONFIG_*) still isn't jud… | OPEN | applies | no fork match yet; triage |
+| #299 | One sign-in error backs a model off for six hours, although sessions on it keep… | OPEN | applies | no fork match yet; triage |
+| #311 | Tighten the mock getProjectGroupPlans comment and give repro-308.test.ts a desc… | OPEN | applies | no fork match yet; triage |
+| #312 | Add a mock/server parity test for project-group endpoints (404 on get/update/de… | OPEN | applies | no fork match yet; triage |
+| #313 | Unify the manual-resume regression settling with settleRegressions so the settl… | OPEN | applies | no fork match yet; triage |
+| #314 | A regression's inbox item can linger when a person resumes while its revert is … | OPEN | applies | no fork match yet; triage |
+| #315 | Filter the digest's handled list in SQL by kind, notify and resolvedAt instead … | OPEN | applies | no fork match yet; triage |
+| #316 | Name the settled list in digest.ts's comment about the reads that go past the i… | OPEN | applies | no fork match yet; triage |
+| #324 | Fix failing Report a held sync, Merge official main and check the result, Repor… | OPEN | applies | no fork match yet; triage |
 
 ## E: Owner items
 
@@ -1937,10 +1985,11 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 
 | Source | Enumerated | Brief total | Note |
 | --- | --- | --- | --- |
-| A | 22 open (+20 linked) | 22 | exactly 22 open upstream issues; 340 exist in all |
+| A | 22 (+20 linked) | 22 | brief snapshot 22; live gh shows 24 (#772, #773 newer) |
 | B | 15 open (+4 linked) | 14 | brief says 14, gh shows 15; 415 exist in all |
-| C | 198 | 198 | 19 with a possible fork port (title match) |
+| C | 198 | 198 | 19 with a possible fork port (title match); live open: 4 per paste, 5 at generation (#235 newer) |
 | D | 41 | 41 | 22 ta1kun PRs (14 merge-confirmed ports) + 14 commit-level ports + 5 named fixes |
+| D2 | 31 | 31 | ryanthabot open issues from the owner's paste |
 | E | 19 | 19 | #176 + 7 providers + 7 provider-expansion items + 4 toolchains |
 | F | 244 | 244 | every number found across issues and PRs |
 | G | 75 | 75 | G 21 + G2 11 + G3 10 + G4 8 + G5 15 + G6 10 |
@@ -1956,6 +2005,8 @@ The acceptance bar is a count per source; `{n}/{total}` means rows enumerated ov
 | Row | Status | Reason | How to settle |
 | --- | --- | --- | --- |
 | A, B, C, D, F: counts | live | Enumerated from gh at generation time; issue and PR states move | Re-run the fetch and regenerate |
+| D2 ryanthabot list (31 open, 23 active) | unverified | The owner's paste is the only source; the repo list was fetched, but the "23 active" split is not marked per row | Owner marks the active ones, or activity is derived from updatedAt |
+| C open list | unverified | The owner's paste says 4 open (#232 #225 #100 #72); live gh shows 5 (#235 newer) | Re-run gh and reconcile |
 | workKey in every row | partial | The session map from the original brief is not in this session; only the branch suffix is known | Provide the session map |
 | Proprietary middleware and tools (Havok, Wwise, FMOD, PIX, Perforce, Incredibuild, TeamCity, console SDKs) | unverified | No public repository anchor | Vendor documentation and SDK access |
 | Game engine internal details | unverified | Engine repos are access-restricted or closed | Engine licences and devkits |
@@ -2062,3 +2113,5 @@ Unverified anchors:
 - Owner directive "plan literally everything": added F0 (early reliability program, PRs #19–#83), the constraints and directives section, CodeHarden classes, ta1kun commit-level ports, the provider-expansion sessions, and the F program index.
 - Added K, the every-connection brief (model providers, MCP, forges, trackers, CI/CD, messaging, IDEs, cloud/DB/observability, design/docs, protocols, security, local models, agent-to-agent, local tooling, the hub) with a proposed P0–P3 tiering.
 - Added L, the remaining-gaps brief (context engineering, memory, caching/cost, evals, security architecture, advanced orchestration, testing infra, rules, feedback, onboarding, analytics, protocols, stack priority, the five-layer meta-architecture) with the equivalence caveats.
+- Refreshed Source A to the live snapshot: added #756, #759, #763, #765 and #771 with owner mappings, and noted the upstream closures (#695, #732, #737, #738, #752).
+- Recorded the current ryanthabot fork list under D2 (31 rows) and the live CodeHarden open issues under C (5 rows), with classes per row.

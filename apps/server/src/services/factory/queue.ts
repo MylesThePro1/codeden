@@ -225,6 +225,12 @@ function afterMerge(
     note(ctx, item, SETTLING_NOTE);
     return { did: "unsettled", loop };
   }
+  // Conflicts are the conflict repair's to resolve (it asks the PR's agent, or an integrator):
+  // counting GitHub's refusal against the head would spend its stuck budget on them.
+  if (res.conflict) {
+    note(ctx, item, "GitHub refused the merge over merge conflicts; the conflict repair takes it");
+    return { did: "nothing", loop };
+  }
   const next = failed(ctx, loop, item, sha, "Merge failed", res.failed, res.refusal);
   return { did: "nothing", loop: next };
 }

@@ -12,6 +12,7 @@ import {
 import { useClient } from "@/lib/api";
 import { useSnapshotData } from "@/lib/queries";
 import type { OpenFollowup } from "@/lib/transcript/timeline";
+import { wheelScrollsSideways } from "@/lib/wheel-sideways";
 import { useComposerStore } from "@/stores/composer";
 import { useFollowupsStore } from "@/stores/followups";
 
@@ -68,74 +69,81 @@ export const FollowupChips = memo(function FollowupChips({
 
   if (followups.length === 0) return null;
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] flex-wrap items-center gap-1.5 px-6 pb-2">
-      <Sparkles className="mr-0.5 size-3.5 text-primary/70" />
-      {followups.map(({ key, suggestion: s }) => (
-        <div
-          key={key}
-          className="flex h-7 max-w-72 items-center rounded-full border border-border bg-card/70 text-xs text-muted-foreground shadow-xs transition-colors hover:border-primary/40"
-        >
-          <button
-            type="button"
-            title={s.prompt}
-            onClick={() => {
-              done(key);
-              if (sendOnClick) send.mutate({ prompt: s.prompt, mode: "send" });
-              else {
-                setText(session.id, s.prompt);
-                focus();
-              }
-            }}
-            className="h-full min-w-0 truncate rounded-l-full pr-1.5 pl-3 hover:text-foreground"
+    <div className="mx-auto flex w-full max-w-[46rem] items-center gap-1.5 px-6 pb-2">
+      <Sparkles className="mr-0.5 size-3.5 shrink-0 text-primary/70" />
+      {/* One row at any width: it scrolls sideways (the padding keeps focus outlines unclipped). */}
+      <div
+        ref={wheelScrollsSideways}
+        data-testid="followup-row"
+        className="-m-1 flex min-w-0 flex-1 scroll-px-6 items-center gap-1.5 overflow-x-auto overscroll-x-contain p-1 scroll-thin scroll-fade-x"
+      >
+        {followups.map(({ key, suggestion: s }) => (
+          <div
+            key={key}
+            className="flex h-7 max-w-72 shrink-0 items-center rounded-full border border-border bg-card/70 text-xs text-muted-foreground shadow-xs transition-colors hover:border-primary/40"
           >
-            {s.label ?? s.prompt}
-          </button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`More for "${s.label ?? s.prompt}"`}
-                className="flex h-full items-center rounded-r-full border-l border-border/60 pr-2 pl-1 hover:text-foreground"
-              >
-                <ChevronDown className="size-3" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-60">
-              <DropdownMenuItem
-                onSelect={() => {
-                  done(key);
-                  send.mutate({ prompt: s.prompt, mode: "queue" });
-                }}
-              >
-                <ListPlus />
-                <span className="flex min-w-0 flex-col">
-                  Queue it
-                  <span className="text-2xs text-muted-foreground">
-                    Runs after the current turn, one at a time
-                  </span>
-                </span>
-              </DropdownMenuItem>
-              {github && session.projectId && (
-                <DropdownMenuItem
-                  disabled={issue.isPending}
-                  onSelect={() => issue.mutate({ key, suggestion: s })}
+            <button
+              type="button"
+              title={s.prompt}
+              onClick={() => {
+                done(key);
+                if (sendOnClick) send.mutate({ prompt: s.prompt, mode: "send" });
+                else {
+                  setText(session.id, s.prompt);
+                  focus();
+                }
+              }}
+              className="h-full min-w-0 truncate rounded-l-full pr-1.5 pl-3 hover:text-foreground"
+            >
+              {s.label ?? s.prompt}
+            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More for "${s.label ?? s.prompt}"`}
+                  className="flex h-full items-center rounded-r-full border-l border-border/60 pr-2 pl-1 hover:text-foreground"
                 >
-                  <CircleDot />
+                  <ChevronDown className="size-3" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-60">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    done(key);
+                    send.mutate({ prompt: s.prompt, mode: "queue" });
+                  }}
+                >
+                  <ListPlus />
                   <span className="flex min-w-0 flex-col">
-                    Open as an issue
+                    Queue it
                     <span className="text-2xs text-muted-foreground">
-                      Backlog for later: nothing runs now
+                      Runs after the current turn, one at a time
                     </span>
                   </span>
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => done(key)}>
-                <X /> Dismiss
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ))}
+                {github && session.projectId && (
+                  <DropdownMenuItem
+                    disabled={issue.isPending}
+                    onSelect={() => issue.mutate({ key, suggestion: s })}
+                  >
+                    <CircleDot />
+                    <span className="flex min-w-0 flex-col">
+                      Open as an issue
+                      <span className="text-2xs text-muted-foreground">
+                        Backlog for later: nothing runs now
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => done(key)}>
+                  <X /> Dismiss
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }, sameChips);

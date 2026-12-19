@@ -13,6 +13,7 @@ export type ShortcutId =
   | "help"
   | "send"
   | "newline"
+  | "newlineAlt"
   | "stop"
   | "dictate"
   | "focusComposer"
@@ -51,6 +52,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "focusComposer", combo: "/", label: "Focus the composer", group: "Composer" },
   { id: "send", combo: "enter", label: "Send (queue while running)", group: "Composer" },
   { id: "newline", combo: "shift+enter", label: "New line", group: "Composer" },
+  { id: "newlineAlt", combo: "alt+enter", label: "New line", group: "Composer" },
   { id: "stop", combo: "mod+.", label: "Stop the running turn", group: "Composer" },
   { id: "dictate", combo: "mod+shift+m", label: "Start / stop dictation", group: "Composer" },
   { id: "modelPicker", combo: "alt+m", label: "Choose model and effort", group: "Composer" },

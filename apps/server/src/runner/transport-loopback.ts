@@ -9,6 +9,8 @@ export interface FindRunnerOptions {
   lockFile: string;
   /** How to start a runner when none is live; `null` only attaches to an existing one. */
   launch: RunnerLaunchConfig | null;
+  /** Why launching is unavailable, for the error when no runner is live. */
+  launchProblem?: string;
   startTimeouts?: RunnerStartTimeouts;
   /** Cancels the probe and the start (the client's `stop()`). */
   signal?: AbortSignal;
@@ -30,7 +32,8 @@ export async function findOrStartRunner(opts: FindRunnerOptions): Promise<Runner
   if (existing) {
     opts.log?.(`runner: pid ${existing.pid} does not answer; starting a new runner`);
   }
-  if (!opts.launch) throw new Error("No live runner and launching is disabled");
+  if (!opts.launch)
+    throw new Error(opts.launchProblem ?? "No live runner and launching is disabled");
   opts.log?.("runner: starting a new runner process");
   opts.onStarting();
   return startRunnerProcess({

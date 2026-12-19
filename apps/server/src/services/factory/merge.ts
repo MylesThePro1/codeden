@@ -1,5 +1,6 @@
 import type { FactoryItem, FactoryLoop, GitHubPrRef, MergePath, Project } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../errors";
+import { mergeConflicted } from "../github/merge-refusal";
 import { type FactoryContext, factoryNotice, raiseInbox } from "./context";
 import { followUpsAtMerge } from "./follow-ups";
 import type { FactoryPr } from "./github-port";
@@ -194,12 +195,15 @@ export const MERGED_AFTER = "merged_after_";
 
 /**
  * What GitHub said when it didn't merge a queued PR; `refusal` when it refused it, `settling`
- * when it only hasn't caught up with the default branch moving (`baseJustMoved`).
+ * when it only hasn't caught up with the default branch moving (`baseJustMoved`), and
+ * `conflict` when the refusal was over merge conflicts (the conflict repair owns those, not
+ * the refusal count).
  */
 export interface MergeFailed {
   failed: string;
   refusal: boolean;
   settling: boolean;
+  conflict: boolean;
 }
 
 /**
@@ -224,12 +228,18 @@ export async function autoMerge(
       error: errorMessage(error),
       refusal: githubRefused(error),
       settling: baseJustMoved(error),
+      conflict: mergeConflicted(error),
     }));
   if (!res.merged) {
     // A 200 with `merged: false` is GitHub's own answer.
     if (!("error" in res))
-      return { failed: "GitHub did not merge it", refusal: true, settling: false };
-    return { failed: res.error, refusal: res.refusal, settling: res.settling };
+      return { failed: "GitHub did not merge it", refusal: true, settling: false, conflict: false };
+    return {
+      failed: res.error,
+      refusal: res.refusal,
+      settling: res.settling,
+      conflict: res.conflict,
+    };
   }
   const at = ctx.now().toISOString();
   // Merges whose CI on main is still running: a failure is theirs to answer first.

@@ -1,6 +1,7 @@
 import {
   type FactoryPreview,
   isFactoryMode,
+  onGithub,
   type PreviewAction,
   type Project,
 } from "@codeden/contracts";
@@ -126,7 +127,7 @@ class Preview {
       this.approved &&
       (project.archivedAt ||
         !isFactoryMode(project.autonomyMode) ||
-        project.kind !== "github" ||
+        !onGithub(project) ||
         project.remoteWarning)
     )
       return this.stop();
