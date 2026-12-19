@@ -2,6 +2,7 @@ import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
 import { allowsAtFull, asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
+import { readOnlyAsk } from "../policy/read-only-ask";
 import {
   classifyCommand,
   classifyFetch,
@@ -116,8 +117,9 @@ export class OpenCodePolicy {
     if (this.isReadOnly) {
       if (touchesCodeden(risk)) return this.credentialsDenial();
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
-      return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
+      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
+      if (reason) return { kind: "deny", message: `This session is read-only: ${reason}.` };
+      return readOnlyAsk(risk) ?? ALLOW;
     }
     return this.gate(risk, "command");
   }
