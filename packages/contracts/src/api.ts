@@ -21,6 +21,7 @@ import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/ses
 import { ProjectExecutionBackend } from "./execution";
 import { GitLabRepo } from "./gitlab";
 import { SetSessionGoal } from "./goal";
+import { ProjectGroupSharingPatch } from "./group-sharing";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import {
@@ -130,6 +131,8 @@ export const UpdateProjectRequest = z.object({
   agentCiEnv: z.boolean().optional(),
   /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10; `false` is the #81 open/free-models opt-in). */
   blockTrainingModels: z.boolean().optional(),
+  /** Opt out of a group's shared skills or memory without leaving the group (`Project.groupSharing`). */
+  groupSharing: ProjectGroupSharingPatch.optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
    * isn't on GitHub and while Docker isn't available, with the reason.

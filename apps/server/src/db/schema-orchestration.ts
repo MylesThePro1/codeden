@@ -1,4 +1,10 @@
-import type { ConflictRecord, Notice, ProjectGroup, SendOnceBatch } from "@codeden/contracts";
+import type {
+  ConflictRecord,
+  GroupMemoryEntry,
+  Notice,
+  ProjectGroup,
+  SendOnceBatch,
+} from "@codeden/contracts";
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -86,8 +92,9 @@ export const sendOnceBatches = sqliteTable(
 );
 
 /**
- * Project groups (#34): the owner's organisation only — a name and its project ids. Nothing
- * about a project reads this table; a row changing never touches projects, sessions or history.
+ * Project groups (#34): a name, its project ids and, when the owner opts in, the skills and
+ * memory it shares with them (#199). Nothing about a project reads this table on its own; a row
+ * changing never touches projects, sessions or history.
  */
 export const projectGroups = sqliteTable(
   "project_groups",
@@ -99,6 +106,25 @@ export const projectGroups = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [index("project_groups_created").on(t.createdAt)],
+);
+
+/**
+ * A project group's shared memory entries (#199): each staged, shared or rejected entry, with
+ * its source project and state as columns for filtering. The projection applies a write inside
+ * the append transaction, so several projects' writes never lose one another.
+ */
+export const projectGroupMemoryEntries = sqliteTable(
+  "project_group_memory_entries",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id").notNull(),
+    sourceProjectId: text("source_project_id"),
+    state: text("state", { enum: ["staged", "shared", "rejected"] }).notNull(),
+    entry: json<GroupMemoryEntry>("entry").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("project_group_memory_group").on(t.groupId, t.state)],
 );
 
 /**

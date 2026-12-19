@@ -2,6 +2,7 @@ import {
   Artifact,
   Automation,
   type AutomationRun,
+  GroupMemoryEntry,
   InboxItem,
   type ItemRecord,
   inboxAttempts,
@@ -19,6 +20,7 @@ import type {
   inboxItems,
   items,
   memoryEntries,
+  projectGroupMemoryEntries,
   projects,
   sessions,
   threads,
@@ -57,6 +59,8 @@ export function projectToRow(p: Project): ProjectRow {
     agentCiEnv: p.agentCiEnv,
     // Events written before the setting existed carry none: block, failing closed (#10).
     blockTrainingModels: p.blockTrainingModels ?? true,
+    // Events written before group sharing existed carry none: take part in both stores.
+    groupSharing: p.groupSharing ?? null,
     // Events written before the setting existed carry none: those projects run locally.
     executionBackend: p.execution?.backend ?? "local",
     pinned: p.pinned,
@@ -71,15 +75,23 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, bitbucket, factoryLimits, remoteWarning, executionBackend, ...rest } = r;
+  const { github, bitbucket, factoryLimits, remoteWarning, executionBackend, groupSharing, ...rest } =
+    r;
   return Project.parse({
     ...rest,
+    groupSharing: groupSharing ?? undefined,
     execution: { backend: executionBackend },
     factoryLimits: factoryLimits ?? undefined,
     ...(r.kind === "github" ? { github } : {}),
     ...(r.kind === "bitbucket" ? { bitbucket } : {}),
     ...(remoteWarning ? { remoteWarning } : {}),
   });
+}
+
+type GroupMemoryEntryRow = typeof projectGroupMemoryEntries.$inferSelect;
+
+export function rowToGroupMemoryEntry(r: GroupMemoryEntryRow): GroupMemoryEntry {
+  return GroupMemoryEntry.parse(r.entry);
 }
 
 /** Session columns only; `usage` and `startMeta` are written separately. */

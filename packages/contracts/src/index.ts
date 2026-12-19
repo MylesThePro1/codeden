@@ -51,6 +51,7 @@ export * from "./form-answers";
 export * from "./github";
 export * from "./gitlab";
 export * from "./goal";
+export * from "./group-sharing";
 export * from "./hook-output";
 export * from "./hooks";
 export * from "./images-api";

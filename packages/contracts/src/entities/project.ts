@@ -3,6 +3,7 @@ import { BitbucketRepo } from "../bitbucket";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
 import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
+import { ProjectGroupSharing } from "../group-sharing";
 
 /**
  * Something re-detecting a project's folder found that CodeDen does not apply on its own (§9).
@@ -80,6 +81,14 @@ const projectBase = {
    * events and rows written before it existed still parse.
    */
   blockTrainingModels: z.boolean().default(true),
+  /**
+   * Whether this project takes part in its project groups' shared skills and memory (opt-out per
+   * store, both on by default). A group opts in first (`ProjectGroup.sharing`); this only lets a
+   * project decline without leaving the group. It never overrides the model data policy above:
+   * shared content from another project is still withheld from a may-train model when that
+   * project blocks may-train models. Defaults on so events written before it existed parse.
+   */
+  groupSharing: ProjectGroupSharing,
   /**
    * Where the project's new agent sessions run (`docs/remote-runners.md` §5): `local` worktrees
    * (the default) or, experimentally, a Docker container per session. Only GitHub projects can

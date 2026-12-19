@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { GroupSharing, GroupSharingPatch, GroupSkills } from "./group-sharing";
 import { ProjectStatus } from "./orchestration";
+
+// The sharing, skill and memory-entry contracts live in their own module (provider contracts
+// use them too); re-exported here so the project-group surface stays one import.
+export * from "./group-sharing";
+
 import {
   SendOnceBatch,
   SendOncePart,
@@ -12,12 +18,18 @@ import {
 /**
  * Project groups (Control page, #34): the owner's own organisation of related projects.
  *
- * A group is a named, ordered list of project ids plus the views built from it. It changes
- * nothing about how a project runs: no project, session, factory or automation field reads a
- * group, and adding or removing a project only edits the list — removing one deletes no work,
- * sessions or history in it. The one action a group drives is a cross-project change, planned
- * from the group and sent through the Send once tracking (#59): its preview is a Send once
- * preview scoped to the group and its sent batch carries the `groupId`.
+ * A group is a named, ordered list of project ids plus the views built from it. By itself it
+ * changes nothing about how a project runs: no project, session, factory or automation field
+ * reads a group, and adding or removing a project only edits the list — removing one deletes no
+ * work, sessions or history in it. The one action a group drives is a cross-project change,
+ * planned from the group and sent through the Send once tracking (#59): its preview is a Send
+ * once preview scoped to the group and its sent batch carries the `groupId`.
+ *
+ * Sharing (upstream #596, reimplemented with this fork's data-policy gate) is the exception, and
+ * it is opt-in: a group that turns on `sharing.skills` gives its `skills` to member projects'
+ * agent sessions, and one that turns on `sharing.memory` lets member sessions read and stage its
+ * reviewed memory entries. Both are off by default, a project can opt out of either, and group
+ * content never overrides a project's model data policy (see `GroupMemoryEntry`).
  */
 
 /** A group of projects: a name and the projects in it, in the owner's order, each at most once. */
@@ -25,7 +37,11 @@ export const ProjectGroup = z
   .object({
     id: Id,
     name: z.string().trim().min(1).max(120),
+    /** What the group has in common, for the person reading the Control page. */
+    description: z.string().max(2_000).nullable().default(null),
     projectIds: z.array(Id).max(500),
+    sharing: GroupSharing,
+    skills: GroupSkills.default([]),
     createdAt: Timestamp,
     updatedAt: Timestamp,
   })
@@ -34,17 +50,33 @@ export const ProjectGroup = z
   });
 export type ProjectGroup = z.infer<typeof ProjectGroup>;
 
-/** `POST /api/orchestration/project-groups`. Duplicate project ids are kept once, in order. */
+/**
+ * `POST /api/orchestration/project-groups`. Duplicate project ids are kept once, in order.
+ * Sharing, skills and description are optional; sharing starts off when not sent.
+ */
 export const CreateProjectGroupRequest = z.object({
   name: z.string().trim().min(1).max(120),
   projectIds: z.array(Id).max(500).default([]),
+  description: z.string().max(2_000).nullable().optional(),
+  sharing: GroupSharingPatch.optional(),
+  skills: GroupSkills.optional(),
 });
 export type CreateProjectGroupRequest = z.infer<typeof CreateProjectGroupRequest>;
 
-/** `PATCH /api/orchestration/project-groups/:id`: rename the group. Nothing else changes. */
-export const UpdateProjectGroupRequest = z.object({
-  name: z.string().trim().min(1).max(120),
-});
+/**
+ * `PATCH /api/orchestration/project-groups/:id`: rename the group, change its description, its
+ * sharing switches or its skills. Only the fields sent change; sending none is refused.
+ */
+export const UpdateProjectGroupRequest = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    description: z.string().max(2_000).nullable().optional(),
+    sharing: GroupSharingPatch.optional(),
+    skills: GroupSkills.optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: "Send at least one field to change",
+  });
 export type UpdateProjectGroupRequest = z.infer<typeof UpdateProjectGroupRequest>;
 
 /** `POST /api/orchestration/project-groups/:id/projects`: add one project (again: no change). */
