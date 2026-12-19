@@ -102,6 +102,7 @@ export function requestResolution(item: RequestItem): JsonValue {
       status: item.status,
       ...(item.decision ? { decision: item.decision } : {}),
       ...(item.decidedBy ? { decidedBy: item.decidedBy } : {}),
+      ...(item.actor ? { actor: item.actor } : {}),
     };
   }
   return {

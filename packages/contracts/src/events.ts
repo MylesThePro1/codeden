@@ -27,6 +27,7 @@ import { GoalVerdict, SessionGoal } from "./goal";
 import { MemoryEntry } from "./memory";
 import { ConflictRecord, Notice } from "./orchestration";
 import { ProjectGroup } from "./project-groups";
+import { RemoteAgentAudit } from "./remote-agents";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { SendOnceBatch } from "./send-once";
@@ -182,6 +183,12 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   ),
   /** The goal could not be verified (no usable verdict, or a data-policy refusal) (#85). */
   globalEvent("goal.failed", z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() })),
+  /**
+   * A remote agent token took a state-changing action (#176): an approval or question
+   * resolved, a message sent. `actor` is the token's label; the inbox item's own
+   * resolution carries it too. Audit only, nothing projects from it.
+   */
+  globalEvent("remote_agent.action", RemoteAgentAudit),
   /** A queued message's text was edited before delivery; its attachments stay. */
   globalEvent(
     "message.edited",

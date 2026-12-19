@@ -839,9 +839,17 @@ export class SessionService {
       });
     const resolution: JsonValue =
       req.response.kind === "approval"
-        ? { decision: req.response.decision, decidedBy: req.response.decidedBy ?? "user" }
+        ? {
+            decision: req.response.decision,
+            decidedBy: req.response.decidedBy ?? "user",
+            ...(req.response.actor ? { actor: req.response.actor } : {}),
+          }
         : req.response.kind === "answer"
-          ? { answers: req.response.answers, decidedBy: by }
+          ? {
+              answers: req.response.answers,
+              decidedBy: by,
+              ...(req.response.actor ? { actor: req.response.actor } : {}),
+            }
           : { status: "cancelled" };
     this.deps.inbox.closeForRequest(id, req.requestId, resolution);
   }
