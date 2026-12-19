@@ -33,6 +33,7 @@ import type {
   HideProviderHistoryResponse,
   InboxAnswer,
   InboxItem,
+  IosToolchainResponse,
   LimitedAction,
   ListDecisionsResponse,
   LoginCommandResponse,
@@ -362,6 +363,11 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<MinecraftToolchainResponse>;
+  /**
+   * This host's iOS/macOS toolchain detection (Xcode/xcodebuild, Swift, xtool, WSL) for the
+   * settings surface. Bounded server probes, cached until `refresh`.
+   */
+  getIosToolchain(opts?: { refresh?: boolean }): Promise<IosToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */

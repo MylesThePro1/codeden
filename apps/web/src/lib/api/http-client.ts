@@ -20,6 +20,7 @@ import {
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
+  IosToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   MinecraftToolchainResponse,
@@ -277,6 +278,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/toolchain/minecraft${qs}`, (v) => MinecraftToolchainResponse.parse(v));
     },
+    getIosToolchain: (o) =>
+      get(`/toolchain/ios${o?.refresh ? "?refresh=1" : ""}`, (v) => IosToolchainResponse.parse(v)),
     getCliUpdates: (refresh) =>
       get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),
     installCliUpdate: (request) =>
