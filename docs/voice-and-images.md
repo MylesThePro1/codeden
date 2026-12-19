@@ -92,6 +92,8 @@ Every agent gets one `generate_image` tool, whatever its own provider can do. A 
 | **Gemini** | A Google AI API key | `gemini-nano-banana-2.1` |
 | **OpenAI Images** | An OpenAI API key | `gpt-image-2` |
 
+**Why Gemini images need an API key.** A Gemini Pro subscription pays for image generation in the Gemini app, but not for the Gemini API that CodeDen calls: the API accepts a Google AI API key, or OAuth from a Google Cloud project. A consumer Google sign-in doesn't carry that authorization. CodeDen's Google provider, Antigravity CLI, has its own login and its own built-in image generation; CodeDen never reuses that login's tokens for another service (the Antigravity terms forbid it, and CodeDen never reads a provider's credential files). A login-based Gemini engine would need an official Google CLI that hands its generated images back to the program driving it.
+
 Choose in **Settings → Image generation**:
 
 - **Engine:** `auto` (Codex when you're logged in, otherwise the first engine with a key), a specific engine, or `none` to hide the tool from agents. An engine you chose explicitly is never silently swapped for another.
