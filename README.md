@@ -89,6 +89,7 @@ To keep the factory running when you close the desktop, start [a self-hosted ser
 - [Coordinate projects with the orchestrator and project managers](docs/orchestration.md)
 - [Schedule automations](docs/automations.md) · [Connect GitHub](docs/github.md) · [Configure agents](docs/agent-config.md)
 - [Track usage and costs](docs/usage-and-costs.md) · [Use voice and images](docs/voice-and-images.md) · [Connect your phone](docs/remote-access.md)
+- [Build games: engines, DCC, middleware and the headless pipeline](docs/game-toolchain.md)
 - [Troubleshooting](docs/troubleshooting.md) · [Commands and settings](docs/reference.md) · [Report a security issue](SECURITY.md)
 
 ## Contributing

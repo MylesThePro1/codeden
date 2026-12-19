@@ -6,6 +6,7 @@ import {
   Blocks,
   Bot,
   Cpu,
+  Gamepad2,
   GitPullRequest,
   HardDrive,
   ImageIcon,
@@ -28,6 +29,7 @@ import {
   UtilitySettings,
 } from "@/components/settings/sections-core";
 import { DesktopSettings } from "@/components/settings/sections-desktop";
+import { GameToolchainSettings } from "@/components/settings/sections-game";
 import { GithubSettings } from "@/components/settings/sections-github";
 import { ImageSettings } from "@/components/settings/sections-images";
 import { NotificationSettings } from "@/components/settings/sections-media";
@@ -99,6 +101,12 @@ const SECTIONS: {
     labelKey: "settings.section.android",
     icon: Smartphone,
     render: () => <AndroidToolchainSettings />,
+  },
+  {
+    id: "game",
+    labelKey: "settings.section.game",
+    icon: Gamepad2,
+    render: () => <GameToolchainSettings />,
   },
   {
     id: "storage",

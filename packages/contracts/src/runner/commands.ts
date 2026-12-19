@@ -11,6 +11,7 @@ import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
+import { GameCheckConfig, GameMachineReport } from "../game-toolchain";
 import { HOOK_OUTPUT_LIMIT } from "../hooks";
 import { UserInput } from "../input";
 import {
@@ -378,16 +379,17 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   ...AppTestCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
-   * report how it ended, with the end of its combined output: either `command`, a shell line,
-   * or `minecraft`, a smoke check that boots a server and stops it cleanly (#104). One check
-   * runs per session at a time; `check.cancel` and `session.stop` kill it. Fails with
-   * `cwd_missing` when the folder is gone and `check_running` when the session already runs one.
+   * report how it ended, with the end of its combined output: `command`, a shell line,
+   * `minecraft`, a smoke check that boots a server and stops it cleanly (#104), or `game`, an
+   * engine action run as an argv (docs/game-toolchain.md). One check runs per session at a
+   * time; `check.cancel` and `session.stop` kill it. Fails with `cwd_missing` when the folder
+   * is gone and `check_running` when the session already runs one.
    */
   z.object({
     name: z.literal("check.run"),
     sessionId: Id,
     cwd: z.string().min(1),
-    /** Shell command to run. Absent for a Minecraft smoke check (exactly one of the two). */
+    /** Shell command to run. Absent for a Minecraft smoke or game check (exactly one shape). */
     command: z.string().min(1).optional(),
     /**
      * A Minecraft smoke check (#104): boot a dedicated server from its preset in an isolated
@@ -397,6 +399,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * command.
      */
     minecraft: MinecraftSmokeConfig.optional(),
+    /**
+     * A game check (docs/game-toolchain.md): a Godot, Unity or Unreal action resolved here to
+     * an argv (never a shell) and run only when the engine or build tool is on this machine;
+     * otherwise it fails with a named reason before starting anything.
+     */
+    game: GameCheckConfig.optional(),
     /** Kill the command's process tree after this long. */
     timeoutMs: z
       .int()
@@ -567,6 +575,19 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     probe: z.array(z.int().min(1).max(65535)).optional(),
   }),
   /**
+   * Bounded, read-only probe of this machine and a project folder for game tooling
+   * (docs/game-toolchain.md): engine project markers, editor and build tools on PATH,
+   * Blender/REAPER, git-lfs, middleware config presence, shader and profiler tools and the
+   * devkitPro, Xbox GDK and PlayStation homebrew platform toolchains, each version from a
+   * short `--version` probe. Nothing is installed, downloaded or licensed. Cached for a
+   * minute unless `refresh` is true.
+   */
+  z.object({
+    name: z.literal("game.detect"),
+    cwd: z.string().min(1),
+    refresh: z.boolean().optional(),
+  }),
+  /**
    * Connection test of an MCP server (§12.4): start it (stdio) or reach its URL (http/sse),
    * run `initialize` and `tools/list`, then stop it. A failing server is an `ok: false` result.
    */
@@ -616,6 +637,7 @@ export const RunnerCommandResults = {
     /** Every provider after the refresh; set when the command asked for `waitForModels`. */
     providers: z.array(ProviderInfo).optional(),
   }),
+  "game.detect": GameMachineReport,
   "provider.models": ProjectModels,
   "provider.configure": Empty,
   "provider.oneShot": z.object({ text: z.string(), model: z.string() }),

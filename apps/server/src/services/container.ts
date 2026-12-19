@@ -94,6 +94,7 @@ import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
 import { AndroidToolchain } from "./toolchains/android";
+import { GameToolchain } from "./toolchains/game";
 import { MinecraftToolchain } from "./toolchains/minecraft";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
@@ -211,6 +212,8 @@ export interface AppServices {
   minecraftToolchain: MinecraftToolchain;
   /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
   androidToolchain: AndroidToolchain;
+  /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
+  gameToolchain: GameToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -906,6 +909,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
     androidToolchain: new AndroidToolchain({ exec }),
+    gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,
     sessionRepo,
     sessions,

@@ -24,6 +24,7 @@ import type {
   FsCreateDirectoryRequest,
   FsCreateDirectoryResponse,
   FsListResponse,
+  GameToolchainResponse,
   GitCommitRequest,
   GitCommitResponse,
   GitPushRequest,
@@ -372,6 +373,15 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<AndroidToolchainResponse>;
+  /**
+   * Game toolchain detection (engines and their headless build capability, Blender/REAPER,
+   * git-lfs, middleware config presence, shader and profiler tools) for the settings surface.
+   * Probed on the runner's machine, cached for a minute until `refresh`.
+   */
+  getGameToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<GameToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */

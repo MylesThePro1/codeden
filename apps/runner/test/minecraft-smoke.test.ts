@@ -343,8 +343,10 @@ describe("Minecraft smoke check (#104 review)", () => {
     const runner = new CheckRunner(supervisor);
     const base = { name: "check.run" as const, sessionId: "s1", cwd: dir, timeoutMs: 1_000 };
     await expect(runner.run({ ...base, command: "echo hi", minecraft: config() })).rejects.toThrow(
-      /either a shell command or a Minecraft smoke check/,
+      /one of a shell command, a Minecraft smoke check or a game check/,
     );
-    await expect(runner.run(base)).rejects.toThrow(/needs a command or a Minecraft smoke check/);
+    await expect(runner.run(base)).rejects.toThrow(
+      /needs a command, a Minecraft smoke check or a game check/,
+    );
   });
 });
