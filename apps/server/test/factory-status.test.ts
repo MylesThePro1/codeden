@@ -73,6 +73,24 @@ describe("factory status: merge checks follow the PR's GitHub state", () => {
     expect(shown.checks.map((c) => c.name)).toContain("ci");
   });
 
+  it("a merged PR is not a pending merge check, and its PR card keeps it", async () => {
+    enable(undefined, { autoMerge: true });
+    const { id, pr } = await verifying("success");
+    await review(id);
+    await env.setStatus(item(id).reviewerSessionId as string, "idle");
+    await tick();
+
+    // The factory merged it and is watching CI on the default branch.
+    expect(item(id)).toMatchObject({ stage: "watching", pr: { state: "merged" } });
+    expect(pr.ref.state).toBe("merged");
+    expect(await mergeChecks()).toEqual([]);
+
+    // The evidence survives: the item keeps the merged PR and the checks it recorded.
+    const shown = env.factory.item(env.project.id, id);
+    expect(shown.pr).toMatchObject({ number: pr.ref.number, state: "merged" });
+    expect(shown.checks.map((c) => c.name)).toContain("ci");
+  });
+
   it("an open PR keeps gating while the factory still owns it", async () => {
     const id = await approved();
     const prNumber = item(id).pr?.number as number;
