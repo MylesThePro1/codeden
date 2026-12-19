@@ -2,6 +2,7 @@ import type {
   AndroidToolchainResponse,
   GameToolchainResponse,
   IosToolchainResponse,
+  LinuxToolchainResponse,
   MinecraftToolchainResponse,
   WebToolchainResponse,
 } from "@codeden/contracts";
@@ -19,6 +20,9 @@ const listQuery = z.object({
  * `/api/toolchain`: what CodeDen detects of a project's toolchain. Bounded probes, cached
  * per project folder; `refresh=1` re-probes, `projectId` narrows to one project.
  * - `minecraft`: JDK, Gradle wrapper, plugin descriptor, server dir, Docker.
+ * - `linux`: host distro and package manager, build/test/packaging/container/cross-compile,
+ *   GUI, observability, runtime, session, TUI, system, i18n, accessibility, release and
+ *   virtualization tools, and the project's packaging markers and toolkit signals.
  * - `web`: framework, package manager, pipeline stages, design-to-code MCP, DTCG tokens,
  *   library layers, deploy targets.
  * - `android`: JDK, Android CLI/sdkmanager/avdmanager, SDK tree, adb + devices, emulator
@@ -40,6 +44,17 @@ export function toolchainRoutes(s: AppServices) {
         ),
       );
       const body: MinecraftToolchainResponse = { reports };
+      return c.json(body);
+    })
+    .get("/linux", queryOf(listQuery), async (c) => {
+      const q = c.req.valid("query");
+      const projects = q.projectId ? [s.projects.get(q.projectId)] : s.projects.list();
+      const reports = await Promise.all(
+        projects.map((project) =>
+          s.linuxToolchain.detect(project, { refresh: q.refresh !== undefined }),
+        ),
+      );
+      const body: LinuxToolchainResponse = { reports };
       return c.json(body);
     })
     .get("/web", queryOf(listQuery), async (c) => {

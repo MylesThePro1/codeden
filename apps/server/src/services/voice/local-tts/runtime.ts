@@ -12,7 +12,15 @@ export interface KokoroLoadOptions {
   voicesPath: string;
   tokensPath: string;
   threads: number;
+  /**
+   * The ONNX Runtime execution provider to create the session with: `cpu` (always works),
+   * `cuda` or `coreml` (only when the loaded runtime was built with it).
+   */
+  provider: KokoroProvider;
 }
+
+/** Execution providers Kokoro can ask for; the runtime decides which exist. */
+export type KokoroProvider = "cpu" | "cuda" | "coreml";
 
 /** A loaded Kokoro model. One generation runs at a time; the service queues them. */
 export interface KokoroModel {
@@ -30,8 +38,8 @@ export type LoadKokoro = (opts: KokoroLoadOptions) => Promise<KokoroModel>;
 
 /**
  * The worker that owns the native runtime. It runs in its own thread so the model's memory is
- * returned to the system when the worker ends (the addon has no explicit free), and it only
- * ever creates a CPU session: the runtime is ONNX Runtime's CPU build.
+ * returned to the system when the worker ends (the addon has no explicit free), and the
+ * provider is the one the caller asked for: the runtime was built for it or the load fails.
  */
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -65,7 +73,7 @@ parentPort.on("message", async (msg) => {
       model: {
         kokoro: { model: workerData.modelPath, voices: workerData.voicesPath, tokens: workerData.tokensPath },
         numThreads: workerData.threads,
-        provider: "cpu",
+        provider: workerData.provider,
         debug: 0,
       },
       maxNumSentences: 1,

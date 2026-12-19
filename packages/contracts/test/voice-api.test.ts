@@ -170,11 +170,19 @@ describe("local Kokoro contracts", () => {
     const old = Settings.parse({ voice: { readAloud: { enabled: false, engine: "browser" } } });
     expect(old.voice.readAloud.engine).toBe("browser");
     expect(old.voice.readAloud.enabled).toBe(false);
-    expect(old.voice.readAloud.local).toEqual({ model: "kokoro-v1.0", voice: "af_heart" });
+    expect(old.voice.readAloud.local).toEqual({
+      model: "kokoro-v1.0",
+      voice: "af_heart",
+      gpu: false,
+    });
     const local = Settings.parse({
       voice: { readAloud: { engine: "local", local: { voice: "bm_george" } } },
     });
-    expect(local.voice.readAloud.local).toEqual({ model: "kokoro-v1.0", voice: "bm_george" });
+    expect(local.voice.readAloud.local).toEqual({
+      model: "kokoro-v1.0",
+      voice: "bm_george",
+      gpu: false,
+    });
     expect(Settings.safeParse({ voice: { readAloud: { engine: "kokoro" } } }).success).toBe(false);
   });
 });

@@ -28,7 +28,12 @@ import {
 } from "./catalog";
 import { encodeFrame, fileSize, treeSize } from "./files";
 import { KokoroFrontend, parseLexicon, parseTokens, segmentText } from "./g2p";
-import { type KokoroModel, type LoadKokoro, loadKokoroWorker } from "./runtime";
+import {
+  type KokoroModel,
+  type KokoroProvider,
+  type LoadKokoro,
+  loadKokoroWorker,
+} from "./runtime";
 
 export interface LocalTtsServiceDeps {
   /** `<home>/deps/tts`: the runtime, one folder per version and platform. */
@@ -395,13 +400,31 @@ export class LocalTtsService {
     const voices = this.shared.find((f) => f.file === "voices.bin");
     if (!tokens || !voices) throw new Error("The Kokoro voice files are missing");
     const started = performance.now();
-    const model = await (this.deps.loadKokoro ?? loadKokoroWorker)({
+    const opts = {
       addonPath: join(this.runtimeFolder, this.runtimePin?.addon ?? "sherpa-onnx.node"),
       modelPath: this.filePath(pin.onnx),
       voicesPath: this.filePath(voices),
       tokensPath: this.filePath(tokens),
       threads: TTS_THREADS,
-    });
+    };
+    const load = this.deps.loadKokoro ?? loadKokoroWorker;
+    // The setting asks; the runtime decides. A GPU provider the shipped runtime lacks
+    // (it is ONNX Runtime's CPU build) fails the load, and the CPU always remains.
+    const wanted: KokoroProvider = this.deps.settings.get().voice.readAloud.local.gpu
+      ? this.platform.startsWith("darwin")
+        ? "coreml"
+        : "cuda"
+      : "cpu";
+    let model: KokoroModel;
+    try {
+      model = await load({ ...opts, provider: wanted });
+    } catch (error) {
+      if (wanted === "cpu") throw error;
+      this.deps.log?.(
+        `Kokoro on ${wanted} failed (${errorMessage(error)}); loading the CPU runtime`,
+      );
+      model = await load({ ...opts, provider: "cpu" });
+    }
     this.loaded = { id: pin.id, model, frontends: new Map() };
     this.deps.log?.(`Kokoro ${pin.id} loaded in ${Math.round(performance.now() - started)} ms`);
     return this.loaded;

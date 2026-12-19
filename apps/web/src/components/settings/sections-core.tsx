@@ -207,6 +207,20 @@ export function GeneralSettings() {
           />
         </SettingRow>
         <SettingRow
+          label="Agent sessions at once"
+          help="Across all projects. More wait in the queue and start when one finishes."
+          hint="The most agent sessions that may be working at once, in every project together, so a swarm of them never saturates the machine. A session beyond it waits in the queue, oldest first, and starts when one finishes. The orchestrator and project managers don't count, so they are never locked out. The factory's own Agents at once limit still applies per project on top."
+        >
+          <NumberField
+            aria-label="Agent sessions at once"
+            className="w-20"
+            value={settings.limits.maxActiveSessions}
+            min={1}
+            max={100}
+            onChange={(v) => update({ limits: { maxActiveSessions: v } })}
+          />
+        </SettingRow>
+        <SettingRow
           label="Attachment size limit"
           help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}). Files are stored for the agent to open with its tools; a bigger limit doesn't give the model a bigger context.`}
         >

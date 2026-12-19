@@ -693,8 +693,9 @@ export type StartWorkQueueFactoryItemRequest = z.infer<typeof StartWorkQueueFact
 export const StartWorkQueueFactoryItemResponse = z.object({
   /**
    * `admitted`: an ignored factory item was let in. `already_in_factory`: the entry already
-   * has a factory item at `stage`. `tick_requested`: no item yet; the loop was asked to
-   * tick and picks eligible work up itself.
+   * has a factory item at `stage`. `tick_requested`: the entry was taken in and the loop was
+   * asked to classify and queue it; `itemId` is that item when it exists, null when none was
+   * made (the loop picks eligible work up itself).
    */
   status: z.enum(["admitted", "already_in_factory", "tick_requested"]),
   itemId: Id.nullable(),

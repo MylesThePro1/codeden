@@ -144,6 +144,35 @@ const insideRelativeList = (what: string) => z.array(insideRelative(what)).max(3
 
 const logLines = () => z.array(z.string().trim().min(1).max(500)).max(32).default([]);
 
+/** How long one teardown command may run before it is killed (2 minutes). */
+export const CLEANUP_TEARDOWN_TIMEOUT_SEC = 120;
+/** Most commands `cleanup.teardown` may list. */
+export const MAX_PROJECT_TEARDOWN = 10;
+/** Most globs `cleanup.disposable` may list. */
+export const MAX_PROJECT_DISPOSABLE = 32;
+
+/**
+ * Project-declared worktree cleanup (`.codeden/project.json` `cleanup`). `teardown` commands run
+ * in a worktree just before CodeDen removes it (stopping a dev server or Compose project, say);
+ * each is bounded and its output is audited. `disposable` globs name ignored files that are safe
+ * to delete with the worktree, for what the known build/cache names don't cover: each is
+ * relative to the worktree root, can never match a tracked file, and is only ever matched
+ * inside the worktree. A worktree with ignored files that are neither known build output nor
+ * disposable is kept, naming them, unless the project declares teardown commands.
+ */
+export const ProjectCleanup = z
+  .object({
+    /** Commands run in order in the worktree before it is removed. */
+    teardown: z.array(z.string().trim().min(1).max(2000)).max(MAX_PROJECT_TEARDOWN).default([]),
+    /** Globs (relative, inside the worktree) of ignored files that may be deleted with it. */
+    disposable: z
+      .array(insideRelative("cleanup.disposable[]"))
+      .max(MAX_PROJECT_DISPOSABLE)
+      .default([]),
+  })
+  .strict();
+export type ProjectCleanup = z.infer<typeof ProjectCleanup>;
+
 /**
  * A Minecraft smoke check (§9 Project checks, #104): boot a dedicated Paper or mod server in an
  * isolated run dir, wait until it reports ready, run any console commands, ask it to stop on
@@ -333,6 +362,12 @@ export const ProjectConfigFile = z.object({
    */
   hooks: z.array(ProjectHook).max(MAX_PROJECT_HOOKS).default([]),
   /**
+   * What may be cleaned up in a worktree before CodeDen removes it (see `ProjectCleanup`):
+   * teardown commands and disposable ignored-file globs. Read by the runner from the
+   * project's own folder, never a worktree's copy.
+   */
+  cleanup: ProjectCleanup.default({ teardown: [], disposable: [] }),
+  /**
    * Opt-in repository map in an agent session's prompt: a bounded outline of the checkout's
    * source files and their top-level symbols. Off by default: building one costs hundreds of
    * milliseconds to seconds on a loaded machine (measured; `docs/competitive-gaps.md` §13), so
@@ -399,6 +434,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`sccache\`: \`true\` uses \`sccache\` as the Rust compiler wrapper when it is installed (false by default).
 - \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
 - \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`post_tool\` (after a tool call; \`matcher\` filters by tool name), \`turn_end\` (after a root turn), and \`pre_tool\`/\`turn_start\` (accepted, not run yet). At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
+- \`cleanup\`: what CodeDen may clean up in a worktree before removing it: \`{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }\`. \`teardown\` commands run in the worktree (each bounded to ${CLEANUP_TEARDOWN_TIMEOUT_SEC} s, at most ${MAX_PROJECT_TEARDOWN}) and their output is recorded; \`disposable\` globs (at most ${MAX_PROJECT_DISPOSABLE}, relative to the worktree root) mark ignored files that are safe to delete with it. They never match tracked files and never reach outside the worktree. Known build and cache folders (\`node_modules\`, \`dist\`, \`.venv\`, \`__pycache__\`, \`.pytest_cache\`, \`target\`, \`.gradle\` and the like) need no glob.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;

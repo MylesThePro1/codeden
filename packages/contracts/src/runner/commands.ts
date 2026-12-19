@@ -729,6 +729,21 @@ export const RunnerCommandResults = {
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */
     discardedChanges: z.boolean().optional(),
+    /**
+     * The project's `cleanup.teardown` commands, in order, when any were declared: how each
+     * ended and the end of its output, so a failure is audited with the removal.
+     */
+    teardown: z
+      .array(
+        z.object({
+          command: z.string(),
+          /** Null when the command was killed (timeout, budget) before it exited. */
+          exitCode: z.int().nullable(),
+          ok: z.boolean(),
+          outputTail: z.string().optional(),
+        }),
+      )
+      .optional(),
   }),
   "session.start": z.object({ resumeToken: z.string().nullable() }),
   "session.send": Empty,
