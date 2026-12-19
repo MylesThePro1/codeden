@@ -52,6 +52,7 @@ Verification:
 | 7 | Tool surface | external | verified | Same page: scripts (`script_read`, `multi_edit`, `script_search`, `script_grep`); data model (`search_game_tree`, `inspect_instance`, `subagent`); Luau (`execute_luau`, with an Edit, Client or Server datamodel); playtesting (`get_studio_state`, `start_stop_play`, `get_console_output`, `screen_capture`); input simulation (`character_navigation`, `user_keyboard_input`, `user_mouse_input`); places (`list_place`, `open_place`, `save_place`, `close_place`); asset generation and upload; `http_get`, `skill`, `submit_feedback` |
 | 8 | Several Studio instances at once | external | verified | Same page: every tool call takes a `studio_id`; `list_roblox_studios` lists connected instances (name, Studio instance ID, place ID) |
 | 9 | Client setup | external | verified | Same page: quick connect lists Antigravity, Codex CLI, Claude Code, Claude Desktop, Cursor, Gemini CLI, VS Code; JSON config on Windows is `cmd.exe /c %LOCALAPPDATA%\Roblox\mcp.bat`, on macOS `/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP`; any stdio client works |
+| 9a | Studio MCP client presets (JSON and CLI) | external | verified | Same page. JSON: `{"mcpServers":{"Roblox_Studio":{"command":"cmd.exe","args":["/c","%LOCALAPPDATA%\\Roblox\\mcp.bat"]}}}` on Windows, `{"mcpServers":{"Roblox_Studio":{"command":"/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP"}}}` on macOS. CLI: `cmd.exe /c %LOCALAPPDATA%\Roblox\mcp.bat`, or `/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP`. Quick connect covers the clients in row 9 |
 | 10 | Open Cloud through MCP (`open_cloud_invoke`) | external | verified | create.roblox.com/docs/studio/mcp-open-cloud: the client calls `https://apis.roblox.com` endpoints without creating or pasting an API key; Studio manages access and the client never sees or handles credentials |
 | 11 | Permissions for MCP Open Cloud calls | external | verified | Same page: per game, saved to the Roblox account, enforced by Studio. Access levels Safe / Balanced / Full / Custom; permission sections map to Open Cloud scopes; upload folders must be approved; data-store access goes through `execute_luau` with separate scopes; HTTP requests need the Network capability and a domain allow list; some scopes cannot be granted to MCP clients |
 | 12 | Standalone Rust MCP server | external (archived) | verified | `Roblox/studio-rust-mcp-server` (MIT): archived 2026-04-03; its README points to the built-in Studio MCP server as the recommended path |
@@ -122,6 +123,33 @@ Verification:
 | 37 | DataStore hygiene | external | pending | Roblox docs; not fetched |
 | 38 | Secret handling for Open Cloud keys | external | verified (key hygiene) | API-keys page: keys are passwords, keep them out of source and public channels, use a secrets manager and the in-place Secrets Store |
 | 39 | Moderation | external | pending | Roblox docs; not fetched |
+
+## Rojo/Luau detection (this slice)
+
+`apps/runner/src/roblox/detect.ts` probes a project folder and the runner's machine,
+read-only, and returns a `RobloxToolchainReport`
+(`packages/contracts/src/roblox-toolchain.ts`). It installs nothing and signs in to
+nothing.
+
+| State | Meaning |
+|---|---|
+| `rojo-luau-ready` | Rojo and a Luau CLI (`luau` or `luau-analyze`) are on PATH |
+| `rojo-only` | Rojo is on PATH, no Luau CLI |
+| `luau-only` | A Luau CLI is on PATH, Rojo is not |
+| `project-only` | Roblox/Rojo project files found, neither tool on PATH |
+| `nothing-detected` | No project files and neither tool |
+
+Project markers: `default.project.json` and any `*.project.json`, place files
+(`*.rbxl`, `*.rbxlx`), `sourcemap.json`, `.luaurc`, `wally.toml`, `rokit.toml`,
+`aftman.toml`, `stylua.toml`/`.stylua.toml`, `selene.toml`. Tools looked up on PATH:
+Rojo, `luau`, `luau-analyze`, `luau-lsp`, StyLua, Selene, Rokit, Aftman, Lune. Editor
+tooling is reported but does not change the state. The Studio MCP launcher is checked
+read-only at its documented path (`%LOCALAPPDATA%\Roblox\mcp.bat` on Windows, the
+`StudioMCP` binary on macOS).
+
+The report is cached per folder for a minute; a refresh probes again. Tests:
+`apps/runner/test/roblox-detect.test.ts` and
+`packages/contracts/test/roblox-toolchain.test.ts`.
 
 ## Verified vendor anchors
 
