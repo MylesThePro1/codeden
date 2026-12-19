@@ -238,6 +238,9 @@ export class FakeGithub {
           if (b.state === "closed") {
             i.state = "closed";
             i.closedAt = this.tick();
+          } else if (b.state === "open") {
+            i.state = "open";
+            i.closedAt = null;
           }
         });
       }
