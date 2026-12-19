@@ -138,6 +138,8 @@ const CustomModelList = z
 
 /** The most turns `Settings.sessions.maxActiveTurns` takes as a number. */
 export const ACTIVE_TURNS_MAX = 64;
+/** The most build lanes `Settings.limits.buildLanes` takes as a number. */
+export const BUILD_LANES_MAX = 64;
 
 /**
  * The languages the web UI can be shown in. `en` is the base language and the fallback for
@@ -465,6 +467,13 @@ export const Settings = z.object({
   /** Machine-wide limits shared by every project (§8.4). */
   limits: z
     .object({
+      /**
+       * Heavy build runs at once across every project, or `auto`: from the machine's cores and
+       * free memory. A project may still cap itself lower (`maxConcurrentBuilds`); this is the
+       * machine's budget, and projects take turns in it. A safety valve, not a throughput
+       * ceiling: Automatic is deliberately generous.
+       */
+      buildLanes: z.union([z.literal("auto"), z.int().min(1).max(BUILD_LANES_MAX)]).default("auto"),
       /**
        * Agent sessions working at once, across every project. One beyond it waits in the queue
        * and starts when a slot frees. The orchestrator and project managers don't count, so the

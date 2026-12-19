@@ -1,5 +1,6 @@
 import {
   ACTIVE_TURNS_MAX,
+  BUILD_LANES_MAX,
   MAX_ATTACHMENT_LIMIT_MB,
   MAX_ATTACHMENT_TOTAL_LIMIT_MB,
   type Role,
@@ -131,6 +132,44 @@ export function GeneralSettings() {
                 max={ACTIVE_TURNS_MAX}
                 value={settings.sessions.maxActiveTurns}
                 onChange={(n) => update({ sessions: { maxActiveTurns: n } })}
+                wrapperClassName="w-20"
+                className="h-8 text-xs"
+              />
+            )}
+          </div>
+        </SettingRow>
+        <SettingRow
+          label="Build lanes"
+          help="Heavy builds at once, across all projects. A run beyond the limit waits its turn."
+          hint="The machine's budget for heavy build runs (Gradle, Kotlin, a whole test suite), in every project together: a project's own maxConcurrentBuilds still caps it lower. Automatic follows processor cores and free memory: one build per core but one, so the server, UI and OS keep a core, trimmed to one only when free memory is nearly gone. It is a safety valve, not a throughput ceiling, so it stays generous. Projects take turns, so none monopolises the machine. Waits show their place on the check card, and a run stops waiting when its session stops, gets a message or is archived."
+        >
+          <div className="flex items-center gap-2">
+            <Segmented<"auto" | "limit">
+              value={settings.limits.buildLanes === "auto" ? "auto" : "limit"}
+              options={[
+                { value: "auto", label: "Automatic" },
+                { value: "limit", label: "Limit" },
+              ]}
+              onChange={(v) =>
+                update({
+                  limits: {
+                    buildLanes:
+                      v === "auto"
+                        ? "auto"
+                        : typeof settings.limits.buildLanes === "number"
+                          ? settings.limits.buildLanes
+                          : 4,
+                  },
+                })
+              }
+            />
+            {settings.limits.buildLanes !== "auto" && (
+              <NumberField
+                aria-label="Most build lanes"
+                min={1}
+                max={BUILD_LANES_MAX}
+                value={settings.limits.buildLanes}
+                onChange={(n) => update({ limits: { buildLanes: n } })}
                 wrapperClassName="w-20"
                 className="h-8 text-xs"
               />

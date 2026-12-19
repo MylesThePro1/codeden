@@ -41,6 +41,7 @@ import {
   runnerUnavailable,
 } from "../runner-port";
 import { agentSlotReason } from "./agent-slots";
+import { buildCacheEnv } from "./build-cache";
 import { type PreparedWorkspace, prepareCloneWorkspace } from "./clone-workspace";
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
@@ -1104,6 +1105,7 @@ export class SessionLauncher {
       return prepareCloneWorkspace(this.deps.git, runner, session, project, req, {
         fork: fork !== undefined,
         gate: this.gate(runner),
+        buildCache: buildCacheEnv(project),
       });
     }
     if (req.mode === "worktree") await this.deps.beforeAllocate?.();
@@ -1141,6 +1143,7 @@ export class SessionLauncher {
     // local one is merely behind (§9); the pull request still targets the default branch.
     const fetch =
       req.fetch ?? (project.kind === "github" && req.mode === "worktree" && !req.baseRef);
+    const buildCache = buildCacheEnv(project);
     try {
       const result = await runner.request(
         {
@@ -1153,6 +1156,7 @@ export class SessionLauncher {
           baseRef,
           setupCommands: req.setupCommands ?? [],
           seenSetups: seenSetups(project),
+          ...(buildCache ? { buildCache } : {}),
           ...(fetch ? { fetch: true } : {}),
           ...(fork?.restoreCheckpoint ? { restoreCheckpoint: fork.restoreCheckpoint } : {}),
         },

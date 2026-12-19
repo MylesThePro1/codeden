@@ -379,7 +379,7 @@ describe("speechExcerpt", () => {
 
 describe("Settings.limits", () => {
   it("caps agent sessions at 4 by default, so settings files from before it existed still load", () => {
-    expect(defaultSettings().limits).toEqual({ maxActiveSessions: 4 });
+    expect(defaultSettings().limits.maxActiveSessions).toBe(4);
     expect(Settings.parse({ worktrees: { cleanup: false } }).limits.maxActiveSessions).toBe(4);
   });
 
@@ -405,6 +405,22 @@ describe("Settings.attachments", () => {
     for (const maxTotalMb of [-1, 2001, 1.5]) {
       expect(Settings.safeParse({ attachments: { maxTotalMb } }).success).toBe(false);
     }
+  });
+});
+
+describe("Settings.limits", () => {
+  it("lets Automatic pick the build lanes by default, so older settings files still load", () => {
+    expect(defaultSettings().limits.buildLanes).toBe("auto");
+    expect(Settings.parse({ worktrees: { cleanup: false } }).limits.buildLanes).toBe("auto");
+  });
+
+  it("round-trips a lane count and rejects nonsense", () => {
+    const parsed = Settings.parse({ limits: { buildLanes: 3 } });
+    expect(parsed.limits.buildLanes).toBe(3);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(Settings.safeParse({ limits: { buildLanes: 0 } }).success).toBe(false);
+    expect(Settings.safeParse({ limits: { buildLanes: 1.5 } }).success).toBe(false);
+    expect(Settings.safeParse({ limits: { buildLanes: "many" } }).success).toBe(false);
   });
 });
 

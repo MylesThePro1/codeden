@@ -286,6 +286,8 @@ export function createApi(ctx: ApiContext) {
         if (patch.imageGeneration) s.images.invalidate();
         // More (or fewer) shared turn slots: waiting turns start, or the line reads the new limit.
         if (patch.sessions?.maxActiveTurns !== undefined) s.sessions.turnLimitChanged();
+        // More (or fewer) build lanes: waiting check runs start, or the line reads the new limit.
+        if (patch.limits?.buildLanes !== undefined) s.buildLanes.recheck();
         // A new workspaces folder (#172) reaches the home runner at once, so
         // its managed-path checks accept the new root without a restart.
         if (patch.worktrees && "directory" in patch.worktrees)
