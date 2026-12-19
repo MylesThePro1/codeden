@@ -9,6 +9,8 @@ import { type SetupGateDeps, seenSetups, settleSetup } from "./setup-gate";
 export interface PreparedWorkspace {
   cwd: string;
   worktreePath: string | null;
+  /** The runner made the workspace in this operation (false: it reused one already there). */
+  created: boolean;
   newBranch?: boolean;
   branch: string | null;
   baseBranch: string | null;
@@ -82,6 +84,7 @@ export async function prepareCloneWorkspace(
   return {
     cwd: result.cwd,
     worktreePath: null,
+    created: result.created,
     branch: result.branch,
     baseBranch: req.mode === "worktree" ? (baseRef ?? null) : null,
     fallback: null,

@@ -241,4 +241,43 @@ describe("project -> Fake session through a real runner", () => {
     const ran = await statusIs(queued.sessionId, "idle");
     expect(ran.session.status).toBe("idle");
   });
+
+  it("attaches a session to the worktree already holding its branch", async () => {
+    const branch = "codeden/shared-flow-branch";
+    const start = (purpose: string, text: string) =>
+      api("POST", "/sessions", {
+        projectId,
+        provider: "fake",
+        purpose,
+        input: { text },
+        workspace: { mode: "worktree", branch },
+      });
+    const first = StartSessionResponse.parse((await start("First on the branch", "first")).body);
+    if (first.status !== "started") throw new Error(first.status);
+    const one = await statusIs(first.sessionId, "idle");
+    expect(one.session.branch).toBe(branch);
+    expect(one.session.worktreePath).toBeTruthy();
+
+    const second = StartSessionResponse.parse((await start("Second on the branch", "second")).body);
+    if (second.status !== "started") throw new Error(second.status);
+    const two = await statusIs(second.sessionId, "idle");
+    expect(two.session.cwd).toBe(one.session.cwd);
+    expect(two.session.worktreePath).toBe(one.session.worktreePath);
+    expect(two.session.workspace?.owner).toBe(first.sessionId);
+    const listed = execFileSync("git", ["-C", repo, "worktree", "list", "--porcelain"], {
+      encoding: "utf8",
+    });
+    expect(listed.split(/\r?\n/).filter((l) => l === `branch refs/heads/${branch}`)).toHaveLength(
+      1,
+    );
+
+    // Uncommitted work there is another session's: the next start is refused, naming it.
+    writeFileSync(join(one.session.worktreePath as string, "wip.txt"), "mine\n");
+    const third = StartSessionResponse.parse((await start("Third on the branch", "third")).body);
+    if (third.status !== "started") throw new Error(third.status);
+    await statusIs(third.sessionId, "failed");
+    const items = JSON.stringify(await openInbox(third.sessionId));
+    expect(items).toContain("uncommitted changes");
+    expect(items).toContain(second.sessionId);
+  });
 });
