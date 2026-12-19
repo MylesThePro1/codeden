@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DARK_THEME_PRESETS, LIGHT_THEME_PRESETS } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
-import { cssToSrgb } from "@/lib/oklch";
+import { cssToSrgb, type Rgb } from "@/lib/oklch";
 import { CODEDEN_DARK, CODEDEN_LIGHT } from "@/lib/theme/codeden-tokens";
-import { auditContrast } from "@/lib/theme/contrast";
+import { composite, contrast, formatOklch, toOklch } from "@/lib/theme/color";
+import { auditContrast, TEXT_MIN } from "@/lib/theme/contrast";
 import { presetsOf, THEME_PRESETS } from "@/lib/theme/presets";
 import { applyResolvedTheme, bootOf, slotTheme, themeFor } from "@/lib/theme/resolve";
 import { THEME_VARIABLES } from "@/lib/theme/tokens";
@@ -24,10 +25,10 @@ function declared(selector: string): Record<string, string> {
 
 const defaults = {
   theme: "dark",
-  darkTheme: "codeden-dark",
+  darkTheme: "midnight",
   lightTheme: "codeden-light",
   custom: {
-    dark: { base: "codeden-dark", tokens: {} },
+    dark: { base: "midnight", tokens: {} },
     light: { base: "codeden-light", tokens: {} },
   },
 } as const;
@@ -91,14 +92,43 @@ describe("applying a theme", () => {
   });
 
   it("gives the boot script nothing to apply for CodeDen's own themes, and the tokens for others", () => {
-    expect(bootOf(defaults)).toEqual({
+    const own = {
+      ...defaults,
+      darkTheme: "codeden-dark",
+      lightTheme: "codeden-light",
+      custom: {
+        dark: { base: "codeden-dark", tokens: {} },
+        light: { base: "codeden-light", tokens: {} },
+      },
+    } as const;
+    expect(bootOf(own)).toEqual({
       mode: "dark",
       dark: { theme: null, vars: null },
       light: { theme: null, vars: null },
     });
     // A custom theme with nothing changed is still CodeDen's own.
-    expect(slotTheme({ ...defaults, darkTheme: "custom" }, "dark").builtIn).toBe(true);
+    expect(slotTheme({ ...own, darkTheme: "custom" }, "dark").builtIn).toBe(true);
     const hearth = bootOf({ ...defaults, darkTheme: "hearth" });
     expect(hearth.dark).toEqual({ theme: "hearth", vars: THEME_PRESETS.hearth.tokens });
+    // Midnight is the default, so a first paint has its colours to apply.
+    expect(bootOf(defaults).dark).toEqual({
+      theme: "midnight",
+      vars: THEME_PRESETS.midnight.tokens,
+    });
+  });
+
+  it("keeps Midnight readable where the UI fades disabled controls to 50% opacity", () => {
+    // Disabled controls are exempt from AA (WCAG 1.4.3), but the restored near-black
+    // palette must not make their text disappear: body text stays AA on every surface.
+    const tokens = THEME_PRESETS.midnight.tokens;
+    const page: Rgb = composite(tokens.background, [0, 0, 0]) ?? [0, 0, 0];
+    const text = toOklch(tokens.foreground);
+    if (!text) throw new Error("Midnight's foreground is not a readable colour");
+    for (const bg of ["background", "card", "muted", "sidebar"] as const) {
+      const surface: Rgb = composite(tokens[bg], page) ?? page;
+      const faded = formatOklch(text.l, text.c, text.h, 0.5);
+      const shown: Rgb = composite(faded, surface) ?? surface;
+      expect(contrast(shown, surface), bg).toBeGreaterThanOrEqual(TEXT_MIN);
+    }
   });
 });
