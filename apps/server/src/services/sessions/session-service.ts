@@ -50,6 +50,7 @@ import {
   toServiceError,
 } from "../runner-port";
 import type { UtilityService } from "../utility";
+import { agentSlotReason } from "./agent-slots";
 import { assertProjectActive, inArchivedProject } from "./archived-project";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
 import { freezeChecks, roundAfter, withRound } from "./checks";
@@ -294,7 +295,10 @@ export class SessionService {
       }
     }
 
-    const queued = queuedBehind.length > 0;
+    // A new agent session beyond the machine-wide limit waits in the queue like one behind
+    // conflicting work; the queue starts it, oldest first, when a slot frees (#603).
+    const cap = this.agentSlot(req.role);
+    const queued = queuedBehind.length > 0 || cap !== null;
     const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
@@ -313,11 +317,36 @@ export class SessionService {
       }),
     };
     repo.create(session, meta);
+    if (cap !== null && queuedBehind.length === 0) this.waitForSlot(session.id, cap);
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
     }
     this.launchInBackground(session.id, req.input, workspace);
     return { status: "started", sessionId: session.id };
+  }
+
+  /**
+   * The machine-wide agent limit when no slot is free for a new session of `role` (#603), null
+   * when one is or the role is exempt (the orchestrator and project managers never count).
+   */
+  private agentSlot(role: Session["role"]): number | null {
+    if (role !== "agent") return null;
+    const limit = this.deps.settings.get().limits.maxActiveSessions;
+    return this.deps.repo.activeAgents() >= limit ? limit : null;
+  }
+
+  /** Say that a queued session waits for a free slot of the machine-wide agent limit. */
+  private waitForSlot(id: string, limit: number): void {
+    this.deps.repo.workspaceUpdate([id], (s) => ({
+      ...s,
+      workspace: {
+        ...s.workspace,
+        waiting: {
+          reason: agentSlotReason(limit),
+          retryAt: new Date(Date.now() + 30_000).toISOString(),
+        },
+      },
+    }));
   }
 
   /**
@@ -396,7 +425,11 @@ export class SessionService {
   /** Start a queued session whose blockers finished (called by the queue). */
   startQueued(session: Session): void {
     const meta = this.deps.repo.find(session.id)?.startMeta;
-    const pending = meta?.pending ?? { workspace: { mode: "worktree" as const } };
+    // A fork, handoff or review queued before its first start has no pending input of its own:
+    // its plan (workspace and fork) waits in `forkStart` (a handoff's brief in `handoffBrief`).
+    const workspace = meta?.pending?.workspace ??
+      meta?.forkStart?.workspace ?? { mode: "worktree" as const };
+    const pending = meta?.pending ?? { workspace };
     this.deps.repo.setStartMeta(session.id, (m) => ({
       ...(m ?? meta ?? fallbackMeta()),
       pending: null,
@@ -414,7 +447,7 @@ export class SessionService {
       session.id,
       pending.input,
       pending.workspace,
-      undefined,
+      meta?.pending ? undefined : meta?.forkStart?.fork,
       pending.attempts,
     );
   }

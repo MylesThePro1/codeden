@@ -332,6 +332,18 @@ export const Settings = z.object({
       branchDays: z.int().min(1).max(3650).default(30),
     })
     .prefault({}),
+  /** Machine-wide limits shared by every project (§8.4). */
+  limits: z
+    .object({
+      /**
+       * Agent sessions working at once, across every project. One beyond it waits in the queue
+       * and starts when a slot frees. The orchestrator and project managers don't count, so the
+       * control layer is never locked out, and the factory's own per-project limit still
+       * applies on top.
+       */
+      maxActiveSessions: z.int().min(1).max(100).default(4),
+    })
+    .prefault({}),
   /**
    * What CodeDen does by itself for agent sessions the user started (work started by a PM, the
    * orchestrator or an automation is followed up by the PM instead).

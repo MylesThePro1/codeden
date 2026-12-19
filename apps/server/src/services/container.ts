@@ -310,6 +310,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    limit: () => opts.settings.get().limits.maxActiveSessions,
     startSlots,
     log: opts.log,
   });

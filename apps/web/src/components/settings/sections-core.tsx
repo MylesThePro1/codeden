@@ -1,4 +1,5 @@
 import type { Role } from "@codeden/contracts";
+import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
@@ -104,6 +105,20 @@ export function GeneralSettings() {
           <Switch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Agent sessions at once"
+          help="Across all projects. More wait in the queue and start when one finishes."
+          hint="The most agent sessions that may be working at once, in every project together, so a swarm of them never saturates the machine. A session beyond it waits in the queue, oldest first, and starts when one finishes. The orchestrator and project managers don't count, so they are never locked out. The factory's own Agents at once limit still applies per project on top."
+        >
+          <NumberField
+            aria-label="Agent sessions at once"
+            className="w-20"
+            value={settings.limits.maxActiveSessions}
+            min={1}
+            max={100}
+            onChange={(v) => update({ limits: { maxActiveSessions: v } })}
           />
         </SettingRow>
       </SettingsSection>
