@@ -164,6 +164,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
                   defaultBranch: "main",
                 }
               : null,
+            gitlab: null,
             defaultBranch: "main",
             currentBranch: "main",
             packageManager: "pnpm" as const,

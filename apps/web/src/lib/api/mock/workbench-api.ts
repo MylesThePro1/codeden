@@ -329,6 +329,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         cursor: "agent login",
         antigravity: "agy login",
         gh: "gh auth login",
+        glab: "glab auth login",
       }[tool];
       const [bin = tool, ...args] = command.split(" ");
       return delay({ tool, command: bin, args });
