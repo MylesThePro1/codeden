@@ -60,11 +60,19 @@ describe("the reducer leaves passing failures of agent sessions to auto-retry", 
 
   it("fails everything else, and role sessions, at once", () => {
     expect(fail("agent", { message: "boom" })).toEqual({ status: "failed", inbox: ["run_failed"] });
-    expect(fail("agent", { message: "x", kind: "auth" })).toEqual({
-      status: "failed",
-      inbox: ["run_failed"],
-    });
     expect(fail("pm", transient)).toEqual({ status: "failed", inbox: ["run_failed"] });
+  });
+
+  it("keeps a sign-in failure idle with the provider's item, whoever the session is", () => {
+    // Only the user can sign in again: the session stays usable, and the item says why (#373).
+    expect(fail("agent", { message: "x", kind: "auth" })).toEqual({
+      status: "idle",
+      inbox: ["message"],
+    });
+    expect(fail("pm", { message: "x", kind: "auth" })).toEqual({
+      status: "idle",
+      inbox: ["message"],
+    });
   });
 });
 
