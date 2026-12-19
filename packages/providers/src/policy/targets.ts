@@ -42,6 +42,17 @@ export interface RiskContext extends PathContext {
   ownBranch?: string;
   /** The branch checked out in the worktree. Defaults to reading `cwd`'s git `HEAD`. */
   currentBranch?: () => string | undefined;
+  /**
+   * The project's default branch (`SessionOptions.defaultBranch`): protected, so never
+   * force-pushed, even with a lease (`./git`).
+   */
+  defaultBranch?: string;
+  /**
+   * The project's own GitHub repository, `owner/repo` (`SessionOptions.ownRepo`): `gh` writes
+   * to it that only change its issue and pull request pages are approved by Full's allow rule
+   * (`./external-actions`). Undefined: every gh write keeps asking.
+   */
+  ownRepo?: string;
   /** The functions the command line being read has defined (`./blocks`); callers leave it out. */
   functions?: FunctionTable;
   /** What the commands being read get on their input (`./stdin-scripts`); callers leave it out. */

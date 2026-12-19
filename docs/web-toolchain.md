@@ -51,7 +51,7 @@ The design-to-code rows come first: that is where a web pipeline starts.
 | 21 | Recorded app tests (browser) | **supported** (existing) | `appTest` in `.codeden/project.json` is run by the app tester in the session browser, with steps, assertions and screenshots. |
 | 22 | MCP preset rail | **supported** (existing + presets) | One registration shape for stdio, HTTP and SSE servers, written into the provider's own config with a diff preview, a backup and a connection test. Figma and shadcn presets fill it in. |
 | 23 | shadcn MCP server | **external** tool, documented | `npx shadcn@latest mcp` registered through that rail. CodeDen bundles none of it and installs nothing. |
-| 24 | Generic local-stdio Node MCP | **external** tool, documented | `node path/to/server.mjs` in the same stdio shape, `env` and `cwd` included. |
+| 24 | Generic local-stdio Node MCP | **supported** shape, **external** tool | The same stdio shape with `command`, `args` and `env` (secrets in `env` only, never in `args`); `cwd` for Codex. The Romanica wrappers (Ashlar, Pterodactyl, PayNow, Mineflayer) are user-run Node servers registered this way, documented in `docs/minecraft-toolchain.md`. |
 | 25 | Remote HTTP MCP | **supported** shape, external server | `{ "type": "http", "url": ..., "headers": ... }` is written natively for both providers. The server itself is hosted by someone else. |
 | 26 | Starter checks from a detected project type | **supported** (existing) | A `web` project gets a starter `project.json` snippet (install, dev server, typecheck/test/build) from its own scripts and lockfile; it is a suggestion until you apply it. |
 | 27 | Web toolchain settings surface | **planned** | The API reports per project (`GET /api/toolchain/web`); there is no settings section for it yet (the Minecraft one is the pattern). |
@@ -295,6 +295,11 @@ filled into it - there is no separate preset schema. This is deliberate: the sam
 registers the Figma server, the shadcn server, a browser server, a local Node server you
 wrote, and a remote HTTP server, for every workstream.
 
+Coverage is three filled forms of that one shape: **remote HTTP** (Figma), **npx stdio**
+(shadcn, Claude in Chrome) and **local Node stdio** (`node` + `args` + `env`). Secrets go
+in `env` (stdio) or headers / the bearer-token variable (HTTP), never in command
+arguments.
+
 The presets today (`MCP_PRESETS` in `apps/web/src/components/agents/mcp-presets.ts`) are
 **Figma**, **shadcn** and **Claude in Chrome**; the Add MCP server dialog shows them as
 buttons that fill the form.
@@ -304,7 +309,7 @@ buttons that fill the form.
 From `packages/contracts/src/agent-config.ts`:
 
 ```ts
-// stdio
+// stdio (npx, or a local Node server: command, args, env)
 { type: "stdio", command: "npx", args: ["shadcn@latest", "mcp"], env: {}, cwd: "..." }
 // remote
 { type: "http" | "sse", url: "https://...", headers: {}, bearerTokenEnvVar: "..." }
@@ -403,8 +408,20 @@ The same shape as shadcn - any Node MCP server you wrote, started with `node`:
 }
 ```
 
-`cwd` is written for Codex (its config has the field); CodeDen's Claude Code mapping has
-no `cwd` field, so it is not written there. `env` is written for both.
+- **Secrets go in `env` only**, never in `command` or `args`: arguments show up in process
+  listings and in the saved config file. Claude Code expands `${VAR}` in env values from
+  your environment; Codex's stdio config takes the value as written (its
+  `bearer_token_env_var` is for HTTP servers).
+- `cwd` is written for Codex (its config has the field); CodeDen's Claude Code mapping has
+  no `cwd` field, so it is not written there. `env` is written for both.
+- No preset button prefills this form: the script path and environment are yours, and a
+  preset with a made-up path would be worse than the empty form. The dialog's stdio
+  fields are the mechanism.
+- The **Romanica MCP wrappers** - Ashlar on a live Paper server, the Pterodactyl panel,
+  the PayNow store, the Mineflayer testbench - are user-run Node servers registered this
+  way. Their tools, credentials and workflows belong to
+  [the Minecraft toolchain](minecraft-toolchain.md); this document owns only the
+  registration mechanics.
 
 ### Testing and starting a server
 
@@ -446,6 +463,8 @@ asks you first; CodeDen never deploys on its own.
 
 - It does not install packages, browsers or toolchains, and it downloads nothing.
 - It does not sign in to Figma (or any design tool), store its tokens or scrape it.
+- It does not put secrets in MCP command arguments: use `env` for stdio servers, headers
+  or the bearer-token variable for HTTP ones.
 - It does not run builds, token builds or dev servers on its own; a check or the app
   tester runs what you configured.
 - It does not deploy.

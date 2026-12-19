@@ -400,6 +400,31 @@ describe("SetupService", () => {
     });
   });
 
+  it("checks Grok Build: its CLI, the API key or cached login, and the sign-in command", async () => {
+    const run = async (env: NodeJS.ProcessEnv) =>
+      (
+        await service(
+          { "grok --version": { stdout: "grok 0.1.0" } },
+          { env, userHome: dir },
+        ).status()
+      ).checks.find((c) => c.id === "grok");
+    expect(await run({ XAI_API_KEY: "xai-secret" })).toMatchObject({
+      label: "Grok Build",
+      state: "ok",
+      loggedIn: true,
+      authMethod: "xai_api_key",
+    });
+    expect(await run({})).toMatchObject({
+      state: "warning",
+      loggedIn: null,
+      fix: { kind: "login", command: "/bin/grok login" },
+    });
+    // A cached sign-in is only inferred from Grok's own login file, which is never read.
+    mkdirSync(join(dir, ".grok"), { recursive: true });
+    writeFileSync(join(dir, ".grok", "auth.json"), "secret");
+    expect(await run({})).toMatchObject({ state: "ok", authMethod: "cached_token" });
+  });
+
   it("warns when Windows process listing has no PowerShell, and checks the probe", async () => {
     const root = mkdtempSync(join(tmpdir(), "codeden-processes-"));
     try {

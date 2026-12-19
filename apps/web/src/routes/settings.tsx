@@ -15,14 +15,17 @@ import {
   Keyboard,
   type LucideIcon,
   Mic,
+  Palette,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Terminal,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
+import { AppearanceSettings } from "@/components/settings/sections-appearance";
 import {
   AutonomySettings,
   GeneralSettings,
@@ -34,6 +37,7 @@ import { GameToolchainSettings } from "@/components/settings/sections-game";
 import { GithubSettings } from "@/components/settings/sections-github";
 import { ImageSettings } from "@/components/settings/sections-images";
 import { IosToolchainSettings } from "@/components/settings/sections-ios";
+import { LinuxToolchainSettings } from "@/components/settings/sections-linux";
 import { NotificationSettings } from "@/components/settings/sections-media";
 import { MinecraftToolchainSettings } from "@/components/settings/sections-minecraft";
 import { NetworkSettings } from "@/components/settings/sections-network";
@@ -93,10 +97,22 @@ const SECTIONS: {
     render: () => <GeneralSettings />,
   },
   {
+    id: "appearance",
+    labelKey: "settings.appearance.title",
+    icon: Palette,
+    render: () => <AppearanceSettings />,
+  },
+  {
     id: "minecraft",
     labelKey: "settings.section.minecraft",
     icon: Blocks,
     render: () => <MinecraftToolchainSettings />,
+  },
+  {
+    id: "linux",
+    labelKey: "settings.section.linux",
+    icon: Terminal,
+    render: () => <LinuxToolchainSettings />,
   },
   {
     id: "ios",

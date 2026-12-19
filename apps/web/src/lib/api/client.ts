@@ -38,6 +38,7 @@ import type {
   InboxItem,
   IosToolchainResponse,
   LimitedAction,
+  LinuxToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
@@ -375,6 +376,15 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<MinecraftToolchainResponse>;
+  /**
+   * Linux toolchain detection (distro, package manager, build/test/packaging/container/
+   * cross-compile, GUI, runtime, session, TUI and sandboxing tools) for the settings surface.
+   * Bounded server probes, cached per project folder until `refresh`.
+   */
+  getLinuxToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<LinuxToolchainResponse>;
   /**
    * This host's iOS/macOS toolchain detection (Xcode/xcodebuild, Swift, xtool, darwin SDK,
    * SourceKit-LSP, lldb, Simulator orchestrators, usbmuxd/usbipd, signing, resource tools,
