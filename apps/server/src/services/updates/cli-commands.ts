@@ -64,13 +64,7 @@ export async function cliCommand(
     display: shellCommandLine(defaultShell(), program, args),
   });
   if (/[\r\n]/.test(file) || (process.platform === "win32" && /[%!"^]/.test(file))) return null;
-  if (
-    id === "cursor" ||
-    id === "antigravity" ||
-    id === "kiro" ||
-    id === "pi" ||
-    id === "grok"
-  ) {
+  if (id === "cursor" || id === "antigravity" || id === "kiro" || id === "pi" || id === "grok") {
     return command(file, "update");
   }
   if (!latest || !/^\d+\.\d+\.\d+$/.test(latest)) return null;
