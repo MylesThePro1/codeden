@@ -6,12 +6,13 @@ import { agentEnv } from "../util/agent-env";
  * at the parent's session file, model and reasoning level.
  */
 const PI_PROCESS_VARS = new Set([
+  "AI_AGENT",
+  "PI_CODING_AGENT",
   "PI_SESSION_ID",
   "PI_SESSION_FILE",
   "PI_PROVIDER",
   "PI_MODEL",
   "PI_REASONING_LEVEL",
-  "PI_CODING_AGENT",
 ]);
 
 /**
