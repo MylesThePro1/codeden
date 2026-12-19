@@ -375,6 +375,7 @@ async function startOwnedServer(
   services.prFeedback.start();
   services.prWatch.start();
   services.autoRetry.start();
+  services.recovery.start();
   services.limited.start();
   services.checksLoop.start();
   services.hooksLoop.start();
@@ -576,6 +577,7 @@ async function startOwnedServer(
       services.prFeedback.stop();
       services.prWatch.stop();
       services.autoRetry.stop();
+      services.recovery.stop();
       services.limited.stop();
       services.checksLoop.stop();
       services.hooksLoop.stop();
