@@ -21,6 +21,7 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
+import { factoryModelWarning } from "./model-warning";
 import { FactoryGroup, FactoryRow, SELECT } from "./settings-rows";
 
 /** The factory's agent knobs: who builds and who reviews, on which model and effort. */
@@ -420,16 +421,29 @@ export function AgentPicker({
   ) => void;
 }) {
   const providers = useSnapshotData((s) => s.runner.providers, []);
+  const custom = useSnapshotData((s) => s.settings.models.custom, {});
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
   const chosen = providers.find((p) => p.id === provider);
   const auto = provider === autoValue;
+  const modelWarning = auto
+    ? null
+    : factoryModelWarning(
+        chosen,
+        model,
+        (custom[provider] ?? []).map((m) => m.id),
+      );
   return (
     <FactoryRow
       label={label}
       help={help}
       hint={hint}
       fit
-      note={<ProviderNote provider={chosen} checks={checks} meanwhile={meanwhile} />}
+      note={
+        <>
+          <ProviderNote provider={chosen} checks={checks} meanwhile={meanwhile} />
+          {modelWarning && <span className="block text-status-waiting">{modelWarning}</span>}
+        </>
+      }
     >
       <ModelPicker
         providers={providers}
