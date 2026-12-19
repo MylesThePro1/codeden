@@ -60,7 +60,6 @@ export * from "./income-goal";
 export * from "./input";
 export * from "./issue-tracker";
 export * from "./items";
-export * from "./mcp-presets";
 export * from "./mcp-status";
 export * from "./memory";
 export * from "./merge-fix";

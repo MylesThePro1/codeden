@@ -295,9 +295,9 @@ filled into it - there is no separate preset schema. This is deliberate: the sam
 registers the Figma server, the shadcn server, a browser server, a local Node server you
 wrote, and a remote HTTP server, for every workstream.
 
-The presets today (`MCP_SERVER_PRESETS` in `packages/contracts/src/mcp-presets.ts`) are
-**figma** and **shadcn**; the Add MCP server dialog shows them as buttons that fill the
-form.
+The presets today (`MCP_PRESETS` in `apps/web/src/components/agents/mcp-presets.ts`) are
+**Figma**, **shadcn** and **Claude in Chrome**; the Add MCP server dialog shows them as
+buttons that fill the form.
 
 ### The shape
 

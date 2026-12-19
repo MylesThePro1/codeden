@@ -1,31 +1,32 @@
-import { MCP_SERVER_PRESETS } from "@codeden/contracts";
+import type { McpServerSpec } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { toNative, toSpec } from "../src/services/agent-config/mcp";
 
+/** The preset registration shapes: Figma's hosted HTTP server and shadcn's npx stdio. */
+const PRESETS: McpServerSpec[] = [
+  { type: "http", url: "https://mcp.figma.com/mcp" },
+  { type: "stdio", command: "npx", args: ["shadcn@latest", "mcp"] },
+];
+
 describe("MCP preset wiring", () => {
-  it("writes every preset into both providers' native shapes and reads it back", () => {
-    for (const preset of MCP_SERVER_PRESETS) {
+  it("writes each preset shape into both providers' native config and reads it back", () => {
+    for (const spec of PRESETS) {
       for (const provider of ["claude", "codex"] as const) {
-        const back = toSpec(provider, toNative(provider, preset.spec));
-        expect(back.type).toBe(preset.spec.type);
-        if (preset.spec.type === "stdio" && back.type === "stdio") {
-          expect(back.command).toBe(preset.spec.command);
-          expect(back.args).toEqual(preset.spec.args);
-        } else if (preset.spec.type !== "stdio" && back.type !== "stdio") {
-          expect(back.url).toBe(preset.spec.url);
+        const back = toSpec(provider, toNative(provider, spec));
+        expect(back.type).toBe(spec.type);
+        if (spec.type === "stdio" && back.type === "stdio") {
+          expect(back.command).toBe(spec.command);
+          expect(back.args).toEqual(spec.args);
+        } else if (spec.type !== "stdio" && back.type !== "stdio") {
+          expect(back.url).toBe(spec.url);
         }
       }
     }
   });
 
   it("writes the Figma HTTP preset as a URL for both providers", () => {
-    const figma = MCP_SERVER_PRESETS.find((p) => p.id === "figma");
-    expect(figma).toBeDefined();
-    if (!figma) return;
-    expect(toNative("claude", figma.spec)).toEqual({
-      type: "http",
-      url: "https://mcp.figma.com/mcp",
-    });
-    expect(toNative("codex", figma.spec)).toEqual({ url: "https://mcp.figma.com/mcp" });
+    const figma = PRESETS[0] as McpServerSpec & { type: "http" };
+    expect(toNative("claude", figma)).toEqual({ type: "http", url: "https://mcp.figma.com/mcp" });
+    expect(toNative("codex", figma)).toEqual({ url: "https://mcp.figma.com/mcp" });
   });
 });
