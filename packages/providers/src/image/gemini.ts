@@ -143,7 +143,11 @@ export class GeminiImageEngine implements ImageEngine {
     try {
       return (await readApiKey(this.opts.apiKey))
         ? { available: true }
-        : { available: false, reason: "No Google AI API key is configured." };
+        : {
+            available: false,
+            reason:
+              "No Google AI API key is configured. A Google sign-in or Gemini Pro subscription does not authorize the Gemini image API.",
+          };
     } catch (error) {
       return { available: false, reason: `Could not read the API key: ${String(error)}` };
     }
