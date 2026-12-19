@@ -79,6 +79,7 @@ const RUNNER_WORKTREE_TESTS = [
   "test/workspace-setup-change.test.ts",
   "test/checkpoints.test.ts",
   "test/background.test.ts",
+  "test/shared-skills.test.ts",
 ];
 
 /**

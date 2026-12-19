@@ -147,6 +147,8 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "project_group.created":
     case "project_group.updated":
     case "project_group.deleted":
+    case "project_group.memory_entry_changed":
+    case "project_group.memory_entry_deleted":
       applyOrchestrationProjection(tx, e);
       return [];
     case "github.synced":
@@ -189,7 +191,9 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
       // Audit only (#85): the goal itself rides on the session row via `session.updated`.
       return [];
     case "project.folder_deleted":
-      // Audit only (#182): the project row is archived by the `project.archived` beside it.
+    // Audit only (#182): the project row is archived by the `project.archived` beside it.
+    case "remote_agent.action":
+      // Audit only (#176): who acted is in the event; the inbox item records it too.
       return [];
     case "settings.updated":
     case "automation.updated":

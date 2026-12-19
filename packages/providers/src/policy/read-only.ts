@@ -1,5 +1,6 @@
 import { gitDenial } from "./read-only-git";
 import { groupingDenial, optionSensitive, writingOptionDenial } from "./read-only-options";
+import { type ReadOnlyShell, splitReadOnly } from "./read-only-quotes";
 import { ghDenial, sedDenial } from "./read-only-tools";
 import { parseShellWords, redirectsToFile, unquoted } from "./shell-words";
 
@@ -189,6 +190,12 @@ export interface ReadOnlyCommandOptions {
    * for the orchestrator and PMs.
    */
   allowChecks?: boolean;
+  /**
+   * The shell that runs the command, when the caller knows it: an operator inside quotes is
+   * left alone only where every such shell reads the quotes the same (`./read-only-quotes`).
+   * Unset: the plain split, unchanged.
+   */
+  shell?: ReadOnlyShell;
 }
 
 /** Why a command is refused in a read-only session, or undefined when it may run. */
@@ -199,7 +206,9 @@ export function readOnlyCommandDenial(
   if (/\$\(|`|<\(|>\(/.test(command)) {
     return "Command substitution is not allowed in a read-only session";
   }
-  for (const simple of splitCommands(command)) {
+  const simples = splitReadOnly(command, options.shell, splitCommands, unquoted);
+  if (typeof simples === "string") return simples;
+  for (const simple of simples) {
     if (redirectsToFile(simple)) return "Writing files is not allowed in a read-only session";
     const { words, expands } = parseShellWords(simple);
     if (expands) {

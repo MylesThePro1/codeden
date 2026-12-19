@@ -839,9 +839,17 @@ export class SessionService {
       });
     const resolution: JsonValue =
       req.response.kind === "approval"
-        ? { decision: req.response.decision, decidedBy: req.response.decidedBy ?? "user" }
+        ? {
+            decision: req.response.decision,
+            decidedBy: req.response.decidedBy ?? "user",
+            ...(req.response.actor ? { actor: req.response.actor } : {}),
+          }
         : req.response.kind === "answer"
-          ? { answers: req.response.answers, decidedBy: by }
+          ? {
+              answers: req.response.answers,
+              decidedBy: by,
+              ...(req.response.actor ? { actor: req.response.actor } : {}),
+            }
           : { status: "cancelled" };
     this.deps.inbox.closeForRequest(id, req.requestId, resolution);
   }
@@ -1439,6 +1447,18 @@ export class SessionService {
   private provider(id: string, sessionId?: string): ProviderInfo | undefined {
     const runner = sessionId ? this.runnerOf(sessionId) : this.deps.runner;
     return runner.providers().find((p) => p.id === id);
+  }
+
+  /**
+   * Whether a session's model is known to may train on what it is sent (#10), read fresh from
+   * its runner's provider list: group sharing consults it at read time, never from a snapshot.
+   */
+  modelMayTrain(sessionId: string): boolean {
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session) return false;
+    return (
+      modelTrainingOf(this.provider(session.provider, sessionId), session.model) === "may-train"
+    );
   }
 
   /**

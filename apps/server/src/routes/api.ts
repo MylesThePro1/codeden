@@ -13,6 +13,7 @@ import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
+import type { RemoteAgentStore } from "../remote/store";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage, forbidden } from "../services/errors";
@@ -35,6 +36,7 @@ import { modelProviderRoutes } from "./model-providers";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
+import { remoteAgentRoutes } from "./remote-agents";
 import { remoteImageRoutes } from "./remote-image";
 import { routerRoutes } from "./routers";
 import { searchRoutes } from "./search";
@@ -58,6 +60,8 @@ export interface ApiContext {
   shutdown: (opts: { stopRunner: boolean }) => void;
   /** Network access (§15.1). */
   network: NetworkRouteContext;
+  /** Remote agent tokens (#176), managed from this computer only. */
+  remoteAgents: RemoteAgentStore;
   log?: (message: string) => void;
 }
 
@@ -128,6 +132,10 @@ export function createApi(ctx: ApiContext) {
       .route("/secrets", secretRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
+      .route(
+        "/remote-agents",
+        remoteAgentRoutes({ store: ctx.remoteAgents, network: ctx.network.network }),
+      )
       .route("/", fileRoutes(s))
       .get("/settings", (c) => c.json(s.settings.get()))
       .patch("/settings", async (c) => {

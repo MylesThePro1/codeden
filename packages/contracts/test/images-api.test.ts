@@ -36,4 +36,11 @@ describe("image generation contracts", () => {
       Settings.safeParse({ imageGeneration: { projects: { p1: { dailyCap: -1 } } } }).success,
     ).toBe(false);
   });
+
+  it("round-trips image generation settings through JSON", () => {
+    const settings = Settings.parse({
+      imageGeneration: { engine: "gemini", defaultSize: "1536x1024", dailyCap: 5 },
+    });
+    expect(Settings.parse(JSON.parse(JSON.stringify(settings)))).toEqual(settings);
+  });
 });
