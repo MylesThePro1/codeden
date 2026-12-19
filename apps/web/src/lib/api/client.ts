@@ -80,6 +80,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  StorageCancelResult,
   StorageReport,
   SystemUsage,
   TerminalRunCheckResponse,
@@ -309,6 +310,10 @@ export interface CodeDenClient {
    * can't be used; with `projectId`, also whether that project may use it.
    */
   storage(): Promise<StorageReport>;
+  /** Start a storage measurement now, or join the running one. */
+  measureStorage(): Promise<StorageReport>;
+  /** Stop a running measurement (the storage page does this when it is left). */
+  cancelStorageMeasure(): Promise<StorageCancelResult>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   /** Move every local workspace into the configured folder (#172). */

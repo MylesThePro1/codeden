@@ -2,7 +2,7 @@ import type { StorageRow, WorkspaceAction } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Copy, HardDrive, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
@@ -63,8 +63,21 @@ export function StorageSettings() {
     queryFn: () => client.storage(),
     retry: false,
     refetchOnWindowFocus: false,
-    refetchInterval: (q) => (q.state.data?.measuring ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.measuring || q.state.data?.scanning ? 2000 : false),
   });
+  // Leaving the page stops a scan nobody is watching; it resumes from its cache next time.
+  // Deferred by a tick so a StrictMode remount (dev) doesn't cancel the scan it just started.
+  const cancelOnLeave = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    if (cancelOnLeave.current) clearTimeout(cancelOnLeave.current);
+    cancelOnLeave.current = undefined;
+    return () => {
+      cancelOnLeave.current = setTimeout(() => {
+        cancelOnLeave.current = undefined;
+        void client.cancelStorageMeasure().catch(() => undefined);
+      }, 0);
+    };
+  }, [client]);
   const [filter, setFilter] = useState("live");
   const [sort, setSort] = useState("size");
   const [scope, setScope] = useState("");
@@ -102,6 +115,17 @@ export function StorageSettings() {
     setPlan(undefined);
     void query.refetch();
   };
+  const [measuringNow, setMeasuringNow] = useState(false);
+  async function measureNow() {
+    setMeasuringNow(true);
+    try {
+      await client.measureStorage();
+      await query.refetch();
+    } catch (e) {
+      toast.error(String(e));
+    }
+    setMeasuringNow(false);
+  }
   const targetDir = data?.worktreesDir;
   const movable =
     targetDir && data?.worktreeRoots?.length
@@ -160,12 +184,25 @@ export function StorageSettings() {
             <HardDrive size={16} />
             <strong>
               {data
-                ? `${bytes(total)} of ${policy.budgetGiB} GiB${data.measuring ? " (measuring…)" : ""}`
-                : "Measuring storage…"}
+                ? `${bytes(total)} of ${policy.budgetGiB} GiB${data.measuring || data.scanning ? " (measuring…)" : ""}`
+                : "Loading storage…"}
             </strong>
+            {data?.measuredAt && (
+              <span className="text-xs text-muted-foreground">
+                Measured {new Date(data.measuredAt).toLocaleTimeString()}
+              </span>
+            )}
             <span className="ml-auto text-xs text-muted-foreground">
               {data && `${bytes(data.freeBytes)} free`}
             </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void measureNow()}
+              disabled={measuringNow || busy || data?.scanning}
+            >
+              {data?.scanning ? "Measuring…" : "Measure now"}
+            </Button>
             <Button
               size="icon"
               variant="ghost"

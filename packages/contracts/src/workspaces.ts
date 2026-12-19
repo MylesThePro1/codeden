@@ -232,6 +232,13 @@ export const StorageReport = z.object({
   worktreeRoots: z.array(z.string()).optional(),
   /** Some sizes are still being measured in the background. */
   measuring: z.boolean().optional(),
+  /**
+   * A measurement is running in the background; rows are filled in as it goes and the page
+   * polls until it ends.
+   */
+  scanning: z.boolean().optional(),
+  /** When the sizes in this snapshot were last measured; absent before the first scan. */
+  measuredAt: z.iso.datetime().optional(),
   usage: z.array(
     z.object({
       backend: RunnerBackendId,
@@ -266,3 +273,6 @@ export const WorkspaceAction = z.object({
 export type WorkspaceAction = z.infer<typeof WorkspaceAction>;
 export const WorkspaceResult = z.object({ ok: z.boolean(), message: z.string() });
 export type WorkspaceResult = z.infer<typeof WorkspaceResult>;
+/** Whether a running storage measurement was stopped (the storage page does this when it closes). */
+export const StorageCancelResult = z.object({ cancelled: z.boolean() });
+export type StorageCancelResult = z.infer<typeof StorageCancelResult>;
