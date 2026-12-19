@@ -1,6 +1,6 @@
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Minimize2 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { Hotkey } from "@/components/common/bits";
 import { useRoleSession } from "@/components/orchestration/role-session";
 import { AddProjectDialog } from "@/components/setup/add-project-dialog";
@@ -13,6 +13,7 @@ import { TerminalDrawer } from "@/components/workbench/terminal-drawer";
 import { useT } from "@/lib/i18n";
 import { useSession, useSnapshot } from "@/lib/queries";
 import { hasRightPanel } from "@/lib/session-workspace";
+import { TerminalRunContext } from "@/lib/terminal-run";
 import { useViewport } from "@/lib/viewport";
 import { DRAWER, RIGHT, SIDEBAR, useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
@@ -67,6 +68,11 @@ export function AppShell() {
   const inlineSidebar = !viewport.drawerNav && !focused;
   const collapsed = viewport.railNav || layout.sidebarCollapsed;
   const panel = sessionId && hasWorkbench ? sessionId : null;
+  // A stable value: a new object each render would re-render every code block in the thread.
+  const terminalRunTarget = useMemo(
+    () => (!viewport.phone && sessionId ? { sessionId } : null),
+    [viewport.phone, sessionId],
+  );
   // Not over the transcript on phones and tablets, where the panel is a full-screen sheet.
   useBrowserAutoOpen(panel, !viewport.sheetPanels && !focused);
 
@@ -107,7 +113,11 @@ export function AppShell() {
           </button>
         )}
         <div className="flex min-h-0 flex-1 flex-col">
-          <Outlet />
+          {/* Code blocks' Run buttons type into the bottom drawer, which phones don't have
+              (and a page without a session has no policy to judge a command). */}
+          <TerminalRunContext.Provider value={terminalRunTarget}>
+            <Outlet />
+          </TerminalRunContext.Provider>
         </div>
         {!focused && layout.drawerOpen && !viewport.phone && (
           <>

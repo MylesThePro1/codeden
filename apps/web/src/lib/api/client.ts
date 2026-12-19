@@ -79,6 +79,7 @@ import type {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  TerminalRunCheckResponse,
   ToolKind,
   ToolOutputResponse,
   TranscriptMessage,
@@ -446,6 +447,12 @@ export interface CodeDenClient {
    * what is wrong with its `.codeden/project.json`.
    */
   listProjectChecks(projectId: string): Promise<ProjectChecksResponse>;
+  /**
+   * The policy decision before a chat code block runs in the bottom terminal: the same
+   * classifier and read-only allowlist as the agent's shell commands. `allow` runs it,
+   * `ask` needs the person's confirmation with `reason`, `deny` (read-only) refuses it.
+   */
+  checkTerminalRun(sessionId: string, command: string): Promise<TerminalRunCheckResponse>;
   /**
    * Apply an owner-edited starter snippet (§9, #103) to the project's `.codeden/project.json`.
    * Existing checks are replaced only when `replaceChecks` is set.

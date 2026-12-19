@@ -59,6 +59,7 @@ import {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  TerminalRunCheckResponse,
   ToolOutputResponse,
   TranscriptSearchResponse,
   UpdateStatus,
@@ -169,6 +170,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     compactSession: (id) =>
       post(`/sessions/${enc(id)}/compact`, {}, (v) => CompactSessionResponse.parse(v)),
+    checkTerminalRun: (id, command) =>
+      post(`/sessions/${enc(id)}/terminal/check`, { command }, (v) =>
+        TerminalRunCheckResponse.parse(v),
+      ),
     rewindSession: (id, req) =>
       post(`/sessions/${enc(id)}/rewind`, req, (v) => RewindSessionResponse.parse(v)),
     rewindPreview: (id, turnId) =>

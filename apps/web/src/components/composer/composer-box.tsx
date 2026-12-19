@@ -55,9 +55,12 @@ export const draftInput = (draft: Draft): UserInputInit => ({
   attachments: toInputAttachments(draft.attachments),
 });
 
-/** Enter sends; Shift+Enter and IME composition keep typing. */
+/**
+ * Enter sends; Shift+Enter, Alt+Enter (Option+Enter on macOS) and IME composition keep typing.
+ * Alt+Enter types its newline through `insertNewlineOnAltEnter`.
+ */
 export const isSendKey = (e: KeyboardEvent<HTMLTextAreaElement>) =>
-  e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
+  e.key === "Enter" && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing;
 
 /**
  * The composer's input box (§13), shared by session composers and the composer of a role

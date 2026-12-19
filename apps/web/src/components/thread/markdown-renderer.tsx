@@ -7,12 +7,18 @@ import {
   Streamdown,
   type StreamdownProps,
 } from "streamdown";
+import { SHELL_LANGUAGES } from "@/lib/terminal-run";
 import { cn } from "@/lib/utils";
 import { LinkConfirmDialog } from "./link-confirm-dialog";
 import { MarkdownImage, MarkdownSource } from "./markdown-image";
+import { ShellCodeBlock } from "./shell-code-block";
 
 const code = createCodePlugin({ themes: ["github-light-default", "github-dark-default"] });
-const plugins = { code };
+const plugins = {
+  code,
+  // Unlabelled blocks too (""): the Run button is the block's own choice inside the renderer.
+  renderers: [{ language: ["", ...SHELL_LANGUAGES], component: ShellCodeBlock }],
+};
 
 /** Remote images wait for a click; `<source>` can't route around that (#317). */
 const imageComponents: Components = { img: MarkdownImage, source: MarkdownSource };
