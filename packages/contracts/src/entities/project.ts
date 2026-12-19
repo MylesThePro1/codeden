@@ -5,9 +5,9 @@ import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
 
 /**
  * Something re-detecting a project's folder found that CodeDen does not apply on its own (§9).
- * `github_remote_missing`: a `github` project's folder no longer has a GitHub `origin` (removed,
- * pointing at another host, or no git checkout at all). The project keeps its GitHub
- * coordinates until the user restores the remote or disconnects GitHub.
+ * `github_remote_missing`: a forge project's folder no longer has its forge's `origin` (removed,
+ * pointing at another host, or no git checkout at all). The project keeps its coordinates until
+ * the user restores the remote or disconnects the forge.
  */
 export const ProjectRemoteWarning = z.object({
   code: z.literal("github_remote_missing"),
@@ -107,21 +107,49 @@ const projectBase = {
   archivedAt: Timestamp.nullable(),
 };
 
-/** GitHub repository coordinates for a `github` project. */
+/**
+ * The repository host behind a `github` project (§9 Forges): `github` (github.com) or `gitea`
+ * (a Gitea or Forgejo server, reached with the user's Gitea CLI login or a keychain token).
+ * Only the user picks it, when the project is added or in its settings; nothing an agent, a PM
+ * or issue text does can change it.
+ */
+export const Forge = z.enum(["github", "gitea"]);
+export type Forge = z.infer<typeof Forge>;
+
+/**
+ * Repository coordinates for a `github` project. The name is historical: a Gitea project uses
+ * the same shape (and the same issue and PR projections) with `forge: "gitea"`.
+ */
 export const GitHubRepo = z.object({
   owner: z.string().min(1),
   repo: z.string().min(1),
   remoteUrl: z.string().min(1),
   defaultBranch: z.string().min(1),
+  /**
+   * Which host serves the repository; absent means GitHub. Left out for GitHub, so GitHub
+   * projects and events written before forges existed look exactly as before.
+   */
+  forge: Forge.optional(),
+  /**
+   * Web root of the Gitea server (`https://git.example.com`, or with a sub-path such as
+   * `https://example.com/git`); the API is under `<serverUrl>/api/v1`. Absent for GitHub.
+   */
+  serverUrl: z.url({ protocol: /^https?$/ }).optional(),
 });
 export type GitHubRepo = z.infer<typeof GitHubRepo>;
 
+/** The forge of a repository: `gitea` only when it says so. */
+export function forgeOf(repo: Pick<GitHubRepo, "forge">): Forge {
+  return repo.forge ?? "github";
+}
+
 /**
- * A project. `github` projects get the full issue/PR/evidence flow; `local` projects
- * (no GitHub remote) get sessions, worktrees, checkpoints, diffs and automations only (§9).
- * The kind is detected when the project is added and again later (on server start, after
- * agent turns in local projects, on demand): a folder that gains a GitHub `origin` becomes a
- * `github` project. Losing the remote never downgrades a project on its own.
+ * A project. `github` projects get the full issue/PR/evidence flow, on GitHub itself or on a
+ * Gitea server (`forgeOf`); `local` projects (no forge remote) get sessions, worktrees,
+ * checkpoints, diffs and automations only (§9). The kind is detected when the project is added
+ * and again later (on server start, after agent turns in local projects, on demand): a folder
+ * that gains a GitHub `origin` becomes a `github` project. Losing the remote never downgrades a
+ * project on its own.
  */
 export const Project = z.discriminatedUnion("kind", [
   z.object({ ...projectBase, kind: z.literal("github"), github: GitHubRepo }),
@@ -129,6 +157,14 @@ export const Project = z.discriminatedUnion("kind", [
 ]);
 export type Project = z.infer<typeof Project>;
 export type ProjectKind = Project["kind"];
+
+/**
+ * Whether a project's repository is on GitHub itself (not a Gitea server): what GitHub-only
+ * features need (Docker sandboxes clone from GitHub, the evidence branch, the factory).
+ */
+export function onGithub(project: Project): boolean {
+  return project.kind === "github" && forgeOf(project.github) === "github";
+}
 
 type Orderable = Pick<Project, "id" | "name" | "pinned" | "sortOrder">;
 

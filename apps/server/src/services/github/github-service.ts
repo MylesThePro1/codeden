@@ -1,5 +1,6 @@
 import {
   type CreateGithubIssueRequest,
+  forgeOf,
   type GitHubRepo,
   type GithubConnection,
   type GithubIssue,
@@ -52,6 +53,7 @@ import { type AttachEvidenceInput, type AttachEvidenceResult, attachEvidence } f
 import { GithubAuth } from "./auth";
 import { GithubClient } from "./client";
 import { PrFollowUp } from "./follow-up";
+import { type ForgeSource, forgeFor, githubForge } from "./forge";
 import { fetchPullRequests } from "./graphql";
 import * as issues from "./issues";
 import { MergeFixService, type MergeFixSessionPort } from "./merge-fix-service";
@@ -106,6 +108,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   inbox: InboxService;
   exec: Exec;
   secrets: SecretStore;
+  /** Gitea forges for projects on a Gitea server (§9 Forges); absent when not wired. */
+  gitea?: ForgeSource["gitea"];
   /** CodeDen's data directory: its credential files are never attached as evidence (§15). */
   home?: string;
   /** Brokers push credentials for runners that don't share this disk (§9.2). */
@@ -143,15 +147,17 @@ export class GithubService {
   private readonly followUp: PrFollowUp;
   private readonly reviewInbox: PrReviewInbox;
   private readonly prFiles: PrFilesCache;
+  private readonly forgeSource: ForgeSource;
   private unsubscribe: (() => void) | undefined;
-  private login: { value: string; token: string } | null = null;
 
   constructor(private readonly deps: GithubServiceDeps) {
     this.auth = new GithubAuth({ exec: deps.exec, secrets: deps.secrets });
     this.client = new GithubClient({ auth: this.auth, fetch: deps.fetch, baseUrl: deps.baseUrl });
+    this.forgeSource = { client: this.client, ...(deps.gitea ? { gitea: deps.gitea } : {}) };
     this.data = new GithubStore(deps.db);
     this.sync = new GithubSync({
       client: this.client,
+      forge: this.forgeSource,
       store: this.data,
       events: deps.store,
       projects: () => deps.projects.list(),
@@ -248,33 +254,23 @@ export class GithubService {
   }
 
   /** Whether GitHub is reachable with the user's `gh` login or keychain token. */
-  async connection(): Promise<GithubConnection> {
-    const token = await this.auth.token();
-    if (!token) {
+  connection(): Promise<GithubConnection> {
+    return githubForge(this.forgeSource).connection();
+  }
+
+  /** The connection of a project's own forge: GitHub, or the Gitea server it is on. */
+  private async connectionFor(project: Project): Promise<GithubConnection> {
+    if (project.kind !== "github") return localConnection();
+    try {
+      return await forgeFor(this.forgeSource, project.github).connection();
+    } catch (error) {
       return {
         connected: false,
         source: null,
         login: null,
-        message: this.auth.lastReason() ?? "GitHub is not connected",
+        message: error instanceof ServiceError ? error.message : errorMessage(error),
       };
     }
-    if (this.login?.token !== token.value) {
-      try {
-        const login = await this.client.run(
-          async (o) => (await o.rest.users.getAuthenticated()).data.login,
-        );
-        this.login = { value: login, token: token.value };
-      } catch (error) {
-        const message = error instanceof ServiceError ? error.message : errorMessage(error);
-        return { connected: false, source: token.source, login: null, message };
-      }
-    }
-    return {
-      connected: true,
-      source: token.source,
-      login: this.login?.value ?? null,
-      message: null,
-    };
   }
 
   // ------------------------------------------------------------ issues (PM tools, UI)
@@ -491,15 +487,16 @@ export class GithubService {
       session.projectId && session.pr
         ? (this.data.pr(session.projectId, session.pr.number) ?? null)
         : null;
-    const local = !session.projectId || this.repoOrNull(session.projectId) === null;
-    const connection: GithubConnection = local
-      ? {
-          connected: false,
-          source: null,
-          login: null,
-          message: "Local-only project: GitHub features are off",
-        }
-      : await this.connection();
+    const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    const connection: GithubConnection =
+      project && project.kind === "github"
+        ? await this.connectionFor(project)
+        : {
+            connected: false,
+            source: null,
+            login: null,
+            message: "Local-only project: GitHub features are off",
+          };
     return { connection, issue: session.issue, pr };
   }
 
@@ -513,7 +510,7 @@ export class GithubService {
     const project = this.deps.projects.get(projectId);
     if (project.kind !== "github") return { connection: localConnection(), sync: null, issues: [] };
     return {
-      connection: await this.connection(),
+      connection: await this.connectionFor(project),
       sync: this.sync.status(projectId),
       issues: this.data.issues(projectId, state, limit),
     };
@@ -527,7 +524,7 @@ export class GithubService {
     const project = this.deps.projects.get(projectId);
     if (project.kind !== "github") return { connection: localConnection(), sync: null, prs: [] };
     return {
-      connection: await this.connection(),
+      connection: await this.connectionFor(project),
       sync: this.sync.status(projectId),
       prs: this.data.prs(projectId, state, limit),
     };
@@ -866,28 +863,43 @@ export class GithubService {
 
   /** Sync a project now; errors surface (not connected, rate limited). */
   async syncNow(projectId: string): Promise<void> {
-    this.githubRepo(projectId);
+    this.forgeRepo(projectId);
     await this.sync.syncProject(projectId);
   }
 
   // ------------------------------------------------------------ helpers
 
-  /** The GitHub coordinates of a project, or a 409 for local-only projects. */
-  githubRepo(projectId: string | null): GitHubRepo {
+  /** The forge coordinates of a project (GitHub or Gitea), or a 409 for local-only projects. */
+  forgeRepo(projectId: string | null): GitHubRepo {
     if (!projectId) throw conflict("This session has no project", "no_project");
     const project: Project = this.deps.projects.get(projectId);
     if (project.kind !== "github") {
       throw conflict(
-        `${project.name} is a local-only project; GitHub features are off`,
+        `${project.name} is a local-only project; forge features are off`,
         "not_a_github_project",
       );
     }
     return project.github;
   }
 
+  /**
+   * The coordinates of a project on GitHub itself, or a 409: live reads and writes (PR details,
+   * merge, evidence, factory) are GitHub-only in this build; Gitea is read-only (sync).
+   */
+  githubRepo(projectId: string | null): GitHubRepo {
+    const repo = this.forgeRepo(projectId);
+    if (forgeOf(repo) !== "github") {
+      throw conflict(
+        "This Gitea project is read-only in this build: the action needs GitHub",
+        "forge_read_only",
+      );
+    }
+    return repo;
+  }
+
   private repoOrNull(projectId: string): GitHubRepo | null {
     try {
-      return this.githubRepo(projectId);
+      return this.forgeRepo(projectId);
     } catch {
       return null;
     }
@@ -904,7 +916,12 @@ export class GithubService {
   }
 
   private issueDeps() {
-    return { client: this.client, store: this.data, events: this.deps.store };
+    return {
+      client: this.client,
+      forge: (repo: GitHubRepo) => forgeFor(this.forgeSource, repo),
+      store: this.data,
+      events: this.deps.store,
+    };
   }
 
   private prDeps() {
@@ -930,6 +947,12 @@ function slimChecks(checks: GithubPr["checks"]): WorkQueueChecks {
 function factoryEligibility(project: Project): { enabled: boolean; blockedBy: string | null } {
   if (project.kind !== "github") {
     return { enabled: false, blockedBy: "Local-only project: the factory needs a GitHub project" };
+  }
+  if (forgeOf(project.github) !== "github") {
+    return {
+      enabled: false,
+      blockedBy: "Gitea support in the factory is not available yet (read-only sync)",
+    };
   }
   if (project.archivedAt) return { enabled: false, blockedBy: "Project is archived" };
   if (!isFactoryMode(project.autonomyMode)) {

@@ -10,8 +10,11 @@ import { MergeFixRun } from "./merge-fix";
 
 // ---------------------------------------------------------------- connection
 
-/** Where the GitHub token came from: `gh auth token` at runtime, or the OS keychain. */
-export const GithubTokenSource = z.enum(["gh", "keychain"]);
+/**
+ * Where a forge token came from: `gh auth token` at runtime, the OS keychain, or the Gitea
+ * CLI's login (`tea`).
+ */
+export const GithubTokenSource = z.enum(["gh", "keychain", "tea"]);
 export type GithubTokenSource = z.infer<typeof GithubTokenSource>;
 
 /** Whether CodeDen can reach GitHub. The token itself never leaves the server. */
@@ -609,9 +612,9 @@ export const WorkQueueProject = z.object({
   id: Id,
   name: z.string(),
   kind: z.enum(["github", "local"]),
-  /** `owner/repo` for a GitHub project; null for a local-only one. */
+  /** `owner/repo` for a forge project; null for a local-only one. */
   repo: z.string().min(1).nullable(),
-  /** When its GitHub projections were last synced; null local-only or never synced. */
+  /** When its issue/PR projections were last synced; null local-only or never synced. */
   lastSyncAt: Timestamp.nullable(),
   sync: WorkQueueSyncState,
   /** The last sync error, when there is one. */

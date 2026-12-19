@@ -25,6 +25,16 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
 }
 
 /**
+ * A Gitea/Forgejo repository suggested for a remote URL (owner, repo and the server's web
+ * root), found by matching it against the user's Gitea CLI logins and configured hosts. Null
+ * when the remote is on none of them. Injected so project detection doesn't depend on the
+ * Gitea services.
+ */
+export type GiteaMatcher = (
+  remoteUrl: string,
+) => Promise<{ owner: string; repo: string; serverUrl: string } | null>;
+
+/**
  * Validate a clone source. Accepts GitHub URLs, `owner/repo` shorthand (expanded to an https
  * GitHub URL) and other git URLs (https, ssh, file). Never anything that git could read as an
  * option.
@@ -171,7 +181,7 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
 export async function detectProject(
   exec: Exec,
   dir: string,
-  opts: { askOrigin?: boolean } = {},
+  opts: { askOrigin?: boolean; gitea?: GiteaMatcher } = {},
 ): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
   const base = baseDetection(dir, root);
@@ -186,11 +196,24 @@ export async function detectProject(
   const defaultBranch =
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  // A GitHub remote is never suggested as Gitea; the other way round is fine (a Gitea
+  // instance can be any host, so only the configured matcher knows one).
+  const gitea = remoteUrl && !gh ? await opts.gitea?.(remoteUrl) : null;
   return {
     ...base,
     remoteUrl,
     currentBranch: current,
     defaultBranch,
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    ...(gitea && remoteUrl
+      ? {
+          gitea: {
+            ...gitea,
+            remoteUrl,
+            defaultBranch: defaultBranch ?? "main",
+            forge: "gitea" as const,
+          },
+        }
+      : {}),
   };
 }

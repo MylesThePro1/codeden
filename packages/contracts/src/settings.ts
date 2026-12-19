@@ -143,6 +143,16 @@ export const Settings = z.object({
       default: AutonomyLevel.default("auto"),
     })
     .prefault({}),
+  /**
+   * Gitea/Forgejo instances whose remotes count as forge projects (§9), besides the public
+   * instances CodeDen knows (`gitea.com`, `codeberg.org`). Entries are URL authorities:
+   * `git.example.com`, or `git.example.com:3000` for a non-default port.
+   */
+  gitea: z
+    .object({
+      hosts: z.array(z.string().trim().min(1)).default([]),
+    })
+    .prefault({}),
   providers: z
     .object({
       orchestrator: RoleDefaults.prefault({}),

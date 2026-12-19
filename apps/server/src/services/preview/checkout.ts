@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { isFactoryMode, type Project } from "@codeden/contracts";
+import { isFactoryMode, onGithub, type Project } from "@codeden/contracts";
 import { type Exec, runTool } from "../exec";
 import { parseGitHubRemote } from "../projects/detect";
 
@@ -49,6 +49,7 @@ export class Checkout {
   async fetch(project: Project) {
     if (
       project.kind !== "github" ||
+      !onGithub(project) ||
       !isFactoryMode(project.autonomyMode) ||
       project.archivedAt ||
       project.remoteWarning

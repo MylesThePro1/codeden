@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import type {
-  GitHubPrRef,
-  InboxItem,
-  Project,
-  RunnerCommandResult,
-  Session,
+import {
+  forgeOf,
+  type GitHubPrRef,
+  type InboxItem,
+  type Project,
+  type RunnerCommandResult,
+  type Session,
 } from "@codeden/contracts";
 import type { InboxService } from "../inbox-service";
 import { readProjectConfig } from "../projects/project-config";
@@ -109,12 +110,18 @@ function setupChangeItem(
     `${fence}sh\n${held.commands.join("\n")}\n${fence}`,
     "**Run them** allows this list: new worktrees run it from now on. **Don't run** keeps skipping it without asking again. The setup in your own checkout of the project always runs.",
   ].join("\n\n");
-  const github = project.kind === "github" ? project.github : null;
+  const forge = project.kind === "github" ? project.github : null;
+  const web =
+    forge === null
+      ? null
+      : forgeOf(forge) === "gitea"
+        ? (forge.serverUrl ?? null)
+        : "https://github.com";
   const prRef: GitHubPrRef | null =
-    pr && github
+    pr && forge && web
       ? {
           number: pr,
-          url: `https://github.com/${github.owner}/${github.repo}/pull/${pr}`,
+          url: `${web}/${forge.owner}/${forge.repo}/pull/${pr}`,
           state: "merged",
         }
       : null;

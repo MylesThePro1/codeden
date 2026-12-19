@@ -71,6 +71,12 @@ export const CreateProjectRequest = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   defaultProvider: ProviderId.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
+  /**
+   * Create on Gitea when `origin` matched a configured Gitea/Forgejo server. Omitted: the forge
+   * detection found (GitHub, or Gitea when only a Gitea server matched; `detected.gitea` says
+   * which). Never applied to a remote outside the user's own Gitea servers.
+   */
+  forge: z.literal("gitea").optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 
@@ -81,6 +87,12 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /**
+   * Gitea/Forgejo coordinates when `origin` is on one of the user's Gitea CLI servers (or a
+   * configured host): a suggestion the user picks in the project's settings, never applied on
+   * its own. Absent from older servers and when nothing matched.
+   */
+  gitea: GitHubRepo.nullable().optional(),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -991,6 +1003,8 @@ export const SecretKey = z.enum([
   "anthropic.apiKey",
   /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
   "github.token",
+  /** Gitea/Forgejo API token (read-only sync; CodeDen never stores it itself). */
+  "gitea.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

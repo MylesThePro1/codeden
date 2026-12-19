@@ -1,11 +1,12 @@
 import { existsSync, type FSWatcher, watch } from "node:fs";
 import { basename, join } from "node:path";
-import type {
-  Automation,
-  AutomationFileError,
-  AutomationTemplate,
-  NewEvent,
-  Project,
+import {
+  type Automation,
+  type AutomationFileError,
+  type AutomationTemplate,
+  type NewEvent,
+  onGithub,
+  type Project,
 } from "@codeden/contracts";
 import { inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
@@ -293,5 +294,5 @@ export class AutomationSources {
 
 /** True when a project can run a template (GitHub-only templates need a GitHub project). */
 export function templateFits(template: AutomationTemplate, project: Project): boolean {
-  return !template.requiresGithub || project.kind === "github";
+  return !template.requiresGithub || onGithub(project);
 }

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { SecretField } from "./secret-field";
 import { SettingRow, SettingsSection } from "./settings-ui";
 
 /** GitHub connection (§9): the `gh` login CodeDen reads at runtime, and which projects use it. */
@@ -18,7 +19,7 @@ export function GithubSettings() {
   return (
     <SettingsSection
       title="GitHub"
-      description="Issues, pull requests, checks and evidence use the token from the GitHub CLI (`gh auth token`), read at runtime and never stored."
+      description="Issues, pull requests and checks use the token from the GitHub CLI (`gh auth token`), or for Gitea/Forgejo projects your Gitea CLI (`tea`) login or a stored Gitea token, read at runtime and never stored by CodeDen."
     >
       <SettingRow
         label="Connection"
@@ -26,7 +27,13 @@ export function GithubSettings() {
           error
             ? error.message
             : connected
-              ? `Signed in${data?.login ? ` as ${data.login}` : ""} via ${data?.source === "keychain" ? "the OS keychain" : "the GitHub CLI"}.`
+              ? `Signed in${data?.login ? ` as ${data.login}` : ""} via ${
+                  data?.source === "keychain"
+                    ? "the OS keychain"
+                    : data?.source === "tea"
+                      ? "the Gitea CLI"
+                      : "the GitHub CLI"
+                }.`
               : (data?.message ?? "Checking…")
         }
       >
@@ -49,11 +56,21 @@ export function GithubSettings() {
           </Button>
         </div>
       </SettingRow>
+      <SettingRow
+        label="Gitea token"
+        help="Optional, when no tea login supplies one. Stored in the OS keychain, never sent anywhere but its server."
+      >
+        <SecretField secret="gitea.token" label="Gitea token" />
+      </SettingRow>
       {projects.map((p) => (
         <SettingRow
           key={p.id}
           label={p.name}
-          help={p.kind === "github" ? `${p.github.owner}/${p.github.repo}` : "No GitHub remote"}
+          help={
+            p.kind === "github"
+              ? `${p.github.owner}/${p.github.repo} on ${p.github.forge === "gitea" ? "Gitea/Forgejo" : "GitHub"}`
+              : "No forge remote"
+          }
         >
           <span className="text-2xs text-muted-foreground">
             {p.kind === "github" ? "Issue and PR flow" : "Local only"}
