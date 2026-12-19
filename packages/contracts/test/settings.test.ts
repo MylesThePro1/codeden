@@ -184,6 +184,21 @@ describe("speechExcerpt", () => {
   });
 });
 
+describe("Settings.attachments", () => {
+  it("defaults to the limits that applied before they were settings, and round-trips raised ones", () => {
+    expect(defaultSettings().attachments).toEqual({ maxFileMb: 20, maxTotalMb: 0 });
+    const raised = Settings.parse({ attachments: { maxFileMb: 500, maxTotalMb: 2000 } });
+    expect(raised.attachments).toEqual({ maxFileMb: 500, maxTotalMb: 2000 });
+    expect(Settings.parse(JSON.parse(JSON.stringify(raised)))).toEqual(raised);
+    for (const maxFileMb of [0, 501, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxFileMb } }).success).toBe(false);
+    }
+    for (const maxTotalMb of [-1, 2001, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxTotalMb } }).success).toBe(false);
+    }
+  });
+});
+
 describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
     expect(defaultSettings().sessions).toEqual({
