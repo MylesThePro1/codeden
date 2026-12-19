@@ -917,21 +917,24 @@ describe("OpenCode utility model", () => {
     const text = await util.runOneShot({
       prompt: "Summarise",
       system: "Be brief",
-      model: "openai/gpt-5.5",
+      model: "opencode-go/free-chat",
     });
-    expect(text).toBe("echo: Be brief\n\n---\n\nSummarise via openai/gpt-5.5");
+    expect(text).toBe("echo: Be brief\n\n---\n\nSummarise via opencode-go/free-chat");
     expect(util.providerId).toBe("opencode");
   });
 
-  it("keeps OpenCode's default when every model it could pick is paid", async () => {
+  it("never falls back to OpenCode's paid default: a free model runs instead", async () => {
     const util = utility();
-    // The default is Opus on Anthropic: Haiku is cheaper there, but paid, and the owner chose
-    // neither for the side jobs.
+    // The default is Opus on Anthropic, paid; no model chosen means a free one.
     expect(await util.runOneShot({ prompt: "Title", model: util.defaultModel })).toBe(
-      "echo: Title via default",
+      "echo: Title via opencode-go/free-chat",
     );
     expect(await util.runOneShot({ prompt: "Title", model: "default" })).toBe(
-      "echo: Title via default",
+      "echo: Title via opencode-go/free-chat",
+    );
+    // An explicitly chosen paid model is never sent either.
+    expect(await util.runOneShot({ prompt: "Title", model: "anthropic/claude-opus-5-5" })).toBe(
+      "echo: Title via opencode-go/free-chat",
     );
   });
 
@@ -940,8 +943,8 @@ describe("OpenCode utility model", () => {
     // sent right away fails with "Model not found" (#14), costing a whole server start.
     process.env.FAKE_OPENCODE_MODELS_DELAY_MS = "3000";
     const util = utility();
-    expect(await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).toBe(
-      "echo: Title via openai/gpt-5.5",
+    expect(await util.runOneShot({ prompt: "Title", model: "opencode-go/free-chat" })).toBe(
+      "echo: Title via opencode-go/free-chat",
     );
   });
 
@@ -950,7 +953,7 @@ describe("OpenCode utility model", () => {
     // Two jobs at once share the start, and the server after it.
     expect(
       await Promise.all([util.runOneShot({ prompt: "One" }), util.runOneShot({ prompt: "Two" })]),
-    ).toEqual(["echo: One via default", "echo: Two via default"]);
+    ).toEqual(["echo: One via opencode-go/free-chat", "echo: Two via opencode-go/free-chat"]);
     expect(logged().filter((r) => r.kind === "start")).toHaveLength(1);
     // Idle: the server closes itself, and the next job starts a fresh one.
     await waitFor(() => logged().some((r) => r.kind === "stdin-closed"));
@@ -958,21 +961,23 @@ describe("OpenCode utility model", () => {
     expect(logged().filter((r) => r.kind === "start")).toHaveLength(2);
   });
 
-  it("leaves the model to OpenCode when the model list can't be read", async () => {
+  it("refuses to run when the model list can't be read (unknown free status)", async () => {
     process.env.FAKE_OPENCODE_MODE = "models-error";
     const util = utility();
-    expect(await util.runOneShot({ prompt: "Title" })).toBe("echo: Title via default");
+    await expect(util.runOneShot({ prompt: "Title" })).rejects.toThrow(/No free OpenCode model/);
   });
 
   // Issue #64: a server whose process lives but whose HTTP API hangs.
   it("drops a wedged-but-alive server after a transport failure and serves the next job on a fresh one", async () => {
     process.env.FAKE_OPENCODE_MODE = "hang-after-start";
     const util = utility(adapter({ requestTimeoutMs: 300 }));
-    expect(await util.runOneShot({ prompt: "One" })).toBe("echo: One via default");
+    expect(await util.runOneShot({ prompt: "One" })).toBe("echo: One via opencode-go/free-chat");
     const first = logged().find((r) => r.kind === "start")?.pid as number;
     await expect(util.runOneShot({ prompt: "Two" })).rejects.toThrow(/failed/);
     await waitFor(() => !alive(first));
-    expect(await util.runOneShot({ prompt: "Three" })).toBe("echo: Three via default");
+    expect(await util.runOneShot({ prompt: "Three" })).toBe(
+      "echo: Three via opencode-go/free-chat",
+    );
     const starts = logged().filter((r) => r.kind === "start");
     expect(starts).toHaveLength(2);
     expect(starts.at(-1)?.pid).not.toBe(first);
@@ -982,10 +987,10 @@ describe("OpenCode utility model", () => {
   it("keeps its server after a model-level 4xx instead of restarting it", async () => {
     const util = utility();
     await expect(
-      util.runOneShot({ prompt: "Title", model: "openai/no-such-model" }),
-    ).rejects.toThrow(/Model not found/);
-    expect(await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).toBe(
-      "echo: Title via openai/gpt-5.5",
+      util.runOneShot({ prompt: "Title", model: "opencode-go/broken-free" }),
+    ).rejects.toThrow(/Bad request/);
+    expect(await util.runOneShot({ prompt: "Title", model: "opencode-go/free-chat" })).toBe(
+      "echo: Title via opencode-go/free-chat",
     );
     expect(logged().filter((r) => r.kind === "start")).toHaveLength(1);
   });

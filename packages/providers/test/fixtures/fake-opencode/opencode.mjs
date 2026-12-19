@@ -105,6 +105,12 @@ const MODELS = [
   { id: "old", providerID: "openai", name: "Old", status: "deprecated" },
   { id: "no-tools", providerID: "openai", name: "No tools", capabilities: { tools: false } },
   { id: "openai/gpt-oss-20b", providerID: "lmstudio", name: "GPT OSS 20B" },
+  // The free models OpenCode and OpenCode Go list: the only ones the free-models-only
+  // directive lets a side job run on.
+  { id: "free-chat", providerID: "opencode-go", name: "Free Chat", cost: [price(0, 0)] },
+  { id: "muse-ember-1.1-free", providerID: "opencode-go", name: "Muse Ember 1.1 Free" },
+  { id: "broken-free", providerID: "opencode-go", name: "Broken Free", cost: [price(0, 0)] },
+  { id: "muse-ember-1.1", providerID: "opencode-go", name: "Muse Ember 1.1", cost: [price(2, 8)] },
 ];
 // Custom providers from the inline config (`provider.<id>.models.<id>`), as OpenCode lists them.
 const CONFIG_PROVIDERS = Object.entries(config.provider ?? {});
@@ -361,7 +367,7 @@ const server = createServer((req, res) => {
     if (path === "/api/provider") {
       const own = CONFIG_PROVIDERS.map(([id, p]) => ({ id, name: p.name ?? id }));
       if (!modelsLoaded()) return send(res, 200, { data: [] });
-      return send(res, 200, { data: mode === "no-providers" ? own : [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }, { id: "lmstudio", name: "LM Studio" }, ...own] });
+      return send(res, 200, { data: mode === "no-providers" ? own : [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }, { id: "lmstudio", name: "LM Studio" }, { id: "opencode", name: "OpenCode" }, { id: "opencode-go", name: "OpenCode Go" }, ...own] });
     }
     if (path === "/api/credential") {
       return send(res, 200, { data: mode === "no-providers" ? [] : [{ id: "c1", integrationID: "anthropic", active: true }, { id: "c2", integrationID: "openai", active: false }] });
@@ -392,6 +398,9 @@ const server = createServer((req, res) => {
         const known = [...MODELS, ...CONFIG_MODELS].some((m) => m.providerID === body.model.providerID && m.id === body.model.id);
         if (!modelsLoaded() || !known) {
           return send(res, 404, { _tag: "ProviderModelNotFoundError", message: `Model not found: ${body.model.providerID}/${body.model.id}` });
+        }
+        if (body.model.id === "broken-free") {
+          return send(res, 400, { _tag: "InvalidRequestError", message: "Bad request for this model" });
         }
       }
       send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
