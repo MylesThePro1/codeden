@@ -15,6 +15,7 @@ export {
 } from "./data-policy";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
+export * from "./gemini";
 export * from "./image";
 export * from "./model-api";
 export { ModelCatalog } from "./models";

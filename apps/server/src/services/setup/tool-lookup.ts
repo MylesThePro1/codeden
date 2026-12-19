@@ -44,6 +44,7 @@ export const LOGIN_COMMANDS = {
   opencode: ["opencode", "auth", "login"],
   cursor: ["agent", "login"],
   antigravity: ["agy", "login"],
+  gemini: ["gemini"],
   gh: ["gh", "auth", "login", "--web", "--git-protocol", "https"],
   glab: ["glab", "auth", "login"],
 } as const satisfies Record<LoginToolId, readonly string[]>;

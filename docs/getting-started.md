@@ -8,7 +8,7 @@ From `npx codeden` to your first agent session in a couple of minutes, without t
 |---|---|---|
 | Node.js 24 or newer | `node --version` | CodeDen refuses to start on older versions |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
-| Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI and/or Antigravity CLI 1.5.30+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, or `agy login`; OpenCode's own free models work without an account) |
+| Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI, Antigravity CLI 1.5.30+ and/or Gemini CLI 0.68+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `agy --version`, `gemini --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `agy login`, or `gemini`; OpenCode's own free models work without an account) |
 | GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |
 | Edge or Chrome *(optional)* | | For the browser panel and the agents' browser tools |
 
@@ -16,7 +16,7 @@ CodeDen uses your installed CLIs and their logins, including claude.ai, ChatGPT,
 
 **Cursor:** CodeDen drives your own Cursor CLI with your own login, as it does for the other CLIs, and runs the models your Cursor plan includes. Check your plan's terms for automated or unattended use, such as the software factory, before you point it at Cursor.
 
-**Google coding agent.** Install [Antigravity CLI](https://antigravity.google/docs/cli/getting-started/) and run `agy login`. The IDE's `antigravity` launcher is a different program. CodeDen reuses your CLI login. If you previously selected `gemini`, choose Antigravity CLI in Settings and update any project or automation provider IDs to `antigravity`. Start a fresh session because the two CLIs use different histories. Gemini image generation still uses its own API key.
+**Google coding agents.** For [Antigravity CLI](https://antigravity.google/docs/cli/getting-started/), install it and run `agy login`; the IDE's `antigravity` launcher is a different program. For [Gemini CLI](https://geminicli.com), install it and run `gemini` to sign in with Google, or set `GEMINI_API_KEY`. CodeDen reuses whichever CLI login you already have. The two CLIs keep different histories, so start a fresh session when you switch between them. Gemini image generation still uses its own API key.
 
 ## 2. Start CodeDen
 
@@ -44,14 +44,15 @@ The first screen checks, in parallel:
 - **OpenCode:** installed version (2.2 or newer) and the providers it's connected to. With none, only OpenCode's free models are available, and the row suggests `opencode auth login`.
 - **Cursor:** the Cursor CLI's version, that it has the ACP server CodeDen drives (`agent acp`; older builds need `agent update`), and its login (`agent login`).
 - **Antigravity CLI** checks `agy --version` (1.5.30+) and `agy login --status`. Use `agy update` to upgrade. Start a session on Default to populate the model picker from your account.
+- **Gemini CLI** checks `gemini --version` (0.68+) and reads its login from Gemini CLI's own settings (the selected method, the account email, whether its OAuth file exists), never a credential. Use `npm install -g @google/gemini-cli@latest` to upgrade. Start a session on Default to populate the model picker from your account.
 - **GitHub CLI:** installed and signed in.
 - **git:** installed, with your identity set.
 - **Browser:** an installed Edge or Chrome.
 - **Node.js:** version 24 or newer.
 
-Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `agy login`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy CodeDen found, by its full path.
+Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `agy login`, `gemini`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy CodeDen found, by its full path.
 
-CodeDen looks for Claude Code, Codex, OpenCode, the Cursor CLI, Antigravity CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting CodeDen.
+CodeDen looks for Claude Code, Codex, OpenCode, the Cursor CLI, Antigravity CLI, Gemini CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting CodeDen.
 
 ![The first-run setup checklist](images/setup.png)
 

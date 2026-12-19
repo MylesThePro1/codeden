@@ -4,6 +4,7 @@ import { AntigravityAdapter } from "./antigravity/adapter";
 import { ClaudeAdapter } from "./claude/adapter";
 import { CodexAdapter } from "./codex/adapter";
 import { CursorAdapter } from "./cursor/adapter";
+import { GeminiAdapter } from "./gemini/adapter";
 import { OpenCodeAdapter } from "./opencode/adapter";
 
 /** The set of adapters a runner has loaded, keyed by id. */
@@ -82,6 +83,7 @@ export function builtinProviders(): ProviderAdapter[] {
     new OpenCodeAdapter(),
     new CursorAdapter(),
     new AntigravityAdapter(),
+    new GeminiAdapter(),
   ];
 }
 
@@ -93,7 +95,7 @@ export function defaultProviderRegistry(): ProviderRegistry {
   return defaultRegistry;
 }
 
-/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`). */
+/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gemini`). */
 export function getProvider(id: string): ProviderAdapter | undefined {
   return defaultProviderRegistry().get(id);
 }

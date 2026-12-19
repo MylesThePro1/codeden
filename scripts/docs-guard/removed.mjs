@@ -14,16 +14,6 @@ export const REMOVED = [
     replacedBy: 'Floor (docs/software-factory.md, "Floor")',
     patterns: [/\bpixel mode\b/i],
   },
-  {
-    id: "gemini-provider-id",
-    what: "The Gemini CLI provider id `gemini`",
-    replacedBy: "the Antigravity CLI provider id `antigravity` (docs/getting-started.md)",
-    patterns: [
-      /provider\s+(?:id|ids?)\s*(?:is|=|:)?\s*`gemini`/i,
-      /`gemini`\s+(?:is|as)\s+(?:the|a|your)\s+(?:provider|coding agent|agent)/i,
-      /choose\s+`gemini`/i,
-    ],
-  },
 ];
 
 export const ALLOWED = [
