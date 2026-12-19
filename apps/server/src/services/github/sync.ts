@@ -364,7 +364,7 @@ export class GithubSync {
         const next = this.issueOf(projectId, raw);
         events.push(...diffIssue(prev, next, { importedBefore: state.baselineAt }));
       }
-      const since = maxUpdated(listed, state.since);
+      const since = cappedSince(maxUpdated(listed, state.since), state.since);
       // Only the current cursor's single-page ETag is useful; a moved cursor starts fresh.
       state.etags = since === state.since && pages === 1 && etag ? { [key]: etag } : {};
       state.since = since;
@@ -515,4 +515,17 @@ function maxUpdated(items: Array<{ updated_at: string }>, current: string | null
   let max = current;
   for (const item of items) if (!max || item.updated_at > max) max = item.updated_at;
   return max;
+}
+
+/**
+ * The cursor to keep: never more than the overlap ahead of the last one. A late-listed issue is
+ * only re-read while it stays inside the overlap of the cursor, so a cursor that jumped further
+ * (a long poll under quota pressure) would skip it for good. Capping re-reads at most one
+ * overlap per poll until the backlog is caught up; while polls are short it never binds, so it
+ * adds no requests. One second short of the overlap: GitHub's `since` is exclusive.
+ */
+function cappedSince(next: string | null, prev: string | null): string | null {
+  if (!prev || !next) return next ?? prev;
+  const cap = Date.parse(prev) + SINCE_OVERLAP_MS - 1000;
+  return Date.parse(next) > cap ? new Date(cap).toISOString().replace(/\.\d{3}Z$/, "Z") : next;
 }

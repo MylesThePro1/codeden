@@ -10,10 +10,11 @@ Provider adapters behind one normalized interface (`ProviderAdapter` / `Provider
 | `cursor` | The Cursor CLI's ACP server (`agent acp`), one per session, through the generic ACP client in `src/acp/` | Agent Client Protocol version 1, typed by hand in `src/acp/protocol.ts`; Cursor's extensions in `src/cursor/extensions.ts` |
 | `antigravity` | Antigravity CLI through `agy acp --process-per-session` | 1.5.30+ for MCP token and permission fixes |
 | `kiro` | Kiro CLI through its ACP server (`kiro-cli acp --agent-engine=v3`) | 3.0.0+ (the V3 harness); needs a signed-in Kiro CLI |
+| `pi` | Pi's RPC mode (`pi --mode rpc`), JSONL over stdio | Approvals and MCP servers through the gate extension CodeDen loads (`src/pi/extension.ts`) |
 | `fake` | Scripted, deterministic | Demos and tests |
 | `replay` | Plays back recorded fixtures | Contract tests; never spawns a CLI |
 
-`getProvider(id)` / `listProviders()` return the built-in real adapters. Each adapter except Cursor, Antigravity CLI and Kiro CLI also exposes `utilityModel()` for tool-less one-shots (§7.4). `ApprovalBroker` and the risky-action classifier (`src/policy/`) are provider-neutral.
+`getProvider(id)` / `listProviders()` return the built-in real adapters. Each adapter except Cursor, Antigravity CLI, Kiro CLI and Pi also exposes `utilityModel()` for tool-less one-shots (§7.4). `ApprovalBroker` and the risky-action classifier (`src/policy/`) are provider-neutral.
 
 ## Scripts
 
@@ -39,7 +40,7 @@ The SDK is not redistributed in the published `codeden` package. `loadClaudeSdk(
 
 ## Autonomy mapping (§11.2)
 
-| Level | Claude | Codex | OpenCode / Cursor / Antigravity CLI / Kiro CLI |
+| Level | Claude | Codex | OpenCode / Cursor / Antigravity CLI / Kiro CLI / Pi |
 |---|---|---|---|
 | supervised | `default` + PreToolUse hook forces every edit/command to ask | `untrusted`, workspace-write sandbox | every edit and command goes to the user |
 | auto | `acceptEdits` + hook asks only when the classifier flags a call | `on-request`, workspace-write, network off | only calls the classifier flags go to the user |
@@ -107,6 +108,18 @@ OpenCode has no OS sandbox. Its sessions get permission rules that make every `e
 - **Antigravity tests** use a scripted ACP agent in `test/fixtures/fake-antigravity/`.
 - **Kiro CLI** reuses `kiro-cli`'s own sign-in (`whoami`) and never sends ACP `authenticate`, so a background probe can't start its browser login. It runs the V3 harness (`--agent-engine=v3`) for the standard permission options and the `model` / `effortLevel` config options. MCP identities come from `_meta.kiro.mcpTool` (V3 envelope) or the legacy `mcpToolIdentity`; annotations are hints and are not trusted. Its saved permission rules (`~/.kiro/settings/permissions.yaml`, agent `allowedTools`) trigger a first-turn warning, and writes to them ask at every level.
 - **Kiro tests** use a scripted ACP agent in `test/fixtures/fake-kiro/`.
+
+**Pi (RPC mode)**
+
+- **No ACP server.** Pi's documented interfaces are the terminal UI, print/JSON, RPC over stdin/stdout and the TypeScript SDK; there is no `pi acp` to point the generic ACP client at. CodeDen drives RPC mode, one `pi --mode rpc` process per session, and reuses the ACP layer's policy, approval item and tool item builders (not its transport).
+- **Records.** Strict JSONL on stdin/stdout, split on LF only (`readline` also splits on U+2028/U+2029, which are legal in JSON strings). Commands carry an id and are answered asynchronously, so responses are correlated by id. `agent_settled` ends a CodeDen turn: Pi's `turn_start`/`turn_end` are steps inside a run, and retries, overflow compaction or queued messages can follow `agent_end`.
+- **Approvals.** Pi has no permission system. CodeDen writes a gate extension and loads it with `--extension`; the gate sends every tool call to the session as an `input` dialog (a JSON request, answered with a JSON decision) and blocks anything that is not an explicit allow. The session's `AcpPolicy` decides each call, so a level change applies from the next call (`liveAutonomy`), and read-only sessions refuse edits and writing commands. The gate reports itself loaded with `setStatus`; a session refuses to run without that handshake.
+- **MCP servers.** The same gate registers them with `pi.registerMcpServer`, read from a private config file (never argv), with `direct` exposure so their tools are declared to the model.
+- **Sessions.** CodeDen gives Pi its own session folder (`--session-dir <home>/pi/sessions`), so the user's Pi session list stays theirs, and resumes by file path (`--session`). `--no-approve` keeps a fresh worktree's own Pi extensions from running.
+- **Models.** `get_available_models` on the session (and on a short-lived RPC process for `refreshModels()`). Ids are `<provider>/<model>`; the provider is the first part because a model id may itself contain slashes. Efforts are Pi's thinking levels, `off` excluded and `xhigh`/`max` only when a model's `thinkingLevelMap` offers them.
+- **Events.** `message_update.assistantMessageEvent` streams text and thinking; tool calls come from `tool_execution_start/update/end` (partial results become `tool_output` deltas); `message_end` is authoritative for each message; a turn's usage is the sum of its assistant messages (Pi's `output` already includes reasoning).
+- **Extension UI.** CodeDen's gate dialogs become approvals; `notify` becomes a notice; other dialogs of the user's extensions are cancelled since CodeDen has no UI for them.
+- **Not wired up:** plan mode, subagents, fork, rollback, vendor history, native questions, MCP status and hooks, so those capabilities are `false`. Pi's own skills load from the user's config; CodeDen doesn't manage them (`skills: false`).
 
 ## Image generation (`src/image/`, §12.5)
 

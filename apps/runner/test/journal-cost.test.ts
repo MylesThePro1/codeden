@@ -19,6 +19,9 @@ import { SessionHost } from "../src/session-host";
  */
 const io = vi.hoisted(() => ({
   bytes: 0,
+  appendSizes: [] as number[],
+  /** Records in each append call. */
+  appends: [] as number[],
   tearNextAppend: false,
   renames: [] as { file: string; at: number }[],
 }));
@@ -35,6 +38,8 @@ vi.mock("node:fs", async (importOriginal) => {
     ...fs,
     appendFileSync: ((file, data, options) => {
       io.bytes += size(data);
+      io.appendSizes.push(size(data));
+      io.appends.push(typeof data === "string" ? data.split("\n").filter(Boolean).length : 1);
       if (io.tearNextAppend && typeof data === "string") {
         io.tearNextAppend = false;
         fs.appendFileSync(file, data.slice(0, data.indexOf("\n") + 8), options);
@@ -69,6 +74,8 @@ afterEach(() => {
 
 function resetIo(): void {
   io.bytes = 0;
+  io.appendSizes = [];
+  io.appends = [];
   io.tearNextAppend = false;
   io.renames = [];
 }
@@ -186,6 +193,79 @@ it("refuses further writes after a torn append and recovers the landed record on
   expect(new Journal(dir).after(0).map((event) => event.seq)).toEqual([1, 2, 3]);
 });
 
+it("coalesces a turn's streamed records into bounded appends, published in order after the write", () => {
+  const dir = join(home, "turn-batch");
+  const published: number[] = [];
+  const journal = new Journal(dir, {
+    onAppend: (message) => {
+      // The record is already on disk when it is published.
+      expect(readFileSync(join(dir, "journal.jsonl"), "utf8")).toContain(`"seq":${message.seq},`);
+      published.push(message.seq);
+    },
+  });
+  // Several sessions streaming at once (the #599 shape): 21 records in one event-loop turn.
+  for (let i = 0; i < 21; i++) journal.queueDelta(textDelta(`token ${i} `));
+  // The first append holds 16 records; the rest wait for the next turn.
+  expect(io.appends).toEqual([16]);
+  expect(published).toEqual(seqs(1, 16));
+  journal.flushDeltas();
+  expect(io.appends).toEqual([16, 5]);
+  expect(published).toEqual(seqs(1, 21));
+  // Nothing lost or reordered: every record is in the file and in replay order.
+  expect(lines(dir).map((l) => l.seq)).toEqual(seqs(1, 21));
+  journal.ack(21);
+  expect(journal.queuedBytes).toBe(0);
+  journal.close();
+});
+
+it("writes a turn's streamed records on the next turn, without an explicit flush", async () => {
+  const journal = new Journal(join(home, "turn-timer"));
+  journal.queueDelta(textDelta("a"));
+  journal.queueDelta(textDelta("b"));
+  expect(io.appends).toEqual([]);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(io.appends).toEqual([2]);
+  journal.close();
+});
+
+it("writes pending streamed records before the next durable event, and an oversized one alone", () => {
+  const dir = join(home, "turn-order");
+  const journal = new Journal(dir);
+  journal.queueDelta(textDelta("a"));
+  journal.append(draining("fence"));
+  // Control characters expand to six bytes each in the JSON line: over the batch bound.
+  journal.queueDelta(textDelta("\u0000".repeat(30_000)));
+  journal.queueDelta(textDelta("b"));
+  journal.queueDelta(textDelta("c"));
+  journal.flushDeltas();
+  expect(io.appends).toEqual([1, 1, 1, 2]);
+  expect(io.appendSizes.filter((bytes) => bytes > 128 * 1024)).toHaveLength(1);
+  expect(lines(dir).map((l) => l.seq)).toEqual([1, 2, 3, 4, 5]);
+  journal.close();
+});
+
+it("discards a deferred streamed batch if the journal changes owners before the flush", async () => {
+  const dir = join(home, "deferred-takeover");
+  let owned = true;
+  const published: number[] = [];
+  const journal = new Journal(dir, {
+    owned: () => owned,
+    onAppend: (message) => published.push(message.seq),
+  });
+  journal.append(draining("existing"));
+  const existing = readFileSync(join(dir, "journal.jsonl"), "utf8");
+  published.length = 0;
+
+  journal.queueDelta(textDelta("queued by the previous runner"));
+  owned = false;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  journal.close();
+
+  expect(readFileSync(join(dir, "journal.jsonl"), "utf8")).toBe(existing);
+  expect(journal.lastSeq).toBe(1);
+  expect(published).toEqual([]);
+});
+
 describe("Journal acks", () => {
   // The journal persists on a timer: fake, so time is exact and no timer outlives its test.
   beforeEach(() => {
@@ -245,7 +325,13 @@ describe("Journal acks", () => {
     journal.ack(1);
     journal.ack(3);
     journal.ack(4);
-    expect(io).toEqual({ bytes: 0, tearNextAppend: false, renames: [] });
+    expect(io).toEqual({
+      bytes: 0,
+      appendSizes: [],
+      appends: [],
+      tearNextAppend: false,
+      renames: [],
+    });
     expect(lines(dir)).toHaveLength(6);
     // At the next persist: four acked events, and rewriting the two left costs less.
     vi.advanceTimersByTime(250);

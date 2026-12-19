@@ -20,6 +20,7 @@ const LABELS: Record<SetupToolId, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
   kiro: "Kiro CLI",
+  pi: "Pi",
   gh: "GitHub CLI",
   glab: "GitLab CLI",
   git: "git",
@@ -58,6 +59,15 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         kind: "install",
         command: kiroInstallCommand(platform),
         url: "https://kiro.dev/docs/getting-started/installation/",
+      };
+    case "pi":
+      return {
+        kind: "install",
+        command:
+          platform === "win32"
+            ? 'powershell -c "irm https://pi.dev/install.ps1 | iex"'
+            : "curl -fsSL https://pi.dev/install.sh | sh",
+        url: "https://pi.dev",
       };
     case "gh":
       return {

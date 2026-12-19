@@ -43,6 +43,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
   kiro: "Kiro CLI",
+  pi: "Pi",
   fake: "Fake",
 };
 
