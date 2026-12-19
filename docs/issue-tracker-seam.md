@@ -46,7 +46,7 @@ migration below.
 | Comment fill | `apps/server/src/services/github/issues.ts:82` (`fillNewComments`) | Lists comments, strips CodeDen's marker, degrades to a count | Tracker `getComments` / `newComments` |
 | Issue diff → events | `apps/server/src/services/github/diff.ts` (`diffIssue`) | GitHub fields → `issue.opened/labeled/updated/commented` | Shared `TrackerSync` in Phase 2 |
 | Projection reads | `apps/server/src/services/github/store.ts:27` (`issues`), `:44` (`issue`) | SQLite over `github_issues` | `tracker_issues` in Phase 2 |
-| Sync wiring | `apps/server/src/services/github/github-service.ts:153` | Constructs `GithubSync` | Registry + per-tracker sync loop in Phase 2 |
+| Sync wiring | `apps/server/src/services/github/github-service.ts:160` | Constructs `GithubSync` | Registry + per-tracker sync loop in Phase 2 |
 
 The `issue.*` event payloads are in `packages/contracts/src/github.ts:316`; they carry the
 full projection row, so the event log is the source of truth the projections rebuild from.
@@ -66,7 +66,7 @@ full projection row, so the event log is the source of truth the projections reb
 | Label trust | `apps/server/src/services/factory/label-trust.ts:31`, `trust.ts:54` (`trustedLabels`) | `isGithubProject`, label applications | Tracker `labelApplications` (GitHub-only for now) |
 | Comment trust | `apps/server/src/services/factory/comment-trust.ts:45`, `:48`, `:51` | `isGithubProject`, `viewerLogin`, `commenters` | **Commenters migrated in Phase 1** |
 | Hold / release / split / lessons | `apps/server/src/services/factory/hold.ts:195`, `:112`, `:161`; `split.ts`; `lessons.ts` | Label and comment through `ctx.github` | **Migrated in Phase 1** through the same port methods |
-| Triage write | `apps/server/src/services/github/issues.ts:274` (`triageIssue`), service at `github-service.ts:302` | Labels, comments, closes, returns the projection | Phase 2: a composite of tracker `setLabels` + `comment` + `setStatus` |
+| Triage write | `apps/server/src/services/github/issues.ts:274` (`triageIssue`), service at `github-service.ts:313` | Labels, comments, closes, returns the projection | Phase 2: a composite of tracker `setLabels` + `comment` + `setStatus` |
 | Triage readers | `apps/server/src/services/orchestration/github-port.ts:27`, `orchestration/ports.ts:28`, MCP `apps/server/src/mcp/tools/pm/github.ts:56`, routes `apps/server/src/routes/github.ts:46`, `:56`, `:65` | `GithubPort` / `GithubService` | Phase 2: `IssuesPort` |
 
 Factory eligibility itself still requires a GitHub project
@@ -93,8 +93,8 @@ turns that into `requiresCodeHost` + `requiresTracker`.
 | Call site | file:line | Today | Under the seam |
 |---|---|---|---|
 | Queue contracts | `packages/contracts/src/github.ts:474-700` (query `:510`, entry `:594`, response `:641`) | Issue + PR entries in one list | Issue entries come from the tracker's projection in Phase 2; PR entries stay |
-| Queue service | `apps/server/src/services/github/github-service.ts:544` (`workQueue`) | Merges `github_issues` and `github_prs` pages | Same read model over `tracker_issues` in Phase 2 |
-| Project facet | `github-service.ts:676` (`workQueueProject`), `:941` (`factoryEligibility`) | `kind === "github"`, sync freshness | Capability flags + tracker sync status |
+| Queue service | `apps/server/src/services/github/github-service.ts:555` (`workQueue`) | Merges `github_issues` and `github_prs` pages | Same read model over `tracker_issues` in Phase 2 |
+| Project facet | `github-service.ts:687` (`workQueueProject`), `:941` (`factoryEligibility`) | `kind === "github"`, sync freshness | Capability flags + tracker sync status |
 | Row actions | `github-service.ts:732` (`sendWorkQueueItemToPm`), `:782` (`startWorkQueueFactoryItem`), `:818` (`workQueueEntryOrThrow`) | Reads GitHub projections, requires a GitHub project | Tracker entry reads |
 | Store queries | `apps/server/src/services/github/store.ts:79` (`queueIssues`), `:110` (`queuePrs`), `:143` (`queueCounts`), `:168` (`sessionsForQueue`) | SQL over GitHub tables | `tracker_issues` for the issue half |
 | Routes | `apps/server/src/routes/github.ts:93-105` | HTTP | Unchanged shape |
@@ -111,7 +111,7 @@ target: it moves with the projection (Phase 2), not with the port.
 | Triage inbox | `apps/server/src/services/github/triage-inbox.ts:57` | Resolves a triage note when its issue closes | Tracker close event |
 | Review inbox | `apps/server/src/services/github/review-inbox.ts` | PR reviews | Stays GitHub |
 | PM notices | `apps/server/src/services/orchestration/github-notices.ts:126` | PR notices with `linkedIssues` | Stays GitHub for PRs |
-| Session GitHub view | `github-service.ts:488` (`sessionGithub`) | Issue ref + PR | `IssueRef` in Phase 2 |
+| Session GitHub view | `github-service.ts:499` (`sessionGithub`) | Issue ref + PR | `IssueRef` in Phase 2 |
 
 The digest is therefore not a coupling point: it consumes factory items and inbox items, and
 the issue identity in them (`GitHubIssueRef`) is what Phase 2 generalises.
@@ -121,7 +121,7 @@ the issue identity in them (`GitHubIssueRef`) is what Phase 2 generalises.
 | Call site | file:line | Today | Under the seam |
 |---|---|---|---|
 | Project kind | `packages/contracts/src/entities/project.ts:127-128` | `github` \| `local` | `tracker` config (nullable) in Phase 2 |
-| GitHub connection | `github-service.ts:251` (`connection`), contracts `github.ts:18` | Token from `gh`/keychain, viewer login | Tracker `viewerLogin`; connection settings per tracker in Phase 2 |
+| GitHub connection | `github-service.ts:262` (`connection`), contracts `github.ts:18` | Token from `gh`/keychain, viewer login | Tracker `viewerLogin`; connection settings per tracker in Phase 2 |
 | Issue refs on sessions/items | `packages/contracts/src/common.ts:93` (`GitHubIssueRef`) | `{ number, url, title }` | `IssueRef` with `key` in Phase 2 |
 | Automations need GitHub | `apps/server/src/services/automations/sources.ts:296`, `templates.ts:152` | `requiresGithub` | `requiresCodeHost` + `requiresTracker` in Phase 2 |
 | MCP tools | `apps/server/src/mcp/tools/github/*.ts`, `mcp/tools/pm/github.ts` | GitHub-shaped requests | Same shapes over the port; rename in Phase 2 |
