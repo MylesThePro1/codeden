@@ -30,12 +30,24 @@ describe("Settings.appearance.language", () => {
 });
 
 describe("Settings.providers.disabled", () => {
-  it("defaults to none, round-trips provider ids and rejects malformed ones", () => {
-    expect(defaultSettings().providers.disabled).toEqual([]);
+  it("starts with Antigravity off, round-trips provider ids and rejects malformed ones", () => {
+    expect(defaultSettings().providers.disabled).toEqual(["antigravity"]);
     const parsed = Settings.parse({ providers: { disabled: ["cursor", "antigravity"] } });
     expect(parsed.providers.disabled).toEqual(["cursor", "antigravity"]);
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    // Turning it on is just taking it off the list.
+    expect(Settings.parse({ providers: { disabled: [] } }).providers.disabled).toEqual([]);
     expect(() => Settings.parse({ providers: { disabled: ["Not A Provider"] } })).toThrow();
+  });
+});
+
+describe("Settings.providers.repositoryAgentConfig", () => {
+  it("defaults to off, and round-trips the person's allowance", () => {
+    expect(defaultSettings().providers.repositoryAgentConfig).toBe(false);
+    const on = Settings.parse({ providers: { repositoryAgentConfig: true } });
+    expect(on.providers.repositoryAgentConfig).toBe(true);
+    expect(Settings.parse(JSON.parse(JSON.stringify(on)))).toEqual(on);
+    expect(Settings.safeParse({ providers: { repositoryAgentConfig: "yes" } }).success).toBe(false);
   });
 });
 
