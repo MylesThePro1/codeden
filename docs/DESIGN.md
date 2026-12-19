@@ -398,6 +398,7 @@ defineTool({
 ```
 
 - **Scoping.** Each session gets an MCP bearer token encoding its role, project and session. The token is revoked when the session ends. Tools outside the caller's role aren't listed at all.
+- **Annotations.** Every tool a PM or the orchestrator sees declares MCP `annotations` for what it really does, all four explicitly (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`): read-only tools say so, and mutating ones say whether they can destroy state and how far they reach. Clients that gate a call on them read them as hints (Cursor's `ask` mode refuses tools that don't say they only read, #732); they are never a permission, since the role check and the provider policy still decide what runs. A test pins each tool's hints to its effect (`apps/server/test/mcp-tool-annotations.test.ts`).
 - **Tool loading.** A small set of core tools is always loaded; the rest are deferred behind tool search so large tool sets don't fill the context window.
 - **Situational-awareness tools** (§8.4) are core tools for the orchestrator and PMs and are always loaded.
 - **Initial tool set** (to be extended):
