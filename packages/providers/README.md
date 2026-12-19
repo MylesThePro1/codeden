@@ -9,10 +9,11 @@ Provider adapters behind one normalized interface (`ProviderAdapter` / `Provider
 | `opencode` | A private `opencode serve --stdio` per session, v2 HTTP API + SSE events | Tested with OpenCode 2.2.7 (minimum 2.2.0); route types in `src/opencode/protocol.ts` |
 | `cursor` | The Cursor CLI's ACP server (`agent acp`), one per session, through the generic ACP client in `src/acp/` | Agent Client Protocol version 1, typed by hand in `src/acp/protocol.ts`; Cursor's extensions in `src/cursor/extensions.ts` |
 | `antigravity` | Antigravity CLI through `agy acp --process-per-session` | 1.5.30+ for MCP token and permission fixes |
+| `kiro` | Kiro CLI through its ACP server (`kiro-cli acp --agent-engine=v3`) | 3.0.0+ (the V3 harness); needs a signed-in Kiro CLI |
 | `fake` | Scripted, deterministic | Demos and tests |
 | `replay` | Plays back recorded fixtures | Contract tests; never spawns a CLI |
 
-`getProvider(id)` / `listProviders()` return the built-in real adapters. Each adapter except Cursor and Antigravity CLI also exposes `utilityModel()` for tool-less one-shots (§7.4). `ApprovalBroker` and the risky-action classifier (`src/policy/`) are provider-neutral.
+`getProvider(id)` / `listProviders()` return the built-in real adapters. Each adapter except Cursor, Antigravity CLI and Kiro CLI also exposes `utilityModel()` for tool-less one-shots (§7.4). `ApprovalBroker` and the risky-action classifier (`src/policy/`) are provider-neutral.
 
 ## Scripts
 
@@ -38,11 +39,14 @@ The SDK is not redistributed in the published `codeden` package. `loadClaudeSdk(
 
 ## Autonomy mapping (§11.2)
 
-| Level | Claude | Codex | OpenCode / Cursor / Antigravity CLI |
+| Level | Claude | Codex | OpenCode / Cursor / Antigravity CLI / Kiro CLI |
 |---|---|---|---|
 | supervised | `default` + PreToolUse hook forces every edit/command to ask | `untrusted`, workspace-write sandbox | every edit and command goes to the user |
 | auto | `acceptEdits` + hook asks only when the classifier flags a call | `on-request`, workspace-write, network off | only calls the classifier flags go to the user |
-| full | `bypassPermissions` + hook asks only for writes outside the worktree | `never`, workspace-write, network on | only writes outside the worktree go to the user |
+| full | `bypassPermissions` + hook asks only for writes outside the worktree | `on-request`, workspace-write, network on | only writes outside the worktree go to the user |
+| unrestricted | `bypassPermissions`; the hook never asks and still denies the hard refusals | `on-request`, workspace-write, network on; every request is approved except the hard refusals, which are declined | every request is approved except the hard refusals |
+
+`unrestricted` is opt-in only, never a default. It never asks, but it does not approve everything: `refusesAtUnrestricted` (`src/policy/assessment.ts`) keeps CodeDen's own home and credentials, agent CLIs' logins, agents' own allow-lists, secrets access and unjudgeable command lines as refusals. Everything it does approve is recorded as a completed approval with `autoApproved` (the audit trail). Subagents inherit the level: provider-internal ones (Claude Task subagents, Codex spawned threads, OpenCode child sessions) go through the parent session's policy, and CodeDen delegate children are capped at their parent's level (`minAutonomy`).
 
 OpenCode has no OS sandbox. Its sessions get permission rules that make every `edit`, `shell`, `external_directory` and `webfetch` call ask (`SESSION_PERMISSIONS`), and `OpenCodePolicy` decides each ask with the same classifier as Claude: approved on the spot, refused with a reason, or shown to the user. Because the rules never change, an autonomy change applies from the next tool call (`liveAutonomy`). Read-only roles and the `read_only` level refuse edits and run only read-only commands (`readOnlyCommandDenial`).
 
@@ -87,9 +91,9 @@ OpenCode has no OS sandbox. Its sessions get permission rules that make every `e
 - **`/` commands and skills** (`src/opencode/commands.ts`). The server's own terminal UI parses slash commands, so its HTTP API takes prompt text as plain text. The session lists `GET /api/command` (`{ name, description? }`) and `GET /api/skill` (`{ id, name, description?, autoinvoke?, path, content }`), both with `?location[directory]=<worktree>`, on start and again on `command.updated` / `skill.updated`: a location's lists load in the background, so the first answer often holds the built-ins only. They are reported as `session.updated { commands }` (commands with `kind: "command"`, then skills by `id` with `kind: "skill"`). `/<name> <args>` (split as OpenCode's composer does: at the first space, tab or newline) goes to `POST /api/session/:id/command` `{ name, text: <args>, files? }` (204 once the expanded prompt is queued; the execution then runs like a prompt's) when `<name>` is a listed command, or to `POST /prompt` with `skills: [{ id, mention: { start, end, text } }]` (the text as typed) when it is a listed skill; a command wins over a skill of its name. Anything else is a plain prompt. 404 `CommandNotFoundError` and 500 `CommandExecutionError` (`{ _tag, command, message }`) become a failed turn with the user's message on it. `autoinvoke: false` only stops the model from loading a skill by itself, so those are listed too. Shapes checked against OpenCode 2.3.2's `/openapi.json` and its server.
 - **Not wired up yet:** OpenCode's revert (rollback), fork and the `plan` agent (plan mode), so those capabilities are `false`.
 
-**ACP (`src/acp/`), Cursor (`src/cursor/`) and Antigravity CLI (`src/antigravity/`)**
+**ACP (`src/acp/`), Cursor (`src/cursor/`), Antigravity CLI (`src/antigravity/`) and Kiro CLI (`src/kiro/`)**
 
-- **Generic client.** `AcpSession` takes an `AcpAgentSpec` (command arguments, auth method, mode ids, vendor extensions); nothing in `src/acp/` knows about Cursor or Antigravity CLI. An agent's own conventions plug in through `AcpExtensions`: vendor methods (`request`, `notification`), `toolCall` (what its `_meta` says about a tool call: an MCP identity or a command's folder) and `permission` (its own answer to a permission request). Messages are JSON-RPC 2.0 with `jsonrpc: "2.0"`, one per line; the agent's logs on stderr are kept as a short tail for errors only.
+- **Generic client.** `AcpSession` takes an `AcpAgentSpec` (command arguments, auth method, mode ids, vendor extensions); nothing in `src/acp/` knows about Cursor, Antigravity CLI or Kiro CLI. An agent's own conventions plug in through `AcpExtensions`: vendor methods (`request`, `notification`), `toolCall` (what its `_meta` says about a tool call: an MCP identity or a command's folder) and `permission` (its own answer to a permission request). Messages are JSON-RPC 2.0 with `jsonrpc: "2.0"`, one per line; the agent's logs on stderr are kept as a short tail for errors only.
 - **Resume replays history.** `session/load` streams the whole conversation as `session/update`s before it answers. The mapper drops updates outside a turn, so the replay never reaches the transcript.
 - **Permissions.** Options are picked by `kind`, never by id: `allow_once` or `reject_once`. `allow_always` would save a rule in the agent's own settings, so `allow_session` stays in `AcpPolicy`. A cancelled turn must answer `{ outcome: "cancelled" }`.
 - **Titles are the agent's.** Only `other` calls can be MCP calls (`mcpOf`): a command titled `codeden-x; rm -rf ~` is still a command, so CodeDen's trusted-server rule never covers it.
@@ -101,6 +105,8 @@ OpenCode has no OS sandbox. Its sessions get permission rules that make every `e
 - **Antigravity CLI** checks `agy login --status` and reuses the cached login without ACP authentication. Use `agy login` to sign in. The adapter checks permission settings and requests `default` or `plan` before any turn.
 - **Account models** arrive with the first session. The ACP client sets the model before its `thought_level` and refreshes the available choices on configuration changes.
 - **Antigravity tests** use a scripted ACP agent in `test/fixtures/fake-antigravity/`.
+- **Kiro CLI** reuses `kiro-cli`'s own sign-in (`whoami`) and never sends ACP `authenticate`, so a background probe can't start its browser login. It runs the V3 harness (`--agent-engine=v3`) for the standard permission options and the `model` / `effortLevel` config options. MCP identities come from `_meta.kiro.mcpTool` (V3 envelope) or the legacy `mcpToolIdentity`; annotations are hints and are not trusted. Its saved permission rules (`~/.kiro/settings/permissions.yaml`, agent `allowedTools`) trigger a first-turn warning, and writes to them ask at every level.
+- **Kiro tests** use a scripted ACP agent in `test/fixtures/fake-kiro/`.
 
 ## Image generation (`src/image/`, §12.5)
 

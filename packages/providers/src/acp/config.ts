@@ -9,20 +9,32 @@ import type {
 
 /**
  * What the agent said it supports in `initialize`: images, `session/load`, HTTP MCP servers,
- * and subagents as child sessions (only reported to clients that opted in).
+ * subagents as child sessions (only reported to clients that opted in), and the session
+ * lifecycle requests (`resume`, `close`, `additionalDirectories`).
  */
 export function agentCan(
   info: AcpInitializeResult,
-  what: "images" | "load" | "http" | "subagents",
+  what: "images" | "load" | "http" | "subagents" | "resume" | "close" | "additionalDirectories",
 ): boolean {
   const caps = info.agentCapabilities;
   if (what === "images") return caps?.promptCapabilities?.image === true;
   if (what === "load") return caps?.loadSession === true;
-  if (what === "subagents") {
-    const flag = caps?.sessionCapabilities?.subagents;
-    return flag === true || (typeof flag === "object" && flag !== null);
-  }
-  return caps?.mcpCapabilities?.http === true;
+  if (what === "http") return caps?.mcpCapabilities?.http === true;
+  const sessions = caps?.sessionCapabilities;
+  return marker(
+    what === "subagents"
+      ? sessions?.subagents
+      : what === "resume"
+        ? sessions?.resume
+        : what === "close"
+          ? sessions?.close
+          : sessions?.additionalDirectories,
+  );
+}
+
+/** A support marker: `true` in early version 1, an object (even `{}`) later and in version 2. */
+function marker(value: unknown): boolean {
+  return value === true || (typeof value === "object" && value !== null);
 }
 
 /** Why some MCP servers are missing from a session, if any are. */

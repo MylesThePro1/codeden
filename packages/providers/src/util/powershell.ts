@@ -29,6 +29,19 @@ export function systemPowershell(env: NodeJS.ProcessEnv = process.env): string |
   return existsSync(file) ? file : undefined;
 }
 
+/** The first folder on PATH that holds `name`, as a full path; undefined when none does. */
+export function onPath(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const dirs = (value(env, "Path") ?? "")
+    .split(";")
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+  for (const dir of dirs) {
+    const file = path.join(dir, name);
+    if (existsSync(file)) return file;
+  }
+  return undefined;
+}
+
 /**
  * The PowerShell to run Windows commands with (#15): the copy Windows ships, from %SystemRoot%
  * (a launcher can pass a PATH without PowerShell's folder), then `powershell.exe` on PATH,
@@ -37,15 +50,9 @@ export function systemPowershell(env: NodeJS.ProcessEnv = process.env): string |
 export function powershell(env: NodeJS.ProcessEnv = process.env): string {
   const system = systemPowershell(env);
   if (system) return system;
-  const dirs = (value(env, "Path") ?? "")
-    .split(";")
-    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
-    .filter(Boolean);
   for (const name of ["powershell.exe", "pwsh.exe"]) {
-    for (const dir of dirs) {
-      const file = path.join(dir, name);
-      if (existsSync(file)) return file;
-    }
+    const found = onPath(name, env);
+    if (found) return found;
   }
   throw new Error(
     "PowerShell was not found (looked in %SystemRoot%, then PATH for powershell.exe and pwsh.exe)",

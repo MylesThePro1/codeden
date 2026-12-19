@@ -1,0 +1,2 @@
+#!/bin/sh
+# Fixture wrapper: detection only checks that it exists.

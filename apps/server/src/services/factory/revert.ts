@@ -377,6 +377,10 @@ async function reviseAfterRevert(
     failureKind: null,
     // A stop recorded before it merged (`stops.ts`) is over: the builder is told to carry on.
     stop: null,
+    // The merged PR was reverted and can't be reused: the replacement the builder opens becomes
+    // the item's (`progress.ts`). Left linked, the old merged PR would finish the item from
+    // `owned.ts` if the builder stopped before opening one.
+    pr: null,
     note: `Revise round ${n} after the revert: CI on ${branch} failed after #${prNumber} merged${failed.length ? ` (${failed.join(", ")})` : ""}; reverted in${revertPr || " a revert"}`,
     // The reverted merge's record (`mergeSha`, `mergedAt`, `mergePath`) stays until it merges
     // again, so the figures and the digest still count that merge and its revert (`stats.ts`).

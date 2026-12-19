@@ -6,6 +6,7 @@ import {
   InboxItem,
   type ItemRecord,
   inboxAttempts,
+  MemoryEntry,
   Project,
   Session,
   type Thread,
@@ -18,6 +19,7 @@ import type {
   automations,
   inboxItems,
   items,
+  memoryEntries,
   projectGroupMemoryEntries,
   projects,
   sessions,
@@ -31,6 +33,7 @@ type ProjectRow = typeof projects.$inferSelect;
 type SessionRow = typeof sessions.$inferSelect;
 type InboxRow = typeof inboxItems.$inferSelect;
 type RunRow = typeof automationRuns.$inferSelect;
+type MemoryRow = typeof memoryEntries.$inferSelect;
 type AutomationRow = typeof automations.$inferSelect;
 
 export function projectToRow(p: Project): ProjectRow {
@@ -63,6 +66,7 @@ export function projectToRow(p: Project): ProjectRow {
     pinned: p.pinned,
     sortOrder: p.sortOrder,
     github: p.kind === "github" ? p.github : null,
+    bitbucket: p.kind === "bitbucket" ? p.bitbucket : null,
     remoteWarning: p.remoteWarning ?? null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -71,13 +75,15 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, factoryLimits, remoteWarning, executionBackend, groupSharing, ...rest } = r;
+  const { github, bitbucket, factoryLimits, remoteWarning, executionBackend, groupSharing, ...rest } =
+    r;
   return Project.parse({
     ...rest,
     groupSharing: groupSharing ?? undefined,
     execution: { backend: executionBackend },
     factoryLimits: factoryLimits ?? undefined,
     ...(r.kind === "github" ? { github } : {}),
+    ...(r.kind === "bitbucket" ? { bitbucket } : {}),
     ...(remoteWarning ? { remoteWarning } : {}),
   });
 }
@@ -120,6 +126,14 @@ export function inboxToRow(i: InboxItem): InboxRow {
 
 export function rowToInbox(r: InboxRow): InboxItem {
   return InboxItem.parse(r);
+}
+
+export function memoryToRow(e: MemoryEntry): MemoryRow {
+  return { ...e, modelId: e.modelId ?? null, decidedAt: e.decidedAt ?? null };
+}
+
+export function rowToMemory(r: MemoryRow): MemoryEntry {
+  return MemoryEntry.parse(r);
 }
 
 export function automationToRow(a: Automation): AutomationRow {

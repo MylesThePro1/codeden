@@ -7,7 +7,7 @@ import type {
   RunnerEvent,
   RunnerStream,
 } from "@codeden/contracts";
-import { defaultShell } from "@codeden/providers";
+import { defaultShell, shellArgs } from "@codeden/providers";
 import type * as NodePty from "node-pty";
 import { CommandError } from "../errors";
 import { cwdMissing } from "../git/exec";
@@ -109,7 +109,9 @@ export class TerminalHost {
       throw new CommandError("pty_exists", `Terminal ${cmd.ptyId} already exists`);
     }
     if (!existsSync(cmd.cwd)) throw cwdMissing(cmd.cwd);
-    const pty = ptyModule.spawn(cmd.shell ?? defaultShell(), cmd.args ?? [], {
+    // The terminal is interactive: PowerShell keeps the user's profile, as a real terminal.
+    const shell = cmd.shell ?? defaultShell();
+    const pty = ptyModule.spawn(shell, cmd.args ?? shellArgs(shell), {
       name: "xterm-256color",
       cols: cmd.cols,
       rows: cmd.rows,

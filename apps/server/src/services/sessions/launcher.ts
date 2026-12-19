@@ -1,24 +1,34 @@
 import { existsSync, mkdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
+  adaptiveStartBudgetMs,
   type McpServerConfig,
   type Project,
+  remainingStartBudgetMs,
   type Session,
   SessionOptions,
+  StartLatencyWindow,
+  startTimeoutDetail,
   type TokenSaverSettings,
   tokenSaverLevel,
   type UserInput,
   type WorkspaceRequest,
+  worktreeLinkMessage,
 } from "@codeden/contracts";
 import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
+import { linkedComponent } from "../../paths";
+import { projectSkillsNote } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
+import type { DecisionsService } from "../decisions";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectGroupsService } from "../orchestration/project-groups";
+import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -36,6 +46,7 @@ import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
 import type { SessionRepo } from "./repo";
+import { repoMapNote } from "./repo-map";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { clearStartStep, setStartStep } from "./start-progress";
@@ -63,8 +74,14 @@ export interface LauncherDeps extends RunnerDeps {
    * own screenshots without asking (`SessionOptions.artifactsDir`, §11.2).
    */
   artifacts?: Pick<ArtifactService, "sessionDir">;
-  /** `<home>/wt`: worktrees live in `wt/<project>/<session>` (§6). */
-  worktreesDir: string;
+  /**
+   * Where new worktrees go (`<home>/wt` by default, #172): `wt/<project>/<session>`
+   * under the resolved folder. A function reads the live setting, so a change
+   * applies to the next allocation without a restart.
+   */
+  worktreesDir: string | (() => string);
+  /** Every managed workspaces root (#172), sent with local sessions' options. */
+  worktreeRoots?: () => readonly string[];
   /** `<home>/orchestrator`: the orchestrator's working directory (§8.1). */
   orchestratorDir: string;
   /** Issues the per-session MCP token handed to the agent (§8.3). */
@@ -82,15 +99,35 @@ export interface LauncherDeps extends RunnerDeps {
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
+   * A project's durable memory note (#84), read at session start so a new session recalls what
+   * earlier sessions in the same project approved; null (or absent) starts it as before.
+   */
+  projectMemory?: (projectId: string) => string | null;
+  /**
    * Idle suspension (#99, `Settings.sessions.providerIdle*`): minutes a session's process is
    * kept idle, and the roles never suspended. Absent: the runner's own defaults stand.
    */
   idleSuspend?: () => { minutes: number; exemptRoles: readonly string[] };
   /**
+   * The env vars of a registered ACP agent (Settings → Providers), by provider id: their
+   * names are in settings, their values in the OS keychain. Returned for the agent process
+   * only, never written down. Absent: no ACP agents.
+   */
+  acpEnv?: (providerId: string) => Promise<Record<string, string> | undefined>;
+  /**
    * How many sessions may open at once per runner (#5). Shared with the utility jobs, which
    * yield while the machine is busy.
    */
   startSlots?: StartSlots;
+  /**
+   * Pins the `session.start` budget (#114): tests set it so a timeout is quick. Without
+   * it the budget is adaptive - floor {@link START_BUDGET_FLOOR_MS}, cap
+   * {@link START_BUDGET_CAP_MS}, grown by measured start latency, starts active/waiting
+   * on the runner and core count, measured from when the start's slot was taken.
+   */
+  startTimeoutMs?: number;
+  /** Owner decisions (#216) injected into every session's system prompt. */
+  decisions?: Pick<DecisionsService, "activeForSession">;
 }
 
 /**
@@ -116,11 +153,23 @@ export interface LaunchOptions {
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
 /**
- * How long the server waits for `session.start`. It outlasts the provider's own start limits
- * (20 s, then one longer 60 s wait on an overloaded machine, `OPENCODE_START_TIMEOUT_MS`), so a
- * merely slow start is never reported as a failed run (#5).
+ * The `session.start` budget floor and cap (#114): the budget is adaptive between them
+ * (measured start latency, slots active/waiting on the runner, cores) and its clock starts
+ * when the start's slot is taken — queue time behind other boots never charges against it.
+ * The floor outlasts the runner's own open budget, so the runner's step/elapsed verdict
+ * normally lands first; a merely slow start is never reported as a failed run (#5).
  */
-const START_TIMEOUT_MS = 3 * 60_000;
+export const START_BUDGET_FLOOR_MS = 5 * 60_000;
+export const START_BUDGET_CAP_MS = 15 * 60_000;
+
+/** A start whose session was stopped (or archived) while it waited or prepared: not a failure. */
+class StartCancelled extends Error {
+  readonly code = "start_cancelled";
+  constructor(sessionId: string) {
+    super(`Start of ${sessionId} cancelled: the session was stopped`);
+    this.name = "StartCancelled";
+  }
+}
 /**
  * `session.start` refusals after which no provider process of the session runs on the runner:
  * it was neither hosted nor being opened (those answer `session_exists`), and this open failed.
@@ -135,6 +184,8 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
  */
 export class SessionLauncher {
   private readonly slots: StartSlots;
+  /** Measured `session.start` durations: the latency signal for the next start's budget. */
+  private readonly startLatencies = new StartLatencyWindow();
 
   constructor(private readonly deps: LauncherDeps) {
     this.slots = deps.startSlots ?? new StartSlots();
@@ -148,6 +199,12 @@ export class SessionLauncher {
     try {
       await this.start(sessionId, opts);
     } catch (error) {
+      // Stopped while it waited or prepared (here or on the runner): the stop already
+      // said so; no failure, no inbox item, and nothing was opened (#114).
+      if (error instanceof StartCancelled || runnerErrorCode(error) === "cancelled") {
+        this.deps.log?.(`session ${sessionId}: start cancelled`);
+        return;
+      }
       // A runner that is draining (an upgrade or shutdown is finishing its turns) or not
       // connected yet takes no new work. The start waits in the queue for it, with backoff,
       // instead of failing: the runner comes back and the session starts then (#27).
@@ -305,6 +362,8 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
     const release = await this.takeStartSlot(runner, sessionId);
+    // The start's budget clock begins here, at its slot: queue time is not charged (§114).
+    const bootBegan = Date.now();
     try {
       setStartStep(repo, sessionId, "workspace");
       const runnerEnv = await this.credentials(runner, session);
@@ -359,6 +418,8 @@ export class SessionLauncher {
       }));
       const brief = this.pendingBrief(sessionId);
       const input = brief ? withHandoffBrief(brief, opts.input) : opts.input;
+      // Stopped while it queued or prepared: never send the start (#114).
+      this.throwIfStopped(sessionId);
       setStartStep(repo, sessionId, "opening");
       const result = await this.open(
         runner,
@@ -371,6 +432,7 @@ export class SessionLauncher {
         },
         withSetupNote(input, ws.setupNote),
         runnerEnv,
+        bootBegan,
       );
       if (brief) this.briefDelivered(sessionId);
       repo.update(sessionId, (s) => ({
@@ -383,6 +445,17 @@ export class SessionLauncher {
       release();
       clearStartStep(repo, sessionId);
     }
+  }
+
+  /**
+   * A session stopped (or archived) while its start queued for a slot or prepared its
+   * workspace must never open (#114): checked at the last moment before `session.start`
+   * is sent. The runner cancels the same race one step later, while the open is in flight.
+   */
+  private throwIfStopped(sessionId: string): void {
+    const current = this.deps.repo.find(sessionId)?.session;
+    if (current && (current.status === "stopped" || current.archivedAt))
+      throw new StartCancelled(sessionId);
   }
 
   /**
@@ -409,6 +482,16 @@ export class SessionLauncher {
    * now, ahead of `input`.
    */
   async resume(session: Session, input?: UserInput): Promise<void> {
+    try {
+      await this.resumeInner(session, input);
+    } catch (error) {
+      // Stopped while queued/preparing (see `throwIfStopped`): a silent no-open, not a failure.
+      if (error instanceof StartCancelled) return;
+      throw error;
+    }
+  }
+
+  private async resumeInner(session: Session, input?: UserInput): Promise<void> {
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
     if (unprepared) {
       await this.start(session.id, { ...unprepared, ...(input ? { input } : {}) });
@@ -429,13 +512,21 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, session.id);
     await this.requireRunner(runner);
     const release = await this.takeStartSlot(runner, session.id);
+    const bootBegan = Date.now();
     try {
       setStartStep(this.deps.repo, session.id, "workspace");
       const { session: current, setupNote } = await this.restoreWorktree(session);
       const brief = this.pendingBrief(session.id);
       const first = brief ? withHandoffBrief(brief, input) : input;
+      this.throwIfStopped(session.id);
       setStartStep(this.deps.repo, session.id, "opening");
-      const result = await this.open(runner, current, withSetupNote(first, setupNote));
+      const result = await this.open(
+        runner,
+        current,
+        withSetupNote(first, setupNote),
+        undefined,
+        bootBegan,
+      );
       if (brief) this.briefDelivered(session.id);
       this.deps.repo.update(session.id, (s) => ({
         ...s,
@@ -558,6 +649,23 @@ export class SessionLauncher {
     this.deps.inbox.raiseRunFailed(session, key, message);
   }
 
+  /**
+   * The env a session's agent process gets: sandbox credentials (given, or fetched for a
+   * runner that needs them), plus the keychain values of a registered ACP agent's env vars.
+   * Undefined when neither applies. The ACP values are handed to the process only, never
+   * stored.
+   */
+  private async sessionEnv(
+    runner: RunnerPort,
+    session: Session,
+    supplied?: Record<string, string>,
+  ): Promise<Record<string, string> | undefined> {
+    const credentials = supplied ?? (await this.credentials(runner, session));
+    const acp = await this.deps.acpEnv?.(session.provider);
+    if (!credentials && !acp) return undefined;
+    return { ...credentials, ...acp };
+  }
+
   private async credentials(runner: RunnerPort, session: Session) {
     if (!clonesWorkspaces(runner)) return undefined;
     const remote = runner.providers().find((p) => p.id === session.provider)?.capabilities;
@@ -601,8 +709,9 @@ export class SessionLauncher {
     session: Session,
     input: UserInput | undefined,
     supplied?: Record<string, string>,
+    bootBegan: number = Date.now(),
   ) {
-    const env = supplied ?? (await this.credentials(runner, session));
+    const env = await this.sessionEnv(runner, session, supplied);
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,
@@ -613,6 +722,22 @@ export class SessionLauncher {
     this.markVendorHistory(runner, session);
     session = this.repairModel(runner, session);
     const turnsBefore = this.deps.repo.turnCount(session.id);
+    // Adaptive, queue-aware budget (#114): sized from measured `session.start` latency,
+    // the slots active and waiting on this runner, and the core count; its clock runs
+    // from the slot being taken (`bootBegan`), so queue time is not charged against it.
+    // The same remaining budget goes to the runner, whose own open watchdog is slightly
+    // shorter, so its step/elapsed verdict normally lands first.
+    const pinned = this.deps.startTimeoutMs;
+    const budgetMs = adaptiveStartBudgetMs({
+      floorMs: pinned ?? START_BUDGET_FLOOR_MS,
+      capMs: pinned ?? START_BUDGET_CAP_MS,
+      measuredP95Ms: this.startLatencies.p95(),
+      activeStarts: this.slots.activeFor(slotKey(runner)),
+      waitingStarts: this.slots.waitingFor(slotKey(runner)),
+      cores: availableParallelism(),
+    });
+    const timeoutMs = remainingStartBudgetMs(budgetMs, Date.now() - bootBegan);
+    const openBegan = Date.now();
     try {
       const result = await runner.request(
         {
@@ -624,14 +749,29 @@ export class SessionLauncher {
             ...(env ? { env } : {}),
           },
           input,
+          timeoutMs,
         },
-        START_TIMEOUT_MS,
+        timeoutMs,
       );
+      this.startLatencies.push(Date.now() - openBegan);
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
       return result;
     } catch (error) {
       const code = runnerErrorCode(error);
+      // A start the runner did not answer in its budget says which step, how long and
+      // what it gave up with (#114) — appended to the runner's own words, code intact,
+      // so the unanswered-start recording below still recognizes it.
+      if (unansweredCode(error) && error instanceof Error && !error.message.includes("step=")) {
+        const detail = startTimeoutDetail({
+          step: "opening",
+          elapsedMs: Date.now() - openBegan,
+          budgetMs: timeoutMs,
+          attempt: 1,
+          maxAttempts: 1,
+        });
+        error.message += ` (${detail}; retry: start the session again — it continues the same session)`;
+      }
       if (token && code === "session_exists") this.deps.tokens.revoke(token);
       if (token && NOTHING_RUNS.has(code ?? "")) this.deps.tokens.revokeSession(session.id);
       if (unansweredCode(error) && this.deps.repo.turnCount(session.id) > turnsBefore) {
@@ -716,6 +856,7 @@ export class SessionLauncher {
         ? {}
         : {
             codedenHome: this.deps.home,
+            codedenWorktreeRoots: worktreeRootsOf(this.deps),
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
           }),
       mcpServers,
@@ -764,14 +905,46 @@ export class SessionLauncher {
   private systemPrompt(session: Session, project: Project | null): string {
     const group = project ? (this.deps.groups?.().promptMemoryGroup(project.id) ?? null) : null;
     const base = codedenSystemPrompt(session, project, group);
+    // Durable project memory (#84) rides the base prompt: it only has to reach the first
+    // prompt, unlike the token saver note, which must hold for the whole conversation.
+    const memory = session.projectId ? this.deps.projectMemory?.(session.projectId) : null;
+    const skills = projectSkillsNote(session.cwd);
+    // The repository map is opt-in per project: it costs time at every start (measured in
+    // `docs/competitive-gaps.md` §13), so only a project that asked for it pays.
+    const map =
+      session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
+        ? repoMapNote(session.cwd)
+        : null;
+    const withMemory = [base, memory, skills, map].filter(Boolean).join("\n\n");
+    const decisions = this.decisionsPrompt(session.projectId);
+    const withDecisions = decisions ? `${withMemory}\n\n${decisions}` : withMemory;
     const settings = this.deps.tokenSaver?.();
-    if (!settings) return base;
+    if (!settings) return withDecisions;
     const provider = runnerForSession(this.deps, session.id)
       .providers()
       .find((p) => p.id === session.provider);
-    if (!provider?.capabilities.systemPrompt) return base;
+    if (!provider?.capabilities.systemPrompt) return withDecisions;
     const note = tokenSaverNote(tokenSaverLevel(settings, session.role, session.projectId));
-    return note ? `${base}\n\n${note}` : base;
+    return note ? `${withDecisions}\n\n${note}` : withDecisions;
+  }
+
+  /**
+   * Owner decisions active for this session (#216): global + this project, newest per topic.
+   * Injected at start/resume; a running session sees updates on its next resume/restart.
+   */
+  private decisionsPrompt(projectId: string | null): string | null {
+    const active = this.deps.decisions?.activeForSession(projectId) ?? [];
+    if (active.length === 0) return null;
+    const lines = active.map((d) => {
+      const scope = d.scope.kind === "global" ? "global" : "this project";
+      return `- [${scope}] ${d.topic}: ${d.body}`;
+    });
+    return [
+      "## Owner decisions",
+      "",
+      "Follow these decisions. They were recorded by the owner; a newer decision on the same topic replaces an older one. Do not ignore, edit, or delete them.",
+      ...lines,
+    ].join("\n");
   }
 
   /** This role's idle-suspension threshold in ms (0: exempt, or the setting is off). */
@@ -876,10 +1049,17 @@ export class SessionLauncher {
         throw new ServiceError(400, "workspace_missing", `Folder not found: ${req.path ?? ""}`);
       }
     }
+    const worktreesDir = worktreesDirOf(this.deps);
+    if (req.mode === "worktree") {
+      // A linked configured folder (#172) would put git on another drive while
+      // the stored path names the link; refuse it here with the reason.
+      const linked = linkedComponent(worktreesDir, this.deps.home);
+      if (linked) throw new ServiceError(400, "worktrees_linked", worktreeLinkMessage(linked));
+    }
     const path =
       req.mode === "existing"
         ? (req.path as string)
-        : join(this.deps.worktreesDir, project.slug, session.id.slice(0, 8));
+        : join(worktreesDir, project.slug, session.id.slice(0, 8));
     const branch =
       req.branch ??
       (req.mode === "worktree"
@@ -931,6 +1111,14 @@ export class SessionLauncher {
 /** Start slots are per machine: the runner that will host the agent. */
 function slotKey(runner: RunnerPort): string {
   return runner.runnerId() ?? "home";
+}
+
+function worktreesDirOf(deps: LauncherDeps): string {
+  return typeof deps.worktreesDir === "function" ? deps.worktreesDir() : deps.worktreesDir;
+}
+
+function worktreeRootsOf(deps: LauncherDeps): string[] {
+  return deps.worktreeRoots ? [...deps.worktreeRoots()] : [worktreesDirOf(deps)];
 }
 
 function plain(cwd: string): PreparedWorkspace {

@@ -2,6 +2,7 @@ import type {
   ModelInfo,
   ProviderCapabilities,
   ProviderStatus,
+  RouterRuntime,
   SessionOptions,
 } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
@@ -106,6 +107,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private probing: Promise<OpenCodeProbe> | undefined;
   /** One utility model per adapter, so its shared server serves every small job. */
   private utility: OpenCodeUtilityModel | undefined;
+  /** The user's routers, pushed by the server (`provider.configure`). */
+  private routers: readonly RouterRuntime[] = [];
   /** Lists made with a project's own config (#643), per project. */
   private readonly projectLists = new OpenCodeProjectModels({
     probe: async (exe, projectConfig) =>
@@ -141,6 +144,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   capabilities(): ProviderCapabilities {
     return { ...capabilities };
+  }
+
+  /**
+   * The user's routers as custom providers. Their models join the list on the next probe, so
+   * the per-project lists (made with each project's own config) are dropped as well.
+   */
+  configureRouters(routers: readonly RouterRuntime[]): void {
+    this.routers = routers;
+    this.projectLists.clear();
   }
 
   models(): ModelInfo[] {
@@ -181,7 +193,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return { ...listed, models: withDataPolicy(OPENCODE_PROVIDER_ID, listed.models) };
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(
+    opts: SessionOptions,
+    ctx?: { signal?: AbortSignal },
+  ): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
@@ -199,12 +214,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const id = model ?? list.find((m) => m.isDefault)?.id;
         return list.find((m) => m.id === id)?.contextWindow;
       },
+      routers: () => this.routers,
       ...(this.options.databaseRetryDelaysMs
         ? { databaseRetryDelaysMs: this.options.databaseRetryDelaysMs }
         : {}),
       ...(this.options.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.options.requestTimeoutMs }
         : {}),
+      ...(ctx?.signal ? { signal: ctx.signal } : {}),
     });
     try {
       await session.start();
@@ -224,6 +241,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(this.options.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.options.requestTimeoutMs }
         : {}),
+      routers: () => this.routers,
     });
     return this.utility;
   }
@@ -231,6 +249,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private probeOptions(projectConfig?: Record<string, unknown>) {
     return {
       timeoutMs: this.options.probeTimeoutMs,
+      routers: this.routers,
       ...(projectConfig ? { projectConfig } : {}),
       ...(this.options.catalog ? { catalog: this.options.catalog } : {}),
     };

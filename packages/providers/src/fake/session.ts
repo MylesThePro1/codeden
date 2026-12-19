@@ -12,9 +12,9 @@ import {
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
-import type { FakeProviderOptions } from "./adapter";
 import { compactFailureIn, type FakeCompactFailure, runCompaction } from "./compact";
 import { fakeMcpInput, fakeMcpResult } from "./mcp-result";
+import type { FakeProviderOptions } from "./options";
 import { type FakeTurn, proposePlan } from "./plan";
 
 class Interrupted extends Error {}
@@ -319,7 +319,8 @@ export class FakeSession implements ProviderSession {
       const asks =
         !readOnly &&
         (this.fake.approval || prompt.includes("[approval]")) &&
-        this.autonomy !== "full";
+        this.autonomy !== "full" &&
+        this.autonomy !== "unrestricted";
       const approved = asks ? await this.approval(turn) : true;
       if (approved && !readOnly) await this.commandToolCall(turn);
       if (this.fake.subagent || prompt.includes("[subagent]")) await this.subagent(turn);
@@ -426,6 +427,7 @@ export class FakeSession implements ProviderSession {
         status: allowed ? "completed" : "declined",
         decision,
         decidedBy: response.kind === "approval" ? (response.decidedBy ?? "user") : "user",
+        ...(response.kind === "approval" && response.actor ? { actor: response.actor } : {}),
       },
     });
     if (!allowed) {

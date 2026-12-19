@@ -38,9 +38,11 @@ import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
+import { expandProjectSkill } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -101,6 +103,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   tokens: Pick<McpTokenStore, "revokeSession">;
   /** Writes the summary in a handoff's brief (§7.4); without it the brief quotes the last reply. */
   utility?: Pick<UtilityService, "handoffSummary">;
+  /**
+   * The pre-compaction memory flush (#84): distils staged entries before a compaction runs.
+   * Additive only — a flush that is off, empty or failing never changes compaction.
+   */
+  memory?: Pick<MemoryService, "flushBeforeCompaction">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
   /**
@@ -718,6 +725,9 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // The memory flush runs first (#84): it distils staged entries from the transcript as it
+    // stands, and never throws into the compaction (its own failures are noticed separately).
+    await this.deps.memory?.flushBeforeCompaction(session).catch(() => undefined);
     // A model picked but not yet applied runs this compaction (it runs on the loaded
     // provider session, not through the next message's pending-config step).
     await applyPendingConfig(this.deps.repo, this.runnerOf(id), session);
@@ -829,9 +839,17 @@ export class SessionService {
       });
     const resolution: JsonValue =
       req.response.kind === "approval"
-        ? { decision: req.response.decision, decidedBy: req.response.decidedBy ?? "user" }
+        ? {
+            decision: req.response.decision,
+            decidedBy: req.response.decidedBy ?? "user",
+            ...(req.response.actor ? { actor: req.response.actor } : {}),
+          }
         : req.response.kind === "answer"
-          ? { answers: req.response.answers, decidedBy: by }
+          ? {
+              answers: req.response.answers,
+              decidedBy: by,
+              ...(req.response.actor ? { actor: req.response.actor } : {}),
+            }
           : { status: "cancelled" };
     this.deps.inbox.closeForRequest(id, req.requestId, resolution);
   }
@@ -1172,7 +1190,10 @@ export class SessionService {
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
       this.countGoalRound(session.id, raw, from);
-      const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
+      // A `/name` of a project skill becomes the skill's text before the provider sees it; a
+      // name it doesn't know stays exactly as typed.
+      const expanded = this.projectSkillInput(session, raw);
+      const decorated = this.inputDecorator?.(session, expanded, from) ?? { input: expanded };
       try {
         await this.deliver(session, this.forRunner(session, decorated.input));
       } catch (error) {
@@ -1188,6 +1209,18 @@ export class SessionService {
       // this delivery in flight and skipped, so nothing else would send what queued up.
       if (this.deps.outbox.count(session.id) > 0) this.flushIfSettled(session.id);
     }
+  }
+
+  /**
+   * A `/name` message of a project skill, expanded from the session's checkout. A session on a
+   * remote runner works in a folder this server can't read, so the project's own folder is
+   * tried as the fallback (the `/` menu lists its skills there too).
+   */
+  private projectSkillInput(session: Session, input: UserInput): UserInput {
+    const expanded = expandProjectSkill(session.cwd, input);
+    if (expanded !== input || !session.projectId) return expanded;
+    const project = this.deps.projects.get(session.projectId);
+    return project ? expandProjectSkill(project.path, input) : input;
   }
 
   /**

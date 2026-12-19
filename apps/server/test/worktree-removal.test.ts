@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSettings, type InboxItem, type Session } from "@codeden/contracts";
@@ -100,18 +100,23 @@ class FakeRunner {
   calls: string[] = [];
   removeCalls = 0;
   handler: Handler = async () => ({});
-  readonly port: RunnerPort = {
-    isConnected: () => true,
-    runnerId: () => null,
-    providers: () => [],
-    mcpProxyUrl: () => null,
-    waitForConnection: async () => true,
-    request: async (command) => {
-      this.calls.push(command.name);
-      if (command.name === "workspace.remove") this.removeCalls++;
-      return (await this.handler(command as { name: string })) as never;
-    },
-  };
+  readonly port: RunnerPort;
+  constructor(remote = false) {
+    this.port = {
+      isConnected: () => true,
+      runnerId: () => null,
+      providers: () => [],
+      mcpProxyUrl: () => null,
+      waitForConnection: async () => true,
+      // A runner other than the home one: it may not share the server's disk.
+      ...(remote ? { remote: () => ({}) } : {}),
+      request: async (command) => {
+        this.calls.push(command.name);
+        if (command.name === "workspace.remove") this.removeCalls++;
+        return (await this.handler(command as { name: string })) as never;
+      },
+    };
+  }
 }
 
 class FakeInbox {
@@ -176,6 +181,14 @@ const inspectOk = {
   recovery: { head: "a".repeat(40), branch: "codeden/x" },
 };
 
+/** A `workspace.remove` that really deletes the folder, as the runner's removal does. */
+function removeFolder(dir: string): () => Promise<unknown> {
+  return async () => {
+    rmSync(dir, { recursive: true, force: true });
+    return { removed: true };
+  };
+}
+
 /** Runner script: busy/inspect/stop succeed; `workspace.remove` runs `onRemove`. */
 function script(
   onRemove: () => Promise<unknown>,
@@ -208,9 +221,12 @@ interface Harness {
   sleeps: number[];
 }
 
-function harness(over: Partial<WorktreeCleanupDeps> = {}): Harness {
+function harness(
+  over: Partial<WorktreeCleanupDeps> = {},
+  opts: { remote?: boolean } = {},
+): Harness {
   const repo = new FakeRepo();
-  const runner = new FakeRunner();
+  const runner = new FakeRunner(opts.remote);
   const inbox = new FakeInbox();
   const clock = { now: Date.parse("2026-11-20T12:00:00.000Z") };
   const sleeps: number[] = [];
@@ -423,6 +439,151 @@ describe("worktree removal (#128)", () => {
     expect(h.runner.removeCalls).toBe(callsWhenExhausted + 1);
     expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
     expect([...h.inbox.items.values()][0]?.status).toBe("resolved");
+  });
+
+  it("a blocked inspection is a bounded, visible failure, not a silent keep (#752)", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir }));
+    h.runner.handler = script(async () => ({ removed: true }), {
+      "workspace.inspect": async () => ({
+        ...inspectOk,
+        blocker: "Ignored files outside known build directories",
+      }),
+    });
+
+    const result = await h.cleanup.archive("s1");
+    expect(h.repo.get("s1").archivedAt).toBeTruthy();
+    expect(result.worktree.status).toBe("failed");
+    expect(result.worktree.message).toContain("Ignored files");
+    const state = h.repo.get("s1").workspace?.cleanup;
+    expect(state?.attempts).toBe(1);
+    expect(state?.nextRetryAt).toBeTruthy();
+    const item = [...h.inbox.items.values()][0];
+    expect(item?.kind).toBe("cleanup_failed");
+    expect(item?.body).toContain("Ignored files");
+    // Nothing was removed on a refusal.
+    expect(existsSync(dir)).toBe(true);
+
+    // Not retried before its scheduled time...
+    const inspects = () => h.runner.calls.filter((name) => name === "workspace.inspect").length;
+    const beforeDue = inspects();
+    await h.cleanup.sweep();
+    expect(inspects()).toBe(beforeDue);
+
+    // ...and Cancel stops it for good.
+    h.cleanup.cancelRemoval("s1");
+    h.clock.now += 24 * 60 * MIN;
+    await h.cleanup.sweep();
+    expect(inspects()).toBe(beforeDue);
+
+    // Retry now (archive again) resets the bound and removes it once the runner allows it.
+    h.runner.handler = script(removeFolder(dir));
+    const retried = await h.cleanup.archive("s1");
+    expect(retried.worktree.status).toBe("removed");
+    expect(existsSync(dir)).toBe(false);
+    expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
+    expect(item && h.inbox.items.get(item.id)?.status).toBe("resolved");
+  });
+
+  it("records a kept-changes keep and stops the sweep re-inspecting it (#752)", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir }));
+    h.runner.handler = script(async () => ({ removed: true }), {
+      "workspace.inspect": async () => ({ ...inspectOk, changes: true, recovery: undefined }),
+    });
+
+    const kept = await h.cleanup.archive("s1");
+    expect(kept.worktree.status).toBe("kept_changes");
+    expect(h.repo.get("s1").workspace?.cleanup?.kept).toContain("uncommitted");
+    const inspects = () => h.runner.calls.filter((name) => name === "workspace.inspect").length;
+    const beforeSweep = inspects();
+    await h.cleanup.sweep();
+    expect(inspects()).toBe(beforeSweep);
+
+    // Forcing it removes the folder for real.
+    h.runner.handler = script(removeFolder(dir));
+    const forced = await h.cleanup.archive("s1", { force: true });
+    expect(forced.worktree.status).toBe("removed");
+    expect(existsSync(dir)).toBe(false);
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+  });
+
+  it("archives an in-place session without a worktree command", async () => {
+    const h = harness();
+    h.repo.add(session({ worktreePath: null, cwd: "/repo", branch: null }));
+    h.runner.handler = script(async () => ({ removed: true }));
+
+    const result = await h.cleanup.archive("s1");
+    expect(result.worktree.status).toBe("none");
+    expect(h.runner.calls).not.toContain("workspace.remove");
+  });
+
+  it("records a keep instead of silently ignoring a worktree with no project", async () => {
+    const h = harness();
+    h.repo.add(session({ worktreePath: worktreeDir(), projectId: null }));
+
+    const result = await h.cleanup.archive("s1");
+    expect(result.worktree.status).toBe("failed");
+    expect(h.repo.get("s1").workspace?.cleanup?.kept).toContain("no project");
+    expect(h.runner.calls).not.toContain("workspace.remove");
+  });
+
+  it("removes the worktree of a session archived outside the archive endpoint", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir, archivedAt: null }));
+    // What a handoff or a role retirement writes directly: archived, worktree untouched.
+    h.repo.update("s1", (s) => ({ ...s, archivedAt: new Date(h.clock.now).toISOString() }));
+    h.runner.handler = script(removeFolder(dir));
+
+    const removed = await h.cleanup.sweep();
+    expect(removed).toEqual(["s1"]);
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("archives a factory item's session through the same bounded removal", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir, startedBy: { kind: "pm", id: "factory" } }));
+    h.runner.handler = script(removeFolder(dir));
+
+    await h.cleanup.archiveFactory("s1");
+    expect(h.repo.get("s1").archivedAt).toBeTruthy();
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("never marks a remote runner's worktree removed from the server's disk", async () => {
+    const dir = join(tmpdir(), `coden-missing-${Date.now()}-${Math.random()}`);
+    expect(existsSync(dir)).toBe(false);
+    const failingRunner = script(
+      async () => {
+        throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+      },
+      {
+        "workspace.inspect": async () => {
+          throw new RunnerError("timeout", "Runner command workspace.inspect timed out");
+        },
+      },
+    );
+
+    // The home runner shares this disk: a missing folder settles the release.
+    const local = harness();
+    local.repo.add(session({ worktreePath: dir, workspace: { releasing: true, owner: "s1" } }));
+    local.runner.handler = failingRunner;
+    await local.cleanup.sweep();
+    expect(local.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+
+    // A remote runner's checkout is elsewhere: the local miss proves nothing.
+    const remote = harness({}, { remote: true });
+    remote.repo.add(session({ worktreePath: dir, workspace: { releasing: true, owner: "s1" } }));
+    remote.runner.handler = failingRunner;
+    await remote.cleanup.sweep();
+    expect(remote.repo.get("s1").worktreeRemovedAt).toBeFalsy();
+    expect(remote.repo.get("s1").workspace?.releasing).toBe(false);
   });
 
   it("other work proceeds while a failed removal waits for its next retry", async () => {

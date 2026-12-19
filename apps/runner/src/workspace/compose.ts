@@ -75,13 +75,22 @@ const slashed = (path: string) => path.replace(/[\\/]+/g, "/").replace(/\/$/, ""
  * The CodeDen worktree folder `dir` is in (`<home>/wt/<project>/<session>`, spelled as in
  * `dir`), or null when it isn't in one.
  */
-export function worktreeFolderOf(home: string, dir: string, windows: boolean): string | null {
-  const wt = `${slashed(home)}/wt`;
-  if (!dir || !pathIsInside(wt, dir, windows)) return null;
-  const [project, session] = slashed(dir).slice(wt.length).split("/").filter(Boolean);
-  if (!project || !session || project === ".trash") return null;
-  const folder = `${slashed(dir).slice(0, wt.length)}/${project}/${session}`;
-  return windows ? folder.replace(/\//g, "\\") : folder;
+export function worktreeFolderOf(
+  home: string,
+  dir: string,
+  windows: boolean,
+  roots?: readonly string[],
+): string | null {
+  if (!dir) return null;
+  for (const root of [join(home, "wt"), ...(roots ?? [])]) {
+    const wt = slashed(root);
+    if (!pathIsInside(wt, dir, windows)) continue;
+    const [project, session] = slashed(dir).slice(wt.length).split("/").filter(Boolean);
+    if (!project || !session || project === ".trash") return null;
+    const folder = `${slashed(dir).slice(0, wt.length)}/${project}/${session}`;
+    return windows ? folder.replace(/\//g, "\\") : folder;
+  }
+  return null;
 }
 
 /** A Compose file's name: `compose.yaml`, `docker-compose.yml`, `docker-compose.dev.yml`, ... */
@@ -113,6 +122,8 @@ export async function hasComposeFile(dir: string, depth = 3): Promise<boolean> {
 export interface ComposeCleanupOptions {
   /** The CodeDen home: worktrees are `<home>/wt/<project>/<session>`. */
   home: string;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
   /** A worktree about to be deleted: what was started in it is taken down too. */
   removing?: string;
   docker?: DockerCli;
@@ -152,7 +163,7 @@ export async function removeComposeLeftovers(opts: ComposeCleanupOptions): Promi
   const owner = (workingDir: string): string | null => {
     if (!workingDir) return null;
     if (opts.removing && pathIsInside(opts.removing, workingDir, windows)) return opts.removing;
-    const folder = worktreeFolderOf(opts.home, workingDir, windows);
+    const folder = worktreeFolderOf(opts.home, workingDir, windows, opts.roots);
     return folder && !exists(folder) ? folder : null;
   };
   const projects = new Map<string, ComposeContainer[]>();

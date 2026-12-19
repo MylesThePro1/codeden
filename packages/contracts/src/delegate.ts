@@ -80,7 +80,13 @@ export function delegatePresetCap(preset: DelegatePreset | undefined): AutonomyL
 }
 
 /** Permission levels from least to most powerful (§11.2), for `minAutonomy`. */
-const AUTONOMY_ORDER: readonly AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];
+const AUTONOMY_ORDER: readonly AutonomyLevel[] = [
+  "read_only",
+  "supervised",
+  "auto",
+  "full",
+  "unrestricted",
+];
 
 /** The lower of two permission levels: a delegate child never exceeds its parent. */
 export function minAutonomy(a: AutonomyLevel, b: AutonomyLevel): AutonomyLevel {

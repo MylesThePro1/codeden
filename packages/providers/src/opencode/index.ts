@@ -33,5 +33,12 @@ export { OPENCODE_UTILITY_MODEL, OpenCodeUtilityModel } from "./one-shot";
 export { guardPluginSource, HIDDEN_ENV_VARS } from "./plugin";
 export { OpenCodePolicy } from "./policy";
 export { type OpenCodeProbe, probeOpenCode } from "./probe";
+export {
+  OPENAI_COMPATIBLE_PACKAGE,
+  ROUTER_PROVIDER_KEY,
+  routerIds,
+  routerProviderConfig,
+  routerUnavailability,
+} from "./routers";
 export { OpenCodeServer, openCodeServerEnv } from "./server";
 export { OpenCodeSession } from "./session";

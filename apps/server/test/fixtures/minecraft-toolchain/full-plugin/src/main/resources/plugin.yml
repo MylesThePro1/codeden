@@ -1,0 +1,6 @@
+name: Imperium
+version: 1.0.0
+main: com.example.imperium.ImperiumPlugin
+api-version: "26.3"
+depend: [Vault, WorldEdit]
+softdepend: [LuckPerms, WorldGuard]

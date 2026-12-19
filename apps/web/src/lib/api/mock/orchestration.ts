@@ -847,13 +847,28 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
             "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
         });
       },
-      issues: (projectId) =>
+      issues: (projectId, state = "open") =>
         delay({
           connection,
           sync: null,
-          issues: mockIssues.filter((i) => i.projectId === projectId),
+          issues: mockIssues
+            .filter((i) => i.projectId === projectId && (state === "all" || i.state === state))
+            .slice(0, 100),
         }),
-      prs: (projectId) => delay({ connection, sync: null, prs: prsFor(projectId) }),
+      prs: (projectId, state = "open") =>
+        delay({
+          connection,
+          sync: null,
+          prs: prsFor(projectId)
+            .filter((p) =>
+              state === "all"
+                ? true
+                : state === "open"
+                  ? p.state === "open" || p.state === "draft"
+                  : p.state === "closed" || p.state === "merged",
+            )
+            .slice(0, 100),
+        }),
       async issue(projectId, number) {
         const found = mockIssues.find((i) => i.projectId === projectId && i.number === number);
         if (!found) throw new Error("Issue not found");

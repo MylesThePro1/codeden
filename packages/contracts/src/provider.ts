@@ -514,6 +514,13 @@ export const SessionOptions = z.object({
    */
   codedenHome: z.string().min(1).optional(),
   /**
+   * Every folder new and existing session workspaces may live in (#172): the
+   * legacy `<home>/wt` plus the configured workspaces folder when different.
+   * Sibling-workspace allowance (#50, #94) applies under each root exactly as
+   * under `<home>/wt`. Omitted for runners that do not share the server's disk.
+   */
+  codedenWorktreeRoots: z.array(z.string().min(1)).optional(),
+  /**
    * The session's own artifacts folder in CodeDen's home (`<home>/artifacts/<session id>`, §6):
    * its screenshots and pasted images. Reading there runs freely, as in its own worktree; writing,
    * deleting, and anything else in the home still ask at every level (§11.2).
@@ -542,11 +549,18 @@ export const RuntimeResponse = z.discriminatedUnion("kind", [
     message: z.string().optional(),
     /** Who decided; default the user. CodeDen's own decisions are recorded as `policy`. */
     decidedBy: ApprovalDecider.optional(),
+    /**
+     * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+     * Recorded in the inbox resolution and the audit trail; the agent never sees it.
+     */
+    actor: z.string().min(1).max(100).optional(),
   }),
   z.object({
     kind: z.literal("answer"),
     /** Selected option labels and/or free text, keyed by question id. */
     answers: z.record(z.string(), z.array(z.string())),
+    /** The token label that answered, for a remote agent (#176); recorded like an approval's. */
+    actor: z.string().min(1).max(100).optional(),
   }),
   /** Withdraw the request (session stopping, request superseded). */
   z.object({ kind: z.literal("cancel") }),

@@ -94,6 +94,11 @@ export function ProjectPage({
                   </button>
                 )}
               </span>
+            ) : project.kind === "bitbucket" ? (
+              <span className="flex items-center gap-1" data-testid="project-bitbucket-repo">
+                <GitBranch className="size-3" /> {project.bitbucket.workspace}/
+                {project.bitbucket.repo}
+              </span>
             ) : (
               <span className="flex items-center gap-1">
                 <FolderGit2 className="size-3" /> Local folder

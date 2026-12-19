@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@codeden/contracts";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
+import { gitLabRepoFromRemote, gitlabHostsFromEnv } from "../gitlab/detect";
 
 /** Remove credentials embedded in URLs (`https://user:token@host`). */
 export function redactUrls(text: string): string {
@@ -20,6 +21,24 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
   for (const pattern of patterns) {
     const m = pattern.exec(trimmed);
     if (m?.[1] && m[2]) return { owner: m[1], repo: m[2] };
+  }
+  return null;
+}
+
+/**
+ * `workspace/repo` from a Bitbucket Cloud remote URL (https, ssh or scp-style); null for other
+ * hosts. Bitbucket's owner is called a workspace; ssh clones use `git@bitbucket.org:<ws>/<repo>`.
+ */
+export function parseBitbucketRemote(url: string): { workspace: string; repo: string } | null {
+  const trimmed = url.trim();
+  const patterns = [
+    /^https?:\/\/(?:[^@/]+@)?bitbucket\.org\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+    /^git@bitbucket\.org:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i,
+    /^ssh:\/\/git@bitbucket\.org(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  ];
+  for (const pattern of patterns) {
+    const m = pattern.exec(trimmed);
+    if (m?.[1] && m[2]) return { workspace: m[1], repo: m[2] };
   }
   return null;
 }
@@ -140,6 +159,8 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     gitRoot: root ? resolve(root) : null,
     remoteUrl: null,
     github: null,
+    bitbucket: null,
+    gitlab: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -171,7 +192,7 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
 export async function detectProject(
   exec: Exec,
   dir: string,
-  opts: { askOrigin?: boolean } = {},
+  opts: { askOrigin?: boolean; gitlabHosts?: readonly string[] } = {},
 ): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
   const base = baseDetection(dir, root);
@@ -186,11 +207,16 @@ export async function detectProject(
   const defaultBranch =
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  const bb = remoteUrl ? parseBitbucketRemote(remoteUrl) : null;
+  const gitlabHosts = opts.gitlabHosts ?? gitlabHostsFromEnv();
   return {
     ...base,
     remoteUrl,
     currentBranch: current,
     defaultBranch,
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    bitbucket:
+      bb && remoteUrl ? { ...bb, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    gitlab: remoteUrl ? gitLabRepoFromRemote(remoteUrl, defaultBranch, gitlabHosts) : null,
   };
 }

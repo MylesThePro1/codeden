@@ -1,12 +1,20 @@
 import type { EventEnvelope, NewEvent } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
-import { automationToRow, inboxToRow, projectToRow, runToRow, sessionToRow } from "../db/rows";
+import {
+  automationToRow,
+  inboxToRow,
+  memoryToRow,
+  projectToRow,
+  runToRow,
+  sessionToRow,
+} from "../db/rows";
 import {
   appTestRuns,
   artifacts,
   automationRuns,
   automations,
   inboxItems,
+  memoryEntries,
   projects,
   sessions,
 } from "../db/schema";
@@ -66,6 +74,14 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "session.updated": {
       const row = sessionToRow(e.payload.session);
       tx.insert(sessions).values(row).onConflictDoUpdate({ target: sessions.id, set: row }).run();
+      return [];
+    }
+    case "memory.entry": {
+      const row = memoryToRow(e.payload.entry);
+      tx.insert(memoryEntries)
+        .values(row)
+        .onConflictDoUpdate({ target: memoryEntries.id, set: row })
+        .run();
       return [];
     }
     case "inbox.created":
@@ -173,6 +189,11 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "goal.budget_spent":
     case "goal.failed":
       // Audit only (#85): the goal itself rides on the session row via `session.updated`.
+      return [];
+    case "project.folder_deleted":
+      // Audit only (#182): the project row is archived by the `project.archived` beside it.
+    case "remote_agent.action":
+      // Audit only (#176): who acted is in the event; the inbox item records it too.
       return [];
     case "settings.updated":
     case "automation.updated":

@@ -19,7 +19,7 @@ import type {
 } from "@codeden/contracts";
 import { structuredPatch } from "diff";
 import { badRequest, conflict, forbidden, ServiceError } from "../errors";
-import { resolveInside } from "../files/path-guard";
+import { isGitRelative, resolveInsideTarget } from "../files/path-guard";
 import { toRelative } from "./paths";
 
 const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -82,16 +82,18 @@ export class AgentConfigFiles {
   /** Validate a locator and resolve it to an absolute path. */
   resolve(locator: AgentConfigLocator, opts: { folder?: boolean } = {}): ResolvedLocation {
     const dir = this.rootDir(locator);
-    const absolutePath = resolveInside(dir, locator.path);
+    const { target: absolutePath, real, realRoot } = resolveInsideTarget(dir, locator.path);
     const relativePath = toRelative(dir, absolutePath);
-    const segments = relativePath.split("/");
-    if (!relativePath || segments.includes("..") || segments.includes(".git")) {
+    // What the path really names: a link inside the root cannot pass a file off as an allowed one.
+    const realRelativePath = toRelative(realRoot, real);
+    const escapes = (p: string) => !p || p.split("/").includes("..") || isGitRelative(p);
+    if (escapes(relativePath) || escapes(realRelativePath)) {
       throw forbidden("Not an agent configuration file", "path_not_allowed");
     }
     const ok = opts.folder
-      ? locator.root !== "auto_memory" && SKILL_FOLDER.test(relativePath)
-      : ALLOWED[locator.root].some((re) => re.test(relativePath)) ||
-        (/\.(md|markdown)$/i.test(relativePath) && this.isReferenced(locator, absolutePath));
+      ? locator.root !== "auto_memory" && SKILL_FOLDER.test(realRelativePath)
+      : ALLOWED[locator.root].some((re) => re.test(realRelativePath)) ||
+        (/\.(md|markdown)$/i.test(realRelativePath) && this.isReferenced(locator, absolutePath));
     if (!ok)
       throw forbidden(`Not an agent configuration file: ${relativePath}`, "path_not_allowed");
     return { locator: { ...locator, path: relativePath }, absolutePath, relativePath };

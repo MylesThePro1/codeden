@@ -37,6 +37,10 @@ const PROJECT_FILES = [
   ".gemini/config/hooks.json",
   ".agents/mcp_config.json",
   ".agents/hooks.json",
+  ".kiro/agents/reviewer.json",
+  ".kiro/settings/permissions.yaml",
+  ".kiro/settings/mcp.json",
+  ".kiro/hooks/guard.sh",
   "packages/app/.gemini/settings.json",
   ".Cursor/CLI.json",
 ];
@@ -112,6 +116,9 @@ describe("agent permission files (#232)", () => {
       "~/.gemini/policies/allow.toml",
       "/etc/gemini-cli/settings.json",
       "/etc/gemini-cli/policies/admin.toml",
+      "~/.kiro/settings/permissions.yaml",
+      "~/.kiro/workspace-roots/abc123/permissions.yaml",
+      "~/.kiro/agents/my-agent.json",
     ]) {
       expect(classifyWrite(file, posix), file).toMatchObject({ risky: true, always: true });
     }
@@ -178,6 +185,10 @@ describe("agent permission files (#232)", () => {
       "echo hi > settings.json",
       "node scripts/build.js",
       "dd if=.cursor/cli.json of=/tmp/backup.json",
+      // Kiro's steering notes and specs are ordinary project files, not permissions.
+      "echo hi > .kiro/steering/style.md",
+      "cat .kiro/settings/permissions.yaml",
+      "cat .kiro/agents/reviewer.json",
     ]) {
       expect(classifyCommand(command, posix).risky, command).toBe(false);
     }

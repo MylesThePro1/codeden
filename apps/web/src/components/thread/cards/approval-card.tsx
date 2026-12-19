@@ -91,17 +91,36 @@ function ActionApprovalCard({
   });
 
   if (!pending) {
+    const auto = item.autoApproved;
     const denied = item.decision === "deny" || item.status === "declined";
-    const Icon = denied ? ShieldX : ShieldCheck;
+    const Icon = denied || auto ? ShieldX : ShieldCheck;
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2 text-[13px] text-muted-foreground">
+      <div
+        className={cn(
+          "flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px]",
+          auto
+            ? "border-status-failed/40 bg-status-failed/[0.05] text-status-failed"
+            : "border-border bg-card/50 text-muted-foreground",
+        )}
+        data-audit={auto ? "auto-approved" : undefined}
+      >
         <Icon
-          className={cn("size-4 shrink-0", denied ? "text-status-failed" : "text-status-done")}
+          className={cn(
+            "size-4 shrink-0",
+            denied || auto ? "text-status-failed" : "text-status-done",
+          )}
         />
-        <span className="min-w-0 truncate">{item.title}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{item.title}</span>
+          {auto && <span className="block truncate text-2xs opacity-80">{auto.reason}</span>}
+        </span>
         <span className="ml-auto shrink-0 text-2xs">
-          {item.decision ? decisionLabel[item.decision] : "Cancelled"}
-          {item.decidedBy && item.decidedBy !== "user" ? ` by ${item.decidedBy}` : ""}
+          {auto
+            ? `Auto-approved · ${auto.level === "unrestricted" ? "Unrestricted" : auto.level}`
+            : item.decision
+              ? decisionLabel[item.decision]
+              : "Cancelled"}
+          {!auto && item.decidedBy && item.decidedBy !== "user" ? ` by ${item.decidedBy}` : ""}
         </span>
       </div>
     );

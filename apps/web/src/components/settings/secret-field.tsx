@@ -1,4 +1,4 @@
-import type { SecretKey } from "@codeden/contracts";
+import type { AnySecretKey } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -24,14 +24,17 @@ export function SecretField({
   label,
   onChange,
 }: {
-  secret: SecretKey;
+  secret: AnySecretKey;
   label: string;
   onChange?: () => void;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const status = useSecrets();
-  const isSet = status.data?.keys.find((k) => k.key === secret)?.set ?? false;
+  const isSet =
+    status.data?.keys.find((k) => k.key === secret)?.set ||
+    status.data?.acpKeys.find((k) => k.key === secret)?.set ||
+    false;
   const [value, setValue] = useState("");
   const done = () => {
     void queryClient.invalidateQueries({ queryKey: secretsKey });

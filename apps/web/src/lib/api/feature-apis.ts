@@ -9,6 +9,7 @@ import type {
   AgentConfigWriteRequest,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AnySecretKey,
   AppTestRunRequest,
   AppTestRunResponse,
   AppTestRunsResponse,
@@ -46,8 +47,11 @@ import type {
   ImageTestRequest,
   ImageTestResponse,
   IncomeGoalProgress,
+  KokoroModelId,
   LoadedAgentConfig,
   LocalSttStatus,
+  LocalTtsRequest,
+  LocalTtsStatus,
   McpServerDiffRequest,
   McpServerListResponse,
   McpServerTarget,
@@ -64,7 +68,11 @@ import type {
   ProjectGroupsResponse,
   ProjectStatus,
   RoleMessageResponse,
-  SecretKey,
+  RouterCreateInput,
+  RouterListResponse,
+  RouterResponse,
+  RouterTestResult,
+  RouterUpdateInput,
   SecretsStatus,
   SendOnceBatch,
   SendOnceBatchesResponse,
@@ -226,12 +234,35 @@ export interface VoiceApi {
   downloadLocalModel(id: WhisperModelId): Promise<LocalSttStatus>;
   /** Cancel a model download or delete the downloaded model. */
   deleteLocalModel(id: WhisperModelId): Promise<LocalSttStatus>;
+  /** Local Kokoro: runtime, model downloads and voices on the server. */
+  localTtsStatus(): Promise<LocalTtsStatus>;
+  /** Start (or join) downloading the runtime and a Kokoro model. */
+  downloadLocalTtsModel(id: KokoroModelId): Promise<LocalTtsStatus>;
+  /** Cancel a Kokoro download or delete the downloaded model. */
+  deleteLocalTtsModel(id: KokoroModelId): Promise<LocalTtsStatus>;
+  /**
+   * Speech from Kokoro on the server's CPU: a stream of PCM frames (see `LocalTtsRequest`),
+   * one per sentence as it is synthesised. Aborting `signal` stops the synthesis.
+   */
+  localTts(req: LocalTtsRequest, signal?: AbortSignal): Promise<Response>;
 }
 
 export interface SecretsApi {
   status(): Promise<SecretsStatus>;
-  set(key: SecretKey, value: string): Promise<void>;
-  remove(key: SecretKey): Promise<void>;
+  set(key: AnySecretKey, value: string): Promise<void>;
+  remove(key: AnySecretKey): Promise<void>;
+}
+
+/**
+ * `/api/routers`: the user's OpenAI-compatible routers. A key goes in (create/update) and is
+ * never returned; `test` reads the router's model list again.
+ */
+export interface RoutersApi {
+  list(): Promise<RouterListResponse>;
+  create(input: RouterCreateInput): Promise<RouterResponse>;
+  update(id: string, input: RouterUpdateInput): Promise<RouterResponse>;
+  remove(id: string): Promise<void>;
+  test(id: string): Promise<RouterTestResult>;
 }
 
 // ------------------------------------------------------------------ orchestration (§8)
