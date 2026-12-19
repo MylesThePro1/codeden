@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { AndroidToolchainSettings } from "@/components/settings/sections-android";
 import {
   AutonomySettings,
   GeneralSettings,
@@ -92,6 +93,12 @@ const SECTIONS: {
     labelKey: "settings.section.minecraft",
     icon: Blocks,
     render: () => <MinecraftToolchainSettings />,
+  },
+  {
+    id: "android",
+    labelKey: "settings.section.android",
+    icon: Smartphone,
+    render: () => <AndroidToolchainSettings />,
   },
   {
     id: "storage",

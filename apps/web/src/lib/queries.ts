@@ -1,4 +1,5 @@
 import type {
+  AndroidToolchainResponse,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
@@ -83,6 +84,29 @@ export function useRefreshMinecraftToolchain() {
     mutationFn: () => client.getMinecraftToolchain({ refresh: true }),
     onSuccess: (next: MinecraftToolchainResponse) =>
       queryClient.setQueryData(minecraftToolchainKey, next),
+  });
+}
+
+export const androidToolchainKey = ["android-toolchain"] as const;
+
+/** Detected Android toolchain state per project (bounded server probes, cached). */
+export function useAndroidToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: androidToolchainKey,
+    queryFn: () => client.getAndroidToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshAndroidToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getAndroidToolchain({ refresh: true }),
+    onSuccess: (next: AndroidToolchainResponse) =>
+      queryClient.setQueryData(androidToolchainKey, next),
   });
 }
 

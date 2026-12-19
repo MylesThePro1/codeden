@@ -83,11 +83,6 @@ export const ALLOWED = [
   },
   {
     file: "docs/fork-master-plan.md",
-    reference: "docs/android-toolchain.md",
-    reason: "A planned doc for Source E (Android); its session and scope are in this plan.",
-  },
-  {
-    file: "docs/fork-master-plan.md",
     reference: "docs/xtool-toolchain.md",
     reason: "A planned doc for Source E (xtool); its session and scope are in this plan.",
   },
