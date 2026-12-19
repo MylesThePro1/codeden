@@ -18,7 +18,8 @@ export function inFactoryProject(services: AppServices, caller?: ToolAvailabilit
 export function forSession(test: (services: AppServices, sessionId: string) => boolean) {
   return (services: AppServices, caller?: ToolAvailabilityContext): boolean => {
     if (!caller) return true;
-    return caller.sessionId !== null && test(services, caller.sessionId);
+    // A caller may carry no session id (a global token): never pass it on as a query value.
+    return typeof caller.sessionId === "string" && test(services, caller.sessionId);
   };
 }
 

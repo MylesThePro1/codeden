@@ -351,7 +351,7 @@ describe("automations API: create, duplicate, export and import", () => {
       action: unrestricted,
     });
     expect(refused.isError).toBe(true);
-    expect(refused.text).toMatch(/user's choice/);
+    expect(refused.text).toMatch(/Automations can't run Unrestricted/);
     const raised = await pmTool("update_automation", {
       automationId: created.id,
       action: unrestricted,
