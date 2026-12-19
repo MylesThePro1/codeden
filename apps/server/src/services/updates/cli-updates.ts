@@ -18,8 +18,18 @@ import { DEFAULT_REGISTRY } from "./registry";
 const RELEASE = z.string().regex(/^\d+\.\d+\.\d+$/);
 const SIX_HOURS = 6 * 3600_000;
 
+type SelfUpdating = "cursor" | "antigravity" | "kiro" | "pi" | "grok";
+
 /** Tools whose CLI updates itself (`<tool> update`), so npm is never asked for a release. */
-const SELF_UPDATING = new Set<CliTool>(["cursor", "antigravity", "kiro", "pi", "grok"]);
+const SELF_UPDATING = new Set<CliTool>([
+  "cursor",
+  "antigravity",
+  "kiro",
+  "pi",
+  "grok",
+] satisfies SelfUpdating[]);
+
+const isSelfUpdating = (tool: CliTool): tool is SelfUpdating => SELF_UPDATING.has(tool);
 
 interface Dependencies {
   setup: Pick<SetupService, "status" | "checkTool">;
@@ -98,7 +108,7 @@ export class CliUpdateService {
     const toolId = parsed.data;
     let latest: string | null = null;
     let error: string | null = null;
-    if (!SELF_UPDATING.has(toolId)) {
+    if (!isSelfUpdating(toolId)) {
       const channel = id === "claude" ? claudeChannel(this.deps.home) : "latest";
       const key = `${toolId}/${channel}`;
       let entry = this.cache.get(key);
@@ -116,7 +126,7 @@ export class CliUpdateService {
     if (toolId === "opencode" && isNewerVersion("2.0.0", current)) {
       // OpenCode 1 has a different package and its updater cannot install OpenCode 2.
       error = "Install OpenCode 2 from First-run setup, then check again.";
-    } else if (updateAvailable || SELF_UPDATING.has(toolId)) {
+    } else if (updateAvailable || isSelfUpdating(toolId)) {
       command = await cliCommand(toolId, executablePath, latest, this.deps.exec, this.deps.home);
       if (!command) error = "Update this copy with its original installer, then check again.";
     }
