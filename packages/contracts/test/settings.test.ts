@@ -377,6 +377,22 @@ describe("speechExcerpt", () => {
   });
 });
 
+describe("Settings.limits", () => {
+  it("caps agent sessions at 4 by default, so settings files from before it existed still load", () => {
+    expect(defaultSettings().limits).toEqual({ maxActiveSessions: 4 });
+    expect(Settings.parse({ worktrees: { cleanup: false } }).limits.maxActiveSessions).toBe(4);
+  });
+
+  it("round-trips the cap and rejects values outside it", () => {
+    const parsed = Settings.parse({ limits: { maxActiveSessions: 8 } });
+    expect(parsed.limits.maxActiveSessions).toBe(8);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(Settings.safeParse({ limits: { maxActiveSessions: 0 } }).success).toBe(false);
+    expect(Settings.safeParse({ limits: { maxActiveSessions: 2.5 } }).success).toBe(false);
+    expect(Settings.safeParse({ limits: { maxActiveSessions: "four" } }).success).toBe(false);
+  });
+});
+
 describe("Settings.attachments", () => {
   it("defaults to the limits that applied before they were settings, and round-trips raised ones", () => {
     expect(defaultSettings().attachments).toEqual({ maxFileMb: 20, maxTotalMb: 0 });

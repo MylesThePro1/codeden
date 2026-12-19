@@ -398,6 +398,26 @@ export class SessionRepo {
   }
 
   /**
+   * Agent sessions holding a slot of the machine-wide limit (`limits.maxActiveSessions`):
+   * starting, in a turn or waiting on the user, in every project. A session between turns
+   * (`idle`) or still queued holds none. `exceptId` leaves out the session being admitted.
+   */
+  activeAgents(exceptId?: string): number {
+    const row = this.db
+      .select({ n: count() })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.role, "agent"),
+          inArray(sessions.status, ["starting", "running", "waiting"]),
+          exceptId ? ne(sessions.id, exceptId) : undefined,
+        ),
+      )
+      .get();
+    return row?.n ?? 0;
+  }
+
+  /**
    * Agent sessions in a turn right now (running, or blocked on the user), across every
    * project: what the shared turn limit counts as holding a slot (#3).
    */

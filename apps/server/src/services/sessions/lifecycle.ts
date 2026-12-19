@@ -13,6 +13,7 @@ import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import { errorMessage } from "../errors";
 import type { UtilityService } from "../utility";
+import { isAgentSlotWait } from "./agent-slots";
 import { findConflicts } from "./conflicts";
 import type { SessionRepo } from "./repo";
 import type { SessionService } from "./session-service";
@@ -94,28 +95,42 @@ export class SessionLifecycle {
     this.unsubscribe?.();
   }
 
-  /** Start every queued session that no longer conflicts with earlier work. */
+  /** Start every queued session that no longer conflicts with earlier work, within the limit. */
   drainQueue(): void {
+    // The machine-wide agent limit (#603): a slot per agent session that is starting, running
+    // or waiting. Queued sessions take them oldest first; role sessions never take one.
+    let slots = Math.max(
+      0,
+      this.deps.settings.get().limits.maxActiveSessions - this.deps.repo.activeAgents(),
+    );
     const queued = this.deps.repo.queued();
     queued.forEach((session, index) => {
       if (session.workspace?.paused || this.deps.repo.moving(session.id)) return;
+      const waiting = session.workspace?.waiting;
       // A turn waits for the shared limit: `SharedTurnLimit` serves that line, in its order.
-      if (session.workspace?.waiting?.kind === "turn") return;
-      if (session.workspace?.waiting && Date.parse(session.workspace.waiting.retryAt) > Date.now())
-        return;
+      if (waiting?.kind === "turn") return;
+      // A wait for a slot ignores its retry time: a freed slot starts it at once.
+      if (waiting && !isAgentSlotWait(waiting) && Date.parse(waiting.retryAt) > Date.now()) return;
       const later = new Set(queued.slice(index + 1).map((s) => s.id));
       const others = this.deps.repo
         .activeWork(session.projectId)
         .filter((w) => w.id !== session.id && !later.has(w.id));
       const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
-      if (blockers.length === 0) this.deps.sessions.startQueued(session);
+      if (blockers.length > 0) return;
+      if (session.role === "agent") {
+        if (slots <= 0) return;
+        slots--;
+      }
+      this.deps.sessions.startQueued(session);
     });
     this.armRetry();
   }
 
   /**
    * Wake the queue at the earliest `waiting.retryAt` (a draining runner, a limit, a sign-in),
-   * and at least every 30 s as a fallback for anything that finished without an event.
+   * and at least every 30 s as a fallback for anything that finished without an event. A wait
+   * for an agent slot is left out: a freed slot wakes the queue by itself, and the fallback
+   * covers a raised limit.
    */
   private armRetry(): void {
     if (this.admissionTimer) return;
@@ -125,6 +140,7 @@ export class SessionLifecycle {
       const waiting = session.workspace?.waiting;
       // A shared turn wait is served by `SharedTurnLimit`, on its own retry.
       if (waiting?.kind === "turn") continue;
+      if (isAgentSlotWait(waiting)) continue;
       const retryAt = waiting ? Date.parse(waiting.retryAt) : Number.NaN;
       if (Number.isFinite(retryAt) && retryAt < at) at = retryAt;
     }
