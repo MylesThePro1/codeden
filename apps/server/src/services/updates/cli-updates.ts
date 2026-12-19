@@ -105,7 +105,11 @@ export class CliUpdateService {
       if (refresh || !entry || Date.now() - entry.at >= SIX_HOURS) {
         entry = {
           at: Date.now(),
-          result: release(CLI_PACKAGES[toolId], channel, this.deps.fetch ?? fetch),
+          result: release(
+            CLI_PACKAGES[toolId as keyof typeof CLI_PACKAGES],
+            channel,
+            this.deps.fetch ?? fetch,
+          ),
         };
         this.cache.set(key, entry);
       }
