@@ -232,7 +232,7 @@ export function AcpAgentDialog({
               id="acp-args"
               value={args}
               onChange={(e) => setArgs(e.target.value)}
-              placeholder={"--experimental-acp\n--some-flag"}
+              placeholder={"--acp\n--some-flag"}
               rows={2}
               className="font-mono text-xs"
             />
