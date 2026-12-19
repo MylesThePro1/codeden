@@ -12,6 +12,7 @@ import { MemoryFlushSettings } from "./memory";
 import { TaskRoutingSettings } from "./model-providers";
 import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
+import { AppearanceSettings } from "./theme";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, KokoroModelId, WhisperModelId } from "./voice-api";
@@ -153,16 +154,14 @@ export type UiLanguage = z.infer<typeof UiLanguage>;
  */
 export const Settings = z.object({
   schemaVersion: z.literal(1).default(1),
-  appearance: z
-    .object({
-      theme: z.enum(["system", "dark", "light"]).default("dark"),
-      /**
-       * The web UI's language. The web app uses the browser's language as its initial
-       * default only; once the user picks one, this saved value wins.
-       */
-      language: UiLanguage.default("en"),
-    })
-    .prefault({}),
+  /** Light/dark mode, the theme of each mode, custom themes (see `theme.ts`) and the language. */
+  appearance: AppearanceSettings.extend({
+    /**
+     * The web UI's language. The web app uses the browser's language as its initial
+     * default only; once the user picks one, this saved value wins.
+     */
+    language: UiLanguage.default("en"),
+  }).prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */
   autonomy: z
     .object({
