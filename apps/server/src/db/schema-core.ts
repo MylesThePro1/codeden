@@ -11,6 +11,7 @@ import type {
   Item,
   JsonValue,
   McpServerState,
+  ProjectGroupSharing,
   ProjectRemoteWarning,
   QueueSender,
   ReasoningEffort,
@@ -85,6 +86,8 @@ export const projects = sqliteTable(
     blockTrainingModels: integer("block_training_models", { mode: "boolean" })
       .notNull()
       .default(true),
+    /** Opt-outs from a group's shared skills/memory (#199); null: both on (fail open to the group's opt-in). */
+    groupSharing: json<ProjectGroupSharing>("group_sharing"),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
     executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
       .notNull()

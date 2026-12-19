@@ -350,6 +350,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
     repo: sessionRepo,
     projects,
+    // Built below with the orchestration service; read only when a session starts.
+    groups: () => orchestration.groups,
     runner: opts.runner,
     runners,
     inbox,

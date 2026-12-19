@@ -1417,6 +1417,18 @@ export class SessionService {
   }
 
   /**
+   * Whether a session's model is known to may train on what it is sent (#10), read fresh from
+   * its runner's provider list: group sharing consults it at read time, never from a snapshot.
+   */
+  modelMayTrain(sessionId: string): boolean {
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session) return false;
+    return (
+      modelTrainingOf(this.provider(session.provider, sessionId), session.model) === "may-train"
+    );
+  }
+
+  /**
    * A new session's provider. One turned off in Settings → Providers is never chosen, and in a
    * project that blocks models that may train neither is a provider whose model may train when
    * the choice was automatic (#10): it is skipped, and when none is left the start waits.

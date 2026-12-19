@@ -46,6 +46,7 @@ export * from "./factory-step-times";
 export * from "./form-answers";
 export * from "./github";
 export * from "./goal";
+export * from "./group-sharing";
 export * from "./hook-output";
 export * from "./images-api";
 export * from "./income-goal";

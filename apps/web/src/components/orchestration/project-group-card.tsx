@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
+import { GroupSharing } from "./project-group-sharing";
 import { BatchCard } from "./send-once";
 
 /** One group on the Control page: its projects with status/needs-you and its cross-project changes. */
@@ -54,7 +55,7 @@ export function GroupCard({ group, projects }: { group: ProjectGroup; projects: 
   });
 
   const rename = useMutation({
-    mutationFn: () => client.orchestration.renameProjectGroup(group.id, draftName.trim()),
+    mutationFn: () => client.orchestration.updateProjectGroup(group.id, { name: draftName.trim() }),
     onSuccess: async () => {
       setRenaming(false);
       await invalidate();
@@ -291,6 +292,8 @@ export function GroupCard({ group, projects }: { group: ProjectGroup; projects: 
           </div>
         )}
       </div>
+
+      <GroupSharing group={group} />
 
       <div className="border-t border-border/60 p-3">
         <label htmlFor={`brief-${group.id}`} className="text-xs font-medium">

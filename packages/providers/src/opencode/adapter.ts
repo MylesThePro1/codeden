@@ -57,6 +57,8 @@ const capabilities: ProviderCapabilities = {
   reasoningEffort: true,
   mcp: true,
   skills: true,
+  // Where OpenCode scans a working folder for skills (opencode-commands.ts).
+  skillDirs: [".opencode/skills"],
   liveAutonomy: true,
   readOnly: true,
   compact: true,

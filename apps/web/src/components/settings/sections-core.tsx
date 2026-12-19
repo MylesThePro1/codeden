@@ -12,6 +12,7 @@ import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { GroupSharingSettings } from "./group-sharing";
 import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
@@ -251,6 +252,7 @@ export function GeneralSettings() {
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <ModelDataPolicySettings />
+      <GroupSharingSettings />
       <SettingsSection title="Background work">
         <SettingRow
           label="Automations"

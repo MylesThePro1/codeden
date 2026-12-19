@@ -160,6 +160,10 @@ export class ProjectService {
     // is still refused when its model newly may train.
     if (patch.blockTrainingModels !== undefined)
       next.blockTrainingModels = patch.blockTrainingModels;
+    // Opting out of a group's sharing applies to sessions opened from now on; a running
+    // session keeps what it opened with.
+    if (patch.groupSharing !== undefined)
+      next.groupSharing = { ...current.groupSharing, ...patch.groupSharing };
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
       if (patch.execution.backend === "docker" && current.kind !== "github") {
@@ -351,6 +355,7 @@ export class ProjectService {
       timezone: null,
       agentCiEnv: true,
       blockTrainingModels: true,
+      groupSharing: { skills: true, memory: true },
       execution: { backend: "local" as const },
       pinned: false,
       sortOrder: this.nextSortOrder(),

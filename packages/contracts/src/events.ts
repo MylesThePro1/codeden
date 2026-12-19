@@ -24,6 +24,7 @@ import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
 import { GoalVerdict, SessionGoal } from "./goal";
+import { GroupMemoryEntry } from "./group-sharing";
 import { ConflictRecord, Notice } from "./orchestration";
 import { ProjectGroup } from "./project-groups";
 import { PtyId } from "./runner/commands";
@@ -189,6 +190,13 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("project_group.updated", z.object({ group: ProjectGroup })),
   /** A project group was deleted; its projects, their work and history are untouched. */
   globalEvent("project_group.deleted", z.object({ groupId: Id })),
+  /**
+   * A group memory entry was staged, edited, shared or rejected (#199): the whole entry as it
+   * now is. Organisation and sharing only: no project, session or model reads it on its own.
+   */
+  globalEvent("project_group.memory_entry_changed", z.object({ entry: GroupMemoryEntry })),
+  /** A group memory entry was deleted (#199), with its group for the projection. */
+  globalEvent("project_group.memory_entry_deleted", z.object({ groupId: Id, entryId: Id })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
   /**
