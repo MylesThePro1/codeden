@@ -54,6 +54,7 @@ const ORDER: SetupToolId[] = [
   "cursor",
   "antigravity",
   "kiro",
+  "pi",
   "gh",
   "glab",
   "git",
@@ -69,6 +70,7 @@ export const PROVIDER_CHECKS: readonly SetupToolId[] = [
   "cursor",
   "antigravity",
   "kiro",
+  "pi",
 ];
 
 /**

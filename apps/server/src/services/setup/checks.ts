@@ -11,6 +11,7 @@ import { checkAntigravity } from "./check-antigravity";
 import { base, type CheckEnv, type CheckResult, installFix, MIN_NODE_MAJOR } from "./check-base";
 import { checkCursor } from "./check-cursor";
 import { checkKiro } from "./check-kiro";
+import { checkPi } from "./check-pi";
 import {
   expiresWithin,
   parseClaudeAuth,
@@ -477,6 +478,7 @@ export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>
   cursor: checkCursor,
   antigravity: checkAntigravity,
   kiro: checkKiro,
+  pi: checkPi,
   gh: checkGh,
   glab: checkGlab,
   git: checkGit,

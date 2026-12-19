@@ -426,6 +426,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         cursor: "agent login",
         antigravity: "agy login",
         kiro: "kiro-cli login",
+        pi: "pi auth login",
         gh: "gh auth login",
         glab: "glab auth login",
       }[tool];

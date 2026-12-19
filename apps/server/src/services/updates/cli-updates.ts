@@ -95,7 +95,7 @@ export class CliUpdateService {
     const toolId = parsed.data;
     let latest: string | null = null;
     let error: string | null = null;
-    if (toolId !== "cursor" && toolId !== "antigravity" && toolId !== "kiro") {
+    if (toolId !== "cursor" && toolId !== "antigravity" && toolId !== "kiro" && toolId !== "pi") {
       const channel = id === "claude" ? claudeChannel(this.deps.home) : "latest";
       const key = `${toolId}/${channel}`;
       let entry = this.cache.get(key);
@@ -117,7 +117,8 @@ export class CliUpdateService {
       updateAvailable ||
       toolId === "cursor" ||
       toolId === "antigravity" ||
-      toolId === "kiro"
+      toolId === "kiro" ||
+      toolId === "pi"
     ) {
       command = await cliCommand(toolId, executablePath, latest, this.deps.exec, this.deps.home);
       if (!command) error = "Update this copy with its original installer, then check again.";

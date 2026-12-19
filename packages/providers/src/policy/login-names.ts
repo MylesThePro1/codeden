@@ -16,6 +16,7 @@
  *   `.cursor` (its file credential store has no documented name).
  * - Kiro CLI: its `data.sqlite3` database (the login in `auth_kv`) in the `kiro-cli` data
  *   folder, and `kiro-auth-token.json` in the AWS SSO cache (the Kiro IDE's).
+ * - Pi: `auth.json` and `mcp-auth.json` in `.pi/agent` (or `PI_CODING_AGENT_DIR`).
  * - GitHub CLI: `hosts.yml` in `gh` or `GitHub CLI`.
  */
 
@@ -91,6 +92,9 @@ export function isLoginFileName(normalized: string): boolean {
   if (!base) return false;
   if (parts.at(-3) === ".gemini" && ["antigravity-cli", "config"].includes(parts.at(-2) ?? "")) {
     return isLoginInProviderFolder(base) || base === "mcp_config.json";
+  }
+  if (parts.at(-3) === ".pi" && parts.at(-2) === "agent") {
+    return isLoginInProviderFolder(base);
   }
   return isLoginInFolder(parts.at(-2) ?? "", base);
 }
