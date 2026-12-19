@@ -94,6 +94,7 @@ import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
 import { MinecraftToolchain } from "./toolchains/minecraft";
+import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -208,6 +209,8 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
+  webToolchain: WebToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -902,6 +905,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    webToolchain: new WebToolchain(),
     redetector,
     sessionRepo,
     sessions,
