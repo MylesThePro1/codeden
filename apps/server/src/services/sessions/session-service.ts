@@ -1224,6 +1224,8 @@ export class SessionService {
 
   /** Drop a turn wait with nothing left to start (its last queued message was deleted). */
   forgetTurnWait(id: string): void {
+    // A lifecycle notification can arrive without a usable id after a restart or teardown.
+    if (typeof id !== "string" || id === "") return;
     const found = this.deps.repo.find(id);
     if (!found || found.startMeta?.pending) return;
     if (this.deps.outbox.count(id) > 0) return;
