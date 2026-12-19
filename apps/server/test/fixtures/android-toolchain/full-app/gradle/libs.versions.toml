@@ -1,0 +1,7 @@
+[versions]
+agp = "9.4.0"
+kotlin = "2.3.10"
+
+[libraries]
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version = "2026.05.00" }
+play-billing = { group = "com.android.billingclient", name = "billing-ktx", version = "8.0.0" }

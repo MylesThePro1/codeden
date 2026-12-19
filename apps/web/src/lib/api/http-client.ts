@@ -1,4 +1,5 @@
 import {
+  AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
   BoxAccountResult,
@@ -276,6 +277,13 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       if (o?.refresh) params.set("refresh", "1");
       const qs = params.size ? `?${params}` : "";
       return get(`/toolchain/minecraft${qs}`, (v) => MinecraftToolchainResponse.parse(v));
+    },
+    getAndroidToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/android${qs}`, (v) => AndroidToolchainResponse.parse(v));
     },
     getCliUpdates: (refresh) =>
       get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),

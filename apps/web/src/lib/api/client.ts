@@ -1,4 +1,5 @@
 import type {
+  AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
   ArchivedSessionsQueryInit,
@@ -362,6 +363,15 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<MinecraftToolchainResponse>;
+  /**
+   * Android toolchain detection (JDK, Android CLI, SDK tree, adb, emulator acceleration,
+   * Gradle wrapper, project markers) for the settings surface. Bounded server probes,
+   * cached per project folder until `refresh`.
+   */
+  getAndroidToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<AndroidToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */

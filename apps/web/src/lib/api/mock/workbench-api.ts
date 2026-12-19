@@ -1,4 +1,5 @@
 import {
+  type AndroidToolchainReport,
   type ClaudeSdkStatus,
   CliTool,
   type CliUpdateStatus,
@@ -61,6 +62,7 @@ type WorkbenchApi = Pick<
   CodeDenClient,
   | "getSetupStatus"
   | "getMinecraftToolchain"
+  | "getAndroidToolchain"
   | "getCliUpdates"
   | "installCliUpdate"
   | "getUpdates"
@@ -246,6 +248,100 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
               ],
             },
             docker: { installed: false, version: null },
+            checkedAt,
+            cached: false,
+          };
+        }),
+      });
+    },
+    getAndroidToolchain: (opts) => {
+      const projects = world.snapshot.projects.filter(
+        (project) => !opts?.projectId || project.id === opts.projectId,
+      );
+      const checkedAt = Date.now();
+      return delay({
+        reports: projects.map((project, index): AndroidToolchainReport => {
+          const ready = index === 0;
+          return {
+            projectId: project.id,
+            projectName: project.name,
+            dir: project.path,
+            androidBuild: ready ? "gradle-wrapper" : "unavailable",
+            reasons: ready
+              ? [{ code: "device-none", detail: "adb is running but lists no device or emulator" }]
+              : [
+                  {
+                    code: "android-cli-not-found",
+                    detail: "no `android` CLI and no sdkmanager fallback on PATH",
+                  },
+                  {
+                    code: "sdk-root-missing",
+                    detail:
+                      "ANDROID_HOME, ANDROID_SDK_ROOT and local.properties sdk.dir are all unset",
+                  },
+                  {
+                    code: "gradle-wrapper-missing",
+                    detail: "no gradlew/gradlew.bat, and no Android CLI to drive the build",
+                  },
+                ],
+            java: ready
+              ? { major: 17, version: "17.0.11", vendor: "OpenJDK 64-Bit Server VM" }
+              : null,
+            androidCli: { installed: false, version: null, path: null },
+            sdkManager: ready
+              ? { installed: true, version: "19.0" }
+              : { installed: false, version: null },
+            avdManager: { installed: ready, avds: ready ? ["Pixel_9_API_36"] : [] },
+            sdk: {
+              root: ready ? "/mock/Android/Sdk" : null,
+              source: ready ? "ANDROID_HOME" : "none",
+              platforms: ready ? ["android-36"] : [],
+              buildTools: ready ? ["36.0.0"] : [],
+              platformTools: ready,
+              cmdlineTools: ready,
+              emulator: ready,
+            },
+            adb: {
+              installed: ready,
+              version: ready ? "1.0.41" : null,
+              devices: [],
+              responsive: true,
+            },
+            emulator: {
+              installed: ready,
+              accel: ready ? "whpx" : "unknown",
+              usable: ready,
+              detail: ready ? "WHPX is installed and usable." : null,
+            },
+            gradle: {
+              wrapper: ready,
+              files: ready
+                ? ["gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties"]
+                : [],
+              modules: ready ? ["app", "wear"] : [],
+              version: ready ? "9.9.3" : null,
+              flavors: ready ? ["free", "pro"] : [],
+              buildTypes: ready ? ["debug", "release"] : [],
+              agpVersion: ready ? "9.4.0" : null,
+              compileSdk: ready ? 36 : null,
+              targetSdk: ready ? 36 : null,
+            },
+            project: {
+              manifest: ready ? "app/src/main/AndroidManifest.xml" : null,
+              androidPlugin: ready ? "application" : "none",
+              compose: ready,
+              googleServices: false,
+              localesConfig: false,
+              billing: false,
+              widget: false,
+              wear: false,
+              auto: false,
+              tv: false,
+            },
+            signing: { configured: false, via: "none", keystore: null, apksigner: false },
+            suggestedChecks: ready
+              ? ["gradlew.bat :app:assembleDebug", "gradlew.bat :app:testDebugUnitTest"]
+              : [],
             checkedAt,
             cached: false,
           };
