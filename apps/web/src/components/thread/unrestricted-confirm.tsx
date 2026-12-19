@@ -47,9 +47,10 @@ export function useUnrestrictedConfirm(): UnrestrictedConfirm {
           <AlertDialogDescription asChild>
             <div className="space-y-2 text-[13px] leading-relaxed">
               <p>
-                The agent can write anywhere on this machine, including CodeDen's home and
-                credentials, the agent CLIs' logins and the agents' own allow-lists. It never asks
-                for approval, for this session or for every subagent and child session it starts.
+                Above Full, the agent acts anywhere on this machine and never asks for approval, for
+                this session or for every subagent and child session it starts: it also runs what
+                Full still asks about, such as writes outside the worktree, force pushes, publishing
+                and deploying.
               </p>
               <p>
                 CodeDen still refuses its own credentials, agent logins and allow-lists, secrets
