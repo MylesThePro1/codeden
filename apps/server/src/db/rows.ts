@@ -75,8 +75,15 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, bitbucket, factoryLimits, remoteWarning, executionBackend, groupSharing, ...rest } =
-    r;
+  const {
+    github,
+    bitbucket,
+    factoryLimits,
+    remoteWarning,
+    executionBackend,
+    groupSharing,
+    ...rest
+  } = r;
   return Project.parse({
     ...rest,
     groupSharing: groupSharing ?? undefined,

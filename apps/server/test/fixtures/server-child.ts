@@ -13,7 +13,6 @@ const server = await startServer({
   token,
   enableFakeProvider: true,
   waitForRunner: true,
-  secrets: "memory",
   // Tool detection spawns claude/codex/gh; not needed here and it slows a loaded machine.
   checkSetupOnStart: false,
 });
