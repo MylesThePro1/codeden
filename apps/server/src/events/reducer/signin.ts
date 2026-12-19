@@ -21,6 +21,7 @@ const NAMES: Record<string, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  grok: "Grok Build",
   pi: "Pi",
 };
 

@@ -5,6 +5,7 @@ import {
   type Artifact,
   type ArtifactKind,
   type Attachment,
+  attachmentLimitBytes,
   FACTORY_STARTER,
   type FactoryScreenshots,
   type ItemOf,
@@ -17,9 +18,9 @@ import { rowToArtifact } from "../db/rows";
 import { artifacts, sessions } from "../db/schema";
 import type { EventStore } from "../events/store";
 import { safeFileName } from "./artifact-names";
-import { badRequest, notFound } from "./errors";
+import { badRequest, notFound, ServiceError } from "./errors";
 import { realPathOf, resolveInside } from "./files/path-guard";
-import type { StagedUpload, UploadStore } from "./uploads";
+import { type StagedUpload, tooLarge, type UploadStore } from "./uploads";
 
 const EXTENSIONS: Record<string, string> = {
   "image/png": ".png",
@@ -48,6 +49,12 @@ export interface SaveArtifactInput {
   fileName?: string;
 }
 
+/** The limits attachments are checked against when a message takes them. */
+export interface AttachmentLimits {
+  maxFileMb: number;
+  maxTotalMb: number;
+}
+
 /** The last segment of a path, whichever separator it uses. */
 const lastSegment = (path: string) => path.split(/[\\/]/).pop() ?? "";
 
@@ -74,6 +81,7 @@ export class ArtifactService {
     private readonly store: EventStore,
     private readonly dir: string,
     private readonly uploads?: UploadStore,
+    private readonly limits?: () => AttachmentLimits,
   ) {}
 
   save(input: SaveArtifactInput): Artifact {
@@ -85,21 +93,25 @@ export class ArtifactService {
         : `${folder}/${id}${EXTENSIONS[input.mediaType] ?? ""}`;
     const absolute = resolveInside(this.dir, relative);
     mkdirSync(dirname(absolute), { recursive: true });
-    const staged = Buffer.isBuffer(input.bytes) ? undefined : input.bytes;
-    if (staged) moveStaged(staged.file, absolute);
-    else writeFileSync(absolute, input.bytes as Buffer, { flag: "wx" });
+    let sizeBytes: number;
+    let sha256: string;
+    if (Buffer.isBuffer(input.bytes)) {
+      writeFileSync(absolute, input.bytes, { flag: "wx" });
+      sizeBytes = input.bytes.length;
+      sha256 = createHash("sha256").update(input.bytes).digest("hex");
+    } else {
+      moveStaged(input.bytes.file, absolute);
+      sizeBytes = input.bytes.sizeBytes;
+      sha256 = input.bytes.sha256;
+    }
     const artifact: Artifact = {
       id,
       kind: input.kind,
       name: input.name,
       mediaType: input.mediaType,
       path: relative,
-      sizeBytes: staged ? staged.sizeBytes : (input.bytes as Buffer).length,
-      sha256: staged
-        ? staged.sha256
-        : createHash("sha256")
-            .update(input.bytes as Buffer)
-            .digest("hex"),
+      sizeBytes,
+      sha256,
       projectId: input.projectId ?? null,
       sessionId: input.sessionId ?? null,
       threadId: null,
@@ -214,10 +226,10 @@ export class ArtifactService {
   /**
    * Store attachments that came with their bytes (base64, or an upload: images and files
    * attached in the browser) as artifacts and point the attachment at the artifact, so large
-   * payloads never land in the event log and stored input (queued messages, pending starts, conflict records) never
-   * carries a filesystem path. `resolveAttachments` turns the reference into a file path when
-   * the input is handed to the runner. Input that belongs to no session yet (a conflicting
-   * start) goes to the shared folder.
+   * payloads never land in the event log and stored input (queued messages, pending starts,
+   * conflict records) never carries a filesystem path. `resolveAttachments` turns the reference
+   * into a file path when the input is handed to the runner. Input that belongs to no session
+   * yet (a conflicting start) goes to the shared folder.
    *
    * A file is written only from the bytes received, under a safe version of its name in a
    * folder of its own; the `path` the browser sent is used for nothing but that name, never
@@ -229,28 +241,53 @@ export class ArtifactService {
   ): UserInput {
     if (!input.attachments.some(hasInlineBytes)) return input;
     // Check everything before taking any upload, so a refused message consumes nothing: each
-    // upload named once and still staged whole, and inline bytes within their limit.
+    // upload named once and still staged whole, inline bytes within their limit, and the
+    // message within the total limit.
+    const limits = this.limits?.();
     const inline = new Map<Attachment, Buffer>();
     const named = new Set<string>();
+    let totalBytes = 0;
     for (const a of input.attachments) {
-      if (a.source?.type === "base64") inline.set(a, attachmentBytes(a.source.data));
+      if (a.source?.type === "base64") {
+        const bytes = attachmentBytes(a.source.data);
+        inline.set(a, bytes);
+        totalBytes += bytes.length;
+      }
       if (a.source?.type !== "upload") continue;
       const { uploadId } = a.source;
       if (named.has(uploadId)) {
         throw badRequest(`Upload ${uploadId} is attached more than once`, "duplicate_upload");
       }
       named.add(uploadId);
-      if (!this.uploads?.has(uploadId)) {
+      if (!this.uploads) {
         throw badRequest(
           `No upload ${uploadId}; attach ${a.name ?? "the file"} again`,
           "unknown_upload",
         );
       }
+      const staged = this.uploads.peek(uploadId);
+      if (limits && staged.sizeBytes > attachmentLimitBytes(limits.maxFileMb)) {
+        throw tooLarge(a.name ?? staged.name, limits.maxFileMb);
+      }
+      totalBytes += staged.sizeBytes;
+    }
+    if (limits && limits.maxTotalMb > 0 && totalBytes > attachmentLimitBytes(limits.maxTotalMb)) {
+      throw new ServiceError(
+        413,
+        "attachment_too_large",
+        `The attachments total more than the ${limits.maxTotalMb} MB limit`,
+      );
     }
     const attachments = input.attachments.map((a): Attachment => {
       if (a.source?.type !== "base64" && a.source?.type !== "upload") return a;
-      const bytes =
-        a.source.type === "upload" ? this.takeUpload(a.source.uploadId) : (inline.get(a) as Buffer);
+      let bytes: Buffer | StagedUpload;
+      if (a.source.type === "upload") {
+        bytes = this.takeUpload(a.source.uploadId);
+      } else {
+        const stored = inline.get(a);
+        if (!stored) throw new Error("Attachment bytes were not read");
+        bytes = stored;
+      }
       if (a.type === "image") {
         const artifact = this.save({
           bytes,

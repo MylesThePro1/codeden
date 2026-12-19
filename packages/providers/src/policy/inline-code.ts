@@ -138,19 +138,30 @@ const TEST_OR_PRINT = new RegExp(
 /** Not a file: a URL, or text with a line break, a pipe or a quote in it. */
 const NOT_A_FILE = /^[a-z][\w+.-]*:\/\/|[\n\r|"<>]/i;
 
+/** Calls that expand wildcards in a path literal (`glob.glob`, `fs.globSync`, Ruby's `Dir[…]`). */
+const EXPANDS_WILDCARDS = /\bglob|fnmatch|\bDir\s*\[/i;
+
 /**
  * The files `code` may read: each string literal that may be a path, absolute or relative, its
  * open mode taken off (perl's `open(F, '</x')`), also inside code in a string
  * (`exec("open('/x')")`). The risk classifier judges each like a file `cat` reads
  * (`classifyRead`), so a literal naming a secrets file or CodeDen's home asks however the code
  * opens it (`open`, `readFileSync`, `File.read`, `file_get_contents`).
+ *
+ * A literal's `*`, `?` or `[` is a wildcard only when the code expands wildcards (#763): a JSDoc
+ * opening in text (`replace('/** Old doc', …)`) is not a glob from the root, while
+ * `glob.glob('/home/me/.codeden/*')` still reaches what it matches. A shell run from the code is
+ * judged as a command line, where its own wildcards count.
  */
 export function inlineCodePaths(code: string, depth = 0): string[] {
+  const globs = EXPANDS_WILDCARDS.test(code);
   const out: string[] = [];
   for (const text of literals(code.replace(TEST_OR_PRINT, ""))) {
     if (depth < 2 && /["'`]/.test(text)) out.push(...inlineCodePaths(text, depth + 1));
     const path = text.replace(/^\+?(?:<|>>?)\s*/, "").trim();
-    if (path && !NOT_A_FILE.test(path)) out.push(path);
+    if (!path || NOT_A_FILE.test(path)) continue;
+    if (!globs && /[*?\[]/.test(path)) continue;
+    out.push(path);
   }
   return out;
 }

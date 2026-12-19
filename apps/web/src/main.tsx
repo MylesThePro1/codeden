@@ -13,6 +13,7 @@ import { detectLanguage, hasChosenLanguage, I18nProvider } from "@/lib/i18n";
 import { platform } from "@/lib/platform";
 import { useSnapshotData } from "@/lib/queries";
 import { startRealtime } from "@/lib/realtime";
+import { startThemeSync } from "@/lib/theme/sync";
 import { router } from "@/router";
 import { applyTheme, useThemeStore } from "@/stores/theme";
 import "./index.css";
@@ -45,9 +46,14 @@ function I18nBridge({ children }: { children: ReactNode }) {
   return <I18nProvider language={language}>{children}</I18nProvider>;
 }
 
-applyTheme(useThemeStore.getState().preference);
-useThemeStore.subscribe((s) => applyTheme(s.preference));
+applyTheme(useThemeStore.getState());
+useThemeStore.subscribe(applyTheme);
+// `system` follows the OS while the app is open.
+window
+  .matchMedia("(prefers-color-scheme: light)")
+  .addEventListener("change", (e) => useThemeStore.setState({ systemDark: !e.matches }));
 startRealtime(client, queryClient);
+startThemeSync(client, queryClient);
 // Phones on the LAN use plain http, where browsers hide the Clipboard API; code block copy
 // buttons in rendered markdown call it directly.
 installClipboardFallback(notifyCopyFailed);

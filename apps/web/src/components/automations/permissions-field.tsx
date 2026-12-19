@@ -66,8 +66,9 @@ export function PermissionsField({
       {value === "full" && (
         <p className="flex items-start gap-1.5 text-2xs text-status-waiting">
           <AlertTriangle className="mt-px size-3.5 shrink-0" />
-          Full never asks before acting inside the workspace, even unattended. Use it only for work
-          you trust.
+          Full runs routine repo work without asking, even unattended, and still asks for the
+          dangerous set (secrets, writes outside the workspace, protected branches, publishing). Use
+          it only for work you trust.
         </p>
       )}
       {dialog}

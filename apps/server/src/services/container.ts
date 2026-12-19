@@ -30,6 +30,7 @@ import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
+import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
 import { GitLabService } from "./gitlab/gitlab-service";
@@ -94,7 +95,11 @@ import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
 import { AndroidToolchain } from "./toolchains/android";
+import { GameToolchain } from "./toolchains/game";
+import { IosToolchain } from "./toolchains/ios";
+import { LinuxToolchain } from "./toolchains/linux";
 import { MinecraftToolchain } from "./toolchains/minecraft";
+import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -210,8 +215,16 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded distro/build/packaging/runtime probes for Linux toolchain projects. */
+  linuxToolchain: LinuxToolchain;
+  /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
+  webToolchain: WebToolchain;
+  /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
+  iosToolchain: IosToolchain;
   /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
   androidToolchain: AndroidToolchain;
+  /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
+  gameToolchain: GameToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -330,15 +343,30 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
       busy: homeSlots,
     });
+  // Gitea/Forgejo servers come from the Gitea CLI logins and from settings; one instance
+  // serves detection, sync and the read endpoints.
+  const gitea = new GiteaForges({
+    exec,
+    secrets: opts.secrets,
+    hosts: () => opts.settings.get().gitea.hosts,
+    fetch: opts.github?.fetch,
+  });
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
-  const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts, uploads);
+  const artifacts = new ArtifactService(
+    opts.db,
+    opts.store,
+    opts.paths.artifacts,
+    uploads,
+    () => opts.settings.get().attachments,
+  );
   const outbox = new Outbox(opts.db, opts.store);
   const mcpTokens = new McpTokenStore(opts.db);
   const questions = new QuestionBroker({
@@ -431,6 +459,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
       const sessions = opts.settings.get().sessions;
@@ -615,6 +644,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
@@ -634,6 +664,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
     }),
+    gitea,
     ...opts.github,
     log: opts.log,
   });
@@ -914,7 +945,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    linuxToolchain: new LinuxToolchain({ exec }),
+    webToolchain: new WebToolchain(),
+    iosToolchain: new IosToolchain({ exec }),
     androidToolchain: new AndroidToolchain({ exec }),
+    gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,
     sessionRepo,
     sessions,
@@ -941,6 +976,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     artifacts,
+    /** Attachments uploaded in the app before the message that sends them. */
     uploads,
     browser,
     appTest: new AppTestService({

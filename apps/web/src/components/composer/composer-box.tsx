@@ -1,4 +1,10 @@
-import { DEFAULT_ATTACHMENT_LIMIT_MB, type Session, type UserInputInit } from "@codeden/contracts";
+import {
+  attachmentLimitBytes,
+  DEFAULT_ATTACHMENT_LIMIT_MB,
+  DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  type Session,
+  type UserInputInit,
+} from "@codeden/contracts";
 import { FileIcon, ImageIcon, Paperclip } from "lucide-react";
 import {
   type ClipboardEvent,
@@ -49,9 +55,12 @@ export const draftInput = (draft: Draft): UserInputInit => ({
   attachments: toInputAttachments(draft.attachments),
 });
 
-/** Enter sends; Shift+Enter and IME composition keep typing. */
+/**
+ * Enter sends; Shift+Enter, Alt+Enter (Option+Enter on macOS) and IME composition keep typing.
+ * Alt+Enter types its newline through `insertNewlineOnAltEnter`.
+ */
 export const isSendKey = (e: KeyboardEvent<HTMLTextAreaElement>) =>
-  e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
+  e.key === "Enter" && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing;
 
 /**
  * The composer's input box (§13), shared by session composers and the composer of a role
@@ -110,6 +119,10 @@ export function ComposerBox({
     (s) => s.settings.attachments.maxFileMb,
     DEFAULT_ATTACHMENT_LIMIT_MB,
   );
+  const attachmentTotalLimitMb = useSnapshotData(
+    (s) => s.settings.attachments.maxTotalMb,
+    DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  );
   const client = useClient();
   const dictation = useDictation({
     baseText: draft.text,
@@ -138,21 +151,34 @@ export function ComposerBox({
 
   const attach = async (files: File[]) => {
     if (files.length === 0) return;
+    const perFile = attachmentLimitBytes(attachmentLimitMb);
+    const tooLarge = files.filter((f) => f.size > perFile).map((f) => f.name || "A pasted file");
+    if (tooLarge.length > 0) {
+      toast.error(`Attachments are limited to ${attachmentLimitMb} MB each`, {
+        description: `${tooLarge.join(", ")}. The limit is in Settings, Agent sessions.`,
+      });
+    }
+    const within = files.filter((f) => f.size <= perFile);
+    if (within.length === 0) return;
+    const already = draft.attachments.reduce((n, a) => n + a.sizeBytes, 0);
+    const adding = within.reduce((n, f) => n + f.size, 0);
+    if (
+      attachmentTotalLimitMb > 0 &&
+      already + adding > attachmentLimitBytes(attachmentTotalLimitMb)
+    ) {
+      toast.error(`Attachments are limited to ${attachmentTotalLimitMb} MB per message`, {
+        description: "Remove some, or raise the limit in Settings, Agent sessions.",
+      });
+      return;
+    }
     const uploading = toast.loading(
-      files.length === 1 ? "Attaching the file…" : "Attaching files…",
+      within.length === 1 ? "Attaching the file…" : "Attaching files…",
     );
     try {
-      const { attachments, tooLarge, failed } = await filesToAttachments(
-        files,
-        attachmentLimitMb,
-        (file) => client.uploadAttachment(file),
+      const { attachments, failed } = await filesToAttachments(within, attachmentLimitMb, (file) =>
+        client.uploadAttachment(file),
       );
       if (attachments.length > 0) addAttachments(draftKey, attachments);
-      if (tooLarge.length > 0) {
-        toast.error(`Attachments are limited to ${attachmentLimitMb} MB each`, {
-          description: `${tooLarge.join(", ")}. The limit is in Settings, Agent sessions.`,
-        });
-      }
       for (const f of failed) toast.error(`Couldn't attach ${f.name}`, { description: f.message });
     } catch (e) {
       toast.error("Couldn't attach the file", { description: (e as Error).message });

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeltaBatcher } from "../src/delta-batcher";
 import { Journal } from "../src/journal";
 import { SessionHost } from "../src/session-host";
+import { waitUntil } from "./helpers";
 
 /**
  * Bytes the runner writes to disk, and its temp-file renames (one per whole-file rewrite):
@@ -172,6 +173,73 @@ describe("streamed tokens", () => {
   });
 });
 
+it("yields to the event loop while one session's event burst drains", async () => {
+  const total = 1_000;
+  async function* burst(): AsyncGenerator<AgentEvent> {
+    yield { type: "thread.started", thread: { id: THREAD } };
+    yield { type: "turn.started", threadId: THREAD, turnId: TURN };
+    const item = { id: ITEM, kind: "assistant_message" as const, text: "" };
+    yield {
+      type: "item.started",
+      threadId: THREAD,
+      turnId: TURN,
+      item: { ...item, status: "in_progress" },
+    };
+    for (let i = 0; i < total; i++) {
+      yield {
+        type: "item.delta",
+        threadId: THREAD,
+        turnId: TURN,
+        itemId: ITEM,
+        delta: { type: "text", text: "x" },
+      };
+    }
+    yield { type: "turn.completed", threadId: THREAD, turnId: TURN };
+  }
+  const session: ProviderSession = {
+    events: burst(),
+    send: async () => {},
+    interrupt: async () => {},
+    respond: async () => {},
+    close: async () => {},
+    resumeToken: () => "burst-1",
+  };
+  const adapter: ProviderAdapter = {
+    id: "burst",
+    displayName: "Burst",
+    detect: () => new FakeProvider().detect(),
+    capabilities: () => new FakeProvider().capabilities(),
+    models: () => [],
+    openSession: async () => session,
+  };
+  let handled = 0;
+  let seenAtImmediate: number | undefined;
+  const host = new SessionHost(new ProviderRegistry([adapter]), (event) => {
+    if (event.kind !== "agent") return;
+    handled += 1;
+    // Queued from inside the pump's microtask chain: it can only run once the pump yields.
+    if (handled === 1) setImmediate(() => (seenAtImmediate = handled));
+  });
+  await host.start({
+    name: "session.start",
+    sessionId: "s1",
+    providerId: "burst",
+    checkpoints: false,
+    options: {
+      sessionId: "s1",
+      role: "agent",
+      cwd: home,
+      autonomy: "auto",
+      mcpServers: [],
+      additionalDirectories: [],
+      planMode: false,
+    },
+  });
+  await waitUntil(() => handled >= total + 3);
+  expect(seenAtImmediate).toBeDefined();
+  expect(seenAtImmediate).toBeLessThan(total);
+});
+
 // Ported from Cumulus-Service-GmbH/codeden 9390a101 (MIT), adapted to single-line appends.
 it("refuses further writes after a torn append and recovers the landed record on restart", () => {
   const dir = join(home, "torn-append");
@@ -241,6 +309,19 @@ it("writes pending streamed records before the next durable event, and an oversi
   expect(io.appends).toEqual([1, 1, 1, 2]);
   expect(io.appendSizes.filter((bytes) => bytes > 128 * 1024)).toHaveLength(1);
   expect(lines(dir).map((l) => l.seq)).toEqual([1, 2, 3, 4, 5]);
+  journal.close();
+});
+
+it("reports the last period's append cost for the diagnostics log, then resets it", () => {
+  const journal = new Journal(join(home, "diagnostics"));
+  journal.queueDelta(textDelta("a"));
+  journal.queueDelta(textDelta("b"));
+  journal.flushDeltas();
+  expect(journal.takeAppendDiagnostics()).toMatchObject({
+    appendCount: 1,
+    journalQueuedBytes: expect.any(Number),
+  });
+  expect(journal.takeAppendDiagnostics()).toMatchObject({ appendCount: 0, appendMaxMs: 0 });
   journal.close();
 });
 

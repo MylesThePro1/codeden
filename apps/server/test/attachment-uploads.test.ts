@@ -27,6 +27,7 @@ let database: Database;
 let uploads: UploadStore;
 let artifacts: ArtifactService;
 let clock: number;
+let limits: { maxFileMb: number; maxTotalMb: number };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "codeden-uploads-"));
@@ -36,7 +37,14 @@ beforeEach(() => {
   store.append([{ type: "session.created", sessionId: "s1", payload: { session: sampleSession } }]);
   clock = Date.now();
   uploads = new UploadStore(uploadsDir, () => clock);
-  artifacts = new ArtifactService(database.db, store, join(dir, "artifacts"), uploads);
+  limits = { maxFileMb: 100, maxTotalMb: 0 };
+  artifacts = new ArtifactService(
+    database.db,
+    store,
+    join(dir, "artifacts"),
+    uploads,
+    () => limits,
+  );
 });
 
 afterEach(async () => {
@@ -57,6 +65,13 @@ function chunked(chunks: number, size: number): Readable {
   });
 }
 
+const fileAttachment = (uploadId: string, name = "a.txt") => ({
+  type: "file" as const,
+  path: name,
+  name,
+  source: { type: "upload" as const, uploadId },
+});
+
 describe("attachment uploads", () => {
   it("streams a file to disk and moves it into the session's artifacts once a message names it", async () => {
     const bytes = Buffer.from("line 1\nline 2\n");
@@ -68,15 +83,7 @@ describe("attachment uploads", () => {
     expect(upload).toMatchObject({ name: "server.log", mediaType: "text/plain", sizeBytes: 14 });
     const sent: UserInput = {
       text: "look at this",
-      attachments: [
-        {
-          type: "file",
-          path: "server.log",
-          name: "server.log",
-          mediaType: "text/plain",
-          source: { type: "upload", uploadId: upload.uploadId },
-        },
-      ],
+      attachments: [{ ...fileAttachment(upload.uploadId, "server.log"), mediaType: "text/plain" }],
     };
     const stored = artifacts.externalizeAttachments(sent, owner);
     const file = stored.attachments[0];
@@ -161,12 +168,6 @@ describe("attachment uploads", () => {
         { name: `${text}.txt`, mediaType: "text/plain" },
         limit(1),
       );
-    const file = (uploadId: string, name = "a.txt") => ({
-      type: "file" as const,
-      path: name,
-      name,
-      source: { type: "upload" as const, uploadId },
-    });
     const send = (...attachments: UserInput["attachments"]) =>
       artifacts.externalizeAttachments({ text: "", attachments }, owner);
     const first = await stage("first");
@@ -178,19 +179,19 @@ describe("attachment uploads", () => {
     };
 
     // The same upload twice.
-    expect(() => send(file(first.uploadId), file(first.uploadId, "b.txt"))).toThrow(
-      expect.objectContaining({ code: "duplicate_upload" }),
-    );
+    expect(() =>
+      send(fileAttachment(first.uploadId), fileAttachment(first.uploadId, "b.txt")),
+    ).toThrow(expect.objectContaining({ code: "duplicate_upload" }));
     nothingTaken();
     // A good upload, then one that isn't staged.
-    expect(() => send(file(first.uploadId), file("0b6f2d4e-5c1a-4f3e-9d2b-7a8c9e0f1a2b"))).toThrow(
-      /No upload/,
-    );
+    expect(() =>
+      send(fileAttachment(first.uploadId), fileAttachment("0b6f2d4e-5c1a-4f3e-9d2b-7a8c9e0f1a2b")),
+    ).toThrow(/No upload/);
     nothingTaken();
     // A good upload, then inline bytes over their limit.
     const tooBig = Buffer.alloc(20 * 1024 * 1024 + 1).toString("base64");
     expect(() =>
-      send(file(first.uploadId), {
+      send(fileAttachment(first.uploadId), {
         type: "file",
         path: "big.bin",
         source: { type: "base64", data: tooBig },
@@ -200,17 +201,53 @@ describe("attachment uploads", () => {
     // A good upload, then one whose staged file is missing or cut short.
     const secondFile = join(uploadsDir, second.uploadId);
     writeFileSync(secondFile, "sec");
-    expect(() => send(file(first.uploadId), file(second.uploadId))).toThrow(/No upload/);
+    expect(() => send(fileAttachment(first.uploadId), fileAttachment(second.uploadId))).toThrow(
+      /No upload/,
+    );
     nothingTaken();
     rmSync(secondFile);
-    expect(() => send(file(first.uploadId), file(second.uploadId))).toThrow(/No upload/);
+    expect(() => send(fileAttachment(first.uploadId), fileAttachment(second.uploadId))).toThrow(
+      /No upload/,
+    );
     expect(artifacts.list({ sessionId: "s1" })).toEqual([]);
     expect(uploads.has(first.uploadId)).toBe(true);
 
     // The good upload is still there for a message that names it properly.
-    const stored = send(file(first.uploadId));
+    const stored = send(fileAttachment(first.uploadId));
     expect(stored.attachments[0]?.source?.type).toBe("artifact");
     expect(artifacts.list({ sessionId: "s1" })).toHaveLength(1);
+  });
+
+  it("refuses a message over the per-file or total limit at send time, keeping its uploads", async () => {
+    const twoMb = Buffer.alloc(2 * 1024 * 1024);
+    const one = await uploads.receive(
+      Readable.from([twoMb]),
+      { name: "one.bin", mediaType: "application/octet-stream" },
+      limit(100),
+    );
+    const two = await uploads.receive(
+      Readable.from([twoMb]),
+      { name: "two.bin", mediaType: "application/octet-stream" },
+      limit(100),
+    );
+    limits = { maxFileMb: 100, maxTotalMb: 3 };
+    expect(() =>
+      artifacts.externalizeAttachments(
+        { text: "", attachments: [fileAttachment(one.uploadId), fileAttachment(two.uploadId)] },
+        owner,
+      ),
+    ).toThrow(/more than the 3 MB limit/);
+    expect(uploads.has(one.uploadId)).toBe(true);
+    expect(uploads.has(two.uploadId)).toBe(true);
+    // Lowered after the upload: checked again when the message takes it.
+    limits = { maxFileMb: 1, maxTotalMb: 0 };
+    expect(() =>
+      artifacts.externalizeAttachments(
+        { text: "", attachments: [fileAttachment(one.uploadId)] },
+        owner,
+      ),
+    ).toThrow(/larger than the 1 MB attachment limit/);
+    expect(uploads.has(one.uploadId)).toBe(true);
   });
 
   it("removes uploads no message took within a day", async () => {

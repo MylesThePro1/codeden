@@ -7,6 +7,7 @@ import {
 import {
   antigravityInstallCommand,
   cursorInstallCommand,
+  grokInstallCommand,
   kiroInstallCommand,
 } from "@codeden/providers";
 import type { Exec } from "../exec";
@@ -19,6 +20,7 @@ const LABELS: Record<SetupToolId, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  grok: "Grok Build",
   kiro: "Kiro CLI",
   pi: "Pi",
   gh: "GitHub CLI",
@@ -53,6 +55,12 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         kind: "install",
         command: antigravityInstallCommand(platform),
         url: "https://antigravity.google/docs/cli/getting-started/",
+      };
+    case "grok":
+      return {
+        kind: "install",
+        command: grokInstallCommand(platform),
+        url: "https://docs.x.ai/build/overview",
       };
     case "kiro":
       return {

@@ -13,6 +13,8 @@ export type ComposerAttachment =
       name: string;
       mediaType: ImageMediaType;
       uploadId: string;
+      /** What the server staged, for the total limit. */
+      sizeBytes: number;
       /** An object URL of the local file, for the thumbnail. */
       previewUrl: string;
     }
@@ -23,6 +25,8 @@ export type ComposerAttachment =
       /** The browser's type for the file; absent when it doesn't know one. */
       mediaType?: string;
       uploadId: string;
+      /** What the server staged, for the total limit. */
+      sizeBytes: number;
     };
 
 export interface Draft {

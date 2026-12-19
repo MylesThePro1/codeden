@@ -53,6 +53,7 @@ const ORDER: SetupToolId[] = [
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
   "kiro",
   "pi",
   "gh",
@@ -69,6 +70,7 @@ export const PROVIDER_CHECKS: readonly SetupToolId[] = [
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
   "kiro",
   "pi",
 ];

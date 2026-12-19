@@ -8,6 +8,7 @@ import { ANTIGRAVITY_AGENT } from "../src/antigravity/adapter";
 import { claudeEnv } from "../src/claude/options";
 import { startAppServer } from "../src/codex/process";
 import { CURSOR_AGENT } from "../src/cursor/adapter";
+import { GROK_AGENT } from "../src/grok/adapter";
 import { KIRO_AGENT } from "../src/kiro/adapter";
 import { openCodeServerEnv } from "../src/opencode/server";
 import { piEnv } from "../src/pi/env";
@@ -116,6 +117,7 @@ const SPAWN_ENV: Record<string, () => Env | Promise<Env>> = {
   opencode: () => openCodeServerEnv(process.env, SESSION_EXTRAS, "pw", {}),
   cursor: () => acpAgentEnv(CURSOR_AGENT),
   antigravity: () => acpAgentEnv(ANTIGRAVITY_AGENT),
+  grok: () => acpAgentEnv(GROK_AGENT),
   kiro: () => acpAgentEnv(KIRO_AGENT),
   pi: () => piEnv(SESSION_EXTRAS),
 };

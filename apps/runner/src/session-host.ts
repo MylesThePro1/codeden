@@ -138,6 +138,8 @@ class OpeningEnded extends Error {
 const DEFAULT_IDLE_SUSPEND_MS = 15 * 60_000;
 const DEFAULT_SUSPEND_EXEMPT_ROLES: readonly Role[] = ["orchestrator", "pm"];
 const IDLE_SWEEP_MS = 30_000;
+/** Provider events one session's pump handles before yielding to the rest of the event loop. */
+const PUMP_YIELD_EVERY = 64;
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -847,12 +849,16 @@ export class SessionHost {
 
   private async pump(sessionId: string, hosted: Hosted): Promise<void> {
     try {
+      let handled = 0;
       for await (const raw of hosted.session.events) {
         const event = this.rewrite(hosted, raw);
         // Track first: a turn's end queues its checkpoint before the server hears the turn
         // ended, so anything it asks after that (`settled`) waits for that checkpoint.
         this.track(sessionId, hosted, event);
         this.emit({ kind: "agent", sessionId, event });
+        // A provider that buffered a burst would otherwise keep the loop in microtasks,
+        // starving timers, sockets and commands until it drains (#599).
+        if (++handled % PUMP_YIELD_EVERY === 0) await pumped();
       }
       await hosted.checkpointChain;
       this.emit({

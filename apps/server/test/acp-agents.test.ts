@@ -40,7 +40,7 @@ const agent = {
   id: "gemini",
   label: "Gemini CLI",
   command: "gemini",
-  args: ["--experimental-acp"],
+  args: ["--acp"],
   envKeys: ["GEMINI_API_KEY"],
 };
 

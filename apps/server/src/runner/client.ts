@@ -72,6 +72,8 @@ export interface RunnerClientOptions {
   store: EventStore;
   /** Loopback: how to start a runner when none is live; `null` only attaches to one. */
   launch: RunnerLaunchConfig | null;
+  /** Loopback: why launching is unavailable, shown when no runner is live. */
+  launchProblem?: string;
   /** Called on every connection status change. */
   onStatus?: (status: RunnerConnectionStatus) => void;
   /** Ephemeral stream data (terminal output, browser frames). */
@@ -505,6 +507,7 @@ export class RunnerClient {
       home: this.opts.home,
       lockFile: this.opts.lockFile,
       launch: this.opts.launch,
+      launchProblem: this.opts.launchProblem,
       startTimeouts: this.opts.startTimeouts,
       signal,
       log: this.opts.log,

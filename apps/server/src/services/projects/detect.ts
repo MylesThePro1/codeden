@@ -44,6 +44,16 @@ export function parseBitbucketRemote(url: string): { workspace: string; repo: st
 }
 
 /**
+ * A Gitea/Forgejo repository suggested for a remote URL (owner, repo and the server's web
+ * root), found by matching it against the user's Gitea CLI logins and configured hosts. Null
+ * when the remote is on none of them. Injected so project detection doesn't depend on the
+ * Gitea services.
+ */
+export type GiteaMatcher = (
+  remoteUrl: string,
+) => Promise<{ owner: string; repo: string; serverUrl: string } | null>;
+
+/**
  * Validate a clone source. Accepts GitHub URLs, `owner/repo` shorthand (expanded to an https
  * GitHub URL) and other git URLs (https, ssh, file). Never anything that git could read as an
  * option.
@@ -192,7 +202,7 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
 export async function detectProject(
   exec: Exec,
   dir: string,
-  opts: { askOrigin?: boolean; gitlabHosts?: readonly string[] } = {},
+  opts: { askOrigin?: boolean; gitlabHosts?: readonly string[]; gitea?: GiteaMatcher } = {},
 ): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
   const base = baseDetection(dir, root);
@@ -209,6 +219,9 @@ export async function detectProject(
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
   const bb = remoteUrl ? parseBitbucketRemote(remoteUrl) : null;
   const gitlabHosts = opts.gitlabHosts ?? gitlabHostsFromEnv();
+  // A GitHub remote is never suggested as Gitea; the other way round is fine (a Gitea
+  // instance can be any host, so only the configured matcher knows one).
+  const gitea = remoteUrl && !gh ? await opts.gitea?.(remoteUrl) : null;
   return {
     ...base,
     remoteUrl,
@@ -218,5 +231,15 @@ export async function detectProject(
     bitbucket:
       bb && remoteUrl ? { ...bb, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
     gitlab: remoteUrl ? gitLabRepoFromRemote(remoteUrl, defaultBranch, gitlabHosts) : null,
+    ...(gitea && remoteUrl
+      ? {
+          gitea: {
+            ...gitea,
+            remoteUrl,
+            defaultBranch: defaultBranch ?? "main",
+            forge: "gitea" as const,
+          },
+        }
+      : {}),
   };
 }

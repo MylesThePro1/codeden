@@ -14,6 +14,7 @@
  *   logins from version 2) in its data folder, `opencode`.
  * - Cursor CLI: `auth.json` in a `cursor` config folder, and any credential-like name in
  *   `.cursor` (its file credential store has no documented name).
+ * - Grok Build: `auth.json` in `.grok` (the cached sign-in), and any credential-like name there.
  * - Kiro CLI: its `data.sqlite3` database (the login in `auth_kv`) in the `kiro-cli` data
  *   folder, and `kiro-auth-token.json` in the AWS SSO cache (the Kiro IDE's).
  * - Pi: `auth.json` and `mcp-auth.json` in `.pi/agent` (or `PI_CODING_AGENT_DIR`).
@@ -35,6 +36,7 @@ const IN_FOLDER: Record<string, RegExp> = {
   ".codex": /^auth\.json$/,
   opencode: /^(auth\.json|mcp-auth\.json|opencode\.db)/,
   cursor: /^auth\.json$/,
+  ".grok": /^auth\.json$/,
   "kiro-cli": /^data\.sqlite3/,
   gh: /^hosts\.ya?ml$/,
   "github cli": /^hosts\.ya?ml$/,
@@ -49,7 +51,7 @@ const IN_FOLDER: Record<string, RegExp> = {
 export const CREDENTIAL_LIKE = /auth|cred|token|secret|oauth|account|keychain/;
 
 /** Dot folders whose credential-like files are logins, wherever they are. */
-const DOT_FOLDERS = new Set([".claude", ".codex", ".gemini", ".cursor"]);
+const DOT_FOLDERS = new Set([".claude", ".codex", ".gemini", ".cursor", ".grok"]);
 
 /** The known login file names, for wildcards (`cat ~/.codex/*.json` reaches `auth.json`). */
 export const LOGIN_FILE_NAMES = [

@@ -8,7 +8,7 @@ import type { AttachmentUpload } from "@codeden/contracts";
 import { z } from "zod";
 import { badRequest, ServiceError } from "./errors";
 
-/** How long an upload waits to be sent with a message before it is removed. */
+/** How long an upload waits for the message that sends it before it is removed. */
 export const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** A staged upload: what the browser said about it, and what the server counted. */
@@ -18,6 +18,7 @@ export interface StagedUpload extends AttachmentUpload {
   file: string;
 }
 
+/** A staged upload's record, next to its file as `<file>.json`. */
 const Meta = z.object({
   uploadId: z.uuid(),
   name: z.string(),
@@ -25,6 +26,7 @@ const Meta = z.object({
   sizeBytes: z.int().nonnegative(),
   sha256: z.string(),
 });
+type Meta = z.infer<typeof Meta>;
 
 /** `413 attachment_too_large`, naming the file and the limit. */
 export function tooLarge(name: string, limitMb: number): ServiceError {
@@ -37,9 +39,9 @@ export function tooLarge(name: string, limitMb: number): ServiceError {
 
 /**
  * Files attached in the app, received before the message that sends them (`<home>/uploads`).
- * Each is streamed to disk with its size counted and its SHA-256 taken as it arrives, so a
- * large file never sits in memory, and refused as soon as it passes the limit. A message takes
- * an upload once (`take`); the artifacts move the file into the session's folder.
+ * Each is streamed to disk with its size counted and its SHA-256 taken as it arrives, so a large
+ * file never sits in memory, and it is refused as soon as it passes the limit. A message takes
+ * an upload once (`take`); the artifacts then move the file into the session's folder.
  */
 export class UploadStore {
   constructor(
@@ -80,7 +82,12 @@ export class UploadStore {
       if (error instanceof ServiceError) throw error;
       throw badRequest(`The upload of ${meta.name} did not complete`, "upload_failed");
     }
-    const upload = { uploadId, name: meta.name, mediaType: meta.mediaType, sizeBytes };
+    const upload: AttachmentUpload = {
+      uploadId,
+      name: meta.name,
+      mediaType: meta.mediaType,
+      sizeBytes,
+    };
     await writeFile(`${file}.json`, JSON.stringify({ ...upload, sha256: hash.digest("hex") }));
     return upload;
   }
@@ -90,39 +97,39 @@ export class UploadStore {
    * it again (the caller moves the file). Refuses an id it doesn't hold.
    */
   take(uploadId: string): StagedUpload {
-    const staged = this.staged(uploadId);
+    const staged = this.peek(uploadId);
     rmSync(`${staged.file}.json`, { force: true });
     return staged;
   }
 
   /**
-   * True while `uploadId` is staged, not taken yet, and its file is whole (the size its record
-   * names), so a `take` of it will succeed.
+   * The staged upload `uploadId`, left in place, or a refusal when it isn't staged or its file
+   * isn't whole (the size its record names).
    */
+  peek(uploadId: string): StagedUpload {
+    const id = z.uuid().safeParse(uploadId);
+    if (id.success) {
+      const file = join(this.dir, id.data);
+      let meta: Meta | undefined;
+      try {
+        meta = Meta.parse(JSON.parse(readFileSync(`${file}.json`, "utf8")));
+        if (statSync(file).size !== meta.sizeBytes) meta = undefined;
+      } catch {
+        meta = undefined;
+      }
+      if (meta?.uploadId === id.data) return { ...meta, file };
+    }
+    throw badRequest(`No upload ${uploadId}; attach the file again`, "unknown_upload");
+  }
+
+  /** True while `uploadId` is staged, not taken yet, and its file is whole. */
   has(uploadId: string): boolean {
     try {
-      this.staged(uploadId);
+      this.peek(uploadId);
       return true;
     } catch {
       return false;
     }
-  }
-
-  /** The staged upload `uploadId`, left in place. Refuses an id it doesn't hold. */
-  private staged(uploadId: string): StagedUpload {
-    const id = z.uuid().safeParse(uploadId);
-    const file = id.success ? join(this.dir, id.data) : "";
-    let meta: z.infer<typeof Meta> | undefined;
-    try {
-      meta = Meta.parse(JSON.parse(readFileSync(`${file}.json`, "utf8")));
-      if (statSync(file).size !== meta.sizeBytes) meta = undefined;
-    } catch {
-      meta = undefined;
-    }
-    if (!id.success || !meta || meta.uploadId !== id.data) {
-      throw badRequest(`No upload ${uploadId}; attach the file again`, "unknown_upload");
-    }
-    return { ...meta, file };
   }
 
   /** Remove uploads no message took within `UPLOAD_TTL_MS`. */

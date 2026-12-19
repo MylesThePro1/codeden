@@ -5,6 +5,7 @@ import {
   type GitHubIssueRef,
   type GithubIssue,
   type InboxItem,
+  onGithub,
   type Project,
   type StartedBy,
   StartSessionRequest,
@@ -106,7 +107,8 @@ export class TriageService {
     run: AutomationRun,
     issue: GithubIssue | GitHubIssueRef,
   ): Promise<string> {
-    if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
+    if (project.kind !== "github" || !onGithub(project))
+      throw badRequest("Triage needs a GitHub project", "not_github");
     const policy = policyOf(automation);
     const canStart = policy.autoStart && project.autonomyMode !== "manual";
     const text = triageRequestText({ automation, run, issue, policy, canStart });
@@ -306,7 +308,8 @@ export class TriageService {
       const issue = rowToIssue(row);
       return { issue: { number, url: issue.url, title: issue.title }, author: issue.author };
     }
-    if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
+    if (project.kind !== "github" || !onGithub(project))
+      throw badRequest("Triage needs a GitHub project", "not_github");
     const url = `https://github.com/${project.github.owner}/${project.github.repo}/issues/${number}`;
     return { issue: { number, url }, author: null };
   }

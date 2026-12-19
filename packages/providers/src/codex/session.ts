@@ -458,6 +458,8 @@ export class CodexSession implements ProviderSession {
               cwd: this.opts.cwd,
               extraRoots: this.opts.additionalDirectories,
               ...(this.opts.ownBranch ? { ownBranch: this.opts.ownBranch } : {}),
+              ...(this.opts.ownRepo ? { ownRepo: this.opts.ownRepo } : {}),
+              ...(this.opts.defaultBranch ? { defaultBranch: this.opts.defaultBranch } : {}),
               ...(this.opts.codedenHome ? { codedenHome: this.opts.codedenHome } : {}),
               ...(this.opts.codedenWorktreeRoots
                 ? { codedenWorktreeRoots: this.opts.codedenWorktreeRoots }

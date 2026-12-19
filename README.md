@@ -27,7 +27,7 @@ npx codeden
 2. **Add a project.** Click **+** beside **Projects** and choose **Local folder** or **Clone from GitHub**.
 3. **Pick an agent** in **New session** and send a request. Try *“Give me a tour of this project and show me how to run the tests. Leave the files as they are.”*
 
-CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI, Antigravity CLI, Kiro CLI and Pi**. It uses your [local setup](docs/getting-started.md#1-check-the-requirements), including existing subscriptions where supported. You don't need a CodeDen account.
+CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI, Antigravity CLI, Kiro CLI, Pi and Grok Build**. It uses your [local setup](docs/getting-started.md#1-check-the-requirements), including existing subscriptions where supported. You don't need a CodeDen account.
 
 ## How the software factory loop works
 
@@ -89,6 +89,7 @@ To keep the factory running when you close the desktop, start [a self-hosted ser
 - [Coordinate projects with the orchestrator and project managers](docs/orchestration.md)
 - [Schedule automations](docs/automations.md) · [Connect GitHub](docs/github.md) · [Configure agents](docs/agent-config.md)
 - [Track usage and costs](docs/usage-and-costs.md) · [Use voice and images](docs/voice-and-images.md) · [Connect your phone](docs/remote-access.md)
+- [Build games: engines, DCC, middleware and the headless pipeline](docs/game-toolchain.md)
 - [Troubleshooting](docs/troubleshooting.md) · [Commands and settings](docs/reference.md) · [Report a security issue](SECURITY.md)
 
 ## Contributing

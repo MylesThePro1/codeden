@@ -74,6 +74,9 @@ beforeEach(() => {
   localStorage.clear();
   useComposerStore.setState({ drafts: {} });
   useNewSessionStore.setState({ drafts: {}, firstMessages: {} });
+  // jsdom has no object URLs for the composer's local image thumbnails.
+  URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
 });
 
 describe("the New session draft", () => {

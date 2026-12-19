@@ -30,11 +30,17 @@ export type AttachmentSource = z.infer<typeof AttachmentSource>;
  */
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
-/** The default size limit of one uploaded attachment, in MB (`attachments.maxFileMb`). */
-export const DEFAULT_ATTACHMENT_LIMIT_MB = 100;
+/** Default limit of one uploaded attachment, in MB: the cap that applied before it was a setting. */
+export const DEFAULT_ATTACHMENT_LIMIT_MB = 20;
 
-/** The highest size limit of one uploaded attachment that can be set, in MB. */
+/** Highest limit of one uploaded attachment that can be set, in MB. */
 export const MAX_ATTACHMENT_LIMIT_MB = 500;
+
+/** Default total limit of one message's attachments, in MB: 0, no total limit. */
+export const DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB = 0;
+
+/** Highest total limit of one message's attachments that can be set, in MB. */
+export const MAX_ATTACHMENT_TOTAL_LIMIT_MB = 2000;
 
 /** An attachment size limit in MB (1 MB = 1024 × 1024 bytes) as bytes. */
 export const attachmentLimitBytes = (mb: number) => mb * 1024 * 1024;
@@ -50,8 +56,9 @@ export type AttachmentUpload = z.infer<typeof AttachmentUpload>;
 
 /**
  * Where the bytes of a file attachment come from: inline base64 or an upload (a file the user
- * attached in the browser) or a stored CodeDen artifact (the same file once the server saved it). Never a
- * path: the server only writes the bytes it received, and never reads a file the browser names.
+ * attached in the browser), or a stored CodeDen artifact (the same file once the server saved
+ * it). Never a path: the server only writes the bytes it received, and never reads a file the
+ * browser names.
  */
 export const FileAttachmentSource = z.discriminatedUnion("type", [
   z.object({ type: z.literal("base64"), data: z.base64() }),

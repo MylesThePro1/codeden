@@ -30,12 +30,24 @@ describe("Settings.appearance.language", () => {
 });
 
 describe("Settings.providers.disabled", () => {
-  it("defaults to none, round-trips provider ids and rejects malformed ones", () => {
-    expect(defaultSettings().providers.disabled).toEqual([]);
+  it("starts with Antigravity off, round-trips provider ids and rejects malformed ones", () => {
+    expect(defaultSettings().providers.disabled).toEqual(["antigravity"]);
     const parsed = Settings.parse({ providers: { disabled: ["cursor", "antigravity"] } });
     expect(parsed.providers.disabled).toEqual(["cursor", "antigravity"]);
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    // Turning it on is just taking it off the list.
+    expect(Settings.parse({ providers: { disabled: [] } }).providers.disabled).toEqual([]);
     expect(() => Settings.parse({ providers: { disabled: ["Not A Provider"] } })).toThrow();
+  });
+});
+
+describe("Settings.providers.repositoryAgentConfig", () => {
+  it("defaults to off, and round-trips the person's allowance", () => {
+    expect(defaultSettings().providers.repositoryAgentConfig).toBe(false);
+    const on = Settings.parse({ providers: { repositoryAgentConfig: true } });
+    expect(on.providers.repositoryAgentConfig).toBe(true);
+    expect(Settings.parse(JSON.parse(JSON.stringify(on)))).toEqual(on);
+    expect(Settings.safeParse({ providers: { repositoryAgentConfig: "yes" } }).success).toBe(false);
   });
 });
 
@@ -45,7 +57,7 @@ describe("Settings.providers.acpAgents", () => {
     const parsed = Settings.parse({
       providers: {
         acpAgents: [
-          { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--experimental-acp"] },
+          { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--acp"] },
           {
             id: "grok",
             label: "Grok",
@@ -59,7 +71,7 @@ describe("Settings.providers.acpAgents", () => {
       id: "gemini",
       label: "Gemini CLI",
       command: "gemini",
-      args: ["--experimental-acp"],
+      args: ["--acp"],
       envKeys: [],
     });
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
@@ -365,10 +377,26 @@ describe("speechExcerpt", () => {
   });
 });
 
+describe("Settings.attachments", () => {
+  it("defaults to the limits that applied before they were settings, and round-trips raised ones", () => {
+    expect(defaultSettings().attachments).toEqual({ maxFileMb: 20, maxTotalMb: 0 });
+    const raised = Settings.parse({ attachments: { maxFileMb: 500, maxTotalMb: 2000 } });
+    expect(raised.attachments).toEqual({ maxFileMb: 500, maxTotalMb: 2000 });
+    expect(Settings.parse(JSON.parse(JSON.stringify(raised)))).toEqual(raised);
+    for (const maxFileMb of [0, 501, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxFileMb } }).success).toBe(false);
+    }
+    for (const maxTotalMb of [-1, 2001, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxTotalMb } }).success).toBe(false);
+    }
+  });
+});
+
 describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
     expect(defaultSettings().sessions).toEqual({
       prFeedback: true,
+      autoMergeFix: true,
       autoRetry: true,
       maxActiveTurns: "auto",
       providerIdleSuspendMinutes: 15,
@@ -417,6 +445,12 @@ describe("Settings.sessions", () => {
     expect(Settings.parse(JSON.parse(JSON.stringify(off)))).toEqual(off);
     expect(off.sessions.prFeedback).toBe(false);
     expect(Settings.safeParse({ sessions: { prFeedback: "yes" } }).success).toBe(false);
+    // The Merge button's automatic conflict fix is on by default, like PR feedback.
+    expect(Settings.parse({}).sessions.autoMergeFix).toBe(true);
+    const noFix = Settings.parse({ sessions: { autoMergeFix: false } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(noFix)))).toEqual(noFix);
+    expect(noFix.sessions.autoMergeFix).toBe(false);
+    expect(Settings.safeParse({ sessions: { autoMergeFix: "yes" } }).success).toBe(false);
   });
 
   it("defaults the shared turn limit to Automatic and round-trips a number", () => {

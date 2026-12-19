@@ -35,9 +35,9 @@ export function toInputAttachments(attachments: ComposerAttachment[]): Attachmen
 }
 
 /**
- * Upload dropped, pasted or picked files and turn them into composer attachments: images to show
- * and send, other files for the server to store for the agent. Each file streams from disk as
- * it is, so its size doesn't matter to the browser's memory. Files over `limitMb` (the
+ * Upload dropped, pasted or picked files and turn them into composer attachments: images to
+ * show and send, other files for the server to store for the agent. Each file streams from disk
+ * as it is, so its size doesn't matter to the browser's memory. Files over `limitMb` (the
  * `attachments.maxFileMb` setting, which the server enforces too) are left out and named in
  * `tooLarge`; files the upload failed for are named in `failed` with the reason.
  */
@@ -74,6 +74,7 @@ export async function filesToAttachments(
         name: file.name || "pasted-image.png",
         mediaType: media.data,
         uploadId: uploaded.uploadId,
+        sizeBytes: uploaded.sizeBytes,
         previewUrl: URL.createObjectURL(file),
       });
     } else {
@@ -83,6 +84,7 @@ export async function filesToAttachments(
         name: file.name || "attachment",
         ...(file.type ? { mediaType: file.type } : {}),
         uploadId: uploaded.uploadId,
+        sizeBytes: uploaded.sizeBytes,
       });
     }
   }

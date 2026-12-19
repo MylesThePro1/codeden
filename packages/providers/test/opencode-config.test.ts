@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -119,7 +119,10 @@ describe("OpenCode config", () => {
     const shot = path.join(dir, "huge.png");
     writeFileSync(small, "x".repeat(OPENCODE_INLINE_FILE_MAX_BYTES));
     writeFileSync(log, "y".repeat(OPENCODE_INLINE_FILE_MAX_BYTES + 1));
-    writeFileSync(shot, Buffer.alloc(OPENCODE_MAX_ATTACHMENT_BYTES + 1));
+    // A sparse file: it is over the limit by its size, without 20 MB written to disk.
+    const fd = openSync(shot, "w");
+    ftruncateSync(fd, OPENCODE_MAX_ATTACHMENT_BYTES + 1);
+    closeSync(fd);
     const input = {
       text: "/review look",
       attachments: [

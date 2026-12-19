@@ -26,6 +26,8 @@ export interface ConnectOptions {
   onUpdateCommand: (id: string, command: DesktopUpdateCommand) => void;
   onExit: (exit: ServerExit) => void;
   onUnexpectedExit: (code: number | null) => void;
+  /** The server this app is starting, before it is connected (a quit may arrive meanwhile). */
+  onServer?: (server: ServerProcess) => void;
   log: (message: string) => void;
 }
 
@@ -60,6 +62,7 @@ export async function connect(opts: ConnectOptions): Promise<Connection> {
       onUnexpectedExit: opts.onUnexpectedExit,
       log,
     });
+    opts.onServer?.(server);
     try {
       const ready: ServerReady = await server.start();
       const started = readToken(args.home);

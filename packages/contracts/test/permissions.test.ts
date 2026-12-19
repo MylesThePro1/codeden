@@ -107,6 +107,22 @@ describe("permission levels (§11.2)", () => {
     expect(SessionOptions.safeParse({ ...base, ownBranch: "" }).success).toBe(false);
   });
 
+  it("round-trips the project's own repo and default branch, and leaves them out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "full" } as const;
+    expect(SessionOptions.parse(base).ownRepo).toBeUndefined();
+    expect(SessionOptions.parse(base).defaultBranch).toBeUndefined();
+    const opts = SessionOptions.parse({
+      ...base,
+      ownRepo: "MylesThePro1/codeden",
+      defaultBranch: "main",
+    });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.ownRepo).toBe("MylesThePro1/codeden");
+    expect(opts.defaultBranch).toBe("main");
+    expect(SessionOptions.safeParse({ ...base, ownRepo: "" }).success).toBe(false);
+    expect(SessionOptions.safeParse({ ...base, defaultBranch: "" }).success).toBe(false);
+  });
+
   it("round-trips CodeDen's home for the credential-file rule, and leaves it out by default", () => {
     const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "full" } as const;
     expect(SessionOptions.parse(base).codedenHome).toBeUndefined();
@@ -132,6 +148,17 @@ describe("permission levels (§11.2)", () => {
     expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
     expect(opts.artifactsDir).toBe("/home/me/.codeden/artifacts/s1");
     expect(SessionOptions.safeParse({ ...base, artifactsDir: "" }).success).toBe(false);
+  });
+
+  it("round-trips the allowance of a repository's agent config, and leaves it out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "auto" } as const;
+    expect(SessionOptions.parse(base).allowRepositoryAgentConfig).toBeUndefined();
+    const opts = SessionOptions.parse({ ...base, allowRepositoryAgentConfig: true });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.allowRepositoryAgentConfig).toBe(true);
+    expect(SessionOptions.safeParse({ ...base, allowRepositoryAgentConfig: "yes" }).success).toBe(
+      false,
+    );
   });
 
   it("round-trips modelMayTrain, and leaves it out by default", () => {

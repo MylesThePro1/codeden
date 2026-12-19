@@ -25,6 +25,7 @@ import type {
   FsCreateDirectoryRequest,
   FsCreateDirectoryResponse,
   FsListResponse,
+  GameToolchainResponse,
   GitCommitRequest,
   GitCommitResponse,
   GitPushRequest,
@@ -35,13 +36,16 @@ import type {
   HideProviderHistoryResponse,
   InboxAnswer,
   InboxItem,
+  IosToolchainResponse,
   LimitedAction,
+  LinuxToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
+  ProjectDevServerResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
   RecordDecisionRequest,
@@ -77,12 +81,14 @@ import type {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  TerminalRunCheckResponse,
   ToolKind,
   ToolOutputResponse,
   TranscriptMessage,
   TranscriptSearchKind,
   TranscriptSearchResponse,
   UiServerMessage,
+  UpdateProjectDevServerRequest,
   UpdateProjectRequest,
   UpdateSessionRequest,
   UpdateStatus,
@@ -371,6 +377,22 @@ export interface CodeDenClient {
     refresh?: boolean;
   }): Promise<MinecraftToolchainResponse>;
   /**
+   * Linux toolchain detection (distro, package manager, build/test/packaging/container/
+   * cross-compile, GUI, runtime, session, TUI and sandboxing tools) for the settings surface.
+   * Bounded server probes, cached per project folder until `refresh`.
+   */
+  getLinuxToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<LinuxToolchainResponse>;
+  /**
+   * This host's iOS/macOS toolchain detection (Xcode/xcodebuild, Swift, xtool, darwin SDK,
+   * SourceKit-LSP, lldb, Simulator orchestrators, usbmuxd/usbipd, signing, resource tools,
+   * Instruments, WSL) for the settings surface. Bounded server probes, cached until
+   * `refresh`.
+   */
+  getIosToolchain(opts?: { refresh?: boolean }): Promise<IosToolchainResponse>;
+  /**
    * Android toolchain detection (JDK, Android CLI, SDK tree, adb, emulator acceleration,
    * Gradle wrapper, project markers) for the settings surface. Bounded server probes,
    * cached per project folder until `refresh`.
@@ -379,6 +401,15 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<AndroidToolchainResponse>;
+  /**
+   * Game toolchain detection (engines and their headless build capability, Blender/REAPER,
+   * git-lfs, middleware config presence, shader and profiler tools) for the settings surface.
+   * Probed on the runner's machine, cached for a minute until `refresh`.
+   */
+  getGameToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<GameToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */
@@ -435,6 +466,12 @@ export interface CodeDenClient {
    */
   listProjectChecks(projectId: string): Promise<ProjectChecksResponse>;
   /**
+   * The policy decision before a chat code block runs in the bottom terminal: the same
+   * classifier and read-only allowlist as the agent's shell commands. `allow` runs it,
+   * `ask` needs the person's confirmation with `reason`, `deny` (read-only) refuses it.
+   */
+  checkTerminalRun(sessionId: string, command: string): Promise<TerminalRunCheckResponse>;
+  /**
    * Apply an owner-edited starter snippet (§9, #103) to the project's `.codeden/project.json`.
    * Existing checks are replaced only when `replaceChecks` is set.
    */
@@ -443,6 +480,16 @@ export interface CodeDenClient {
     snippet: string,
     replaceChecks?: boolean,
   ): Promise<ProjectChecksResponse>;
+  /**
+   * The project's dev server and setup commands from `.codeden/project.json` (§9), with the
+   * folder's suggestion and the file's problems.
+   */
+  getProjectDevServer(projectId: string): Promise<ProjectDevServerResponse>;
+  /** Save them; `expectedSha256` refuses a file changed since it was read. */
+  saveProjectDevServer(
+    projectId: string,
+    request: UpdateProjectDevServerRequest,
+  ): Promise<ProjectDevServerResponse>;
   openTerminal(opts: OpenTerminalOptions): TerminalChannel;
   /** The session browser: live viewer socket, tabs, navigation, dev servers (§12.2). */
   readonly browser: BrowserApi;

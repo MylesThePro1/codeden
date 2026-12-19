@@ -214,6 +214,25 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       running.set(sessionId, script.start());
       return { status: "compacting" as const };
     },
+    async checkTerminalRun(sessionId, command) {
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!session) throw new ApiRequestError(404, "session_not_found", "No such session");
+      const readOnly =
+        session.role !== "agent" || session.autonomy === "read_only" || session.planMode === true;
+      // The real decision comes from the server's classifier; the mock only needs a believable
+      // spread for the UI: plain reads run, writes are flagged, read-only sessions refuse them.
+      const writes =
+        /(^|[;&|]\s*)(rm|rmdir|del|mv|chmod|chown|sudo|kill|git\s+push|npm\s+i|pnpm\s+add|curl|wget)\b|>>?/.test(
+          command,
+        );
+      if (!writes) return { decision: "allow" as const };
+      return readOnly
+        ? {
+            decision: "deny" as const,
+            reason: "Writing is not allowed in a read-only session",
+          }
+        : { decision: "ask" as const, reason: "This command can change files" };
+    },
     async rewindSession(sessionId, req) {
       const session = world.snapshot.sessions.find((s) => s.id === sessionId);
       if (

@@ -1,0 +1,49 @@
+import { join } from "node:path";
+import type { ProviderInfo, RunnerCommandName, RunnerCommandOf } from "@codeden/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { McpTokenStore } from "../src/mcp/tokens";
+import type { ProjectService } from "../src/services/projects/project-service";
+import type { RunnerPort } from "../src/services/runner-port";
+import { SessionLauncher } from "../src/services/sessions/launcher";
+import { createGithubEnv, type GithubEnv } from "./support/github-env";
+
+type Command = RunnerCommandOf<RunnerCommandName>;
+
+let env: GithubEnv;
+let launcher: SessionLauncher;
+let allowed: boolean;
+
+beforeEach(() => {
+  allowed = false;
+  env = createGithubEnv();
+  const runner = {
+    isConnected: () => true,
+    runnerId: () => "r1",
+    providers: () => [] as ProviderInfo[],
+    mcpProxyUrl: () => null,
+    waitForConnection: async () => true,
+    request: (async (_command: Command) => ({ resumeToken: "resume-1" })) as RunnerPort["request"],
+  } as unknown as RunnerPort;
+  launcher = new SessionLauncher({
+    repo: env.repo,
+    projects: { get: () => env.githubProject } as unknown as ProjectService,
+    runner,
+    inbox: env.inbox,
+    home: env.dir,
+    worktreesDir: join(env.dir, "wt"),
+    orchestratorDir: join(env.dir, "orchestrator"),
+    tokens: new McpTokenStore(env.db.db),
+    repositoryAgentConfig: () => allowed,
+  });
+});
+
+afterEach(() => env.close());
+
+describe("repository agent config sent to a session", () => {
+  it("carries the person's allowance, and only when given", () => {
+    const session = env.addSession({ provider: "fake", autonomy: "auto" });
+    expect(launcher.sessionOptions(session).allowRepositoryAgentConfig).toBeUndefined();
+    allowed = true;
+    expect(launcher.sessionOptions(session).allowRepositoryAgentConfig).toBe(true);
+  });
+});
