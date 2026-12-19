@@ -264,7 +264,7 @@ export class ProjectGroupsService {
   sharedSkillsFor(projectId: string | null, opts: { modelMayTrain: boolean }): SharedSkillFile[] {
     if (!projectId) return [];
     const project = this.projectOrNull(projectId);
-    if (!project || !project.groupSharing.skills) return [];
+    if (!project?.groupSharing.skills) return [];
     if (opts.modelMayTrain && project.blockTrainingModels) return [];
     const seen = new Set<string>();
     const files: SharedSkillFile[] = [];
@@ -306,7 +306,12 @@ export class ProjectGroupsService {
         ? []
         : all.filter((e) => e.state === "staged" && e.sourceSessionId === sessionId);
     const shared = all.filter((e) => e.state === "shared");
-    const allowed = shared.filter((e) => this.entryAllowed(e, opts.modelMayTrain));
+    // The reader's own project first: a may-train model never gets shared memory from a
+    // project that blocks it, even if such a session existed by another path.
+    const readerBlocks = opts.modelMayTrain && this.requireProject(projectId).blockTrainingModels;
+    const allowed = readerBlocks
+      ? []
+      : shared.filter((e) => this.entryAllowed(e, opts.modelMayTrain));
     const disallowed = shared.length - allowed.length;
     const policyBlocked = opts.modelMayTrain && disallowed > 0;
     // When the store is withheld as a whole, every shared entry counts as withheld.
@@ -505,7 +510,7 @@ export class ProjectGroupsService {
   private entryAllowed(entry: GroupMemoryEntry, modelMayTrain: boolean): boolean {
     if (entry.sourceProjectId === null) return true;
     const source = this.projectOrNull(entry.sourceProjectId);
-    if (!source || !source.groupSharing.memory) return false;
+    if (!source?.groupSharing.memory) return false;
     return !modelMayTrain || !source.blockTrainingModels;
   }
 
