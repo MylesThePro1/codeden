@@ -262,6 +262,7 @@ describe("wildcardMatchesNumbered", () => {
   it("matches in any case when asked, and says when a pattern is malformed", () => {
     expect(wildcardMatchesNumbered("/H/.CODEDEN/*", prefix, true)).toBe(true);
     expect(wildcardMatchesNumbered("/H/.CODEDEN/*", prefix, false)).toBe(false);
-    expect(wildcardMatchesNumbered("/h/.codeden/[z-a]*", prefix, false)).toBeUndefined();
+    // A class a regular expression can't hold is any one character, so this reaches the copy.
+    expect(wildcardMatchesNumbered("/h/.codeden/[z-a]*", prefix, false)).toBe(true);
   });
 });

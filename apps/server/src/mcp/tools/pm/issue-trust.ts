@@ -1,4 +1,4 @@
-import type { Project } from "@codeden/contracts";
+import { onGithub, type Project } from "@codeden/contracts";
 import type { AuthorTrust } from "../../../services/automations/triage";
 import type { AppServices } from "../../../services/container";
 import { ToolError } from "../../define";
@@ -39,7 +39,7 @@ export async function assertMayStartOnIssues(
   project: Project,
   numbers: number[],
 ): Promise<void> {
-  if (project.kind !== "github" || numbers.length === 0) return;
+  if (!onGithub(project) || numbers.length === 0) return;
   if (userAskedThisTurn(services, caller)) return;
   for (const number of numbers) {
     const trust = await services.automations.triage.issueAuthorTrust(project, number);

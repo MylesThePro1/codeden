@@ -43,6 +43,14 @@ function createMockBrowser() {
     },
   ];
   let step = 0;
+  let nextTab = 1;
+  /** Back/forward stacks per tab, so the history buttons behave as on the real browser. */
+  const histories = new Map<string, { past: string[]; future: string[] }>();
+  const historyOf = (tabId: string) => {
+    const found = histories.get(tabId) ?? { past: [], future: [] };
+    histories.set(tabId, found);
+    return found;
+  };
   const listeners = new Set<(m: BrowserServerMessage) => void>();
   const emit = (m: BrowserServerMessage) => {
     for (const l of listeners) l(m);
@@ -73,10 +81,25 @@ function createMockBrowser() {
     navigate(url: string) {
       const tab = active();
       if (!tab) return;
+      const h = historyOf(tab.tabId);
+      h.past.push(tab.url);
+      h.future = [];
       setTabs(tabs.map((t) => (t === tab ? { ...t, url, title: url } : t)));
     },
+    history(action: "back" | "forward" | "reload", tabId?: string) {
+      const tab = tabId ? tabs.find((t) => t.tabId === tabId) : active();
+      if (!tab) return "";
+      if (action === "reload") return tab.url;
+      const h = historyOf(tab.tabId);
+      const target = action === "back" ? h.past.pop() : h.future.shift();
+      if (!target) return tab.url;
+      if (action === "back") h.future.unshift(tab.url);
+      else h.past.push(tab.url);
+      setTabs(tabs.map((t) => (t === tab ? { ...t, url: target, title: target } : t)));
+      return target;
+    },
     newTab(url = "about:blank") {
-      const tab = { tabId: `t${tabs.length + 1}`, url, title: url, active: true };
+      const tab = { tabId: `t${++nextTab}`, url, title: url, active: true };
       setTabs([...tabs.map((t) => ({ ...t, active: false })), tab]);
       return tab;
     },
@@ -85,6 +108,7 @@ function createMockBrowser() {
     },
     closeTab(tabId: string) {
       const rest = tabs.filter((t) => t.tabId !== tabId);
+      histories.delete(tabId);
       if (rest.length && !rest.some((t) => t.active))
         rest[0] = { ...(rest[0] as BrowserTab), active: true };
       setTabs(rest);
@@ -171,7 +195,7 @@ export function mockBrowserApi(): BrowserApi {
       b.navigate(url);
       return ok({ url, status: 200 });
     },
-    history: () => ok({ url: b.tabs()[0]?.url ?? "" }),
+    history: (_id, action, tabId) => ok({ url: b.history(action, tabId) }),
     viewport: () => ok(undefined),
     openDevServer: (_id, port, path) =>
       ok({ tab: b.newTab(`http://localhost:${port}${path ?? "/"}`) }),

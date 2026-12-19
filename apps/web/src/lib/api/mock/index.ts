@@ -144,9 +144,22 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       return delay({ itemId, text, totalBytes, truncated, outputBytes }, 80);
     },
 
+    uploadAttachment: (file) =>
+      delay(
+        {
+          uploadId: crypto.randomUUID(),
+          name: file.name || "attachment",
+          mediaType: file.type || "application/octet-stream",
+          sizeBytes: file.size,
+        },
+        40,
+      ),
+
     async sendMessage(sessionId, input, mode) {
       const active = running.get(sessionId);
-      if (active && mode === "queue") {
+      // Like the server: while a turn runs, a sent message waits in the queue; only steer
+      // reaches the running turn.
+      if (active && mode !== "steer") {
         queue.push(sessionId, { text: input.text, attachments: input.attachments ?? [] });
         return;
       }
@@ -200,6 +213,25 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       });
       running.set(sessionId, script.start());
       return { status: "compacting" as const };
+    },
+    async checkTerminalRun(sessionId, command) {
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!session) throw new ApiRequestError(404, "session_not_found", "No such session");
+      const readOnly =
+        session.role !== "agent" || session.autonomy === "read_only" || session.planMode === true;
+      // The real decision comes from the server's classifier; the mock only needs a believable
+      // spread for the UI: plain reads run, writes are flagged, read-only sessions refuse them.
+      const writes =
+        /(^|[;&|]\s*)(rm|rmdir|del|mv|chmod|chown|sudo|kill|git\s+push|npm\s+i|pnpm\s+add|curl|wget)\b|>>?/.test(
+          command,
+        );
+      if (!writes) return { decision: "allow" as const };
+      return readOnly
+        ? {
+            decision: "deny" as const,
+            reason: "Writing is not allowed in a read-only session",
+          }
+        : { decision: "ask" as const, reason: "This command can change files" };
     },
     async rewindSession(sessionId, req) {
       const session = world.snapshot.sessions.find((s) => s.id === sessionId);
@@ -568,6 +600,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       const now = new Date();
       const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       return { day, generatedAt: now.toISOString(), projects: [] };
+    },
+    async listDecisions() {
+      return { groups: [] };
+    },
+    async recordDecision(req) {
+      const now = new Date().toISOString();
+      const decision = {
+        id: `dec_${crypto.randomUUID()}`,
+        scope: req.scope,
+        topic: req.topic,
+        topicKey: req.topic.toLowerCase().trim(),
+        body: req.body,
+        createdBy: "owner" as const,
+        createdAt: now,
+        supersedesId: null,
+        status: "active" as const,
+      };
+      return { decision, superseded: null };
     },
 
     async updateSettings(patch: SettingsPatch) {

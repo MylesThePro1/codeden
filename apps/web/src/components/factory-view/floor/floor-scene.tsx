@@ -2,7 +2,7 @@ import type { FactoryStatus } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Maximize2, MessageSquare, Users } from "lucide-react";
 import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useRoleSession } from "@/components/orchestration/role-chat";
+import { useRoleSession } from "@/components/orchestration/role-session";
 import { Button } from "@/components/ui/button";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import { useRoomy } from "../hooks";

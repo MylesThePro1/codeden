@@ -1,6 +1,13 @@
 import { existsSync } from "node:fs";
-import { Settings, type SettingsPatch } from "@codeden/contracts";
+import { dirname } from "node:path";
+import {
+  configuredWorktreesProblem,
+  Settings,
+  type SettingsPatch,
+  worktreeLinkMessage,
+} from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "./json-file";
+import { linkedComponent } from "./paths";
 import { type FileReset, loadUserJsonFile } from "./user-json-file";
 
 /** Loads and saves `<home>/settings.json` (non-secret user settings). */
@@ -52,6 +59,17 @@ export class SettingsStore {
   update(patch: SettingsPatch): Settings {
     const merged = deepMerge(this.current, patch);
     const next = Settings.parse(merged);
+    // A new workspaces folder (#172) must be a real folder outside the home,
+    // never reached through a link: git would resolve the link to another
+    // drive while CodeDen stores the linked path.
+    const directory = next.worktrees.directory;
+    if (directory && directory !== this.current.worktrees.directory) {
+      const home = dirname(this.file);
+      const problem = configuredWorktreesProblem(directory, home);
+      if (problem) throw new Error(problem);
+      const linked = linkedComponent(directory, home);
+      if (linked) throw new Error(worktreeLinkMessage(linked));
+    }
     writeJsonFile(this.file, next);
     this.current = next;
     return next;

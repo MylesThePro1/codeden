@@ -1,8 +1,10 @@
-import type {
-  GitHubRepo,
-  Project,
-  ProjectDetection,
-  ProjectRefreshOutcome,
+import {
+  type BitbucketRepo,
+  forgeOf,
+  type GitHubRepo,
+  type Project,
+  type ProjectDetection,
+  type ProjectRefreshOutcome,
 } from "@codeden/contracts";
 
 /** The result of applying a fresh detection to a stored project. */
@@ -25,6 +27,7 @@ export interface ReconcileFacts {
 }
 
 const label = (r: Pick<GitHubRepo, "owner" | "repo">) => `${r.owner}/${r.repo}`;
+const bbLabel = (r: Pick<BitbucketRepo, "workspace" | "repo">) => `${r.workspace}/${r.repo}`;
 
 /** Same GitHub repository; GitHub owner and repository names are case-insensitive. */
 export function sameGithubRepo(
@@ -33,6 +36,17 @@ export function sameGithubRepo(
 ): boolean {
   return (
     a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase()
+  );
+}
+
+/** Same Bitbucket repository; workspace and repository slugs are case-insensitive. */
+export function sameBitbucketRepo(
+  a: Pick<BitbucketRepo, "workspace" | "repo">,
+  b: Pick<BitbucketRepo, "workspace" | "repo">,
+): boolean {
+  return (
+    a.workspace.toLowerCase() === b.workspace.toLowerCase() &&
+    a.repo.toLowerCase() === b.repo.toLowerCase()
   );
 }
 
@@ -103,13 +117,17 @@ function reconcileRemote(
   });
 
   const gh = detected.github;
+  const gt = detected.gitea ?? null;
   if (project.kind === "github") {
     const { remoteWarning, ...current } = project;
-    if (!gh) {
+    const forge = forgeOf(project.github);
+    const found = forge === "gitea" ? gt : gh;
+    const where = forge === "gitea" ? "Gitea/Forgejo" : "GitHub";
+    if (!found) {
       const remoteUrl = detected.isGitRepo ? detected.remoteUrl : null;
       const message = remoteUrl
-        ? `origin now points to ${remoteUrl}, not GitHub; GitHub features still use ${label(project.github)}`
-        : `This folder has no GitHub remote on origin any more; GitHub features still use ${label(project.github)}`;
+        ? `origin now points to ${remoteUrl}, not ${where}; ${where} features still use ${label(project.github)}`
+        : `This folder has no ${where} remote on origin any more; ${where} features still use ${label(project.github)}`;
       if (remoteWarning && remoteWarning.remoteUrl === remoteUrl) {
         return keep("github_remote_missing", message);
       }
@@ -122,20 +140,27 @@ function reconcileRemote(
         message,
       );
     }
-    if (!sameGithubRepo(project.github, gh)) {
+    if (!sameGithubRepo(project.github, found)) {
       return update(
-        { ...current, github: gh },
+        { ...current, github: found },
         "github_changed",
-        `Now connected to ${label(gh)} (was ${label(project.github)})`,
+        `Now connected to ${label(found)} (was ${label(project.github)})`,
       );
     }
-    if (project.github.remoteUrl !== gh.remoteUrl) {
+    if (project.github.remoteUrl !== found.remoteUrl) {
       // Same repository, new URL (https ↔ ssh, a rename's new casing): keep the default branch.
-      const github = { ...project.github, owner: gh.owner, repo: gh.repo, remoteUrl: gh.remoteUrl };
+      const github = {
+        ...project.github,
+        owner: found.owner,
+        repo: found.repo,
+        remoteUrl: found.remoteUrl,
+        ...(found.forge ? { forge: found.forge } : {}),
+        ...(found.serverUrl ? { serverUrl: found.serverUrl } : {}),
+      };
       return update(
         { ...current, github },
         "github_changed",
-        `Updated the remote of ${label(gh)} to ${gh.remoteUrl}`,
+        `Updated the remote of ${label(found)} to ${found.remoteUrl}`,
       );
     }
     if (remoteWarning) {
@@ -144,28 +169,71 @@ function reconcileRemote(
     return keep("unchanged", `Connected to ${label(project.github)}`);
   }
 
-  if (gh) {
+  const bb = detected.bitbucket;
+  if (project.kind === "bitbucket") {
+    if (!bb) {
+      const remoteUrl = detected.isGitRepo ? detected.remoteUrl : null;
+      return keep(
+        "unchanged",
+        remoteUrl
+          ? `origin now points to ${remoteUrl}, not Bitbucket; Bitbucket features still use ${bbLabel(project.bitbucket)}`
+          : `This folder has no Bitbucket remote on origin any more; Bitbucket features still use ${bbLabel(project.bitbucket)}`,
+      );
+    }
+    if (!sameBitbucketRepo(project.bitbucket, bb)) {
+      return update(
+        { ...project, bitbucket: bb },
+        "bitbucket_changed",
+        `Now connected to ${bbLabel(bb)} (was ${bbLabel(project.bitbucket)})`,
+      );
+    }
+    if (project.bitbucket.remoteUrl !== bb.remoteUrl) {
+      return update(
+        { ...project, bitbucket: { ...project.bitbucket, ...bb } },
+        "bitbucket_changed",
+        `Updated the remote of ${bbLabel(bb)} to ${bb.remoteUrl}`,
+      );
+    }
+    return keep("unchanged", `Connected to ${bbLabel(project.bitbucket)}`);
+  }
+
+  const suggested = gh ?? gt;
+  if (suggested) {
     return update(
       {
         ...project,
         kind: "github",
-        github: gh,
-        defaultBranch: project.defaultBranch ?? gh.defaultBranch,
+        github: suggested,
+        defaultBranch: project.defaultBranch ?? suggested.defaultBranch,
       },
       "github_connected",
-      `Connected to ${label(gh)}`,
+      `Connected to ${label(suggested)}`,
+    );
+  }
+  if (bb) {
+    return update(
+      {
+        ...project,
+        kind: "bitbucket",
+        bitbucket: bb,
+        defaultBranch: project.defaultBranch ?? bb.defaultBranch,
+      },
+      "bitbucket_connected",
+      `Connected to ${bbLabel(bb)}`,
     );
   }
   if (!detected.isGitRepo) {
-    return keep("unchanged", "Not a git repository yet, so there is no GitHub remote");
+    return keep("unchanged", "Not a git repository yet, so there is no GitHub or Bitbucket remote");
   }
-  const elsewhere = detected.remoteUrl ? ` (origin is ${detected.remoteUrl}, not GitHub)` : "";
+  const elsewhere = detected.remoteUrl
+    ? ` (origin is ${detected.remoteUrl}, not GitHub or Bitbucket)`
+    : "";
   if (project.defaultBranch === null && detected.defaultBranch) {
     return update(
       { ...project, defaultBranch: detected.defaultBranch },
       "git_detected",
-      `Found a git repository on ${detected.defaultBranch}; still no GitHub remote on origin${elsewhere}`,
+      `Found a git repository on ${detected.defaultBranch}; still no forge remote on origin${elsewhere}`,
     );
   }
-  return keep("unchanged", `Still no GitHub remote on origin${elsewhere}`);
+  return keep("unchanged", `Still no forge remote on origin${elsewhere}`);
 }

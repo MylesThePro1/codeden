@@ -150,13 +150,24 @@ export async function push(
   cmd: RunnerCommandOf<"git.push">,
 ): Promise<RunnerCommandResult<"git.push">> {
   const remote = cmd.remote ?? "origin";
+  // Never let a name be read as an option (`--receive-pack=...` runs a command).
+  if (remote.startsWith("-")) {
+    throw new CommandError("invalid_argument", `A remote cannot start with '-': ${remote}`);
+  }
+  if (cmd.branch?.startsWith("-")) {
+    throw new CommandError("invalid_argument", `A branch cannot start with '-': ${cmd.branch}`);
+  }
   const current = await currentBranch(cmd.cwd);
   const branch = cmd.branch ?? current;
   if (!branch) throw new CommandError("detached_head", "Cannot push a detached HEAD");
+  if (branch.startsWith("-")) {
+    throw new CommandError("invalid_argument", `A branch cannot start with '-': ${branch}`);
+  }
   const args = ["push"];
   if (cmd.setUpstream !== false) args.push("-u");
   if (cmd.forceWithLease) args.push("--force-with-lease");
-  args.push(remote, branch === current ? branch : `HEAD:refs/heads/${branch}`);
+  // `--` ends the options: the remote and refspec are always names, even if they start with `-`.
+  args.push("--", remote, branch === current ? branch : `HEAD:refs/heads/${branch}`);
   await git(cmd.cwd, args, { timeoutMs: 5 * 60_000, credential: cmd.credential });
   return { remote, branch };
 }

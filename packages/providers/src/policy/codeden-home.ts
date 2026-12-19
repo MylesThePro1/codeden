@@ -425,6 +425,39 @@ export function looksCredential(target: string, ctx: PathContext): boolean {
 /** The worktrees folder in CodeDen's home (`homePaths.worktrees` on the server). */
 const WORKTREES_DIR = "wt";
 
+/** Every managed workspaces root: `<home>/wt` plus any configured folder (#172). */
+export function worktreeRootsOf(ctx: PathContext): string[] {
+  const home = ctx.codedenHome;
+  if (!home) return [];
+  const p = pathApi(ctx);
+  const roots = [p.join(p.resolve(home), WORKTREES_DIR), ...(ctx.codedenWorktreeRoots ?? [])];
+  return roots.filter((root, i) => !roots.slice(0, i).some((other) => samePath(other, root, ctx)));
+}
+
+/** The managed workspaces roots outside CodeDen's home: the configured folders (#172). */
+export function configuredWorktreeRoots(ctx: PathContext): string[] {
+  const home = ctx.codedenHome;
+  return worktreeRootsOf(ctx).filter((root) => !home || !insideLike(root, home, ctx));
+}
+
+/** The session's own workspace folders wherever they live (may-train check). */
+function ownWorkspaces(ctx: PathContext): string[] {
+  const roots = worktreeRootsOf(ctx);
+  const outside = [ctx.cwd, ...(ctx.extraRoots ?? [])]
+    .filter((dir) => !ctx.codedenHome || !insideLike(dir, ctx.codedenHome, ctx))
+    .filter((dir) => roots.some((root) => insideLike(dir, root, ctx)));
+  return [...ownFolders(ctx), ...outside];
+}
+
+/**
+ * True when `target` is one of the session's own workspace folders (#172): its worktree or
+ * extra roots under any managed root, or, for a reading call, its artifacts folder. Uses
+ * `insideLike`, so an 8.3 short name or Win32 alias of the folder still counts (#94).
+ */
+export function isOwnWorkspacePath(target: string, ctx: PathContext): boolean {
+  return ownWorkspaces(ctx).some((own) => insideLike(target, own, ctx));
+}
+
 /**
  * True when `target` (or the folder before its first wildcard, which holds every path it
  * matches) is inside `<home>/wt`, where every session's worktree lives (`wt/<project>/<id>`).
@@ -439,20 +472,44 @@ const WORKTREES_DIR = "wt";
  * here, still count as its own).
  */
 export function inWorktrees(target: string, ctx: PathContext): boolean {
+  if (!inWorktreeRoots(target, ctx)) return false;
+  // The session's own workspace counts as its own wherever it lives (#172).
+  const abs = resolvePattern(target, ctx);
+  const fixed = fixedFolder(abs, ctx) ?? abs;
+  return !(ctx.modelMayTrain && !ownWorkspaces(ctx).some((own) => insideLike(fixed, own, ctx)));
+}
+
+/**
+ * True when `target` is inside a managed workspaces root (`<home>/wt` or a
+ * configured folder, #172), without the may-train withdrawal `inWorktrees`
+ * applies: callers that must still refuse a may-train session's sibling
+ * access (rather than merely not allow it at Full) check membership here.
+ */
+export function inWorktreeRoots(target: string, ctx: PathContext): boolean {
   const home = ctx.codedenHome;
   if (!home || !target.trim()) return false;
   // A PowerShell drive that isn't the filesystem (`HKCU:\…`, or a relative name after a `cd`
   // there) names registry items, not files under `wt/` — even though relative paths would
   // resolve against the worktree folder the shell came from.
   const provider = providerPath(target, ctx);
-  if (provider) return provider.path !== undefined ? inWorktrees(provider.path, ctx) : false;
-  const root = pathApi(ctx).join(pathApi(ctx).resolve(home), WORKTREES_DIR);
+  if (provider) return provider.path !== undefined ? inWorktreeRoots(provider.path, ctx) : false;
   const abs = resolvePattern(target, ctx);
   const fixed = fixedFolder(abs, ctx) ?? abs;
-  if (ctx.modelMayTrain && !ownFolders(ctx).some((own) => insideLike(fixed, own, ctx))) {
-    return false;
-  }
-  return insideLike(fixed, root, ctx);
+  return worktreeRootsOf(ctx).some((root) => insideLike(fixed, root, ctx));
+}
+
+/**
+ * True when `target` is inside a configured workspaces root outside CodeDen's home (#172).
+ * The home and its `wt/` are the home checks' own; this is only for the folders they don't
+ * cover, so the legacy behavior stays exactly as it was.
+ */
+export function inConfiguredWorktreeRoots(target: string, ctx: PathContext): boolean {
+  if (!target.trim()) return false;
+  const roots = configuredWorktreeRoots(ctx);
+  if (roots.length === 0) return false;
+  const abs = resolvePattern(target, ctx);
+  const fixed = fixedFolder(abs, ctx) ?? abs;
+  return roots.some((root) => insideLike(fixed, root, ctx));
 }
 
 /**

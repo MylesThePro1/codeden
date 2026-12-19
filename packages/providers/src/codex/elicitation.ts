@@ -4,8 +4,8 @@ import { shorten, toJson } from "../util/text";
 import {
   type ApprovalContext,
   type ApprovalItem,
-  approvedByPolicy,
   decisionOf,
+  policyOutcome,
 } from "./approval-context";
 import {
   ACCEPT,
@@ -103,7 +103,9 @@ async function toolApproval(
   }
   // Marked as needing the user's own answer, so never decided by policy.
   const userOnly = meta.codex_sensitive_action === true || meta.codex_requires_user_input === true;
-  if (!userOnly && approvedByPolicy(ac, where, item, { risky: false })) return accept({});
+  if (!userOnly && policyOutcome(ac, where, item, { risky: false }) === "approved") {
+    return accept({});
+  }
   const decision = decisionOf(await ac.broker.request(ctx, item));
   if (decision === "allow_session" && offersSession) return accept({}, { persist: "session" });
   if (decision === "allow_once" || decision === "allow_session") return accept({});

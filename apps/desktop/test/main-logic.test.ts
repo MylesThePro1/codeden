@@ -209,6 +209,10 @@ describe("app menu", () => {
     retryLoading: noop,
     quit: noop,
     zoom: noop,
+    servers: [],
+    openServer: noop,
+    manageServers: noop,
+    showLocalServer: noop,
   };
 
   it("has the standard edit, view and window menus on every OS", () => {

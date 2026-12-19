@@ -17,7 +17,7 @@ import { StoreyTabs } from "@/components/factory-view/storey-tabs";
 import { ViewHeader } from "@/components/factory-view/view-header";
 import { useViewMode } from "@/components/factory-view/view-mode";
 import { FloorScene } from "@/components/on-demand";
-import { useRoleSession } from "@/components/orchestration/role-chat";
+import { useRoleSession } from "@/components/orchestration/role-session";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";

@@ -1,0 +1,131 @@
+{
+  "name": "@codeden/vscode",
+  "displayName": "CodeDen",
+  "description": "Drive your local CodeDen server from VS Code: projects, sessions, messages and approvals.",
+  "publisher": "codeden",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeden.connect",
+        "title": "CodeDen: Connect"
+      },
+      {
+        "command": "codeden.setToken",
+        "title": "CodeDen: Set Token"
+      },
+      {
+        "command": "codeden.refresh",
+        "title": "CodeDen: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codeden.openWeb",
+        "title": "CodeDen: Open Web UI",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "codeden.sendMessage",
+        "title": "CodeDen: Send Message",
+        "icon": "$(comment)"
+      },
+      {
+        "command": "codeden.approve",
+        "title": "CodeDen: Approve",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codeden.deny",
+        "title": "CodeDen: Deny",
+        "icon": "$(close)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeden",
+          "title": "CodeDen",
+          "icon": "media/codeden.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeden": [
+        {
+          "id": "codeden.sessions",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "codeden.refresh",
+          "when": "view == codeden.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "codeden.openWeb",
+          "when": "view == codeden.sessions",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "codeden.sendMessage",
+          "when": "view == codeden.sessions && viewItem == session",
+          "group": "inline"
+        },
+        {
+          "command": "codeden.approve",
+          "when": "view == codeden.sessions && viewItem == approval",
+          "group": "inline"
+        },
+        {
+          "command": "codeden.deny",
+          "when": "view == codeden.sessions && viewItem == approval",
+          "group": "inline"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CodeDen",
+      "properties": {
+        "codeden.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:4318",
+          "description": "The local CodeDen server to talk to."
+        },
+        "codeden.pollSeconds": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "description": "How often the session tree refreshes. 0 turns polling off."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/vscode": "^1.100.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

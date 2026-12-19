@@ -279,6 +279,12 @@ describe("factory policy (§10.1)", () => {
     expect(matchesGlob("LICENSE", "LICENSE")).toBe(true);
     expect(matchesGlob("docs/LICENSE", "LICENSE")).toBe(true);
     expect(matchesGlob("infra/main.tf", "infra/**")).toBe(true);
+    // A path is read the way the file system names it before matching.
+    expect(matchesGlob("./infra/../infra/main.tf/", "infra/**")).toBe(true);
+    expect(matchesGlob("Docs/DESIGN.md", "docs/design.md")).toBe(true);
+    for (const beside of ["infra/main.tf.bak", "myinfra/main.tf", "infra/main.tfx"]) {
+      expect(matchesGlob(beside, "infra/main.tf"), beside).toBe(false);
+    }
     const hits = protectedHits({
       files: ["src/auth/login.ts", "infra/main.tf", "src/ok.ts", ".github/workflows/deploy.yml"],
       text: "Change payments flow",
@@ -298,6 +304,11 @@ describe("factory policy (§10.1)", () => {
       areas: { globs: [], topics: [] },
     });
     expect(deploysAllowed.paths).toEqual([]);
+  });
+
+  it.runIf(process.platform === "win32")("reads a backslash path as a path", () => {
+    expect(matchesGlob("infra\\main.tf", "infra/**")).toBe(true);
+    expect(matchesGlob(".CODEDEN\\project.json", ".codeden/**")).toBe(true);
   });
 
   it("parses the vision template into sections and protected areas", () => {
@@ -444,6 +455,53 @@ describe("merge checks (§10.1 step 4)", () => {
         checks({ auditConfigured: true, audit: { ok: false, detail: "1 high vulnerability" } }),
       ),
     ).toEqual(["security"]);
+  });
+
+  it("runs the project's checks on the Tests check when the gate uses them (#105)", () => {
+    const tests = (patch: Partial<Parameters<typeof checks>[0]>) =>
+      checks(patch).checks.find((c) => c.name === "tests");
+    const gate = (result: { ok: boolean; detail: string } | null, commands = ["pnpm test"]) => ({
+      mode: "instead" as const,
+      commands,
+      result,
+      waiting: null,
+    });
+    // Off (absent): today's check, unchanged.
+    expect(tests({})).toMatchObject({ state: "pass", detail: "1 test files changed" });
+    // Passing: the usual detail, plus the project checks.
+    expect(
+      tests({ projectChecks: gate({ ok: true, detail: "1 project check passed" }) }),
+    ).toMatchObject({ state: "pass", detail: "1 test files changed; Project checks passed (1)" });
+    // Failing: the failing command is named, with its output.
+    expect(
+      tests({
+        projectChecks: gate({
+          ok: false,
+          detail: "Project check failed: `pnpm test` (exit 1): 2 tests failed",
+        }),
+      }),
+    ).toMatchObject({
+      state: "fail",
+      detail: "Project check failed: `pnpm test` (exit 1): 2 tests failed",
+    });
+    // Running: pending, with its place in the build line.
+    expect(
+      tests({
+        projectChecks: {
+          ...gate(null),
+          waiting: "Waiting for a build slot (next in line)",
+        },
+      }),
+    ).toMatchObject({ state: "pending", detail: "Waiting for a build slot (next in line)" });
+    // Opted in, nothing configured: said, never a silent pass.
+    expect(tests({ projectChecks: gate(null, []) })).toMatchObject({
+      state: "skipped",
+      detail: "Project checks are not configured in .codeden/project.json",
+    });
+    // A real test-adequacy failure is never hidden by the project checks' state.
+    expect(
+      tests({ pr: pr({ files: ["src/counter.ts"] }), projectChecks: gate(null, []) }),
+    ).toMatchObject({ state: "fail" });
   });
 
   it("escalate changes to protected areas instead of merging", () => {

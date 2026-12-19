@@ -38,9 +38,11 @@ import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
+import { expandProjectSkill } from "../agent-config/project-skills";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -101,6 +103,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   tokens: Pick<McpTokenStore, "revokeSession">;
   /** Writes the summary in a handoff's brief (§7.4); without it the brief quotes the last reply. */
   utility?: Pick<UtilityService, "handoffSummary">;
+  /**
+   * The pre-compaction memory flush (#84): distils staged entries before a compaction runs.
+   * Additive only — a flush that is off, empty or failing never changes compaction.
+   */
+  memory?: Pick<MemoryService, "flushBeforeCompaction">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
   /**
@@ -608,16 +615,19 @@ export class SessionService {
     const delivering = this.delivering.has(id) || this.retiring.has(id);
     if (BUSY.has(session.status) || delivering) {
       if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
+      // An upload is taken once: store it before steering, so a fallback to the queue reuses
+      // the stored form instead of an upload id that is gone.
+      const input = this.storable(session, req.input);
       if (req.whenBusy === "steer" && !delivering) {
         try {
-          await this.steer(id, req.input);
+          await this.steer(id, input);
           return { status: "steered" };
         } catch (error) {
           const code = runnerErrorCode(error);
           // The provider has no turn to steer after all (it just ended, or the provider ended it
           // because it lost the conversation): the message goes as the next turn.
           if (code === "no_turn") {
-            const queued = this.enqueue(id, req.input, from);
+            const queued = this.enqueue(id, input, from);
             this.flushIfSettled(id);
             return queued;
           }
@@ -625,28 +635,30 @@ export class SessionService {
           if (code !== "compacting") throw error;
         }
       }
-      return this.enqueue(id, req.input, from);
+      return this.enqueue(id, input, from);
     }
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
+    // Same as above: a message that may fall back to the queue keeps its stored form.
+    const input = this.storable(session, req.input);
     try {
-      await this.sendNow(session, req.input, from);
+      await this.sendNow(session, input, from);
     } catch (error) {
       // No shared turn slot yet: the message waits in the queue, in its place, and goes when
       // one frees (the session already says why and where).
       if (isTurnLimitError(error)) {
         if (req.whenBusy === "reject") throw error;
-        return this.enqueue(id, req.input, from, place);
+        return this.enqueue(id, input, from, place);
       }
       if (error instanceof RunnerLoginRequired && from === "user") {
-        const queued = this.enqueue(id, req.input, from, place);
+        const queued = this.enqueue(id, input, from, place);
         this.waitForLogin(id, error);
         return queued;
       }
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
-        const queued = this.enqueue(id, req.input, from, place);
+        const queued = this.enqueue(id, input, from, place);
         this.flushIfSettled(id);
         return queued;
       }
@@ -656,7 +668,7 @@ export class SessionService {
         throw error;
       }
       this.holds.hold(id, true);
-      return this.enqueue(id, req.input, from, place);
+      return this.enqueue(id, input, from, place);
     }
     this.holds.release(id);
     return { status: "sent" };
@@ -718,6 +730,9 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // The memory flush runs first (#84): it distils staged entries from the transcript as it
+    // stands, and never throws into the compaction (its own failures are noticed separately).
+    await this.deps.memory?.flushBeforeCompaction(session).catch(() => undefined);
     // A model picked but not yet applied runs this compaction (it runs on the loaded
     // provider session, not through the next message's pending-config step).
     await applyPendingConfig(this.deps.repo, this.runnerOf(id), session);
@@ -829,9 +844,17 @@ export class SessionService {
       });
     const resolution: JsonValue =
       req.response.kind === "approval"
-        ? { decision: req.response.decision, decidedBy: req.response.decidedBy ?? "user" }
+        ? {
+            decision: req.response.decision,
+            decidedBy: req.response.decidedBy ?? "user",
+            ...(req.response.actor ? { actor: req.response.actor } : {}),
+          }
         : req.response.kind === "answer"
-          ? { answers: req.response.answers, decidedBy: by }
+          ? {
+              answers: req.response.answers,
+              decidedBy: by,
+              ...(req.response.actor ? { actor: req.response.actor } : {}),
+            }
           : { status: "cancelled" };
     this.deps.inbox.closeForRequest(id, req.requestId, resolution);
   }
@@ -1172,7 +1195,10 @@ export class SessionService {
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
       this.countGoalRound(session.id, raw, from);
-      const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
+      // A `/name` of a project skill becomes the skill's text before the provider sees it; a
+      // name it doesn't know stays exactly as typed.
+      const expanded = this.projectSkillInput(session, raw);
+      const decorated = this.inputDecorator?.(session, expanded, from) ?? { input: expanded };
       try {
         await this.deliver(session, this.forRunner(session, decorated.input));
       } catch (error) {
@@ -1188,6 +1214,18 @@ export class SessionService {
       // this delivery in flight and skipped, so nothing else would send what queued up.
       if (this.deps.outbox.count(session.id) > 0) this.flushIfSettled(session.id);
     }
+  }
+
+  /**
+   * A `/name` message of a project skill, expanded from the session's checkout. A session on a
+   * remote runner works in a folder this server can't read, so the project's own folder is
+   * tried as the fallback (the `/` menu lists its skills there too).
+   */
+  private projectSkillInput(session: Session, input: UserInput): UserInput {
+    const expanded = expandProjectSkill(session.cwd, input);
+    if (expanded !== input || !session.projectId) return expanded;
+    const project = this.deps.projects.get(session.projectId);
+    return project ? expandProjectSkill(project.path, input) : input;
   }
 
   /**
@@ -1316,6 +1354,16 @@ export class SessionService {
   }
 
   /**
+   * The input with its uploads stored, when it names any: an upload is taken once, so a path
+   * that may hand it to the runner and then fall back to the queue keeps this stored form.
+   */
+  private storable(session: Session, input: UserInput): UserInput {
+    return input.attachments.some((a) => a.source?.type === "upload")
+      ? this.externalize(session, input)
+      : input;
+  }
+
+  /**
    * Input handed to the runner: artifacts resolved to the file paths providers read, only the
    * session's own (and its project's shared ones, from a conflicting start).
    */
@@ -1414,6 +1462,18 @@ export class SessionService {
   private provider(id: string, sessionId?: string): ProviderInfo | undefined {
     const runner = sessionId ? this.runnerOf(sessionId) : this.deps.runner;
     return runner.providers().find((p) => p.id === id);
+  }
+
+  /**
+   * Whether a session's model is known to may train on what it is sent (#10), read fresh from
+   * its runner's provider list: group sharing consults it at read time, never from a snapshot.
+   */
+  modelMayTrain(sessionId: string): boolean {
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session) return false;
+    return (
+      modelTrainingOf(this.provider(session.provider, sessionId), session.model) === "may-train"
+    );
   }
 
   /**

@@ -11,6 +11,12 @@ export const listAutomations = defineTool({
     "This project's automations (security audit, dependency updates, triage, ...): trigger, action, guards, whether each is enabled or paused here, its next scheduled run and its latest run.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({}),
   handler: async (_input, { services, projectId }) => {
     const { automations } = services.automations.list(projectId);
@@ -45,6 +51,12 @@ export const runAutomation = defineTool({
     "Run one of this project's automations now (even if it is disabled or paused). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'}, {resolution: 'skip'}, {resolution: 'join', sessionId} or {resolution: 'force', reason}.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   input: z.object({
     automationId: z.string().min(1),
     conflict: ConflictDecision.optional(),
@@ -60,6 +72,12 @@ export const reportTriage = defineTool({
     "After classifying a new issue and applying labels/comment with triage_issue, report the decision. For 'ready' issues CodeDen then either starts an agent session (when the project's triage policy allows it) or asks the user 'Should I take this on?' in the inbox. Do not call start_session for triaged issues yourself.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   isAvailable: inGithubProject,
   input: TriageReport,
   handler: async (report, { services, projectId }) =>

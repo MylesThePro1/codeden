@@ -1,4 +1,4 @@
-import type { Session, UserInputInit } from "@codeden/contracts";
+import type { UserInputInit } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowUp, Bot } from "lucide-react";
 import type { ReactNode } from "react";
@@ -7,46 +7,24 @@ import { toInputAttachments } from "@/components/composer/attachments";
 import {
   ComposerBox,
   canSendDraft,
-  composerPlaceholders,
+  composerPlaceholderKeys,
   isSendKey,
 } from "@/components/composer/composer-box";
+import { insertNewlineOnAltEnter } from "@/components/composer/composer-newline.fork";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
 import { ThreadView } from "@/components/thread/thread-view";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import type { OrchestrationRole } from "@/lib/api/feature-apis";
-import { useProject, useSnapshotData } from "@/lib/queries";
+import { useT } from "@/lib/i18n";
+import { useProject } from "@/lib/queries";
 import { getDraft, useComposerStore } from "@/stores/composer";
 import { ReadOnlyBadge } from "./role-badge";
+import { useRoleSession } from "./role-session";
 
 /** Composer draft key while the role session does not exist yet. */
 export const roleDraftKey = (role: OrchestrationRole, projectId: string | null) =>
   role === "orchestrator" ? "role:orchestrator" : `role:pm:${projectId}`;
-
-/**
- * The orchestrator or a project's PM session from the snapshot (`roleSessions` first). A retired
- * one (archived when the role moved to another provider, §8.1) doesn't count: the role shows as
- * not started until its next message starts a fresh session.
- */
-export function useRoleSession(
-  role: OrchestrationRole,
-  projectId: string | null,
-): Session | undefined {
-  return useSnapshotData((s) => {
-    const ref =
-      role === "orchestrator" ? s.roleSessions?.orchestrator : s.roleSessions?.pms[projectId ?? ""];
-    const byRef = ref ? s.sessions.find((x) => x.id === ref && !x.archivedAt) : undefined;
-    if (byRef) return byRef;
-    return s.sessions
-      .filter(
-        (x) =>
-          x.role === role &&
-          !x.archivedAt &&
-          (role === "orchestrator" || x.projectId === projectId),
-      )
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-  }, undefined);
-}
 
 /**
  * Composer for a role session that does not exist yet: the first message, with any pasted or
@@ -61,6 +39,7 @@ export function StartComposer({
   projectId: string | null;
 }) {
   const client = useClient();
+  const t = useT();
   const key = roleDraftKey(role, projectId);
   const draft = useComposerStore((s) => getDraft(s, key));
   const { setText, clear } = useComposerStore.getState();
@@ -81,8 +60,9 @@ export function StartComposer({
   return (
     <ComposerBox
       draftKey={key}
-      placeholder={composerPlaceholders[role]}
+      placeholder={t(composerPlaceholderKeys[role])}
       onKeyDown={(e) => {
+        insertNewlineOnAltEnter(e);
         if (!isSendKey(e)) return;
         e.preventDefault();
         submit();

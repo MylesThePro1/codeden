@@ -7,6 +7,7 @@ import {
   type FactoryItemStepTimes,
   type FactoryLessonResponse,
   type FactoryModelScores,
+  FactoryOverview,
   FactoryPreview,
   FactoryProofResponse,
   FactoryRetryOptions,
@@ -228,11 +229,13 @@ export function projectFactoryRoutes(s: AppServices) {
 /**
  * `/api/factory`: the global kill switch (Stop now only: 400 `drain_per_project` for a drain),
  * **Finish and pause** for every factory project at once (safe restart, #18), the Control
- * page's proof (finished work with its checks, #30), and the Control page's model scores (#35).
+ * page's proof (finished work with its checks, #30), its model scores (#35) and its
+ * Giga-Factory overview (every factory project as one light row, upstream #573).
  */
 export function factoryRoutes(s: AppServices) {
   return (
     new Hono()
+      .get("/overview", (c) => c.json(FactoryOverview.parse(s.factory.overview())))
       .get("/model-scores", queryOf(FactoryScorecardQuery), (c) =>
         c.json<FactoryModelScores>(s.factory.modelScores(c.req.valid("query").days)),
       )
