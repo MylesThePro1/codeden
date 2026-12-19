@@ -31,6 +31,19 @@ export function isNoTurnError(error: unknown): boolean {
   return runnerErrorCode(error) === "no_turn";
 }
 
+/**
+ * A failure that needs the user's sign-in (a 401, "not logged in", a missing key), not the end
+ * of the session: the message waits until the login works. A 403 denying access to a model is
+ * not a sign-in problem, so it is left to fail with its own explanation.
+ */
+export function isSigninError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  if (/forbidden|permission|access denied|not allowed/i.test(text)) return false;
+  return /\bauth|unauthori[sz]ed|not logged in|log ?in required|sign ?in|api key|credential/i.test(
+    text,
+  );
+}
+
 /** A hold's reason and when it retries (what the queued-message tray shows). */
 export type HoldInfo = QueuedMessageHold;
 

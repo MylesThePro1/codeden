@@ -13,8 +13,9 @@ describe("busy-database classification outside OpenCode", () => {
     expect(classifyAcpError(new Error(BUSY_TEXT))).toBe("transient");
     expect(classifyAcpError(new Error("Storage is in use by another process"))).toBe("transient");
     expect(classifyAcpError(new Error("something entirely different"))).toBe("fatal");
-    // The bare prefix without a contention cause is not busy.
-    expect(classifyAcpError(new Error("Failed to execute statement"))).toBe("fatal");
+    // A bare statement error is still the agent's database: prefer continuing the session
+    // over ending it, since the real code is surfaced when the driver reports one.
+    expect(classifyAcpError(new Error("Failed to execute statement"))).toBe("transient");
   });
 
   it("reads as transient for Claude Code results", () => {

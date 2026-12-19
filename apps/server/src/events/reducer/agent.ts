@@ -7,6 +7,7 @@ import type {
   Session,
   SessionStatus,
 } from "@codeden/contracts";
+import { isFactorySession } from "../../services/factory/starter";
 import { Draft } from "./draft";
 import {
   applyDelta,
@@ -22,7 +23,7 @@ import {
   runFailedInbox,
 } from "./items";
 import { awaitsRetryDecision } from "./retry";
-import { isFactorySigninFailure, signinFailed, signinWorks } from "./signin";
+import { isSigninFailure, signinFailed, signinWorks } from "./signin";
 import type { Mutation, ProjectionReader } from "./types";
 import { accumulateUsage, hasTokenCounts, mergeLatestUsage } from "./usage";
 
@@ -192,12 +193,18 @@ function onTurnEnded(
       setStatus(d, sessionId, "idle", ts);
       return;
     }
+    // A sign-in problem needs the user; it does not end the session. One item per provider
+    // says what to run, and an ordinary session stays usable (idle) so its next message
+    // continues it. A factory session still fails: the factory moves the work elsewhere and
+    // keeps new work off the provider until its login changes.
+    if (current && isSigninFailure(event.error)) {
+      setStatus(d, sessionId, isFactorySession(current) ? "failed" : "idle", ts);
+      signinFailed(d, current, event.error.message, ts);
+      return;
+    }
     setStatus(d, sessionId, "failed", ts);
     const session = d.getSession(sessionId)?.session;
-    if (session && isFactorySigninFailure(session, event.error)) {
-      // The factory moves the work elsewhere; the user gets the provider's one item.
-      signinFailed(d, session, event.error.message, ts);
-    } else if (session) {
+    if (session) {
       const id = `inbox:${sessionId}:${event.turnId}:failed`;
       // One item per run: a session whose earlier failure is still open updates that item.
       const open = openRunFailed(d.openInboxForSession(sessionId));

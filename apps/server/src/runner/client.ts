@@ -317,9 +317,15 @@ export class RunnerClient {
     const sentAt = Date.now();
     const result = new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const elapsed = Date.now() - sentAt;
         this.pending.delete(id);
-        reject(new RunnerCommandError("timeout", `Runner command ${command.name} timed out`));
-        this.timedOut(transport, Date.now() - sentAt - deadlineMs);
+        reject(
+          new RunnerCommandError(
+            "timeout",
+            `Runner command ${command.name} timed out after ${elapsed}ms (budget ${deadlineMs}ms)`,
+          ),
+        );
+        this.timedOut(transport, elapsed - deadlineMs);
       }, deadlineMs);
       this.pending.set(id, { name: command.name, resolve, reject, timer });
     });

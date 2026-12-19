@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AutonomyLevel,
@@ -30,10 +31,12 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import {
+  adaptiveSessionSendBudgetMs,
   isActiveSession,
   newSessionGoal,
   type Project,
   projectBlocksTraining,
+  StartLatencyWindow,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
@@ -78,7 +81,12 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import { isSnoozed } from "./limited";
 import type { Outbox } from "./outbox";
-import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
+import {
+  isSigninError,
+  isTransientRunnerError,
+  isTurnRunningError,
+  OutboxHolds,
+} from "./outbox-holds";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
@@ -176,6 +184,8 @@ export class SessionService {
   private checkRuns: CheckRuns | undefined;
   private backgrounds: BackgroundRuns | undefined;
   private readonly holds: OutboxHolds;
+  /** Recent session.send round trips, for sizing the next send's deadline (#280). */
+  private readonly sendLatency = new StartLatencyWindow(32);
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
    * answer). Another message for one of them waits in the queue instead of racing it into a
@@ -1071,6 +1081,9 @@ export class SessionService {
       // The model newly may train (#10): the message waits in its place, undelivered, until the
       // model changes or the project allows it. The session itself has not failed.
       if (error instanceof ServiceError && error.code === "model_may_train") return;
+      // A sign-in problem needs the user: the hold above retries, and the provider's one
+      // sign-in item says what to run. The session stays open for when the login works.
+      if (isSigninError(error)) return;
       if (!isTransientRunnerError(error) && session.status !== "failed") {
         this.deps.launcher.fail(id, `send-${Date.now()}`, error);
       }
@@ -1465,6 +1478,29 @@ export class SessionService {
     setImmediate(() => void this.flushOutbox(id).catch(() => undefined));
   }
 
+  /**
+   * Hand one turn to the runner with a deadline for the whole command (#280): the runner's
+   * checkpoint wait before the provider sees it is part of the send, so a fixed short deadline
+   * failed turns that were merely waiting. Recent measured round trips size the next one.
+   */
+  private async sendWithBudget(
+    runner: RunnerPort,
+    session: Session,
+    input: UserInput,
+  ): Promise<void> {
+    const budget = adaptiveSessionSendBudgetMs({
+      measuredP95Ms: this.sendLatency.p95(),
+      activeSends: this.delivering.size + this.launching.size,
+      cores: availableParallelism(),
+    });
+    const startedAt = Date.now();
+    try {
+      await runner.request({ name: "session.send", sessionId: session.id, input }, budget);
+    } finally {
+      this.sendLatency.push(Date.now() - startedAt);
+    }
+  }
+
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
     const sandboxes = this.deps.sandboxes;
@@ -1502,7 +1538,7 @@ export class SessionService {
         return;
       }
       try {
-        await runner.request({ name: "session.send", sessionId: session.id, input });
+        await this.sendWithBudget(runner, session, input);
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;
