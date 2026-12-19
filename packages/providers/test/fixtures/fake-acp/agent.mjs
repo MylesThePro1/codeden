@@ -7,6 +7,7 @@
 //                              "Logged in")
 //   agent.mjs acp              serves ACP on stdio; FAKE_ACP_NO_ACP=1 fails like an old CLI
 //                              and FAKE_ACP_PROTOCOL=2 answers another protocol version
+//                              FAKE_ACP_NEW_AUTH=missing fails session/new like a CLI that needs a login
 // FAKE_ACP_LOG: every message the client sends, and every answer to the agent's requests
 // (`{ method: "answer:<method>", params }`), one JSON line each.
 // FAKE_ACP_SCRIPT: a JSON file of steps each `session/prompt` runs in order:
@@ -172,6 +173,12 @@ function handle(msg) {
       });
     }
     case "session/new":
+      if (process.env.FAKE_ACP_NEW_AUTH === "missing") {
+        return send({
+          id: msg.id,
+          error: { code: -32000, message: "Authentication required. Run 'fx login'." },
+        });
+      }
       return send({ id: msg.id, result: { sessionId: session, modes, configOptions: [modelOption()] } });
     case "session/load":
       if (process.env.FAKE_ACP_LOAD === "fail") {

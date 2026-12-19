@@ -20,6 +20,7 @@ import {
   GitCommitResponse,
   GitPushResponse,
   GitStatusResponse,
+  GpuProbe,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
@@ -59,6 +60,7 @@ import {
   Snapshot,
   SpeechSummaryResponse,
   StartSessionResponse,
+  StorageCancelResult,
   StorageReport,
   SystemUsage,
   TerminalRunCheckResponse,
@@ -245,6 +247,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     updateProject: (id, patch) =>
       call("PATCH", `/projects/${enc(id)}`, patch, (v) => Project.parse(v)),
     storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
+    measureStorage: () =>
+      post("/execution/storage/measure", undefined, (v) => StorageReport.parse(v)),
+    cancelStorageMeasure: () =>
+      post("/execution/storage/cancel", undefined, (v) => StorageCancelResult.parse(v)),
     boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     moveWorkspaces: () =>
@@ -351,6 +357,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
     getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
+    getGpu: (o) => get(`/system/gpu${o?.refresh ? "?refresh=1" : ""}`, (v) => GpuProbe.parse(v)),
     async completeSetup() {
       await post("/setup/complete");
     },

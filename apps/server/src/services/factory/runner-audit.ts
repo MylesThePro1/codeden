@@ -1,4 +1,5 @@
 import {
+  type BuildCacheEnv,
   checkTimeoutMs,
   isActiveSession,
   isGameCheck,
@@ -123,6 +124,8 @@ export function runnerCheck(
   repo: SessionRepo,
   runners: RunnerRouter,
   sandboxes: Pick<SandboxService, "power" | "assertPlacement" | "recordFor">,
+  /** The shared build caches of a project's checks, if it opted into any (#100). */
+  buildCacheOf: (projectId: string) => BuildCacheEnv | undefined = () => undefined,
 ): RunnerCheck {
   return async (builder, check) => {
     const id = builder.id;
@@ -131,6 +134,7 @@ export function runnerCheck(
       const settled = await settledRunner(repo, runners, sandboxes, builder);
       if (!settled) return null;
       const timeoutMs = checkTimeoutMs(check);
+      const buildCache = builder.projectId ? buildCacheOf(builder.projectId) : undefined;
       const result = await settled.runner.request(
         {
           name: "check.run",
@@ -142,6 +146,7 @@ export function runnerCheck(
               ? { game: check.game }
               : { command: check.command }),
           timeoutMs,
+          ...(buildCache ? { buildCache } : {}),
         },
         timeoutMs + CHECK_RUN_MARGIN_MS,
       );

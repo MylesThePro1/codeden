@@ -36,6 +36,7 @@ import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
 import { GitLabService } from "./gitlab/gitlab-service";
 import { Glab } from "./gitlab/glab";
+import { GpuProbeService } from "./gpu";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
@@ -69,7 +70,8 @@ import type { SecretStore } from "./secrets";
 import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
-import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
+import { buildCacheEnv } from "./sessions/build-cache";
+import { BuildLanes, DEFAULT_BUILD_LIMIT, resolveBuildLanes } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
@@ -236,6 +238,8 @@ export interface AppServices {
   turnLimit: SharedTurnLimit;
   /** One sampler for the System panel and the turn limit's machine reading. */
   systemUsage: SystemUsageSampler;
+  /** Bounded graphics-adapter probes for Settings → Hardware and `codeden doctor`. */
+  gpu: GpuProbeService;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -313,6 +317,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Heavy-build slots per project and machine-wide (`build-lanes.ts`), shared with the factory. */
+  buildLanes: BuildLanes;
   /** Event-driven project hooks after tool calls and turns (§9.1). */
   hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
@@ -464,6 +470,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    limit: () => opts.settings.get().limits.maxActiveSessions,
     repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     projectMemory: (projectId) => memory.memoryNote(projectId),
     idleSuspend: () => {
@@ -497,6 +504,8 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   // One sampler for the System panel and for what Automatic may run on.
   const systemUsage = new SystemUsageSampler();
+  // Detection only: the GPU probe never installs a driver or a runtime.
+  const gpu = new GpuProbeService({ exec });
   const turnLimit = new SharedTurnLimit({
     repo: sessionRepo,
     settings: opts.settings,
@@ -537,14 +546,17 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   // One set of heavy-build slots per project: session checks and the factory's merge-gate
   // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.
-  const buildLanes = new BuildLanes((projectId) => {
-    try {
-      const project = projects.get(projectId);
-      return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
-    } catch {
-      return DEFAULT_BUILD_LIMIT;
-    }
-  });
+  const buildLanes = new BuildLanes(
+    (projectId) => {
+      try {
+        const project = projects.get(projectId);
+        return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+      } catch {
+        return DEFAULT_BUILD_LIMIT;
+      }
+    },
+    () => resolveBuildLanes(opts.settings.get().limits.buildLanes),
+  );
   const checksLoop = new ChecksLoop({
     db: opts.db,
     store: opts.store,
@@ -852,7 +864,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
-    runCheck: runnerCheck(sessionRepo, runners, sandboxes),
+    runCheck: runnerCheck(sessionRepo, runners, sandboxes, (id) => {
+      try {
+        return buildCacheEnv(projects.get(id));
+      } catch {
+        return undefined;
+      }
+    }),
     lanes: buildLanes,
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
@@ -963,6 +981,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     sessions,
     turnLimit,
     systemUsage,
+    gpu,
     queue,
     lifecycle,
     recovery: new SessionRecovery({
@@ -1083,6 +1102,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     routers,
     modelProviders,
     checksLoop,
+    buildLanes,
     hooksLoop,
     goalLoop,
     backgrounds,

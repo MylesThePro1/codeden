@@ -19,7 +19,7 @@ const RELEASE = z.string().regex(/^\d+\.\d+\.\d+$/);
 const SIX_HOURS = 6 * 3600_000;
 
 /** Tools whose CLI updates itself (`<tool> update`), so npm is never asked for a release. */
-const SELF_UPDATING = new Set<CliTool>(["cursor", "antigravity", "kiro", "pi", "grok"]);
+const SELF_UPDATING = new Set<CliTool>(["cursor", "antigravity", "fx", "kiro", "pi", "grok"]);
 
 interface Dependencies {
   setup: Pick<SetupService, "status" | "checkTool">;

@@ -1,84 +1,124 @@
-import { readFile, realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { git, gitText } from "../git/exec";
+import { matchesGlob, type ProjectCleanup } from "@codeden/contracts";
+import { CommandError } from "../errors";
+import { git, splitNul } from "../git/exec";
 
-/** Folders whose contents a build, an install or a tool run makes again. */
-const OUTPUT_DIRS = new RegExp(
-  `(^|/)(${[
-    "node_modules",
-    "bower_components",
-    "jspm_packages",
-    "\\.pnpm",
-    "\\.pnpm-store",
-    "\\.yarn/cache",
-    "dist",
-    "build",
-    "out",
-    "target",
-    "bin",
-    "obj",
-    "coverage",
-    "\\.nyc_output",
-    "\\.cache",
-    "\\.parcel-cache",
-    "\\.turbo",
-    "\\.next",
-    "\\.nuxt",
-    "\\.output",
-    "\\.svelte-kit",
-    "\\.astro",
-    "\\.vite",
-    "\\.angular",
-    "\\.expo",
-    "\\.docusaurus",
-    "\\.gradle",
-    "\\.dart_tool",
-    "__pycache__",
-    "\\.pytest_cache",
-    "\\.mypy_cache",
-    "\\.ruff_cache",
-    "\\.tox",
-    "\\.venv",
-    "venv",
-    "playwright-report",
-    "test-results",
-    "storybook-static",
-  ].join("|")})/`,
-);
+/**
+ * Directory names whose contents are regenerable build or cache output, at any depth: a whole
+ * ignored directory with one of these names is disposable without a project declaration.
+ * Names that could also hold a person's data (`bin`, `out`, `env`, `vendor`) are not here: a
+ * project that means them declares them under `cleanup.disposable`.
+ */
+export const KNOWN_BUILD_DIRS: ReadonlySet<string> = new Set([
+  // dependencies
+  "node_modules",
+  ".pnpm",
+  ".yarn",
+  ".pnp",
+  // JavaScript / TypeScript output and caches
+  "dist",
+  "build",
+  "coverage",
+  ".cache",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".astro",
+  ".turbo",
+  ".vite",
+  ".parcel-cache",
+  ".webpack",
+  ".output",
+  ".vercel",
+  ".netlify",
+  // JVM / Kotlin / Android
+  "target",
+  ".gradle",
+  ".kotlin",
+  // Python
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".tox",
+  ".nox",
+  ".hypothesis",
+  "htmlcov",
+  // Rust / Haskell / Dart / .NET
+  "dist-newstyle",
+  ".stack-work",
+  ".dart_tool",
+  "obj",
+  // Terraform and serverless
+  ".terraform",
+  ".serverless",
+  ".aws-sam",
+]);
 
-/** Single files that builds, type checks, linters and the OS write next to the sources. */
-const OUTPUT_FILES =
-  /(^|\/)(next-env\.d\.ts|[^/]*\.tsbuildinfo|\.eslintcache|\.stylelintcache|\.prettiercache|[^/]*\.log|[^/]*\.pyc|\.coverage|\.yarn\/install-state\.gz|\.DS_Store|Thumbs\.db|desktop\.ini)$/;
+/** Ignored file names that are always regenerable (a compiled or cached artifact). */
+const KNOWN_CACHE_FILE =
+  /(?:\.(?:pyc|pyo|class|o|obj|tsbuildinfo|eslintcache)|\.egg-info)$|^(?:\.DS_Store|Thumbs\.db)$/i;
 
-/** Larger files are never compared, so they count as possibly the only copy. */
-const COPY_LIMIT = 16 * 1024 * 1024;
-
-/** The main checkout of the repository `cwd` belongs to; null for a bare repository. */
-async function mainCheckout(cwd: string): Promise<string | null> {
-  const first = (await gitText(cwd, ["worktree", "list", "--porcelain"]))
-    .split(/\r?\n\r?\n/)[0]
-    ?.split(/\r?\n/);
-  if (!first?.[0]?.startsWith("worktree ") || first.includes("bare")) return null;
-  const main = first[0].slice("worktree ".length);
-  const [a, b] = await Promise.all([realpath(main), realpath(cwd)]).catch(() => [null, null]);
-  return a && b && a !== b ? main : null;
-}
-
-async function sameFile(a: string, b: string): Promise<boolean> {
-  const [x, y] = await Promise.all([stat(a), stat(b)]).catch(() => [null, null]);
-  if (!x?.isFile() || !y?.isFile() || x.size !== y.size || x.size > COPY_LIMIT) return false;
-  const [p, q] = await Promise.all([readFile(a), readFile(b)]);
-  return p.equals(q);
+/** One git-ignored entry, a file or a whole directory (trailing `/`). */
+function known(entry: string): boolean {
+  const parts = entry.replace(/\/$/, "").split("/");
+  if (parts.some((part) => KNOWN_BUILD_DIRS.has(part))) return true;
+  return KNOWN_CACHE_FILE.test(parts.at(-1) ?? "");
 }
 
 /**
- * The git-ignored files in worktree `cwd` that a release would lose for good: everything
- * except what a build, an install or a tool run makes again (`OUTPUT_DIRS`, `OUTPUT_FILES`) and
- * byte-for-byte copies of the file at the same path in the main checkout, such as an `.env`
- * a setup command copied in. Paths are relative to `cwd`; a folder ends in `/`.
+ * A disposable glob as it is matched: relative, forward slashes, no `..` and no root. The
+ * contract already refuses anything else, and this refuses it again at the point of use, so a
+ * config that reached the runner another way still can't name a path outside the worktree.
  */
-export async function irreplaceableIgnored(cwd: string): Promise<string[]> {
-  const listed = (
+export function disposablePattern(pattern: string): string {
+  const path = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const outside =
+    !path ||
+    path.startsWith("/") ||
+    /^[a-z][a-z0-9+.-]*:/i.test(path) ||
+    path.split("/").includes("..");
+  if (outside)
+    throw new CommandError(
+      "workspace_protected",
+      `cleanup.disposable "${pattern}" must be a relative path inside the worktree`,
+    );
+  return path;
+}
+
+/** Whether an ignored entry matches a disposable glob (a directory also as `<dir>/.`). */
+export function disposable(entry: string, patterns: readonly string[]): boolean {
+  const path = entry.replace(/\/$/, "");
+  const names = entry.endsWith("/") ? [path, `${path}/.`] : [path];
+  return patterns.some((pattern) => {
+    const glob = disposablePattern(pattern);
+    return names.some((name) => matchesGlob(name, glob));
+  });
+}
+
+export interface IgnoredFiles {
+  /** Regenerable build or cache output (dependencies, compiled files, caches). */
+  known: string[];
+  /** Matched by a project `cleanup.disposable` glob. */
+  disposable: string[];
+  /** Neither: the removal keeps the worktree (unless teardown is declared), naming them. */
+  unknown: string[];
+}
+
+/**
+ * Classify the ignored files of a checkout (`git ls-files --others --ignored`), never a tracked
+ * file: git does not list tracked files as other, whatever `.gitignore` says, and a path git
+ * tracks is dropped even if it somehow appears. Disposable globs are matched only against
+ * entries inside `cwd`, so they can name nothing outside the worktree.
+ */
+export async function classifyIgnored(
+  cwd: string,
+  patterns: readonly string[],
+): Promise<IgnoredFiles> {
+  // Refuse an outside pattern even when nothing is ignored, not only when one is matched.
+  for (const pattern of patterns) disposablePattern(pattern);
+  const out = (
     await git(cwd, [
       "ls-files",
       "-z",
@@ -88,16 +128,21 @@ export async function irreplaceableIgnored(cwd: string): Promise<string[]> {
       "--directory",
       "--no-empty-directory",
     ])
-  ).stdout
-    .toString()
-    .split("\0")
-    .filter((f) => f && !OUTPUT_DIRS.test(f) && !OUTPUT_FILES.test(f));
-  if (!listed.length) return [];
-  const main = await mainCheckout(cwd);
-  const kept: string[] = [];
-  for (const f of listed) {
-    if (main && !f.endsWith("/") && (await sameFile(join(cwd, f), join(main, f)))) continue;
-    kept.push(f);
+  ).stdout;
+  const entries = splitNul(out).filter(Boolean);
+  if (entries.length === 0) return { known: [], disposable: [], unknown: [] };
+  const tracked = new Set(splitNul((await git(cwd, ["ls-files", "-z"])).stdout));
+  const result: IgnoredFiles = { known: [], disposable: [], unknown: [] };
+  for (const entry of entries) {
+    if (tracked.has(entry)) continue;
+    if (known(entry)) result.known.push(entry);
+    else if (disposable(entry, patterns)) result.disposable.push(entry);
+    else result.unknown.push(entry);
   }
-  return kept;
+  return result;
+}
+
+/** The project's declared cleanup for a checkout, empty when it has no config. */
+export function cleanupOf(config: { cleanup?: ProjectCleanup } | null): ProjectCleanup {
+  return config?.cleanup ?? { teardown: [], disposable: [] };
 }

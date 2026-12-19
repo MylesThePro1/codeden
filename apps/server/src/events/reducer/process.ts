@@ -1,4 +1,5 @@
 import type { RunnerEvent, SessionStatus } from "@codeden/contracts";
+import { isFactorySession } from "../../services/factory/starter";
 import { Draft } from "./draft";
 import { closeInbox, isRequestItem, openRunFailed, runFailedAgain, runFailedInbox } from "./items";
 import { isFactorySigninFailure, signinFailed } from "./signin";
@@ -61,6 +62,22 @@ export function reduceProcessEvent(
     // The provider refused to open the session: kept with it, so the factory can tell a CLI too
     // old to run (`kind: "setup"`) or signed out from a session that died.
     const refused = event.error?.code === "open_failed" ? event.error : undefined;
+    // A sign-in problem is the user's to fix, not the end of the session: one item says what to
+    // run, and the session stays resumable so the next message tries the open again. A factory
+    // session still fails: the factory moves its work elsewhere.
+    if (refused?.kind === "auth" && !isFactorySession(session)) {
+      d.putSession(
+        {
+          ...session,
+          status: FINAL.has(session.status) ? session.status : "idle",
+          startError: refused,
+          updatedAt: ts,
+        },
+        record.usage,
+      );
+      signinFailed(d, session, refused.message, ts);
+      return d.mutations();
+    }
     if (!FINAL.has(session.status) || refused) {
       d.putSession(
         {

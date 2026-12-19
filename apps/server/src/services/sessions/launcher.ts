@@ -40,6 +40,8 @@ import {
   runnerForSession,
   runnerUnavailable,
 } from "../runner-port";
+import { agentSlotReason } from "./agent-slots";
+import { buildCacheEnv } from "./build-cache";
 import { type PreparedWorkspace, prepareCloneWorkspace } from "./clone-workspace";
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
@@ -126,6 +128,11 @@ export interface LauncherDeps extends RunnerDeps {
    */
   startSlots?: StartSlots;
   /**
+   * The machine-wide limit on agent sessions working at once (#603). A start beyond it waits
+   * in the queue; the orchestrator and project managers are exempt. Absent: no limit there.
+   */
+  limit?: () => number;
+  /**
    * Pins the `session.start` budget (#114): tests set it so a timeout is quick. Without
    * it the budget is adaptive - floor {@link START_BUDGET_FLOOR_MS}, cap
    * {@link START_BUDGET_CAP_MS}, grown by measured start latency, starts active/waiting
@@ -202,6 +209,11 @@ export class SessionLauncher {
    * runner didn't answer is recorded as such (`unanswered-start.ts`): the session may still open.
    */
   async launch(sessionId: string, opts: LaunchOptions): Promise<void> {
+    const waiting = this.slotWait(sessionId);
+    if (waiting !== null) {
+      this.queueForSlot(sessionId, opts, waiting);
+      return;
+    }
     try {
       await this.start(sessionId, opts);
     } catch (error) {
@@ -309,6 +321,52 @@ export class SessionLauncher {
   }
 
   /**
+   * The machine-wide agent limit when this session has to wait for a slot (#603), null when it
+   * may start now. The session's own place is left out of the count, so one that was just
+   * admitted by the queue passes; a role session or an unknown one never waits.
+   */
+  private slotWait(sessionId: string): number | null {
+    const limit = this.deps.limit?.() ?? 0;
+    if (limit <= 0) return null;
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (session?.role !== "agent") return null;
+    return this.deps.repo.activeAgents(sessionId) >= limit ? limit : null;
+  }
+
+  /**
+   * Keep a start in the queue until a slot of the machine-wide agent limit frees (#603). The
+   * queue starts it, oldest first; the end of a slot-holding session wakes the queue. A fork,
+   * handoff or review keeps its plan in `forkStart`, which the queue starts it from.
+   */
+  private queueForSlot(sessionId: string, opts: LaunchOptions, limit: number): void {
+    const { repo } = this.deps;
+    // Stopped meanwhile (or moved on): never bring it back as queued, as a runner wait doesn't.
+    if (repo.find(sessionId)?.session.status !== "starting") return;
+    if (!opts.fork) {
+      repo.setStartMeta(sessionId, (m) => ({
+        ...defaultMeta(opts.workspace),
+        ...m,
+        pending: {
+          workspace: opts.workspace,
+          ...(opts.input ? { input: opts.input } : {}),
+          ...(opts.attempts ? { attempts: opts.attempts } : {}),
+        },
+      }));
+    }
+    repo.update(sessionId, (s) => ({
+      ...s,
+      status: "queued",
+      workspace: {
+        ...s.workspace,
+        waiting: {
+          reason: agentSlotReason(limit),
+          retryAt: new Date(Date.now() + 30_000).toISOString(),
+        },
+      },
+    }));
+  }
+
+  /**
    * Start a session: in a project whose sessions run in containers, it gets its own first
    * (`docs/remote-runners.md` §8). A start that fails after that removes the container again
    * and forgets it, so the next message starts over in a new one rather than anywhere else.
@@ -380,22 +438,30 @@ export class SessionLauncher {
         }));
       const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
       if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
-      const owner =
-        opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
-          ? repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt)
-          : undefined;
+      // A prepared folder another session already owns (asked for as `existing`, or reused
+      // because that session's worktree holds the branch): attach to its workspace. A
+      // workspace the runner just created is this session's own, even if its path is shared
+      // by a runner that hands out one folder for everything.
+      const ownerFound =
+        clonesWorkspaces(runner) || ws.created
+          ? undefined
+          : repo.inFolder(ws.cwd).find((s) => s.worktreePath && !s.worktreeRemovedAt);
+      const owner = ownerFound?.id === sessionId ? undefined : ownerFound;
       // A delegate child sharing its parent's folder (`delegate_task` with no worktree of its
       // own, #88) is meant to run alongside the parent's turn, so the parent working is no
       // refusal; a checkout actually being released still is.
       const delegateOfOwner =
         session.parentSessionId === owner?.id && session.startedBy.kind === "agent";
-      if (
-        owner &&
-        (repo.moving(owner.id) ||
-          owner.workspace?.releasing ||
-          (!delegateOfOwner && ["running", "waiting", "starting"].includes(owner.status)))
-      )
-        throw new ServiceError(409, "workspace_busy", "The checkout is being released");
+      if (owner) {
+        if (repo.moving(owner.id) || owner.workspace?.releasing)
+          throw new ServiceError(409, "workspace_busy", "The checkout is being released");
+        if (!delegateOfOwner && ["running", "waiting", "starting"].includes(owner.status))
+          throw new ServiceError(
+            409,
+            "workspace_busy",
+            `The worktree at ${ws.cwd} is in use by "${owner.title ?? owner.purpose}" (session ${owner.id}). Wait for it to finish, or release it by archiving that session.`,
+          );
+      }
       repo.update(sessionId, (s) => ({
         ...s,
         cwd: ws.cwd,
@@ -404,6 +470,7 @@ export class SessionLauncher {
           ? {
               ...s.workspace,
               backend: "local",
+              ...(owner ? { owner: owner.id } : {}),
               generated:
                 !!ws.newBranch &&
                 (!opts.workspace.branch || opts.workspace.branch.startsWith("codeden/review-")) &&
@@ -1048,6 +1115,7 @@ export class SessionLauncher {
       return prepareCloneWorkspace(this.deps.git, runner, session, project, req, {
         fork: fork !== undefined,
         gate: this.gate(runner),
+        buildCache: buildCacheEnv(project),
       });
     }
     if (req.mode === "worktree") await this.deps.beforeAllocate?.();
@@ -1074,7 +1142,11 @@ export class SessionLauncher {
     const path =
       req.mode === "existing"
         ? (req.path as string)
-        : join(worktreesDir, project.slug, session.id.slice(0, 8));
+        : // A session keeps the workspace it already has (wherever the workspaces root
+          // points now), so a retry reattaches to its own worktree and changes.
+          req.mode === "worktree" && session.worktreePath
+          ? session.worktreePath
+          : join(worktreesDir, project.slug, session.id.slice(0, 8));
     const branch =
       req.branch ??
       (req.mode === "worktree"
@@ -1085,6 +1157,7 @@ export class SessionLauncher {
     // local one is merely behind (§9); the pull request still targets the default branch.
     const fetch =
       req.fetch ?? (project.kind === "github" && req.mode === "worktree" && !req.baseRef);
+    const buildCache = buildCacheEnv(project);
     try {
       const result = await runner.request(
         {
@@ -1097,6 +1170,7 @@ export class SessionLauncher {
           baseRef,
           setupCommands: req.setupCommands ?? [],
           seenSetups: seenSetups(project),
+          ...(buildCache ? { buildCache } : {}),
           ...(fetch ? { fetch: true } : {}),
           ...(fork?.restoreCheckpoint ? { restoreCheckpoint: fork.restoreCheckpoint } : {}),
         },
@@ -1105,6 +1179,7 @@ export class SessionLauncher {
       return {
         cwd: result.cwd,
         worktreePath: req.mode === "worktree" ? result.cwd : null,
+        created: result.created,
         newBranch: result.newBranch,
         branch: result.branch,
         baseBranch: fork ? fork.baseBranch : (baseRef ?? null),
@@ -1112,8 +1187,29 @@ export class SessionLauncher {
         setupNote: await settleSetup(this.gate(runner), session, project, result),
       };
     } catch (error) {
+      const code = runnerErrorCode(error);
+      if (code === "worktree_in_use" || code === "worktree_locked") {
+        // Name the session whose worktree holds the branch, not only its path.
+        const other = branch
+          ? this.deps.repo
+              .list({ projectId: project.id })
+              .find(
+                (s) =>
+                  s.id !== session.id &&
+                  s.branch === branch &&
+                  s.worktreePath &&
+                  !s.worktreeRemovedAt,
+              )
+          : undefined;
+        if (other)
+          throw new ServiceError(
+            409,
+            code,
+            `The worktree at ${other.worktreePath} belongs to "${other.title ?? other.purpose}" (session ${other.id}). ${errorMessage(error)}`,
+          );
+      }
       // A fork needs its own worktree (the source's code); it never falls back to the root.
-      if (fork || runnerErrorCode(error) !== "not_implemented") throw error;
+      if (fork || code !== "not_implemented") throw error;
       if (req.mode === "existing") return plain(path);
       return {
         ...plain(project.path),
@@ -1140,6 +1236,7 @@ function plain(cwd: string): PreparedWorkspace {
   return {
     cwd,
     worktreePath: null,
+    created: false,
     branch: null,
     baseBranch: null,
     fallback: null,

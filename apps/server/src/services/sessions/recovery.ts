@@ -11,6 +11,14 @@ import type { SessionService } from "./session-service";
 export const RESTART_CONTINUE_MESSAGE =
   "You were interrupted by a CodeDen restart; continue where you left off.";
 
+/** The message sent when a turn's end never reached the server (the runner runs no turn). */
+export const LOST_TURN_CONTINUE_MESSAGE =
+  "The end of your last turn never reached CodeDen; continue where you left off.";
+
+/** How often the lost-turn sweep runs, and how long a session must be untouched to count. */
+export const LOST_TURN_SWEEP_MS = 60_000;
+export const LOST_TURN_GRACE_MS = 3 * 60_000;
+
 export interface RecoveryDeps extends RunnerDeps {
   repo: SessionRepo;
   sessions: SessionService;
@@ -35,13 +43,105 @@ const isCutOff = (status: string) => (CUT_OFF as readonly string[]).includes(sta
  * those go idle), and deliver messages that were queued before a server restart. Idle sessions
  * are resumed lazily on their next message.
  * Only sessions that runner hosts (`sessions.runnerId`, else the home runner) are touched.
+ * It also sweeps while everything stays connected (`sweep`): a turn end that never arrived
+ * leaves a session running with no turn behind it, and nothing else would notice.
  */
 export class SessionRecovery {
   private readonly running = new Map<string, Promise<void>>();
   /** The vendor-history sweep in progress (or queued) for each runner. */
   private readonly sweeping = new Map<string, Promise<void>>();
+  /** The lost-turn sweep's timer, and whether one is running. */
+  private timer: NodeJS.Timeout | undefined;
+  private sweepingTurns = false;
 
   constructor(private readonly deps: RecoveryDeps) {}
+
+  /**
+   * Look for lost turn ends every so often (`sweep`). An unref'd timer: it never keeps the
+   * process alive on its own.
+   */
+  start(sweepMs = LOST_TURN_SWEEP_MS): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.sweep(), sweepMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /**
+   * Settle sessions whose turn end never arrived: the server has the session running, but the
+   * runner runs no turn for it (it lost the event, or the process died without a word) and
+   * nothing touched it for the grace period. It closes the orphaned turn and continues the
+   * work exactly as recovery does after a reconnect, so a lost event can't strand a session.
+   * A turn the runner still runs is left alone, and one sweep runs at a time.
+   */
+  async sweep(now = Date.now()): Promise<void> {
+    if (this.sweepingTurns) return;
+    this.sweepingTurns = true;
+    try {
+      const candidates = this.deps.repo
+        .list({ status: [...CUT_OFF] })
+        .filter((s) => !this.deps.sessions.launching.has(s.id))
+        .filter((s) => !this.deps.sessions.isDelivering(s.id))
+        // A session with queued messages is the queue watchdog's to settle
+        // (`SessionService.reconcileQueued`), which also delivers them; this sweep only
+        // covers sessions with nothing queued that would notice a lost turn end.
+        .filter((s) => !this.deps.sessions.hasOutbox(s.id))
+        .filter((s) => now - Date.parse(s.updatedAt) >= LOST_TURN_GRACE_MS);
+      if (candidates.length === 0) return;
+      const byRunner = new Map<RunnerPort, Session[]>();
+      for (const session of candidates) {
+        const runner = runnerForSession(this.deps, session.id);
+        byRunner.set(runner, [...(byRunner.get(runner) ?? []), session]);
+      }
+      for (const [runner, list] of byRunner) await this.settleLostTurns(runner, list);
+    } finally {
+      this.sweepingTurns = false;
+    }
+  }
+
+  private async settleLostTurns(runner: RunnerPort, list: Session[]): Promise<void> {
+    const { repo, sessions } = this.deps;
+    let states: Map<string, string> | undefined;
+    try {
+      const status = await runner.request({ name: "runner.status" }, 10_000);
+      states = new Map(status.sessions.map((s) => [s.sessionId, s.state]));
+    } catch (error) {
+      this.deps.log?.(`recovery: runner status failed: ${errorMessage(error)}`);
+      return;
+    }
+    for (const session of list) {
+      if (states.get(session.id) === "running") continue;
+      // Read again: it may have moved while runner.status was in flight.
+      const current = repo.find(session.id)?.session;
+      if (
+        !current ||
+        !isCutOff(current.status) ||
+        sessions.launching.has(session.id) ||
+        sessions.isDelivering(session.id)
+      ) {
+        continue;
+      }
+      this.deps.log?.(
+        `recovery: session ${session.id} is ${current.status} but the runner runs no turn for it; settling it`,
+      );
+      repo.closeOrphanedTurns(session.id);
+      const after = repo.find(session.id)?.session;
+      if (!after || !isCutOff(after.status)) continue;
+      if (lastCompaction(repo, after)) {
+        this.settleCompaction(after);
+        continue;
+      }
+      await this.resume(after, runner.providers(), LOST_TURN_CONTINUE_MESSAGE);
+    }
+    sessions.releaseOutboxes((id) => list.some((s) => s.id === id));
+    for (const session of list) {
+      await sessions.flushOutbox(session.id).catch(() => undefined);
+    }
+  }
 
   /**
    * Called when a current runner is connected and configured; `runnerId` is its journal id
@@ -189,7 +289,11 @@ export class SessionRecovery {
     this.deps.repo.update(session.id, (s) => (isCutOff(s.status) ? { ...s, status: "idle" } : s));
   }
 
-  private async resume(session: Session, providers: ProviderInfo[]): Promise<void> {
+  private async resume(
+    session: Session,
+    providers: ProviderInfo[],
+    message = RESTART_CONTINUE_MESSAGE,
+  ): Promise<void> {
     const provider = providers.find((p) => p.id === session.provider);
     if (!session.resumeToken || !provider?.capabilities.resume) {
       this.deps.launcher.fail(
@@ -201,7 +305,7 @@ export class SessionRecovery {
     }
     try {
       this.deps.log?.(`recovery: resuming session ${session.id}`);
-      await this.deps.sessions.continueAfterRestart(session.id, RESTART_CONTINUE_MESSAGE);
+      await this.deps.sessions.continueAfterRestart(session.id, message);
     } catch (error) {
       // A turn is running: the session came back by another path, so there is nothing to resume.
       if (isTurnRunningError(error)) {

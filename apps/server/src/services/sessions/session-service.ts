@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AutonomyLevel,
@@ -30,10 +31,12 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import {
+  adaptiveSessionSendBudgetMs,
   isActiveSession,
   newSessionGoal,
   type Project,
   projectBlocksTraining,
+  StartLatencyWindow,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
@@ -65,6 +68,7 @@ import {
   toServiceError,
 } from "../runner-port";
 import type { UtilityService } from "../utility";
+import { agentSlotReason } from "./agent-slots";
 import { assertProjectActive, inArchivedProject } from "./archived-project";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
 import { freezeAppTest, freezeChecks, roundAfter, withRound } from "./checks";
@@ -77,7 +81,12 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import { isSnoozed } from "./limited";
 import type { Outbox } from "./outbox";
-import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
+import {
+  isSigninError,
+  isTransientRunnerError,
+  isTurnRunningError,
+  OutboxHolds,
+} from "./outbox-holds";
 import {
   allowedLevel,
   planModeUnsupported,
@@ -180,6 +189,8 @@ export class SessionService {
   private checkRuns: CheckRuns | undefined;
   private backgrounds: BackgroundRuns | undefined;
   private readonly holds: OutboxHolds;
+  /** Recent session.send round trips, for sizing the next send's deadline (#280). */
+  private readonly sendLatency = new StartLatencyWindow(32);
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
    * answer). Another message for one of them waits in the queue instead of racing it into a
@@ -450,7 +461,10 @@ export class SessionService {
       }
     }
 
-    const queued = queuedBehind.length > 0;
+    // A new agent session beyond the machine-wide limit waits in the queue like one behind
+    // conflicting work; the queue starts it, oldest first, when a slot frees (#603).
+    const cap = this.agentSlot(req.role);
+    const queued = queuedBehind.length > 0 || cap !== null;
     const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
     const mayTrain = this.mayTrainRecord(session);
     const meta: StoredStartMeta = {
@@ -486,6 +500,7 @@ export class SessionService {
         : {}),
     };
     repo.create(session, meta);
+    if (cap !== null && queuedBehind.length === 0) this.waitForSlot(session.id, cap);
     if (session.goal) {
       this.deps.repo.appendGoalEvent({
         type: "goal.set",
@@ -499,6 +514,30 @@ export class SessionService {
     }
     this.launchInBackground(session.id, req.input, workspace);
     return { status: "started", sessionId: session.id };
+  }
+
+  /**
+   * The machine-wide agent limit when no slot is free for a new session of `role` (#603), null
+   * when one is or the role is exempt (the orchestrator and project managers never count).
+   */
+  private agentSlot(role: Session["role"]): number | null {
+    if (role !== "agent") return null;
+    const limit = this.deps.settings.get().limits.maxActiveSessions;
+    return this.deps.repo.activeAgents() >= limit ? limit : null;
+  }
+
+  /** Say that a queued session waits for a free slot of the machine-wide agent limit. */
+  private waitForSlot(id: string, limit: number): void {
+    this.deps.repo.workspaceUpdate([id], (s) => ({
+      ...s,
+      workspace: {
+        ...s.workspace,
+        waiting: {
+          reason: agentSlotReason(limit),
+          retryAt: new Date(Date.now() + 30_000).toISOString(),
+        },
+      },
+    }));
   }
 
   /**
@@ -586,7 +625,12 @@ export class SessionService {
   /** Start a queued session whose blockers finished (called by the queue). */
   startQueued(session: Session): void {
     const meta = this.deps.repo.find(session.id)?.startMeta;
-    const pending: PendingStart = meta?.pending ?? { workspace: { mode: "worktree" } };
+    // A fork, handoff or review queued before its first start has no pending input of its own:
+    // its plan (workspace and fork) waits in `forkStart` (a handoff's brief in `handoffBrief`).
+    const pending: PendingStart = meta?.pending ?? {
+      workspace: meta?.forkStart?.workspace ?? { mode: "worktree" },
+      ...(meta?.forkStart?.fork ? { fork: meta.forkStart.fork } : {}),
+    };
     this.deps.repo.setStartMeta(session.id, (m) => ({
       ...(m ?? meta ?? fallbackMeta()),
       pending: null,
@@ -1048,6 +1092,9 @@ export class SessionService {
       // The model newly may train (#10): the message waits in its place, undelivered, until the
       // model changes or the project allows it. The session itself has not failed.
       if (error instanceof ServiceError && error.code === "model_may_train") return;
+      // A sign-in problem needs the user: the hold above retries, and the provider's one
+      // sign-in item says what to run. The session stays open for when the login works.
+      if (isSigninError(error)) return;
       if (!isTransientRunnerError(error) && session.status !== "failed") {
         this.deps.launcher.fail(id, `send-${Date.now()}`, error);
       }
@@ -1444,6 +1491,29 @@ export class SessionService {
     setImmediate(() => void this.flushOutbox(id).catch(() => undefined));
   }
 
+  /**
+   * Hand one turn to the runner with a deadline for the whole command (#280): the runner's
+   * checkpoint wait before the provider sees it is part of the send, so a fixed short deadline
+   * failed turns that were merely waiting. Recent measured round trips size the next one.
+   */
+  private async sendWithBudget(
+    runner: RunnerPort,
+    session: Session,
+    input: UserInput,
+  ): Promise<void> {
+    const budget = adaptiveSessionSendBudgetMs({
+      measuredP95Ms: this.sendLatency.p95(),
+      activeSends: this.delivering.size + this.launching.size,
+      cores: availableParallelism(),
+    });
+    const startedAt = Date.now();
+    try {
+      await runner.request({ name: "session.send", sessionId: session.id, input }, budget);
+    } finally {
+      this.sendLatency.push(Date.now() - startedAt);
+    }
+  }
+
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
     const sandboxes = this.deps.sandboxes;
@@ -1481,7 +1551,7 @@ export class SessionService {
         return;
       }
       try {
-        await runner.request({ name: "session.send", sessionId: session.id, input });
+        await this.sendWithBudget(runner, session, input);
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;

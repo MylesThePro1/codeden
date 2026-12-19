@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -103,7 +104,7 @@ export function kokoroVoiceStatus(
     return { ok: false, text: "Download the Kokoro model above to read aloud with it." };
   }
   if (!voice) return { ok: false, text: "Choose a Kokoro voice above." };
-  return { ok: true, text: `Kokoro ${voice.name}, on this computer's CPU.` };
+  return { ok: true, text: `Kokoro ${voice.name}, on this computer.` };
 }
 
 function KokoroModelStatus({ status, model }: { status: LocalTtsStatus; model: LocalTtsModel }) {
@@ -201,7 +202,7 @@ export function KokoroRows({ test }: { test: { run: () => void; pending: boolean
         help={
           query.error
             ? `Couldn't read local Kokoro: ${query.error.message}`
-            : `Downloaded once into ${status?.location ?? "the CodeDen folder"}. Speech is made on this computer's CPU.`
+            : `Downloaded once into ${status?.location ?? "the CodeDen folder"}. Speech is made on this computer, on the CPU unless a graphics card runtime is loaded.`
         }
         stacked
       >
@@ -247,7 +248,7 @@ export function KokoroRows({ test }: { test: { run: () => void; pending: boolean
               <WifiOff className="size-3" /> Works offline
             </span>
             <span className="flex items-center gap-1">
-              <Cpu className="size-3" /> CPU only, no GPU
+              <Cpu className="size-3" /> CPU by default, GPU optional
             </span>
             <span>English voices (US and UK)</span>
           </div>
@@ -295,6 +296,16 @@ export function KokoroRows({ test }: { test: { run: () => void; pending: boolean
             Test voice
           </Button>
         </div>
+      </SettingRow>
+      <SettingRow
+        label="Graphics card"
+        help="Asks sherpa-onnx for CUDA (Windows, Linux) or CoreML (macOS). The runtime decides: a build without that provider falls back to the CPU and says so in the server log, and a failed load is retried on the CPU. The runtime CodeDen ships is CPU-only; a GPU-enabled one is your own install (docs/gpu.md)."
+      >
+        <Switch
+          aria-label="Use the graphics card for Kokoro"
+          checked={local.gpu}
+          onCheckedChange={(gpu) => update({ voice: { readAloud: { local: { gpu } } } })}
+        />
       </SettingRow>
     </>
   );

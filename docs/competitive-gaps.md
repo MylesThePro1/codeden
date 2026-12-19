@@ -1132,3 +1132,23 @@ the missing mechanics.
 | Session replay / annotation UI | No replay or annotation. The transcript is searchable and checkpoints restore code, but there is no timeline replay or comment-on-turn surface. | **Design row**, same ownership. |
 
 No new issue was filed for these: the design rows depend on the extensibility session's data model and on #103/#237 for templates, so they are recorded here as cross-refs rather than as parallel work.
+
+## GPU acceleration (platform compute)
+
+The full audit, named states and matrix are in `docs/gpu.md`; this is the one-row summary.
+CodeDen is a harness, so model inference belongs to the agents and local servers it drives, and
+its own GPU-relevant compute is voice:
+
+- **Local Whisper** is already GPU-capable: Vulkan on Windows/Linux, Metal on macOS, with a
+  per-model child-process check and a CPU fallback (`apps/server/src/services/voice/local/gpu-check.ts`).
+- **Local Kokoro** runs on ONNX Runtime's CPU build; Settings → Voice can request CUDA/CoreML
+  and it falls back to the CPU when the runtime has no such provider
+  (`apps/server/src/services/voice/local-tts/local-tts-service.ts`).
+- **Memory has no embeddings** (§13.1), so there is nothing to accelerate there today.
+- **Ollama, LM Studio, vLLM, SGLang and llama.cpp** own their GPU offload; CodeDen only connects
+  to them (`docs/model-providers.md`).
+- **The System panel** reads only `nvidia-smi` (`apps/server/src/services/system-usage.ts:144`).
+
+Detection is `GET /api/system/gpu`, Settings → Hardware and a `codeden doctor` row; it returns
+named states (`no-gpu`, `gpu-no-driver`, `gpu` with the CUDA version and unified memory) and
+never installs a driver, a CUDA library or a runtime.

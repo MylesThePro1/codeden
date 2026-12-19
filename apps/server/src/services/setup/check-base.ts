@@ -7,6 +7,7 @@ import {
 import {
   antigravityInstallCommand,
   cursorInstallCommand,
+  fxInstallCommand,
   grokInstallCommand,
   kiroInstallCommand,
 } from "@codeden/providers";
@@ -20,6 +21,7 @@ const LABELS: Record<SetupToolId, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  fx: "fx",
   grok: "Grok Build",
   kiro: "Kiro CLI",
   pi: "Pi",
@@ -55,6 +57,12 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         kind: "install",
         command: antigravityInstallCommand(platform),
         url: "https://antigravity.google/docs/cli/getting-started/",
+      };
+    case "fx":
+      return {
+        kind: "install",
+        command: fxInstallCommand(platform),
+        url: "https://fx.sh/docs",
       };
     case "grok":
       return {

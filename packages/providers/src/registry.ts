@@ -4,6 +4,7 @@ import { AntigravityAdapter } from "./antigravity/adapter";
 import { ClaudeAdapter } from "./claude/adapter";
 import { CodexAdapter } from "./codex/adapter";
 import { CursorAdapter } from "./cursor/adapter";
+import { FxAdapter } from "./fx/adapter";
 import { GrokAdapter } from "./grok/adapter";
 import { KiroAdapter } from "./kiro/adapter";
 import { OpenCodeAdapter } from "./opencode/adapter";
@@ -77,7 +78,7 @@ export class ProviderRegistry {
   }
 }
 
-/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, Kiro CLI, Pi, Grok Build). */
+/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, fx, Kiro CLI, Pi, Grok Build). */
 export function builtinProviders(): ProviderAdapter[] {
   return [
     new ClaudeAdapter(),
@@ -85,6 +86,7 @@ export function builtinProviders(): ProviderAdapter[] {
     new OpenCodeAdapter(),
     new CursorAdapter(),
     new AntigravityAdapter(),
+    new FxAdapter(),
     new KiroAdapter(),
     new PiAdapter(),
     new GrokAdapter(),
@@ -99,7 +101,7 @@ export function defaultProviderRegistry(): ProviderRegistry {
   return defaultRegistry;
 }
 
-/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `kiro`, `pi`, `grok`). */
+/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `fx`, `kiro`, `pi`, `grok`). */
 export function getProvider(id: string): ProviderAdapter | undefined {
   return defaultProviderRegistry().get(id);
 }

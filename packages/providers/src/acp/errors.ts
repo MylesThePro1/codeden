@@ -1,4 +1,5 @@
 import type { ErrorKind } from "@codeden/contracts";
+import { databaseFailure } from "../util/database-error";
 import { AcpRpcError } from "./rpc";
 
 const AUTH =
@@ -40,6 +41,12 @@ export function classifyAcpError(error: unknown): ErrorKind {
   if (AUTH.test(text)) return "auth";
   if (CONTEXT.test(text)) return "context_full";
   if (LIMIT.test(text)) return "usage_limit";
+  // The agent's own store: contention clears on its own, a full disk or an oversized
+  // value does not (#16).
+  const database = databaseFailure(error);
+  if (database) {
+    return database.kind === "full" || database.kind === "too_large" ? "fatal" : "transient";
+  }
   if (BUSY.test(text)) return "transient";
   if (TRANSIENT.test(text)) return "transient";
   return "fatal";

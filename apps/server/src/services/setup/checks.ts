@@ -10,6 +10,7 @@ import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
 import { base, type CheckEnv, type CheckResult, installFix } from "./check-base";
 import { checkCursor } from "./check-cursor";
+import { checkFx } from "./check-fx";
 import { checkGrok } from "./check-grok";
 import { checkKiro } from "./check-kiro";
 import { checkPi } from "./check-pi";
@@ -477,6 +478,7 @@ export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>
   opencode: checkOpenCode,
   cursor: checkCursor,
   antigravity: checkAntigravity,
+  fx: checkFx,
   grok: checkGrok,
   kiro: checkKiro,
   pi: checkPi,

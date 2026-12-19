@@ -2,7 +2,7 @@ import type { ReasoningEffort } from "@codeden/contracts";
 import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
 import { type OpenCodeClient, OpenCodeHttpError, seg } from "./client";
-import { modelId, modelRef, openCodeVariant, SESSION_PERMISSIONS } from "./config";
+import { locationQuery, modelId, modelRef, openCodeVariant, SESSION_PERMISSIONS } from "./config";
 import { retryOnDatabaseContention } from "./database";
 import { effortsOf } from "./models";
 import type { OcModel, OcModelRef, OcSession } from "./protocol";
@@ -191,10 +191,16 @@ async function archive(client: OpenCodeClient, id: string): Promise<void> {
   }
 }
 
-/** The MCP servers OpenCode lists (`GET /api/mcp`); none when it can't say. */
-export async function mcpServerNames(client: OpenCodeClient): Promise<string[]> {
+/** The MCP servers OpenCode lists for a directory (`GET /api/mcp`); none when it can't say. */
+export async function mcpServerNames(
+  client: OpenCodeClient,
+  directory?: string,
+): Promise<string[]> {
   try {
-    const res = await client.get<{ data?: { name?: string; id?: string }[] }>("/api/mcp");
+    const location = directory ? `?${locationQuery(directory)}` : "";
+    const res = await client.get<{ data?: { name?: string; id?: string }[] }>(
+      `/api/mcp${location}`,
+    );
     return (res.data ?? [])
       .map((s) => s.name ?? s.id)
       .filter((n): n is string => typeof n === "string");

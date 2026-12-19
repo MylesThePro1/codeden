@@ -44,6 +44,7 @@ export const LOGIN_COMMANDS = {
   opencode: ["opencode", "auth", "login"],
   cursor: ["agent", "login"],
   antigravity: ["agy", "login"],
+  fx: ["fx", "login"],
   grok: ["grok", "login"],
   kiro: ["kiro-cli", "login"],
   pi: ["pi", "auth", "login"],

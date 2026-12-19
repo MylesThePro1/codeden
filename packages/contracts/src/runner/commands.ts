@@ -15,6 +15,7 @@ import { GameCheckConfig, GameMachineReport } from "../game-toolchain";
 import { HOOK_OUTPUT_LIMIT } from "../hooks";
 import { UserInput } from "../input";
 import {
+  BuildCacheEnv,
   CHECK_MAX_TIMEOUT_SEC,
   HOOK_MAX_TIMEOUT_SEC,
   MinecraftSmokeConfig,
@@ -207,6 +208,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
        * is held (not run) and returned as `heldSetup`. Omitted: project setup runs as it is.
        */
       seenSetups: z.array(z.array(z.string())).optional(),
+      /**
+       * Shared build caches for the setup commands this runs (§9 Build caches), from the
+       * project's `.codeden/project.json`. Omitted: their environment is as without them.
+       */
+      buildCache: BuildCacheEnv.optional(),
       /**
        * A forked session's starting point: once a new worktree is created, its files are made to
        * match this checkpoint of another session (as uncommitted changes on top of the branch)
@@ -415,6 +421,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * environment sets is kept. Default true; false (`Project.agentCiEnv` off) adds nothing.
      */
     ciEnv: z.boolean().optional(),
+    /**
+     * Shared build caches for this check (§9 Build caches), from the project's
+     * `.codeden/project.json`. Omitted: its environment is as without them.
+     */
+    buildCache: BuildCacheEnv.optional(),
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
@@ -718,6 +729,21 @@ export const RunnerCommandResults = {
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */
     discardedChanges: z.boolean().optional(),
+    /**
+     * The project's `cleanup.teardown` commands, in order, when any were declared: how each
+     * ended and the end of its output, so a failure is audited with the removal.
+     */
+    teardown: z
+      .array(
+        z.object({
+          command: z.string(),
+          /** Null when the command was killed (timeout, budget) before it exited. */
+          exitCode: z.int().nullable(),
+          ok: z.boolean(),
+          outputTail: z.string().optional(),
+        }),
+      )
+      .optional(),
   }),
   "session.start": z.object({ resumeToken: z.string().nullable() }),
   "session.send": Empty,

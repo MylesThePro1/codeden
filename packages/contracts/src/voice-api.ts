@@ -252,7 +252,7 @@ export const LocalTtsStatus = z.object({
   supported: z.boolean(),
   platform: z.string(),
   unsupportedReason: z.string().nullable(),
-  /** The speech runtime (sherpa-onnx with ONNX Runtime, CPU only). */
+  /** The speech runtime (sherpa-onnx with ONNX Runtime; the shipped build is CPU only). */
   runtime: LocalSttRuntime,
   models: z.array(LocalTtsModel),
   /** Voices the installed text frontend can speak (English only). */

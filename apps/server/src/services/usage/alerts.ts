@@ -112,6 +112,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  fx: "fx",
   kiro: "Kiro CLI",
   pi: "Pi",
 };

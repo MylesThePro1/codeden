@@ -1,5 +1,6 @@
 import {
   ACTIVE_TURNS_MAX,
+  BUILD_LANES_MAX,
   MAX_ATTACHMENT_LIMIT_MB,
   MAX_ATTACHMENT_TOTAL_LIMIT_MB,
   type Role,
@@ -141,6 +142,44 @@ export function GeneralSettings() {
           </div>
         </SettingRow>
         <SettingRow
+          label="Build lanes"
+          help="Heavy builds at once, across all projects. A run beyond the limit waits its turn."
+          hint="The machine's budget for heavy build runs (Gradle, Kotlin, a whole test suite), in every project together: a project's own maxConcurrentBuilds still caps it lower. Automatic follows processor cores and free memory: one build per core but one, so the server, UI and OS keep a core, trimmed to one only when free memory is nearly gone. It is a safety valve, not a throughput ceiling, so it stays generous. Projects take turns, so none monopolises the machine. Waits show their place on the check card, and a run stops waiting when its session stops, gets a message or is archived."
+        >
+          <div className="flex items-center gap-2">
+            <Segmented<"auto" | "limit">
+              value={settings.limits.buildLanes === "auto" ? "auto" : "limit"}
+              options={[
+                { value: "auto", label: "Automatic" },
+                { value: "limit", label: "Limit" },
+              ]}
+              onChange={(v) =>
+                update({
+                  limits: {
+                    buildLanes:
+                      v === "auto"
+                        ? "auto"
+                        : typeof settings.limits.buildLanes === "number"
+                          ? settings.limits.buildLanes
+                          : 4,
+                  },
+                })
+              }
+            />
+            {settings.limits.buildLanes !== "auto" && (
+              <NumberField
+                aria-label="Most build lanes"
+                min={1}
+                max={BUILD_LANES_MAX}
+                value={settings.limits.buildLanes}
+                onChange={(n) => update({ limits: { buildLanes: n } })}
+                wrapperClassName="w-20"
+                className="h-8 text-xs"
+              />
+            )}
+          </div>
+        </SettingRow>
+        <SettingRow
           label="Pass on pull request feedback"
           help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
           hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
@@ -168,6 +207,20 @@ export function GeneralSettings() {
           <Switch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Agent sessions at once"
+          help="Across all projects. More wait in the queue and start when one finishes."
+          hint="The most agent sessions that may be working at once, in every project together, so a swarm of them never saturates the machine. A session beyond it waits in the queue, oldest first, and starts when one finishes. The orchestrator and project managers don't count, so they are never locked out. The factory's own Agents at once limit still applies per project on top."
+        >
+          <NumberField
+            aria-label="Agent sessions at once"
+            className="w-20"
+            value={settings.limits.maxActiveSessions}
+            min={1}
+            max={100}
+            onChange={(v) => update({ limits: { maxActiveSessions: v } })}
           />
         </SettingRow>
         <SettingRow
