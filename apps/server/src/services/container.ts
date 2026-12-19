@@ -505,6 +505,7 @@ export function createServices(opts: ServicesOptions): AppServices {
         };
       }),
     onSlot: (id) => sessions?.onTurnSlot(id),
+    hasWork: (id) => !sessions || sessions.hasPendingTurn(id),
     ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),
     log: opts.log,
   });

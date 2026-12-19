@@ -84,7 +84,12 @@ function get(repo: FakeRepo, id: string): Session {
 
 function limiter(
   repo: FakeRepo,
-  opts: { limit?: number | "auto"; freeBytes?: number; cores?: number } = {},
+  opts: {
+    limit?: number | "auto";
+    freeBytes?: number;
+    cores?: number;
+    hasWork?: (id: string) => boolean;
+  } = {},
 ) {
   const started: string[] = [];
   const settings = Settings.parse({ sessions: { maxActiveTurns: opts.limit ?? "auto" } });
@@ -95,6 +100,7 @@ function limiter(
       freeBytes: opts.freeBytes ?? 8 * GiB,
       cores: opts.cores ?? 8,
     }),
+    ...(opts.hasWork ? { hasWork: opts.hasWork } : {}),
     onSlot: (id) => {
       started.push(id);
       // What a real start does: take the slot for the waiting session.
@@ -162,6 +168,22 @@ describe("SharedTurnLimit", () => {
     repo.sessions.set("a", { ...get(repo, "a"), status: "idle" });
     limit.release("a");
     expect(started).toEqual(["older"]);
+  });
+
+  it("drops a waiter with nothing left to serve instead of blocking a new turn", async () => {
+    const repo = new FakeRepo(session("busy", { status: "running" }));
+    const { limit } = limiter(repo, { limit: 1, hasWork: (id) => id !== "rejected" });
+    await limit.sample();
+    repo.sessions.set("rejected", session("rejected"));
+    expect(limit.admit(get(repo, "rejected"))).toBe(false);
+    expect(repo.find("rejected")?.session.workspace?.waiting?.kind).toBe("turn");
+
+    repo.sessions.set("busy", { ...get(repo, "busy"), status: "idle" });
+    const fresh = session("fresh");
+    repo.sessions.set(fresh.id, fresh);
+    // The rejected turn has no queued message or start: it is not served, and does not block.
+    expect(limit.admit(fresh)).toBe(true);
+    expect(repo.find("rejected")?.session.workspace?.waiting).toBeUndefined();
   });
 
   it("leaves a slot for another project instead of giving one project every slot", async () => {
