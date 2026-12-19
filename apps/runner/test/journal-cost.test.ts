@@ -14,6 +14,7 @@ import { type RunnerCore, ServerConnection } from "../src/connection";
 import { DeltaBatcher } from "../src/delta-batcher";
 import { Journal } from "../src/journal";
 import { SessionHost } from "../src/session-host";
+import { waitUntil } from "./helpers";
 
 /**
  * Bytes the runner writes to disk, and its temp-file renames (one per whole-file rewrite):
@@ -272,6 +273,73 @@ describe("streamed tokens", () => {
     // Every journaled event is also a WebSocket send, a server transaction and an ack.
     expect(items.length).toBeLessThanOrEqual(10);
   });
+});
+
+it("yields to the event loop while one session's event burst drains", async () => {
+  const total = 1_000;
+  async function* burst(): AsyncGenerator<AgentEvent> {
+    yield { type: "thread.started", thread: { id: THREAD } };
+    yield { type: "turn.started", threadId: THREAD, turnId: TURN };
+    const item = { id: ITEM, kind: "assistant_message" as const, text: "" };
+    yield {
+      type: "item.started",
+      threadId: THREAD,
+      turnId: TURN,
+      item: { ...item, status: "in_progress" },
+    };
+    for (let i = 0; i < total; i++) {
+      yield {
+        type: "item.delta",
+        threadId: THREAD,
+        turnId: TURN,
+        itemId: ITEM,
+        delta: { type: "text", text: "x" },
+      };
+    }
+    yield { type: "turn.completed", threadId: THREAD, turnId: TURN };
+  }
+  const session: ProviderSession = {
+    events: burst(),
+    send: async () => {},
+    interrupt: async () => {},
+    respond: async () => {},
+    close: async () => {},
+    resumeToken: () => "burst-1",
+  };
+  const adapter: ProviderAdapter = {
+    id: "burst",
+    displayName: "Burst",
+    detect: () => new FakeProvider().detect(),
+    capabilities: () => new FakeProvider().capabilities(),
+    models: () => [],
+    openSession: async () => session,
+  };
+  let handled = 0;
+  let seenAtImmediate: number | undefined;
+  const host = new SessionHost(new ProviderRegistry([adapter]), (event) => {
+    if (event.kind !== "agent") return;
+    handled += 1;
+    // Queued from inside the pump's microtask chain: it can only run once the pump yields.
+    if (handled === 1) setImmediate(() => (seenAtImmediate = handled));
+  });
+  await host.start({
+    name: "session.start",
+    sessionId: "s1",
+    providerId: "burst",
+    checkpoints: false,
+    options: {
+      sessionId: "s1",
+      role: "agent",
+      cwd: home,
+      autonomy: "auto",
+      mcpServers: [],
+      additionalDirectories: [],
+      planMode: false,
+    },
+  });
+  await waitUntil(() => handled >= total + 3);
+  expect(seenAtImmediate).toBeDefined();
+  expect(seenAtImmediate).toBeLessThan(total);
 });
 
 // Ported from Cumulus-Service-GmbH/codeden 9390a101 (MIT), adapted to single-line appends.
