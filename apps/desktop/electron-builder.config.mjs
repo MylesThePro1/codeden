@@ -53,6 +53,12 @@ export async function prepareNativeModules(context) {
           "Resources",
         )
       : join(context.appOutDir, "resources");
+  // The server starts the runner from runner.js next to it: an app packed without either
+  // entry would install and then never start an agent. Fail the build instead of shipping it.
+  for (const file of ["server.js", "runner.js"]) {
+    const entry = join(resources, "app", "dist", file);
+    if (!existsSync(entry)) throw new Error(`the packed app is missing dist/${file} (${entry})`);
+  }
   const modules = join(resources, "app", "node_modules");
 
   const pty = join(modules, "node-pty");

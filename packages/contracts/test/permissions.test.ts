@@ -6,15 +6,48 @@ import {
   INVALID_COPY_SUFFIX,
   ProviderCapabilities,
   SessionOptions,
+  Settings,
 } from "../src";
 
 describe("permission levels (§11.2)", () => {
-  it("adds read_only below the existing levels, keeping the old ones valid", () => {
-    expect(AutonomyLevel.options).toEqual(["read_only", "supervised", "auto", "full"]);
+  it("adds unrestricted above the existing levels, keeping the old ones valid", () => {
+    expect(AutonomyLevel.options).toEqual([
+      "read_only",
+      "supervised",
+      "auto",
+      "full",
+      "unrestricted",
+    ]);
     for (const level of AutonomyLevel.options) {
       expect(AutonomyLevel.parse(JSON.parse(JSON.stringify(level)))).toBe(level);
     }
     expect(AutonomyLevel.safeParse("readonly").success).toBe(false);
+    expect(AutonomyLevel.safeParse("unrestrictd").success).toBe(false);
+  });
+
+  it("never makes unrestricted the default: old settings still load, new ones stay on auto", () => {
+    expect(Settings.parse({}).autonomy.default).toBe("auto");
+    // A settings file from before the level existed.
+    const stored = {
+      schemaVersion: 1,
+      autonomy: { default: "full" },
+    };
+    expect(Settings.parse(stored).autonomy.default).toBe("full");
+    // The new level is accepted when a person chose it, and round-trips.
+    const chosen = Settings.parse({ autonomy: { default: "unrestricted" } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(chosen))).autonomy.default).toBe(
+      "unrestricted",
+    );
+  });
+
+  it("round-trips session options at unrestricted", () => {
+    const opts = SessionOptions.parse({
+      sessionId: "s1",
+      role: "agent",
+      cwd: "/repo",
+      autonomy: "unrestricted",
+    });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
   });
 
   it("round-trips session options at read_only", () => {
@@ -34,6 +67,22 @@ describe("permission levels (§11.2)", () => {
     expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
     expect(opts.ownBranch).toBe("codeden/fix-login-ab12");
     expect(SessionOptions.safeParse({ ...base, ownBranch: "" }).success).toBe(false);
+  });
+
+  it("round-trips the project's own repo and default branch, and leaves them out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "full" } as const;
+    expect(SessionOptions.parse(base).ownRepo).toBeUndefined();
+    expect(SessionOptions.parse(base).defaultBranch).toBeUndefined();
+    const opts = SessionOptions.parse({
+      ...base,
+      ownRepo: "MylesThePro1/codeden",
+      defaultBranch: "main",
+    });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.ownRepo).toBe("MylesThePro1/codeden");
+    expect(opts.defaultBranch).toBe("main");
+    expect(SessionOptions.safeParse({ ...base, ownRepo: "" }).success).toBe(false);
+    expect(SessionOptions.safeParse({ ...base, defaultBranch: "" }).success).toBe(false);
   });
 
   it("round-trips CodeDen's home for the credential-file rule, and leaves it out by default", () => {
@@ -61,6 +110,25 @@ describe("permission levels (§11.2)", () => {
     expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
     expect(opts.artifactsDir).toBe("/home/me/.codeden/artifacts/s1");
     expect(SessionOptions.safeParse({ ...base, artifactsDir: "" }).success).toBe(false);
+  });
+
+  it("round-trips the allowance of a repository's agent config, and leaves it out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "auto" } as const;
+    expect(SessionOptions.parse(base).allowRepositoryAgentConfig).toBeUndefined();
+    const opts = SessionOptions.parse({ ...base, allowRepositoryAgentConfig: true });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.allowRepositoryAgentConfig).toBe(true);
+    expect(SessionOptions.safeParse({ ...base, allowRepositoryAgentConfig: "yes" }).success).toBe(
+      false,
+    );
+  });
+
+  it("round-trips modelMayTrain, and leaves it out by default", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/repo", autonomy: "full" } as const;
+    expect(SessionOptions.parse(base).modelMayTrain).toBeUndefined();
+    const opts = SessionOptions.parse({ ...base, modelMayTrain: true });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(opts)))).toEqual(opts);
+    expect(opts.modelMayTrain).toBe(true);
   });
 
   it("treats the readOnly capability as optional", () => {

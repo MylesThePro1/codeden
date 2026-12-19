@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, Timestamp } from "./common";
+import { MergeFixRun } from "./merge-fix";
 
 /**
  * GitHub issue and pull request flow (§9): projections synced from GitHub, the events the
@@ -9,8 +10,11 @@ import { GitHubIssueRef, GitHubPrRef, Id, Timestamp } from "./common";
 
 // ---------------------------------------------------------------- connection
 
-/** Where the GitHub token came from: `gh auth token` at runtime, or the OS keychain. */
-export const GithubTokenSource = z.enum(["gh", "keychain"]);
+/**
+ * Where a forge token came from: `gh auth token` at runtime, the OS keychain, or the Gitea
+ * CLI's login (`tea`).
+ */
+export const GithubTokenSource = z.enum(["gh", "keychain", "tea"]);
 export type GithubTokenSource = z.infer<typeof GithubTokenSource>;
 
 /** Whether CodeDen can reach GitHub. The token itself never leaves the server. */
@@ -27,11 +31,28 @@ export type GithubConnection = z.infer<typeof GithubConnection>;
 /** Sync state of one GitHub project. */
 export const GithubSyncStatus = z.object({
   projectId: Id,
+  /**
+   * When the last poll fully succeeded; null when none has. A failed or rate-limited attempt
+   * does not move it, so it is the timestamp stale PR state in the UI is measured from.
+   */
   lastSyncAt: Timestamp.nullable(),
+  /**
+   * Last successful sync, spelled out for surfaces that show how stale the data is.
+   * Defaults to null on statuses built before it was tracked.
+   */
+  lastSuccessfulSyncAt: Timestamp.nullable().default(null),
   lastError: z.string().nullable(),
-  /** Milliseconds between polls right now (faster while sessions have open PRs). */
+  /** Milliseconds between polls right now (faster while sessions have open PRs, stretched as the GitHub quota runs low). */
   intervalMs: z.int().nonnegative(),
   nextSyncAt: Timestamp.nullable(),
+  /**
+   * True while sync is paused because GitHub's rate limit was hit. Held from the hit until
+   * the first successful sync at or after `rateLimitResetAt` — passing the reset on the
+   * clock does not clear it, because the projections are still pre-limit until that poll.
+   */
+  rateLimited: z.boolean().default(false),
+  /** When GitHub's rate-limit window resets while paused; null otherwise. */
+  rateLimitResetAt: Timestamp.nullable().default(null),
 });
 export type GithubSyncStatus = z.infer<typeof GithubSyncStatus>;
 
@@ -80,6 +101,13 @@ export const GithubCheck = z.object({
   /** `success`, `failure`, `neutral`, `skipped`, `cancelled`, `timed_out`, ... once completed. */
   conclusion: z.string().nullable(),
   url: z.string().nullable(),
+  /**
+   * When the check run started executing; null until it leaves the queue, and absent on
+   * commit statuses and on checks synced before timing was tracked.
+   */
+  startedAt: Timestamp.nullable().optional(),
+  /** When the check run finished; null while queued or running, likewise absent before tracking. */
+  completedAt: Timestamp.nullable().optional(),
 });
 export type GithubCheck = z.infer<typeof GithubCheck>;
 
@@ -113,6 +141,24 @@ export const GithubAuthorAssociation = z.enum([
   "none",
 ]);
 export type GithubAuthorAssociation = z.infer<typeof GithubAuthorAssociation>;
+
+/**
+ * One label application on an issue, from GitHub's issue events: who put the label on (or took
+ * it off) and how they relate to the repository. Labels are input a stranger can supply on a
+ * public repository (their own issue, or one they can label), so the factory only routes or
+ * plans from a label whose latest applier is trusted (see the factory's label trust).
+ */
+export const GithubLabelApplication = z.object({
+  /** The label's name, as applied. */
+  label: z.string().min(1),
+  /** True: the label was applied. False: it was removed. */
+  applied: z.boolean(),
+  /** The applier's login; null for a deleted account (GitHub shows no actor). */
+  login: z.string().nullable(),
+  /** How the applier relates to the repository when they acted. */
+  association: GithubAuthorAssociation,
+});
+export type GithubLabelApplication = z.infer<typeof GithubLabelApplication>;
 
 export const GithubReview = z.object({
   id: z.string(),
@@ -203,6 +249,11 @@ export const GithubPrDetails = GithubPr.extend({
   changedFiles: z.int().nonnegative(),
   /** GitHub's merge state when it was read (see `PrMergeState`); absent from older servers. */
   mergeState: PrMergeState.optional(),
+  /**
+   * The latest merge-fix run for this PR (#130), when the owner's Merge click started (or
+   * queued) one; null when none ever ran. Absent from older servers.
+   */
+  mergeFix: MergeFixRun.nullable().optional(),
   /** Every changed file GitHub lists (up to 3000), without patches (see `/api/prs/:id/diff`). */
   files: z.array(GithubPrFile),
 });
@@ -299,6 +350,11 @@ export const GITHUB_EVENT_PAYLOADS = {
     review: GithubReview,
     viewer: z.string().nullable().optional(),
   }),
+  /**
+   * A merge-fix run changed state (#130): the payload is the whole run, so the latest event
+   * for a PR is its merge-fix projection (rebuilt from the log like every other projection).
+   */
+  "merge_fix.updated": z.object({ mergeFix: MergeFixRun }),
 } as const;
 export type GithubEventType = keyof typeof GITHUB_EVENT_PAYLOADS;
 export const GITHUB_EVENT_TYPES = Object.keys(GITHUB_EVENT_PAYLOADS) as GithubEventType[];
@@ -353,7 +409,16 @@ export const MergePrRequest = z.object({
 });
 export type MergePrRequest = z.infer<typeof MergePrRequest>;
 
-export const MergePrResponse = z.object({ merged: z.boolean(), sha: z.string().nullable() });
+export const MergePrResponse = z.object({
+  merged: z.boolean(),
+  sha: z.string().nullable(),
+  /**
+   * Present when the PR was conflicting and the merge click started (or rejoined) a merge-fix
+   * run instead of merging (#130): `merged` is then false and this run is the live state.
+   * Absent on a plain merge.
+   */
+  mergeFix: MergeFixRun.optional(),
+});
 export type MergePrResponse = z.infer<typeof MergePrResponse>;
 
 /** A comment on an issue or PR conversation. */
@@ -408,3 +473,232 @@ export const SessionGithubResponse = z.object({
   pr: GithubPr.nullable(),
 });
 export type SessionGithubResponse = z.infer<typeof SessionGithubResponse>;
+
+// ---------------------------------------------------------------- work queue
+
+/**
+ * The all-projects work queue (`GET /api/github/work-queue`): open issues, open PRs and PRs
+ * whose checks are failing (red CI), from every project in the one list. A read model over the
+ * `github_issues` / `github_prs` projections (no GitHub calls), bounded: at most `limit`
+ * entries a page, continued with `nextCursor`. Entries are slim on purpose — no issue bodies,
+ * PR reviews or commits — so a page stays a page.
+ *
+ * **Ranking (recorded decision).** Entries are newest-updated first (`updatedAt` descending,
+ * `projectId` then `number` descending breaking ties). This supersedes a blocked/red-first
+ * ranking: a fresh issue outranks an older red-CI PR, and the Red CI tab is how failing PRs
+ * are found. The merge order is binary (code-unit) to match SQLite's text ordering.
+ */
+
+/** Entries per work-queue page when `limit` is omitted. */
+export const WORK_QUEUE_DEFAULT_LIMIT = 50;
+/** Most entries one work-queue page returns; page with `cursor` for more. */
+export const WORK_QUEUE_MAX_LIMIT = 100;
+
+/**
+ * A GitHub project's data is stale when its last sync is older than this. Derived from the
+ * sync cadence (§9 Sync): polls run every 15 s while a session PR is open and every 60 s idle,
+ * backing off to at most 15 minutes between attempts — so past 15 minutes several polls have
+ * been missed and the rows must be labelled stale, never presented as live.
+ */
+export const WORK_QUEUE_STALE_AFTER_MS = 15 * 60_000;
+
+/**
+ * Which queue entries a query returns. `failing_checks` is the red-CI view: open PRs whose
+ * head-commit checks failed (`checks.state` is `failure`).
+ */
+export const WorkQueueKind = z.enum(["all", "issue", "pr", "failing_checks"]);
+export type WorkQueueKind = z.infer<typeof WorkQueueKind>;
+
+/** `GET /api/github/work-queue` query. */
+export const WorkQueueQuery = z.object({
+  /** Which entries to return; `all` mixes issues and PRs in one list. */
+  kind: WorkQueueKind.default("all"),
+  /** Only this project (by default every project, local-only included). */
+  projectId: Id.optional(),
+  /**
+   * Only issues carrying this label, exactly. PRs carry no labels in the projection, so they
+   * are excluded while this is set.
+   */
+  label: z.string().trim().min(1).max(100).optional(),
+  /** Only entries last updated more than this many days ago (`updatedAt` before the cutoff). */
+  olderThanDays: z.coerce.number().int().min(0).max(3650).optional(),
+  /**
+   * Continue after the previous page: its `nextCursor`. Opaque to clients.
+   */
+  cursor: z.string().min(1).max(200).optional(),
+  /** Most entries to return. */
+  limit: z.coerce.number().int().min(1).max(WORK_QUEUE_MAX_LIMIT).default(WORK_QUEUE_DEFAULT_LIMIT),
+});
+export type WorkQueueQuery = z.infer<typeof WorkQueueQuery>;
+export type WorkQueueQueryInit = z.input<typeof WorkQueueQuery>;
+
+/** A PR's checks roll-up without the per-check list (the PR page has those). */
+export const WorkQueueChecks = z.object({
+  state: ChecksState,
+  total: z.int().nonnegative(),
+  passed: z.int().nonnegative(),
+  failed: z.int().nonnegative(),
+  pending: z.int().nonnegative(),
+  /** Names of the failing checks (conclusion neither success, neutral nor skipped). */
+  failingChecks: z.array(z.string()),
+});
+export type WorkQueueChecks = z.infer<typeof WorkQueueChecks>;
+
+const WorkQueueEntryBase = {
+  projectId: Id,
+  /** The project's name, so an entry reads without resolving `projectId` client-side. */
+  projectName: z.string(),
+  /** `owner/repo` of the project. */
+  repo: z.string().min(1),
+  number: z.int().positive(),
+  title: z.string(),
+  url: z.url(),
+  author: z.string().nullable(),
+  updatedAt: Timestamp,
+  /**
+   * How long this entry has been waiting unchanged: its `updatedAt`. The projections do not
+   * record when the entry entered its current state (open, checks failing, …), so this is
+   * honestly the last change, not a state-entry time.
+   */
+  waitingSince: Timestamp,
+  /** CodeDen sessions linked to this entry (working on the issue / owning the PR). */
+  linkedSessionIds: z.array(Id),
+};
+
+/** One open issue in the queue. */
+export const WorkQueueIssueEntry = z.object({
+  ...WorkQueueEntryBase,
+  kind: z.literal("issue"),
+  labels: z.array(z.string()),
+  comments: z.int().nonnegative(),
+  createdAt: Timestamp.nullable(),
+  /** CodeDen sessions working on this issue (the same ids as `linkedSessionIds`). */
+  sessionIds: z.array(Id),
+});
+export type WorkQueueIssueEntry = z.infer<typeof WorkQueueIssueEntry>;
+
+/** One open (or draft) PR in the queue; red CI is `checks.state: "failure"`. */
+export const WorkQueuePrEntry = z.object({
+  ...WorkQueueEntryBase,
+  kind: z.literal("pr"),
+  /** `<projectId>:<number>`, the id used by `/api/prs/:id`. */
+  id: z.string().min(1),
+  state: z.enum(["draft", "open"]),
+  headBranch: z.string(),
+  baseBranch: z.string(),
+  checks: WorkQueueChecks,
+  reviewDecision: ReviewDecision,
+  /** The CodeDen session that owns the PR, if any (also in `linkedSessionIds`). */
+  sessionId: Id.nullable(),
+});
+export type WorkQueuePrEntry = z.infer<typeof WorkQueuePrEntry>;
+
+/** One entry of the all-projects work queue. */
+export const WorkQueueEntry = z.discriminatedUnion("kind", [WorkQueueIssueEntry, WorkQueuePrEntry]);
+export type WorkQueueEntry = z.infer<typeof WorkQueueEntry>;
+
+/**
+ * How fresh a project's rows are: `synced` (last sync within `WORK_QUEUE_STALE_AFTER_MS`),
+ * `stale` (paused for a rate limit — including a first attempt that was limited before any
+ * sync ever succeeded — or synced once and overdue), `never_synced` (a GitHub project sync
+ * has not reached yet: no successful sync and not paused), or `local_only` (no GitHub
+ * remote; it contributes no entries but is never absent).
+ */
+export const WorkQueueSyncState = z.enum(["synced", "stale", "never_synced", "local_only"]);
+export type WorkQueueSyncState = z.infer<typeof WorkQueueSyncState>;
+
+/** One project in the queue's scope: its sync freshness and whether its factory runs. */
+export const WorkQueueProject = z.object({
+  id: Id,
+  name: z.string(),
+  kind: z.enum(["github", "bitbucket", "local"]),
+  /** `owner/repo` (or `workspace/repo`) for a forge project; null for a local-only one. */
+  repo: z.string().min(1).nullable(),
+  /** When its issue/PR projections were last synced; null local-only or never synced. */
+  lastSyncAt: Timestamp.nullable(),
+  sync: WorkQueueSyncState,
+  /** The last sync error, when there is one. */
+  lastError: z.string().nullable(),
+  /** Whether the project's factory loop runs (mode, kill switch and archive checked server-side). */
+  factoryEnabled: z.boolean(),
+  /** Why starting factory work is unavailable here, in plain words; null when it is enabled. */
+  factoryBlockedBy: z.string().nullable(),
+});
+export type WorkQueueProject = z.infer<typeof WorkQueueProject>;
+
+/**
+ * Open-work counts in the query's scope (every project, local-only included, or the one
+ * `projectId`): the tab counts of the queue page. `failingChecks` is a subset of `prs`;
+ * `projects` counts every project in scope, local-only ones included.
+ */
+export const WorkQueueCounts = z.object({
+  issues: z.int().nonnegative(),
+  prs: z.int().nonnegative(),
+  failingChecks: z.int().nonnegative(),
+  /** Projects in scope, local-only included. */
+  projects: z.int().nonnegative(),
+});
+export type WorkQueueCounts = z.infer<typeof WorkQueueCounts>;
+
+/** `GET /api/github/work-queue` response: newest updated first. */
+export const WorkQueueResponse = z.object({
+  connection: GithubConnection,
+  entries: z.array(WorkQueueEntry),
+  /** Pass as `cursor` for the next page; null when this was the last one. */
+  nextCursor: z.string().nullable(),
+  counts: WorkQueueCounts,
+  /**
+   * Every project (the filter list), local-only ones labelled, never absent — the full
+   * directory regardless of the `projectId` filter, while `counts` stays scoped.
+   */
+  projects: z.array(WorkQueueProject),
+});
+export type WorkQueueResponse = z.infer<typeof WorkQueueResponse>;
+
+/** Which queue entry an action applies to. */
+export const WorkQueueEntryRef = z.object({
+  projectId: Id,
+  kind: z.enum(["issue", "pr"]),
+  number: z.int().positive(),
+});
+export type WorkQueueEntryRef = z.infer<typeof WorkQueueEntryRef>;
+
+/**
+ * `POST /api/github/work-queue/send-to-pm` request: hand one queue entry to its project's PM
+ * through the notice rail. Exactly one notice per (projectId, kind, number) is pending at a
+ * time: while one is undelivered a repeat is a no-op (`already_pending`); delivering it to
+ * the PM's wake clears the key, so the entry can be sent again (a failed delivery returns
+ * the notice to pending, so the key stays held until a wake actually carries it).
+ */
+export const SendWorkQueueItemToPmRequest = WorkQueueEntryRef;
+export type SendWorkQueueItemToPmRequest = z.infer<typeof SendWorkQueueItemToPmRequest>;
+
+/** `POST /api/github/work-queue/send-to-pm` response. */
+export const SendWorkQueueItemToPmResponse = z.object({
+  status: z.enum(["sent", "already_pending"]),
+  noticeId: z.string().min(1),
+  /** Why nothing new was sent, in plain words; null when a notice was created. */
+  reason: z.string().nullable(),
+});
+export type SendWorkQueueItemToPmResponse = z.infer<typeof SendWorkQueueItemToPmResponse>;
+
+/**
+ * `POST /api/github/work-queue/start-factory-item` request: start factory work on one queue
+ * entry in a project whose factory runs (`WorkQueueProject.factoryEnabled`).
+ */
+export const StartWorkQueueFactoryItemRequest = WorkQueueEntryRef;
+export type StartWorkQueueFactoryItemRequest = z.infer<typeof StartWorkQueueFactoryItemRequest>;
+
+/** `POST /api/github/work-queue/start-factory-item` response. */
+export const StartWorkQueueFactoryItemResponse = z.object({
+  /**
+   * `admitted`: an ignored factory item was let in. `already_in_factory`: the entry already
+   * has a factory item at `stage`. `tick_requested`: no item yet; the loop was asked to
+   * tick and picks eligible work up itself.
+   */
+  status: z.enum(["admitted", "already_in_factory", "tick_requested"]),
+  itemId: Id.nullable(),
+  /** What happened, in plain words. */
+  reason: z.string(),
+});
+export type StartWorkQueueFactoryItemResponse = z.infer<typeof StartWorkQueueFactoryItemResponse>;

@@ -360,5 +360,23 @@ describe("api routes", () => {
     expect((await call("GET", "/search/transcripts?q=cart&limit=500")).status).toBe(400);
     expect((await call("GET", "/search/transcripts?q=cart&cursor=next")).status).toBe(400);
     expect((await call("GET", "/search/transcripts?q=cart&role=boss")).status).toBe(400);
+    expect((await call("GET", "/search/transcripts?q=cart&kinds=bogus")).status).toBe(400);
+    expect((await call("GET", "/search/transcripts?q=cart&toolKinds=bogus")).status).toBe(400);
+    expect(
+      (
+        await call(
+          "GET",
+          "/search/transcripts?q=cart&kinds=tool_call&toolKinds=command&from=2026-01-01T00:00:00.000Z&to=2026-02-01T00:00:00.000Z",
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          "GET",
+          "/search/transcripts?q=cart&from=2026-02-01T00:00:00.000Z&to=2026-01-01T00:00:00.000Z",
+        )
+      ).status,
+    ).toBe(400);
   });
 });

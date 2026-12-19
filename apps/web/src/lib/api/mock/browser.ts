@@ -1,4 +1,9 @@
-import type { BrowserServerMessage, BrowserTab } from "@codeden/contracts";
+import type {
+  AppTestRun,
+  AppTestRunRequest,
+  BrowserServerMessage,
+  BrowserTab,
+} from "@codeden/contracts";
 import type { BrowserApi, BrowserChannel, BrowserConnection } from "../feature-apis";
 import { storefrontFrame } from "./fixtures/images";
 
@@ -38,6 +43,14 @@ function createMockBrowser() {
     },
   ];
   let step = 0;
+  let nextTab = 1;
+  /** Back/forward stacks per tab, so the history buttons behave as on the real browser. */
+  const histories = new Map<string, { past: string[]; future: string[] }>();
+  const historyOf = (tabId: string) => {
+    const found = histories.get(tabId) ?? { past: [], future: [] };
+    histories.set(tabId, found);
+    return found;
+  };
   const listeners = new Set<(m: BrowserServerMessage) => void>();
   const emit = (m: BrowserServerMessage) => {
     for (const l of listeners) l(m);
@@ -68,10 +81,25 @@ function createMockBrowser() {
     navigate(url: string) {
       const tab = active();
       if (!tab) return;
+      const h = historyOf(tab.tabId);
+      h.past.push(tab.url);
+      h.future = [];
       setTabs(tabs.map((t) => (t === tab ? { ...t, url, title: url } : t)));
     },
+    history(action: "back" | "forward" | "reload", tabId?: string) {
+      const tab = tabId ? tabs.find((t) => t.tabId === tabId) : active();
+      if (!tab) return "";
+      if (action === "reload") return tab.url;
+      const h = historyOf(tab.tabId);
+      const target = action === "back" ? h.past.pop() : h.future.shift();
+      if (!target) return tab.url;
+      if (action === "back") h.future.unshift(tab.url);
+      else h.past.push(tab.url);
+      setTabs(tabs.map((t) => (t === tab ? { ...t, url: target, title: target } : t)));
+      return target;
+    },
     newTab(url = "about:blank") {
-      const tab = { tabId: `t${tabs.length + 1}`, url, title: url, active: true };
+      const tab = { tabId: `t${++nextTab}`, url, title: url, active: true };
       setTabs([...tabs.map((t) => ({ ...t, active: false })), tab]);
       return tab;
     },
@@ -80,6 +108,7 @@ function createMockBrowser() {
     },
     closeTab(tabId: string) {
       const rest = tabs.filter((t) => t.tabId !== tabId);
+      histories.delete(tabId);
       if (rest.length && !rest.some((t) => t.active))
         rest[0] = { ...(rest[0] as BrowserTab), active: true };
       setTabs(rest);
@@ -91,6 +120,35 @@ function createMockBrowser() {
 export function mockBrowserApi(): BrowserApi {
   const b = createMockBrowser();
   const ok = <T>(v: T) => Promise.resolve(v);
+  let runs = 0;
+  const saved: AppTestRun[] = [];
+  const appTest = (request: AppTestRunRequest): AppTestRun => {
+    const steps = request.steps ?? [
+      { kind: "goto" as const, url: request.url ?? "http://localhost:5173/" },
+      { kind: "assertText" as const, text: "Products" },
+      { kind: "screenshot" as const, name: "products" },
+    ];
+    const at = new Date().toISOString();
+    const run: AppTestRun = {
+      id: `app-run-${++runs}`,
+      sessionId: "s1",
+      projectId: "p1",
+      state: "passed",
+      steps: steps.map((step, index) => ({
+        index,
+        kind: step.kind,
+        status: "passed",
+        durationMs: 40 + index * 25,
+      })),
+      screenshotRefs: steps.some((s) => s.kind === "screenshot") ? ["art-storefront"] : [],
+      consoleSummary: { total: 3, errors: 0, warnings: 0 },
+      networkFailures: [],
+      startedAt: at,
+      endedAt: at,
+    };
+    saved.unshift(run);
+    return run;
+  };
   return {
     openChannel(): BrowserChannel {
       const mine = new Set<(m: BrowserServerMessage) => void>();
@@ -137,7 +195,7 @@ export function mockBrowserApi(): BrowserApi {
       b.navigate(url);
       return ok({ url, status: 200 });
     },
-    history: () => ok({ url: b.tabs()[0]?.url ?? "" }),
+    history: (_id, action, tabId) => ok({ url: b.history(action, tabId) }),
     viewport: () => ok(undefined),
     openDevServer: (_id, port, path) =>
       ok({ tab: b.newTab(`http://localhost:${port}${path ?? "/"}`) }),
@@ -148,5 +206,7 @@ export function mockBrowserApi(): BrowserApi {
           { port: 6006, pid: 4388, url: "http://localhost:6006" },
         ],
       }),
+    runAppTest: (_id, request = {}) => ok({ run: appTest(request) }),
+    appTests: () => ok({ runs: saved }),
   };
 }

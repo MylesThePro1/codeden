@@ -1,4 +1,5 @@
 import type {
+  AcpAgentSetting,
   ProviderInfo,
   RefreshModelsResponse,
   RunnerBackendId,
@@ -15,16 +16,25 @@ import { ServiceError } from "./errors";
  */
 export interface RunnerPort {
   isConnected(): boolean;
+  /** True while the runner is draining for a planned restart (#66); absent on fakes. */
+  isDraining?(): boolean;
   runnerId(): string | null;
   providers(): ProviderInfo[];
   /** Agent-facing MCP proxy URL on the runner (§4.4), once configured. */
   mcpProxyUrl(): string | null;
+  /** Push the current workspaces roots (#172); absent on fakes without a client. */
+  pushWorktreeRoots?(): Promise<void>;
   /** Resolve true once connected, false after `timeoutMs`. */
   waitForConnection(timeoutMs: number): Promise<boolean>;
   request<N extends RunnerCommandName>(
     command: RunnerCommandOf<N>,
     timeoutMs?: number,
   ): Promise<RunnerCommandResult<N>>;
+  /**
+   * Push the user's ACP agents so the runner registers, updates or removes them (Settings →
+   * Providers). Absent on fakes that don't drive provider registration.
+   */
+  configureAcpAgents?(agents: readonly AcpAgentSetting[]): Promise<void>;
   /**
    * Names the runner in errors ("Runner rn-1 (docker)"); absent for the home runner, whose
    * errors keep saying "the runner".
@@ -71,6 +81,11 @@ export interface RunnerRouter {
   forSession(sessionId: string): RunnerPort;
   /** The runner with this journal id; the home runner when no other runner has it. */
   forRunnerId(runnerId: string): RunnerPort;
+  /**
+   * Push the user's ACP agents to every runner (Settings → Providers changed). Absent where
+   * the router can't reach them all.
+   */
+  configureAcpAgents?(agents: readonly AcpAgentSetting[]): Promise<void>;
 }
 
 /** Service deps that reach runners: the home runner, and a router when there are several. */
@@ -82,7 +97,12 @@ export interface RunnerDeps {
 
 /** A router for a single runner: every session uses it (tests, and a server with one runner). */
 export function singleRunner(port: RunnerPort): RunnerRouter {
-  return { home: () => port, forSession: () => port, forRunnerId: () => port };
+  return {
+    home: () => port,
+    forSession: () => port,
+    forRunnerId: () => port,
+    configureAcpAgents: (agents) => port.configureAcpAgents?.(agents) ?? Promise.resolve(),
+  };
 }
 
 /** The runner that hosts this session. */
@@ -90,9 +110,20 @@ export function runnerForSession(deps: RunnerDeps, sessionId: string): RunnerPor
   return deps.runners ? deps.runners.forSession(sessionId) : deps.runner;
 }
 
-/** The error for a runner that is not connected, naming it when it isn't the home runner. */
+/**
+ * The error for a runner that is not connected, naming it when it isn't the home runner.
+ * A runner draining for a planned restart names the drain instead (#66), so a restart is
+ * not shown as a runner that died.
+ */
 export function runnerUnavailable(runner: RunnerPort): ServiceError {
   const name = runner.describe?.();
+  if (runner.isDraining?.()) {
+    return new ServiceError(
+      503,
+      "runner_unavailable",
+      name ? `${name} is draining for a restart` : "The runner is draining for a restart",
+    );
+  }
   return new ServiceError(
     503,
     "runner_unavailable",
@@ -114,7 +145,9 @@ export function toServiceError(error: unknown): ServiceError {
   if (error instanceof ServiceError) return error;
   const code = runnerErrorCode(error) ?? "runner_error";
   const message = error instanceof Error ? error.message : String(error);
-  if (code === "runner_unavailable") return new ServiceError(503, code, message);
+  if (code === "runner_unavailable" || code === "draining") {
+    return new ServiceError(503, code, message);
+  }
   // An answer that doesn't fit its question (a form's number field): the card shows why.
   if (code === "invalid_answer") return new ServiceError(400, code, message);
   if (
@@ -159,7 +192,7 @@ export async function refreshProviderModels(
   providerId: string,
 ): Promise<RefreshModelsResponse> {
   if (!runner.isConnected()) {
-    throw new ServiceError(503, "runner_unavailable", "The runner is not connected");
+    throw runnerUnavailable(runner);
   }
   if (!runner.providers().some((p) => p.id === providerId)) {
     throw new ServiceError(404, "unknown_provider", `No provider "${providerId}" is loaded`);
@@ -189,9 +222,11 @@ export function runnerPort(
     ...(describe ? { describe } : {}),
     ...(remote ? { remote } : {}),
     isConnected: () => get()?.status.state === "connected",
+    isDraining: () => get()?.status.state === "draining",
     runnerId: () => get()?.status.runnerId ?? null,
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
+    pushWorktreeRoots: () => get()?.pushWorktreeRoots() ?? Promise.resolve(),
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;
@@ -217,5 +252,8 @@ export function runnerPort(
       }
       return client.request(command, timeoutMs);
     },
+    // Always present, and lazy: the client may connect after this port is made.
+    configureAcpAgents: (agents: readonly AcpAgentSetting[]) =>
+      get()?.configureAcpAgents(agents) ?? Promise.resolve(),
   };
 }

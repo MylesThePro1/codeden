@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@codeden/contracts";
+import { acpSecretKey, messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -9,26 +9,41 @@ import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
 import type { HomePaths } from "../paths";
+import { resolveWorktrees } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
+import { AppTestService } from "./app-test/app-test-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
+import { BitbucketService } from "./bitbucket/service";
 import { BrowserService } from "./browser/browser-service";
+import { DecisionsService } from "./decisions";
+import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
-import { runnerAudit } from "./factory/runner-audit";
+import { budgetExceeded } from "./factory/policy";
+import { runnerAudit, runnerCheck } from "./factory/runner-audit";
+import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
+import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
+import { GitLabService } from "./gitlab/gitlab-service";
+import { Glab } from "./gitlab/glab";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
+import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
+import { IncomeGoalService } from "./orchestration/income-goal";
+import { ModelHealth } from "./orchestration/model-health";
+import { ModelHealthStore } from "./orchestration/model-health-store";
 import {
   type OrchestrationOptions,
   OrchestrationService,
@@ -36,9 +51,12 @@ import {
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { Checkout } from "./preview/checkout";
 import { FactoryPreviews } from "./preview/preview";
+import { readProjectConfig } from "./projects/project-config";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
+import { findModel } from "./providers/model-choice";
+import { RouterService } from "./routers/router-service";
 import {
   isRemoteRunner,
   type RunnerPort,
@@ -47,13 +65,21 @@ import {
   singleRunner,
 } from "./runner-port";
 import type { SecretStore } from "./secrets";
+import { AutoCompact, type AutoCompactDeps } from "./sessions/auto-compact";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
+import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/background-commands";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
+import { GoalLoop } from "./sessions/goal-loop";
+import { HooksLoop } from "./sessions/hooks-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
+import { createResumeGate, SessionLimited } from "./sessions/limited";
+import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
+import { PrWatchService } from "./sessions/pr-watch";
 import { QuestionBroker } from "./sessions/questions";
 import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
@@ -61,20 +87,30 @@ import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
 import { StartSlots } from "./sessions/start-slots";
 import { StorageMeter } from "./sessions/storage-meter";
+import { SharedTurnLimit, type SharedTurnLimitDeps } from "./sessions/turn-limit";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { SystemUsageSampler } from "./system-usage";
+import { AndroidToolchain } from "./toolchains/android";
+import { GameToolchain } from "./toolchains/game";
+import { IosToolchain } from "./toolchains/ios";
+import { LinuxToolchain } from "./toolchains/linux";
+import { MinecraftToolchain } from "./toolchains/minecraft";
+import { WebToolchain } from "./toolchains/web";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
+import { UploadStore } from "./uploads";
 import { billingFromSetup } from "./usage/billing";
 import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { DictationHints } from "./voice/hints/dictation-hints";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
+import { LocalTtsService, type LocalTtsServiceDeps } from "./voice/local-tts/local-tts-service";
 import { VoiceService } from "./voice/voice-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
@@ -97,7 +133,7 @@ export interface ServicesOptions {
   sandboxes?: SandboxService;
   secrets: SecretStore;
   exec?: Exec;
-  /** Finds claude, codex and gh for the setup checks (tests fake it with `exec`). */
+  /** Finds claude, codex, gh and glab for the setup checks (tests fake it with `exec`). */
   locate?: Locate;
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
@@ -118,6 +154,11 @@ export interface ServicesOptions {
   localStt?: Pick<
     LocalSttServiceDeps,
     "fetch" | "platform" | "runtimePins" | "models" | "loadRuntime" | "idleUnloadMs"
+  >;
+  /** Local Kokoro downloads and runtime (tests serve fixtures and inject a fake runtime). */
+  localTts?: Pick<
+    LocalTtsServiceDeps,
+    "fetch" | "platform" | "runtimePins" | "models" | "sharedFiles" | "loadKokoro" | "idleUnloadMs"
   >;
   /** Orchestration seams and timings (§8): GitHub and automation ports, wake debounce. */
   orchestration?: OrchestrationOptions & { github?: GithubPort; automation?: AutomationPort };
@@ -140,13 +181,25 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** Shorter auto-compact waits and clock (tests). */
+  autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
   /** How many sessions may open at once per runner (#5); the machine's size by default. */
   parallelStarts?: number;
+  /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
+  turnLimit?: Pick<SharedTurnLimitDeps, "machine" | "retryMs">;
+  /** Cross-provider delegation from a session (#88): cap and stall thresholds (defaults in contracts). */
+  delegate?: Pick<
+    DelegateServiceDeps,
+    "cap" | "stallWarnMs" | "stallCriticalMs" | "sweepMs" | "groupWindowMs"
+  >;
+  /** Routers (Settings → Providers → Routers): HTTP for discovery and the runner notice. */
+  routers?: { fetch?: typeof fetch; onChanged?: () => void };
   log?: (message: string) => void;
 }
 
 /** Every application service, wired together. Routes and the realtime hub use these. */
 export interface AppServices {
+  decisions: DecisionsService;
   db: Db;
   store: EventStore;
   settings: SettingsStore;
@@ -160,10 +213,26 @@ export interface AppServices {
   secrets: SecretStore;
   utility: UtilityService;
   projects: ProjectService;
+  /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
+  minecraftToolchain: MinecraftToolchain;
+  /** Bounded distro/build/packaging/runtime probes for Linux toolchain projects. */
+  linuxToolchain: LinuxToolchain;
+  /** Bounded manifest/lockfile/framework/stage probes for web toolchain projects. */
+  webToolchain: WebToolchain;
+  /** Bounded Xcode/Swift/xtool/WSL probes for this host's iOS/macOS toolchain. */
+  iosToolchain: IosToolchain;
+  /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
+  androidToolchain: AndroidToolchain;
+  /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
+  gameToolchain: GameToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
   sessions: SessionService;
+  /** The shared turn limit across every project and runner (#3). */
+  turnLimit: SharedTurnLimit;
+  /** One sampler for the System panel and the turn limit's machine reading. */
+  systemUsage: SystemUsageSampler;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -174,17 +243,25 @@ export interface AppServices {
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
+  /** Staged/durable project memory and its pre-compaction flush (#84). */
+  memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
   artifacts: ArtifactService;
+  /** Attachments uploaded in the app before the message that sends them. */
+  uploads: UploadStore;
   /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
   browser: BrowserService;
+  /** Recorded app tests (#96): run, persist and list them. */
+  appTest: AppTestService;
   /** `generate_image` engines, caps and the settings test (§12.5). */
   images: ImageService;
   /** Optional cloud text to speech and transcription (§11.3). */
   voice: VoiceService;
   /** Local Whisper: runtime and model downloads, and transcription (§11.3). */
   localStt: LocalSttService;
+  /** Local Kokoro: runtime and model downloads, and speech synthesis on the CPU (§11.3). */
+  localTts: LocalTtsService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
   cliUpdates: CliUpdateService;
@@ -196,8 +273,14 @@ export interface AppServices {
   agentConfig: AgentConfigService;
   /** Orchestrator and PM sessions, digests, notices, conflicts (§8). */
   orchestration: OrchestrationService;
+  /** The Control page income goal (#37): the owner's target and pasted figure. Owner-only. */
+  incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
+  bitbucket: BitbucketService;
+  /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
+  gitlab: GitLabService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -211,14 +294,34 @@ export interface AppServices {
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
   generatedImages: GeneratedImages;
+  /** Full outputs of truncated MCP calls (#92): stored as artifacts and shown inline. */
+  mcpOutputs: McpOutputs;
   /** CI failures, requested changes and conflicts sent to user-started sessions' agents (§9). */
   prFeedback: PrFeedbackService;
+  /** Opt-in per-session PR watch (#93): transition notices that wake the session itself. */
+  prWatch: PrWatchService;
   /** Continues agent sessions after transient failures and usage limits. */
   autoRetry: AutoRetry;
+  /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
+  autoCompact: AutoCompact;
+  /** The visible Limited state when those retries give up (#89): snooze / resume-at-reset / stop. */
+  limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** Event-driven project hooks after tool calls and turns (§9.1). */
+  hooksLoop: HooksLoop;
+  /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
+  goalLoop: GoalLoop;
+  /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
+  backgrounds: BackgroundCommands;
+  /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
+  delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
   providerHistory: ProviderHistoryService;
+  /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
+  routers: RouterService;
+  /** Known provider templates, the Models.dev catalog, local probes and credential chains. */
+  modelProviders: ModelProviderService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -240,14 +343,30 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
       busy: homeSlots,
     });
+  // Gitea/Forgejo servers come from the Gitea CLI logins and from settings; one instance
+  // serves detection, sync and the read endpoints.
+  const gitea = new GiteaForges({
+    exec,
+    secrets: opts.secrets,
+    hosts: () => opts.settings.get().gitea.hosts,
+    fetch: opts.github?.fetch,
+  });
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
-  const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
+  const uploads = new UploadStore(opts.paths.uploads);
+  const artifacts = new ArtifactService(
+    opts.db,
+    opts.store,
+    opts.paths.artifacts,
+    uploads,
+    () => opts.settings.get().attachments,
+  );
   const outbox = new Outbox(opts.db, opts.store);
   const mcpTokens = new McpTokenStore(opts.db);
   const questions = new QuestionBroker({
@@ -260,6 +379,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
   });
   let sessions: SessionService | undefined;
+  let limited: SessionLimited | undefined;
+  const decisions = new DecisionsService({ db: opts.db, projects });
   const inbox = new InboxService(
     opts.db,
     opts.store,
@@ -276,14 +397,37 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
+  // The memory flush (#84): utility one-shots through the home runner (the shared OpenCode
+  // server included), its model gated at flush time; settings/providers read fresh per flush.
+  const memory = new MemoryService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    settings: () => opts.settings.get(),
+    providers: () => opts.runner.providers(),
+    oneShot: runnerMemoryOneShot(opts.runner),
+    // `usage` is created below; the flush only reads it when a compaction runs, by then it exists.
+    rateLimitWindows: () => usage.rateLimitWindows(),
+    inbox,
+    log: opts.log,
+  });
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
-  const meter = new StorageMeter(opts.paths.home);
+  const meter = new StorageMeter(
+    opts.paths.home,
+    undefined,
+    () => resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
+  );
   const launcher = new SessionLauncher({
-    allocated: (path) => meter.invalidate(path),
+    decisions,
+    allocated: (path) => {
+      meter.invalidate(path);
+      worktreeCleanup.storage.invalidateReport();
+    },
     beforeAllocate: async () => {
       const policy = opts.settings.get().worktrees;
       if (!(await meter.blocked(policy))) return;
@@ -299,19 +443,44 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
     repo: sessionRepo,
     projects,
+    // Built below with the orchestration service; read only when a session starts.
+    groups: () => orchestration.groups,
     runner: opts.runner,
     runners,
     inbox,
     home: opts.paths.home,
     artifacts,
-    worktreesDir: opts.paths.worktrees,
+    worktreesDir: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).dir,
+    worktreeRoots: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
     orchestratorDir: opts.paths.orchestrator,
     tokens: mcpTokens,
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
     limit: () => opts.settings.get().limits.maxActiveSessions,
+    repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
+    projectMemory: (projectId) => memory.memoryNote(projectId),
+    idleSuspend: () => {
+      const sessions = opts.settings.get().sessions;
+      return {
+        minutes: sessions.providerIdleSuspendMinutes,
+        exemptRoles: sessions.providerIdleSuspendExemptRoles,
+      };
+    },
     startSlots,
+    // A registered ACP agent's credentials: names in settings, values in the keychain.
+    acpEnv: async (providerId) => {
+      const agent = opts.settings.get().providers.acpAgents.find((a) => a.id === providerId);
+      if (!agent?.envKeys.length) return undefined;
+      const values: Record<string, string> = {};
+      for (const env of agent.envKeys) {
+        const value = await opts.secrets.get(acpSecretKey(agent.id, env));
+        if (value) values[env] = value;
+      }
+      return Object.keys(values).length ? values : undefined;
+    },
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -322,8 +491,28 @@ export function createServices(opts: ServicesOptions): AppServices {
     onGithubChanged: (projectId) => github.sync.soon(projectId, { now: true }),
     log: opts.log,
   });
+  // One sampler for the System panel and for what Automatic may run on.
+  const systemUsage = new SystemUsageSampler();
+  const turnLimit = new SharedTurnLimit({
+    repo: sessionRepo,
+    settings: opts.settings,
+    machine:
+      opts.turnLimit?.machine ??
+      (async () => {
+        const usage = await systemUsage.sample();
+        return {
+          freeBytes: Math.max(0, usage.memory.totalBytes - usage.memory.usedBytes),
+          cores: usage.cpu.cores,
+        };
+      }),
+    onSlot: (id) => sessions?.onTurnSlot(id),
+    hasWork: (id) => !sessions || sessions.hasPendingTurn(id),
+    ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),
+    log: opts.log,
+  });
   sessions = new SessionService({
     repo: sessionRepo,
+    store: opts.store,
     projects,
     runner: opts.runner,
     runners,
@@ -335,8 +524,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     questions,
     tokens: mcpTokens,
     utility,
+    memory,
     sandboxes,
     projectChecks: redetector,
+    turnLimit,
+    onLimitedTakeover: (id) => limited?.userTookOver(id),
+    log: opts.log,
+  });
+  // One set of heavy-build slots per project: session checks and the factory's merge-gate
+  // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.
+  const buildLanes = new BuildLanes((projectId) => {
+    try {
+      const project = projects.get(projectId);
+      return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+    } catch {
+      return DEFAULT_BUILD_LIMIT;
+    }
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -352,9 +555,53 @@ export function createServices(opts: ServicesOptions): AppServices {
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    lanes: buildLanes,
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
+  const hooksLoop = new HooksLoop({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    log: opts.log,
+  });
+  const backgrounds = new BackgroundCommands({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    runnerOf: (id) => runners.forSession(id),
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    // Performance mode (#8): while session starts occupy the machine, background caps drop.
+    busy: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
+    // The box-wide lane (#86 review): cores−1 unless CODEDEN_BACKGROUND_GLOBAL sizes it.
+    globalLimit: () => defaultBackgroundGlobalLimit(),
+    artifacts,
+    log: opts.log,
+  });
+  sessions.setBackgrounds(backgrounds);
+  const delegate = new DelegateService({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    projects,
+    sessions,
+    providersOf: (sessionId) => runners.forSession(sessionId).providers(),
+    ...opts.delegate,
+    log: opts.log,
+  });
   const queue = new QueueService({
     outbox,
     repo: sessionRepo,
@@ -367,10 +614,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     repo: sessionRepo,
     sessions,
+    turnSettled: (id) => sessions?.turnSettled(id),
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
     ...(opts.presence ? { presence: opts.presence } : {}),
+    log: opts.log,
+  });
+  const bitbucket = new BitbucketService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    secrets: opts.secrets,
+    fetch: opts.github?.fetch,
+    baseUrl: opts.github?.baseUrl,
+    idleIntervalMs: opts.github?.idleIntervalMs,
+    activeIntervalMs: opts.github?.activeIntervalMs,
     log: opts.log,
   });
   const github = new GithubService({
@@ -386,7 +645,37 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    bitbucket,
+    settings: opts.settings,
+    // Merge-fix fixer sessions go through the normal session rails (#130).
+    mergeFixSessions: {
+      start: (req) => sessions.start(req),
+      send: (id, text) =>
+        sessions.send(
+          id,
+          { input: { text, attachments: [], from: "codeden" }, whenBusy: "queue" },
+          "codeden",
+        ),
+    },
+    // The work queue's row actions ride the PM notice rail and the factory, both created
+    // below; the getters run only when an action is taken (the automations pattern).
+    pmRail: () => services.orchestration,
+    factoryRail: () => ({
+      itemForWork: (projectId, kind, number) =>
+        services.factory.itemForWork(projectId, kind, number),
+      admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
+      tick: (projectId) => services.factory.checkNow(projectId),
+    }),
+    gitea,
     ...opts.github,
+    log: opts.log,
+  });
+  // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
+  const gitlab = new GitLabService({
+    glab: new Glab({ exec }),
+    projects: () => projects.list({ includeArchived: true }),
+    exec,
+    env: process.env,
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
@@ -410,6 +699,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.localStt,
     log: opts.log,
   });
+  const localTts = new LocalTtsService({
+    runtimeDir: join(opts.paths.deps, "tts"),
+    modelsDir: join(opts.paths.models, "tts"),
+    settings: opts.settings,
+    ...opts.localTts,
+    log: opts.log,
+  });
   const automations = new AutomationService({
     db: opts.db,
     store: opts.store,
@@ -431,6 +727,39 @@ export function createServices(opts: ServicesOptions): AppServices {
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
   });
+  // Model health (#80): one registry for the whole server, persisted in `model_health`.
+  // The probe honours `capabilities.healthProbe`: a minimal one-shot request (OpenCode's
+  // shares its one utility server) or, where that is all there is, the provider's catalog.
+  // A provider with neither is never declared recovered on a guess.
+  const modelHealth = new ModelHealth({ store: new ModelHealthStore(opts.db) });
+  const healthOneShot = runnerOneShot(opts.runner);
+  const healthProbe = async (target: {
+    provider: string;
+    model: string | null;
+  }): Promise<boolean | undefined> => {
+    const provider = opts.runner.providers().find((p) => p.id === target.provider);
+    if (!provider) return false;
+    if (provider.capabilities.healthProbe === "one-shot") {
+      try {
+        const text = await healthOneShot.oneShot(target.provider, {
+          prompt: "Reply with OK.",
+          model: target.model ?? undefined,
+          timeoutMs: 15_000,
+        });
+        return text.trim().length > 0;
+      } catch {
+        return false;
+      }
+    }
+    if (provider.capabilities.healthProbe === "catalog") {
+      return target.model
+        ? findModel(provider, target.model) !== undefined
+        : provider.models.length > 0;
+    }
+    // No probe capability: cannot tell either way. Undefined records nothing, so the bench
+    // is neither extended nor cleared by non-attempts (#112 review).
+    return undefined;
+  };
   const orchestration = new OrchestrationService({
     db: opts.db,
     store: opts.store,
@@ -448,11 +777,33 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The factory is created below; a role's fallback and the digest ask it when needed.
     readyProviders: async () =>
       (await factory.providerChoices()).flatMap((c) => (c.runnable ? [c.id] : [])),
+    modelHealth,
+    healthProbe,
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     options: opts.orchestration,
     log: opts.log,
   });
+  const incomeGoal = new IncomeGoalService({
+    settings: opts.settings,
+    publish: (settings) =>
+      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
+  });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const modelProviders = new ModelProviderService({
+    settings: opts.settings,
+    home: opts.paths.home,
+    userHome,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
+  const routers = new RouterService({
+    settings: opts.settings,
+    store: opts.store,
+    secrets: opts.secrets,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.routers?.onChanged ? { onChanged: opts.routers.onChanged } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const worktreeCleanup = new WorktreeCleanup({
     meter,
     repo: sessionRepo,
@@ -464,6 +815,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     stopSession: (id) => (sessions as SessionService).stop(id),
     hasLease: (id) =>
       sessions.isDelivering(id) || sessions.hasOutbox(id) || checksLoop.isRunning(id),
+    // While session starts hold this runner's slots (#114), automatic removals wait.
+    saturated: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
     restore: async (id) => {
       await launcher.restoreWorktree(sessionRepo.get(id));
     },
@@ -492,8 +845,44 @@ export function createServices(opts: ServicesOptions): AppServices {
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
+    runCheck: runnerCheck(sessionRepo, runners, sandboxes),
+    lanes: buildLanes,
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
+    log: opts.log,
+  });
+  const goalLoop = new GoalLoop({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    providers: () => opts.runner.providers(),
+    settings: () => opts.settings.get(),
+    utility,
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // Verify waits for the checks loop's fresh run instead of judging the previous one.
+    checksRunning: (id) => checksLoop.isRunning(id),
+    // A factory session's goal stops with the project's daily factory budget (#85):
+    // the same spend and limits the factory loop pauses on.
+    factoryOverBudget: async (session) => {
+      if (!session.projectId || !isFactorySession(session)) return null;
+      let project: Project;
+      try {
+        project = projects.get(session.projectId);
+      } catch {
+        return null;
+      }
+      if (!project.factoryLimits) return null;
+      const status = await factory.status(session.projectId);
+      return budgetExceeded(status.spendToday, project.factoryLimits);
+    },
     log: opts.log,
   });
   const unwatchedApprovals = new UnwatchedApprovals({
@@ -505,7 +894,47 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.unwatchedApprovals,
     log: opts.log,
   });
+  const browser = new BrowserService({
+    runner: opts.runner,
+    runners,
+    repo: sessionRepo,
+    settings: () => opts.settings.get(),
+    log: opts.log,
+  });
+  // The limited state (#89): its resume gate re-checks the data policy, the factory's
+  // provider availability and the model health registry (#80) before anything is sent again.
+  const factoryNow = opts.factory?.now;
+  limited = new SessionLimited({
+    store: opts.store,
+    repo: sessionRepo,
+    gate: createResumeGate({
+      projects,
+      providerInfo: (session) =>
+        runners
+          .forSession(session.id)
+          .providers()
+          .find((p) => p.id === session.provider),
+      providerUnavailable: (provider, model) => factory.modelUnavailable(provider, model),
+      healthBenched: (provider, model) => {
+        if (!modelHealth.isBenched({ provider, model })) return null;
+        const record = modelHealth.get({ provider, model });
+        if (!record?.benchedUntil) return null;
+        return {
+          reason: record.reason || "benched by the health registry",
+          until: record.benchedUntil,
+        };
+      },
+    }),
+    send: (id, input) =>
+      (sessions as SessionService).send(id, { input, whenBusy: "queue" }, "codeden"),
+    flush: (id) => (sessions as SessionService).flushOutbox(id),
+    stopSession: (id) => (sessions as SessionService).stop(id),
+    ...(factoryNow ? { now: () => factoryNow().getTime() } : {}),
+    log: opts.log,
+  });
+  const limitedService = limited;
   const services: AppServices = {
+    decisions,
     db: opts.db,
     store: opts.store,
     settings: opts.settings,
@@ -516,9 +945,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     utility,
     projects,
+    minecraftToolchain: new MinecraftToolchain({ exec }),
+    linuxToolchain: new LinuxToolchain({ exec }),
+    webToolchain: new WebToolchain(),
+    iosToolchain: new IosToolchain({ exec }),
+    androidToolchain: new AndroidToolchain({ exec }),
+    gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,
     sessionRepo,
     sessions,
+    turnLimit,
+    systemUsage,
     queue,
     lifecycle,
     recovery: new SessionRecovery({
@@ -531,6 +968,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     inbox,
+    memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,
       repo: sessionRepo,
@@ -539,11 +977,19 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     artifacts,
-    browser: new BrowserService({
+    /** Attachments uploaded in the app before the message that sends them. */
+    uploads,
+    browser,
+    appTest: new AppTestService({
       runner: opts.runner,
       runners,
+      db: opts.db,
+      store: opts.store,
       repo: sessionRepo,
-      settings: () => opts.settings.get(),
+      projects,
+      artifacts,
+      browser,
+      artifactsDir: opts.paths.artifacts,
       log: opts.log,
     }),
     updates: createUpdates(opts),
@@ -585,6 +1031,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       ...opts.voice,
     }),
     localStt,
+    localTts,
     setup,
     claudeSdk,
     usage,
@@ -601,6 +1048,15 @@ export function createServices(opts: ServicesOptions): AppServices {
       runners,
       log: opts.log,
     }),
+    mcpOutputs: new McpOutputs({
+      db: opts.db,
+      store: opts.store,
+      repo: sessionRepo,
+      artifacts,
+      runner: opts.runner,
+      runners,
+      log: opts.log,
+    }),
     prFeedback: new PrFeedbackService({
       store: opts.store,
       repo: sessionRepo,
@@ -609,8 +1065,21 @@ export function createServices(opts: ServicesOptions): AppServices {
       trustedAuthors,
       log: opts.log,
     }),
+    prWatch: new PrWatchService({
+      store: opts.store,
+      repo: sessionRepo,
+      send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      trustedAuthors,
+      log: opts.log,
+    }),
     providerHistory,
+    routers,
+    modelProviders,
     checksLoop,
+    hooksLoop,
+    goalLoop,
+    backgrounds,
+    delegate,
     autoRetry: new AutoRetry({
       db: opts.db,
       store: opts.store,
@@ -619,8 +1088,20 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
+      enterLimited: (id, entry) => limitedService.enter(id, entry),
       log: opts.log,
     }),
+    autoCompact: new AutoCompact({
+      store: opts.store,
+      repo: sessionRepo,
+      settings: () => opts.settings.get(),
+      compact: (id) => sessions.compact(id),
+      hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      isChecking: (id) => checksLoop.isRunning(id),
+      ...opts.autoCompact,
+      log: opts.log,
+    }),
+    limited: limitedService,
     configFiles: new ConfigFiles({
       projects,
       home: userHome,
@@ -639,7 +1120,10 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    bitbucket,
+    gitlab,
     orchestration,
+    incomeGoal,
     automations,
     userHome,
     questions,

@@ -10,6 +10,27 @@ import type { OcModel, OcModelRef, OcProvider } from "./protocol";
 const CONFIGURED_MODEL =
   "The model configured in OpenCode (opencode.json), or OpenCode's own default";
 
+/** Connecting a sub-provider in OpenCode (`detect.ts` names the same command for setup). */
+const LOGIN_FIX_COMMAND = "opencode auth login";
+
+/**
+ * Sub-provider ids whose models can run (#61): every provider OpenCode lists (a saved
+ * credential, an env entry, a config entry or the free tier activated it) plus every
+ * integration with an active credential. A model under any other sub-provider has no
+ * usable credential/env/config entry and is marked unavailable, not offered as ready.
+ */
+export function usableSubProviders(
+  providers: readonly OcProvider[],
+  connected?: readonly string[],
+): string[] {
+  const usable = new Set<string>(connected ?? []);
+  for (const p of providers) {
+    usable.add(p.id);
+    if (p.integrationID) usable.add(p.integrationID);
+  }
+  return [...usable];
+}
+
 /**
  * Until OpenCode has listed its models, one entry that leaves the choice to the user's
  * OpenCode config. `note` says why the real list is missing when discovery failed.
@@ -49,6 +70,7 @@ export function modelInfoFromOpenCode(
   m: OcModel,
   providerName?: string,
   isDefault = false,
+  unavailable?: ModelInfo["unavailable"],
 ): ModelInfo {
   const context = m.limit?.context;
   return {
@@ -59,19 +81,24 @@ export function modelInfoFromOpenCode(
     ...(isDefault ? { isDefault: true } : {}),
     ...(context && Number.isInteger(context) && context > 0 ? { contextWindow: context } : {}),
     dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+    ...(unavailable ? { unavailable } : {}),
   };
 }
 
 /**
  * The usable models as `ModelInfo`, the default first, then grouped by provider in OpenCode's
- * order. Duplicate ids keep their first entry.
+ * order. Duplicate ids keep their first entry. `unavailable` marks models whose sub-provider
+ * has its own named problem (an unreachable router), over the connected check.
  */
 export function openCodeModelList(
   models: readonly OcModel[],
   providers: readonly OcProvider[],
   defaultModel?: Pick<OcModel, "id" | "providerID"> | null,
+  connected?: readonly string[],
+  unavailable: Readonly<Record<string, ModelInfo["unavailable"]>> = {},
 ): ModelInfo[] {
   const names = new Map(providers.map((p) => [p.id, p.name ?? p.id]));
+  const usable = new Set(usableSubProviders(providers, connected));
   const defaultId = defaultModel ? modelId(defaultModel) : undefined;
   const seen = new Set<string>();
   const out: ModelInfo[] = [];
@@ -80,7 +107,15 @@ export function openCodeModelList(
     const id = modelId(m);
     if (seen.has(id)) continue;
     seen.add(id);
-    out.push(modelInfoFromOpenCode(m, names.get(m.providerID), id === defaultId));
+    const blocked =
+      unavailable[m.providerID] ??
+      (usable.has(m.providerID)
+        ? undefined
+        : {
+            reason: `${m.providerID} is not connected in OpenCode`,
+            fixCommand: LOGIN_FIX_COMMAND,
+          });
+    out.push(modelInfoFromOpenCode(m, names.get(m.providerID), id === defaultId, blocked));
   }
   const providerOrder = [...new Set(out.map((m) => m.id.split("/")[0]))];
   return out.sort((a, b) => {

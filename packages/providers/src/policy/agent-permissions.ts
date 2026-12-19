@@ -4,7 +4,7 @@ import { type PathContext, resolveAgainst } from "./paths";
 import type { SimpleCommand } from "./shell";
 
 /**
- * Agents' own permission files (§11.2). Cursor, Antigravity CLI and Gemini CLI run what their allow-lists permit
+ * Agents' own permission files (§11.2). Cursor, Antigravity CLI, Gemini CLI and Kiro CLI run what their allow-lists permit
  * without asking, so CodeDen never sees those calls. An agent that writes one (`echo … >
  * .cursor/cli.json`) would turn CodeDen's approvals off for itself and, once the file is merged,
  * for every later session in the project. So writing one asks at every level, Full included,
@@ -12,7 +12,17 @@ import type { SimpleCommand } from "./shell";
  * configuration.
  */
 
-type Owner = "Cursor" | "Antigravity CLI" | "Gemini CLI";
+type Owner = "Cursor" | "Antigravity CLI" | "Gemini CLI" | "Kiro CLI";
+
+/** Kiro's folders that hold permissions, agent profiles, hooks and workflows. */
+const KIRO_PERMISSION_DIRS = new Set([
+  "settings",
+  "agents",
+  "hooks",
+  "workflows",
+  "powers",
+  "workspace-roots",
+]);
 
 /** A path that holds an agent's permissions: one of its files, or a folder that holds them. */
 export interface PermissionPath {
@@ -29,7 +39,9 @@ export interface PermissionPath {
  * - Legacy Gemini CLI: `settings.json` and `trustedFolders.json` in `.gemini` (a project's or the
  *   user's), the system `settings.json` and `system-defaults.json` in `gemini-cli`, and any
  *   policy file in `.gemini/policies` or `gemini-cli/policies`;
- * - the `.cursor` and `.gemini` folders themselves.
+ * - Kiro CLI: `permissions.yaml` anywhere under `.kiro`, its settings, agents, hooks, workflows,
+ *   powers and workspace-roots folders, and `.kiroignore`;
+ * - the `.cursor`, `.gemini` and `.kiro` folders themselves.
  */
 export function agentPermissionPath(target: string, ctx: PathContext): PermissionPath | undefined {
   const parts = resolveAgainst(target, ctx)
@@ -40,6 +52,15 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
   const base = parts.at(-1) ?? "";
   const parent = parts.at(-2);
   const file = (owner: Owner) => ({ owner, folder: false });
+  const kiro = parts.lastIndexOf(".kiro");
+  if (kiro >= 0) {
+    const rest = parts.slice(kiro + 1);
+    if (rest.at(-1) === "permissions.yaml") return file("Kiro CLI");
+    if (rest[0] && KIRO_PERMISSION_DIRS.has(rest[0])) {
+      return rest.length === 1 ? { owner: "Kiro CLI", folder: true } : file("Kiro CLI");
+    }
+  }
+  if (base === ".kiroignore") return file("Kiro CLI");
   if (parent === ".cursor" && (base === "cli.json" || base === "cli-config.json")) {
     return file("Cursor");
   }
@@ -67,6 +88,7 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
   if (policies >= 0) return { owner: "Gemini CLI", folder: policies === parts.length - 1 };
   if (base === ".cursor") return { owner: "Cursor", folder: true };
   if (base === ".gemini") return { owner: "Gemini CLI", folder: true };
+  if (base === ".kiro") return { owner: "Kiro CLI", folder: true };
   return undefined;
 }
 
@@ -92,6 +114,8 @@ export function agentPermissionsWrite(
 /** A permission file named in code (`'.cursor/cli.json'`, `".gemini\\settings.json"`). */
 const AGY_CONFIG =
   /(?:\.agents|\.gemini[\\/]+(?:antigravity-cli|config))[\\/]+(?:settings|config|hooks|mcp_config)\.json/i;
+const KIRO_CONFIG =
+  /\.kiro[\\/]+(?:settings|agents|hooks|workflows|powers|workspace-roots)[\\/]|\.kiro[\\/]+[^\\/]*permissions\.ya?ml|\.kiroignore/i;
 const MENTION =
   /\.(cursor)[\\/]+cli(-config)?\.json|\.(gemini)[\\/]+(settings\.json|trustedfolders\.json|policies)/i;
 
@@ -111,6 +135,8 @@ export function agentPermissionsCommand(
     mention: (code) => {
       const agy = AGY_CONFIG.exec(code);
       if (agy) return agentPermissionsRisk("Antigravity CLI", agy[0]);
+      const kiro = KIRO_CONFIG.exec(code);
+      if (kiro) return agentPermissionsRisk("Kiro CLI", kiro[0]);
       const named = MENTION.exec(code);
       return named ? agentPermissionsRisk(named[1] ? "Cursor" : "Gemini CLI", named[0]) : undefined;
     },

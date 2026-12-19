@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { InfoHint } from "@/components/common/info-hint";
 import { useClient } from "@/lib/api";
+import { useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -12,10 +13,11 @@ const fallback = defaultSettings();
 /** Current settings plus a patch function (validated server-side by re-parsing). */
 export function useSettings(): { settings: Settings; update: (patch: SettingsPatch) => void } {
   const client = useClient();
+  const t = useT();
   const settings = useSnapshotData((s) => s.settings, fallback);
   const m = useMutation({
     mutationFn: (patch: SettingsPatch) => client.updateSettings(patch),
-    onError: (e) => toast.error("Setting not saved", { description: e.message }),
+    onError: (e) => toast.error(t("settings.saveFailed"), { description: e.message }),
   });
   return { settings, update: (patch) => m.mutate(patch) };
 }
@@ -88,8 +90,8 @@ export function Segmented<T extends string>({
   onChange,
 }: {
   value: T;
-  /** `disabled` options can't be picked; `title` says why on hover. */
-  options: { value: T; label: string; disabled?: boolean; title?: string }[];
+  /** `disabled` options can't be picked; `title` says why on hover; `className` styles one. */
+  options: { value: T; label: string; disabled?: boolean; title?: string; className?: string }[];
   onChange: (v: T) => void;
 }) {
   return (
@@ -105,6 +107,7 @@ export function Segmented<T extends string>({
           className={cn(
             "h-full rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-muted-foreground",
             value === o.value && "bg-accent text-foreground shadow-xs",
+            o.className,
           )}
         >
           {o.label}

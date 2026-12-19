@@ -1,6 +1,7 @@
 import type {
   Automation,
   AutomationRun,
+  BitbucketRepo,
   ErrorInfo,
   FactoryLimits,
   ForkOrigin,
@@ -11,10 +12,14 @@ import type {
   Item,
   JsonValue,
   McpServerState,
+  ProjectGroupSharing,
   ProjectRemoteWarning,
   QueueSender,
   ReasoningEffort,
+  SessionAppTest,
   SessionChecks,
+  SessionGoal,
+  SessionLimited,
   SessionResult,
   StartedBy,
   TurnKind,
@@ -58,7 +63,7 @@ export const projects = sqliteTable(
   "projects",
   {
     id: text("id").primaryKey(),
-    kind: text("kind", { enum: ["github", "local"] }).notNull(),
+    kind: text("kind", { enum: ["github", "bitbucket", "local"] }).notNull(),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
     path: text("path").notNull(),
@@ -82,6 +87,8 @@ export const projects = sqliteTable(
     blockTrainingModels: integer("block_training_models", { mode: "boolean" })
       .notNull()
       .default(true),
+    /** Opt-outs from a group's shared skills/memory (#199); null: both on (fail open to the group's opt-in). */
+    groupSharing: json<ProjectGroupSharing>("group_sharing"),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
     executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
       .notNull()
@@ -90,6 +97,8 @@ export const projects = sqliteTable(
     /** Manual list position (§13); the migration backfills it from the alphabetical order. */
     sortOrder: integer("sort_order").notNull().default(0),
     github: json<GitHubRepo>("github"),
+    /** Bitbucket coordinates for a `bitbucket` project; null otherwise. */
+    bitbucket: json<BitbucketRepo>("bitbucket"),
     /** Set when re-detection found the GitHub remote missing (§9); null when all is well. */
     remoteWarning: json<ProjectRemoteWarning>("remote_warning"),
     createdAt: text("created_at").notNull(),
@@ -118,8 +127,14 @@ export const sessions = sqliteTable(
     speed: text("speed"),
     autonomy: text("autonomy").notNull(),
     planMode: integer("plan_mode", { mode: "boolean" }).notNull().default(false),
+    /** The opt-in per-session PR watch (`Session.prWatch`, #93); off unless the user turned it on. */
+    prWatch: integer("pr_watch", { mode: "boolean" }).notNull().default(false),
     /** The project's checks frozen at creation and the checks loop setting (`Session.checks`). */
     checks: json<SessionChecks>("checks"),
+    /** The session's verified goal (`Session.goal`, #85); null when none is set. */
+    goal: json<SessionGoal>("goal"),
+    /** The project's app test and dev server frozen at creation (`Session.appTest`, #96). */
+    appTest: json<SessionAppTest>("app_test"),
     status: text("status").notNull(),
     cwd: text("cwd").notNull(),
     worktreePath: text("worktree_path"),
@@ -148,6 +163,8 @@ export const sessions = sqliteTable(
     result: json<SessionResult>("result"),
     /** Why the provider last refused to open the session (`Session.startError`). */
     startError: json<ErrorInfo>("start_error"),
+    /** The limited state (#89): retries exhausted/off/unknown reset (`Session.limited`). */
+    limited: json<SessionLimited>("limited"),
     /** The MCP servers' live state as the provider last reported it (`Session.mcpServers`). */
     mcpServers: json<McpServerState[]>("mcp_servers"),
   },

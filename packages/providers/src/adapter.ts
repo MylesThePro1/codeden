@@ -11,6 +11,7 @@ import type {
   ProviderInfo,
   ProviderStatus,
   ReasoningEffort,
+  RouterRuntime,
   RuntimeResponse,
   SessionOptions,
   UserInput,
@@ -50,7 +51,12 @@ export interface ProviderAdapter {
    * Optional. Returns the unsubscribe function.
    */
   onModelsChanged?(listener: () => void): () => void;
-  openSession(opts: SessionOptions): Promise<ProviderSession>;
+  /**
+   * Open a session. `ctx.signal` aborts a still-opening start (#114): an adapter that can
+   * stop its start-up passes it through (OpenCode aborts the serve-ready wait); the runner
+   * bounds the open with its own timeout either way and closes a session that opens late.
+   */
+  openSession(opts: SessionOptions, ctx?: { signal?: AbortSignal }): Promise<ProviderSession>;
   /**
    * Copy the conversation behind `resumeToken` into a new one and return the copy's resume
    * token; the original is never written to. Present exactly when `capabilities().fork`.
@@ -70,6 +76,12 @@ export interface ProviderAdapter {
   hideVendorHistory?(resumeTokens: string[]): Promise<ProviderHistoryHideResult>;
   /** One-shot, tool-less model calls for side jobs (§7.4), when the provider supports them. */
   utilityModel?(): UtilityModel;
+  /**
+   * Runtime provider settings the server owns (`provider.configure`), here the user's
+   * routers: the whole list, applied to the servers started from now on. Optional: an
+   * adapter with nothing to configure ignores it. Must not throw.
+   */
+  configureRouters?(routers: readonly RouterRuntime[]): void;
 }
 
 /** Options for `ProviderAdapter.forkConversation`. */
@@ -112,9 +124,11 @@ export interface ProviderSession {
    * Compact the conversation now, as a turn of its own: `turn.started`, the provider's
    * compaction notices ("Compacting the conversation…", then "Context compacted" or a failure),
    * and the turn's end. Adds no user message. Rejects with a `turn_running` `ProviderSessionError`
-   * while a turn runs. Present exactly when `capabilities().compact`.
+   * while a turn runs. Present exactly when `capabilities().compact`. `opts.focus` (a guided
+   * summary) is passed only when `capabilities().compactFocus`; adapters that don't report it
+   * never receive one.
    */
-  compact?(): Promise<void>;
+  compact?(opts?: CompactOptions): Promise<void>;
   /** Answer an `approval_request` or `user_question` by its `requestId`. */
   respond(requestId: string, response: RuntimeResponse): Promise<void>;
   /**
@@ -135,10 +149,26 @@ export interface ProviderSession {
    * reports it with `session.updated { planMode: false }`.
    */
   setPlanMode?(on: boolean): Promise<void>;
+  /**
+   * Release the resident process (or query) while keeping this session usable (#99): the next
+   * `send`/`compact` starts it again and resumes the same conversation from `resumeToken()`,
+   * with model, autonomy and plan state re-applied. Present exactly when
+   * `capabilities().resumable`. Resolves when no process is left (already suspended); rejects
+   * with a `busy` `ProviderSessionError` — leaving everything running — when a turn runs, an
+   * approval or question is open, a subagent run or other background work is in progress, no
+   * resume token exists yet, or a resume would drop live state the provider can't restore.
+   */
+  suspend?(): Promise<void>;
   /** Close the session and end `events`. Idempotent. */
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */
   resumeToken(): string | undefined;
+}
+
+/** Options for `ProviderSession.compact`. */
+export interface CompactOptions {
+  /** Summarize keeping what this names; only sent where `capabilities().compactFocus`. */
+  focus?: string;
 }
 
 /** A mid-session model/effort change (`session.configure`). Absent keys stay unchanged. */
@@ -146,6 +176,11 @@ export interface SessionConfigChange {
   model?: string | null;
   effort?: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /**
+   * Whether the new model is known to may train (#10, #94): sent with a model change so the
+   * session's policy rechecks it from the next turn instead of keeping the label from open.
+   */
+  modelMayTrain?: boolean;
 }
 
 /**

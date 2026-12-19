@@ -85,6 +85,10 @@ The **MCP servers** tab lists every server each provider will load, by scope, in
 
 Every change shows its diff first.
 
+### Start from a preset
+
+**Add server** can start from a known server instead of an empty form. **Claude in Chrome** fills in the stdio bridge Claude Code ships to its Chrome extension, `claude --claude-in-chrome-mcp`, saved under the name `chrome`: Claude Code reserves `claude-in-chrome` for its own copy and skips a configured server with that name. CodeDen writes only that entry. The extension is yours to install and connect, and Claude Code must be signed in to a Claude account (an API key keeps Chrome integration off); it registers the browser's native-messaging host the first time Chrome integration is enabled. Review the values, **Test** the connection, then save.
+
 ### Test a server
 
 **Test** (the plug icon on a server's row, or the **Test** button in the add/edit dialog) checks that a server works before an agent needs it. The dialog tests the values in the form, so you can try a server before you save it. The test runs in the runner, next to your code:
@@ -95,7 +99,15 @@ Every change shows its diff first.
 
 CodeDen runs the MCP `initialize` handshake and `tools/list` (every page, up to 100), then shows whether it connected, the server's name and version, how many tools it offers with their names, and how long it took. A server with more pages than that shows "more than N tools". If it fails, you see where it stopped (starting, the handshake or listing tools), the error, and the end of the server's error output, which usually names the real problem: a missing package, a missing API key, a typo in the command. A test gives up after 60 seconds, which leaves time for a first `npx` download.
 
-The test can't sign in to servers that need an OAuth login. A `401` says so; sign in from the agent's own CLI instead.
+The test can't sign in to servers that need an OAuth login. A `401` says so; sign in from the agent's own CLI instead. A successful test also caches the server's tool listing in the runner, keyed by its command, arguments, environment and working folder — the explicit load that lazy startup below builds on.
+
+### Lazy startup and output budgets
+
+Where CodeDen owns an MCP server's lifecycle — the servers it injects into a session on a provider that declares `mcpLazyStart` — the runner starts the server only when a session first calls one of its tools. Until then, listing its tools costs no process: the cached listing from your **Test** (or from an earlier run) answers it. Once started, a server stops after five idle minutes or when its session ends, like an idle OpenCode server.
+
+Tool results through such a server are capped before they reach the agent: a text block longer than 32,000 characters is cut (never mid-character), a whole result longer than 262,144 characters — images and structured content count too — is replaced by the notice alone, and either way the result starts with a notice naming the file that holds the full output. The transcript links that file as a downloadable artifact in the same turn; the link is only made when the host's own manifest beside the file vouches for its bytes, so a server's output text alone can't make CodeDen store an arbitrary file. The agent can read the rest at that path whenever it needs it. The cached listing is keyed by this runner and the server's command, arguments, environment and folder: change any of those and it's a miss, **Test** again to re-warm it, and listings survive restarts until refreshed.
+
+Claude Code, Codex, OpenCode and the Cursor and Antigravity agents load their MCP servers from their own config files and start them themselves, so for their servers nothing changes: they start with the session and their results arrive in full. **What's loaded** still lists every configured server either way; it says what is configured for the session, not whether a process happens to be running right now.
 
 ## Hooks
 

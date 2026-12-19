@@ -1,6 +1,10 @@
 import {
   ArchiveSessionResponse,
   ConflictRecord,
+  CrossProjectChangePreview,
+  CrossProjectChangeResult,
+  DeleteGroupMemoryEntryResponse,
+  DeleteProjectGroupResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
@@ -9,9 +13,15 @@ import {
   GithubPrDiff,
   GithubPrsResponse,
   GithubSyncStatus,
+  GroupMemoryEntriesResponse,
+  GroupMemoryEntry,
+  IncomeGoalProgress,
   MergePrResponse,
   Notice,
   Overview,
+  ProjectGroup,
+  ProjectGroupStatus,
+  ProjectGroupsResponse,
   ProjectStatus,
   ResolveConflictResponse,
   RoleMessageResponse,
@@ -20,10 +30,13 @@ import {
   SendOnceBatchesResponse,
   SendOncePreview,
   SendOnceResult,
+  SendWorkQueueItemToPmResponse,
   Session,
   SessionGithubResponse,
   StartFreshRoleResponse,
+  StartWorkQueueFactoryItemResponse,
   TriageIssueResult,
+  WorkQueueResponse,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "./client";
 import type { GithubApi, OrchestrationApi, OrchestrationRole } from "./feature-apis";
@@ -74,6 +87,91 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
       get("/orchestration/orchestrator/send-once", (v) => SendOnceBatchesResponse.parse(v)),
     sendOnceBatch: (batchId) =>
       get(`/orchestration/orchestrator/send-once/${enc(batchId)}`, (v) => SendOnceBatch.parse(v)),
+    incomeGoal: () =>
+      get("/orchestration/orchestrator/income-goal", (v) => IncomeGoalProgress.parse(v)),
+    setIncomeGoal: (req) =>
+      http.call("PUT", "/orchestration/orchestrator/income-goal", req, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    updateIncomeFigure: (req) =>
+      post("/orchestration/orchestrator/income-goal/figure", req, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    clearIncomeFigure: () =>
+      http.call("DELETE", "/orchestration/orchestrator/income-goal/figure", undefined, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    clearIncomeGoal: () =>
+      http.call("DELETE", "/orchestration/orchestrator/income-goal", undefined, (v) =>
+        IncomeGoalProgress.parse(v),
+      ),
+    projectGroups: () =>
+      get("/orchestration/project-groups", (v) => ProjectGroupsResponse.parse(v)),
+    createProjectGroup: (request) =>
+      post("/orchestration/project-groups", request, (v) => ProjectGroup.parse(v)),
+    updateProjectGroup: (groupId, patch) =>
+      http.call("PATCH", `/orchestration/project-groups/${enc(groupId)}`, patch, (v) =>
+        ProjectGroup.parse(v),
+      ),
+    deleteProjectGroup: (groupId) =>
+      http.call("DELETE", `/orchestration/project-groups/${enc(groupId)}`, undefined, (v) =>
+        DeleteProjectGroupResponse.parse(v),
+      ),
+    addProjectToGroup: (groupId, projectId) =>
+      post(`/orchestration/project-groups/${enc(groupId)}/projects`, { projectId }, (v) =>
+        ProjectGroup.parse(v),
+      ),
+    removeProjectFromGroup: (groupId, projectId) =>
+      http.call(
+        "DELETE",
+        `/orchestration/project-groups/${enc(groupId)}/projects/${enc(projectId)}`,
+        undefined,
+        (v) => ProjectGroup.parse(v),
+      ),
+    projectGroupStatus: (groupId) =>
+      get(`/orchestration/project-groups/${enc(groupId)}/status`, (v) =>
+        ProjectGroupStatus.parse(v),
+      ),
+    projectGroupMemory: (groupId) =>
+      get(`/orchestration/project-groups/${enc(groupId)}/memory`, (v) =>
+        GroupMemoryEntriesResponse.parse(v),
+      ),
+    stageGroupMemory: (groupId, request) =>
+      post(`/orchestration/project-groups/${enc(groupId)}/memory`, request, (v) =>
+        GroupMemoryEntry.parse(v),
+      ),
+    updateGroupMemoryEntry: (groupId, entryId, text) =>
+      http.call(
+        "PATCH",
+        `/orchestration/project-groups/${enc(groupId)}/memory/${enc(entryId)}`,
+        { text },
+        (v) => GroupMemoryEntry.parse(v),
+      ),
+    decideGroupMemoryEntry: (groupId, entryId, decision) =>
+      post(
+        `/orchestration/project-groups/${enc(groupId)}/memory/${enc(entryId)}/decide`,
+        { decision },
+        (v) => GroupMemoryEntry.parse(v),
+      ),
+    deleteGroupMemoryEntry: (groupId, entryId) =>
+      http.call(
+        "DELETE",
+        `/orchestration/project-groups/${enc(groupId)}/memory/${enc(entryId)}`,
+        undefined,
+        (v) => DeleteGroupMemoryEntryResponse.parse(v),
+      ),
+    previewCrossProjectChange: (groupId, brief) =>
+      post(
+        `/orchestration/project-groups/${enc(groupId)}/cross-project-change/preview`,
+        { brief },
+        (v) => CrossProjectChangePreview.parse(v),
+      ),
+    sendCrossProjectChange: (groupId, previewId, parts) =>
+      post(
+        `/orchestration/project-groups/${enc(groupId)}/cross-project-change`,
+        { previewId, parts },
+        (v) => CrossProjectChangeResult.parse(v),
+      ),
   };
 }
 
@@ -83,6 +181,17 @@ export function httpGithubApi(http: Fetcher): GithubApi {
   const project = (id: string) => `/projects/${enc(id)}/github`;
   return {
     connection: () => get("/github/connection", (v) => GithubConnection.parse(v)),
+    workQueue: (q = {}) =>
+      get(
+        `/github/work-queue${qs({ kind: q.kind, projectId: q.projectId, label: q.label, olderThanDays: typeof q.olderThanDays === "number" ? q.olderThanDays : undefined, cursor: q.cursor, limit: typeof q.limit === "number" ? q.limit : undefined })}`,
+        (v) => WorkQueueResponse.parse(v),
+      ),
+    sendToPm: (req) =>
+      post(`/github/work-queue/send-to-pm`, req, (v) => SendWorkQueueItemToPmResponse.parse(v)),
+    startFactoryItem: (req) =>
+      post(`/github/work-queue/start-factory-item`, req, (v) =>
+        StartWorkQueueFactoryItemResponse.parse(v),
+      ),
     issues: (id, state = "open") =>
       get(`${project(id)}/issues${qs({ state })}`, (v) => GithubIssuesResponse.parse(v)),
     prs: (id, state = "open") =>
@@ -103,7 +212,12 @@ export function httpGithubApi(http: Fetcher): GithubApi {
 
 type SessionAndConflictApi = Pick<
   CodeDenClient,
-  "updateSession" | "archiveSession" | "unarchiveSession" | "listConflicts" | "resolveConflict"
+  | "updateSession"
+  | "archiveSession"
+  | "unarchiveSession"
+  | "cancelWorktreeRemoval"
+  | "listConflicts"
+  | "resolveConflict"
 >;
 
 /** `PATCH /api/sessions/:id` and `/api/conflicts` (§8.4). */
@@ -115,6 +229,8 @@ export function httpSessionConflictApi(http: Fetcher): SessionAndConflictApi {
       http.post(`/sessions/${enc(id)}/archive`, opts ?? {}, (v) => ArchiveSessionResponse.parse(v)),
     unarchiveSession: (id) =>
       http.post(`/sessions/${enc(id)}/unarchive`, {}, (v) => Session.parse(v)),
+    cancelWorktreeRemoval: (id) =>
+      http.post(`/sessions/${enc(id)}/worktree-cleanup/cancel`, {}, (v) => Session.parse(v)),
     listConflicts: (q = {}) =>
       http.get(`/conflicts${qs(q)}`, (v) => ConflictRecord.array().parse(v)),
     resolveConflict: (id, request) =>

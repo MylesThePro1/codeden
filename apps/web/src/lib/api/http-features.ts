@@ -6,6 +6,8 @@ import {
   type AgentConfigLocator,
   AgentConfigWriteResponse,
   AgentSkillListResponse,
+  AppTestRunResponse,
+  AppTestRunsResponse,
   BrowserNavigateResponse,
   BrowserOpenResponse,
   BrowserTabResponse,
@@ -17,9 +19,13 @@ import {
   ImageTestResponse,
   LoadedAgentConfig,
   LocalSttStatus,
+  LocalTtsStatus,
   McpServerListResponse,
   McpServerTestResult,
   McpServerWriteResponse,
+  RouterListResponse,
+  RouterResponse,
+  RouterTestResult,
   SecretsStatus,
   SkillSwitchDiff,
   SkillSwitchResponse,
@@ -28,7 +34,14 @@ import {
   VoiceListResponse,
 } from "@codeden/contracts";
 import { openBrowserSocket } from "./browser-channel";
-import type { AgentConfigApi, BrowserApi, ImagesApi, SecretsApi, VoiceApi } from "./feature-apis";
+import type {
+  AgentConfigApi,
+  BrowserApi,
+  ImagesApi,
+  RoutersApi,
+  SecretsApi,
+  VoiceApi,
+} from "./feature-apis";
 import type { Fetcher } from "./http";
 
 const enc = encodeURIComponent;
@@ -77,6 +90,9 @@ export function httpBrowserApi(http: Fetcher, wsBase: string): BrowserApi {
       get(`/browser/dev-servers${qs({ probe: probe?.join(",") })}`, (v) =>
         DevServersResponse.parse(v),
       ),
+    runAppTest: (id, request = {}) =>
+      post(`${base(id)}/app-test`, request, (v) => AppTestRunResponse.parse(v)),
+    appTests: (id) => get(`${base(id)}/app-tests`, (v) => AppTestRunsResponse.parse(v)),
   };
 }
 
@@ -169,6 +185,21 @@ export function httpVoiceApi(http: Fetcher): VoiceApi {
       http.call("DELETE", `/voice/local/models/${enc(id)}`, undefined, (v) =>
         LocalSttStatus.parse(v),
       ),
+    localTtsStatus: () => http.get("/voice/tts-local", (v) => LocalTtsStatus.parse(v)),
+    downloadLocalTtsModel: (id) =>
+      http.post(`/voice/tts-local/models/${enc(id)}/download`, undefined, (v) =>
+        LocalTtsStatus.parse(v),
+      ),
+    deleteLocalTtsModel: (id) =>
+      http.call("DELETE", `/voice/tts-local/models/${enc(id)}`, undefined, (v) =>
+        LocalTtsStatus.parse(v),
+      ),
+    localTts: (req, signal) =>
+      http.raw("POST", "/tts/local", {
+        body: JSON.stringify(req),
+        contentType: "application/json",
+        signal,
+      }),
   };
 }
 
@@ -182,5 +213,19 @@ export function httpSecretsApi(http: Fetcher): SecretsApi {
     async remove(key) {
       await http.call("DELETE", `/secrets/${enc(key)}`);
     },
+  };
+}
+
+/** `/api/routers`: the user's OpenAI-compatible routers and their keychain-backed keys. */
+export function httpRoutersApi(http: Fetcher): RoutersApi {
+  return {
+    list: () => http.get("/routers", (v) => RouterListResponse.parse(v)),
+    create: (input) => http.post("/routers", input, (v) => RouterResponse.parse(v)),
+    update: (id, input) =>
+      http.call("PATCH", `/routers/${enc(id)}`, input, (v) => RouterResponse.parse(v)),
+    async remove(id) {
+      await http.call("DELETE", `/routers/${enc(id)}`);
+    },
+    test: (id) => http.post(`/routers/${enc(id)}/test`, {}, (v) => RouterTestResult.parse(v)),
   };
 }

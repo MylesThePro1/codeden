@@ -51,6 +51,12 @@ export interface SecurityOptions {
   publicPaths?: ReadonlySet<string>;
   /** Paths that only this machine may reach, even with network access on (404 to others). */
   loopbackOnlyPaths?: ReadonlySet<string>;
+  /**
+   * Paths that authenticate with their own bearer token instead of the install token (the
+   * remote agent MCP endpoint, #176). `Host`/`Origin` checks and the network rules still
+   * apply; the handler decides who may call it.
+   */
+  selfAuthenticatedPaths?: ReadonlySet<string>;
   /** Network access; omitted means loopback only. */
   remote?: RemoteAuth;
 }
@@ -222,6 +228,8 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
     if (remote) return remoteGate(c, next, opts);
 
     if (opts.publicPaths?.has(c.req.path) || PWA_FILES.has(c.req.path)) return next();
+    // Its own bearer token is the only credential it takes (never the install token).
+    if (opts.selfAuthenticatedPaths?.has(c.req.path)) return next();
     if (AUTH_PATHS.has(c.req.path)) return next();
 
     const queryToken = c.req.query("token");
@@ -256,6 +264,17 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
   };
 }
 
+/**
+ * Is `path` listed as loopback-only? An entry covers itself and everything under it
+ * (`/api/remote-agents` covers `/api/remote-agents/tokens/<id>`).
+ */
+export function isLoopbackOnly(paths: ReadonlySet<string> | undefined, path: string): boolean {
+  if (!paths) return false;
+  if (paths.has(path)) return true;
+  for (const entry of paths) if (path.startsWith(`${entry}/`)) return true;
+  return false;
+}
+
 /** Remote peers: loopback-only paths are hidden, everything else needs a session. */
 async function remoteGate(
   c: Context,
@@ -263,7 +282,12 @@ async function remoteGate(
   opts: SecurityOptions,
 ): Promise<Response | undefined> {
   const path = c.req.path;
-  if (opts.loopbackOnlyPaths?.has(path)) return c.text("Not found", 404);
+  if (isLoopbackOnly(opts.loopbackOnlyPaths, path)) return c.text("Not found", 404);
+  // The remote agent endpoint checks its own scoped token (and its policy) instead.
+  if (opts.selfAuthenticatedPaths?.has(path)) {
+    await next();
+    return;
+  }
   if (path === "/api/health" || AUTH_PATHS.has(path) || PWA_FILES.has(path)) {
     await next();
     return;

@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathKey } from "@codeden/contracts";
 import { currentFolderLength } from "./current-folder";
 import { fromDevicePath } from "./device-paths";
 import type { ShellDialect } from "./shell-builder";
@@ -64,11 +65,24 @@ export interface PathContext {
    */
   codedenHome?: string;
   /**
+   * Managed workspaces roots outside `<home>/wt` (#172, `SessionOptions.
+   * codedenWorktreeRoots`): sibling worktrees there get the same allowance as
+   * under `<home>/wt` (`./codeden-home`'s `inWorktrees`).
+   */
+  codedenWorktreeRoots?: readonly string[];
+  /**
    * The session's own artifacts folder in CodeDen's home (`SessionOptions.artifactsDir`,
    * `<home>/artifacts/<session id>`): its screenshots and pasted images. A call that only reads
    * may read there freely (`./codeden-home`'s `forReading`); writes and deletes there still ask.
    */
   artifactsDir?: string;
+  /**
+   * True when the session's model is known to may train on what it is sent
+   * (`SessionOptions.modelMayTrain`, #10, #94): another session's worktree under the home
+   * then gets no allowance at Full (`./codeden-home`'s `inWorktrees`). The session's own
+   * folders are unaffected.
+   */
+  modelMayTrain?: boolean;
   /**
    * Set by `forReading` (`./codeden-home`) on the context of a call that only reads: the session's
    * own artifacts folder then counts as one of its own folders in CodeDen's home.
@@ -108,17 +122,19 @@ function tempRootsOf(ctx: PathContext): readonly string[] {
 
 /**
  * Home variables. Matched in any case: PowerShell's `$home` is the home directory too. PowerShell
- * also writes `$env:X` in braces, `${env:X}`.
+ * also writes `$env:X` in braces, `${env:X}`. The lookahead also allows trailing dots and spaces
+ * before the separator (`$env:CODEDEN_HOME.\codeden.db` is the home on Windows, where Win32
+ * strips them; without it the variable stayed unexpanded and the path read as any other (#94 review)).
  */
 const HOME_VARS =
-  /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$\{env:USERPROFILE\}|%USERPROFILE%)(?=$|[\\/])/i;
+  /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$\{env:USERPROFILE\}|%USERPROFILE%)(?=[. ]*(?:$|[\\/]))/i;
 /**
  * Temp variables. Shell names are case-sensitive, so `$tmp` (a common name for what `mktemp`
  * printed) is not the temp directory; PowerShell's and cmd's names are not.
  */
 const TEMP_VARS = [
-  /^(\$TMPDIR|\$\{TMPDIR\}|\$TEMP|\$\{TEMP\}|\$TMP|\$\{TMP\})(?=$|[\\/])/,
-  /^(\$env:TEMP|\$env:TMP|\$\{env:TEMP\}|\$\{env:TMP\}|%TEMP%|%TMP%)(?=$|[\\/])/i,
+  /^(\$TMPDIR|\$\{TMPDIR\}|\$TEMP|\$\{TEMP\}|\$TMP|\$\{TMP\})(?=[. ]*(?:$|[\\/]))/,
+  /^(\$env:TEMP|\$env:TMP|\$\{env:TEMP\}|\$\{env:TMP\}|%TEMP%|%TMP%)(?=[. ]*(?:$|[\\/]))/i,
 ];
 /**
  * CodeDen's home variable: case-sensitive in POSIX shells only. Agents don't inherit it
@@ -126,8 +142,8 @@ const TEMP_VARS = [
  * CodeDen's home.
  */
 const CODEDEN_HOME_VARS = [
-  /^(\$CODEDEN_HOME|\$\{CODEDEN_HOME\})(?=$|[\\/])/,
-  /^(\$env:CODEDEN_HOME|\$\{env:CODEDEN_HOME\}|%CODEDEN_HOME%)(?=$|[\\/])/i,
+  /^(\$CODEDEN_HOME|\$\{CODEDEN_HOME\})(?=[. ]*(?:$|[\\/]))/,
+  /^(\$env:CODEDEN_HOME|\$\{env:CODEDEN_HOME\}|%CODEDEN_HOME%)(?=[. ]*(?:$|[\\/]))/i,
 ];
 
 /**
@@ -153,7 +169,8 @@ function expand(target: string, ctx: PathContext): string {
   const here = hereLength(value, ctx);
   if (here > 0) value = (ctx.dir ?? ctx.cwd) + value.slice(here);
   const home = homeOf(ctx);
-  if (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) {
+  // `~`, `~/…`, and the trailing-dot/space spellings (`~.\…` is the home on Windows too, #94 review).
+  if (/^~(?=$|[\\/]|[. ]+(?:$|[\\/]))/.test(value)) {
     value = home + value.slice(1);
   }
   value = value.replace(HOME_VARS, home);
@@ -251,7 +268,9 @@ function climbsOut(rel: string): boolean {
 
 function relative(root: string, target: string, ctx: PathContext): string {
   const p = pathApi(ctx);
-  const norm = (s: string) => (isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s));
+  // `pathKey` folds case exactly where this comparison did (Windows only) and leaves POSIX
+  // paths as they are; it also settles separators and `.`/`..` the same way `resolve` does.
+  const norm = (s: string) => pathKey(p.resolve(s), { platform: ctx.platform });
   return p.relative(norm(root), norm(target));
 }
 
@@ -267,15 +286,6 @@ export interface ProviderPath {
   /** The filesystem path, for a `FileSystem::` path and the `Temp:` drive. */
   path?: string;
 }
-
-/** PowerShell drives (and providers) that only hold the running shell's own state. */
-export const SHELL_DRIVES: ReadonlySet<string> = new Set([
-  "env",
-  "environment",
-  "variable",
-  "function",
-  "alias",
-]);
 
 /**
  * A path that doesn't depend on the current location: a drive letter (`C:`), a UNC path, the

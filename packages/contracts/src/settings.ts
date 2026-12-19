@@ -1,8 +1,21 @@
 import { z } from "zod";
-import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { AcpAgentSettings } from "./acp-agents";
+import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
+import { IncomeGoal } from "./income-goal";
+import {
+  DEFAULT_ATTACHMENT_LIMIT_MB,
+  DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  MAX_ATTACHMENT_LIMIT_MB,
+  MAX_ATTACHMENT_TOTAL_LIMIT_MB,
+} from "./input";
+import { MemoryFlushSettings } from "./memory";
+import { TaskRoutingSettings } from "./model-providers";
+import { RouterConfig } from "./routers";
+import { SavedTranscriptSearches } from "./search";
+import { AppearanceSettings } from "./theme";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
-import { DictationEngine, WhisperModelId } from "./voice-api";
+import { DictationEngine, KokoroModelId, WhisperModelId } from "./voice-api";
 
 /** `auto` lets CodeDen pick the first ready provider (Claude, then Codex, then OpenCode). */
 export const ProviderChoice = z.union([z.literal("auto"), ProviderId]);
@@ -26,6 +39,9 @@ export type ReadAloudContent = z.infer<typeof ReadAloudContent>;
 export const READ_ALOUD_SUMMARY_MAX_CHARS = 220;
 /** Safety cap on `full` read-aloud (roughly five minutes of speech). */
 export const READ_ALOUD_FULL_MAX_CHARS = 5_000;
+/** Speech rates offered for reading a message aloud on demand (§11.3). */
+export const MANUAL_READ_ALOUD_MIN_RATE = 0.75;
+export const MANUAL_READ_ALOUD_MAX_RATE = 2;
 
 /**
  * Cut already-plain text to whole sentences within `maxChars`: as many leading sentences as fit,
@@ -120,6 +136,17 @@ const CustomModelList = z
     message: "Custom model ids must be unique",
   });
 
+/** The most turns `Settings.sessions.maxActiveTurns` takes as a number. */
+export const ACTIVE_TURNS_MAX = 64;
+
+/**
+ * The languages the web UI can be shown in. `en` is the base language and the fallback for
+ * every string a translation doesn't cover yet; `pt-BR` is the first extra language, whose
+ * catalog the web app loads on demand.
+ */
+export const UiLanguage = z.enum(["en", "pt-BR"]);
+export type UiLanguage = z.infer<typeof UiLanguage>;
+
 /**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
@@ -127,15 +154,28 @@ const CustomModelList = z
  */
 export const Settings = z.object({
   schemaVersion: z.literal(1).default(1),
-  appearance: z
-    .object({
-      theme: z.enum(["system", "dark", "light"]).default("dark"),
-    })
-    .prefault({}),
+  /** Light/dark mode, the theme of each mode, custom themes (see `theme.ts`) and the language. */
+  appearance: AppearanceSettings.extend({
+    /**
+     * The web UI's language. The web app uses the browser's language as its initial
+     * default only; once the user picks one, this saved value wins.
+     */
+    language: UiLanguage.default("en"),
+  }).prefault({}),
   /** Default autonomy level (§11.2), overridable per project and session. */
   autonomy: z
     .object({
       default: AutonomyLevel.default("auto"),
+    })
+    .prefault({}),
+  /**
+   * Gitea/Forgejo instances whose remotes count as forge projects (§9), besides the public
+   * instances CodeDen knows (`gitea.com`, `codeberg.org`). Entries are URL authorities:
+   * `git.example.com`, or `git.example.com:3000` for a non-default port.
+   */
+  gitea: z
+    .object({
+      hosts: z.array(z.string().trim().min(1)).default([]),
     })
     .prefault({}),
   providers: z
@@ -151,16 +191,62 @@ export const Settings = z.object({
        */
       autoSwitchOnLimit: z.boolean().default(true),
       /**
+       * Automatic model health checks (#80): a model that failed (usage limit or unavailable
+       * endpoint) is benched, probed cheaply once its cooldown expires, and a working higher
+       * model in the role's ordered list takes the session back at a turn boundary, after a
+       * minimum dwell on the current model. Off: no probing and no switching back up this way
+       * (the down-switch above still applies, and a role still returns once a usage limit
+       * resets). Health never overrides the data policy, per-model limits or read-only gates.
+       */
+      autoHealthSwitch: z.boolean().default(true),
+      /**
        * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
        * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
        * them, and starting a session on one is refused. Sessions already on one keep working.
+       *
+       * Antigravity CLI starts off: it reads a repository's own agent config, so a person turns
+       * it on once they mean to use it (Settings → Providers, or removing it from this list).
        */
-      disabled: z.array(ProviderId).default([]),
+      disabled: z.array(ProviderId).default(["antigravity"]),
+      /**
+       * Whether an agent CLI may use a repository's own agent config (`.agents/settings.json`,
+       * `.agents/hooks.json`, `.agents/mcp_config.json`): those can change its permissions, run
+       * hooks and start MCP servers, and anyone who can commit to the repository chooses them.
+       * Off: a session doesn't start in a workspace that has one, and the message names the
+       * files and how to allow it. On: the agent CLI reads them as it would.
+       */
+      repositoryAgentConfig: z.boolean().default(false),
+      /** The Models.dev catalog used to suggest models for a provider. */
+      catalog: z
+        .object({
+          url: z.url().default("https://models.dev/api.json"),
+          /** How old the cached catalog may be before it is labelled stale (refreshed on request). */
+          ttlHours: z.int().min(1).max(720).default(24),
+        })
+        .prefault({}),
+      /**
+       * Routing by task complexity (design shape): rules that name a full model for a kind of
+       * task. Nothing routes yet; when it does, it must use an existing rail with bounded cost.
+       */
+      taskRouting: TaskRoutingSettings,
+      /**
+       * ACP agents the user registered (Settings → Providers): each one appears as a provider
+       * driven by CodeDen's generic ACP client. Only command lines and env var names are here;
+       * their values live in the OS keychain (`AcpAgentSetting`).
+       */
+      acpAgents: AcpAgentSettings.default([]),
       /**
        * A project's own ordered model lists, by project id: they replace the role's list for
        * that project's sessions (the orchestrator has none: it belongs to no project).
        */
       projectModels: z.record(z.string(), ProjectRoleModels).default({}),
+      /**
+       * Routers the user added (FreeLLMAPI, 9Router, LiteLLM…): OpenAI-compatible endpoints
+       * offered through OpenCode as custom providers, so their models appear as
+       * `<router>/<model>` ids. Non-secret: each API key lives in the OS keychain
+       * (`router.<id>.apiKey`). The last model list is kept here while a router is unreachable.
+       */
+      routers: z.array(RouterConfig).default([]),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */
@@ -241,8 +327,20 @@ export const Settings = z.object({
       readAloud: z
         .object({
           enabled: z.boolean().default(false),
-          engine: z.enum(["browser", "elevenlabs"]).default("browser"),
+          /**
+           * `browser`: the browser's speech voices; `local`: Kokoro running on the CodeDen
+           * server's CPU (downloaded on demand, offline); `elevenlabs`: the cloud proxy.
+           */
+          engine: z.enum(["browser", "local", "elevenlabs"]).default("browser"),
+          /** Browser or ElevenLabs voice id (Kokoro keeps its own in `local.voice`). */
           voice: z.string().nullable().default(null),
+          /** Local Kokoro (§11.3): which downloaded model and voice read aloud. */
+          local: z
+            .object({
+              model: KokoroModelId.default("kokoro-v1.0"),
+              voice: z.string().min(1).max(40).default("af_heart"),
+            })
+            .prefault({}),
           /** What gets read when a turn finishes (§11.3); see `ReadAloudContent`. */
           content: ReadAloudContent.default("summary"),
           /**
@@ -252,6 +350,24 @@ export const Settings = z.object({
           announceSpeaker: z.boolean().default(true),
           onlyWhenUnfocused: z.boolean().default(false),
           quietHours: QuietHours.nullable().default(null),
+        })
+        .prefault({}),
+      /**
+       * Reading one assistant message aloud on demand, from its Read aloud action (§11.3).
+       * Independent of `readAloud.enabled`: it always speaks the whole message (chunked, never
+       * capped or summarised) with local Kokoro or a verified on-device browser voice, never a cloud engine.
+       */
+      manualReadAloud: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** Speech rate, 1 is normal speed. */
+          rate: z
+            .number()
+            .min(MANUAL_READ_ALOUD_MIN_RATE)
+            .max(MANUAL_READ_ALOUD_MAX_RATE)
+            .default(1),
+          /** Leave fenced code blocks out of what is read. */
+          skipCode: z.boolean().default(true),
         })
         .prefault({}),
     })
@@ -330,6 +446,13 @@ export const Settings = z.object({
       boxDeviceLogin: z.boolean().default(false),
       retireBranches: z.boolean().default(false),
       branchDays: z.int().min(1).max(3650).default(30),
+      /**
+       * Folder new session workspaces are created in (#172), typically a Dev
+       * Drive on Windows. Null (default): `<home>/wt`. `CODEDEN_WORKTREES`
+       * wins over this setting when set. Existing workspaces stay where they
+       * are either way; both folders are managed until the old one is empty.
+       */
+      directory: z.string().min(1).max(4096).nullable().default(null),
     })
     .prefault({}),
   /** Machine-wide limits shared by every project (§8.4). */
@@ -345,8 +468,9 @@ export const Settings = z.object({
     })
     .prefault({}),
   /**
-   * What CodeDen does by itself for agent sessions the user started (work started by a PM, the
-   * orchestrator or an automation is followed up by the PM instead).
+   * Agent sessions: how many run at once, and what CodeDen does by itself for the ones the user
+   * started (work started by a PM, the orchestrator or an automation is followed up by the PM
+   * instead).
    */
   sessions: z
     .object({
@@ -356,15 +480,100 @@ export const Settings = z.object({
        */
       prFeedback: z.boolean().default(true),
       /**
+       * Fix merge conflicts automatically when a merge is attempted: clicking Merge on a
+       * conflicting pull request, or a merge GitHub refuses for conflicts, starts its one
+       * merge-fix session (or rejoins the session already on its branch), which merges the
+       * base branch, resolves the conflicts and pushes. Every dispatch starts an agent
+       * session, which costs provider usage like any other turn. Off: the merge is attempted
+       * as before and GitHub's refusal is shown; conflicts are resolved by hand. The
+       * factory's own conflict repair is part of its merge checks and is unaffected.
+       */
+      autoMergeFix: z.boolean().default(true),
+      /**
        * Continue an agent session by itself after a turn fails for a passing reason: an
        * overloaded API or dropped connection (after 20 s, 90 s and 5 min, then it gives up) or
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.
        */
       autoRetry: z.boolean().default(true),
+      /**
+       * The most agent turns running at once across every project and runner (#3), or `auto`:
+       * as many as free memory and processor cores allow. The orchestrator and project
+       * managers stay outside it. A turn that can't take a slot waits, oldest first, and says
+       * why and its place in line.
+       */
+      maxActiveTurns: z
+        .union([z.literal("auto"), z.int().min(1).max(ACTIVE_TURNS_MAX)])
+        .default("auto"),
+      /**
+       * Minutes an idle provider session's process is kept before the runner suspends it (#99):
+       * the process ends, the conversation resumes from its token on the next message. 0 turns
+       * suspension off entirely. Applies to sessions as they open or resume.
+       */
+      providerIdleSuspendMinutes: z.int().min(0).max(1440).default(15),
+      /**
+       * Roles whose sessions are never suspended (#99): the orchestrator and PMs are the control
+       * plane, so their processes stay resident by default.
+       */
+      providerIdleSuspendExemptRoles: z.array(Role).default(["orchestrator", "pm"]),
+      /**
+       * Free memory (MiB) the runner keeps in reserve on its own machine (#99): below it, idle
+       * sessions are suspended longest-idle first, ahead of the minutes above. 0 turns the
+       * memory-pressure trigger off. Pushed to runners on connect.
+       */
+      providerIdleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).default(4096),
+      /**
+       * Compact a session by itself when its context grows too large (#90, §7.1 Compaction): the
+       * compaction is an ordinary turn of its own, so its cost lands in the usage ledger like any
+       * other. Both parts are off until the user sets them, so nothing changes for sessions whose
+       * settings predate this.
+       */
+      autoCompact: z
+        .object({
+          /**
+           * After a turn, compact when the context the provider last reported is at least this
+           * share of its window (a percent, 1–100). Null (default): the provider's own
+           * compaction, and CodeDen compacts only where it already did (a factory's scout rounds
+           * keep their existing rule). Set: this share replaces that rule wherever CodeDen
+           * decides when to compact.
+           */
+          thresholdPercent: z.int().min(1).max(100).nullable().default(null),
+          /**
+           * Also compact a session that has sat idle this long (minutes) — at or over the
+           * threshold above, or at any reported size when no threshold is set. Null (default):
+           * never compact an idle session by itself; an unused summary still costs tokens.
+           */
+          idleMinutes: z.int().min(1).max(1440).nullable().default(null),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+  /**
+   * Files and images attached to a message in the app. Each is uploaded on its own and streamed
+   * to disk, so the limit bounds disk use, not memory. The agent gets the stored file's path: a
+   * larger limit lets bigger files reach its tools, it doesn't widen the model's context.
+   */
+  attachments: z
+    .object({
+      /** Largest file, in MB (1024 × 1024 bytes), that one attachment may be. */
+      maxFileMb: z.int().min(1).max(MAX_ATTACHMENT_LIMIT_MB).default(DEFAULT_ATTACHMENT_LIMIT_MB),
+      /** Largest total of one message's attachments, in MB; 0 means no total limit. */
+      maxTotalMb: z
+        .int()
+        .min(0)
+        .max(MAX_ATTACHMENT_TOTAL_LIMIT_MB)
+        .default(DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB),
     })
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** The pre-compaction memory flush (#84); off until the owner turns it on. */
+  memoryFlush: MemoryFlushSettings.prefault({}),
+  /** Transcript search (§13): the searches the user saved to re-run. */
+  search: z
+    .object({
+      saved: SavedTranscriptSearches.default([]),
+    })
+    .prefault({}),
   /** Master switch; individual automations are still off by default (§10). */
   automations: z
     .object({
@@ -405,6 +614,12 @@ export const Settings = z.object({
       nativeBrowser: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * The Control page income goal (#37): the owner's target and the latest figure they pasted
+   * from their source. Non-secret (amounts and a source name, never a credential), changed
+   * only through the owner's HTTP endpoints; no agent tool reaches it.
+   */
+  incomeGoal: IncomeGoal.prefault({}),
   /** First-run setup (§14): set once the user finishes the detection checklist. */
   setup: z
     .object({

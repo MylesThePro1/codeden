@@ -50,6 +50,8 @@ const capabilities: ProviderCapabilities = {
   modelSpeed: true,
   mcp: true,
   skills: true,
+  // Where Codex reads a repository's skills.
+  skillDirs: [".agents/skills"],
   // Approval and sandbox policy are per turn (`turn/start` overrides): changes wait for it.
   liveAutonomy: false,
   readOnly: true,
@@ -57,12 +59,21 @@ const capabilities: ProviderCapabilities = {
   vendorHistory: true,
   // `thread/compact/start` runs a compaction turn on the thread.
   compact: true,
+  // A root turn's end records its fork point (its Codex turn id), so it can be rewound to.
+  rewind: true,
   // `mcpServer/startupStatus/updated` reports each server's startup for the thread.
   mcpStatus: true,
   // `hook/started` and `hook/completed` show as `hook_run` items.
   hookRuns: true,
   // `developerInstructions` goes with `thread/start` and `thread/resume` alike.
   systemPrompt: true,
+  // A new app-server unarchives and resumes the archived thread (#99); sessions whose agent
+  // spawned sub-agents are left hosted, as `park` leaves their threads loaded.
+  resumable: true,
+  // The utility model makes a minimal tool-less request to a named model (#80).
+  healthProbe: "one-shot",
+  // Sessions reach CodeDen's MCP tools, so `run_background` is available (runner-owned trees).
+  backgroundShell: true,
 };
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";

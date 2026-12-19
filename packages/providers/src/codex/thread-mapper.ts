@@ -69,6 +69,9 @@ export interface ThreadMapperOptions {
   onTokens?: (usage: ThreadTokenUsage) => void;
 }
 
+/** Turns remembered as ended; older ones are forgotten (a late notification names a recent turn). */
+const MAX_ENDED = 200;
+
 /**
  * Translates the `codex app-server` notifications of one Codex thread (the session's own, or a
  * sub-agent's) into `AgentEvent`s on one CodeDen thread. Codex turn and item ids are used as-is
@@ -78,6 +81,8 @@ export class CodexThreadMapper {
   private current: string | undefined;
   /** The last turn CodeDen closed itself (a stop's deadline, a newer turn): Codex may still report it. */
   private closedHere: string | undefined;
+  /** Turns already closed (bounded), so a late notification for one never reopens it as running. */
+  private readonly ended = new Set<string>();
   private readonly open = new Map<string, Item>();
   private plan: { id: string; todos: Todo[] } | undefined;
   private readonly turnUsage = new CodexTurnUsage();
@@ -100,9 +105,22 @@ export class CodexThreadMapper {
     return this.current;
   }
 
-  /** Start a turn by id. Idempotent; a different running turn ends as interrupted first. */
+  /**
+   * A new app-server process, whose turn ids are its own: a turn closed on the old one can
+   * start again (no notification of the closed process can arrive after it exited).
+   */
+  forgetEndedTurns(): void {
+    this.ended.clear();
+  }
+
+  /**
+   * Start a turn by id. Idempotent; a different running turn ends as interrupted first. A turn
+   * that already ended is never reopened: a late item or hook of it would otherwise make the
+   * session busy again with no further completion to end it (its items still show in it).
+   */
   beginTurn(turnId: string): void {
     if (this.current === turnId) return;
+    if (this.ended.has(turnId)) return;
     if (this.current) this.endTurn({ type: "interrupted" }, this.current);
     this.current = turnId;
     this.o.emit({ type: "turn.started", threadId: this.threadId, turnId });
@@ -127,7 +145,8 @@ export class CodexThreadMapper {
         const item = startedItem(raw, this.o.links.names);
         if (!item || item.kind === "user_message") return;
         this.beginTurn(n.params.turnId);
-        this.open.set(item.id, item);
+        // An item of an ended turn is shown but never tracked: only its own completion may close it.
+        if (!this.ended.has(n.params.turnId)) this.open.set(item.id, item);
         this.o.onItemStarted?.(item);
         this.o.emit({ type: "item.started", ...this.ctx(n.params.turnId), item });
         return;
@@ -313,6 +332,8 @@ export class CodexThreadMapper {
   /** End the running turn with `outcome` (and, for a turn Codex completed, its fork point). */
   private close(outcome: TurnOutcome, turnId: string, forkPoint?: string): void {
     if (turnId !== this.current) return;
+    this.ended.add(turnId);
+    if (this.ended.size > MAX_ENDED) this.ended.delete(this.ended.values().next().value as string);
     const ctx = this.ctx(turnId);
     const end = { ...ctx, ...(forkPoint ? { forkPoint } : {}) };
     const ok = outcome.type === "completed";

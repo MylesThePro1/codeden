@@ -12,34 +12,53 @@ export interface OpenedSession {
 }
 
 /**
- * `session/load` the session `resumeId` when the agent can load sessions; else, or when that
- * fails, `session/new` in `cwd`. The agent replays a loaded session's history as updates
- * before it answers; the caller drops them.
+ * Resume the session `resumeId` when the agent can: `session/resume` (no history replay, the
+ * form CodeDen wants) when it supports that, else `session/load` (history replayed as updates;
+ * the caller drops it). When neither works, a new session in `cwd`. `additionalDirectories`
+ * goes only to agents that advertise it.
  */
 export async function openOrLoad(
   rpc: AcpRpc,
   opts: {
     cwd: string;
     mcpServers: AcpMcpServer[];
+    additionalDirectories?: string[];
     resumeId?: string;
+    canResume?: boolean;
     canLoad: boolean;
     label: string;
   },
 ): Promise<OpenedSession> {
-  const base = { cwd: opts.cwd, mcpServers: opts.mcpServers };
+  const base = {
+    cwd: opts.cwd,
+    mcpServers: opts.mcpServers,
+    ...(opts.additionalDirectories?.length
+      ? { additionalDirectories: opts.additionalDirectories }
+      : {}),
+  };
   let notice: string | undefined;
   if (opts.resumeId) {
-    try {
-      if (!opts.canLoad) throw new Error("the agent can't load sessions");
-      const setup = await rpc.request<AcpSessionSetup>("session/load", {
-        ...base,
-        sessionId: opts.resumeId,
-      });
-      return { sessionId: opts.resumeId, setup: setup ?? {}, resumed: true };
-    } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-      notice = `Could not resume ${opts.label} session ${opts.resumeId} (${why}); started a new one.`;
+    const attempts: { method: string; can: boolean }[] = [
+      { method: "session/resume", can: opts.canResume === true },
+      { method: "session/load", can: opts.canLoad },
+    ];
+    let failure: unknown;
+    for (const { method, can } of attempts) {
+      if (!can) continue;
+      try {
+        const setup = await rpc.request<AcpSessionSetup>(method, {
+          ...base,
+          sessionId: opts.resumeId,
+        });
+        return { sessionId: opts.resumeId, setup: setup ?? {}, resumed: true };
+      } catch (error) {
+        failure = error;
+      }
     }
+    const why = failure
+      ? `: ${failure instanceof Error ? failure.message : String(failure)}`
+      : " (the agent can't resume or load sessions)";
+    notice = `Could not resume ${opts.label} session ${opts.resumeId}${why}; started a new one.`;
   }
   const setup = (await rpc.request<AcpSessionSetup>("session/new", base)) ?? {};
   if (typeof setup.sessionId !== "string" || !setup.sessionId) {

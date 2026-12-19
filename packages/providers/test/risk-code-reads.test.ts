@@ -66,6 +66,23 @@ describe("files an interpreter's code reads", () => {
     }
   });
 
+  it("doesn't take a JSDoc opening in inline code as a glob from the root (#763)", () => {
+    const script =
+      "python3 - <<'EOF'\nfrom pathlib import Path\np = Path('src/a.ts')\np.write_text(p.read_text().replace('/** Old doc', '/** New doc'))\nEOF";
+    expect(levels(script)).toBe("-/-");
+    expect(codeden(script)).toBe(false);
+    // A real wildcard read of CodeDen's home still asks at every level.
+    expect(levels(`python3 -c "import glob; print(glob.glob('/home/me/.codeden/*'))"`)).toBe(
+      "auto/full",
+    );
+    // A plain ../x the script only rewrites as text runs at Full, like other sibling reads.
+    expect(
+      levels(
+        `node -e "const fs=require('fs');fs.writeFileSync('a.ts',fs.readFileSync('a.ts','utf8').replace('../store','./store'))"`,
+      ),
+    ).toBe("auto/-");
+  });
+
   it("ask at every level for CodeDen's own home and credentials", () => {
     for (const command of [
       ...oneLiners("/home/me/.codeden/install-token"),
@@ -195,5 +212,16 @@ describe("inlineCodePaths", () => {
 
   it("reads a long call that never closes without backtracking", () => {
     expect(inlineCodePaths(`print(${"'a'  ".repeat(40)}`)).toHaveLength(40);
+  });
+
+  it("reads wildcards as wildcards only when the code expands them (#763)", () => {
+    // A JSDoc opening in text is not a glob from the root.
+    expect(
+      inlineCodePaths(`p.write_text(p.read_text().replace('/** Old doc', '/** New doc'))`),
+    ).toEqual([]);
+    // A glob call keeps the pattern, so what it matches is still judged.
+    expect(inlineCodePaths(`import glob; print(glob.glob('/home/me/.codeden/*'))`)).toContain(
+      "/home/me/.codeden/*",
+    );
   });
 });

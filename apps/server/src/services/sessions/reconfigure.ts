@@ -1,6 +1,13 @@
-import type { AutonomyLevel, Session, UpdateSessionRequest } from "@codeden/contracts";
+import {
+  type AutonomyLevel,
+  newSessionGoal,
+  type Session,
+  type UpdateSessionRequest,
+} from "@codeden/contracts";
+import { modelTrainingOf } from "../providers/model-data-policy";
 import { type RunnerPort, runnerErrorCode } from "../runner-port";
 import { withLoopSetting } from "./checks";
+import { withGoalState } from "./goal";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
 /**
@@ -11,6 +18,8 @@ export type PendingConfig = {
   model?: string | null;
   effort?: Session["effort"];
   speed?: Session["speed"];
+  /** Whether the pending model may train (#10, #94): recomputed with every model change. */
+  modelMayTrain?: boolean;
   autonomy?: AutonomyLevel;
   planMode?: boolean;
 };
@@ -40,8 +49,8 @@ function setPending(repo: SessionRepo, id: string, change: Partial<PendingConfig
 }
 
 /**
- * `PATCH /api/sessions/:id`: update model, effort, autonomy, plan mode, the checks loop or
- * title. Every change
+ * `PATCH /api/sessions/:id`: update model, effort, autonomy, plan mode, the PR watch, the
+ * checks loop or title. Every change
  * is saved on the session (`session.updated`), so it survives a restart and later starts and
  * resumes use it.
  * - Model and effort are remembered as pending and applied right before the next turn
@@ -67,12 +76,27 @@ export async function updateSession(
     ...(change.speed !== undefined ? { speed: change.speed } : {}),
     ...(req.autonomy !== undefined ? { autonomy: req.autonomy } : {}),
     ...(req.planMode !== undefined ? { planMode: req.planMode } : {}),
+    ...(req.prWatch !== undefined ? { prWatch: req.prWatch } : {}),
     // The loop setting only: the frozen commands never change (§9 Project checks).
     ...((req.untilChecksPass !== undefined || req.checkRounds !== undefined) && s.checks
       ? { checks: withLoopSetting(s.checks, req) }
       : {}),
+    // A verified goal (#85): setting one replaces any goal; a state change pauses,
+    // resumes or stops the current one. Setting wins when both are sent.
+    ...(req.goal
+      ? { goal: newSessionGoal(req.goal, new Date().toISOString()) }
+      : req.goalState !== undefined && s.goal
+        ? { goal: withGoalState(s.goal, req.goalState) }
+        : {}),
     ...(req.title !== undefined ? { title: req.title } : {}),
   }));
+  // The new model's may-train label (#10, #94), so the live session's policy rechecks it with
+  // the model change instead of keeping the label it opened with. Sent even when false: a
+  // switch back to a safe model must clear a stale true.
+  if (req.model !== undefined) {
+    const provider = runner.providers().find((p) => p.id === session.provider);
+    change.modelMayTrain = modelTrainingOf(provider, session.model) === "may-train";
+  }
   if (Object.keys(change).length > 0) setPending(repo, id, change);
   const live: LiveConfig = {};
   if (req.autonomy !== undefined) live.autonomy = session.autonomy;

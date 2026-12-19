@@ -5,12 +5,15 @@
  */
 import { parseArgs } from "node:util";
 import { RunnerBackendId } from "@codeden/contracts";
+import { refreshProcessPath } from "@codeden/providers";
 import { startRunner } from "./runner";
 
 const { values } = parseArgs({
   options: {
     home: { type: "string" },
     fake: { type: "boolean", default: false },
+    /** Also load the second scripted provider (`fake-alt`; cross-provider tests #88). */
+    "fake-alt": { type: "boolean", default: false },
     /** Skip the real Claude Code / Codex adapters (tests that only use Fake or Replay). */
     "no-builtin": { type: "boolean", default: false },
     /** Serve a recorded fixture as the `replay` provider (repeatable). */
@@ -37,11 +40,17 @@ if (!backend.success) {
 
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 
+// A service or shortcut can start the runner without the user's PATH: pick the registry's up
+// once, before any terminal, check or agent starts with it (§14).
+const pickedUp = await refreshProcessPath();
+if (pickedUp.length > 0) log(`PATH: picked up ${pickedUp.join(", ")}`);
+
 try {
   const runner = await startRunner({
     home,
     backend: backend.data,
     enableFakeProvider: values.fake,
+    enableFakeAltProvider: values["fake-alt"],
     builtinProviders: !values["no-builtin"],
     replayFixtures: values.replay,
     openCodeExecutable: values.opencode,

@@ -18,6 +18,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 - **Plans and todos**, **subagents**, **approvals** and **questions** get their own cards. Approvals and questions are answered right in the card (or from the inbox).
 - **Subagents** run as child threads. Their card shows live status and, once the subagent finishes, what it cost and the tokens, tool calls and time it used (e.g. `≈ $0.42 · 48.2k tokens · 23 tool calls · 1m 12s`) when the provider reports them. Hover the figures for the cost per model, split into input, output, cache reads and cache writes. The cost is priced like the session's: `≈` marks an estimate from list prices, and with a subscription login it is the API-equivalent cost. It is part of the turn's cost, not added on top. Click the card to open the child thread in a side panel. Approvals raised inside a subagent surface in the parent and in the inbox.
 - Each turn's footer shows how long it worked and, where available, its cost and tokens. The session header shows the running total.
+- **Timestamps**: your message shows when you sent it, under the bubble on the right, and each turn's footer starts, at its left end, with when the agent finished, e.g. `6:49 PM (3 min ago)`; a running turn shows `started 6:49 PM (2 min ago)` beside Working. Times are in your browser's time zone and locale (12- or 24-hour as it has it), with the date on another day and the year in another year; hover one for the full date and zone. They come from the recorded events, and the "ago" part updates every minute. Tool calls carry no timestamp, and exports are unchanged.
 
 ## The composer
 
@@ -93,6 +94,16 @@ Did the agent go the wrong way a few turns ago? Hover the line under that turn's
 - **The code is as it was right after that turn**, uncommitted changes included, in a new worktree and branch.
 
 The original session is unchanged. The fork's empty transcript and **Details** say which turn it was forked from. You can fork from turns that ran in this version of CodeDen or later; for older turns, only the latest one offers it, and forking from it is the same as **Fork session**. If the agent's own record of the conversation changed since that turn (it was replaced or deleted), CodeDen says it can't fork from there and creates nothing, rather than copying the whole conversation.
+
+### Rewind in place instead
+
+Don't want a second session? Choose **Rewind…** under a turn's summary (next to **Fork from here**) and this session continues from the end of that turn:
+
+- **Code only** restores the files to how they were after that turn (its checkpoint) and keeps every message.
+- **Conversation only** keeps the files as later turns left them; the agent resumes from a copy of its conversation ending with that turn on your next message.
+- **Both** does the two together.
+
+Either way it's the same session: the later turns stay in the transcript, the event log and the usage ledger, with a `rewound` divider notice after the latest turn (naming the turn it landed on, and listing the files restored and deleted). Before you confirm a code rewind, the dialog lists what it will put back and what it will delete — files later turns created are deleted, untracked ones included — and a safety snapshot of the tree exactly as it is now is taken first, so a restore that fails partway (a file a dev server holds open, say) puts the tree back whole and tells you; that snapshot also stays in the Diff panel's checkpoint list (`Checkpoint <n>`) if a restore ever needs putting back by hand. Hand edits made after the last turn (changes no checkpoint covers) block a code rewind with their names listed: finish, commit or discard them first. An optional **Summarize, keeping…** note then compacts the conversation around what you name ("keep the auth discussion") where the provider accepts a focus for its compaction; where it doesn't, the whole conversation is summarized and the divider and the confirmation say so. The conversation options need a provider that can copy its conversation through an earlier turn (Claude and Codex do; the Fake provider does too): where it can't, they are disabled with that reason, and code-only — CodeDen's own checkpoints — still works. Like a fork, a rewind can't run while a turn runs, messages wait, or the session hasn't started; like a send, a code rewind also refuses while another active task uses the same checkout, or anything (a terminal, a process) is busy in the worktree.
 
 ## Hand a session off
 

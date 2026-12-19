@@ -74,7 +74,7 @@ export const AutomationImportPreviewItem = z.object({
   automation: AutomationDraft.nullable(),
   /** Validation error (bad YAML, unknown fields, invalid cron, ...); null when importable. */
   error: z.string().nullable(),
-  /** Runs with Full permissions: it never asks before acting. */
+  /** Runs with Full or Unrestricted permissions: it never asks before acting. */
   fullPermissions: z.boolean(),
 });
 export type AutomationImportPreviewItem = z.infer<typeof AutomationImportPreviewItem>;

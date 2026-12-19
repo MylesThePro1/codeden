@@ -36,7 +36,8 @@ export const CURSOR_AGENT: AcpAgentSpec = {
 /**
  * Honest flags (Principle 5). Approvals and the read-only level go through Cursor's permission
  * requests, decided by CodeDen's policy for every call (so autonomy changes apply live), and
- * read-only sessions also run in Cursor's read-only `ask` mode. Plan mode is Cursor's `plan`
+ * agent sessions at the read-only level also run in Cursor's read-only `ask` mode (read-only
+ * roles don't: it keeps the model from calling CodeDen's tools). Plan mode is Cursor's `plan`
  * mode with its plan approval; questions are Cursor's question requests; resume is
  * `session/load`. Not wired up: steering (ACP has no way to add input to a running prompt),
  * rollback, fork and reasoning effort (Cursor lists each effort as its own model). Images, MCP
@@ -60,6 +61,10 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: false,
   liveAutonomy: true,
   readOnly: true,
+  // Refined by `initialize` below: suspension resumes through `session/load` (#99).
+  resumable: false,
+  // Follows the reported MCP reach below, like `mcp`.
+  backgroundShell: true,
 };
 
 export interface CursorAdapterOptions {
@@ -128,8 +133,10 @@ export class CursorAdapter implements ProviderAdapter {
       ...(info && caps
         ? {
             resume: caps.loadSession === true,
+            resumable: caps.loadSession === true,
             images: caps.promptCapabilities?.image === true,
             mcp: caps.mcpCapabilities?.http === true,
+            backgroundShell: caps.mcpCapabilities?.http === true,
             subagents: agentCan(info, "subagents"),
           }
         : {}),

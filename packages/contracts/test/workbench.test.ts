@@ -4,6 +4,7 @@ import {
   DiffScope,
   EditQueuedMessageRequest,
   EventEnvelope,
+  GitPushRequest,
   QueuedMessage,
   QueuedMessageList,
   RestoreFilesRequest,
@@ -102,11 +103,28 @@ describe("workbench contracts", () => {
     roundTrip(QueuedMessageList, {
       messages: [message, { ...message, id: "n", from: "orchestrator" }],
     });
+    roundTrip(QueuedMessageList, {
+      messages: [message],
+      hold: { reason: "The runner is away", retryAt: ts, attempts: 2 },
+    });
     roundTrip(EditQueuedMessageRequest, { text: "hello instead" });
-    roundTrip(SendQueuedNowResponse, { status: "steered" });
-    // Send-now only ever steers a running turn.
-    expect(SendQueuedNowResponse.safeParse({ status: "sent" }).success).toBe(false);
+    for (const status of ["steered", "interrupted", "sent", "queued"] as const) {
+      roundTrip(SendQueuedNowResponse, { status });
+    }
+    expect(SendQueuedNowResponse.safeParse({ status: "rejected" }).success).toBe(false);
+    expect(
+      QueuedMessageList.safeParse({ messages: [], hold: { reason: "", retryAt: ts, attempts: 0 } })
+        .success,
+    ).toBe(false);
     expect(QueuedMessage.safeParse({ ...message, from: "someone" }).success).toBe(false);
+  });
+
+  it("refuses a git remote that starts with '-'", () => {
+    roundTrip(GitPushRequest, { remote: "origin", forceWithLease: true });
+    roundTrip(GitPushRequest, {});
+    for (const remote of ["--receive-pack=calc", "-o", "-"]) {
+      expect([remote, GitPushRequest.safeParse({ remote }).success]).toEqual([remote, false]);
+    }
   });
 
   it("carries runner exit reasons and the oneShot command", () => {

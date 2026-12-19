@@ -9,6 +9,7 @@ import type { SettingsStore } from "../../settings-store";
 import { errorMessage } from "../errors";
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
+import { base } from "./check-base";
 import { CHECKS, type CheckEnv } from "./checks";
 import { LOGIN_COMMANDS, type Locate, type LoginTool, loginCommandLine } from "./tool-lookup";
 
@@ -23,7 +24,7 @@ export interface SetupServiceDeps {
   nodeVersion?: string;
   browserProbe?: Partial<BrowserProbe>;
   now?: () => number;
-  /** Finds claude, codex and gh (default: PATH, then their known install locations). */
+  /** Finds claude, codex, gh and glab (default: PATH, then their known install locations). */
   locate?: Locate;
   /**
    * The user's home folder, for known install locations and the CLIs' own settings (default:
@@ -52,7 +53,11 @@ const ORDER: SetupToolId[] = [
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
+  "kiro",
+  "pi",
   "gh",
+  "glab",
   "git",
   "browser",
   "node",
@@ -65,6 +70,9 @@ export const PROVIDER_CHECKS: readonly SetupToolId[] = [
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
+  "kiro",
+  "pi",
 ];
 
 /**
@@ -154,8 +162,15 @@ export class SetupService {
 
   private async runChecks(): Promise<SetupStatus> {
     const env = this.checkEnv();
-    const checks = await Promise.all(ORDER.map((id) => this.timed(id, env)));
     const previous = this.cached;
+    const ran = await Promise.all(ORDER.map((id) => this.timed(id, env)));
+    // A check that failed to finish (timed out, threw) proved nothing about the tool: keep
+    // the last known result for it rather than reporting an absence that may not be (#123),
+    // the same way provider availability keeps what it knew when detection fails. A first
+    // check has nothing to keep and stays the honest `error` it is.
+    const checks = ran.map((check) =>
+      check.state === "error" ? (previous?.checks.find((c) => c.id === check.id) ?? check) : check,
+    );
     const warnings = checks
       .filter((c) => c.state === "warning" || this.regressed(previous, c))
       .map((c) => ({ id: c.id, message: c.message }));
@@ -196,18 +211,9 @@ export class SetupService {
       return { ...result, durationMs: Math.max(0, this.now() - started) };
     } catch (error) {
       return {
-        id,
-        label: id,
+        ...base(id),
         state: "error",
-        installed: false,
-        version: null,
-        executablePath: null,
-        loggedIn: null,
-        authMethod: null,
-        account: null,
-        loginExpiresAt: null,
         message: `Check failed: ${errorMessage(error)}`,
-        fix: null,
         durationMs: Math.max(0, this.now() - started),
       };
     } finally {

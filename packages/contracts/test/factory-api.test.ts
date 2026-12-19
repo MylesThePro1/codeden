@@ -11,6 +11,7 @@ import {
   FactoryItem,
   FactoryLimits,
   FactoryLoop,
+  FactoryOverview,
   FactoryScreenshots,
   FactoryStatus,
   FactoryTuning,
@@ -37,10 +38,14 @@ import {
   sameFollowUpTitle,
   truncateReviewSummary,
   UpdateProjectRequest,
+  usesProjectChecks,
 } from "../src";
 import { ts } from "./fixtures";
 
 const item: FactoryItem = {
+  parentItemId: null,
+  builderLabelRule: null,
+  splitProposal: null,
   id: "i1",
   projectId: "p1",
   workKey: "issue:3",
@@ -92,6 +97,7 @@ const item: FactoryItem = {
   followUps: [],
   spotCheck: null,
   checks: [{ name: "ci", state: "pass", detail: null, escalate: false, at: ts }],
+  projectChecks: [],
   attempts: 0,
   reason: null,
   stop: null,
@@ -102,6 +108,7 @@ const item: FactoryItem = {
   mergePath: null,
   revertOf: null,
   triageRequestedAt: ts,
+  dueAt: null,
   nudges: { verifying: ts },
   largeChange: null,
   sessionsArchivedAt: null,
@@ -243,9 +250,11 @@ describe("factory API contracts (§10.1)", () => {
       lessonsNote: _ln,
       sessionIds: _sid,
       itemBudgetSince: _ibs,
+      dueAt: _due,
       ...old
     } = item;
     expect(FactoryItem.parse(old)).toMatchObject({
+      dueAt: null,
       followUps: [],
       spotCheck: null,
       lessonsNote: null,
@@ -375,6 +384,30 @@ describe("factory API contracts (§10.1)", () => {
     expect(event.type).toBe("factory.item.updated");
   });
 
+  it("round-trips the project-checks mode and the checks frozen on an item (#105)", () => {
+    // Tuning saved before the setting existed reads as off.
+    expect(FactoryTuning.parse({}).projectChecks).toBe("off");
+    for (const projectChecks of ["off", "in-addition", "instead"] as const) {
+      const tuned = FactoryTuning.parse({ projectChecks });
+      expect(FactoryTuning.parse(JSON.parse(JSON.stringify(tuned))).projectChecks).toBe(
+        projectChecks,
+      );
+    }
+    expect(FactoryTuning.safeParse({ projectChecks: "always" }).success).toBe(false);
+    // A patch carries only what changed.
+    expect(FactoryTuningPatch.parse({ projectChecks: "instead" })).toEqual({
+      projectChecks: "instead",
+    });
+    expect(FactoryTuningPatch.parse({})).not.toHaveProperty("projectChecks");
+    expect(usesProjectChecks(FactoryTuning.parse({}))).toBe(false);
+    expect(usesProjectChecks(FactoryTuning.parse({ projectChecks: "in-addition" }))).toBe(true);
+    // Items saved before the frozen list existed parse with none; a frozen list round-trips.
+    const { projectChecks: _frozen, ...old } = item;
+    expect(FactoryItem.parse(old).projectChecks).toEqual([]);
+    const frozen = [{ command: "pnpm test", timeoutSec: 120 }];
+    expect(FactoryItem.parse({ ...item, projectChecks: frozen }).projectChecks).toEqual(frozen);
+  });
+
   it("round-trips the reasoning effort of chosen builders and reviewers (#693)", () => {
     // Tuning saved before efforts existed runs every model at its default.
     const saved = FactoryTuning.parse({
@@ -402,6 +435,69 @@ describe("factory API contracts (§10.1)", () => {
     // An effort level that doesn't exist is refused.
     expect(FactoryTuning.safeParse({ builderEffort: "extreme" }).success).toBe(false);
     expect(FactoryTuningPatch.safeParse({ reviewerEffort: "turbo" }).success).toBe(false);
+  });
+
+  it("round-trips split settings, label classifiers and builder label rules (#649)", () => {
+    // Tuning saved before splitting existed proposes first (nothing is filed unconfirmed) and
+    // routes by type alone.
+    const saved = FactoryTuning.parse({});
+    expect(saved).toMatchObject({
+      splitIssues: "propose",
+      splitGuidance: "",
+      builderLabelRules: [],
+      labelClassifiers: [],
+    });
+    const tuned = FactoryTuning.parse({
+      splitIssues: "auto",
+      splitGuidance: "Split UI and backend work when each has its own acceptance criteria.",
+      builderLabelRules: [
+        { label: "ui", provider: "claude", model: "claude-opus-5-5", effort: "high", speed: null },
+        { label: "docs", provider: "codex" },
+      ],
+      labelClassifiers: [
+        {
+          label: "ui",
+          criterion: "The primary deliverable changes what users see or how they interact.",
+        },
+      ],
+    });
+    expect(tuned.builderLabelRules[0]).toMatchObject({ label: "ui", effort: "high" });
+    expect(tuned.builderLabelRules[1]).toMatchObject({ label: "docs", model: null, effort: null });
+    expect(FactoryTuning.parse(JSON.parse(JSON.stringify(tuned)))).toEqual(tuned);
+    // A patch carries only the split knobs it sets, so saving them never resets the rest.
+    expect(FactoryTuningPatch.parse({ splitIssues: "auto" })).toEqual({ splitIssues: "auto" });
+    expect(FactoryTuningPatch.parse({ builderLabelRules: [] })).toEqual({ builderLabelRules: [] });
+    expect(FactoryTuning.safeParse({ splitIssues: "file" }).success).toBe(false);
+    expect(
+      FactoryItem.parse({ ...item, parentItemId: "i0", builderLabelRule: "ui" }),
+    ).toMatchObject({
+      parentItemId: "i0",
+      builderLabelRule: "ui",
+    });
+    const proposed = FactoryItem.parse({
+      ...item,
+      splitProposal: {
+        proposedAt: ts,
+        parts: [
+          {
+            title: "API work",
+            summary: "The API.",
+            type: "feature",
+            acceptanceCriteria: ["API works"],
+          },
+          {
+            title: "Picker work",
+            summary: "The picker.",
+            type: "feature",
+            acceptanceCriteria: ["Picker works"],
+            labels: ["ui"],
+            dependsOn: [0],
+          },
+        ],
+      },
+    });
+    expect(proposed.splitProposal?.parts[1]?.dependsOn).toEqual([0]);
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(proposed)))).toEqual(proposed);
   });
 
   it("round-trips how the merge queue merged an item and the fast-merge hold (#301)", () => {
@@ -1036,5 +1132,52 @@ describe("factory API contracts (§10.1)", () => {
       data: { event: "digest", text: "Shipped 1" },
     });
     expect(notice.type === "factory.update" && notice.data.itemIds).toEqual([]);
+  });
+
+  it("carries the Giga-Factory overview of every factory", () => {
+    const overview = FactoryOverview.parse({
+      generatedAt: ts,
+      factories: [
+        {
+          projectId: "p1",
+          name: "Storefront",
+          mode: "dark_factory",
+          loopState: "building",
+          agentLimit: 3,
+          prLimit: 2,
+          spendToday: { usd: 1.5, tokens: 1000 },
+          budget: { usd: 5 },
+          scoutPhase: "reviewing",
+        },
+      ],
+    });
+    // Everything but the required figures reads as its empty value.
+    expect(overview.globalKillSwitch).toBe(false);
+    expect(overview.factories[0]).toMatchObject({
+      backlog: 0,
+      inProgress: 0,
+      activeSessions: 0,
+      factorySessions: 0,
+      openPrs: 0,
+      holding: false,
+      mergesToday: 0,
+      pausedReason: null,
+      drainInFlight: null,
+      lastTickAt: null,
+    });
+    expect(overview.factories[0]?.budget.usd).toBe(5);
+    expect(FactoryOverview.parse(JSON.parse(JSON.stringify(overview)))).toEqual(overview);
+    expect(
+      FactoryOverview.safeParse({
+        ...overview,
+        factories: [{ ...overview.factories[0], agentLimit: 0 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      FactoryOverview.safeParse({
+        ...overview,
+        factories: [{ ...overview.factories[0], scoutPhase: "idle" }],
+      }).success,
+    ).toBe(true);
   });
 });

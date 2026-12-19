@@ -1,12 +1,16 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { formAnswer, questionOf } from "../src/opencode/approvals";
 import { SseParser } from "../src/opencode/client";
+import { commandBody } from "../src/opencode/commands";
 import {
   mcpServerConfig,
   modelRef,
+  OPENCODE_INLINE_FILE_MAX_BYTES,
+  OPENCODE_MAX_ATTACHMENT_BYTES,
   openCodeConfig,
   openCodeVariant,
   toPromptBody,
@@ -17,6 +21,7 @@ import { guardPluginSource, HIDDEN_ENV_VARS } from "../src/opencode/plugin";
 import { mergeConfig, openCodeServerEnv } from "../src/opencode/server";
 import { TurnUsage } from "../src/opencode/usage";
 import { knownLocations } from "../src/util/known-locations";
+import { FAKE_ROUTER_CHAT_STREAM } from "./fixtures/fake-router";
 
 describe("OpenCode config", () => {
   it("parses provider/model ids, keeping slashes in the model id", () => {
@@ -107,6 +112,42 @@ describe("OpenCode config", () => {
     });
   });
 
+  it("names large files and oversized images by path instead of putting them in the context", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "oc-attach-"));
+    const small = path.join(dir, "small.ts");
+    const log = path.join(dir, "big.log");
+    const shot = path.join(dir, "huge.png");
+    writeFileSync(small, "x".repeat(OPENCODE_INLINE_FILE_MAX_BYTES));
+    writeFileSync(log, "y".repeat(OPENCODE_INLINE_FILE_MAX_BYTES + 1));
+    // A sparse file: it is over the limit by its size, without 20 MB written to disk.
+    const fd = openSync(shot, "w");
+    ftruncateSync(fd, OPENCODE_MAX_ATTACHMENT_BYTES + 1);
+    closeSync(fd);
+    const input = {
+      text: "/review look",
+      attachments: [
+        { type: "file" as const, path: small, name: "small.ts" },
+        { type: "file" as const, path: log, name: "big.log" },
+        {
+          type: "image" as const,
+          mediaType: "image/png" as const,
+          source: { type: "path" as const, path: shot },
+        },
+      ],
+    };
+    const body = toPromptBody(input);
+    expect(body.files).toEqual([{ uri: pathToFileURL(small).href, name: "small.ts" }]);
+    expect(
+      body.text.startsWith("/review look\n\nAttached files, too large to include in full."),
+    ).toBe(true);
+    expect(body.text).toContain(`- ${log} (0.1 MB)`);
+    expect(body.text).toContain(`- ${shot} (20.0 MB)`);
+    // A command keeps its arguments, with the same note after them.
+    const command = commandBody({ type: "command", name: "review", args: "look" }, input);
+    expect(command.text).toBe(`look${body.text.slice(input.text.length)}`);
+    expect(command.files).toEqual(body.files);
+  });
+
   it("builds the server env: password and config in, secrets and Electron's flag out", () => {
     const env = openCodeServerEnv(
       {
@@ -192,6 +233,26 @@ describe("OpenCode config", () => {
     parser.push(':1}\r\n\r\nevent: x\ndata: {"b":2}\n\n: comment\n\n');
     expect(seen).toEqual(['{"a":1}', '{"b":2}']);
   });
+
+  it("reads an OpenAI-compatible router's chat completion stream", () => {
+    // The router protocol a turn uses (through OpenCode): OpenAI chunks, then [DONE].
+    const seen: string[] = [];
+    const parser = new SseParser((d) => seen.push(d));
+    // Half a chunk first: a stream arrives in pieces.
+    const stream = FAKE_ROUTER_CHAT_STREAM;
+    parser.push(stream.slice(0, 40));
+    parser.push(stream.slice(40));
+    expect(seen.at(-1)).toBe("[DONE]");
+    const chunks = seen.slice(0, -1).map(
+      (data) =>
+        JSON.parse(data) as {
+          choices: { delta: { content?: string } }[];
+        },
+    );
+    expect(chunks.map((c) => c.choices[0]?.delta.content ?? "").join("")).toBe(
+      "Hello from the router.",
+    );
+  });
 });
 
 describe("OpenCode models", () => {
@@ -214,7 +275,7 @@ describe("OpenCode models", () => {
         },
         { id: "gpt-5.5", providerID: "openai" },
       ],
-      [{ id: "openai", name: "OpenAI" }],
+      [{ id: "openai", name: "OpenAI" }, { id: "anthropic" }],
       { id: "claude-opus-5-5", providerID: "anthropic" },
     );
     expect(list).toEqual([

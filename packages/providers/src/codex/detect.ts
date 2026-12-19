@@ -4,6 +4,7 @@ import {
   type DetectExeOptions,
   lookupForDetect,
   outdatedVersionMessage,
+  unverifiedMessage,
 } from "../util/detect-exe";
 import { runCommand } from "../util/exec";
 import { compareVersions } from "../util/version";
@@ -44,6 +45,20 @@ export async function detectCodex(opts: CodexDetectOptions = {}): Promise<Provid
   const broken = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   const exe = lookup.command;
   if (!exe) {
+    // Found on disk but its check timed out: present, with the real failure (#123).
+    if (lookup.unverified?.length) {
+      issues.push({
+        code: "detect_failed",
+        message: unverifiedMessage("Codex", lookup.unverified),
+      });
+      return {
+        ...status,
+        ...broken,
+        installed: true,
+        executablePath: lookup.unverified[0]?.path ?? null,
+        issues,
+      };
+    }
     issues.push(
       lookup.broken.length > 0
         ? {

@@ -829,6 +829,76 @@ describe("OpenCode session", () => {
     await waitFor(() => !alive(pid));
     expect(session.resumeToken()).toBe(token);
   });
+
+  // Issue #99: the runner suspends every provider alike through ProviderSession.suspend().
+  it("suspend() closes the server, and the next message resumes the same session with a notice", async () => {
+    const { session, reader } = await open({}, adapter({ idleTimeoutMs: 60_000 }));
+    await reader.turn("hello");
+    const token = session.resumeToken();
+    const pid = logged().find((r) => r.kind === "start")?.pid as number;
+
+    await session.suspend?.();
+    await waitFor(() => !alive(pid));
+    expect(reader.all.some((e) => e.type === "turn.failed")).toBe(false);
+    expect(session.resumeToken()).toBe(token);
+
+    const events = await reader.turn("hello again");
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(session.resumeToken()).toBe(token);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "item.completed" &&
+          e.item.kind === "notice" &&
+          e.item.code === "provider_suspended",
+      ),
+    ).toBe(true);
+    // Resumed, not recreated: still one POST /api/session, and a second server process.
+    expect(requests(/^\/api\/session$/, "POST")).toHaveLength(1);
+    expect(logged().filter((r) => r.kind === "start")).toHaveLength(2);
+    // Two real server boots and two turns: a busy machine needs more than the default.
+  }, 30_000);
+
+  it("suspend() refuses while a turn runs or an approval is open, then works", async () => {
+    const { session, reader } = await open({}, adapter({ idleTimeoutMs: 60_000 }));
+    const pid = logged().find((r) => r.kind === "start")?.pid as number;
+    await session.send({ text: "slow", attachments: [] });
+    // Longer waits than the Reader default: this asserts under a loaded machine, not speed.
+    await reader.until((e) => e.type === "item.delta", 20_000);
+    await expect(session.suspend?.()).rejects.toMatchObject({ code: "busy" });
+    expect(alive(pid)).toBe(true);
+    await session.steer?.({ text: "finish up", attachments: [] });
+    await reader.until(isRootEnd, 20_000);
+    await session.suspend?.();
+    await waitFor(() => !alive(pid));
+  }, 30_000);
+
+  it("idleSuspendMs 0 in the session options keeps the server (the setting off, #99)", async () => {
+    const { reader } = await open({ idleSuspendMs: 0 });
+    await reader.turn("hello");
+    const pid = logged().find((r) => r.kind === "start")?.pid as number;
+    const until = Date.now() + 450;
+    await waitFor(() => Date.now() >= until);
+    expect(alive(pid)).toBe(true);
+  });
+  // Issue #64: a server whose process lives but whose HTTP API hangs.
+  it("drops a wedged-but-alive server on a transport failure and resumes on the next message", async () => {
+    process.env.FAKE_OPENCODE_MODE = "hang-after-start";
+    const { session, reader } = await open({}, adapter({ requestTimeoutMs: 300 }));
+    await reader.turn("hello");
+    const token = session.resumeToken();
+    const first = logged().find((r) => r.kind === "start")?.pid as number;
+    // The wedged server hangs the prompt: a status-0 transport failure, not a turn answer.
+    await expect(session.send({ text: "hello again", attachments: [] })).rejects.toThrow(/failed/);
+    await waitFor(() => !alive(first));
+    // The next message starts a fresh server and resumes the same OpenCode session.
+    const events = await reader.turn("hello");
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(session.resumeToken()).toBe(token);
+    const starts = logged().filter((r) => r.kind === "start");
+    expect(starts).toHaveLength(2);
+    expect(starts.at(-1)?.pid).not.toBe(first);
+  }, 30_000);
 });
 
 describe("OpenCode utility model", () => {
@@ -892,5 +962,31 @@ describe("OpenCode utility model", () => {
     process.env.FAKE_OPENCODE_MODE = "models-error";
     const util = utility();
     expect(await util.runOneShot({ prompt: "Title" })).toBe("echo: Title via default");
+  });
+
+  // Issue #64: a server whose process lives but whose HTTP API hangs.
+  it("drops a wedged-but-alive server after a transport failure and serves the next job on a fresh one", async () => {
+    process.env.FAKE_OPENCODE_MODE = "hang-after-start";
+    const util = utility(adapter({ requestTimeoutMs: 300 }));
+    expect(await util.runOneShot({ prompt: "One" })).toBe("echo: One via default");
+    const first = logged().find((r) => r.kind === "start")?.pid as number;
+    await expect(util.runOneShot({ prompt: "Two" })).rejects.toThrow(/failed/);
+    await waitFor(() => !alive(first));
+    expect(await util.runOneShot({ prompt: "Three" })).toBe("echo: Three via default");
+    const starts = logged().filter((r) => r.kind === "start");
+    expect(starts).toHaveLength(2);
+    expect(starts.at(-1)?.pid).not.toBe(first);
+    // Two server starts, two catalog reads and a hang: past the default timeout when busy.
+  }, 30_000);
+
+  it("keeps its server after a model-level 4xx instead of restarting it", async () => {
+    const util = utility();
+    await expect(
+      util.runOneShot({ prompt: "Title", model: "openai/no-such-model" }),
+    ).rejects.toThrow(/Model not found/);
+    expect(await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).toBe(
+      "echo: Title via openai/gpt-5.5",
+    );
+    expect(logged().filter((r) => r.kind === "start")).toHaveLength(1);
   });
 });

@@ -36,6 +36,12 @@ export class McpStatusRefresher {
     this.clearTimer();
   }
 
+  /** A new query after a suspension (#99): reads work again. */
+  start(): void {
+    this.stopped = false;
+    this.attempt = 0;
+  }
+
   private async read(): Promise<void> {
     let list: unknown;
     try {

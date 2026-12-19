@@ -1,10 +1,13 @@
 import {
   FactoryAdmitRequest,
   FactoryDismissRequest,
+  FactoryDueRequest,
   FactoryFileFollowUpRequest,
   type FactoryItemResponse,
   type FactoryItemStepTimes,
   type FactoryLessonResponse,
+  type FactoryModelScores,
+  FactoryOverview,
   FactoryPreview,
   FactoryProofResponse,
   FactoryRetryOptions,
@@ -13,6 +16,7 @@ import {
   FactoryScreenshots,
   FactorySetTypeRequest,
   FactorySpecDecisionRequest,
+  FactorySplitDecisionRequest,
   FactorySpotCheckRequest,
   type FactorySpotCheckResponse,
   type FactoryStepTimes,
@@ -26,6 +30,7 @@ import {
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage } from "../services/errors";
+import { resolveLabelRules } from "../services/factory/agent-choice";
 import { resolveModelList, withCustomModels } from "../services/providers/model-choice";
 import { projectEffectiveProviders } from "../services/providers/project-models";
 import { jsonBody, queryOf } from "./validate";
@@ -44,12 +49,18 @@ import { jsonBody, queryOf } from "./validate";
  * the scout's held list); `follow-ups/dismiss` drops a held one (409 `follow_up_filed` once filed).
  * `items/:itemId/spec` approves a feature's spec or asks for changes (409 `spec_not_pending`
  * unless it waits for approval).
+ * `items/:itemId/split` confirms or rejects a proposed split (#649: 409 `split_not_pending`
+ * unless one waits; confirming files the child issues, rejecting keeps the issue whole).
  * `factory/scorecard?days=7|30|90` (30 by default) is the scorecard by builder and reviewer.
+ * `GET /api/factory/model-scores?days=7|30|90` (30 by default, #35) is the Control page's
+ * model scores: accepted, sent back and failed per provider and model across every project,
+ * builder and reviewer separate, from the same counted items.
  * `factory/step-times?range=7d|30d|all` (30 days by default) is the time per step of each
  * pipeline; `items/:itemId/step-times` is one item's, all time.
  * `items/:itemId/spot-check` records a person's spot-check of a merge (409
  * `spot_check_not_pending` unless one waits); `spot-check/file-issue` files the follow-up issue of
  * a problem recorded without one (409 `spot_check_not_problem` or `spot_check_issue_filed`).
+ * `items/:itemId/due` sets or clears an item's due date (#31): `{ dueAt }`, null to clear.
  */
 export function projectFactoryRoutes(s: AppServices) {
   const f = s.factory;
@@ -67,7 +78,7 @@ export function projectFactoryRoutes(s: AppServices) {
       // bare name matched or refused with suggestions); a provider the runner doesn't have
       // (yet) can't be judged and is left as it is.
       const tuning = req.tuning;
-      if (tuning && (tuning.builderModels || tuning.reviewerModels)) {
+      if (tuning && (tuning.builderModels || tuning.reviewerModels || tuning.builderLabelRules)) {
         let loaded = withCustomModels(s.runner.providers(), s.settings.get().models.custom);
         try {
           loaded = withCustomModels(
@@ -87,8 +98,16 @@ export function projectFactoryRoutes(s: AppServices) {
               tuning.builderModels = resolveModelList(loaded, tuning.builderModels);
             if (tuning.reviewerModels)
               tuning.reviewerModels = resolveModelList(loaded, tuning.reviewerModels);
+            // Builder label rules are named in their refusals ("Builder label rule “ui”: …"):
+            // an unknown provider or model must not save and only surface as a fallback later.
+            if (tuning.builderLabelRules)
+              tuning.builderLabelRules = resolveLabelRules(loaded, tuning.builderLabelRules);
           } catch (error) {
-            throw badRequest(errorMessage(error), "unknown_model");
+            const code = (error as { code?: string }).code;
+            throw badRequest(
+              errorMessage(error),
+              code === "unknown_provider" ? "unknown_provider" : "unknown_model",
+            );
           }
         }
       }
@@ -156,9 +175,19 @@ export function projectFactoryRoutes(s: AppServices) {
       const item = f.dismiss(id, c.req.param("itemId"), c.req.valid("json"), "user");
       return c.json<FactoryItemResponse>(await f.itemResponse(id, item));
     })
+    .post("/:id/factory/items/:itemId/due", jsonBody(FactoryDueRequest), async (c) => {
+      const id = c.req.param("id");
+      const item = await f.setDue(id, c.req.param("itemId"), c.req.valid("json"));
+      return c.json<FactoryItemResponse>(await f.itemResponse(id, item));
+    })
     .post("/:id/factory/items/:itemId/spec", jsonBody(FactorySpecDecisionRequest), async (c) => {
       const id = c.req.param("id");
       const item = await f.decideSpec(id, c.req.param("itemId"), c.req.valid("json"));
+      return c.json<FactoryItemResponse>(await f.itemResponse(id, item));
+    })
+    .post("/:id/factory/items/:itemId/split", jsonBody(FactorySplitDecisionRequest), async (c) => {
+      const id = c.req.param("id");
+      const item = await f.decideSplit(id, c.req.param("itemId"), c.req.valid("json"));
       return c.json<FactoryItemResponse>(await f.itemResponse(id, item));
     })
     .post("/:id/factory/items/:itemId/spot-check", jsonBody(FactorySpotCheckRequest), async (c) =>
@@ -199,12 +228,17 @@ export function projectFactoryRoutes(s: AppServices) {
 
 /**
  * `/api/factory`: the global kill switch (Stop now only: 400 `drain_per_project` for a drain),
- * **Finish and pause** for every factory project at once (safe restart, #18), and the Control
- * page's proof (finished work with its checks, #30).
+ * **Finish and pause** for every factory project at once (safe restart, #18), the Control
+ * page's proof (finished work with its checks, #30), its model scores (#35) and its
+ * Giga-Factory overview (every factory project as one light row, upstream #573).
  */
 export function factoryRoutes(s: AppServices) {
   return (
     new Hono()
+      .get("/overview", (c) => c.json(FactoryOverview.parse(s.factory.overview())))
+      .get("/model-scores", queryOf(FactoryScorecardQuery), (c) =>
+        c.json<FactoryModelScores>(s.factory.modelScores(c.req.valid("query").days)),
+      )
       .post("/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
         const { on, mode, resumeAfterRestart } = c.req.valid("json");
         return c.json(await s.factory.setGlobalKillSwitch(on, mode, resumeAfterRestart));

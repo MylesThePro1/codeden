@@ -1,7 +1,7 @@
 import { githubPrId, type InboxItem, inboxRestorable } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ExternalLink, Eye, GitMerge, GitPullRequest, Play, RotateCcw, Undo2 } from "lucide-react";
+import { ExternalLink, Eye, GitMerge, GitPullRequest, Play, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { SPOT_CHECKS_ANCHOR } from "@/components/factory/spot-checks";
 import { ChecksBadge, ReviewDecisionBadge } from "@/components/github/github-bits";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { platform } from "@/lib/platform";
 import { useLayoutStore } from "@/stores/layout";
+import { CleanupFailedActions } from "./cleanup-failed-actions";
 import { RunFailedActions } from "./run-failed-actions";
 
 const prIdOf = (item: InboxItem) =>
@@ -89,44 +90,23 @@ export function InboxActions({ item }: { item: InboxItem }) {
       const prId = prIdOf(item);
       if (!prId) throw new Error("This item has no pull request");
       const res = await client.github.merge(prId, { method: "squash" });
+      if (res.mergeFix) return res;
       if (!res.merged) throw new Error("GitHub did not merge the pull request");
       return res;
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
-    onSuccess: () => {
-      toast.success(`Merged #${item.pr?.number}`);
+    onSuccess: (res) => {
+      if (res.mergeFix) {
+        toast.info(`Fixing conflicts of #${item.pr?.number}`, {
+          description: `Round ${res.mergeFix.attempts} of ${res.mergeFix.maxRounds}.`,
+        });
+      } else {
+        toast.success(`Merged #${item.pr?.number}`);
+      }
       void queryClient.invalidateQueries({ queryKey: ["github"] });
     },
   });
-  // Archiving again retries the worktree removal; the server resolves the item when it works.
-  // A container kept for work it hasn't pushed (#337) can be deleted anyway from here.
-  const removeAgain = useMutation({
-    mutationFn: async (force: boolean) => {
-      if (!item.sessionId) throw new Error("This item has no session");
-      return client.archiveSession(item.sessionId, { force });
-    },
-    onError: fail,
-    onSuccess: (res) => {
-      const { status, message, unpushed } = res.worktree;
-      if (status === "removed") {
-        toast.success(unpushed ? "Container deleted" : "Worktree removed", {
-          description: message ?? undefined,
-        });
-      } else if (status === "kept_changes" && unpushed) {
-        toast.warning("The container was kept: it holds work that isn't pushed", {
-          description: [message, "Delete anyway deletes this work for good."]
-            .filter(Boolean)
-            .join(". "),
-          action: { label: "Delete anyway", onClick: () => removeAgain.mutate(true) },
-          duration: 20_000,
-        });
-      } else {
-        toast.error("Couldn't remove the worktree", { description: message ?? undefined });
-      }
-    },
-  });
-  const busy =
-    dismiss.isPending || merge.isPending || removeAgain.isPending || allowSetup.isPending;
+  const busy = dismiss.isPending || merge.isPending || allowSetup.isPending;
   const dismissButton = (
     <Button
       size="sm"
@@ -170,14 +150,7 @@ export function InboxActions({ item }: { item: InboxItem }) {
     case "run_failed":
       return <RunFailedActions item={item} busy={busy} dismissButton={dismissButton} />;
     case "cleanup_failed":
-      return (
-        <>
-          <Button size="sm" onClick={() => removeAgain.mutate(false)} disabled={busy}>
-            <RotateCcw /> {removeAgain.isPending ? "Removing…" : "Try again"}
-          </Button>
-          {dismissButton}
-        </>
-      );
+      return <CleanupFailedActions item={item} busy={busy} dismissButton={dismissButton} />;
     case "spot_check":
       // The factory's merges set aside for a person's look: the factory panel lists them, and
       // the page opens scrolled to that list.
@@ -200,6 +173,30 @@ export function InboxActions({ item }: { item: InboxItem }) {
           {dismissButton}
         </>
       );
+    case "due_warning": {
+      // One item's due-date warning (`inbox:factory-due:<itemId>`): open the item, where its
+      // due date is shown and can be set or cleared.
+      const itemId = item.id.replace(/^inbox:factory-due:/, "");
+      return (
+        <>
+          {item.projectId && itemId !== item.id && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void navigate({
+                  to: "/projects/$projectId/factory/$itemId",
+                  params: { projectId: item.projectId as string, itemId },
+                })
+              }
+            >
+              <Eye /> Open item
+            </Button>
+          )}
+          {dismissButton}
+        </>
+      );
+    }
     case "setup_change":
       return (
         <>

@@ -1,7 +1,7 @@
 import { CircleCheck, CircleSlash, OctagonX } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { useTurnCostText } from "@/components/usage/session-cost";
-import { clockTime, duration, plural } from "@/lib/format";
+import { duration, plural } from "@/lib/format";
 import { useSnapshotData } from "@/lib/queries";
 import { checkRunOf } from "@/lib/transcript/checks";
 import { type TimelineRow as Row, sameRow } from "@/lib/transcript/timeline";
@@ -13,7 +13,9 @@ import { SharedArtifactCard, sharedArtifactOf } from "./cards/shared-artifact-ca
 import { ErrorCard, NoticeCard, PlanCard, TodoCard } from "./cards/simple-cards";
 import { SubagentCard } from "./cards/subagent-card";
 import { ForkFromHere } from "./fork-from-here";
+import { TurnEndTime, TurnLine, TurnStartedTime, UserMessageTime } from "./message-time";
 import { AssistantMessage, UserMessage } from "./messages";
+import { RewindButton } from "./rewind";
 import { HookRow } from "./work/hook-row";
 import { WorkGroup } from "./work/work-group";
 
@@ -36,6 +38,7 @@ function Working({ startedAt }: { startedAt: string }) {
       </span>
       <span className="text-shine">Working</span>
       <span className="tabular-nums">{duration(Math.max(0, now - Date.parse(startedAt)))}</span>
+      <TurnStartedTime startedAt={startedAt} />
     </div>
   );
 }
@@ -67,10 +70,9 @@ function TurnFooter({
     parts.push(`Worked for ${duration(row.durationMs)}`);
   if (row.filesChanged > 0) parts.push(`${plural(row.filesChanged, "file")} changed`);
   if (cost) parts.push(cost);
-  // When the reply was sent (a turn still settling falls back to when it began).
-  const at = turn.completedAt ?? turn.startedAt;
   return (
     <div className="group relative flex items-center gap-3 py-1 text-2xs text-muted-foreground">
+      <TurnEndTime turn={turn} />
       <div className="h-px flex-1 bg-border/70" />
       {turn.status === "failed" ? (
         <span className="flex items-center gap-1 text-status-failed">
@@ -90,11 +92,10 @@ function TurnFooter({
           {parts.join(" · ") || "Done"}
         </span>
       )}
-      <time dateTime={at} title={new Date(at).toLocaleString()} className="-ml-1.5 tabular-nums">
-        · {clockTime(at)}
-      </time>
       <div className="h-px flex-1 bg-border/70" />
+      <TurnEndTime turn={turn} spacer />
       <ForkFromHere sessionId={sessionId} row={row} />
+      <RewindButton sessionId={sessionId} row={row} />
     </div>
   );
 }
@@ -115,7 +116,11 @@ export const TimelineRowView = memo(function TimelineRowView({
 }) {
   switch (row.type) {
     case "user":
-      return <UserMessage item={row.item} />;
+      return (
+        <UserMessageTime at={row.createdAt}>
+          <UserMessage item={row.item} />
+        </UserMessageTime>
+      );
     case "assistant":
       return <AssistantMessage item={row.item} streaming={row.streaming} />;
     case "work":
@@ -132,7 +137,11 @@ export const TimelineRowView = memo(function TimelineRowView({
     case "working":
       return <Working startedAt={row.turn.startedAt} />;
     case "turn-end":
-      return <TurnFooter row={row} sessionId={sessionId} />;
+      return (
+        <TurnLine turn={row.turn}>
+          <TurnFooter row={row} sessionId={sessionId} />
+        </TurnLine>
+      );
     case "card": {
       const item = row.item;
       switch (item.kind) {

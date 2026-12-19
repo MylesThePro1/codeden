@@ -44,6 +44,8 @@ export interface FixtureWorkItem {
   attempts?: number;
   /** Minutes since it entered its current step (`stepSince`); a few minutes by default. */
   stepMinutesAgo?: number;
+  /** When the work is due (#31); absent: no due date. */
+  dueAt?: string | null;
   note?: string;
   reason?: string;
   failureKind?: FactoryFailureKind;
@@ -53,7 +55,7 @@ export interface FixtureWorkItem {
   checks?: { passed: number; failed: number; total: number };
 }
 
-export type FixtureCheckName =
+type FixtureCheckName =
   | "ci"
   | "tests"
   | "test_results"
@@ -62,7 +64,7 @@ export type FixtureCheckName =
   | "ui_evidence"
   | "size";
 
-export interface FixtureChecks {
+interface FixtureChecks {
   prNumber: number;
   title: string;
   checks: {

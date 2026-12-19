@@ -6,13 +6,15 @@ import type {
   Query,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  AgentEvent,
-  AutonomyLevel,
-  ItemOf,
-  RuntimeResponse,
-  SessionOptions,
-  UserInput,
+import {
+  type AgentEvent,
+  type AutonomyLevel,
+  type ItemOf,
+  PROVIDER_SUSPENDED_MESSAGE,
+  PROVIDER_SUSPENDED_NOTICE,
+  type RuntimeResponse,
+  type SessionOptions,
+  type UserInput,
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
@@ -21,7 +23,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
 import { str, toJson } from "../util/text";
-import { policyHook, type ShellState } from "./hook";
+import { type AutoApproval, policyHook, type ShellState } from "./hook";
 import { ClaudeEventMapper } from "./mapper";
 import { ClaudeMcpConfig } from "./mcp-config";
 import { McpStatusRefresher } from "./mcp-refresh";
@@ -86,6 +88,13 @@ export class ClaudeSession implements ProviderSession {
   private abort: AbortController | undefined;
   private stderrTail = "";
   private closed = false;
+  /** Suspended while idle (#99): the next turn opens with the suspension notice. */
+  private suspendNoticePending = false;
+  /**
+   * Background tasks that are not subagent runs (a `run_in_background` shell, say), by task id:
+   * closing the query would kill them, so a suspension waits for their notification (#99).
+   */
+  private readonly liveBackgroundTasks = new Set<string>();
   /** The shell's current directory from the latest PreToolUse hook, for relative paths. */
   private readonly shell: ShellState = {};
   /** Current autonomy: a query restarted after the CLI exits starts with it. */
@@ -128,8 +137,12 @@ export class ClaudeSession implements ProviderSession {
         cwd: opts.cwd,
         extraRoots: opts.additionalDirectories,
         ...(opts.ownBranch ? { ownBranch: opts.ownBranch } : {}),
+        ...(opts.ownRepo ? { ownRepo: opts.ownRepo } : {}),
+        ...(opts.defaultBranch ? { defaultBranch: opts.defaultBranch } : {}),
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
+        ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
+        ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
         notesRoots:
           config.notesRoots ?? claudeNotesDirs({ cwd: opts.cwd, ...claudeHomes(opts.env) }),
@@ -191,6 +204,10 @@ export class ClaudeSession implements ProviderSession {
 
   /** Model/effort for the following turns, applied live through the SDK's streaming query. */
   async configure(change: SessionConfigChange): Promise<void> {
+    // Recorded first: a query suspended (or closing) under this call still gets the choice on
+    // its next start, and CodeDen's pending-config retry reapplies it live.
+    Object.assign(this.choices, change);
+    if (change.modelMayTrain !== undefined) this.policy.setModelMayTrain(change.modelMayTrain);
     const q = this.q;
     if (q) {
       if (change.model !== undefined) await q.setModel(explicitModel(change.model));
@@ -205,8 +222,6 @@ export class ClaudeSession implements ProviderSession {
         });
       }
     }
-    // A fresh streaming query after an exit must use the latest choices too.
-    Object.assign(this.choices, change);
   }
 
   async send(input: UserInput): Promise<void> {
@@ -217,6 +232,7 @@ export class ClaudeSession implements ProviderSession {
     const prompts = this.ensureQuery();
     this.steered.clear();
     const turnId = this.mapper.beginTurn();
+    this.flushSuspendNotice(turnId);
     this.emitUserMessage(turnId, input);
     prompts.push(message);
   }
@@ -232,7 +248,8 @@ export class ClaudeSession implements ProviderSession {
       throw new ProviderSessionError("turn_running", "A turn is already running");
     const prompts = this.ensureQuery();
     this.steered.clear();
-    this.mapper.beginCompaction();
+    const turnId = this.mapper.beginCompaction();
+    this.flushSuspendNotice(turnId);
     prompts.push(toSdkUserMessage({ text: COMPACT_COMMAND, attachments: [] }));
   }
 
@@ -274,6 +291,55 @@ export class ClaudeSession implements ProviderSession {
 
   async respond(requestId: string, response: RuntimeResponse): Promise<void> {
     this.broker.respond(requestId, response);
+  }
+
+  /**
+   * End the CLI process while idle (#99): closing the prompt queue ends its stdin, and the next
+   * `send()` starts a fresh query resuming this conversation — autonomy, plan mode, model
+   * choices and session permissions all live in this object and are re-applied there. Detaching
+   * the query first keeps the pump from reading its end as a crash. The MCP config file stays
+   * (only `close()` removes it), so the resumed query reads the same servers.
+   */
+  async suspend(): Promise<void> {
+    if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+    const q = this.q;
+    if (!q || !this.prompts) return; // already suspended, or the CLI already exited
+    if (
+      this.mapper.turnId ||
+      this.broker.size > 0 ||
+      this.mapper.hasRunningWork ||
+      this.liveBackgroundTasks.size > 0 ||
+      !this.resumeToken()
+    ) {
+      throw new ProviderSessionError("busy", "Session is busy");
+    }
+    const prompts = this.prompts;
+    const abort = this.abort;
+    this.q = undefined;
+    this.prompts = undefined;
+    this.abort = undefined;
+    this.mcpStatus.stop();
+    prompts.close();
+    try {
+      q.close();
+    } catch {
+      abort?.abort();
+    }
+    this.suspendNoticePending = true;
+  }
+
+  /** The suspension notice, first thing in the turn that resumed the session (#99). */
+  private flushSuspendNotice(turnId: string): void {
+    if (!this.suspendNoticePending) return;
+    this.suspendNoticePending = false;
+    this.mapper.item({ threadId: this.mapper.rootThreadId, turnId }, "item.completed", {
+      id: `provider-suspended-${turnId}`,
+      kind: "notice",
+      status: "completed",
+      level: "info",
+      code: PROVIDER_SUSPENDED_NOTICE,
+      message: PROVIDER_SUSPENDED_MESSAGE,
+    });
   }
 
   async close(): Promise<void> {
@@ -364,7 +430,9 @@ export class ClaudeSession implements ProviderSession {
     if (this.q && this.prompts) return this.prompts;
     const prompts = new AsyncQueue<SDKUserMessage>();
     const abort = new AbortController();
-    const preToolUse = policyHook(this.policy, this.shell);
+    const preToolUse = policyHook(this.policy, this.shell, (approval) =>
+      this.recordAutoApproval(approval),
+    );
     let q: Query;
     try {
       q = this.config.query({
@@ -398,6 +466,7 @@ export class ClaudeSession implements ProviderSession {
     this.q = q;
     this.prompts = prompts;
     this.abort = abort;
+    this.mcpStatus.start();
     void this.pump(q);
     // The composer's `/` menu lists what Claude Code would run (built-in commands included).
     q.supportedCommands().then(
@@ -429,6 +498,7 @@ export class ClaudeSession implements ProviderSession {
       for await (const message of q) {
         this.mapper.handle(message);
         this.afterMessage(message);
+        this.noteBackgroundTask(message);
         const type = str(message, "type");
         if (type === "rate_limit_event") this.planUsage.noteEvent(message);
         if (type === "result") this.reportPlanUsage(q);
@@ -443,8 +513,13 @@ export class ClaudeSession implements ProviderSession {
     if (this.q === q) {
       this.q = undefined;
       this.prompts = undefined;
+    } else if (!this.closed) {
+      // Suspended (or superseded by a resumed query): its end is expected, not a crash.
+      return;
     }
     if (this.closed) return;
+    // The CLI exited: its background tasks went with it.
+    this.liveBackgroundTasks.clear();
     this.broker.cancelAll();
     if (this.mapper.turnId) {
       const message =
@@ -460,6 +535,26 @@ export class ClaudeSession implements ProviderSession {
           ...(this.stderrTail ? { detail: this.stderrTail } : {}),
         },
       });
+    }
+  }
+
+  /**
+   * Track background tasks that are not subagent runs (their `task_started` names a tool use the
+   * mapper has no subagent run for — a backgrounded shell): they outlive their turn inside this
+   * query, so suspending waits for their `task_notification` (#99).
+   */
+  private noteBackgroundTask(message: unknown): void {
+    if (!message || typeof message !== "object" || str(message, "type") !== "system") return;
+    const subtype = str(message, "subtype");
+    const taskId = str(message, "task_id");
+    if (!taskId) return;
+    if (subtype === "task_notification") {
+      this.liveBackgroundTasks.delete(taskId);
+    } else if (subtype === "task_started") {
+      const toolUseId = str(message, "tool_use_id");
+      if (!toolUseId || !this.mapper.isSubagentTool(toolUseId)) {
+        this.liveBackgroundTasks.add(taskId);
+      }
     }
   }
 
@@ -495,6 +590,38 @@ export class ClaudeSession implements ProviderSession {
     const response = await this.broker.request(ctx, item, options.signal);
     return this.toPermissionResult(toolName, input, response);
   };
+
+  /**
+   * An action the Unrestricted level approved without asking, recorded as a completed approval
+   * in its thread (the event log and the transcript's audit trail, §11.2): what ran, why no ask
+   * was made, and the session and time from the event around it.
+   */
+  private recordAutoApproval(approval: AutoApproval): void {
+    const { toolUseId, toolName, toolInput, risk } = approval;
+    if (!risk.risky) return;
+    const id = toolUseId ? `audit-${toolUseId}` : `audit-${randomUUID()}`;
+    const reason = `No ask at Unrestricted: ${risk.reason}`;
+    const item: ItemOf<"approval_request"> = {
+      id,
+      kind: "approval_request",
+      status: "completed",
+      requestId: id,
+      action: risk.action,
+      title: approvalTitle(toolName, toolInput),
+      reason,
+      toolName,
+      toolInput: toJson(toolInput),
+      decision: "allow_once",
+      decidedBy: "policy",
+      autoApproved: { level: "unrestricted", reason },
+      options: ["allow_once", "allow_session", "deny"],
+      ...(str(toolInput, "command")
+        ? { command: str(toolInput, "command"), cwd: this.opts.cwd }
+        : {}),
+      ...(str(toolInput, "file_path") ? { paths: [str(toolInput, "file_path") as string] } : {}),
+    };
+    this.broker.record(this.mapper.ctxForTool(toolUseId), item);
+  }
 
   private toPermissionResult(
     toolName: string,

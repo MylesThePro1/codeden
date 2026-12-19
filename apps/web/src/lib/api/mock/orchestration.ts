@@ -1,8 +1,21 @@
 import {
   ConflictDecision,
+  type CrossProjectChangePreview,
+  type CrossProjectChangeResult,
+  type DeleteGroupMemoryEntryResponse,
+  type DeleteProjectGroupResponse,
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
+  type GroupMemoryEntriesResponse,
+  type GroupMemoryEntry,
+  type IncomeGoal,
+  IncomeGoal as IncomeGoalSchema,
+  incomeGoalProgress,
+  isFactoryMode,
+  newSessionGoal,
+  type ProjectGroup,
+  type ProjectGroupStatus,
   type ProjectStatus,
   type SendOnceBatch,
   type SendOnceBatchesResponse,
@@ -12,6 +25,7 @@ import {
   type SendOnceResult,
   type Session,
   type StartSessionResponse,
+  type WorkQueueEntry,
   type WorkSummary,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
@@ -62,6 +76,8 @@ function summary(s: Session): WorkSummary {
 
 /** Orchestration, conflicts and GitHub for the mock client. */
 export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationParts {
+  /** Work-queue entries sent to a PM and still pending in the mock (never delivered). */
+  const sentToPm = new Set<string>();
   const roleSession = (role: "orchestrator" | "pm", projectId: string | null) =>
     world.snapshot.sessions.find(
       (s) =>
@@ -137,10 +153,13 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
   const activeProjects = () => world.snapshot.projects.filter((p) => !p.archivedAt);
   const previews = new Map<string, SendOncePreview>();
   let batches: SendOnceBatch[] = [];
+  let income: IncomeGoal = IncomeGoalSchema.parse({});
   const partStatus = (sessionId: string | null) =>
     sessionId
       ? (world.snapshot.sessions.find((s) => s.id === sessionId)?.status ?? "failed")
       : null;
+  let groups: ProjectGroup[] = [];
+  let groupMemory: GroupMemoryEntry[] = [];
   const refresh = (batch: SendOnceBatch): SendOnceBatch => ({
     ...batch,
     items: batch.items.map((item) => {
@@ -150,12 +169,83 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         : item;
     }),
   });
+  /** Start one mock session per part that `unassignedReason` lets through; shared by both sends. */
+  const startParts = (
+    parts: SendOncePart[],
+    unassignedReason: (part: SendOncePart) => string | null,
+  ) => {
+    const items: SendOnceBatch["items"] = [];
+    const unassigned: SendOnceBatch["unassigned"] = [];
+    for (const part of parts) {
+      const reason = unassignedReason(part);
+      if (reason || !part.projectId) {
+        unassigned.push({
+          partId: part.id,
+          text: part.text,
+          reason: reason ?? "No project assigned",
+        });
+        continue;
+      }
+      const sessionId = deps.createSession(
+        part.projectId,
+        part.text,
+        `request:${part.title ?? part.text.slice(0, 40)}`,
+      );
+      const status = partStatus(sessionId) ?? "queued";
+      items.push({
+        partId: part.id,
+        projectId: part.projectId,
+        projectName: part.projectName ?? null,
+        text: part.text,
+        title: part.title ?? null,
+        sessionId,
+        link: `/sessions/${sessionId}`,
+        status,
+        done: ["idle", "completed", "failed", "stopped"].includes(status),
+        error: null,
+      });
+    }
+    return { items, unassigned };
+  };
+  const groupOf = (groupId: string): ProjectGroup => {
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) throw new Error("Group not found");
+    return group;
+  };
+  const activeProjectOf = (projectId: string) => {
+    const project = activeProjects().find((p) => p.id === projectId);
+    if (!project) throw new Error(`No project ${projectId}`);
+    return project;
+  };
+  const assertGroupNameFree = (name: string, exceptId?: string) => {
+    if (groups.some((g) => g.id !== exceptId && g.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`A group named “${name}” already exists`);
+    }
+  };
 
   return {
     async updateSession(id, patch) {
       const session = world.snapshot.sessions.find((s) => s.id === id);
       if (!session) throw new Error("Session not found");
-      const next = { ...session, ...patch, updatedAt: new Date().toISOString() } as Session;
+      const { goal: setGoal, goalState, ...rest } = patch;
+      const goal = setGoal
+        ? newSessionGoal(setGoal, now())
+        : goalState && session.goal
+          ? goalState === "paused"
+            ? { ...session.goal, state: "paused" as const, pausedReason: "user" as const }
+            : goalState === "stopped"
+              ? { ...session.goal, state: "stopped" as const }
+              : // Resume only from paused/stopped, counters kept; an ended goal stays ended.
+                session.goal.state === "paused" || session.goal.state === "stopped"
+                ? { ...session.goal, state: "active" as const }
+                : session.goal
+          : session.goal;
+      const next = {
+        ...session,
+        ...rest,
+        ...(goal !== undefined ? { goal } : {}),
+        updatedAt: now(),
+      } as Session;
       world.emitDomain({ type: "session.updated", sessionId: id, payload: { session: next } });
       return next;
     },
@@ -274,9 +364,12 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
           ...preview,
           parts: parts.map((part) => {
             const project = projects.find((p) => p.id === part.projectId);
+            // Like the server: a part's title is derived from its (edited) text.
+            const firstLine = (part.text.split(/\r?\n/).find((l) => l.trim()) ?? part.text).trim();
             return {
               ...part,
               projectName: project?.name ?? null,
+              title: firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine,
               assigned: Boolean(project),
               reason: project ? null : "No project assigned",
             };
@@ -288,35 +381,22 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
       async sendOnce(previewId, parts: SendOncePart[]) {
         const preview = previews.get(previewId);
         if (!preview) throw new Error("Preview not found");
-        const items: SendOnceBatch["items"] = [];
-        const unassigned: SendOnceBatch["unassigned"] = [];
-        for (const part of parts) {
-          if (!part.projectId) {
-            unassigned.push({ partId: part.id, text: part.text, reason: "No project assigned" });
-            continue;
+        // Like the server: a group preview enforces its group's membership on either send path.
+        if (preview.groupId) {
+          const group = groupOf(preview.groupId);
+          for (const part of parts) {
+            if (part.projectId && !group.projectIds.includes(part.projectId)) {
+              throw new Error("A part's project is not in this group");
+            }
           }
-          const sessionId = deps.createSession(
-            part.projectId,
-            part.text,
-            `request:${part.title ?? part.text.slice(0, 40)}`,
-          );
-          const status = partStatus(sessionId) ?? "queued";
-          items.push({
-            partId: part.id,
-            projectId: part.projectId,
-            projectName: part.projectName ?? null,
-            text: part.text,
-            title: part.title ?? null,
-            sessionId,
-            link: `/sessions/${sessionId}`,
-            status,
-            done: ["idle", "completed", "failed", "stopped"].includes(status),
-            error: null,
-          });
         }
+        const { items, unassigned } = startParts(parts, (part) =>
+          part.projectId ? null : "No project assigned",
+        );
         const batch: SendOnceBatch = {
           id: uid("sob"),
           originalText: preview.originalText,
+          ...(preview.groupId ? { groupId: preview.groupId } : {}),
           createdAt: now(),
           items,
           unassigned,
@@ -340,16 +420,455 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         if (!batch) throw new Error("Batch not found");
         return delay(refresh(batch));
       },
+      // The income goal (#37), in memory like the server's settings copy, judged at call time.
+      incomeGoal: () => delay(incomeGoalProgress(income, Date.now())),
+      async setIncomeGoal(req) {
+        income = {
+          ...income,
+          goalAmount: req.goalAmount,
+          period: req.period,
+          currency: req.currency,
+        };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async updateIncomeFigure(req) {
+        if (income.goalAmount === null) throw new Error("Set a goal before pasting a figure");
+        income =
+          req.currentAmount === null
+            ? { ...income, currentAmount: null, sourceLabel: null, updatedAt: null }
+            : {
+                ...income,
+                currentAmount: req.currentAmount,
+                sourceKind: "manual",
+                sourceLabel: req.sourceLabel?.trim() || income.sourceLabel || "Manual entry",
+                updatedAt: new Date().toISOString(),
+              };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async clearIncomeFigure() {
+        income = { ...income, currentAmount: null, sourceLabel: null, updatedAt: null };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async clearIncomeGoal() {
+        income = {
+          ...income,
+          goalAmount: null,
+          currency: null,
+          currentAmount: null,
+          sourceLabel: null,
+          updatedAt: null,
+        };
+        return delay(incomeGoalProgress(income, Date.now()));
+      },
+      async projectGroups() {
+        return delay({ groups });
+      },
+      async createProjectGroup(request) {
+        const name = request.name.trim();
+        assertGroupNameFree(name);
+        const projectIds = [...new Set(request.projectIds ?? [])];
+        for (const projectId of projectIds) activeProjectOf(projectId);
+        const group: ProjectGroup = {
+          id: uid("pg"),
+          name,
+          description: request.description ?? null,
+          projectIds,
+          sharing: { skills: false, memory: false, ...request.sharing },
+          skills: request.skills ?? [],
+          createdAt: now(),
+          updatedAt: now(),
+        };
+        groups = [...groups, group];
+        return delay(group);
+      },
+      async updateProjectGroup(groupId, patch) {
+        const group = groupOf(groupId);
+        const name = patch.name !== undefined ? patch.name.trim() : group.name;
+        if (name !== group.name) assertGroupNameFree(name, groupId);
+        const next: ProjectGroup = {
+          ...group,
+          name,
+          description: patch.description !== undefined ? patch.description : group.description,
+          sharing: { ...group.sharing, ...patch.sharing },
+          skills: patch.skills ?? group.skills,
+          updatedAt: now(),
+        };
+        groups = groups.map((g) => (g.id === groupId ? next : g));
+        return delay(next);
+      },
+      async deleteProjectGroup(groupId): Promise<DeleteProjectGroupResponse> {
+        groupOf(groupId);
+        groups = groups.filter((g) => g.id !== groupId);
+        groupMemory = groupMemory.filter((e) => e.groupId !== groupId);
+        return delay({ groupId, deleted: true });
+      },
+      async projectGroupMemory(groupId): Promise<GroupMemoryEntriesResponse> {
+        groupOf(groupId);
+        return delay({ entries: groupMemory.filter((e) => e.groupId === groupId) });
+      },
+      async stageGroupMemory(groupId, request) {
+        const group = groupOf(groupId);
+        if (!group.sharing.memory) throw new Error(`“${group.name}” does not share its memory`);
+        const at = now();
+        const entry: GroupMemoryEntry = {
+          id: uid("gme"),
+          groupId,
+          kind: request.kind ?? "fact",
+          text: request.text.trim(),
+          state: "staged",
+          sourceProjectId: null,
+          sourceSessionId: null,
+          sourceRole: "user",
+          createdAt: at,
+          updatedAt: at,
+          decidedAt: null,
+        };
+        groupMemory = [...groupMemory, entry];
+        return delay(entry);
+      },
+      async updateGroupMemoryEntry(groupId, entryId, text) {
+        const entry = groupMemory.find((e) => e.id === entryId && e.groupId === groupId);
+        if (!entry) throw new Error("Memory entry not found");
+        if (entry.state !== "staged") throw new Error("Only a staged entry can be edited");
+        const next = { ...entry, text: text.trim(), updatedAt: now() };
+        groupMemory = groupMemory.map((e) => (e.id === entryId ? next : e));
+        return delay(next);
+      },
+      async decideGroupMemoryEntry(groupId, entryId, decision) {
+        const entry = groupMemory.find((e) => e.id === entryId && e.groupId === groupId);
+        if (!entry) throw new Error("Memory entry not found");
+        if (entry.state !== "staged") throw new Error(`This entry is already ${entry.state}`);
+        const next: GroupMemoryEntry = {
+          ...entry,
+          state: decision === "share" ? "shared" : "rejected",
+          decidedAt: now(),
+          updatedAt: now(),
+        };
+        groupMemory = groupMemory.map((e) => (e.id === entryId ? next : e));
+        return delay(next);
+      },
+      async deleteGroupMemoryEntry(groupId, entryId): Promise<DeleteGroupMemoryEntryResponse> {
+        groupMemory = groupMemory.filter((e) => !(e.id === entryId && e.groupId === groupId));
+        return delay({ groupId, entryId, deleted: true });
+      },
+      async addProjectToGroup(groupId, projectId) {
+        const group = groupOf(groupId);
+        activeProjectOf(projectId);
+        if (group.projectIds.includes(projectId)) return delay(group);
+        const next: ProjectGroup = {
+          ...group,
+          projectIds: [...group.projectIds, projectId],
+          updatedAt: now(),
+        };
+        groups = groups.map((g) => (g.id === groupId ? next : g));
+        return delay(next);
+      },
+      async removeProjectFromGroup(groupId, projectId) {
+        const group = groupOf(groupId);
+        if (!group.projectIds.includes(projectId)) return delay(group);
+        const next: ProjectGroup = {
+          ...group,
+          projectIds: group.projectIds.filter((p) => p !== projectId),
+          updatedAt: now(),
+        };
+        groups = groups.map((g) => (g.id === groupId ? next : g));
+        return delay(next);
+      },
+      async projectGroupStatus(groupId): Promise<ProjectGroupStatus> {
+        const group = groupOf(groupId);
+        const all = new Map(world.snapshot.projects.map((p) => [p.id, p]));
+        const entries = group.projectIds.map((projectId) => {
+          const project = all.get(projectId);
+          if (!project) {
+            return {
+              projectId,
+              projectName: projectId,
+              archivedAt: null,
+              needsYouCount: 0,
+              status: null,
+            };
+          }
+          const status = projectStatus(projectId);
+          return {
+            projectId,
+            projectName: project.name,
+            archivedAt: project.archivedAt,
+            needsYouCount: status.inbox.open,
+            status,
+          };
+        });
+        return delay({
+          group,
+          projects: entries,
+          needsYouCount: entries.reduce((n, e) => n + e.needsYouCount, 0),
+          workingCount: entries.reduce(
+            (n, e) => n + (e.status ? e.status.running.length + e.status.queued.length : 0),
+            0,
+          ),
+          crossProjectBatches: batches
+            .filter((b) => b.groupId === groupId)
+            .slice(0, 5)
+            .map(refresh),
+        });
+      },
+      async previewCrossProjectChange(groupId, brief): Promise<CrossProjectChangePreview> {
+        const group = groupOf(groupId);
+        const active = group.projectIds.flatMap((projectId) => {
+          const project = activeProjects().find((p) => p.id === projectId);
+          return project ? [{ id: project.id, name: project.name }] : [];
+        });
+        if (!active.length) throw new Error("This group has no active projects to send to");
+        const preview: SendOncePreview = {
+          id: uid("so"),
+          originalText: brief,
+          parts: active.map((project) => ({
+            id: uid("sop"),
+            projectId: project.id,
+            projectName: project.name,
+            text: brief,
+            title: brief.slice(0, 80),
+            assigned: true,
+            reason: null,
+          })),
+          groupId,
+          createdAt: now(),
+        };
+        previews.set(preview.id, preview);
+        return delay({ groupId, groupName: group.name, preview });
+      },
+      async sendCrossProjectChange(groupId, previewId, parts): Promise<CrossProjectChangeResult> {
+        const group = groupOf(groupId);
+        const preview = previews.get(previewId);
+        if (!preview) throw new Error("Preview not found");
+        if (preview.groupId !== groupId) {
+          throw new Error("This preview was not planned from that group");
+        }
+        for (const part of parts) {
+          if (part.projectId && !group.projectIds.includes(part.projectId)) {
+            throw new Error("A part's project is not in this group");
+          }
+        }
+        const { items, unassigned } = startParts(parts, (part) =>
+          !part.projectId
+            ? "No project assigned"
+            : activeProjects().some((p) => p.id === part.projectId)
+              ? null
+              : "The project is gone or archived",
+        );
+        const batch: SendOnceBatch = {
+          id: uid("sob"),
+          originalText: preview.originalText,
+          groupId,
+          createdAt: now(),
+          items,
+          unassigned,
+        };
+        batches = [batch, ...batches];
+        previews.delete(previewId);
+        return delay({ groupId, previewId, batchId: batch.id, items, unassigned });
+      },
     },
     github: {
       connection: () => delay(connection),
-      issues: (projectId) =>
+      async workQueue(q = {}) {
+        const kind = q.kind ?? "all";
+        const limit = typeof q.limit === "number" ? q.limit : 50;
+        const scoped = world.snapshot.projects.filter((p) => !q.projectId || p.id === q.projectId);
+        const byId = new Map(
+          scoped.filter((p) => p.kind === "github").map((p) => [p.id, p] as const),
+        );
+        const openIssues = mockIssues.filter((i) => i.state === "open" && byId.has(i.projectId));
+        const openPrs = mockPrs.filter(
+          (p) => (p.state === "open" || p.state === "draft") && byId.has(p.projectId),
+        );
+        const olderIsos =
+          typeof q.olderThanDays === "number"
+            ? new Date(Date.now() - q.olderThanDays * 86_400_000).toISOString()
+            : undefined;
+        const entries: WorkQueueEntry[] = [];
+        if (kind === "all" || kind === "issue") {
+          for (const issue of openIssues) {
+            const project = byId.get(issue.projectId);
+            if (project?.kind !== "github") continue;
+            if (q.label && !issue.labels.includes(q.label)) continue;
+            if (olderIsos && issue.updatedAt >= olderIsos) continue;
+            entries.push({
+              kind: "issue",
+              projectId: issue.projectId,
+              projectName: project.name,
+              repo: `${project.github.owner}/${project.github.repo}`,
+              number: issue.number,
+              title: issue.title,
+              url: issue.url,
+              author: issue.author,
+              updatedAt: issue.updatedAt,
+              waitingSince: issue.updatedAt,
+              linkedSessionIds: issue.sessionIds,
+              labels: issue.labels,
+              comments: issue.comments,
+              createdAt: issue.createdAt,
+              sessionIds: issue.sessionIds,
+            });
+          }
+        }
+        if (kind !== "issue" && !q.label) {
+          for (const pr of openPrs) {
+            if (kind === "failing_checks" && pr.checks.state !== "failure") continue;
+            if (olderIsos && pr.updatedAt >= olderIsos) continue;
+            const project = byId.get(pr.projectId);
+            if (project?.kind !== "github") continue;
+            const { state, total, passed, failed, pending } = pr.checks;
+            entries.push({
+              kind: "pr",
+              projectId: pr.projectId,
+              projectName: project.name,
+              repo: `${project.github.owner}/${project.github.repo}`,
+              number: pr.number,
+              title: pr.title,
+              url: pr.url,
+              author: pr.author,
+              updatedAt: pr.updatedAt,
+              waitingSince: pr.updatedAt,
+              linkedSessionIds: pr.sessionId ? [pr.sessionId] : [],
+              id: pr.id,
+              state: pr.state === "draft" ? "draft" : "open",
+              headBranch: pr.headBranch,
+              baseBranch: pr.baseBranch,
+              checks: {
+                state,
+                total,
+                passed,
+                failed,
+                pending,
+                failingChecks: pr.checks.checks
+                  .filter(
+                    (c) =>
+                      c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion),
+                  )
+                  .map((c) => c.name),
+              },
+              reviewDecision: pr.reviewDecision,
+              sessionId: pr.sessionId,
+            });
+          }
+        }
+        const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        entries.sort(
+          (a, b) =>
+            cmp(b.updatedAt, a.updatedAt) || cmp(b.projectId, a.projectId) || b.number - a.number,
+        );
+        let rest = entries;
+        if (q.cursor) {
+          const [at = "", num = "0", pid = ""] = q.cursor.split("|", 3) as [
+            string?,
+            string?,
+            string?,
+          ];
+          rest = entries.filter(
+            (e) =>
+              e.updatedAt < at ||
+              (e.updatedAt === at && e.projectId < pid) ||
+              (e.updatedAt === at && e.projectId === pid && e.number < Number(num)),
+          );
+        }
+        const page = rest.slice(0, limit);
+        const last = page.at(-1);
+        return delay({
+          connection,
+          entries: page,
+          nextCursor:
+            rest.length > limit && last
+              ? `${last.updatedAt}|${last.number}|${last.projectId}`
+              : null,
+          counts: {
+            issues: openIssues.length,
+            prs: openPrs.length,
+            failingChecks: openPrs.filter((p) => p.checks.state === "failure").length,
+            projects: scoped.length,
+          },
+          projects: world.snapshot.projects.map((p) => {
+            const factoryBlockedBy =
+              p.kind !== "github"
+                ? "Local-only project: the factory needs a GitHub project"
+                : p.archivedAt
+                  ? "Project is archived"
+                  : !isFactoryMode(p.autonomyMode)
+                    ? "Factory is off for this project"
+                    : p.killSwitch
+                      ? "Factory kill switch is on"
+                      : null;
+            return {
+              id: p.id,
+              name: p.name,
+              kind: p.kind === "github" ? ("github" as const) : ("local" as const),
+              repo: p.kind === "github" ? `${p.github.owner}/${p.github.repo}` : null,
+              lastSyncAt: null,
+              sync: p.kind === "github" ? ("never_synced" as const) : ("local_only" as const),
+              lastError: null,
+              factoryEnabled: factoryBlockedBy === null,
+              factoryBlockedBy,
+            };
+          }),
+        });
+      },
+      sendToPm: (req) => {
+        const key = `${req.projectId}:${req.kind}:${req.number}`;
+        const noticeId = `work-queue.send-to-pm:${key}`;
+        if (sentToPm.has(key)) {
+          return delay({
+            status: "already_pending" as const,
+            noticeId,
+            reason:
+              "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+          });
+        }
+        sentToPm.add(key);
+        return delay({ status: "sent" as const, noticeId, reason: null });
+      },
+      startFactoryItem: (req) => {
+        const project = world.snapshot.projects.find((p) => p.id === req.projectId);
+        if (!project) return Promise.reject(new Error("Project not found"));
+        if (project.kind !== "github") {
+          return Promise.reject(
+            new Error("Local-only project: the factory needs a GitHub project"),
+          );
+        }
+        if (project.archivedAt) return Promise.reject(new Error("Project is archived"));
+        if (!isFactoryMode(project.autonomyMode)) {
+          return Promise.reject(new Error("Factory is off for this project"));
+        }
+        if (project.killSwitch) {
+          return Promise.reject(new Error("Factory kill switch is on"));
+        }
+        return delay({
+          status: "tick_requested" as const,
+          itemId: null,
+          reason:
+            "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
+        });
+      },
+      issues: (projectId, state = "open") =>
         delay({
           connection,
           sync: null,
-          issues: mockIssues.filter((i) => i.projectId === projectId),
+          issues: mockIssues
+            .filter((i) => i.projectId === projectId && (state === "all" || i.state === state))
+            .slice(0, 100),
         }),
-      prs: (projectId) => delay({ connection, sync: null, prs: prsFor(projectId) }),
+      prs: (projectId, state = "open") =>
+        delay({
+          connection,
+          sync: null,
+          prs: prsFor(projectId)
+            .filter((p) =>
+              state === "all"
+                ? true
+                : state === "open"
+                  ? p.state === "open" || p.state === "draft"
+                  : p.state === "closed" || p.state === "merged",
+            )
+            .slice(0, 100),
+        }),
       async issue(projectId, number) {
         const found = mockIssues.find((i) => i.projectId === projectId && i.number === number);
         if (!found) throw new Error("Issue not found");
@@ -359,9 +878,12 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         delay({
           projectId,
           lastSyncAt: new Date().toISOString(),
+          lastSuccessfulSyncAt: new Date().toISOString(),
           lastError: null,
           intervalMs: 60_000,
           nextSyncAt: null,
+          rateLimited: false,
+          rateLimitResetAt: null,
         }),
       pr: (id) => delay(prById(id)),
       prDiff: (id) => delay(mockPrDiff(prById(id)), 300),

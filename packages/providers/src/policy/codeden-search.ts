@@ -5,12 +5,15 @@ import {
   codedenCredentialFiles,
   codedenSecretFolders,
   forReading,
+  insideLike,
   resolvePattern,
+  sameLike,
   slashes,
   touchesCodedenCredentials,
   touchesCodedenHome,
+  worktreeRootsOf,
 } from "./codeden-home";
-import { isInside, type PathContext, pathApi, samePath } from "./paths";
+import { type PathContext, pathApi } from "./paths";
 import {
   parseSearch,
   SEARCHES,
@@ -145,7 +148,8 @@ function listingWalk(bin: string, args: string[]): Walk | undefined {
  * through the wildcards the agent wrote in it (never ones in CodeDen's home path).
  */
 function holds(dir: string, folder: string, recursive: boolean, ctx: PathContext): boolean {
-  if (recursive ? isInside(folder, dir, ctx) : samePath(dir, folder, ctx)) return true;
+  // `insideLike`/`sameLike`: a search root named by the home's 8.3 short name still holds it (#94).
+  if (recursive ? insideLike(folder, dir, ctx) : sameLike(dir, folder, ctx)) return true;
   const pattern = agentPattern(dir, ctx);
   if (!pattern) return false;
   const p = pathApi(ctx);
@@ -186,7 +190,7 @@ function reachesSecretFolder(dir: string, walk: Walk, ctx: PathContext): boolean
   const sample = `${PRIVATE_MCP_FOLDER_PREFIX}s1-AbC123`;
   return codedenSecretFolders(ctx).some(
     (folder) =>
-      (isInside(dir, folder, ctx) || holds(dir, folder, walk.recursive, ctx)) &&
+      (insideLike(dir, folder, ctx) || holds(dir, folder, walk.recursive, ctx)) &&
       keeps(walk.names, p.join(folder, sample, PRIVATE_MCP_CONFIG_NAME), dir, ctx),
   );
 }
@@ -335,4 +339,56 @@ export function listsCodedenHome(
   if (!roots) return undefined;
   const listed = roots.length || bin === "stat" ? roots : ["."];
   return listed.find((root) => braceAlternatives(root).some((alt) => touchesCodedenHome(alt, ctx)));
+}
+
+/**
+ * The folder a listing names inside a managed workspaces root outside CodeDen's home (#172),
+ * so it gets the same treatment as listing `<home>/wt`: Auto asks, Full lists, read-only
+ * sessions refuse. The home and its `wt/` are `listsCodedenHome`'s.
+ */
+export function listsWorktreeRoot(
+  bin: string,
+  args: string[],
+  ctx: PathContext,
+): string | undefined {
+  const roots = DESCRIBES.has(bin)
+    ? args.filter((a) => !a.startsWith("-"))
+    : listingWalk(bin, args)?.roots;
+  if (!roots) return undefined;
+  const managed = worktreeRootsOf(ctx).filter(
+    (root) => !ctx.codedenHome || !insideLike(root, ctx.codedenHome, ctx),
+  );
+  if (managed.length === 0) return undefined;
+  const listed = roots.length || bin === "stat" ? roots : ["."];
+  return listed.find((root) =>
+    braceAlternatives(root).some((alt) => managed.some((dir) => insideLike(alt, dir, ctx))),
+  );
+}
+
+/**
+ * The search root of a recursive search that holds a managed workspaces root outside
+ * CodeDen's home (#172): `rg token D:\\Dev` sweeps every sibling worktree there, exactly as a
+ * search of `<home>/wt`'s parent sweeps the home. The home itself is
+ * `reachesHomeThroughFolder`'s.
+ */
+export function searchReachesWorktreeRoots(
+  bin: string,
+  args: string[],
+  ctx: PathContext,
+  paths: WordPaths = ANY_WORD,
+): string | undefined {
+  const managed = worktreeRootsOf(ctx).filter(
+    (root) => !ctx.codedenHome || !insideLike(root, ctx.codedenHome, ctx),
+  );
+  if (managed.length === 0) return undefined;
+  for (const walk of searchWalks(bin, args, ctx, paths)) {
+    for (const root of walk.roots.length ? walk.roots : ["."]) {
+      for (const alt of braceAlternatives(root)) {
+        const dir = resolvePattern(alt, ctx);
+        if (managed.some((folder) => holds(dir, folder, true, ctx) && !sameLike(dir, folder, ctx)))
+          return root;
+      }
+    }
+  }
+  return undefined;
 }

@@ -444,6 +444,7 @@ function toLedgerRow(r: typeof usageLedger.$inferSelect): LedgerRow {
     role: r.role,
     source: r.source,
     automationId: r.automationId,
+    kind: r.kind ?? "work",
     inputTokens: r.inputTokens,
     outputTokens: r.outputTokens,
     cacheReadTokens: r.cacheReadTokens,

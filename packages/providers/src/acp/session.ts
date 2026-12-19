@@ -3,6 +3,8 @@ import {
   AGENT_ALLOW_LIST_NOTICE,
   type AgentEvent,
   type AutonomyLevel,
+  PROVIDER_SUSPENDED_MESSAGE,
+  PROVIDER_SUSPENDED_NOTICE,
   type RuntimeResponse,
   type SessionOptions,
   type UserInput,
@@ -16,6 +18,7 @@ import {
   acpMcpServers,
   agentCan,
   findOption,
+  modeIds,
   modelsOf,
   optionValues,
   skippedNotice,
@@ -42,8 +45,9 @@ import { AcpSubagents } from "./subagents";
 /**
  * A session on an ACP agent (§7.2): one agent process per CodeDen session, since every session
  * has its own MCP servers and role-scoped token. A new session runs `session/new` in the
- * worktree; a resumed one `session/load`s the agent's own session (the resume token) and drops
- * its replayed history. When the agent exits, the next `send()` starts it again and resumes.
+ * worktree; a resumed one asks the agent to resume its own session (the resume token), by
+ * `session/resume` when the agent supports it or `session/load` (whose replayed history is
+ * dropped) otherwise. When the agent exits, the next `send()` starts it again and resumes.
  * Subagents the agent runs as child sessions are child threads (`AcpSubagents`): updates and
  * requests are routed by the ACP session id they carry.
  */
@@ -57,6 +61,8 @@ export class AcpSession implements ProviderSession {
   private readonly trusted: string[];
   private rpc: AcpRpc | undefined;
   private starting: Promise<AcpRpc> | undefined;
+  /** A suspension still closing the old agent: the next boot waits for it (#99). */
+  private suspending: Promise<void> | undefined;
   private info: AcpInitializeResult = {};
   private acpSession: string | undefined;
   private setup: AcpSessionSetup = {};
@@ -130,6 +136,7 @@ export class AcpSession implements ProviderSession {
   async configure(change: SessionConfigChange): Promise<void> {
     if (change.model !== undefined) this.nextModel = change.model;
     if (change.effort !== undefined) this.nextEffort = change.effort;
+    if (change.modelMayTrain !== undefined) this.policy.setModelMayTrain(change.modelMayTrain);
   }
 
   /** Applies from the next permission request; read-only also switches to the read-only mode. */
@@ -206,13 +213,58 @@ export class AcpSession implements ProviderSession {
     this.broker.respond(requestId, response);
   }
 
+  /**
+   * Release the agent process while idle (#99): the next `send()` starts it again and resumes
+   * this session (mode, model and effort re-applied on boot). Only when the
+   * agent can resume or load it: without that a restart would start a new conversation and drop
+   * the history, so the session stays hosted. Detaching first keeps the exit from being read
+   * as a crash (`onExit` checks the rpc identity).
+   */
+  async suspend(): Promise<void> {
+    if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+    if (this.suspending) return this.suspending;
+    const rpc = this.rpc;
+    if (!rpc || rpc.isClosed) return; // already suspended, or the agent already exited
+    if (
+      this.starting ||
+      this.startingSend ||
+      this.turnPending ||
+      this.mapper.currentTurnId ||
+      this.broker.size > 0 ||
+      this.subagents.running ||
+      !this.acpSession ||
+      !(agentCan(this.info, "resume") || agentCan(this.info, "load"))
+    ) {
+      throw new ProviderSessionError("busy", "Session is busy");
+    }
+    this.rpc = undefined;
+    const done = (async () => {
+      await rpc.close();
+      this.addNotice(PROVIDER_SUSPENDED_MESSAGE, PROVIDER_SUSPENDED_NOTICE);
+    })();
+    this.suspending = done;
+    try {
+      await done;
+    } finally {
+      if (this.suspending === done) this.suspending = undefined;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.broker.cancelAll();
     this.mapper.endTurn({ type: "interrupted" });
     this.events.close();
-    await this.rpc?.close();
+    const rpc = this.rpc;
+    if (rpc && this.acpSession && agentCan(this.info, "close")) {
+      // Best effort: the process ends right after, but the agent frees the session first.
+      await Promise.race([
+        rpc.request("session/close", { sessionId: this.acpSession }).catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 2000).unref()),
+      ]);
+    }
+    await rpc?.close();
   }
 
   // ---------------------------------------------------------------- internals
@@ -264,6 +316,8 @@ export class AcpSession implements ProviderSession {
   }
 
   private async boot(): Promise<AcpRpc> {
+    // A suspension still closing the old agent finishes first (#99).
+    await this.suspending?.catch(() => undefined);
     const { spec } = this.config;
     // Set once the handshake is done: an exit during it rejects `startAgent` instead.
     let started: AcpRpc | undefined;
@@ -280,6 +334,7 @@ export class AcpSession implements ProviderSession {
         args: spec.args,
         label: spec.label,
         ...(spec.authMethod ? { authMethod: spec.authMethod } : {}),
+        ...(spec.authParams ? { authParams: spec.authParams } : {}),
         ...(spec.authGuard
           ? {
               authGuard: () =>
@@ -308,7 +363,7 @@ export class AcpSession implements ProviderSession {
     }
   }
 
-  /** `session/load` the resume token when the agent can; else (or when that fails) a new one. */
+  /** Resume the agent's session for the resume token; a new one when that fails or is unsupported. */
   private async openSession(rpc: AcpRpc): Promise<void> {
     const { label } = this.config.spec;
     const { servers, skipped } = acpMcpServers(this.opts.mcpServers, agentCan(this.info, "http"));
@@ -319,7 +374,11 @@ export class AcpSession implements ProviderSession {
     const opened = await openOrLoad(rpc, {
       cwd: this.opts.cwd,
       mcpServers: servers,
+      ...(agentCan(this.info, "additionalDirectories")
+        ? { additionalDirectories: this.opts.additionalDirectories }
+        : {}),
       ...(this.acpSession ? { resumeId: this.acpSession } : {}),
+      canResume: agentCan(this.info, "resume"),
       canLoad: agentCan(this.info, "load"),
       label,
     }).finally(() => {
@@ -345,17 +404,26 @@ export class AcpSession implements ProviderSession {
     });
   }
 
-  /** Put the agent in the mode the session needs: planning, read-only, or full tools. */
+  /**
+   * Put the agent in the mode the session needs: planning, read-only, or full tools.
+   * Read-only roles (orchestrator, PMs) keep the full-tools mode: a read-only mode such as
+   * Cursor's `ask` tells the model not to call tools that change anything, CodeDen's included,
+   * and the policy already refuses their edits and writing commands.
+   */
   private async applyMode(): Promise<void> {
     const { modes } = this.config.spec;
     const want =
       this.planning && modes.plan
         ? modes.plan
-        : this.policy.isReadOnly && modes.readOnly
+        : this.policy.isReadOnly && !this.opts.readOnly && modes.readOnly
           ? modes.readOnly
           : modes.agent;
+    // An adapter that knows no mode ids (a generic ACP agent) leaves the agent's own mode.
+    if (!want) return;
     const rpc = this.rpc;
     if (!rpc || !this.acpSession || want === this.mode) return;
+    // An agent that lists no modes has no mode to switch: it runs in its own default.
+    if (!this.config.spec.requireMode && modeIds(this.setup).length === 0) return;
     const next = await setMode(rpc, this.acpSession, this.setup, want);
     if (!next) {
       if (this.config.spec.requireMode) {

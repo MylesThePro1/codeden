@@ -119,6 +119,28 @@ describe("agent events", () => {
     expect(msg.kind === "user_message" && msg.input.attachments).toEqual([]);
   });
 
+  it("round-trips an Unrestricted auto-approval as an audit entry", () => {
+    const audit = {
+      id: "audit-t1",
+      kind: "approval_request",
+      status: "completed",
+      requestId: "audit-t1",
+      action: "outside_worktree",
+      title: "Edit /etc/hosts",
+      reason: "No ask at Unrestricted: Writes /etc/hosts, outside the worktree",
+      decision: "allow_once",
+      decidedBy: "policy",
+      autoApproved: {
+        level: "unrestricted",
+        reason: "No ask at Unrestricted: Writes /etc/hosts, outside the worktree",
+      },
+    };
+    expect(roundTrip(Item, audit)).toMatchObject({ autoApproved: { level: "unrestricted" } });
+    expect(
+      Item.safeParse({ ...audit, autoApproved: { level: "bogus", reason: "x" } }).success,
+    ).toBe(false);
+  });
+
   it("records who answered a question", () => {
     const answered = {
       id: "q",
@@ -270,6 +292,30 @@ describe("entities", () => {
       refused,
     );
     roundTrip(Session, { ...sampleSession, startError: null });
+    // The limited state (#89): retries exhausted/off/unknown reset, with the user's choice.
+    const limited = {
+      turnId: "u9",
+      error: {
+        message: "Usage limit",
+        kind: "usage_limit" as const,
+        retryAt: "2026-11-10T15:00:00.000Z",
+      },
+      since: "2026-11-10T10:00:00.000Z",
+      resetsAt: "2026-11-10T15:00:00.000Z",
+      choice: "resume_at_reset" as const,
+      snoozedUntil: null,
+    };
+    expect(roundTrip(Session, { ...sampleSession, limited }).limited).toEqual(limited);
+    roundTrip(Session, {
+      ...sampleSession,
+      limited: {
+        ...limited,
+        choice: "snooze" as const,
+        snoozedUntil: "2026-11-10T15:00:00.000Z",
+        blockedReason: "Codex is at its usage limit",
+      },
+    });
+    roundTrip(Session, { ...sampleSession, limited: null });
     roundTrip(Session, {
       ...sampleSession,
       forkedFrom: { sessionId: "s0", checkpoint: 1, turnId: "turn-1" },

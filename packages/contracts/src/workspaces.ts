@@ -92,9 +92,37 @@ export const WorkspaceState = z.object({
   dormant: z.boolean().optional(),
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
+  /**
+   * Bounded automatic worktree-removal retries (#128): how many removal runs have failed since
+   * the last manual retry, when the next automatic one is due (absent once retries stop), the
+   * last error, and whether the user cancelled automatic retries. `kept` is an explicit keep
+   * reason (uncommitted changes, another session using the folder): the worktree is
+   * deliberately left and is not retried automatically. Absent when no removal is failing;
+   * cleared on success and on a manual retry.
+   */
+  cleanup: z
+    .object({
+      attempts: z.int().nonnegative(),
+      nextRetryAt: z.iso.datetime().optional(),
+      lastError: z.string().optional(),
+      cancelled: z.boolean().optional(),
+      kept: z.string().optional(),
+    })
+    .optional(),
   /** Admission refused before a provider received the request. */
   waiting: z
-    .object({ retryAt: z.string(), reason: z.string(), login: BoxLogin.optional() })
+    .object({
+      retryAt: z.string(),
+      reason: z.string(),
+      login: BoxLogin.optional(),
+      /**
+       * What it waits for: runner or workspace capacity (the default when absent), a provider
+       * sign-in (also shown by `login`), or a shared turn slot (#3).
+       */
+      kind: z.enum(["runner", "login", "turn"]).optional(),
+      /** When the wait began; the shared turn line is served oldest first. */
+      since: z.iso.datetime().optional(),
+    })
     .optional(),
   /** The step a start (or resume) is on, while it runs. */
   starting: WorkspaceStarting.optional(),
@@ -161,6 +189,10 @@ export const StorageReport = z.object({
   checkpoints: z.number(),
   trashBytes: z.number(),
   artifactBytes: z.number(),
+  /** Folder new workspaces are created in (#172); absent from older reports. */
+  worktreesDir: z.string().optional(),
+  /** Every managed workspaces root (#172); absent from older reports. */
+  worktreeRoots: z.array(z.string()).optional(),
   /** Some sizes are still being measured in the background. */
   measuring: z.boolean().optional(),
   usage: z.array(

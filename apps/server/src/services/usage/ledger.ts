@@ -1,6 +1,6 @@
 import type { AutonomyMode, Session, Usage, UsageSource } from "@codeden/contracts";
 import { and, eq } from "drizzle-orm";
-import { automationRuns, projects, sessions } from "../../db/schema";
+import { automationRuns, projects, sessions, turns } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { Tx } from "../../events/projection-db";
 
@@ -12,6 +12,8 @@ export function sourceOf(
   const factory = autonomyMode === "software_factory" || autonomyMode === "dark_factory";
   if (startedBy === "user") return "user";
   if (factory) return "factory";
+  // A delegate child (#88) spends as its parent session's work does.
+  if (startedBy === "agent") return "user";
   return startedBy;
 }
 
@@ -56,8 +58,8 @@ interface UsageReport {
   ts: string;
 }
 
-/** Session attribution copied onto ledger rows: project, role, source, automation. */
-export function attribution(tx: Tx, sessionId: string) {
+/** Session attribution copied onto ledger rows: project, role, source, automation, turn kind. */
+export function attribution(tx: Tx, sessionId: string, turnId?: string) {
   const s = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   if (!s) return undefined;
   const project = s.projectId
@@ -76,6 +78,14 @@ export function attribution(tx: Tx, sessionId: string) {
     : undefined;
   const automationId = run?.automationId ?? null;
   const startedBy = automationId ? "automation" : s.startedBy.kind;
+  // The turn's kind, so goal turns are ledgered apart from ordinary work (#85).
+  const turn = turnId
+    ? tx
+        .select({ kind: turns.kind })
+        .from(turns)
+        .where(and(eq(turns.sessionId, sessionId), eq(turns.id, turnId)))
+        .get()
+    : undefined;
   return {
     projectId: s.projectId,
     provider: s.provider,
@@ -83,6 +93,7 @@ export function attribution(tx: Tx, sessionId: string) {
     role: s.role as Session["role"],
     source: sourceOf(startedBy, (project?.mode as AutonomyMode | undefined) ?? null),
     automationId,
+    kind: turn?.kind ?? "work",
   };
 }
 
@@ -95,7 +106,7 @@ export function attribution(tx: Tx, sessionId: string) {
 export function applyUsageReport(tx: Tx, report: UsageReport): void {
   const { usage } = report;
   if (report.turnId && hasTokens(usage)) {
-    const who = attribution(tx, report.sessionId);
+    const who = attribution(tx, report.sessionId, report.turnId);
     if (who) {
       const values = {
         sessionId: report.sessionId,

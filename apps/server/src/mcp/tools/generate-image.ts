@@ -14,6 +14,12 @@ export const generateImage = defineTool({
     "Generate images (hero images, illustrations, icons, mockups) and save them into your working directory. Returns the file paths. Images are also shown to the user in the chat. Pass `referenceImages` (paths) to edit or vary existing images.",
   roles: ["agent", "pm", "orchestrator"],
   scope: "session",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   isAvailable: (services) => services.images.availableNow(),
   input: z.object({
     prompt: z.string().min(1).max(8_000).describe("What the image should show, in detail"),

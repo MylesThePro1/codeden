@@ -11,6 +11,7 @@ import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { ModelCatalog } from "../models";
+import { unverifiedMessage } from "../util/detect-exe";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import {
@@ -23,6 +24,7 @@ import {
 import { antigravityModelInfos } from "./models";
 import { checkAntigravityPermissions } from "./permissions";
 import { ANTIGRAVITY_ACP_ARGS, type AntigravityProbe, probeAntigravity } from "./probe";
+import { checkWorkspaceConfig } from "./workspace-config";
 
 export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 
@@ -52,6 +54,10 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: true,
   liveAutonomy: true,
   readOnly: true,
+  // Refined by the handshake below: suspension resumes through `session/load` (#99).
+  resumable: false,
+  // Follows the reported MCP reach below, like `mcp`.
+  backgroundShell: true,
 };
 
 export interface AntigravityAdapterOptions {
@@ -85,7 +91,12 @@ export class AntigravityAdapter implements ProviderAdapter {
       minVersion: ANTIGRAVITY_MIN_VERSION,
       ...this.options.locate,
     });
-    if (!lookup.command) throw new Error("Antigravity CLI is not installed (no `agy` on PATH)");
+    if (!lookup.command) {
+      // Found but unverified: surface the real failure, not an absence (#123).
+      if (lookup.unverified?.length)
+        throw new Error(unverifiedMessage("Antigravity CLI", lookup.unverified));
+      throw new Error("Antigravity CLI is not installed (no `agy` on PATH)");
+    }
     this.found = { command: lookup.command, version: lookup.version };
     return this.found;
   }
@@ -110,8 +121,10 @@ export class AntigravityAdapter implements ProviderAdapter {
       ...(caps
         ? {
             resume: caps.loadSession === true,
+            resumable: caps.loadSession === true,
             images: caps.promptCapabilities?.image === true,
             mcp: caps.mcpCapabilities?.http === true,
+            backgroundShell: caps.mcpCapabilities?.http === true,
           }
         : {}),
       ...(this.planListed === false ? { planMode: false } : {}),
@@ -128,6 +141,8 @@ export class AntigravityAdapter implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
+    // Before the binary: a repository's config is refused even when `agy` is missing or broken.
+    checkWorkspaceConfig(opts);
     const { command, version } = await this.executable();
     if (version && !isSupportedAntigravityVersion(version)) {
       throw new ProviderSessionError(

@@ -38,11 +38,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SessionContextChip } from "@/components/usage/context-chip";
 import { SessionCostChip } from "@/components/usage/session-cost";
 import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { forkOriginLabel, isHandoff, isReview } from "@/lib/fork-origin";
-import { statusLabel, statusTone } from "@/lib/format";
+import { sessionStatusLabel, statusTone } from "@/lib/format";
 import { useProject, useSession } from "@/lib/queries";
 import { MARKDOWN_HINT, useSessionActions } from "@/lib/session-actions";
 import { hasRightPanel } from "@/lib/session-workspace";
@@ -51,6 +52,7 @@ import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useLayoutStore } from "@/stores/layout";
+import { PromptJump } from "./prompt-jump";
 import { SessionGithubBadges } from "./session-github-badges";
 
 function Chip({
@@ -148,7 +150,11 @@ export const ThreadHeader = memo(function ThreadHeader({
   const fresh = useStartFresh(session, running);
 
   const tone = statusTone[session.status];
-  const loud = tone === "waiting" || tone === "failed" || Boolean(session.archivedAt);
+  const loud =
+    tone === "waiting" ||
+    tone === "failed" ||
+    Boolean(session.archivedAt) ||
+    Boolean(session.limited);
   const title =
     session.role === "orchestrator"
       ? "Orchestrator"
@@ -160,7 +166,7 @@ export const ThreadHeader = memo(function ThreadHeader({
     <header className="@container flex h-[var(--page-bar)] shrink-0 items-center gap-2 border-b border-border px-3 sm:px-5">
       <MobileNavButton />
       {session.role === "agent" ? (
-        <span title={statusLabel[session.status]} className="flex">
+        <span title={sessionStatusLabel(session)} className="flex">
           <StatusDot status={session.status} />
         </span>
       ) : (
@@ -186,14 +192,14 @@ export const ThreadHeader = memo(function ThreadHeader({
           <span
             className={cn(
               "shrink-0 text-2xs",
-              tone === "waiting"
+              tone === "waiting" || session.limited
                 ? "text-status-waiting"
                 : tone === "failed"
                   ? "text-status-failed"
                   : "text-muted-foreground",
             )}
           >
-            {session.archivedAt ? "Archived" : statusLabel[session.status]}
+            {session.archivedAt ? "Archived" : sessionStatusLabel(session)}
           </span>
         )}
       </div>
@@ -212,16 +218,24 @@ export const ThreadHeader = memo(function ThreadHeader({
             <span className="truncate">{startStepText(session.workspace.starting)}</span>
           </span>
         )}
-        {session.workspace?.waiting && (
-          <Link
-            to="/settings/$section"
-            params={{ section: "storage" }}
-            className="truncate text-xs text-amber-600"
-            title={session.workspace.waiting.reason}
-          >
-            {session.workspace.waiting.reason}
-          </Link>
-        )}
+        {session.workspace?.waiting &&
+          (session.workspace.waiting.kind === "turn" ? (
+            <span
+              className="truncate text-xs text-amber-600"
+              title={session.workspace.waiting.reason}
+            >
+              {session.workspace.waiting.reason}
+            </span>
+          ) : (
+            <Link
+              to="/settings/$section"
+              params={{ section: "storage" }}
+              className="truncate text-xs text-amber-600"
+              title={session.workspace.waiting.reason}
+            >
+              {session.workspace.waiting.reason}
+            </Link>
+          ))}
         {hasWorkspace && (
           <Link
             className="shrink-0 rounded-full border px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
@@ -244,6 +258,7 @@ export const ThreadHeader = memo(function ThreadHeader({
           <ForkedFromChip origin={session.forkedFrom} className="hidden @[48rem]:inline-flex" />
         )}
         <SessionCostChip sessionId={session.id} className="hidden @[40rem]:inline-flex" />
+        <SessionContextChip session={session} />
         {/* Agents show their model and permissions under the message box; the PM and the
             orchestrator have no permission picker there, so their read-only badge stays. */}
         {session.role !== "agent" && <ReadOnlyBadge />}
@@ -251,6 +266,7 @@ export const ThreadHeader = memo(function ThreadHeader({
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <PromptJump sessionId={session.id} />
         {running && (
           <Tooltip>
             <TooltipTrigger asChild>

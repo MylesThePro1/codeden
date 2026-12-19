@@ -1,10 +1,11 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NewEvent, ProviderInfo, Session } from "@codeden/contracts";
+import type { NewEvent, ProviderInfo, QueuedMessageHold, Session } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
+import { RunnerCommandError } from "../src/runner/client";
 import { ServiceError } from "../src/services/errors";
 import { Outbox } from "../src/services/sessions/outbox";
 import { QueueService } from "../src/services/sessions/queue";
@@ -45,6 +46,11 @@ function queueWith(opts: { steer?: () => Promise<void>; canSteer?: boolean; stat
     steer: vi.fn(opts.steer ?? (async () => {})),
     send: vi.fn(async () => ({ status: "sent" as const })),
     flushOutbox: vi.fn(async () => {}),
+    interruptKeepingQueue: vi.fn(async () => {}),
+    forgetTurnWait: vi.fn(() => {}),
+    settleStaleTurn: vi.fn(() => false),
+    releaseQueueHold: vi.fn(() => {}),
+    holdInfo: vi.fn((): QueuedMessageHold | undefined => undefined),
   };
   const providers = (): ProviderInfo[] =>
     [{ id: "fake", capabilities: { steer: opts.canSteer ?? true } }] as unknown as ProviderInfo[];
@@ -136,7 +142,19 @@ describe("QueueService", () => {
     expect(queue.edit("s1", a.id, "a2").input.text).toBe("a2");
     expectError(() => queue.edit("s1", a.id, "   "), 400, "empty_message");
     queue.delete("s1", b.id);
-    expect(queue.list("s1").map((m) => m.input.text)).toEqual(["a2"]);
+    expect(queue.list("s1").messages.map((m) => m.input.text)).toEqual(["a2"]);
+  });
+
+  it("lists the hold on delivery with the messages", () => {
+    const { queue, sessions } = queueWith({});
+    outbox.push("s1", { text: "a", attachments: [] });
+    const hold = {
+      reason: "The runner is away",
+      retryAt: new Date(Date.now() + 30_000).toISOString(),
+      attempts: 2,
+    };
+    sessions.holdInfo.mockReturnValue(hold);
+    expect(queue.list("s1")).toMatchObject({ messages: [{ input: { text: "a" } }], hold });
   });
 
   it("answers 409 already_sent once delivery took the message, and never edits it", () => {
@@ -178,30 +196,55 @@ describe("QueueService", () => {
     expect(text(outbox)).toEqual(["a", "b"]);
   });
 
-  it("send-now only steers: no running turn or no steering leaves the message queued", async () => {
-    // Idle (for example between delivery taking the next message and its turn starting):
-    // sending it now would jump the queue, so it waits for its turn.
+  it("send-now only steers a running turn; no steering interrupts it and keeps the queue", async () => {
+    const noSteer = queueWith({ status: "running", canSteer: false });
+    const b = outbox.push("s1", { text: "b", attachments: [] });
+    await expect(noSteer.queue.sendNow("s1", b.id)).resolves.toEqual({ status: "interrupted" });
+    expect(noSteer.sessions.interruptKeepingQueue).toHaveBeenCalledWith("s1");
+    expect(noSteer.sessions.steer).not.toHaveBeenCalled();
+    // Never taken for delivery: the queue sends it once, after the interrupted turn.
+    expect(text(outbox)).toContain("b");
+    expect(outbox.dequeuedReason("s1", b.id)).toBeUndefined();
+
+    const steerable = queueWith({ status: "running", canSteer: true });
+    const c = outbox.push("s1", { text: "c", attachments: [] });
+    await expect(steerable.queue.sendNow("s1", c.id)).resolves.toEqual({ status: "steered" });
+    expect(steerable.sessions.interruptKeepingQueue).not.toHaveBeenCalled();
+  });
+
+  it("send-now on an idle session drains the queue in order instead of refusing", async () => {
     for (const status of ["idle", "starting", "interrupted"]) {
       const idle = queueWith({ status });
       const a = outbox.push("s1", { text: `a-${status}`, attachments: [] });
-      await expect(idle.queue.sendNow("s1", a.id)).rejects.toMatchObject({
-        status: 409,
-        code: "no_turn",
+      // The real flush delivers the head of the queue.
+      idle.sessions.flushOutbox.mockImplementation(async () => {
+        const head = outbox.peek("s1");
+        if (head) outbox.remove(head, "sent");
       });
-      expect(idle.sessions.steer).not.toHaveBeenCalled();
-      expect(idle.sessions.send).not.toHaveBeenCalled();
-      // Delivery is nudged instead, which sends the head of the queue (in order) if idle.
+      await expect(idle.queue.sendNow("s1", a.id)).resolves.toEqual({ status: "sent" });
+      expect(idle.sessions.releaseQueueHold).toHaveBeenCalledWith("s1");
       expect(idle.sessions.flushOutbox).toHaveBeenCalledWith("s1");
+      expect(idle.sessions.steer).not.toHaveBeenCalled();
     }
-    expect(text(outbox)).toEqual(["a-idle", "a-starting", "a-interrupted"]);
+  });
 
-    const noSteer = queueWith({ status: "running", canSteer: false });
-    const b = outbox.push("s1", { text: "b", attachments: [] });
-    await expect(noSteer.queue.sendNow("s1", b.id)).rejects.toMatchObject({
-      status: 409,
-      code: "unsupported",
+  it("send-now answers a steer that found no turn by restoring once and draining", async () => {
+    const { queue, sessions } = queueWith({
+      status: "running",
+      steer: async () => {
+        throw new RunnerCommandError("no_turn", "No turn is running");
+      },
     });
-    expect(text(outbox)).toContain("b");
-    expect(noSteer.sessions.steer).not.toHaveBeenCalled();
+    const a = outbox.push("s1", { text: "a", attachments: [] });
+    // The real flush delivers the head of the queue.
+    sessions.flushOutbox.mockImplementation(async () => {
+      const head = outbox.peek("s1");
+      if (head) outbox.remove(head, "sent");
+    });
+    await expect(queue.sendNow("s1", a.id)).resolves.toEqual({ status: "sent" });
+    // Exactly one copy, delivered once, and delivery was nudged for it.
+    expect(text(outbox)).toEqual([]);
+    expect(outbox.dequeuedReason("s1", a.id)).toBe("sent");
+    expect(sessions.flushOutbox).toHaveBeenCalledWith("s1");
   });
 });

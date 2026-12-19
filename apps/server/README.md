@@ -72,7 +72,7 @@ The question becomes a `user_question` item (`deferred: true`) in the current tu
 | `POST /api/conflicts/:id/resolve` | `ConflictDecision` -> `ResolveConflictResponse` |
 | `PATCH /api/sessions/:id` | `UpdateSessionRequest` (model, effort, autonomy, planMode, title) -> `Session`; model/effort apply on the next turn, autonomy and plan mode are sent to the runner at once and apply from the next tool call (`liveAutonomy`) or the next turn (`session.configure`) |
 
-Tools: orchestrator `get_overview`, `list_projects`, `create_project`, `update_project`, `message_pm`, `ask_pm`, `list_inbox`; PM `get_project_status`, `list_sessions`, `start_session`, `message_session`, `stop_session`, `list_scheduled_runs`, `skip_next_run`, `pause_automation`, `resume_automation`, `cancel_queued_run`, `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.codeden/notes.md`), `list_issues`, `get_issue`, `triage_issue`, `create_issue`, `list_automations`, `run_automation`, `report_triage`, plus `ask_user` and `get_pr_status` (shared with agents). Awareness and core tools are always loaded. A tool can describe a parameter from the server's state when the tools are listed (`describeInput`): `start_session`'s `provider` and the orchestrator's `defaultProvider` name the loaded providers and whether each can take new work, as the factory's provider availability counts it (`ready`, or not installed, too old, not signed in, at a usage limit, or backed off after a failed session), with the fix when detection names one; the parameter stays a string, and the text is built for each `tools/list` from the last detection. A `start_session` without a `provider` starts on the project's default, else the Settings default for agents (`auto`: the first ready provider), only one that is ready, and is refused with that list when none is; `create_project` and `update_project` refuse a `defaultProvider` the runner hasn't loaded, with the same list.
+Tools: orchestrator `get_overview`, `list_projects`, `create_project`, `update_project`, `message_pm`, `ask_pm`, `list_inbox`; PM `get_project_status`, `list_sessions`, `start_session`, `message_session`, `stop_session`, `list_scheduled_runs`, `skip_next_run`, `pause_automation`, `resume_automation`, `cancel_queued_run`, `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.codeden/notes.md`), `list_issues`, `get_issue`, `triage_issue`, `create_issue`, `list_automations`, `run_automation`, `report_triage`, plus `ask_user` and `get_pr_status` (shared with agents); agents also have `delegate_task` (#88). Awareness and core tools are always loaded. `delegate_task` (`src/services/delegate/`) starts an ordinary child session on any provider through the `start_session` machinery (conflict checks, data-use gate, permissions capped at the parent's) and returns its result async as one grouped message per group, with an optional JSON-schema check (one correction turn, then raw text flagged `schema_valid: false`), a per-child quiet/stall signal to the parent, and a cap of 3 working children per parent. A tool can describe a parameter from the server's state when the tools are listed (`describeInput`): `start_session`'s `provider` and the orchestrator's `defaultProvider` name the loaded providers and whether each can take new work, as the factory's provider availability counts it (`ready`, or not installed, too old, not signed in, at a usage limit, or backed off after a failed session), with the fix when detection names one; the parameter stays a string, and the text is built for each `tools/list` from the last detection. A `start_session` without a `provider` starts on the project's default, else the Settings default for agents (`auto`: the first ready provider), only one that is ready, and is refused with that list when none is; `create_project` and `update_project` refuse a `defaultProvider` the runner hasn't loaded, with the same list.
 
 ## Automations (§10)
 
@@ -184,6 +184,10 @@ Opt-in proxies next to the browser's speech APIs (which stay the default). Keys 
 |---|---|
 | `GET /api/voice/voices` | -> `VoiceListResponse` (ElevenLabs `GET /v2/voices`) |
 | `POST /api/tts` | `TtsRequest` -> streamed `audio/mpeg` (ElevenLabs `POST /v1/text-to-speech/{voice}/stream`; voice from the request, then `settings.voice.readAloud.voice`, then a stock voice; model `eleven_flash_v2_5`) |
+| `GET /api/voice/tts-local` | -> `LocalTtsStatus` (supported platform, runtime, models, voices and disk usage) |
+| `POST /api/voice/tts-local/models/:id/download` | Start or join an on-demand download -> `LocalTtsStatus` |
+| `DELETE /api/voice/tts-local/models/:id` | Cancel a download or delete a model -> `LocalTtsStatus` |
+| `POST /api/tts/local` | `LocalTtsRequest` -> streamed PCM frames (little-endian uint32 byte length, then 16-bit mono PCM at 24 kHz); abort to cancel synthesis |
 | `POST /api/stt?engine=&language=` | raw audio body (`audio/webm`, `audio/ogg`, ...) or multipart `file`, up to 25 MB -> `SttResponse`. ElevenLabs Scribe (`scribe_v2`) or OpenAI (`gpt-4o-mini-transcribe`); default from `settings.voice.dictation.engine` |
 
 ## GitHub (§9)
@@ -215,7 +219,7 @@ Opt-in proxies next to the browser's speech APIs (which stay the default). Keys 
 | `POST /api/projects/:id/github/issues/:number/triage` | `TriageIssueRequest` -> `TriageIssueResult` |
 | `GET /api/prs/:id` (`<projectId>:<number>`) | -> `GithubPrDetails` (live status, body, every changed file up to GitHub's 3000) |
 | `GET /api/prs/:id/diff` | -> `GithubPrDiff` (each changed file with its unified patch; `patch: null` for binary or too-large files) |
-| `POST /api/prs/:id/merge` | `MergePrRequest` (squash by default) -> `MergePrResponse` |
+| `POST /api/prs/:id/merge` | `MergePrRequest` (squash by default) -> `MergePrResponse`; on a conflicting PR it starts/returns the merge-fix run instead (`mergeFix`, #130) |
 | `GET /api/sessions/:id/github` | -> `SessionGithubResponse` |
 
 ## Update check (§16)
@@ -261,6 +265,7 @@ Opt-in proxies next to the browser's speech APIs (which stay the default). Keys 
 | `POST /api/projects/:id/factory/tick` | -> `FactoryStatus` (run the regular check now: "Check now"; providers backed off after a sign-in failure are tried again) |
 | `POST /api/projects/:id/factory/scout` | -> `FactoryStatus` (dark factory: start a scout round now, skipping the interval and `minBacklog`; `409 scout_unavailable` with the reason, as `scout.runNowBlockedBy`) |
 | `POST /api/projects/:id/factory/digest` | -> `FactoryDigest` (today's digest now) |
+| `GET /api/control/daily-summary` | -> `DailyControlSummary` (today across all projects: went live, stuck with its reason, needs an answer; read-only, per-project digests unchanged) |
 | `POST /api/projects/:id/factory/admit` | `FactoryAdmitRequest` -> `FactoryItemResponse` |
 | `POST /api/projects/:id/factory/set-type` | `FactorySetTypeRequest` -> `FactoryItemResponse` |
 | `POST /api/projects/:id/factory/items/:itemId/retry` | `FactoryRetryOptions` (`{ mode?: "rereview" \| "rebuild" }`) -> `FactoryItemResponse`; 409 `no_open_pr` |

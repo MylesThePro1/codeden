@@ -11,26 +11,10 @@ import {
   type ProviderSession,
   withFork,
 } from "../adapter";
+import type { FakeProviderOptions } from "./options";
 import { FakeSession } from "./session";
 
-/** Options for the scripted Fake provider. */
-export interface FakeProviderOptions {
-  /** Delay between emitted events in ms (0 = yield only). Default 0. */
-  delayMs?: number;
-  /** Always raise an approval request before the tool call. Also triggered by `[approval]` in the prompt. */
-  approval?: boolean;
-  /** Always run a subagent child thread. Also triggered by `[subagent]` in the prompt. */
-  subagent?: boolean;
-  /** Emit a followups item at the end of each turn. Default true. */
-  followups?: boolean;
-  /** Assistant reply for a prompt. Default: `Echo: <prompt>`. */
-  reply?: (prompt: string) => string;
-  /**
-   * A model whose endpoint is scripted as down (§7.3, #39): every turn on it fails with
-   * OpenCode's exact "Endpoint is unavailable" error until the option is removed.
-   */
-  failEndpoint?: string;
-}
+export type { FakeProviderOptions } from "./options";
 
 const capabilities: ProviderCapabilities = {
   resume: true,
@@ -49,8 +33,18 @@ const capabilities: ProviderCapabilities = {
   liveAutonomy: true,
   readOnly: true,
   compact: true,
+  // Scripted: a root turn's fork point is its own id, and `forkConversation({ upTo })` names it.
+  rewind: true,
+  // Scripted: the compaction turn records the focus it was given (`lastCompactFocus`).
+  compactFocus: true,
   // Scripted: it needs no sign-in, so a sandbox's runner can host it (`credentialFree`).
   credentialFree: true,
+  // Scripted: a suspension is just the notice on the next turn (#99).
+  resumable: true,
+  // Scripted list only: a listed model counts as answering a health probe (#80).
+  healthProbe: "catalog",
+  // Scripted sessions drive `run_background` in tests; the runner owns the trees either way.
+  backgroundShell: true,
 };
 
 /**
@@ -62,10 +56,13 @@ const capabilities: ProviderCapabilities = {
  * turn first proposes a plan and waits for its approval (`./plan`).
  */
 export class FakeProvider implements ProviderAdapter {
-  readonly id = "fake";
-  readonly displayName = "Fake (scripted)";
+  readonly id: string;
+  readonly displayName: string;
 
-  constructor(private readonly options: FakeProviderOptions = {}) {}
+  constructor(private readonly options: FakeProviderOptions = {}) {
+    this.id = options.id ?? "fake";
+    this.displayName = options.displayName ?? (this.id === "fake" ? "Fake (scripted)" : this.id);
+  }
 
   async detect(): Promise<ProviderStatus> {
     return {
@@ -88,6 +85,7 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   models(): ModelInfo[] {
+    if (this.options.models) return this.options.models;
     return [
       {
         id: "fake-1",
@@ -106,8 +104,15 @@ export class FakeProvider implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
-    return new FakeSession(await withFork(this, opts), this.options);
+    // One id counter per CodeDen session, kept across resumes: a resumed session's turns and
+    // items must not reuse the ids its earlier turns already took in the same transcript
+    // (real providers use fresh ids; an in-place rewind resumes the same session).
+    const counter = this.counters.get(opts.sessionId) ?? { n: 0 };
+    this.counters.set(opts.sessionId, counter);
+    return new FakeSession(await withFork(this, opts), this.options, counter);
   }
+
+  private readonly counters = new Map<string, { n: number }>();
 
   /**
    * A fork gets a conversation of its own, named after the one it copies and, with `upTo`,

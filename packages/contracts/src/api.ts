@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { AcpSecretKey } from "./acp-agents";
 import { Usage } from "./agent-events";
+import { BitbucketRepo } from "./bitbucket";
 import { CheckRounds } from "./checks";
 import {
   AutonomyLevel,
@@ -12,10 +14,14 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { DelegateLink } from "./delegate";
 import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { GitLabRepo } from "./gitlab";
+import { SetSessionGoal } from "./goal";
+import { ProjectGroupSharingPatch } from "./group-sharing";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import {
@@ -25,6 +31,7 @@ import {
   ProviderInfo,
   RuntimeResponse,
 } from "./provider";
+import { SecretKey } from "./secret-keys";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -69,6 +76,12 @@ export const CreateProjectRequest = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   defaultProvider: ProviderId.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
+  /**
+   * Create on Gitea when `origin` matched a configured Gitea/Forgejo server. Omitted: the forge
+   * detection found (GitHub, or Gitea when only a Gitea server matched; `detected.gitea` says
+   * which). Never applied to a remote outside the user's own Gitea servers.
+   */
+  forge: z.literal("gitea").optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 
@@ -79,6 +92,20 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
+  bitbucket: BitbucketRepo.nullable().default(null),
+  /**
+   * GitLab coordinates when `origin` is on GitLab (gitlab.com or a self-hosted host). Additive
+   * to `github`: in this slice GitLab is a read-only forge beside the GitHub flow, not a
+   * project kind of its own (see `docs/gitlab.md`).
+   */
+  gitlab: GitLabRepo.nullable().default(null),
+  /**
+   * Gitea/Forgejo coordinates when `origin` is on one of the user's Gitea CLI servers (or a
+   * configured host): a suggestion the user picks in the project's settings, never applied on
+   * its own. Absent from older servers and when nothing matched.
+   */
+  gitea: GitHubRepo.nullable().optional(),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -114,8 +141,10 @@ export const UpdateProjectRequest = z.object({
   pinned: z.boolean().optional(),
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
-  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10). */
+  /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10; `false` is the #81 open/free-models opt-in). */
   blockTrainingModels: z.boolean().optional(),
+  /** Opt out of a group's shared skills or memory without leaving the group (`Project.groupSharing`). */
+  groupSharing: ProjectGroupSharingPatch.optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
    * isn't on GitHub and while Docker isn't available, with the reason.
@@ -193,6 +222,12 @@ export const StartSessionRequest = z.object({
    */
   planMode: z.boolean().optional(),
   /**
+   * Watch the session's pull request (#93): a notice wakes the session when its checks,
+   * review or conflict state changes, and when it merges or closes. Notice only: the watch
+   * never merges, comments or pushes. Agent sessions the user started only.
+   */
+  prWatch: z.boolean().optional(),
+  /**
    * Keep going until checks pass (§9 Project checks): after each turn CodeDen runs the project's
    * checks and sends failures back to the agent. Agent sessions in a project with checks only;
    * ignored otherwise. The checks themselves come from the project, never from the request.
@@ -200,6 +235,12 @@ export const StartSessionRequest = z.object({
   untilChecksPass: z.boolean().optional(),
   /** Automatic rounds for `untilChecksPass`; default `DEFAULT_CHECK_ROUNDS`. */
   checkRounds: CheckRounds.optional(),
+  /**
+   * Verified Goal mode (#85): a checkable objective verified against evidence after each
+   * turn, continued automatically until it is met or a cap stops the loop. Agent sessions
+   * only; the caps default when omitted.
+   */
+  goal: SetSessionGoal.optional(),
   workspace: StartWorkspaceRequest.prefault({}),
   /** One line describing the work; defaults to the first line of the input. */
   purpose: z.string().trim().min(1).max(300).optional(),
@@ -212,6 +253,12 @@ export const StartSessionRequest = z.object({
   startedBy: StartedBy.prefault({ kind: "user" }),
   title: z.string().trim().min(1).max(200).optional(),
   parentSessionId: Id.optional(),
+  /**
+   * A `delegate_task` delegation (#88): recorded with the child's start metadata so its
+   * results can be validated, grouped and reported to the parent. Internal starts only;
+   * the session API leaves it to the delegate service.
+   */
+  delegate: DelegateLink.optional(),
   issue: GitHubIssueRef.optional(),
   /** First message; the session starts idle when omitted. */
   input: UserInput.optional(),
@@ -354,6 +401,22 @@ export const SessionStartMeta = z.object({
    * Absent: recorded before labels existed (counts as not `may-train`).
    */
   modelTraining: ModelTraining.optional(),
+  /**
+   * Audit record (#81): present when this session runs (or was switched onto) a model known to
+   * may train because the project opted in ("Allow open/free models on private projects",
+   * `blockTrainingModels: false`). Identifiers only — never prompt or config data. Absent: the
+   * model does not may-train, the project blocks it, or the start predates the record.
+   */
+  mayTrainAllowed: z
+    .object({
+      projectId: Id,
+      projectName: z.string(),
+      provider: z.string(),
+      /** The resolved model id run (the provider default's id when the choice followed it). */
+      model: z.string().nullable(),
+      at: Timestamp,
+    })
+    .optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
 });
@@ -443,6 +506,99 @@ export type SendMessageResponse = z.infer<typeof SendMessageResponse>;
  */
 export const CompactSessionResponse = z.object({ status: z.literal("compacting") });
 export type CompactSessionResponse = z.infer<typeof CompactSessionResponse>;
+
+/** What an in-place rewind (`POST /api/sessions/:id/rewind`) turns back. */
+export const RewindScope = z.enum(["code", "conversation", "both"]);
+export type RewindScope = z.infer<typeof RewindScope>;
+
+/**
+ * `POST /api/sessions/:id/rewind`: rewind this session, in place, to the end of `turnId` (the
+ * same moment "Fork from here" takes). `code` only restores the turn's checkpoint, keeping
+ * every message; `conversation` only swaps the provider conversation for a copy ending with
+ * that turn (the files keep what later turns made), and `both` does both. The CodeDen session,
+ * its transcript, event log and usage ledger keep the later turns; a `rewound` notice marks
+ * the point in the transcript. 409 `turn_running` while a turn runs or messages wait,
+ * `checks_running` while checks run, `unsupported` when the provider can't rewind a
+ * conversation (`ProviderCapabilities.rewind`) or can't compact for a guided summary,
+ * `not_started` and `archived` as for compaction.
+ */
+export const RewindSessionRequest = z.object({
+  /** A finished turn of the session's root thread; the rewind lands at its end. */
+  turnId: Id,
+  scope: RewindScope,
+  /**
+   * Summarize the conversation keeping what this names ("keep the auth discussion"), as a
+   * compaction right after the rewind. Where the provider accepts a compaction focus
+   * (`ProviderCapabilities.compactFocus`) it is passed through; elsewhere the whole
+   * conversation is compacted and the response (and transcript notice) says so.
+   */
+  summarizeFocus: z.string().trim().min(1).max(2_000).optional(),
+});
+export type RewindSessionRequest = z.infer<typeof RewindSessionRequest>;
+
+/** `POST /api/sessions/:id/rewind` response. */
+export const RewindSessionResponse = z.object({
+  /** The turn rewound to (its end is the landing point). */
+  turnId: Id,
+  scope: RewindScope,
+  /** The checkpoint the code was restored to; null for a conversation-only rewind. */
+  checkpointIndex: z.int().nonnegative().nullable(),
+  /**
+   * Files the code restore put back to their state at that checkpoint (written or rewritten);
+   * empty for a conversation-only rewind.
+   */
+  restored: z.array(z.string()).default([]),
+  /**
+   * Files the code restore deleted (created after that checkpoint, untracked ones included);
+   * empty for a conversation-only rewind.
+   */
+  deleted: z.array(z.string()).default([]),
+  /**
+   * How a requested `summarizeFocus` ran: `focused` with the focus string, `whole` as a
+   * labelled whole-conversation compaction, `none` when none was asked for.
+   */
+  summarizeMode: z.enum(["focused", "whole", "none"]),
+});
+export type RewindSessionResponse = z.infer<typeof RewindSessionResponse>;
+/**
+ * `POST /api/sessions/:id/limited` (#89): what to do about a session in the limited state —
+ * snooze it until the reset, resume it at the reset (re-checking data policy and provider
+ * health then), resume it now (same re-check, refused with the reason in `blockedReason`),
+ * or stop it.
+ */
+export const LimitedActionRequest = z.object({
+  action: z.enum(["snooze", "resume_at_reset", "resume_now", "stop"]),
+});
+export type LimitedActionRequest = z.infer<typeof LimitedActionRequest>;
+export type LimitedAction = LimitedActionRequest["action"];
+
+/** `GET /api/sessions/:id/rewind-preview?turnId=` query: what a code rewind there would lose. */
+export const RewindPreviewQuery = z.object({ turnId: Id });
+export type RewindPreviewQuery = z.infer<typeof RewindPreviewQuery>;
+
+/** One file a code rewind to a checkpoint would lose: put back (`restore`) or removed (`delete`). */
+export const RewindFileLoss = z.object({
+  path: z.string(),
+  change: z.enum(["restore", "delete"]),
+});
+export type RewindFileLoss = z.infer<typeof RewindFileLoss>;
+
+/**
+ * `GET /api/sessions/:id/rewind-preview` response: the losses a code rewind to the end of
+ * `turnId` would cause, computed from the checkpoints alone (no file is touched). `losses`
+ * are the files later turns changed (restored) or created (deleted, untracked included)
+ * between that turn's checkpoint and the latest one. `dirty` names worktree changes no
+ * checkpoint covers (hand edits after the last turn): a code rewind refuses while any remain,
+ * so the dialog can say so before the user confirms. `checkpointIndex` is null when the turn
+ * has no checkpoint snapshot.
+ */
+export const RewindPreviewResponse = z.object({
+  turnId: Id,
+  checkpointIndex: z.int().nonnegative().nullable(),
+  losses: z.array(RewindFileLoss),
+  dirty: z.array(z.string()),
+});
+export type RewindPreviewResponse = z.infer<typeof RewindPreviewResponse>;
 
 /** `POST /api/sessions/:id/steer`. */
 export const SteerRequest = z.object({ input: UserInput });
@@ -655,8 +811,9 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser, Node.js
- * and `processes` (process listing, which leftover clean-up depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `grok`: Grok Build, `grok`; `kiro`: Kiro
+ * CLI, `kiro-cli`; `pi`: Pi), then `gh`, `glab`, `git`, the browser, Node.js and `processes`
+ * (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -664,7 +821,12 @@ export const SetupToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
+  "kiro",
+  "pi",
   "gh",
+  "glab",
+  "glab",
   "git",
   "browser",
   "node",
@@ -674,9 +836,21 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`).
+ * `agent login`; `antigravity` runs `agy login`; `grok` runs `grok login`; `kiro` runs
+ * `kiro-cli login`; `pi` runs `pi auth login`; `glab` runs `glab auth login`).
  */
-export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "antigravity", "gh"]);
+export const LoginToolId = z.enum([
+  "claude",
+  "codex",
+  "opencode",
+  "cursor",
+  "antigravity",
+  "grok",
+  "kiro",
+  "pi",
+  "gh",
+  "glab",
+]);
 export type LoginToolId = z.infer<typeof LoginToolId>;
 
 /** A command the UI runs in its embedded terminal to fix a check (§14 step 3). */
@@ -814,6 +988,31 @@ export const FsListResponse = z.object({
 });
 export type FsListResponse = z.infer<typeof FsListResponse>;
 
+/** A single new directory name, portable across the supported platforms. */
+export const FolderName = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (name) =>
+      name === name.trim() &&
+      !name.endsWith(".") &&
+      !/[<>:"/\\|?*]/.test(name) &&
+      !Array.from(name).some((c) => c.charCodeAt(0) < 32) &&
+      !/^(?:\.git|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name),
+    "Enter a valid folder name, not a path or a reserved name",
+  );
+
+/** `POST /api/fs/mkdir`: create exactly one directory, without overwriting anything. */
+export const FsCreateDirectoryRequest = z.object({
+  parent: z.string().min(1),
+  name: FolderName,
+});
+export type FsCreateDirectoryRequest = z.infer<typeof FsCreateDirectoryRequest>;
+
+export const FsCreateDirectoryResponse = z.object({ path: z.string() });
+export type FsCreateDirectoryResponse = z.infer<typeof FsCreateDirectoryResponse>;
+
 /** Roots the config-file API may touch (§12.4): a project checkout or a provider's home. */
 export const FileRoot = z.enum(["project", "claude", "codex"]);
 export type FileRoot = z.infer<typeof FileRoot>;
@@ -854,20 +1053,14 @@ export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 
 // ---------------------------------------------------------------- secrets
 
-/** Secrets CodeDen may keep in the OS keychain (§6). Values are never returned. */
-export const SecretKey = z.enum([
-  "elevenlabs.apiKey",
-  "openai.apiKey",
-  "gemini.apiKey",
-  "anthropic.apiKey",
-  /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
-  "github.token",
-]);
-export type SecretKey = z.infer<typeof SecretKey>;
-
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),
   keys: z.array(z.object({ key: SecretKey, set: z.boolean() })),
+  /**
+   * The env vars of registered ACP agents, and whether each has a value in the keychain.
+   * Values are never returned, and an agent's env var appears even when it is unset.
+   */
+  acpKeys: z.array(z.object({ key: AcpSecretKey, set: z.boolean() })).default([]),
 });
 export type SecretsStatus = z.infer<typeof SecretsStatus>;
 

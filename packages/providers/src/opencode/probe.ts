@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import type { ModelInfo } from "@codeden/contracts";
+import type { ModelInfo, RouterRuntime } from "@codeden/contracts";
 import type { ResolvedCommand } from "../util/exec";
 import { openCodeModelList } from "./models";
 import type { OcCredential, OcProvider } from "./protocol";
 import { CATALOG_DEADLINE_MS, type CatalogPolling, readProviderCatalog } from "./ready";
+import { routerProviderConfig, routerUnavailability } from "./routers";
 import { OpenCodeServer } from "./server";
 
 /** How long a probe may take, server start-up included. */
@@ -16,6 +18,12 @@ export interface OpenCodeProbe {
   providers: OcProvider[];
   /** Integrations with a saved, active credential (`opencode auth login`). */
   connected: string[];
+  /**
+   * Fingerprint of the active credential entries (#63): hashed ids, never secrets.
+   * Changes when a credential entry is replaced (signing in again for the same
+   * integration), even though the integration id stays the same.
+   */
+  loginFingerprint?: string;
   models: ModelInfo[];
 }
 
@@ -23,6 +31,8 @@ export interface OpenCodeProbeOptions {
   timeoutMs?: number;
   /** A project's own config (`readProjectConfig`), for that project's list. */
   projectConfig?: Record<string, unknown>;
+  /** The user's routers, configured as custom providers (`provider.configure`). */
+  routers?: readonly RouterRuntime[];
   /** How the provider and model lists are polled (`readProviderCatalog`); tests shorten it. */
   catalog?: CatalogPolling;
 }
@@ -69,6 +79,7 @@ async function run(
     signal,
     startTimeoutMs: timeoutMs,
     requestTimeoutMs: timeoutMs,
+    config: routerProviderConfig(opts.routers ?? []),
     ...(opts.projectConfig ? { projectConfig: opts.projectConfig } : {}),
   });
   try {
@@ -84,16 +95,26 @@ async function run(
         deadlineMs: Math.min(opts.catalog?.deadlineMs ?? CATALOG_DEADLINE_MS, left),
       }),
     ]);
-    const connected = [
-      ...new Set(
-        (credentials.data ?? []).filter((x) => x.active !== false).map((x) => x.integrationID),
-      ),
-    ];
+    const active = (credentials.data ?? []).filter((x) => x.active !== false);
+    const connected = [...new Set(active.map((x) => x.integrationID))];
+    const fingerprintInput = active
+      .map((x) => `${x.integrationID}:${x.id}`)
+      .sort()
+      .join(",");
     return {
       version: typeof info?.version === "string" ? info.version : null,
       providers: catalog.providers,
       connected,
-      models: openCodeModelList(catalog.models, catalog.providers, catalog.defaultModel),
+      ...(fingerprintInput
+        ? { loginFingerprint: createHash("sha256").update(fingerprintInput).digest("hex") }
+        : {}),
+      models: openCodeModelList(
+        catalog.models,
+        catalog.providers,
+        catalog.defaultModel,
+        connected,
+        routerUnavailability(opts.routers ?? []),
+      ),
     };
   } finally {
     await server.close();

@@ -2,6 +2,7 @@ import {
   type AgentEvent,
   agentEventToNewEvent,
   CheckRunData,
+  checkLabel,
   defaultSettings,
   type ErrorInfo,
   type ItemOf,
@@ -10,12 +11,17 @@ import {
   type RunnerCommandOf,
   type RunnerCommandResult,
   type SessionChecks,
+  type Settings,
   type TurnKind,
+  type Usage,
   type UserInput,
 } from "@codeden/contracts";
+import { readProjectConfig } from "../../src/services/projects/project-config";
 import type { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
+import { AutoCompact, type AutoCompactDeps } from "../../src/services/sessions/auto-compact";
 import { AutoRetry } from "../../src/services/sessions/auto-retry";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "../../src/services/sessions/build-lanes";
 import { ChecksLoop } from "../../src/services/sessions/checks-loop";
 import { Outbox } from "../../src/services/sessions/outbox";
 import {
@@ -92,9 +98,10 @@ export interface ChecksEnv {
   sessions: SessionService;
   loop: ChecksLoop;
   autoRetry: AutoRetry;
+  autoCompact: AutoCompact;
   /** Every command the runner was sent, in order. */
   calls: Command[];
-  /** What each `check.run` answers, by command: the next result in its list (the last repeats). */
+  /** What each `check.run` answers, by check label: the next result in its list (the last repeats). */
   script: Map<string, Array<CheckRunResult | "hang">>;
   /** How the provider ends the turns it runs next, in order; then they complete. */
   turnEnds: TurnEnd[];
@@ -103,8 +110,15 @@ export interface ChecksEnv {
   /** Turns the provider has run so far: their ids are `u1`, `u2`, ... */
   turnCount: () => number;
   /** A turn of the provider: the message it was sent (none for a compaction), then its end. */
-  turn: (sessionId: string, input: UserInput | null, end?: TurnEnd, kind?: TurnKind) => string;
-  newSession: (checks?: SessionChecks) => string;
+  turn: (
+    sessionId: string,
+    input: UserInput | null,
+    end?: TurnEnd,
+    kind?: TurnKind,
+    usage?: Usage,
+  ) => string;
+  /** A session with the given checks (`null`: none), ready for its first turn. */
+  newSession: (checks?: SessionChecks | null) => string;
   /** The checks card of a turn. */
   card: (
     sessionId: string,
@@ -116,8 +130,14 @@ export interface ChecksEnv {
   close: () => Promise<void>;
 }
 
-export function createChecksEnv(): ChecksEnv {
+export function createChecksEnv(
+  opts: {
+    settings?: () => Settings;
+    autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
+  } = {},
+): ChecksEnv {
   const env = createGithubEnv();
+  const settings = opts.settings ?? (() => defaultSettings());
   const calls: Command[] = [];
   const script = new Map<string, Array<CheckRunResult | "hang">>();
   const ran = new Map<string, number>();
@@ -133,6 +153,7 @@ export function createChecksEnv(): ChecksEnv {
     input: UserInput | null,
     end: TurnEnd = "complete",
     kind?: TurnKind,
+    usage?: Usage,
   ) => {
     const turnId = `u${++turnNo}`;
     agent(
@@ -148,6 +169,7 @@ export function createChecksEnv(): ChecksEnv {
             } as AgentEvent,
           ]
         : []),
+      ...(usage ? [{ type: "usage.updated", threadId: T, turnId, usage } as AgentEvent] : []),
       end === "complete"
         ? { type: "turn.completed", threadId: T, turnId }
         : { type: "turn.failed", threadId: T, turnId, error: end },
@@ -164,9 +186,12 @@ export function createChecksEnv(): ChecksEnv {
     request: (async (command: Command) => {
       calls.push(command);
       if (command.name === "check.run") {
-        const list = script.get(command.command) ?? [pass()];
-        const n = ran.get(command.command) ?? 0;
-        ran.set(command.command, n + 1);
+        const key =
+          command.command ??
+          (command.minecraft ? checkLabel({ minecraft: command.minecraft }) : "");
+        const list = script.get(key) ?? [pass()];
+        const n = ran.get(key) ?? 0;
+        ran.set(key, n + 1);
         const next = list[Math.min(n, list.length - 1)] ?? pass();
         if (next === "hang") {
           await new Promise<void>((resolve) => {
@@ -205,7 +230,7 @@ export function createChecksEnv(): ChecksEnv {
       externalizeAttachments: (i: UserInput) => i,
       resolveAttachments: (i: UserInput) => i,
     },
-    settings: { get: () => defaultSettings() } as unknown as SettingsStore,
+    settings: { get: settings } as unknown as SettingsStore,
     tokens: { revokeSession: () => undefined },
   } as unknown as SessionServiceDeps);
   const send = (id: string, input: UserInput) =>
@@ -218,6 +243,10 @@ export function createChecksEnv(): ChecksEnv {
     runnerOf: () => runner,
     send,
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // The project's own limit, read where sessions read it: from its folder, never a worktree.
+    lanes: new BuildLanes(
+      () => readProjectConfig(env.githubProject.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT,
+    ),
   });
   sessions.setCheckRuns(loop);
   const autoRetry = new AutoRetry({
@@ -225,12 +254,22 @@ export function createChecksEnv(): ChecksEnv {
     store: env.store,
     repo: env.repo,
     inbox: env.inbox,
-    settings: () => defaultSettings(),
+    settings,
     send,
     usageMarginMs: 0,
   });
+  const autoCompact = new AutoCompact({
+    store: env.store,
+    repo: env.repo,
+    settings,
+    compact: (id) => sessions.compact(id),
+    hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    isChecking: (id) => loop.isRunning(id),
+    ...opts.autoCompact,
+  });
   loop.start();
   autoRetry.start();
+  autoCompact.start();
 
   const card = (id: string, turnId: string) => {
     const item = env.repo.item(id, `checks-${turnId}`)?.item as ItemOf<"notice"> | undefined;
@@ -242,23 +281,34 @@ export function createChecksEnv(): ChecksEnv {
     sessions,
     loop,
     autoRetry,
+    autoCompact,
     calls,
     script,
     turnEnds,
     hanging: () => release !== undefined,
     turnCount: () => turnNo,
     turn,
-    newSession: (checks = CHECKS) => {
-      const s = env.addSession({ status: "running", checks, resumeToken: "thread-1" });
+    newSession: (checks: SessionChecks | null = CHECKS) => {
+      const s = env.addSession({
+        status: "running",
+        ...(checks ? { checks } : {}),
+        resumeToken: "thread-1",
+      });
       agent(s.id, { type: "thread.started", thread: { id: T } });
       return s.id;
     },
     card,
     ended: (id, turnId) => () => card(id, turnId)?.item.status === "completed",
-    checkRuns: () => calls.flatMap((c) => (c.name === "check.run" ? [c.command] : [])),
+    checkRuns: () =>
+      calls.flatMap((c) =>
+        c.name === "check.run"
+          ? [c.command ?? (c.minecraft ? checkLabel({ minecraft: c.minecraft }) : "")]
+          : [],
+      ),
     sends: () => calls.flatMap((c) => (c.name === "session.send" ? [c.input] : [])),
     close: async () => {
       release?.();
+      autoCompact.stop();
       autoRetry.stop();
       loop.stop();
       await new Promise((resolve) => setImmediate(resolve));

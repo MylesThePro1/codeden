@@ -2,18 +2,23 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import {
+  type AcpAgentSetting,
   CODEDEN_VERSION,
   RUNNER_PROTOCOL_VERSION,
   type RunnerBackendId,
   type RunnerEvent,
   type RunnerLock,
   type RunnerStream,
+  resolveWorktreesDir,
+  UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
 import {
   builtinProviders,
   configureClaudeSdk,
   FakeProvider,
+  GenericAcpAdapter,
   loadFixture,
   OpenCodeAdapter,
   type ProviderAdapter,
@@ -31,14 +36,18 @@ import { connectionHandlers, type ServerConnection } from "./connection";
 import { DeltaBatcher, type DeltaBatcherOptions } from "./delta-batcher";
 import { Journal } from "./journal";
 import { assertSingleInstance, readLock, removeOwnLock } from "./lock";
+import type { LazyMcpHost } from "./mcp/lazy-host";
 import { LinkMcpUpstream } from "./mcp/link-upstream";
 import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy";
+import { McpToolCache } from "./mcp/tool-cache";
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
+import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
+import { HookRunner } from "./workspace/hooks";
 import { emptyTrash } from "./workspace/trash";
 
 export interface StartRunnerOptions {
@@ -48,6 +57,8 @@ export interface StartRunnerOptions {
   backend?: RunnerBackendId;
   /** Load the scripted Fake provider (development and tests). */
   enableFakeProvider?: boolean;
+  /** Also load a second scripted provider (`fake-alt`, one model known to may train; cross-provider tests #88). */
+  enableFakeAltProvider?: boolean;
   /** Extra adapters (tests). */
   adapters?: ProviderAdapter[];
   /** Load the real Claude Code, Codex and OpenCode adapters (the runner process does; tests opt in). */
@@ -73,8 +84,20 @@ export interface StartRunnerOptions {
   onShutdown?: (exitCode: number) => void;
   /** How streamed deltas are batched before they are journaled (tests lengthen the window). */
   deltaBatching?: DeltaBatcherOptions;
+  /** How long a lazy MCP server may idle before it stops (tests shorten it). Default 5 minutes. */
+  mcpLazyIdleMs?: number;
   /** How often the runner checks that its lock file still names it. Default 5 s (tests shorten it). */
   lockCheckMs?: number;
+  /** Idle time after which hosted sessions suspend (#99), when their start options don't say. */
+  idleSuspendMs?: number;
+  /** Roles never suspended when their start options don't say (#99). Default orchestrator, pm. */
+  idleSuspendExemptRoles?: readonly import("@codeden/contracts").Role[];
+  /** How often idle sessions are checked for suspension; 0 turns the sweep off (#99). */
+  idleSuspendSweepMs?: number;
+  /** Free memory (MiB) kept in reserve here: below it, idle sessions suspend longest-first (#99). */
+  idleSuspendMemoryReserveMiB?: number;
+  /** Free memory of this machine in bytes (tests inject a reading for the pressure trigger). */
+  idleSuspendFreeMemoryBytes?: () => number;
   /** How long `close()` waits for sessions to close before ending their processes. Default 10 s. */
   closeGraceMs?: number;
   /**
@@ -140,6 +163,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   let stopped = false;
   const journal = new Journal(dir, {
     owned: ownsHome,
+    onAppend: (message) => attached?.deliver(message),
     onAppendError: (error) => {
       stopped = true;
       log(`journal: append failed, stopping runner for recovery: ${error.message}`);
@@ -154,6 +178,34 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const registry = new ProviderRegistry(opts.adapters ?? []);
   if (opts.enableFakeProvider && !registry.get("fake"))
     registry.register(new FakeProvider({ delayMs: 15 }));
+  if (opts.enableFakeAltProvider && !registry.get("fake-alt"))
+    registry.register(
+      new FakeProvider({
+        id: "fake-alt",
+        displayName: "Fake Alt (scripted)",
+        delayMs: 15,
+        models: [
+          {
+            id: "fake-alt-1",
+            label: "Fake Alt 1",
+            efforts: [],
+            isDefault: true,
+            dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+          },
+          {
+            id: "fake-alt-train",
+            label: "Fake Alt Train",
+            efforts: [],
+            dataPolicy: {
+              training: "may-train",
+              retention: "unknown",
+              source: "scripted test fixture",
+              checkedAt: "2026-12-14",
+            },
+          },
+        ],
+      }),
+    );
   if (opts.openCodeExecutable && !registry.get("opencode")) {
     const executable = openCodeCommand(opts.openCodeExecutable);
     if (executable) registry.register(new OpenCodeAdapter({ executable }));
@@ -168,6 +220,37 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       new ReplayProvider(loadFixture(file), { id: i === 0 ? "replay" : `replay-${i}` }),
     );
   });
+
+  // The user's registered ACP agents (Settings → Providers), pushed by the server. Registered
+  // here as generic ACP adapters, updated in place when their command line changes, and
+  // removed when they are deleted; the server re-sends the list whenever it changes.
+  const acpAgents = new Map<string, GenericAcpAdapter>();
+  const configureAcpAgents = (agents: readonly AcpAgentSetting[]): void => {
+    const keep = new Set(agents.map((a) => a.id));
+    for (const [id, adapter] of acpAgents) {
+      if (keep.has(id)) continue;
+      registry.unregister(id);
+      acpAgents.delete(id);
+      log(`acp: removed ${adapter.displayName}`);
+    }
+    for (const agent of agents) {
+      const existing = acpAgents.get(agent.id);
+      if (existing) {
+        existing.update(agent);
+        registry.touch();
+        continue;
+      }
+      // Built-in providers (and the fake ones) keep their ids: never replace one.
+      if (registry.get(agent.id)) {
+        log(`acp: "${agent.id}" is already a provider; skipped`);
+        continue;
+      }
+      const adapter = new GenericAcpAdapter(agent);
+      registry.register(adapter);
+      acpAgents.set(agent.id, adapter);
+      log(`acp: registered ${adapter.displayName}`);
+    }
+  };
 
   const connections = new Set<ServerConnection>();
   let draining = false;
@@ -192,8 +275,10 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return;
     }
     try {
-      const msg = journal.append(event);
-      attached?.deliver(msg);
+      // Streamed deltas are already merged per session by the batcher; the journal merges
+      // everything written in the same turn into one append.
+      if (event.kind === "agent" && event.event.type === "item.delta") journal.queueDelta(event);
+      else journal.append(event);
     } catch (error) {
       // onAppendError has already scheduled recovery. Let it close the running sessions.
       if (!stopped) throw error;
@@ -213,7 +298,48 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (!stopped) attached?.deliver({ type: "providers", providers: registry.info() });
   });
   const supervisor = new ProcessSupervisor();
-  const host = new SessionHost(registry, emit, { log });
+  const mcpTools = new McpToolCache(opts.home, journal.runnerId);
+  // Loaded on first use: the lazy host's MCP client costs runner start time otherwise (as `mcp.test`).
+  let lazyHost: LazyMcpHost | undefined;
+  let lazyLoading: Promise<LazyMcpHost> | undefined;
+  const loadLazyMcp = (): Promise<LazyMcpHost> =>
+    (lazyLoading ??= import("./mcp/lazy-host").then((m) => {
+      lazyHost = new m.LazyMcpHost({
+        cache: mcpTools,
+        home: opts.home,
+        supervisor,
+        log,
+        clientVersion: version,
+        idleTimeoutMs: opts.mcpLazyIdleMs,
+      });
+      return lazyHost;
+    }));
+  const checks = new CheckRunner(supervisor);
+  const hooks = new HookRunner(supervisor);
+  const backgrounds = new BackgroundRegistry(supervisor, emit);
+  const host = new SessionHost(registry, emit, {
+    log,
+    lazyMcp: {
+      load: loadLazyMcp,
+      peek: () => lazyHost,
+      baseUrl: () => `http://127.0.0.1:${port}/mcp/lazy`,
+    },
+    ...(opts.idleSuspendMs !== undefined ? { idleSuspendMs: opts.idleSuspendMs } : {}),
+    ...(opts.idleSuspendExemptRoles ? { idleSuspendExemptRoles: opts.idleSuspendExemptRoles } : {}),
+    ...(opts.idleSuspendSweepMs !== undefined
+      ? { idleSuspendSweepMs: opts.idleSuspendSweepMs }
+      : {}),
+    ...(opts.idleSuspendMemoryReserveMiB !== undefined
+      ? { idleSuspendMemoryReserveMiB: opts.idleSuspendMemoryReserveMiB }
+      : {}),
+    ...(opts.idleSuspendFreeMemoryBytes
+      ? { freeMemoryBytes: opts.idleSuspendFreeMemoryBytes }
+      : {}),
+    // A running check or background command (#86) is work: an idle session under one never
+    // suspends (#99).
+    backgroundBusy: (sessionId) =>
+      checks.isBusy(sessionId) || hooks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
+  });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
   const browserManager = opts.browser ?? new BrowserManager({ stream, log });
@@ -249,6 +375,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
 
   const core: RunnerCore = {
     home: opts.home,
+    // Env-configured roots stand until the server pushes the setting's (#172).
+    worktreeRoots: resolveWorktreesDir({ home: opts.home }).roots,
     backend: opts.backend ?? "local",
     version,
     journal,
@@ -258,7 +386,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     registry,
     browser,
     files,
-    checks: new CheckRunner(supervisor),
+    checks,
+    hooks,
+    backgrounds,
     docker:
       opts.docker !== undefined
         ? opts.docker
@@ -268,7 +398,11 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     startedAt: new Date().toISOString(),
     emit,
     log,
+    mcpTools,
     isDraining: () => draining,
+    configureRouters: (routers) => {
+      for (const adapter of registry.list()) adapter.configureRouters?.(routers);
+    },
     drain: ({ reason, timeoutMs, exitWhenDrained }) => {
       if (!draining) {
         draining = true;
@@ -289,7 +423,10 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       mcpUpstream = link ? mcpLink : url ? new HttpMcpUpstream(url) : undefined;
       return mcpUpstream ? `http://127.0.0.1:${port}/mcp` : null;
     },
+    configureAcpAgents,
     mcpResponse: (from, frame) => mcpLink.receive(from, frame),
+    configureIdleSuspend: (memoryReserveMiB) =>
+      host.setIdleSuspendMemoryReserveMiB(memoryReserveMiB),
     shutdown: () => {
       setTimeout(() => void finish(), 50);
       // Like a signal (#588): the server asks a runner whose commands hang to restart (#703), and
@@ -314,6 +451,12 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   });
   // Agents authenticate with their session-scoped token, validated by the server.
   app.all("/mcp", (c) => handleMcpRequest(c.req.raw, mcpUpstream));
+  // Lazy stdio MCP servers (#92): agents authenticate with the per-server token the host minted
+  // at session start, validated by the host itself.
+  app.all("/mcp/lazy/:sessionId/:server", async (c) => {
+    const lazy = await loadLazyMcp();
+    return lazy.handle(c.req.raw, c.req.param("sessionId"), c.req.param("server"));
+  });
   app.use("*", async (c, next) => {
     const auth = c.req.header("authorization") ?? "";
     const given = Buffer.from(auth.replace(/^Bearer\s+/i, ""));
@@ -373,14 +516,41 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   writeFileSync(tmp, `${JSON.stringify(lock, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, lockFile);
   log(`runner ${journal.runnerId} listening on 127.0.0.1:${port}`);
+  // What a stuck or streaming runner spends its main thread on (#599): event-loop lag, journal
+  // append and replay time, and queued bytes. Logged only when a period did something.
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
+  const diagnostics = setInterval(() => {
+    const eventLoopMaxMs = Math.round(loopDelay.max / 1e6);
+    loopDelay.reset();
+    const { appendCount, appendMaxMs, journalQueuedBytes } = journal.takeAppendDiagnostics();
+    const { replayMaxMs = 0, socketQueuedBytes = 0 } = attached?.takeDiagnostics() ?? {};
+    if (
+      !appendCount &&
+      !replayMaxMs &&
+      !journalQueuedBytes &&
+      !socketQueuedBytes &&
+      eventLoopMaxMs < 100
+    )
+      return;
+    log(
+      `runner diagnostics: eventLoopMaxMs=${eventLoopMaxMs} appendCount=${appendCount} appendMaxMs=${appendMaxMs.toFixed(1)} replayMaxMs=${replayMaxMs.toFixed(1)} journalQueuedBytes=${journalQueuedBytes} socketQueuedBytes=${socketQueuedBytes}`,
+    );
+  }, 60_000);
+  diagnostics.unref();
   // Ask providers for their models now, so pickers are right before the first session.
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
   // Finish deleting worktrees a previous run moved to the trash; it never throws.
-  void emptyTrash(opts.home, { log });
+  void emptyTrash(opts.home, { log, roots: core.worktreeRoots });
   // Compose projects agents started in worktrees that are gone by now (#704); never throws.
-  if (core.docker && existsSync(join(opts.home, "wt"))) {
-    void removeComposeLeftovers({ home: resolve(opts.home), docker: core.docker, log });
+  if (core.docker && (core.worktreeRoots ?? []).some((root) => existsSync(root))) {
+    void removeComposeLeftovers({
+      home: resolve(opts.home),
+      roots: core.worktreeRoots,
+      docker: core.docker,
+      log,
+    });
   }
 
   const removeLock = () => removeOwnLock(lockFile);
@@ -401,10 +571,17 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     closing ??= (async () => {
       // Stop advertising first so a new server spawns a fresh runner instead of reconnecting.
       clearInterval(lockWatch);
+      clearInterval(diagnostics);
+      loopDelay.disable();
+      host.stopIdleSweep();
       removeLock();
       stopProviderUpdates();
       const graceful = (async () => {
         await host.closeAll();
+        await lazyHost?.closeAll().catch((error: unknown) => log(`lazy MCP: ${String(error)}`));
+        await core.backgrounds
+          .killAll()
+          .catch((error: unknown) => log(`background: ${String(error)}`));
         await terminals.closeAll();
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));

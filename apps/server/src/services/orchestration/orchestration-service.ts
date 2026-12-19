@@ -54,6 +54,7 @@ import {
   UnavailableAutomationPort,
   UnavailableGithubPort,
 } from "./ports";
+import { ProjectGroupsService } from "./project-groups";
 import { Reminders } from "./reminders";
 import { RoleLimitSwitch } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
@@ -90,6 +91,10 @@ export interface OrchestrationDeps {
   timezone?: () => string;
   /** Ids of the providers ready for new work (installed, signed in), for a role's fallback. */
   readyProviders?: () => Promise<string[]>;
+  /** The global per-model health registry (#80); without it, no probing or switching up. */
+  modelHealth?: import("./model-health").ModelHealth;
+  /** A cheap health probe of one target (#80), wired from the runner in `container.ts`. */
+  healthProbe?: (target: import("./role-fallback").ModelTarget) => Promise<boolean | undefined>;
   /** The factory loop of a project, for the status digest (null outside the factory modes). */
   factoryLoop?: (projectId: string) => ProjectStatus["factory"];
   options?: OrchestrationOptions;
@@ -117,6 +122,8 @@ export class OrchestrationService {
   readonly reminders: Reminders;
   /** Control page "Send once": split, preview, send and track one instruction across projects. */
   readonly sendOnce: SendOnceService;
+  /** Control page project groups (#34): the owner's organisation of related projects. */
+  readonly groups: ProjectGroupsService;
   private readonly cards: NoticeCards;
   private readonly delivery: NoticeDelivery;
   /** Moves a role to another provider when its own hits its usage limit (§8.1). */
@@ -136,6 +143,8 @@ export class OrchestrationService {
       ...deps,
       roles: this.roles,
       ready: deps.readyProviders,
+      health: deps.modelHealth,
+      probe: deps.healthProbe,
       timezone: () => this.timezone(),
     });
     this.notices = new NoticeStore(deps.db, deps.store);
@@ -199,6 +208,14 @@ export class OrchestrationService {
       sessions: deps.sessions,
       repo: deps.repo,
     });
+    this.groups = new ProjectGroupsService({
+      db: deps.db,
+      store: deps.store,
+      projects: deps.projects,
+      sendOnce: this.sendOnce,
+      statusFor: (projectId) => this.projectStatus(projectId),
+      log: deps.log,
+    });
   }
 
   start(): void {
@@ -229,6 +246,7 @@ export class OrchestrationService {
     });
     this.delivery.rearm();
     this.reminders.start();
+    this.limits.startHealth();
   }
 
   stop(): void {
@@ -393,6 +411,16 @@ export class OrchestrationService {
     const created = this.notices.create({ ...draft, wake });
     if (created && wake) this.wakes.request(wakeKey(created.target, created.projectId));
     return created;
+  }
+
+  /** Whether a project's undelivered notice with this id prefix exists (a sender's dedupe key). */
+  hasUndeliveredNotice(projectId: string, idPrefix: string): boolean {
+    return this.notices.byIdPrefix(projectId, idPrefix).some((n) => n.deliveredAt === null);
+  }
+
+  /** A project's notices with this id prefix, oldest first (a dedupe key family's history). */
+  noticesWithIdPrefix(projectId: string, idPrefix: string): Notice[] {
+    return this.notices.byIdPrefix(projectId, idPrefix);
   }
 
   // ---------------------------------------------------------------- internals

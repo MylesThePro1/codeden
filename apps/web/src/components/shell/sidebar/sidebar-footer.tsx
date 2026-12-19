@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isMockMode } from "@/lib/api";
 import { useCliUpdates } from "@/lib/cli-updates";
+import { useT } from "@/lib/i18n";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { runnerStatusText } from "@/lib/runner-status";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ function IconButton({
 
 /** Use the same enabled providers and sign-in checks as the picker. */
 function ProviderStatus({ count }: { count: number }) {
+  const t = useT();
   const { data } = useSetupStatus({ staleTime: 60_000 });
   const disabled = useSnapshotData((s) => s.settings.providers.disabled, []);
   const runner = useConnectionStore((s) => s.runner);
@@ -52,25 +54,27 @@ function ProviderStatus({ count }: { count: number }) {
   // a drop), or the runner, rather than calling the providers "Offline" for either.
   const summary =
     socket === "closed"
-      ? "Reconnecting…"
+      ? t("shell.reconnecting")
       : socket !== "open"
-        ? "Connecting…"
-        : runner && runner.state !== "connected"
-          ? `Runner ${runner.state}`
-          : data
-            ? `${ready.length}/${enabled.length} ready`
-            : `${enabled.length} enabled`;
+        ? t("shell.connecting")
+        : runner?.state === "draining"
+          ? t("shell.runnerDraining")
+          : runner && runner.state !== "connected"
+            ? t("shell.runnerState", { state: runner.state })
+            : data
+              ? t("shell.providersReady", { ready: ready.length, enabled: enabled.length })
+              : t("shell.providersEnabled", { enabled: enabled.length });
   return (
     <Link
       to="/settings/$section"
       params={{ section: "providers" }}
       className="mx-3 flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium hover:bg-sidebar-accent pointer-coarse:min-h-11"
     >
-      <Blocks className="size-4 text-muted-foreground" /> Providers
+      <Blocks className="size-4 text-muted-foreground" /> {t("shell.providers")}
       <span className="ml-auto text-xs text-muted-foreground">{summary}</span>
       {count > 0 && (
         <span className="ml-auto text-xs text-status-waiting">
-          {count} update{count === 1 ? "" : "s"}
+          {t(count === 1 ? "shell.update" : "shell.updates", { count })}
         </span>
       )}
     </Link>
@@ -79,6 +83,7 @@ function ProviderStatus({ count }: { count: number }) {
 
 /** Quick actions and connection problems. `compact` renders a vertical stack for the rail. */
 export function SidebarFooter({ compact = false }: { compact?: boolean }) {
+  const t = useT();
   const { count } = useCliUpdates();
   const runner = useConnectionStore((s) => s.runner);
   const socket = useConnectionStore((s) => s.socket);
@@ -115,10 +120,13 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
             mock
           </span>
         )}
-        <IconButton label="Keyboard shortcuts" onClick={() => openShortcuts(true)}>
+        <IconButton label={t("shell.keyboardShortcuts")} onClick={() => openShortcuts(true)}>
           <Keyboard />
         </IconButton>
-        <IconButton label={dark ? "Light theme" : "Dark theme"} onClick={toggleTheme}>
+        <IconButton
+          label={dark ? t("shell.lightTheme") : t("shell.darkTheme")}
+          onClick={toggleTheme}
+        >
           {dark ? <Sun /> : <Moon />}
         </IconButton>
         <Tooltip>
@@ -127,7 +135,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
               variant="ghost"
               size="icon-sm"
               className="text-muted-foreground"
-              aria-label="Agent configuration"
+              aria-label={t("shell.agentConfig")}
               asChild
             >
               <Link to="/agents">
@@ -135,7 +143,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
               </Link>
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Agent configuration</TooltipContent>
+          <TooltipContent>{t("shell.agentConfig")}</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -143,11 +151,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
               variant="ghost"
               size="icon-sm"
               className="text-muted-foreground"
-              aria-label={
-                count
-                  ? `Settings · ${count} CLI update${count === 1 ? "" : "s"} available`
-                  : "Settings"
-              }
+              aria-label={count ? t("shell.settingsUpdates", { count }) : t("shell.settings")}
               asChild
             >
               <Link to="/settings/$section" params={{ section: "general" }} className="relative">
@@ -162,7 +166,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
             </Button>
           </TooltipTrigger>
           <TooltipContent>
-            {count ? "Settings · CLI updates in Providers" : "Settings"}
+            {count ? t("shell.settingsUpdatesHint") : t("shell.settings")}
           </TooltipContent>
         </Tooltip>
       </div>

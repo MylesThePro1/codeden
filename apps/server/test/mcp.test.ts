@@ -77,6 +77,10 @@ describe("CodeDen MCP endpoint", () => {
       "share_to_chat",
       "suggest_followups",
       "finish",
+      "run_background",
+      "background_poll",
+      "background_stop",
+      "delegate_task",
       "browser_navigate",
       "browser_snapshot",
       "browser_click",
@@ -91,6 +95,7 @@ describe("CodeDen MCP endpoint", () => {
       "browser_wait",
       "browser_evaluate",
       "browser_open_dev_server",
+      "browser_run_app_test",
     ]);
     expect(tools[0]?._meta).toEqual({ "anthropic/alwaysLoad": true });
     // A flat object schema, so every provider accepts it (no top-level anyOf/oneOf).

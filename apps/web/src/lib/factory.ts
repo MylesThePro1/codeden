@@ -12,20 +12,25 @@ import { ApiRequestError } from "./api/http";
 /** Query keys of the factory views (§10.1); all start with `factory`. */
 export const factoryKeys = {
   all: ["factory"] as const,
+  /** The Giga-Factory overview: every factory project in one read (upstream #573). */
+  overview: ["factory", "overview"] as const,
   status: (projectId: string) => ["factory", "status", projectId] as const,
   item: (projectId: string, itemId: string) => ["factory", "item", projectId, itemId] as const,
   vision: (projectId: string) => ["factory", "vision", projectId] as const,
   scorecard: (projectId: string, days: ScorecardDays) =>
     ["factory", "scorecard", projectId, days] as const,
+  modelScores: (days: ScorecardDays) => ["factory", "model-scores", days] as const,
   stepTimes: (projectId: string, range: StepTimeRange) =>
     ["factory", "step-times", projectId, range] as const,
   itemStepTimes: (projectId: string, itemId: string) =>
     ["factory", "item-step-times", projectId, itemId] as const,
 };
 
-/** The on-demand reports, refetched together on factory events (`refreshReports`). */
+/** The overview and the on-demand reports, refetched together on factory events (`refreshReports`). */
 const REPORT_KEYS = [
+  ["factory", "overview"],
   ["factory", "scorecard"],
+  ["factory", "model-scores"],
   ["factory", "step-times"],
   ["factory", "item-step-times"],
 ] as const;
@@ -109,6 +114,35 @@ export function useFactoryStatus(projectId: string, enabled = true) {
   });
 }
 
+/**
+ * The Giga-Factory overview (upstream #573): every factory project in one light read. Refetched
+ * on factory events at most every `SCORECARD_REFRESH_MS` (`refreshReports`), and polled while any
+ * factory has agents at work (session counts and spend move without events).
+ */
+export function useFactoryOverview(enabled = true) {
+  const client = useClient();
+  return useQuery({
+    queryKey: factoryKeys.overview,
+    queryFn: () => client.factory.overview(),
+    enabled,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      const busy =
+        !data ||
+        data.factories.some(
+          (f) =>
+            f.activeSessions > 0 ||
+            f.inProgress > 0 ||
+            f.loopState === "discovering" ||
+            f.loopState === "building" ||
+            f.loopState === "verifying" ||
+            f.loopState === "draining",
+        );
+      return busy ? BUSY_REFRESH_MS : IDLE_REFRESH_MS;
+    },
+  });
+}
+
 /** Stages in which agents may be spending on an item, so its cost moves without events. */
 const SPENDING_STAGES = new Set<FactoryItemStage>(["backlog", "building", "verifying"]);
 
@@ -138,6 +172,20 @@ export function useFactoryScorecard(projectId: string, days: ScorecardDays, enab
   return useQuery({
     queryKey: factoryKeys.scorecard(projectId, days),
     queryFn: () => client.factory.scorecard(projectId, days),
+    enabled,
+  });
+}
+
+/**
+ * The Control page's model scores (#35): accepted, sent back and failed per provider and
+ * model across every project, fetched while the panel is open and refetched on factory
+ * events like the scorecard. Not polled: it covers finished work.
+ */
+export function useFactoryModelScores(days: ScorecardDays, enabled = true) {
+  const client = useClient();
+  return useQuery({
+    queryKey: factoryKeys.modelScores(days),
+    queryFn: () => client.factory.modelScores(days),
     enabled,
   });
 }

@@ -242,6 +242,45 @@ describe("RunnerClient event intake", () => {
     expect(storedTypes().length).toBe(before + 1);
   });
 
+  it("never acks past an event the fallback could not store, and the replay stores it once", async () => {
+    const link = await connect();
+    await link.write([started(1, "a")]);
+    await waitUntil(() => link.acks.length === 1, 15_000);
+
+    // The batch transaction fails, then its third fallback event fails too: the fourth must
+    // not be stored or acked, since an ack covers every seq up to it.
+    let calls = 0;
+    const appendSteps = store.appendSteps.bind(store);
+    vi.spyOn(store, "appendSteps").mockImplementation((builds, extra) => {
+      calls += 1;
+      if (calls === 1 || calls === 4) throw new Error("disk I/O error");
+      return appendSteps(builds, extra);
+    });
+    await link.write([
+      delta(2, "a", "one "),
+      delta(3, "a", "two "),
+      delta(4, "a", "three "),
+      delta(5, "a", "four "),
+    ]);
+    await waitUntil(() => links.length === 2, 15_000);
+
+    // Acks on the failed connection stop at the last stored event.
+    expect(link.acks.map((a) => a.seq)).toEqual([1, 2, 3]);
+    // The runner replays from its ack position: 2 and 3 are skipped, 4 and 5 stored once.
+    const replay = links[1];
+    if (!replay) throw new Error("no replay link");
+    await replay.write([
+      delta(2, "a", "one "),
+      delta(3, "a", "two "),
+      delta(4, "a", "three "),
+      delta(5, "a", "four "),
+    ]);
+    await waitUntil(() => replay.acks.length === 1, 15_000);
+    expect(replay.acks).toEqual([{ seq: 5, stored: 5 }]);
+    expect(transcript()).toEqual(["one two three four "]);
+    expect(storedTypes().filter((t) => t === "agent.item.delta")).toHaveLength(3);
+  });
+
   it("stores the queue when the link closes, before recording the disconnect", async () => {
     const link = await connect();
     await link.drop([started(1, "a"), delta(2, "a", "last words")]);

@@ -1,67 +1,79 @@
-import type { Role } from "@codeden/contracts";
+import {
+  ACTIVE_TURNS_MAX,
+  MAX_ATTACHMENT_LIMIT_MB,
+  MAX_ATTACHMENT_TOTAL_LIMIT_MB,
+  type Role,
+} from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
-import { AUTONOMY } from "@/components/thread/autonomy";
+import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
+import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { Switch } from "@/components/ui/switch";
+import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
-import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { GroupSharingSettings } from "./group-sharing";
 import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
 import { RoleModelList } from "./role-model-list";
+import { RouterSettings } from "./routers";
 import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
 
 export function GeneralSettings() {
+  const t = useT();
+  const { language, setLanguage } = useI18n();
   const { settings, update } = useSettings();
-  const preference = useThemeStore((s) => s.preference);
-  const setPreference = useThemeStore((s) => s.setPreference);
   const density = useLayoutStore((s) => s.density);
   const setDensity = useLayoutStore((s) => s.setDensity);
   const systemUsage = useLayoutStore((s) => s.systemUsageVisible);
   const setSystemUsage = useLayoutStore((s) => s.setSystemUsageVisible);
   return (
     <>
-      <SettingsSection title="Appearance">
-        <SettingRow label="Theme" help="Dark is the default; light mirrors it.">
-          <Segmented<ThemePreference>
-            value={preference}
-            onChange={(v) => {
-              setPreference(v);
-              update({ appearance: { theme: v } });
-            }}
-            options={[
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
-              { value: "system", label: "System" },
-            ]}
-          />
-        </SettingRow>
-        <SettingRow label="Display density" help="Spacing and text size on this device.">
+      <SettingsSection title={t("settings.appearance.title")}>
+        <SettingRow
+          label={t("settings.appearance.density")}
+          help={t("settings.appearance.densityHelp")}
+        >
           <Segmented<typeof density>
             value={density}
             onChange={setDensity}
             options={[
-              { value: "comfortable", label: "Comfortable" },
-              { value: "compact", label: "Compact" },
+              { value: "comfortable", label: t("settings.appearance.comfortable") },
+              { value: "compact", label: t("settings.appearance.compact") },
             ]}
           />
         </SettingRow>
         <SettingRow
-          label="System usage"
-          help="CPU, memory and GPU load at the foot of a session's side panel."
+          label={t("settings.appearance.language")}
+          help={t("settings.appearance.languageHelp")}
+        >
+          <Segmented<Language>
+            value={language}
+            onChange={(next) => {
+              // A deliberate choice, even English, is no longer the browser's default.
+              markLanguageChosen();
+              setLanguage(next);
+              update({ appearance: { language: next } });
+            }}
+            options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t("settings.appearance.systemUsage")}
+          help={t("settings.appearance.systemUsageHelp")}
         >
           <Switch
             checked={systemUsage}
-            aria-label="Show system usage"
+            aria-label={t("settings.appearance.showSystemUsage")}
             onCheckedChange={setSystemUsage}
           />
         </SettingRow>
@@ -88,6 +100,44 @@ export function GeneralSettings() {
       </SettingsSection>
       <SettingsSection title="Agent sessions" description="Keep agent sessions going on their own.">
         <SettingRow
+          label="Turns at once"
+          help="Across all projects. A turn beyond the limit waits its place in line."
+          hint="Automatic follows free memory and processor cores: it keeps a reserve free and allows one turn per 512 MB of free memory, up to one per core. The orchestrator and project managers stay outside the limit. No project takes every slot while another project has a turn waiting."
+        >
+          <div className="flex items-center gap-2">
+            <Segmented<"auto" | "limit">
+              value={settings.sessions.maxActiveTurns === "auto" ? "auto" : "limit"}
+              options={[
+                { value: "auto", label: "Automatic" },
+                { value: "limit", label: "Limit" },
+              ]}
+              onChange={(v) =>
+                update({
+                  sessions: {
+                    maxActiveTurns:
+                      v === "auto"
+                        ? "auto"
+                        : typeof settings.sessions.maxActiveTurns === "number"
+                          ? settings.sessions.maxActiveTurns
+                          : 4,
+                  },
+                })
+              }
+            />
+            {settings.sessions.maxActiveTurns !== "auto" && (
+              <NumberField
+                aria-label="Most turns at once"
+                min={1}
+                max={ACTIVE_TURNS_MAX}
+                value={settings.sessions.maxActiveTurns}
+                onChange={(n) => update({ sessions: { maxActiveTurns: n } })}
+                wrapperClassName="w-20"
+                className="h-8 text-xs"
+              />
+            )}
+          </div>
+        </SettingRow>
+        <SettingRow
           label="Pass on pull request feedback"
           help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
           hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
@@ -95,6 +145,16 @@ export function GeneralSettings() {
           <Switch
             checked={settings.sessions.prFeedback}
             onCheckedChange={(v) => update({ sessions: { prFeedback: v } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Fix merge conflicts from Merge"
+          help="When a merge is attempted and GitHub reports conflicts, start a fixer session instead of failing."
+          hint="Clicking Merge on a conflicting pull request (or a merge GitHub refuses for conflicts) starts its one fixer agent session, or rejoins the session already on its branch: it merges the base branch, resolves the conflicts, runs the checks and pushes. It never merges the pull request itself. Every dispatch starts an agent session, so it costs provider usage like any other turn. The factory's own conflict repair is part of its merge checks and is unaffected."
+        >
+          <Switch
+            checked={settings.sessions.autoMergeFix}
+            onCheckedChange={(v) => update({ sessions: { autoMergeFix: v } })}
           />
         </SettingRow>
         <SettingRow
@@ -121,10 +181,141 @@ export function GeneralSettings() {
             onChange={(v) => update({ limits: { maxActiveSessions: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Attachment size limit"
+          help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}). Files are stored for the agent to open with its tools; a bigger limit doesn't give the model a bigger context.`}
+        >
+          <NumberField
+            min={1}
+            max={MAX_ATTACHMENT_LIMIT_MB}
+            aria-label="Attachment size limit in MB"
+            value={settings.attachments.maxFileMb}
+            onChange={(maxFileMb) => update({ attachments: { maxFileMb } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Attachments per message"
+          help={`Total size of one message's attachments, in MB (up to ${MAX_ATTACHMENT_TOTAL_LIMIT_MB}); zero means no total limit.`}
+        >
+          <NumberField
+            min={0}
+            max={MAX_ATTACHMENT_TOTAL_LIMIT_MB}
+            aria-label="Total attachment limit per message in MB"
+            value={settings.attachments.maxTotalMb}
+            onChange={(maxTotalMb) => update({ attachments: { maxTotalMb } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Suspend idle sessions after (minutes)"
+          help="Frees the memory of idle sessions; zero keeps every process."
+          hint="After this long with no turn running, a session's agent process ends and resumes from its conversation on your next message. Never during a turn, an approval, a question or background work. The orchestrator and project managers are exempt. Applies as sessions open or resume."
+        >
+          <NumberField
+            aria-label="Suspend idle sessions after (minutes)"
+            min={0}
+            max={1440}
+            value={settings.sessions.providerIdleSuspendMinutes}
+            onChange={(n) => update({ sessions: { providerIdleSuspendMinutes: n } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Idle suspension memory reserve (MiB)"
+          help="Below this free memory, idle sessions suspend oldest first; zero turns that off."
+          hint="When the computer's free memory falls below this reserve, idle sessions are suspended longest-idle first, ahead of the minutes above. Pushed to runners when they connect."
+        >
+          <NumberField
+            aria-label="Idle suspension memory reserve (MiB)"
+            min={0}
+            max={1048576}
+            value={settings.sessions.providerIdleSuspendMemoryReserveMiB}
+            onChange={(n) => update({ sessions: { providerIdleSuspendMemoryReserveMiB: n } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Auto-compact at"
+          help="After a turn, compact a session when its context reaches this share of its window."
+          hint="Provider default: the provider compacts at its own limit, and factory scout rounds compact at 60,000 tokens or half the window, whichever is smaller. A share here replaces that rule wherever CodeDen decides when to compact, and shows as a marker on a session's context meter. The compaction is a turn of its own, so its cost shows in usage like any other."
+        >
+          <Segmented<string>
+            value={
+              settings.sessions.autoCompact.thresholdPercent == null
+                ? "off"
+                : String(settings.sessions.autoCompact.thresholdPercent)
+            }
+            onChange={(v) =>
+              update({
+                sessions: {
+                  autoCompact: { thresholdPercent: v === "off" ? null : Number(v) },
+                },
+              })
+            }
+            options={[
+              { value: "off", label: "Provider default" },
+              { value: "50", label: "50%" },
+              { value: "60", label: "60%" },
+              { value: "70", label: "70%" },
+              { value: "80", label: "80%" },
+              { value: "90", label: "90%" },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Compact while idle"
+          help="Also compact a session after it sits idle, instead of waiting for its next turn."
+          hint="Off by default: a summary nobody returns to still costs tokens, and the cost lands in usage like any turn. With a threshold above, an idle session compacts only once it is over it; without one, any idle session with a reported context qualifies. A message on its way always takes over."
+        >
+          <Switch
+            checked={settings.sessions.autoCompact.idleMinutes != null}
+            onCheckedChange={(v) =>
+              update({
+                sessions: {
+                  autoCompact: {
+                    idleMinutes: v ? (settings.sessions.autoCompact.idleMinutes ?? 60) : null,
+                  },
+                },
+              })
+            }
+          />
+        </SettingRow>
+        <SettingRow label="Idle for" help="How long a session sits idle before it is compacted.">
+          <Segmented<string>
+            value={String(settings.sessions.autoCompact.idleMinutes ?? 60)}
+            onChange={(v) => update({ sessions: { autoCompact: { idleMinutes: Number(v) } } })}
+            options={[
+              {
+                value: "15",
+                label: "15m",
+                disabled: settings.sessions.autoCompact.idleMinutes == null,
+                title: "Turn on “Compact while idle” first",
+              },
+              {
+                value: "60",
+                label: "1h",
+                disabled: settings.sessions.autoCompact.idleMinutes == null,
+                title: "Turn on “Compact while idle” first",
+              },
+              {
+                value: "240",
+                label: "4h",
+                disabled: settings.sessions.autoCompact.idleMinutes == null,
+                title: "Turn on “Compact while idle” first",
+              },
+            ]}
+          />
+        </SettingRow>
       </SettingsSection>
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <ModelDataPolicySettings />
+      <GroupSharingSettings />
       <SettingsSection title="Background work">
         <SettingRow
           label="Automations"
@@ -171,6 +362,21 @@ export function ProviderSettings() {
       <div id="cli-updates" className="scroll-mt-4">
         <CliUpdates />
       </div>
+      <SettingsSection
+        title="Repository agent config"
+        description="A repository can carry agent config that changes an agent CLI's permissions, runs hooks and starts MCP servers. Only use it for repositories you trust."
+      >
+        <SettingRow
+          label="Use a repository's own agent config"
+          help="Off: a session doesn't start in a workspace that has .agents/settings.json, .agents/hooks.json or .agents/mcp_config.json, and says which files it found. On: the agent CLI reads them."
+        >
+          <Switch
+            aria-label="Use a repository's own agent config"
+            checked={settings.providers.repositoryAgentConfig}
+            onCheckedChange={(v) => update({ providers: { repositoryAgentConfig: v } })}
+          />
+        </SettingRow>
+      </SettingsSection>
       <SettingsSection
         title="Defaults per role"
         description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
@@ -233,9 +439,19 @@ export function ProviderSettings() {
             onCheckedChange={(v) => update({ providers: { autoSwitchOnLimit: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Switch back up when a higher model is healthy again"
+          help="A model that hit its usage limit or stayed unavailable is benched, then checked with a cheap probe (never a real turn) once its cooldown expires — growing longer each time it still fails. When a higher model in the list answers again, CodeDen moves the session back up to it between turns, after at least five minutes on the current model, and says why in the chat. A model that may train is still never chosen for a project that blocks it. Off: no probing and no switching back up this way; a role still returns once a usage limit resets."
+        >
+          <Switch
+            checked={settings.providers.autoHealthSwitch}
+            onCheckedChange={(v) => update({ providers: { autoHealthSwitch: v } })}
+          />
+        </SettingRow>
       </SettingsSection>
       <ModelVisibilitySettings />
       <CustomModelSettings />
+      <RouterSettings />
       <ProviderHistorySettings />
     </>
   );
@@ -243,32 +459,46 @@ export function ProviderSettings() {
 
 export function AutonomySettings() {
   const { settings, update } = useSettings();
+  const { choose, dialog } = useUnrestrictedConfirm();
+  const current = settings.autonomy.default;
   return (
     <SettingsSection
       title="Default permissions"
-      description="From Read-only to Full, mapped onto each provider's native enforcement. Override per project, per session and per automation."
+      description="From Read-only to Unrestricted, mapped onto each provider's native enforcement. Override per project, per session and per automation."
     >
       <div className="grid gap-2 p-3">
-        {(Object.keys(AUTONOMY) as (keyof typeof AUTONOMY)[]).map((level) => {
+        {AUTONOMY_LEVELS.map((level) => {
           const a = AUTONOMY[level];
-          const active = settings.autonomy.default === level;
+          const active = current === level;
+          const danger = isUnrestricted(level);
           return (
             <button
               key={level}
               type="button"
-              onClick={() => update({ autonomy: { default: level } })}
+              onClick={() => choose(level, (l) => update({ autonomy: { default: l } }))}
               className={cn(
                 "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors",
-                active ? "border-primary/50 bg-primary/[0.06]" : "border-border hover:bg-accent/40",
+                danger
+                  ? active
+                    ? "border-status-failed/60 bg-status-failed/[0.07]"
+                    : "border-status-failed/30 hover:bg-status-failed/5"
+                  : active
+                    ? "border-primary/50 bg-primary/[0.06]"
+                    : "border-border hover:bg-accent/40",
               )}
             >
               <a.icon className={cn("mt-0.5 size-4", a.tone)} />
-              <span>
+              <span className="min-w-0">
                 <span className="block text-[13.5px] font-medium">
                   {a.label}
                   {level === "auto" && (
                     <span className="ml-2 text-2xs font-normal text-muted-foreground">
                       recommended
+                    </span>
+                  )}
+                  {danger && (
+                    <span className="ml-2 text-2xs font-normal text-status-failed">
+                      danger: never asks
                     </span>
                   )}
                 </span>
@@ -278,11 +508,14 @@ export function AutonomySettings() {
           );
         })}
       </div>
+      {dialog}
       <SettingRow
         label="Risky actions"
-        help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto."
+        help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto. Full also runs its own repo's issue and PR writes (create, comment, edit, review, ready) and lease force-pushes of unprotected branches, while secrets, writes outside the worktree, force pushes to main, downloaded code, publishing or deploying and other repositories still ask. Unrestricted runs all of those too, except the refusals it keeps (CodeDen's own credentials, agent logins and allow-lists, secrets), and records each auto-approval in the audit trail."
       >
-        <span className="text-2xs text-muted-foreground">Always ask</span>
+        <span className="text-2xs text-muted-foreground">
+          Auto asks · Full allows some · Unrestricted never asks
+        </span>
       </SettingRow>
     </SettingsSection>
   );

@@ -104,6 +104,36 @@ export async function branches(
   };
 }
 
+/**
+ * Parse `git merge-tree --write-tree --name-only` output: the tree OID line, then the
+ * conflicted paths (one per line) up to the blank line before the informational messages.
+ */
+export function parseMergeTreeConflicts(out: Buffer | string): string[] {
+  const lines = out.toString().split(/\r?\n/).slice(1);
+  const paths: string[] = [];
+  for (const raw of lines) {
+    if (raw === "") break;
+    const path = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+    if (path) paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * The paths a merge of `headRef` into `baseRef` would actually conflict on, without touching
+ * the working tree or index (#130 merge-fix stop detection). Exit 1 is conflicts, not failure.
+ */
+export async function mergeConflicts(
+  cmd: RunnerCommandOf<"git.conflicts">,
+): Promise<RunnerCommandResult<"git.conflicts">> {
+  const out = await git(
+    cmd.cwd,
+    ["merge-tree", "--write-tree", "--name-only", cmd.baseRef, cmd.headRef],
+    { okCodes: [0, 1], timeoutMs: 120_000 },
+  );
+  return { paths: parseMergeTreeConflicts(out.stdout) };
+}
+
 /** Stage all changes (or `paths`) and commit. Returns null when nothing was staged. */
 export async function commit(
   cmd: RunnerCommandOf<"git.commit">,
@@ -120,13 +150,24 @@ export async function push(
   cmd: RunnerCommandOf<"git.push">,
 ): Promise<RunnerCommandResult<"git.push">> {
   const remote = cmd.remote ?? "origin";
+  // Never let a name be read as an option (`--receive-pack=...` runs a command).
+  if (remote.startsWith("-")) {
+    throw new CommandError("invalid_argument", `A remote cannot start with '-': ${remote}`);
+  }
+  if (cmd.branch?.startsWith("-")) {
+    throw new CommandError("invalid_argument", `A branch cannot start with '-': ${cmd.branch}`);
+  }
   const current = await currentBranch(cmd.cwd);
   const branch = cmd.branch ?? current;
   if (!branch) throw new CommandError("detached_head", "Cannot push a detached HEAD");
+  if (branch.startsWith("-")) {
+    throw new CommandError("invalid_argument", `A branch cannot start with '-': ${branch}`);
+  }
   const args = ["push"];
   if (cmd.setUpstream !== false) args.push("-u");
   if (cmd.forceWithLease) args.push("--force-with-lease");
-  args.push(remote, branch === current ? branch : `HEAD:refs/heads/${branch}`);
+  // `--` ends the options: the remote and refspec are always names, even if they start with `-`.
+  args.push("--", remote, branch === current ? branch : `HEAD:refs/heads/${branch}`);
   await git(cmd.cwd, args, { timeoutMs: 5 * 60_000, credential: cmd.credential });
   return { remote, branch };
 }

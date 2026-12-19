@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ErrorInfo, Id, JsonValue } from "./common";
+import { AutonomyLevel, ErrorInfo, Id, JsonValue } from "./common";
 import { AnswerFormat } from "./form-answers";
 import { UserInput } from "./input";
 
@@ -183,9 +183,10 @@ export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 
 /**
  * Who decided an approval: the user, CodeDen's policy (an action the permission level allows,
- * or a denial in a session nobody is watching), or a PM.
+ * or a denial in a session nobody is watching), a PM, or a remote agent acting through one of
+ * the user's scoped tokens (#176; the inbox resolution names the token's label).
  */
-export const ApprovalDecider = z.enum(["user", "policy", "pm"]);
+export const ApprovalDecider = z.enum(["user", "policy", "pm", "remote"]);
 export type ApprovalDecider = z.infer<typeof ApprovalDecider>;
 
 /**
@@ -234,6 +235,24 @@ export const ApprovalRequestItem = z.object({
   options: z.array(ApprovalDecision).default(["allow_once", "allow_session", "deny"]),
   decision: ApprovalDecision.optional(),
   decidedBy: ApprovalDecider.optional(),
+  /**
+   * Set on the completed item when a permission level approved this action without
+   * asking the user (the Unrestricted level, §11.2): the level and why no ask was made.
+   * This is the audit entry - what (`title`, `command`, `paths`, `toolName`), why
+   * (`reason`), which session and when (the event around it) - so it stays in the
+   * event log and the transcript search.
+   */
+  autoApproved: z
+    .object({
+      level: AutonomyLevel,
+      reason: z.string(),
+    })
+    .optional(),
+  /**
+   * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+   * Kept on the item so the inbox resolution names it, like `decidedBy`.
+   */
+  actor: z.string().min(1).max(100).optional(),
 });
 
 /** One question in a `user_question` item. */
@@ -370,6 +389,12 @@ export const NoticeItem = z.object({
  * agent asking, so CodeDen's approvals never see them (§11.2). The factory puts it on the item.
  */
 export const AGENT_ALLOW_LIST_NOTICE = "agent_allow_list";
+
+/** NoticeItem.code when a session's process was suspended while idle (#99) and resumed for the turn it sits in. */
+export const PROVIDER_SUSPENDED_NOTICE = "provider_suspended";
+
+/** The suspension notice's text, shown in the first turn after a resume (#99). */
+export const PROVIDER_SUSPENDED_MESSAGE = "Suspended while idle; resumed on your next message.";
 
 /**
  * How a hook run ended (`running` until it does). `blocked`: the hook stopped what it guards (a

@@ -6,12 +6,13 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { builderWanted, chooseAgent } from "./agent-choice";
+import { chooseBuilderForItem } from "./agent-choice";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
 import { closedIssueOf, settleClosedIssues } from "./closed-issues";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
+import { settleDueWarnings, warnDueSoon } from "./deadlines";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
 import { itemHeld, settleHolds } from "./hold";
@@ -22,6 +23,7 @@ import { settleLateStarts } from "./late-start";
 import { briefLessons } from "./lessons";
 import { openPrFiles, scheduleOrder } from "./overlap";
 import { budgetExceeded, localDay, mayBuild, queueOrder } from "./policy";
+import { freezeProjectChecks } from "./project-checks";
 import { closeReplacedPrs } from "./rebuild";
 import { recoverInfraFailures } from "./recover";
 import { resumeWhenGreen, reviseAfterReverts } from "./revert";
@@ -30,6 +32,7 @@ import { advanceScout } from "./scout";
 import { claimSlot } from "./slots";
 import { settleSpecInbox } from "./spec-approval";
 import { closeEarlyPrs } from "./spec-early-pr";
+import { settleSplitInbox, settleSplitParents, splitParentIds } from "./split";
 import { settleSpotCheckInbox } from "./spot-checks";
 import { mayAutoMerge } from "./trust";
 import { recoverTurnRaceFailures } from "./turn-race";
@@ -93,6 +96,8 @@ export async function runTick(
   // Failed items whose issue was closed on GitHub have nothing left to decide: they settle
   // first, so none of them is put back or waits on a person.
   settleClosedIssues(ctx, project);
+  // Split parents track their children (`split.ts`): done once every child merged.
+  await settleSplitParents(ctx, projectId);
   // Records of holds whose label is gone (or whose issue closed) are dropped (`hold.ts`).
   loop = settleHolds(ctx, projectId, loop);
   // Sessions that started after their runner left the start unanswered are adopted by the work
@@ -141,8 +146,13 @@ export async function runTick(
   loop = sweepFailedSessions(ctx, projectId, loop);
   // Requests to approve a spec that waits for nothing any more are resolved.
   settleSpecInbox(ctx, projectId);
+  // Split proposals that were decided some other way (or whose item went on) close theirs too.
+  settleSplitInbox(ctx, projectId);
   // The one "N merges to spot-check" item follows the merges set aside and the checks recorded.
   settleSpotCheckInbox(ctx, project);
+  // Due warnings of finished or cleared work are resolved here (also while paused, where the
+  // in-flight work above may have finished); raising new ones waits until the loop is moving.
+  settleDueWarnings(ctx, projectId);
   // A drain whose work is all done stops the loop here (also while paused).
   if (loop.drain) {
     loop = await advanceDrain(ctx, project, loop);
@@ -177,6 +187,10 @@ export async function runTick(
   if (project.autonomyMode === "dark_factory" && !drained) {
     loop = await advanceScout(ctx, project, loop);
   }
+  // The loop is moving (draining counts: its work in flight carries on): warn once per item and
+  // due date as a deadline comes within 24 hours, including work taken in this tick. A paused
+  // loop never reaches this.
+  warnDueSoon(ctx, project);
   const next = { ...loop, state: deriveState(ctx, projectId, loop) };
   watchBacklog(ctx, project, next);
   return save(ctx, next, now);
@@ -244,11 +258,24 @@ async function assignAgents(
 ) {
   const wip = wipOf(ctx, project, loop);
   let building = unopenedBuilds(ctx, project.id);
+  // A split parent only tracks its children, and a proposed split waits unbuilt for its
+  // confirmation (`split.ts`): no builder ever starts for either.
+  const parents = splitParentIds(ctx, project.id);
   const queued = ctx.store
     .items(project.id, ["backlog"])
     // A held item stays parked until its issue is released (`hold.ts`).
-    .filter((i) => i.source !== "revert" && (!only || only.has(i.id)) && !itemHeld(ctx, i));
-  const queue = scheduleOrder(queued.sort(queueOrder), openPrFiles(ctx, project));
+    .filter(
+      (i) =>
+        i.source !== "revert" &&
+        !parents.has(i.id) &&
+        !i.splitProposal &&
+        (!only || only.has(i.id)) &&
+        !itemHeld(ctx, i),
+    );
+  const queue = scheduleOrder(
+    queued.sort((a, b) => queueOrder(a, b, ctx.now())),
+    openPrFiles(ctx, project),
+  );
   const vision = visionOf(project).text;
   const index = issueIndex(ctx, project.id);
   let full = false;
@@ -303,10 +330,11 @@ async function startBuilder(
   vision: string,
   loop: FactoryLoop,
 ): Promise<boolean> {
-  const choice = chooseAgent(
+  const { choice, routedLabel, notice } = await chooseBuilderForItem(
     ctx,
     project,
-    builderWanted(item, loop.tuning),
+    item,
+    loop.tuning,
     "build",
     item.trust === "trusted" && !!item.issue,
   );
@@ -333,8 +361,11 @@ async function startBuilder(
       stage: "building",
       builderSessionId: res.sessionId,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
-      note: null,
+      builderLabelRule: routedLabel,
+      note: notice,
     }));
+    // The project's checks, from its main checkout: the PR branch can't change its own gate.
+    freezeProjectChecks(ctx, project, ctx.store.item(item.id) ?? item, loop.tuning);
     return true;
   } catch (error) {
     ctx.store.updateItem(item.id, (i) => ({

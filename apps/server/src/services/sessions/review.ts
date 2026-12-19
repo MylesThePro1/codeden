@@ -1,47 +1,35 @@
-import { randomUUID } from "node:crypto";
-import type {
-  Project,
-  ProviderInfo,
-  ReviewSessionRequest,
-  Session,
-  UserInput,
-} from "@codeden/contracts";
+import type { Project, ProviderInfo, ReviewSessionRequest, Session } from "@codeden/contracts";
 import { badRequest, conflict, type ServiceError } from "../errors";
-import type { ProjectService } from "../projects/project-service";
-import { supportedSpeed } from "../providers/model-speed";
-import { type RunnerPort, toServiceError } from "../runner-port";
+import type { RunnerPort } from "../runner-port";
 import { freezeChecks } from "./checks";
-import type { ForkStart } from "./fork";
-import { inheritedStarter } from "./origin";
+import {
+  BUSY,
+  type ContinuationDeps,
+  type ContinuationPlan,
+  continuationPlan,
+  continuationSession,
+  continuationStart,
+  lastReply,
+  latestCheckpoint,
+  NOT_STARTED,
+  providerName,
+  recheckSource,
+  sourceProject,
+  TITLE_MAX,
+} from "./continuation";
 import { readOnlyUnsupported } from "./permissions";
-import type { SessionRepo, StoredStartMeta } from "./repo";
 import { buildReviewBrief } from "./review-brief";
-import { requireGitRepo } from "./start-workspace";
 
-const BUSY = new Set(["running", "waiting"]);
-const NOT_STARTED = new Set(["created", "queued", "starting"]);
-const TITLE_MAX = 200;
 const TITLE_PREFIX = "Review: ";
-/** Writing a checkpoint stages the whole worktree; a big one can take a while. */
-const SETTLE_TIMEOUT_MS = 120_000;
 
 /**
  * A read-only session that reviews another one's changes, ready to be created and launched.
  * Its first message, the review brief from CodeDen, is `meta.handoffBrief`: the launcher sends
  * it with whichever start opens the session, as it does a handoff's.
  */
-export interface ReviewPlan {
-  session: Session;
-  meta: StoredStartMeta;
-  start: ForkStart;
-}
+export type ReviewPlan = ContinuationPlan;
 
-export interface ReviewDeps {
-  repo: SessionRepo;
-  projects: ProjectService;
-  /** The source's runner: it holds the source's checkpoints, and the review runs there. */
-  runner: RunnerPort;
-}
+export type ReviewDeps = ContinuationDeps;
 
 /**
  * Why `source`'s changes can't be reviewed right now, or null when they can (§9). A review
@@ -107,32 +95,26 @@ export async function planReview(
   const turns = repo.turnCount(source.id);
   const blocker = reviewBlocker(source, turns);
   if (blocker) throw blocker;
-  const project = reviewProject(deps.projects, source);
+  const project = sourceProject(
+    deps.projects,
+    source,
+    "Only agent sessions can be reviewed",
+    "review_unsupported",
+  );
   const target = reviewerProvider(runner, req.provider);
-  const { checkpoints } = await runner
-    .request(
-      { name: "checkpoint.list", cwd: project.path, sessionId: source.id, settled: true },
-      SETTLE_TIMEOUT_MS,
-    )
-    .catch((error: unknown) => {
-      throw toServiceError(error);
-    });
-  const checkpoint = checkpoints.at(-1)?.index ?? null;
+  const checkpoint = await latestCheckpoint(runner, project, source);
 
-  const now = repo.get(source.id);
-  const late = reviewBlocker(now, repo.turnCount(source.id));
-  if (late) throw late;
-  if (repo.turnCount(source.id) !== turns) {
-    throw conflict(
-      "The session ran a turn while the review was being set up. Start the review again.",
-      "source_changed",
-    );
-  }
-  const baseBranch = now.baseBranch ?? project.defaultBranch ?? "main";
+  const now = recheckSource(
+    repo,
+    source.id,
+    turns,
+    reviewBlocker,
+    "The session ran a turn while the review was being set up. Start the review again.",
+  );
   const brief = buildReviewBrief({
     session: now,
     providerName: providerName(runner, now.provider),
-    baseBranch,
+    baseBranch: now.baseBranch ?? project.defaultBranch ?? "main",
     restored: checkpoint !== null,
     requests: repo
       .rootItems(now, ["user_message"])
@@ -162,87 +144,25 @@ export function reviewPlan(
   brief: string,
   req: ReviewSessionRequest,
 ): ReviewPlan {
-  const same = target.id === source.provider;
-  const now = new Date().toISOString();
-  const session: Session = {
-    id: randomUUID(),
-    projectId: project.id,
-    role: "agent",
-    parentSessionId: null,
-    startedBy: { kind: "user" },
-    purpose: source.purpose,
+  const session = continuationSession({
+    source,
+    project,
+    target,
+    checkpoint,
+    request: req,
+    kind: "review",
     workKey: `review:${source.id}`,
-    scope: source.scope,
-    progress: null,
     title: req.title ?? reviewTitle(source),
-    provider: target.id,
-    model: req.model ?? (same ? source.model : null),
-    effort: req.effort ?? (same ? source.effort : null),
-    speed: supportedSpeed(
-      target,
-      req.model ?? (same ? source.model : null),
-      req.speed !== undefined
-        ? req.speed
-        : same && (!req.model || req.model === source.model)
-          ? source.speed
-          : null,
-    ),
     // A reviewer reads and runs checks; it never edits, commits or pushes (§11.2).
     autonomy: "read_only",
     planMode: false,
+    // A reviewer never babysits the source's PR (#93).
+    prWatch: false,
     // A reviewer runs checks itself; it has nothing to fix, so the loop stays off.
     checks: freezeChecks(project.path, "agent", { untilPass: false }),
-    status: "starting",
-    cwd: project.path,
-    worktreePath: null,
-    branch: null,
-    baseBranch: null,
-    issue: source.issue,
-    pr: null,
-    resumeToken: null,
-    // The source's checkpoint lives on its runner: the review runs there.
-    runnerId: source.runnerId,
-    automationRunId: null,
-    rootThreadId: null,
-    forkedFrom: { sessionId: source.id, checkpoint, kind: "review", ...inheritedStarter(source) },
-    createdAt: now,
-    updatedAt: now,
-    endedAt: null,
-  };
-  const start: ForkStart = {
-    workspace: { mode: "worktree", baseRef: source.branch ?? undefined, fetch: false },
-    fork: {
-      baseBranch: source.baseBranch ?? project.defaultBranch ?? null,
-      ...(checkpoint === null
-        ? {}
-        : { restoreCheckpoint: { sessionId: source.id, index: checkpoint } }),
-    },
-  };
-  const input: UserInput = { text: brief, attachments: [], from: "codeden" };
-  return {
-    session,
-    start,
-    meta: {
-      workspaceMode: "worktree",
-      workspaceFallback: null,
-      forced: null,
-      queuedBehind: [],
-      forkStart: start,
-      // Kept until a start delivers it, so a first start that fails doesn't lose it.
-      handoffBrief: input,
-    },
-  };
-}
-
-/** The source's project, unless it is archived. */
-function reviewProject(projects: ProjectService, source: Session): Project {
-  if (!source.projectId) {
-    throw badRequest("Only agent sessions can be reviewed", "review_unsupported");
-  }
-  const project = projects.get(source.projectId);
-  if (project.archivedAt) throw badRequest("The project is archived", "project_archived");
-  requireGitRepo(project);
-  return project;
+  });
+  const start = continuationStart(source, project, checkpoint);
+  return continuationPlan(session, start, brief);
 }
 
 /**
@@ -257,16 +177,4 @@ function reviewerProvider(runner: RunnerPort, id: string): ProviderInfo {
     throw badRequest(`${readOnly}, so it can't review`, "read_only_unsupported");
   }
   return target;
-}
-
-function providerName(runner: RunnerPort, id: string): string {
-  return runner.providers().find((p) => p.id === id)?.displayName ?? id;
-}
-
-function lastReply(repo: SessionRepo, session: Session): string | null {
-  const replies = repo.rootItems(session, ["assistant_message"], 5);
-  for (const item of replies.reverse()) {
-    if (item.kind === "assistant_message" && item.text.trim()) return item.text;
-  }
-  return null;
 }

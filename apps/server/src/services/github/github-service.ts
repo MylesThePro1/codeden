@@ -1,5 +1,6 @@
 import {
   type CreateGithubIssueRequest,
+  forgeOf,
   type GitHubRepo,
   type GithubConnection,
   type GithubIssue,
@@ -10,35 +11,56 @@ import {
   type GithubPrDetails,
   type GithubPrDiff,
   type GithubPrsResponse,
+  type GithubSyncStatus,
+  isFactoryMode,
+  type MergeFixReport,
+  type MergeFixRun,
   type MergePrRequest,
   type MergePrResponse,
+  type Notice,
   PrMergeState,
   type Project,
   parseGithubPrId,
   type RawEventEnvelope,
+  type SendWorkQueueItemToPmRequest,
+  type SendWorkQueueItemToPmResponse,
   type Session,
   type SessionGithubResponse,
+  type StartWorkQueueFactoryItemRequest,
+  type StartWorkQueueFactoryItemResponse,
   type TriageIssueRequest,
   type TriageIssueResult,
+  WORK_QUEUE_STALE_AFTER_MS,
+  type WorkQueueChecks,
+  type WorkQueueEntry,
+  type WorkQueueProject,
+  type WorkQueueQuery,
+  type WorkQueueResponse,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
-import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
 import type { SecretStore } from "../secrets";
 import type { SessionRepo } from "../sessions/repo";
+import { TrackerRegistry } from "../tracker/tracker-registry";
 import { remoteWorkspaceFs } from "../workspace-fs/workspace-fs";
 import { type AttachEvidenceInput, type AttachEvidenceResult, attachEvidence } from "./attach";
 import { GithubAuth } from "./auth";
 import { GithubClient } from "./client";
 import { PrFollowUp } from "./follow-up";
+import { type ForgeSource, forgeFor, githubForge } from "./forge";
 import { fetchPullRequests } from "./graphql";
 import * as issues from "./issues";
+import { MergeFixService, type MergeFixSessionPort } from "./merge-fix-service";
+import { mergeConflicted } from "./merge-refusal";
 import { PrFilesCache, readPrInfo, withoutPatch } from "./pr-files";
 import {
   type CreatePullRequestInput,
@@ -48,8 +70,9 @@ import {
   refreshPr,
 } from "./pull-requests";
 import { PrReviewInbox } from "./review-inbox";
-import { GithubStore, type IssueStateFilter } from "./store";
-import { GithubSync } from "./sync";
+import { EMPTY_CHECKS, rowToIssue, rowToPr } from "./rows";
+import { GithubStore, type IssueStateFilter, type WorkQueueCursor } from "./store";
+import { GithubSync, rateLimitPause } from "./sync";
 import {
   decidedIssues,
   resolveClosedDecisions,
@@ -57,6 +80,38 @@ import {
   syncedIssues,
   triagedIssues,
 } from "./triage-inbox";
+
+/**
+ * The PM notice rail the work queue's send-to-PM action uses: the orchestration service's
+ * notice store + wake scheduler, structurally. Lazy because orchestration is created after
+ * GitHub in the container (the same pattern automations use).
+ */
+export interface WorkQueuePmRail {
+  notify(draft: NoticeDraft, wake: boolean): Notice | undefined;
+  hasUndeliveredNotice(projectId: string, idPrefix: string): boolean;
+  noticesWithIdPrefix(projectId: string, idPrefix: string): Notice[];
+}
+
+/**
+ * The Bitbucket read surface the forge-shaped routes delegate to for `bitbucket` projects
+ * (`BitbucketService` satisfies it structurally). Writes stay GitHub-only in this slice.
+ */
+export interface BitbucketReads {
+  connection(): Promise<GithubConnection>;
+  syncStatus(projectId: string): GithubSyncStatus;
+  syncNow(projectId: string): Promise<void>;
+}
+
+/** The factory rail the work queue's start action uses: item lookup, admit and tick. */
+export interface WorkQueueFactoryRail {
+  itemForWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): { id: string; stage: string } | null;
+  admit(projectId: string, itemId: string): Promise<unknown>;
+  tick(projectId: string): Promise<unknown>;
+}
 
 export interface GithubServiceDeps extends RunnerDeps {
   db: Db;
@@ -67,6 +122,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   inbox: InboxService;
   exec: Exec;
   secrets: SecretStore;
+  /** Gitea forges for projects on a Gitea server (§9 Forges); absent when not wired. */
+  gitea?: ForgeSource["gitea"];
   /** CodeDen's data directory: its credential files are never attached as evidence (§15). */
   home?: string;
   /** Brokers push credentials for runners that don't share this disk (§9.2). */
@@ -74,9 +131,21 @@ export interface GithubServiceDeps extends RunnerDeps {
   /** `fetch` for Octokit and the API base URL (tests point them at a fake GitHub). */
   fetch?: typeof fetch;
   baseUrl?: string;
+  /** Session starter for merge-fix runs (#130); container wires the real session service. */
+  mergeFixSessions?: MergeFixSessionPort;
+  /** Reads the automatic merge-fix switch (`sessions.autoMergeFix`); absent means on. */
+  settings?: Pick<SettingsStore, "get">;
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
+  /** Reschedule jitter override for tests (default: deterministic per project, see pacing.ts). */
+  syncJitterMs?: (projectId: string, sequence: number, windowMs: number) => number;
+  /** The PM notice rail for the work queue's send-to-PM action (created after GitHub). */
+  pmRail?: () => WorkQueuePmRail;
+  /** The factory rail for the work queue's start-factory-item action. */
+  factoryRail?: () => WorkQueueFactoryRail;
+  /** Bitbucket reads for `bitbucket` projects (container wires the real service). */
+  bitbucket?: BitbucketReads;
   log?: (message: string) => void;
 }
 
@@ -91,24 +160,39 @@ export class GithubService {
   readonly client: GithubClient;
   readonly data: GithubStore;
   readonly sync: GithubSync;
+  /**
+   * Issue trackers by project (#180). It lives here for now because the GitHub adapter is
+   * built from this service; it moves to the orchestration container when a second tracker
+   * exists.
+   */
+  readonly trackers: TrackerRegistry;
+  /** Autogo merge-conflict fixing (#130): the owner's conflicting Merge click and its runs. */
+  readonly mergeFix: MergeFixService;
   private readonly followUp: PrFollowUp;
   private readonly reviewInbox: PrReviewInbox;
   private readonly prFiles: PrFilesCache;
+  private readonly forgeSource: ForgeSource;
   private unsubscribe: (() => void) | undefined;
-  private login: { value: string; token: string } | null = null;
 
   constructor(private readonly deps: GithubServiceDeps) {
     this.auth = new GithubAuth({ exec: deps.exec, secrets: deps.secrets });
     this.client = new GithubClient({ auth: this.auth, fetch: deps.fetch, baseUrl: deps.baseUrl });
+    this.forgeSource = { client: this.client, ...(deps.gitea ? { gitea: deps.gitea } : {}) };
     this.data = new GithubStore(deps.db);
     this.sync = new GithubSync({
       client: this.client,
+      forge: this.forgeSource,
       store: this.data,
       events: deps.store,
       projects: () => deps.projects.list(),
       idleIntervalMs: deps.idleIntervalMs,
       activeIntervalMs: deps.activeIntervalMs,
+      jitterMs: deps.syncJitterMs,
       log: deps.log,
+    });
+    this.trackers = new TrackerRegistry({
+      projects: () => deps.projects.list(),
+      github: this,
     });
     this.followUp = new PrFollowUp({
       client: this.client,
@@ -121,6 +205,21 @@ export class GithubService {
     });
     this.reviewInbox = new PrReviewInbox({ inbox: deps.inbox, repo: deps.repo });
     this.prFiles = new PrFilesCache(this.client);
+    this.mergeFix = new MergeFixService({
+      db: deps.db,
+      store: deps.store,
+      repo: deps.repo,
+      projects: deps.projects,
+      runner: deps.runner,
+      runners: deps.runners,
+      github: {
+        getPrStatus: (projectId, number) => this.getPrStatus(projectId, number),
+        mergePr: (id, req) => this.mergePr(id, req),
+        commentOnIssue: (projectId, number, body) => this.commentOnIssue(projectId, number, body),
+      },
+      ...(deps.mergeFixSessions ? { sessions: deps.mergeFixSessions } : {}),
+      log: deps.log,
+    });
   }
 
   /**
@@ -129,6 +228,7 @@ export class GithubService {
    * was already closed when it starts resolve now.
    */
   start(opts: { sync?: boolean } = {}): void {
+    this.mergeFix.start();
     this.unsubscribe ??= this.deps.store.subscribe((events) => {
       this.followUp.onEvents(events);
       this.linkSoon(events);
@@ -175,39 +275,30 @@ export class GithubService {
   }
 
   stop(): void {
+    this.mergeFix.stop();
     this.sync.stop();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
   }
 
   /** Whether GitHub is reachable with the user's `gh` login or keychain token. */
-  async connection(): Promise<GithubConnection> {
-    const token = await this.auth.token();
-    if (!token) {
+  connection(): Promise<GithubConnection> {
+    return githubForge(this.forgeSource).connection();
+  }
+
+  /** The connection of a project's own forge: GitHub, or the Gitea server it is on. */
+  private async connectionFor(project: Project): Promise<GithubConnection> {
+    if (project.kind !== "github") return localConnection();
+    try {
+      return await forgeFor(this.forgeSource, project.github).connection();
+    } catch (error) {
       return {
         connected: false,
         source: null,
         login: null,
-        message: this.auth.lastReason() ?? "GitHub is not connected",
+        message: error instanceof ServiceError ? error.message : errorMessage(error),
       };
     }
-    if (this.login?.token !== token.value) {
-      try {
-        const login = await this.client.run(
-          async (o) => (await o.rest.users.getAuthenticated()).data.login,
-        );
-        this.login = { value: login, token: token.value };
-      } catch (error) {
-        const message = error instanceof ServiceError ? error.message : errorMessage(error);
-        return { connected: false, source: token.source, login: null, message };
-      }
-    }
-    return {
-      connected: true,
-      source: token.source,
-      login: this.login?.value ?? null,
-      message: null,
-    };
   }
 
   // ------------------------------------------------------------ issues (PM tools, UI)
@@ -297,6 +388,7 @@ export class GithubService {
       deletions: info.deletions,
       changedFiles: info.changedFiles,
       mergeState: PrMergeState.parse(info.mergeableState),
+      mergeFix: this.mergeFix.latestForPr(projectId, number),
       files: files.map(withoutPatch),
     };
   }
@@ -334,6 +426,46 @@ export class GithubService {
     return { headSha: info.headSha, changedFiles: info.changedFiles, files };
   }
 
+  /**
+   * The owner's Merge click (`POST /api/prs/:id/merge`, #130): a conflicting PR starts (or
+   * rejoins) its one merge-fix run instead of a doomed merge attempt; anything else merges
+   * through the normal rail. When GitHub refuses that merge for conflicts (the base moved
+   * between the read and the call), the PR is read again and the fixer starts for it too.
+   * With `sessions.autoMergeFix` off no fixer starts and the merge is attempted as before.
+   * Factory/internal merges keep using {@link mergePr} directly.
+   */
+  async requestMerge(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
+    const { projectId, number } = this.parsePrId(prId);
+    const pr = await this.getPrStatus(projectId, number);
+    if (pr.state === "open" && pr.mergeable === "conflicting" && this.autoMergeFix()) {
+      const mergeFix = await this.mergeFix.requestFix(pr, req);
+      return { merged: false, sha: null, mergeFix };
+    }
+    try {
+      return await this.mergePr(prId, req);
+    } catch (error) {
+      // GitHub may refuse the merge over conflicts the status read did not show yet: only a
+      // fresh read that still says conflicting starts the fixer (a head that moved and is
+      // now mergeable just surfaces GitHub's error).
+      if (!this.autoMergeFix() || !mergeConflicted(error)) throw error;
+      const fresh = await this.getPrStatus(projectId, number).catch(() => null);
+      if (!fresh) throw error;
+      if (fresh.state !== "open" || fresh.mergeable !== "conflicting") throw error;
+      const mergeFix = await this.mergeFix.requestFix(fresh, req);
+      return { merged: false, sha: null, mergeFix };
+    }
+  }
+
+  /** Whether the Merge click fixes conflicts by itself (`sessions.autoMergeFix`, default on). */
+  private autoMergeFix(): boolean {
+    return this.deps.settings?.get().sessions.autoMergeFix ?? true;
+  }
+
+  /** A fixer session's progress report (`report_merge_fix`, #130). */
+  reportMergeFix(sessionId: string, report: MergeFixReport): Promise<MergeFixRun | null> {
+    return this.mergeFix.report(sessionId, report);
+  }
+
   /** Merge a PR (squash by default); the merge follow-up runs from the `pr.merged` event. */
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
@@ -369,8 +501,15 @@ export class GithubService {
         "read_only",
       );
     }
+    // A fixer never pushes past its stops (#130): a reported or worktree-detected protected
+    // conflict, unresolved paths, or a PR that closed/merged under it refuses the push here,
+    // before the runner is asked to push anything.
+    const refusal = await this.mergeFix.pushRefusal(session.id);
+    if (refusal) throw conflict(refusal.message, refusal.code);
     const repo = this.githubRepo(session.projectId);
     const result = await createPullRequest(this.prDeps(), session, repo, input);
+    if (result.forcePushed) await this.mergeFix.noteForcePushed(session.id);
+    else this.mergeFix.notePushed(session.id);
     if (session.projectId) this.sync.soon(session.projectId);
     return result;
   }
@@ -396,15 +535,31 @@ export class GithubService {
       session.projectId && session.pr
         ? (this.data.pr(session.projectId, session.pr.number) ?? null)
         : null;
-    const local = !session.projectId || this.repoOrNull(session.projectId) === null;
-    const connection: GithubConnection = local
+    let project: Project | null = null;
+    if (session.projectId) {
+      try {
+        project = this.deps.projects.get(session.projectId);
+      } catch {
+        project = null;
+      }
+    }
+    const connection: GithubConnection = !project
       ? {
           connected: false,
           source: null,
           login: null,
-          message: "Local-only project: GitHub features are off",
+          message: "Local-only project: forge features are off",
         }
-      : await this.connection();
+      : project.kind === "bitbucket"
+        ? await this.bitbucketConnection()
+        : project.kind === "github"
+          ? await this.connectionFor(project)
+          : {
+              connected: false,
+              source: null,
+              login: null,
+              message: "Local-only project: forge features are off",
+            };
     return { connection, issue: session.issue, pr };
   }
 
@@ -416,9 +571,16 @@ export class GithubService {
     limit: number,
   ): Promise<GithubIssuesResponse> {
     const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket") {
+      return {
+        connection: await this.bitbucketConnection(),
+        sync: this.deps.bitbucket?.syncStatus(projectId) ?? null,
+        issues: this.data.issues(projectId, state, limit),
+      };
+    }
     if (project.kind !== "github") return { connection: localConnection(), sync: null, issues: [] };
     return {
-      connection: await this.connection(),
+      connection: await this.connectionFor(project),
       sync: this.sync.status(projectId),
       issues: this.data.issues(projectId, state, limit),
     };
@@ -430,38 +592,460 @@ export class GithubService {
     limit: number,
   ): Promise<GithubPrsResponse> {
     const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket") {
+      return {
+        connection: await this.bitbucketConnection(),
+        sync: this.deps.bitbucket?.syncStatus(projectId) ?? null,
+        prs: this.data.prs(projectId, state, limit),
+      };
+    }
     if (project.kind !== "github") return { connection: localConnection(), sync: null, prs: [] };
     return {
-      connection: await this.connection(),
+      connection: await this.connectionFor(project),
       sync: this.sync.status(projectId),
       prs: this.data.prs(projectId, state, limit),
     };
   }
 
+  /**
+   * The all-projects work queue: open issues and PRs (red CI included, filterable) from every
+   * project in one list, newest updated first (the recorded ranking decision — see the
+   * contracts), a page at a time. Reads only the projections — each table is asked for at most
+   * `limit + 1` rows after the cursor and the two streams merge in memory, so the cost of a
+   * page is a page, however many projects there are. Local-only projects contribute no
+   * entries but are always listed in `projects`, labelled, never silently absent.
+   */
+  async workQueue(
+    query: WorkQueueQuery,
+    opts: { now?: () => number } = {},
+  ): Promise<WorkQueueResponse> {
+    const now = opts.now ?? Date.now;
+    const scoped = this.deps.projects
+      .list()
+      .filter((p) => !query.projectId || p.id === query.projectId);
+    const byId = new Map(scoped.map((p) => [p.id, p] as const));
+    // Forge projects contribute entries; local-only ones are listed but empty.
+    const forgeIds = scoped
+      .filter((p) => p.kind === "github" || p.kind === "bitbucket")
+      .map((p) => p.id);
+    const after = query.cursor ? parseQueueCursor(query.cursor) : null;
+    const wantIssues = query.kind === "all" || query.kind === "issue";
+    // A label filter matches issues only: PRs carry no labels in the projection.
+    const wantPrs = query.kind !== "issue" && !query.label;
+    const olderThanIso =
+      query.olderThanDays === undefined
+        ? undefined
+        : new Date(now() - query.olderThanDays * 86_400_000).toISOString();
+
+    const issueRows = wantIssues
+      ? this.data.queueIssues(forgeIds, after, query.limit + 1, {
+          label: query.label,
+          olderThanIso,
+        })
+      : [];
+    const prRows = wantPrs
+      ? this.data.queuePrs(
+          forgeIds,
+          after,
+          query.limit + 1,
+          query.kind === "failing_checks",
+          olderThanIso,
+        )
+      : [];
+
+    // Sessions linked to this page's entries only (by issue/PR number per project).
+    const sessionRows = this.data.sessionsForQueue(
+      issueRows.map((r) => ({ projectId: r.projectId, number: r.number })),
+      prRows.map((r) => ({ projectId: r.projectId, number: r.number })),
+    );
+    const issueSessions = new Map<string, string[]>();
+    const prSessions = new Map<string, string[]>();
+    for (const s of sessionRows) {
+      if (!s.projectId) continue;
+      if (s.issue) {
+        const key = `${s.projectId}:${s.issue.number}`;
+        issueSessions.set(key, [...(issueSessions.get(key) ?? []), s.id]);
+      }
+      if (s.pr) {
+        const key = `${s.projectId}:${s.pr.number}`;
+        prSessions.set(key, [...(prSessions.get(key) ?? []), s.id]);
+      }
+    }
+
+    const entries: WorkQueueEntry[] = [];
+    for (const row of issueRows) {
+      const project = byId.get(row.projectId);
+      const forge = project ? forgeLabel(project) : null;
+      if (!project || !forge) continue;
+      const sessionIds = issueSessions.get(`${row.projectId}:${row.number}`) ?? [];
+      const issue = rowToIssue(row, sessionIds);
+      entries.push({
+        kind: "issue",
+        projectId: issue.projectId,
+        projectName: project.name,
+        repo: forge,
+        number: issue.number,
+        title: issue.title,
+        url: issue.url,
+        author: issue.author,
+        updatedAt: issue.updatedAt,
+        waitingSince: issue.updatedAt,
+        linkedSessionIds: sessionIds,
+        labels: issue.labels,
+        comments: issue.comments,
+        createdAt: issue.createdAt,
+        sessionIds: issue.sessionIds,
+      });
+    }
+    for (const row of prRows) {
+      const project = byId.get(row.projectId);
+      const forge = project ? forgeLabel(project) : null;
+      if (!project || !forge) continue;
+      const pr = rowToPr(row);
+      const linked = [
+        ...(prSessions.get(`${row.projectId}:${row.number}`) ?? []),
+        ...(pr.sessionId &&
+        !(prSessions.get(`${row.projectId}:${row.number}`) ?? []).includes(pr.sessionId)
+          ? [pr.sessionId]
+          : []),
+      ];
+      entries.push({
+        kind: "pr",
+        projectId: pr.projectId,
+        projectName: project.name,
+        repo: forge,
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        author: pr.author,
+        updatedAt: pr.updatedAt,
+        waitingSince: pr.updatedAt,
+        linkedSessionIds: linked,
+        id: pr.id,
+        state: pr.state === "draft" ? "draft" : "open",
+        headBranch: pr.headBranch,
+        baseBranch: pr.baseBranch,
+        checks: slimChecks(pr.checks),
+        reviewDecision: pr.reviewDecision,
+        sessionId: pr.sessionId,
+      });
+    }
+    // Binary (code-unit) order, matching SQLite's text collation in the page queries.
+    const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    entries.sort(
+      (a, b) =>
+        cmpText(b.updatedAt, a.updatedAt) ||
+        cmpText(b.projectId, a.projectId) ||
+        b.number - a.number,
+    );
+    const page = entries.slice(0, query.limit);
+    const last = page.at(-1);
+    return {
+      connection: await this.forgeConnection(),
+      entries: page,
+      nextCursor: entries.length > query.limit && last ? queueCursorOf(last) : null,
+      counts: { ...this.data.queueCounts(forgeIds), projects: scoped.length },
+      // The full directory (not just the filter scope) so the page's project filter never
+      // collapses to the one selected project; local-only projects are labelled, not absent.
+      projects: this.deps.projects.list().map((p) => this.workQueueProject(p, now())),
+    };
+  }
+
+  /** One project's queue facet: kind, repo, sync freshness and factory eligibility. */
+  private workQueueProject(project: Project, nowMs: number): WorkQueueProject {
+    const factory = factoryEligibility(project);
+    if (project.kind === "bitbucket") {
+      const sync = this.data.syncState(project.id);
+      const paused = rateLimitPause(sync).active;
+      const syncState = paused
+        ? "stale"
+        : sync.lastSyncAt === null
+          ? "never_synced"
+          : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+            ? "stale"
+            : "synced";
+      return {
+        id: project.id,
+        name: project.name,
+        kind: "bitbucket",
+        repo: `${project.bitbucket.workspace}/${project.bitbucket.repo}`,
+        lastSyncAt: sync.lastSyncAt,
+        sync: syncState,
+        lastError: sync.lastError,
+        factoryEnabled: factory.enabled,
+        factoryBlockedBy: factory.blockedBy,
+      };
+    }
+    if (project.kind !== "github") {
+      return {
+        id: project.id,
+        name: project.name,
+        kind: "local",
+        repo: null,
+        lastSyncAt: null,
+        sync: "local_only",
+        lastError: null,
+        factoryEnabled: false,
+        factoryBlockedBy: factory.blockedBy,
+      };
+    }
+    const sync = this.data.syncState(project.id);
+    // A rate-limit pause (held until the first successful post-reset poll) reads `stale`
+    // even when no poll has ever succeeded — `never_synced` is only for a project sync has
+    // not reached yet, and labelling a paused first attempt that way hid the pause.
+    const paused = rateLimitPause(sync).active;
+    const syncState = paused
+      ? "stale"
+      : sync.lastSyncAt === null
+        ? "never_synced"
+        : nowMs - Date.parse(sync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+          ? "stale"
+          : "synced";
+    return {
+      id: project.id,
+      name: project.name,
+      kind: "github",
+      repo: `${project.github.owner}/${project.github.repo}`,
+      lastSyncAt: sync.lastSyncAt,
+      sync: syncState,
+      lastError: sync.lastError,
+      factoryEnabled: factory.enabled,
+      factoryBlockedBy: factory.blockedBy,
+    };
+  }
+
+  /**
+   * Hand one queue entry to its project's PM through the notice rail (one pending notice per
+   * entry; see the contract for the dedupe semantics). The message is the rail's free-text
+   * to-PM notice (`orchestrator.message`, `fromSessionId: null` for a user's queue action).
+   */
+  async sendWorkQueueItemToPm(
+    req: SendWorkQueueItemToPmRequest,
+  ): Promise<SendWorkQueueItemToPmResponse> {
+    const rail = this.deps.pmRail?.();
+    if (!rail) throw conflict("PM messaging is unavailable here", "pm_unavailable");
+    const entry = this.workQueueEntryOrThrow(req.projectId, req.kind, req.number);
+    const prefix = `work-queue.send-to-pm:${req.projectId}:${req.kind}:${req.number}`;
+    if (rail.hasUndeliveredNotice(req.projectId, prefix)) {
+      const pending = rail
+        .noticesWithIdPrefix(req.projectId, prefix)
+        .find((n) => n.deliveredAt === null);
+      return {
+        status: "already_pending",
+        noticeId: pending?.id ?? prefix,
+        reason:
+          "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+      };
+    }
+    const sent = rail.noticesWithIdPrefix(req.projectId, prefix).length;
+    const text = [
+      `From the Work queue: please look at ${req.kind === "issue" ? "issue" : "pull request"} #${req.number} in ${entry.projectName} — ${entry.title}`,
+      entry.url,
+      ...(entry.kind === "pr" && entry.checks.failingChecks.length > 0
+        ? [`Failing checks: ${entry.checks.failingChecks.join(", ")}`]
+        : []),
+    ].join("\n");
+    const created = rail.notify(
+      {
+        id: sent === 0 ? prefix : `${prefix}:${sent + 1}`,
+        type: "orchestrator.message",
+        projectId: req.projectId,
+        target: "pm",
+        sessionId: entry.kind === "pr" ? entry.sessionId : null,
+        title: `Work queue: ${req.kind === "issue" ? "issue" : "PR"} #${req.number} in ${entry.projectName} — please look`,
+        data: { fromSessionId: null, text },
+      },
+      true,
+    );
+    if (!created) {
+      return {
+        status: "already_pending",
+        noticeId: prefix,
+        reason:
+          "Already sent to this project's PM and not yet delivered — it arrives with the PM's next turn.",
+      };
+    }
+    return { status: "sent", noticeId: created.id, reason: null };
+  }
+
+  /** Start factory work on one queue entry, where the project's factory runs. */
+  async startWorkQueueFactoryItem(
+    req: StartWorkQueueFactoryItemRequest,
+  ): Promise<StartWorkQueueFactoryItemResponse> {
+    const rail = this.deps.factoryRail?.();
+    if (!rail) throw conflict("The factory is unavailable here", "factory_unavailable");
+    const project = this.deps.projects.get(req.projectId);
+    const eligibility = factoryEligibility(project);
+    if (!eligibility.enabled) {
+      throw conflict(eligibility.blockedBy ?? "The factory is unavailable", "factory_disabled");
+    }
+    this.workQueueEntryOrThrow(req.projectId, req.kind, req.number);
+    const item = rail.itemForWork(req.projectId, req.kind, req.number);
+    if (item) {
+      if (item.stage === "ignored") {
+        await rail.admit(req.projectId, item.id);
+        return {
+          status: "admitted",
+          itemId: item.id,
+          reason: "Factory item let in; it runs through the pipeline and a person merges it.",
+        };
+      }
+      return {
+        status: "already_in_factory",
+        itemId: item.id,
+        reason: `Already a factory item at stage ${item.stage}.`,
+      };
+    }
+    await rail.tick(req.projectId);
+    return {
+      status: "tick_requested",
+      itemId: null,
+      reason: "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
+    };
+  }
+
+  /** A queue entry by project/kind/number from the projections, or a 404. */
+  private workQueueEntryOrThrow(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): WorkQueueEntry {
+    const project = this.deps.projects.get(projectId);
+    const repo = forgeLabel(project);
+    if (!repo) {
+      throw notFound(
+        `${project.name} is a local-only project; it has no forge work queue entries`,
+        "work_queue_entry_not_found",
+      );
+    }
+    if (kind === "issue") {
+      const raw = this.data.issue(projectId, number);
+      if (!raw)
+        throw notFound(`No open issue #${number} in ${project.name}`, "work_queue_entry_not_found");
+      return {
+        kind: "issue",
+        projectId,
+        projectName: project.name,
+        repo,
+        number: raw.number,
+        title: raw.title,
+        url: raw.url,
+        author: raw.author,
+        updatedAt: raw.updatedAt,
+        waitingSince: raw.updatedAt,
+        linkedSessionIds: raw.sessionIds,
+        labels: raw.labels,
+        comments: raw.comments,
+        createdAt: raw.createdAt,
+        sessionIds: raw.sessionIds,
+      };
+    }
+    const row = this.data.pr(projectId, number);
+    if (!row)
+      throw notFound(`No open PR #${number} in ${project.name}`, "work_queue_entry_not_found");
+    return {
+      kind: "pr",
+      projectId,
+      projectName: project.name,
+      repo,
+      number: row.number,
+      title: row.title,
+      url: row.url,
+      author: row.author,
+      updatedAt: row.updatedAt,
+      waitingSince: row.updatedAt,
+      linkedSessionIds: row.sessionId ? [row.sessionId] : [],
+      id: row.id,
+      state: row.state === "draft" ? "draft" : "open",
+      headBranch: row.headBranch,
+      baseBranch: row.baseBranch,
+      checks: slimChecks(row.checks),
+      reviewDecision: row.reviewDecision,
+      sessionId: row.sessionId,
+    };
+  }
+
+  /** The sync status of a project, from the forge that serves it. */
+  syncStatus(projectId: string): GithubSyncStatus {
+    const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket" && this.deps.bitbucket) {
+      return this.deps.bitbucket.syncStatus(projectId);
+    }
+    return this.sync.status(projectId);
+  }
+
   /** Sync a project now; errors surface (not connected, rate limited). */
   async syncNow(projectId: string): Promise<void> {
-    this.githubRepo(projectId);
+    const project = this.deps.projects.get(projectId);
+    if (project.kind === "bitbucket") {
+      if (!this.deps.bitbucket) {
+        throw conflict("Bitbucket sync is unavailable here", "bitbucket_unavailable");
+      }
+      await this.deps.bitbucket.syncNow(projectId);
+      return;
+    }
+    this.forgeRepo(projectId);
     await this.sync.syncProject(projectId);
   }
 
   // ------------------------------------------------------------ helpers
 
-  /** The GitHub coordinates of a project, or a 409 for local-only projects. */
-  githubRepo(projectId: string | null): GitHubRepo {
+  /** The forge coordinates of a project (GitHub or Gitea), or a 409 for other projects. */
+  forgeRepo(projectId: string | null): GitHubRepo {
     if (!projectId) throw conflict("This session has no project", "no_project");
     const project: Project = this.deps.projects.get(projectId);
     if (project.kind !== "github") {
       throw conflict(
-        `${project.name} is a local-only project; GitHub features are off`,
+        project.kind === "bitbucket"
+          ? `${project.name} is a Bitbucket project; this GitHub feature is off`
+          : `${project.name} is a local-only project; forge features are off`,
         "not_a_github_project",
       );
     }
     return project.github;
   }
 
+  /**
+   * The coordinates of a project on GitHub itself, or a 409: live reads and writes (PR details,
+   * merge, evidence, factory) are GitHub-only in this build; Gitea is read-only (sync).
+   */
+  githubRepo(projectId: string | null): GitHubRepo {
+    const repo = this.forgeRepo(projectId);
+    if (forgeOf(repo) !== "github") {
+      throw conflict(
+        "This Gitea project is read-only in this build: the action needs GitHub",
+        "forge_read_only",
+      );
+    }
+    return repo;
+  }
+
+  /**
+   * The connection the all-projects work queue reports: GitHub's when it is connected, else
+   * Bitbucket's while any Bitbucket project exists, so a Bitbucket-only user is told which
+   * token to add instead of seeing a GitHub banner over Bitbucket entries.
+   */
+  private async forgeConnection(): Promise<GithubConnection> {
+    const github = await this.connection();
+    if (github.connected || !this.deps.bitbucket) return github;
+    const hasBitbucket = this.deps.projects.list().some((p) => p.kind === "bitbucket");
+    return hasBitbucket ? this.deps.bitbucket.connection() : github;
+  }
+
+  /** The Bitbucket connection the forge-shaped read routes report, or a not-connected state. */
+  private async bitbucketConnection(): Promise<GithubConnection> {
+    if (this.deps.bitbucket) return this.deps.bitbucket.connection();
+    return {
+      connected: false,
+      source: null,
+      login: null,
+      message: "Bitbucket is unavailable here",
+    };
+  }
+
   private repoOrNull(projectId: string): GitHubRepo | null {
     try {
-      return this.githubRepo(projectId);
+      return this.forgeRepo(projectId);
     } catch {
       return null;
     }
@@ -478,13 +1062,92 @@ export class GithubService {
   }
 
   private issueDeps() {
-    return { client: this.client, store: this.data, events: this.deps.store };
+    return {
+      client: this.client,
+      forge: (repo: GitHubRepo) => forgeFor(this.forgeSource, repo),
+      store: this.data,
+      events: this.deps.store,
+    };
   }
 
   private prDeps() {
     const { runner, runners, repo, git } = this.deps;
     return { ...this.issueDeps(), runner, runners, repo, git };
   }
+}
+
+/** Names of a PR's failing checks (the same derivation as the PM's checks-failed notice). */
+function failedCheckNames(checks: GithubPr["checks"]): string[] {
+  return (checks ?? EMPTY_CHECKS).checks
+    .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
+    .map((c) => c.name);
+}
+
+/** A PR's checks roll-up without the per-check list, for a queue entry. */
+function slimChecks(checks: GithubPr["checks"]): WorkQueueChecks {
+  const { state, total, passed, failed, pending } = checks ?? EMPTY_CHECKS;
+  return { state, total, passed, failed, pending, failingChecks: failedCheckNames(checks) };
+}
+
+/** `owner/repo` (GitHub) or `workspace/repo` (Bitbucket) of a forge project; null when local. */
+function forgeLabel(project: Project): string | null {
+  if (project.kind === "github") return `${project.github.owner}/${project.github.repo}`;
+  if (project.kind === "bitbucket")
+    return `${project.bitbucket.workspace}/${project.bitbucket.repo}`;
+  return null;
+}
+
+/** Whether a project's factory runs, and why not when it doesn't (plain words). */
+function factoryEligibility(project: Project): { enabled: boolean; blockedBy: string | null } {
+  if (project.kind === "bitbucket") {
+    return {
+      enabled: false,
+      blockedBy: "Bitbucket project: the factory needs a GitHub project",
+    };
+  }
+  if (project.kind !== "github") {
+    return { enabled: false, blockedBy: "Local-only project: the factory needs a GitHub project" };
+  }
+  if (forgeOf(project.github) !== "github") {
+    return {
+      enabled: false,
+      blockedBy: "Gitea support in the factory is not available yet (read-only sync)",
+    };
+  }
+  if (project.archivedAt) return { enabled: false, blockedBy: "Project is archived" };
+  if (!isFactoryMode(project.autonomyMode)) {
+    return { enabled: false, blockedBy: "Factory is off for this project" };
+  }
+  if (project.killSwitch) return { enabled: false, blockedBy: "Factory kill switch is on" };
+  return { enabled: true, blockedBy: null };
+}
+
+/** The cursor after `entry`: its place in the queue order (ids break updated-at ties). */
+function queueCursorOf(entry: WorkQueueEntry): string {
+  return `${entry.updatedAt}|${entry.number}|${entry.projectId}`;
+}
+
+/** ISO-8601 timestamps only: a cursor date must round-trip through `Date.parse` exactly. */
+const QUEUE_CURSOR_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+function parseQueueCursor(cursor: string): WorkQueueCursor {
+  const first = cursor.indexOf("|");
+  const second = first >= 0 ? cursor.indexOf("|", first + 1) : -1;
+  const at = cursor.slice(0, first);
+  const number = Number(cursor.slice(first + 1, second));
+  const projectId = second >= 0 ? cursor.slice(second + 1) : "";
+  if (
+    first < 1 ||
+    second < 0 ||
+    !projectId ||
+    !Number.isInteger(number) ||
+    number <= 0 ||
+    !QUEUE_CURSOR_AT.test(at) ||
+    Number.isNaN(Date.parse(at))
+  ) {
+    throw badRequest("Invalid cursor", "invalid_cursor");
+  }
+  return { at, projectId, number };
 }
 
 function localConnection(): GithubConnection {

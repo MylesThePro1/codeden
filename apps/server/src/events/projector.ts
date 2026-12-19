@@ -1,11 +1,20 @@
 import type { EventEnvelope, NewEvent } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
-import { automationToRow, inboxToRow, projectToRow, runToRow, sessionToRow } from "../db/rows";
 import {
+  automationToRow,
+  inboxToRow,
+  memoryToRow,
+  projectToRow,
+  runToRow,
+  sessionToRow,
+} from "../db/rows";
+import {
+  appTestRuns,
   artifacts,
   automationRuns,
   automations,
   inboxItems,
+  memoryEntries,
   projects,
   sessions,
 } from "../db/schema";
@@ -67,6 +76,14 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
       tx.insert(sessions).values(row).onConflictDoUpdate({ target: sessions.id, set: row }).run();
       return [];
     }
+    case "memory.entry": {
+      const row = memoryToRow(e.payload.entry);
+      tx.insert(memoryEntries)
+        .values(row)
+        .onConflictDoUpdate({ target: memoryEntries.id, set: row })
+        .run();
+      return [];
+    }
     case "inbox.created":
     case "inbox.updated": {
       const row = inboxToRow(e.payload.item);
@@ -98,6 +115,23 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "artifact.created":
       tx.insert(artifacts).values(e.payload.artifact).onConflictDoNothing().run();
       return [];
+    case "app_test.run": {
+      const { run } = e.payload;
+      const row = {
+        id: run.id,
+        sessionId: run.sessionId,
+        projectId: run.projectId,
+        state: run.state,
+        run,
+        startedAt: run.startedAt,
+        endedAt: run.endedAt ?? null,
+      };
+      tx.insert(appTestRuns)
+        .values(row)
+        .onConflictDoUpdate({ target: appTestRuns.id, set: row })
+        .run();
+      return [];
+    }
     case "session.setup":
     case "checkpoint.created":
     case "message.queued":
@@ -110,6 +144,11 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "notice.returned":
     case "conflict.created":
     case "send_once.sent":
+    case "project_group.created":
+    case "project_group.updated":
+    case "project_group.deleted":
+    case "project_group.memory_entry_changed":
+    case "project_group.memory_entry_deleted":
       applyOrchestrationProjection(tx, e);
       return [];
     case "github.synced":
@@ -127,6 +166,10 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "review.submitted":
       applyGithubProjection(tx, e);
       return [];
+    case "merge_fix.updated":
+      // No table: the latest merge_fix.updated event per PR is its projection, read back from
+      // the log (MergeFixService), so replaying the log needs nothing here either.
+      return [];
     case "factory.loop.updated":
     case "factory.item.updated":
     case "factory.digest.created":
@@ -137,12 +180,26 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "runner.deleted":
     case "runner.connected":
     case "runner.disconnected":
+    case "runner.draining":
       applyRunnerProjection(tx, e);
+      return [];
+    case "goal.set":
+    case "goal.verified":
+    case "goal.completed":
+    case "goal.budget_spent":
+    case "goal.failed":
+      // Audit only (#85): the goal itself rides on the session row via `session.updated`.
+      return [];
+    case "project.folder_deleted":
+    // Audit only (#182): the project row is archived by the `project.archived` beside it.
+    case "remote_agent.action":
+      // Audit only (#176): who acted is in the event; the inbox item records it too.
       return [];
     case "settings.updated":
     case "automation.updated":
-    case "runner.draining":
     case "pty.exited":
+    // A background command's end (§7.1): the service acts on the stored event; nothing projects.
+    case "background.completed":
       return [];
     default: {
       const mutations = reduceAgentEvent(new DbProjectionReader(tx), e.sessionId, e.payload, e.ts);

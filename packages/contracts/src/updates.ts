@@ -9,8 +9,17 @@ import { Timestamp } from "./common";
 export const UpdateMode = z.enum(["off", "notify", "auto"]);
 export type UpdateMode = z.infer<typeof UpdateMode>;
 
-/** Local agent tools with a known update method. Cursor and Antigravity check inside their own updaters. */
-export const CliTool = z.enum(["claude", "codex", "opencode", "antigravity", "cursor"]);
+/** Local agent tools with a known update method. Cursor, Antigravity, Kiro, Pi and Grok check inside their own updaters. */
+export const CliTool = z.enum([
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+  "cursor",
+  "kiro",
+  "pi",
+  "grok",
+]);
 export type CliTool = z.infer<typeof CliTool>;
 
 /** A detected CLI and its published release. A failed lookup leaves latest null. */
@@ -123,15 +132,49 @@ export const UpdateInstallRequest = z.object({
 });
 export type UpdateInstallRequest = z.infer<typeof UpdateInstallRequest>;
 
+/** One release in "What's new": its version, date and changelog section. */
+export const ReleaseEntry = z.object({
+  version: z.string(),
+  /** `YYYY-MM-DD` from the changelog heading, when it has one. */
+  date: z.string().nullable(),
+  /** That version's section of the changelog (Markdown). */
+  body: z.string(),
+});
+export type ReleaseEntry = z.infer<typeof ReleaseEntry>;
+
 /** `GET /api/updates/notes?version=`: release notes for "What's new". */
 export const ReleaseNotes = z.object({
   version: z.string(),
   /** Markdown from the GitHub Release body or the CHANGELOG section; null when unreachable. */
   body: z.string().nullable(),
-  /** Where to read them in the browser. */
+  /** Where to read them in the browser: the release page, or the changelog with a list. */
   url: z.string(),
+  /**
+   * Every release after the running version up to `version`, newest first. Absent when there
+   * is no list (nothing in between, or the changelog could not be read): use `body` then.
+   */
+  releases: z.array(ReleaseEntry).optional(),
 });
 export type ReleaseNotes = z.infer<typeof ReleaseNotes>;
+
+/**
+ * The entries newer than `from` and not newer than `to`, newest first (both ends compared with
+ * `compareVersions`). `from` itself is left out and `to` is included, so the list is exactly
+ * the releases a user skipped by updating from `from` to `to`. An unknown `from` lists
+ * everything up to `to`.
+ */
+export function releaseRange<T extends { version: string }>(
+  entries: readonly T[],
+  from: string,
+  to: string,
+): T[] {
+  return entries
+    .filter(
+      (entry) =>
+        compareVersions(entry.version, from) > 0 && compareVersions(entry.version, to) <= 0,
+    )
+    .sort((a, b) => compareVersions(b.version, a.version));
+}
 
 /**
  * `<home>/app/current.json`: which side-by-side version the `codeden` launcher starts. Written

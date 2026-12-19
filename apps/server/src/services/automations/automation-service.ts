@@ -1,14 +1,15 @@
 import { join } from "node:path";
-import type {
-  Automation,
-  AutomationListItem,
-  AutomationListResponse,
-  AutomationState,
-  Project,
-  RawEventEnvelope,
-  RunAutomationRequest,
-  RunAutomationResponse,
-  ScheduledRun,
+import {
+  type Automation,
+  type AutomationListItem,
+  type AutomationListResponse,
+  type AutomationState,
+  onGithub,
+  type Project,
+  type RawEventEnvelope,
+  type RunAutomationRequest,
+  type RunAutomationResponse,
+  type ScheduledRun,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
@@ -174,7 +175,7 @@ export class AutomationService implements AutomationPort {
   isEnabled(automation: Automation, project: Project): boolean {
     if (!this.deps.settings.get().automations.enabled || project.archivedAt) return false;
     if (!this.schedules.projectSettings(project.id).enabled) return false;
-    if (automation.action.type === "triage" && project.kind !== "github") return false;
+    if (automation.action.type === "triage" && !onGithub(project)) return false;
     return this.switchedOn(automation, project);
   }
 

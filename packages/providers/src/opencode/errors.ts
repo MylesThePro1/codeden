@@ -1,4 +1,5 @@
 import type { ErrorKind } from "@codeden/contracts";
+import { isAccessDenied, isCredentialFailure } from "../util/access-denied";
 import { isDatabaseContention } from "./database";
 import type { OcError } from "./protocol";
 
@@ -33,9 +34,10 @@ export function classifyOpenCodeError(
   if (error.type === NO_ROUTE) return { kind: "fatal" };
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
-  if (status === 401 || status === 403 || /\bauth|unauthori[sz]ed|api key|credential/i.test(text)) {
-    return { kind: "auth" };
-  }
+  // A 403 denying this key access to the model is not a missing sign-in (#62): signing
+  // in again will not fix it, so it is fatal (setup guidance), not `auth`.
+  if (isAccessDenied(status, text)) return { kind: "fatal" };
+  if (isCredentialFailure(status, text)) return { kind: "auth" };
   if (CONTEXT.test(text)) return { kind: "context_full" };
   const retryAt =
     typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
@@ -74,13 +76,17 @@ export type TurnOutcome =
 export function failure(error: OcError | undefined): TurnOutcome {
   const { kind, retryAt } = classifyOpenCodeError(error);
   const message = error?.message || "OpenCode turn failed";
+  const status = error?.status ?? Number(STATUS_IN_MESSAGE.exec(message)?.[1] ?? 0);
+  const accessDenied = error !== undefined && isAccessDenied(status, `${error.type} ${message}`);
   return {
     type: "failed",
     code: error?.type ? `opencode_${error.type.replace(/[^a-z0-9]+/gi, "_")}` : "turn_failed",
     message:
       error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(message)
         ? `${message}. OpenCode doesn't list it for this session: set its provider in your global OpenCode config or in the project's opencode.json (a file that isn't valid JSON is left out), then use Refresh models in the model picker`
-        : message,
+        : accessDenied
+          ? `${message}. The signed-in key does not have access to this model: check this model's access for the key in the provider's settings — \`opencode auth login\` will not fix it.`
+          : message,
     kind,
     ...(retryAt ? { retryAt } : {}),
   };

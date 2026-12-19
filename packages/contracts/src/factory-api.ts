@@ -22,6 +22,7 @@ import {
 import {
   Classification,
   DiscoveryArea,
+  FactorySplitProposal,
   Investigation,
   PipelineStep,
   ScoutState,
@@ -39,6 +40,7 @@ import {
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { ProjectCheck } from "./project-config";
 import { ModelRef } from "./settings";
 
 /**
@@ -100,6 +102,23 @@ export const FactoryItemStage = z.enum([
   "escalated",
 ]);
 export type FactoryItemStage = z.infer<typeof FactoryItemStage>;
+
+/**
+ * Stages after which an item is finished (#31): its due date is history (no due-soon/overdue
+ * reading, no warning). The one list the server and the web share, so they cannot drift.
+ */
+export const FACTORY_DONE_STAGES: readonly FactoryItemStage[] = [
+  "merged",
+  "reverted",
+  "rejected",
+  "failed",
+  "escalated",
+];
+
+/** Whether `stage` is a finished stage (`FACTORY_DONE_STAGES`). */
+export function isFactoryDoneStage(stage: FactoryItemStage): boolean {
+  return FACTORY_DONE_STAGES.includes(stage);
+}
 
 /** The merge checks; all must pass before an automatic merge. */
 export const MergeCheckName = z.enum([
@@ -228,6 +247,25 @@ export type ReviewVerdictSubmission = z.infer<typeof ReviewVerdictSubmission>;
 export const FactoryItem = z.object({
   /** Earlier GitHub issues this work needs to land first. */
   dependsOn: z.array(z.int().positive()).max(12).optional(),
+  /**
+   * The parent item this one was split from (`split.ts`): a mixed issue split into typed
+   * children at Identify type. Null for ordinary work. The parent tracks its children and
+   * never gets a builder of its own.
+   */
+  parentItemId: Id.nullable().default(null),
+  /**
+   * The GitHub label whose builder rule (`FactoryTuning.builderLabelRules`) routed this item's
+   * builder, when one matched at the moment the build started. Null when the usual builder (or
+   * the docs builder) was used. Items saved before label rules existed have none.
+   */
+  builderLabelRule: z.string().nullable().default(null),
+  /**
+   * A split proposed for a person's confirmation (`FactoryTuning.splitIssues` "propose", #649):
+   * while it waits, nothing is filed and no builder starts for this item. Confirming files the
+   * children and clears it; rejecting clears it and the item builds whole. Null in `auto` and
+   * `keep` modes, and on items saved before proposals existed.
+   */
+  splitProposal: FactorySplitProposal.nullable().default(null),
   id: Id,
   projectId: Id,
   /** `issue:<n>` once its issue exists (`factory:<slug>` before). */
@@ -293,6 +331,13 @@ export const FactoryItem = z.object({
    */
   spotCheck: SpotCheck.nullable().default(null),
   checks: z.array(MergeCheck),
+  /**
+   * The project's checks frozen when its builder started (`.codeden/project.json` `checks` read
+   * from the project's main checkout, never a worktree), for the merge gate
+   * (`FactoryTuning.projectChecks`). Empty when the setting was off at the start. Items saved
+   * before it existed have none.
+   */
+  projectChecks: z.array(ProjectCheck).default([]),
   /** Fix rounds after failed merge checks. */
   attempts: z.int().nonnegative(),
   /** Why it was rejected, failed or escalated. */
@@ -323,6 +368,11 @@ export const FactoryItem = z.object({
   revertOf: Id.nullable(),
   /** When the PM was asked to triage it. */
   triageRequestedAt: Timestamp.nullable(),
+  /**
+   * When the work is due, if it carries a deadline (#31): from a `Due:` line in its issue, or set
+   * by the owner. Null (the default, and on items saved before it existed) means no due date.
+   */
+  dueAt: Timestamp.nullable().default(null),
   /** Timestamps of nudges sent to the builder or reviewer (keyed by purpose). */
   nudges: z.record(z.string(), Timestamp).default({}),
   /**
@@ -367,6 +417,29 @@ export const FactoryItem = z.object({
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
 
+/** How far before its due date (#31) work starts counting as due soon: 24 hours. */
+export const DUE_SOON_MS = 24 * 60 * 60 * 1000;
+
+/** Where a due date stands at a moment: overdue, due within {@link DUE_SOON_MS}, or scheduled. */
+export type FactoryDueState = "overdue" | "due_soon" | "scheduled";
+
+/**
+ * The state of `dueAt` at `now` (#31): null when it carries no due date (or an unreadable one),
+ * `overdue` once `now` is past it, `due_soon` when it falls within the next 24 hours, and
+ * `scheduled` after that.
+ */
+export function dueState(
+  dueAt: string | null | undefined,
+  now: Date | string | number = new Date(),
+): FactoryDueState | null {
+  if (!dueAt) return null;
+  const due = Date.parse(dueAt);
+  const at = now instanceof Date ? now.getTime() : typeof now === "number" ? now : Date.parse(now);
+  if (Number.isNaN(due) || Number.isNaN(at)) return null;
+  if (at > due) return "overdue";
+  return due - at <= DUE_SOON_MS ? "due_soon" : "scheduled";
+}
+
 /** Size limit defaults before 0.4.4, upgraded to the current defaults when a loop is read. */
 export const LEGACY_SIZE_LIMITS = { maxChangedLines: 800, maxChangedFiles: 40 } as const;
 
@@ -381,6 +454,47 @@ export const LEGACY_SIZE_LIMITS = { maxChangedLines: 800, maxChangedFiles: 40 } 
 export const ReviewerFallback = z.enum(["builder", "any", "wait"]);
 export type ReviewerFallback = z.infer<typeof ReviewerFallback>;
 
+/**
+ * How the merge gate uses a project's own checks (`.codeden/project.json` `checks`):
+ * - `off`: not at all; the audit command is the only configured check.
+ * - `in-addition`: both the project's checks and the audit command run (each costs its time).
+ * - `instead`: the project's checks replace the audit command in the merge gate.
+ */
+export const ProjectChecksMode = z.enum(["off", "in-addition", "instead"]);
+export type ProjectChecksMode = z.infer<typeof ProjectChecksMode>;
+
+/**
+ * One ordered builder rule (`FactoryTuning.builderLabelRules`): work whose issue currently
+ * carries `label` builds on this provider and model. The first matching rule wins; a rule
+ * whose provider or model can't run falls back to the usual builder selection, as a chosen
+ * `builderProvider` does today.
+ */
+export const FactoryBuilderLabelRule = z.object({
+  /** The GitHub label that routes the work (matched trimmed, case-insensitively). */
+  label: z.string().trim().min(1).max(100),
+  /** Provider for the matching work. */
+  provider: ProviderId,
+  /** Model on that provider; null (the default): its default model. */
+  model: z.string().min(1).nullable().default(null),
+  /** Reasoning effort on that model; null: the model's default. */
+  effort: ReasoningEffort.nullable().default(null),
+  /** Speed only on the selected model. */
+  speed: ModelSpeed.nullable().optional(),
+});
+export type FactoryBuilderLabelRule = z.infer<typeof FactoryBuilderLabelRule>;
+
+/**
+ * When the factory itself applies a repository label (`FactoryTuning.labelClassifiers`): at
+ * Identify type, a split child gets `label` when the model judges `criterion` true of that
+ * child alone. Teams that label by hand can leave this empty and skip automatic labelling.
+ */
+export const FactoryLabelClassifier = z.object({
+  label: z.string().trim().min(1).max(100),
+  /** What must be true of the work for the label to apply, in the team's own words. */
+  criterion: z.string().trim().min(1).max(1_000),
+});
+export type FactoryLabelClassifier = z.infer<typeof FactoryLabelClassifier>;
+
 /** The knobs of `FactoryTuning`, as stored today. */
 const FactoryTuningFields = z.object({
   /**
@@ -394,6 +508,17 @@ const FactoryTuningFields = z.object({
   requireCi: z.boolean().default(true),
   /** Security/dependency scan run in the builder's worktree (e.g. `pnpm audit --prod`). */
   auditCommand: z.string().min(1).nullable().default(null),
+  /**
+   * The project's own checks (`.codeden/project.json` `checks`) in the merge gate. `off` (the
+   * default): not used. `in-addition`: run them as well as the audit command (each command
+   * costs its time, so the gate takes both). `instead`: they replace the audit command in the
+   * merge gate. They are frozen on each item when its builder starts, read from the project's
+   * main checkout, so a pull request that edits `project.json` can't weaken its own gate. They
+   * run where the item's worktree lives (the runner), one list at a time in the project's
+   * `maxConcurrentBuilds` lane, each with its own timeout from `project.json`, and their result
+   * shows on the Tests merge check, naming a failing command.
+   */
+  projectChecks: ProjectChecksMode.default("off"),
   /**
    * "Review pull requests" (`factory-reviews.ts`): an independent reviewer agent reviews each pull
    * request, and its approval is a merge check. Off, or with `maxReviewRounds` at 0 (the same,
@@ -482,6 +607,35 @@ const FactoryTuningFields = z.object({
    */
   docsBuilderEffort: ReasoningEffort.nullable().default(null),
   /**
+   * Split mixed issues (`split.ts`, #649): at Identify type, an issue that contains independently
+   * deliverable pieces (a bug and its docs, a feature's backend and its UI) can become one typed
+   * child issue per piece, tracked by the parent. `propose` (the default): the factory proposes
+   * the split (`FactoryItem.splitProposal`, an inbox decision) and files nothing until a person
+   * confirms it; rejecting keeps the issue whole. `auto`: the factory files the children itself.
+   * `keep`: every issue builds whole, as before. Only trusted work is ever split, only labels a
+   * trusted actor applied may steer it, and a held issue is never split or started.
+   */
+  splitIssues: z.enum(["keep", "propose", "auto"]).default("propose"),
+  /**
+   * The team's own rule for when a split is worthwhile, given to the planning model verbatim
+   * (for example: "split UI and backend work when each has its own acceptance criteria; a form
+   * change that calls an existing API stays one task"). Empty: the model's judgement alone.
+   */
+  splitGuidance: z.string().max(2_000).default(""),
+  /**
+   * Ordered builder rules by GitHub label (`FactoryBuilderLabelRule`): the first rule whose
+   * label the issue carries when its build starts routes that build. Read live at dispatch, so
+   * a maintainer correcting a label while work is queued changes who builds it. Empty (the
+   * default): routing is by work type alone (the builder, and the docs builder for docs).
+   */
+  builderLabelRules: z.array(FactoryBuilderLabelRule).max(20).default([]),
+  /**
+   * When the factory applies a label itself (`FactoryLabelClassifier`), judged per split child
+   * on its own merits: a child never inherits a label just because the parent issue mentions it.
+   * Empty (the default): the factory applies no routing labels of its own.
+   */
+  labelClassifiers: z.array(FactoryLabelClassifier).max(20).default([]),
+  /**
    * Dark factory: provider for the scout and its area reviewers, long-lived sessions that read a
    * lot of code each round. `auto` (the default): the project's provider, else the agent role's.
    * An unavailable one is skipped for another available provider, as for builders. A scout or
@@ -558,6 +712,11 @@ export const FactoryTuning = z.preprocess(
   FactoryTuningFields,
 );
 export type FactoryTuning = z.infer<typeof FactoryTuning>;
+
+/** Whether the merge gate runs the project's own checks (`.codeden/project.json`), in either mode. */
+export function usesProjectChecks(tuning: Pick<FactoryTuning, "projectChecks">): boolean {
+  return tuning.projectChecks !== "off";
+}
 
 /**
  * A change to some tuning knobs. Unlike `FactoryTuning.partial()`, absent fields stay absent
@@ -995,6 +1154,8 @@ export const FactoryWorkItem = z.object({
   failureKind: FactoryFailureKind.nullable().default(null),
   /** When it entered its current pipeline step; null when unknown (use `updatedAt`). */
   stepSince: Timestamp.nullable().default(null),
+  /** When the work is due (#31); null when it carries no due date. */
+  dueAt: Timestamp.nullable().default(null),
   mergedAt: Timestamp.nullable().default(null),
   finishedAt: Timestamp.nullable().default(null),
   /**
@@ -1199,6 +1360,56 @@ export const FactoryStatus = z.object({
 });
 export type FactoryStatus = z.infer<typeof FactoryStatus>;
 
+/**
+ * One factory on the Giga-Factory floor (`GET /api/factory/overview`): its loop state and the
+ * few figures a row shows, without the items a full `FactoryStatus` carries.
+ */
+export const FactoryOverviewEntry = z.object({
+  projectId: Id,
+  name: z.string(),
+  mode: AutonomyMode,
+  /** The loop's state with both kill switches applied (`stopped` when either is on). */
+  loopState: FactoryLoopState,
+  pausedReason: z.string().nullable().default(null),
+  /** Items in the drain in progress; null when none runs. */
+  drainInFlight: z.int().nonnegative().nullable().default(null),
+  resumeAfterRestart: z.boolean().default(false),
+  killSwitch: z.boolean().default(false),
+  /** Waiting work: being classified (`candidate`) or for a free agent (`backlog`). */
+  backlog: z.int().nonnegative().default(0),
+  /** Work moving through its pipeline: building, verifying or watching. */
+  inProgress: z.int().nonnegative().default(0),
+  /** Agent sessions working in the project now, and of them the factory's (they hold its slots). */
+  activeSessions: z.int().nonnegative().default(0),
+  factorySessions: z.int().nonnegative().default(0),
+  /** Agents at once (`maxConcurrentSessions`). */
+  agentLimit: z.int().positive(),
+  /** Open factory PRs, the limit in force (`FactoryWip`) and whether it holds new builds. */
+  openPrs: z.int().nonnegative().default(0),
+  prLimit: z.int().positive().default(2),
+  holding: z.boolean().default(false),
+  /** Today's spend against the daily budget, as the factory panel counts it. */
+  spendToday: z.object({ tokens: z.int().nonnegative(), usd: z.number().nonnegative() }),
+  /** The daily budget it counts against (either or both may be set). */
+  budget: FactoryLimits.shape.dailyBudget,
+  mergesToday: z.int().nonnegative().default(0),
+  consecutiveFailures: z.int().nonnegative().default(0),
+  /** The dark factory's scout phase; null in the software factory. */
+  scoutPhase: ScoutStatus.shape.phase.nullable().default(null),
+  lastTickAt: Timestamp.nullable().default(null),
+});
+export type FactoryOverviewEntry = z.infer<typeof FactoryOverviewEntry>;
+
+/** `GET /api/factory/overview`: every factory project as one row (the Giga-Factory floor). */
+export const FactoryOverview = z.object({
+  generatedAt: Timestamp,
+  /** The global kill switch: every factory is stopped while it is on. */
+  globalKillSwitch: z.boolean().default(false),
+  /** Factory projects in the sidebar's order, archived ones left out. */
+  factories: z.array(FactoryOverviewEntry),
+});
+export type FactoryOverview = z.infer<typeof FactoryOverview>;
+
 /** `GET /api/projects/:id/factory/items/:itemId`. */
 export const FactoryItemResponse = z.object({
   item: FactoryItem,
@@ -1217,6 +1428,13 @@ export const FactorySpotCheckResponse = z.object({
   issueError: z.string().nullable().default(null),
 });
 export type FactorySpotCheckResponse = z.infer<typeof FactorySpotCheckResponse>;
+
+/**
+ * `POST /api/projects/:id/factory/items/:itemId/due` (#31): the owner sets or clears a work
+ * item's due date. `dueAt: null` clears it.
+ */
+export const FactoryDueRequest = z.object({ dueAt: Timestamp.nullable() });
+export type FactoryDueRequest = z.infer<typeof FactoryDueRequest>;
 
 /**
  * `factory_allow_large_change`: the PM lets an item that failed only the size check merge

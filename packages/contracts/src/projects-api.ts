@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { ProjectDetection } from "./api";
 import { Project } from "./entities/project";
-import { ProjectCheck } from "./project-config";
+import { DevServerConfig, ProjectCheck } from "./project-config";
+import { ProjectTypeSuggestion } from "./project-type";
 
 /**
  * Re-detecting a project's git checkout and GitHub remote (§9). A project's kind is first
@@ -22,6 +23,9 @@ import { ProjectCheck } from "./project-config";
  *   Another repository restarts the issue and PR sync from scratch.
  * - `github_remote_missing`: a GitHub project's folder has no GitHub `origin` any more. The
  *   project keeps its coordinates and carries a `remoteWarning`; nothing is downgraded.
+ * - `bitbucket_connected` / `bitbucket_changed`: a Bitbucket `origin` was found (or moved).
+ *   Bitbucket projects have no `remoteWarning` in this slice: losing the remote keeps the
+ *   coordinates with an `unchanged` outcome and a message.
  * - `folder_missing`: the project folder is gone or unreadable; nothing was changed.
  */
 export const ProjectRefreshOutcome = z.enum([
@@ -31,6 +35,8 @@ export const ProjectRefreshOutcome = z.enum([
   "github_connected",
   "github_changed",
   "github_remote_missing",
+  "bitbucket_connected",
+  "bitbucket_changed",
   "folder_missing",
 ]);
 export type ProjectRefreshOutcome = z.infer<typeof ProjectRefreshOutcome>;
@@ -69,5 +75,55 @@ export type DisconnectGithubResponse = z.infer<typeof DisconnectGithubResponse>;
 export const ProjectChecksResponse = z.object({
   checks: z.array(ProjectCheck),
   problems: z.array(z.string()).default([]),
+  /**
+   * A detected project type (§9, #103) worth scaffolding checks for, with its starter snippet:
+   * offered only when the project has no checks yet and its file is valid or missing. Null
+   * otherwise — projects with no markers never get a suggestion.
+   */
+  suggestion: ProjectTypeSuggestion.nullable().default(null),
 });
 export type ProjectChecksResponse = z.infer<typeof ProjectChecksResponse>;
+
+/**
+ * Confirmation for permanently deleting a registered project's on-disk folder
+ * (`POST /api/projects/:id/delete-folder`). The server takes the path from the project row,
+ * never from this request, and only a `local` project can be deleted. `confirmation` must be
+ * the project's exact name; the UI asks for it (and an acknowledgement) after showing the
+ * absolute path and what is lost.
+ */
+export const DeleteProjectFolderRequest = z.object({ confirmation: z.string().min(1) });
+export type DeleteProjectFolderRequest = z.infer<typeof DeleteProjectFolderRequest>;
+
+/**
+ * `GET /api/projects/:id/dev-server`: the project's dev server and setup commands from
+ * `.codeden/project.json` in its own folder, as a new session would freeze them, with what the
+ * folder suggests when they are empty. `valid` is false when the file is not valid JSON or not
+ * a valid config: the whole file is ignored until it is fixed, so the UI refuses to save over
+ * it. `sha256` identifies the file as read (null when missing), for an optimistic save.
+ */
+export const ProjectDevServerResponse = z.object({
+  devServer: DevServerConfig.nullable(),
+  setup: z.array(z.string()),
+  /** Detected from `package.json` scripts and the lockfile; only fills empty fields. */
+  suggestion: z.object({
+    command: z.string().nullable(),
+    setup: z.array(z.string()),
+  }),
+  problems: z.array(z.string()).default([]),
+  valid: z.boolean(),
+  sha256: z.string().nullable(),
+});
+export type ProjectDevServerResponse = z.infer<typeof ProjectDevServerResponse>;
+
+/**
+ * `PUT /api/projects/:id/dev-server`: save the dev server and setup commands (null or an
+ * empty list removes them; every other key of `.codeden/project.json` is kept). `expectedSha256`
+ * is the `sha256` last read: a file changed since then is refused (`409 project_config_changed`)
+ * rather than overwritten.
+ */
+export const UpdateProjectDevServerRequest = z.object({
+  devServer: DevServerConfig.nullable(),
+  setup: z.array(z.string().trim().min(1).max(2000)).max(32),
+  expectedSha256: z.string().nullable(),
+});
+export type UpdateProjectDevServerRequest = z.infer<typeof UpdateProjectDevServerRequest>;

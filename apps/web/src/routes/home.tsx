@@ -3,15 +3,16 @@ import { Bot, FolderPlus, GitPullRequest, ListChecks, ShieldAlert, Sparkles } fr
 import { RoleChat } from "@/components/orchestration/role-chat";
 import { WorkOverview } from "@/components/orchestration/work-overview";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
+import { type MessageKey, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { useComposerStore } from "@/stores/composer";
 import { useUiStore } from "@/stores/ui";
 
-const suggestions = [
-  { icon: Sparkles, text: "What's going on across my projects?" },
-  { icon: ListChecks, text: "Triage the open issues in my main project" },
-  { icon: ShieldAlert, text: "Run a security audit across all projects" },
-  { icon: GitPullRequest, text: "Which pull requests are waiting on me?" },
+const SUGGESTIONS: { icon: typeof Bot; key: MessageKey }[] = [
+  { icon: Sparkles, key: "home.suggestion.projects" },
+  { icon: ListChecks, key: "home.suggestion.triage" },
+  { icon: ShieldAlert, key: "home.suggestion.security" },
+  { icon: GitPullRequest, key: "home.suggestion.prs" },
 ];
 
 /** Suggestions that fill the composer; shared by the orchestrator and PM empty states. */
@@ -45,6 +46,7 @@ export function SuggestionGrid({
 }
 
 function ProjectsStrip() {
+  const t = useT();
   const projects = useSnapshotData((s) => s.projects, []);
   const setAddProject = useUiStore((s) => s.setAddProjectOpen);
   return (
@@ -64,13 +66,15 @@ function ProjectsStrip() {
         onClick={() => setAddProject(true)}
         className="inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
       >
-        <FolderPlus className="size-3.5" /> Add project
+        <FolderPlus className="size-3.5" /> {t("nav.addProject")}
       </button>
     </div>
   );
 }
 
 function OrchestratorEmpty({ draftKey }: { draftKey: string }) {
+  const t = useT();
+  const suggestions = SUGGESTIONS.map((s) => ({ icon: s.icon, text: t(s.key) }));
   return (
     <div className="relative flex flex-1 flex-col items-center justify-center px-6 py-10">
       <div
@@ -80,10 +84,9 @@ function OrchestratorEmpty({ draftKey }: { draftKey: string }) {
       <div className="relative mb-5 flex size-12 items-center justify-center rounded-2xl border border-border bg-card shadow-sm">
         <Bot className="size-6 text-primary" />
       </div>
-      <h2 className="relative text-2xl font-semibold tracking-tight">What should we build?</h2>
+      <h2 className="relative text-2xl font-semibold tracking-tight">{t("home.title")}</h2>
       <p className="relative mt-2 max-w-md text-center text-sm text-muted-foreground">
-        Talk to the orchestrator. It knows what's running in every project, hands work to project
-        managers and keeps every step visible in GitHub.
+        {t("home.intro")}
       </p>
       <SuggestionGrid draftKey={draftKey} items={suggestions} />
       <ProjectsStrip />

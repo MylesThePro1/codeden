@@ -1,6 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentEventToNewEvent, CheckRunData } from "@codeden/contracts";
+import {
+  agentEventToNewEvent,
+  CheckRunData,
+  MinecraftSmokeConfig,
+  type SessionChecks,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checksMessage,
@@ -46,6 +51,43 @@ describe("keep going until checks pass (#371)", () => {
     await wait(30);
     expect(c.sends()).toEqual([]);
     expect(c.env.repo.get(id).status).toBe("idle");
+  });
+
+  it("runs a Minecraft smoke check as its config, not a shell command (#104)", async () => {
+    const label = "minecraft smoke (paper): java -Xmx2048M -jar server/paper.jar nogui";
+    c.script.set(label, [pass("Done (1.0s)!\nStopping the server")]);
+    const minecraft = MinecraftSmokeConfig.parse({
+      preset: "paper",
+      jar: "server/paper.jar",
+      eula: true,
+    });
+    const checks: SessionChecks = {
+      commands: [{ minecraft, timeoutSec: 300 }],
+      untilPass: true,
+      maxRounds: 3,
+    };
+    const id = c.newSession(checks);
+    const first = c.turn(id, user("Change the plugin"));
+    await until(c.ended(id, first));
+    expect(c.card(id, first)?.data).toMatchObject({
+      outcome: "passed",
+      checks: [{ command: label, status: "passed", exitCode: 0 }],
+    });
+    expect(c.checkRuns()).toEqual([label]);
+    const run = c.calls.find((r) => r.name === "check.run");
+    expect(run).toMatchObject({
+      minecraft: {
+        preset: "paper",
+        jar: "server/paper.jar",
+        eula: true,
+        readyText: "Done (",
+        stopCommand: "stop",
+        logFile: "codeden-minecraft-smoke.log",
+      },
+      timeoutMs: 300_000,
+    });
+    expect(run && "command" in run ? run.command : undefined).toBeUndefined();
+    expect(c.sends()).toEqual([]);
   });
 
   it("sends failures to the agent, then stops once they pass", async () => {

@@ -19,17 +19,23 @@ export function checks(list: [string, string | null][]): GithubChecksSummary {
     passed: list.length - failed - pending,
     failed,
     pending,
-    checks: list.map(([name, c]) => ({
-      name,
-      status: c === null ? "in_progress" : c === "queued" ? "queued" : "completed",
-      conclusion: c === null || c === "queued" ? null : c,
-      url: null,
-    })),
+    checks: list.map(([name, c], i) => {
+      // Deterministic timing, as a check run would report: queued runs have not started.
+      const startMin = 32 - (i % 5) * 3;
+      return {
+        name,
+        status: c === null ? "in_progress" : c === "queued" ? "queued" : "completed",
+        conclusion: c === null || c === "queued" ? null : c,
+        url: null,
+        startedAt: c === "queued" ? null : ago(startMin),
+        completedAt: c === null || c === "queued" ? null : ago(startMin - (4 + (i % 4))),
+      };
+    }),
   };
 }
 
 /** PR 57's checks: e2e is running and the preview deploy is queued. */
-export const searchPrChecks: [string, string | null][] = [
+const searchPrChecks: [string, string | null][] = [
   ["ci / typecheck", "success"],
   ["ci / lint", "success"],
   ["ci / unit", "success"],

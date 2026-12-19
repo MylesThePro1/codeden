@@ -37,6 +37,7 @@ import { relatedSessions } from "@/lib/fork-origin";
 import { ageShort } from "@/lib/format";
 import { useSession, useSnapshotData } from "@/lib/queries";
 import { isNotGitRepo } from "@/lib/session-workspace";
+import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { cn } from "@/lib/utils";
 import { type ReviewComment, sessionComments, useDiffReviewStore } from "@/stores/diff-review";
 import { useResolvedTheme } from "@/stores/theme";
@@ -82,7 +83,13 @@ function scopeLabel(
  */
 function restoreTarget(scope: DiffScope): Omit<RestoreFilesRequest, "paths"> | null {
   if (scope.kind === "session") return { index: 0 };
-  if (scope.kind === "turn") return { turnId: scope.turnId };
+  if (scope.kind === "turn") {
+    // A turn-less checkpoint ref (`checkpoint-<n>`, a rewind safety checkpoint) restores
+    // to its own index; a turn restores to before it.
+    return scope.turnId.startsWith("checkpoint-")
+      ? { index: Number(scope.turnId.slice("checkpoint-".length)) }
+      : { turnId: scope.turnId };
+  }
   return null;
 }
 
@@ -388,6 +395,7 @@ function FilePatch({
   onRestore?: () => void;
 }) {
   const card = useCommentButtonLabels();
+  const syntax = useDiffThemes();
   // Lines picked with the line numbers; otherwise the open comment's lines stay highlighted.
   const [picked, setPicked] = useState<SelectedLineRange | null>(null);
   // Its id is watched, not its text, so typing doesn't re-render the diff.
@@ -460,7 +468,7 @@ function FilePatch({
         <PatchDiff
           patch={file.patch}
           options={{
-            theme: { dark: "pierre-dark", light: "pierre-light" },
+            theme: syntax,
             themeType: options.theme,
             diffStyle: options.split ? "split" : "unified",
             overflow: options.wrap ? "wrap" : "scroll",

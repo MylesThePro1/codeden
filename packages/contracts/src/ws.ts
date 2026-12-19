@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Usage } from "./agent-events";
 import { ErrorInfo, Id, Timestamp } from "./common";
 import { Automation } from "./entities/automation";
 import { InboxItem } from "./entities/inbox";
@@ -22,9 +23,13 @@ import { ScheduledRun } from "./work";
  * 5. If the server cannot serve the gap, it sends `resync`; the client reloads the snapshot.
  */
 
-/** Runner connection state as seen by the server. */
+/**
+ * Runner connection state as seen by the server. `draining` is a planned restart, not a
+ * failure: the runner is still connected but finishing its turns and about to exit so a
+ * current one replaces it (#66).
+ */
 export const RunnerConnectionStatus = z.object({
-  state: z.enum(["disabled", "starting", "connected", "disconnected", "incompatible"]),
+  state: z.enum(["disabled", "starting", "connected", "draining", "disconnected", "incompatible"]),
   runnerId: z.string().nullable(),
   version: z.string().nullable(),
   providers: z.array(ProviderInfo),
@@ -90,6 +95,12 @@ export const SessionSnapshot = z.object({
    * (load them with `before`). Always 0 for the whole session.
    */
   earlierTurns: z.int().nonnegative().default(0),
+  /**
+   * The session's accumulated usage, as `SessionDetail.usage` (context size and rate limits are
+   * the latest reported), so the context meter shows before any live event. Absent or null:
+   * none reported yet.
+   */
+  usage: Usage.nullable().optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshot>;
 

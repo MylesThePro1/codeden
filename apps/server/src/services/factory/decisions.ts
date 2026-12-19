@@ -171,6 +171,7 @@ export function retry(
     pr: null,
     builderSessionId: null,
     builderProvider: null,
+    builderLabelRule: null,
     reviewerSessionId: null,
     reviewerProvider: null,
     reviewerNote: null,

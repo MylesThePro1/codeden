@@ -1,10 +1,15 @@
 import path from "node:path";
 import type { ProviderIssue, ProviderStatus } from "@codeden/contracts";
-import { brokenInstallMessage, type DetectExeOptions, lookupForDetect } from "../util/detect-exe";
+import {
+  brokenInstallMessage,
+  type DetectExeOptions,
+  lookupForDetect,
+  unverifiedMessage,
+} from "../util/detect-exe";
 import { type ResolvedCommand, runCommand } from "../util/exec";
 import type { ExecutableLookup } from "../util/locate";
 import { CURSOR_COMMANDS, cursorBroken, cursorOnly, isCursorVersion } from "./locate";
-import type { CursorProbe } from "./probe";
+import type { CursorProbe } from "./probe-types";
 
 /** Cursor's installer, per platform. */
 export function cursorInstallCommand(platform: NodeJS.Platform = process.platform): string {
@@ -46,6 +51,20 @@ export async function detectCursor(opts: CursorDetectOptions = {}): Promise<Prov
   const broken = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   const exe = lookup.command;
   if (!exe) {
+    // Found on disk but its check timed out: present, with the real failure (#123).
+    if (lookup.unverified?.length) {
+      issues.push({
+        code: "detect_failed",
+        message: unverifiedMessage("Cursor CLI", lookup.unverified),
+      });
+      return {
+        ...status,
+        ...broken,
+        installed: true,
+        executablePath: lookup.unverified[0]?.path ?? null,
+        issues,
+      };
+    }
     issues.push(
       lookup.broken.length > 0
         ? {
@@ -105,16 +124,18 @@ export async function detectCursor(opts: CursorDetectOptions = {}): Promise<Prov
 export async function findCursor(opts: DetectExeOptions): Promise<ExecutableLookup> {
   if (opts.lookup || opts.executable) return lookupForDetect(CURSOR_COMMANDS[0], opts);
   const broken: ExecutableLookup["broken"] = [];
+  const unverified: NonNullable<ExecutableLookup["unverified"]> = [];
   for (const name of CURSOR_COMMANDS) {
     const found = await lookupForDetect(name, {
       ...opts,
       locate: { ...opts.locate, validate: cursorOnly(opts.timeoutMs) },
     });
     broken.push(...cursorBroken(found.broken));
+    unverified.push(...(found.unverified ?? []));
     // A copy whose earlier check is cached as working is still held to Cursor's version.
     if (found.command && isCursorVersion(found.version)) return { ...found, broken };
   }
-  return { version: null, broken };
+  return { version: null, broken, ...(unverified.length > 0 ? { unverified } : {}) };
 }
 
 /** `agent` or `cursor-agent`: the name to put in fix commands. */

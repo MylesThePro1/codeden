@@ -4,7 +4,10 @@ import {
   GithubLabelRequest,
   GithubListQuery,
   MergePrRequest,
+  SendWorkQueueItemToPmRequest,
+  StartWorkQueueFactoryItemRequest,
   TriageIssueRequest,
+  WorkQueueQuery,
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
@@ -30,7 +33,7 @@ export function projectGithubRoutes(s: AppServices) {
     })
     .post("/:id/github/sync", async (c) => {
       await s.github.syncNow(c.req.param("id"));
-      return c.json(s.github.sync.status(c.req.param("id")));
+      return c.json(s.github.syncStatus(c.req.param("id")));
     })
     .post("/:id/github/issues", jsonBody(CreateGithubIssueRequest), async (c) =>
       c.json(await s.github.createIssue(c.req.param("id"), c.req.valid("json")), 201),
@@ -74,7 +77,7 @@ export function prRoutes(s: AppServices) {
     .get("/:id", async (c) => c.json(await s.github.getPrDetails(c.req.param("id"))))
     .get("/:id/diff", async (c) => c.json(await s.github.getPrDiff(c.req.param("id"))))
     .post("/:id/merge", jsonBody(MergePrRequest), async (c) =>
-      c.json(await s.github.mergePr(c.req.param("id"), c.req.valid("json"))),
+      c.json(await s.github.requestMerge(c.req.param("id"), c.req.valid("json"))),
     );
 }
 
@@ -85,7 +88,20 @@ export function sessionGithubRoutes(s: AppServices) {
   );
 }
 
-/** `/api/github/connection`: whether GitHub is reachable (never returns the token). */
+/**
+ * `/api/github/connection`: whether GitHub is reachable (never returns the token).
+ * `/api/github/work-queue`: open issues and PRs from every project in one paged list.
+ */
 export function githubRoutes(s: AppServices) {
-  return new Hono().get("/connection", async (c) => c.json(await s.github.connection()));
+  return new Hono()
+    .get("/connection", async (c) => c.json(await s.github.connection()))
+    .get("/work-queue", queryOf(WorkQueueQuery), async (c) =>
+      c.json(await s.github.workQueue(c.req.valid("query"))),
+    )
+    .post("/work-queue/send-to-pm", jsonBody(SendWorkQueueItemToPmRequest), async (c) =>
+      c.json(await s.github.sendWorkQueueItemToPm(c.req.valid("json"))),
+    )
+    .post("/work-queue/start-factory-item", jsonBody(StartWorkQueueFactoryItemRequest), async (c) =>
+      c.json(await s.github.startWorkQueueFactoryItem(c.req.valid("json"))),
+    );
 }

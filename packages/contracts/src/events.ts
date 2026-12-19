@@ -13,6 +13,8 @@ import {
   TurnStartedEvent,
   UsageUpdatedEvent,
 } from "./agent-events";
+import { AppTestRun } from "./app-test";
+import { BACKGROUND_FULL_LIMIT, BackgroundCommand } from "./background";
 import { Id, Timestamp } from "./common";
 import { Artifact } from "./entities/artifact";
 import { Automation, AutomationRun } from "./entities/automation";
@@ -21,7 +23,12 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
+import { GoalVerdict, SessionGoal } from "./goal";
+import { GroupMemoryEntry } from "./group-sharing";
+import { MemoryEntry } from "./memory";
 import { ConflictRecord, Notice } from "./orchestration";
+import { ProjectGroup } from "./project-groups";
+import { RemoteAgentAudit } from "./remote-agents";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { SendOnceBatch } from "./send-once";
@@ -80,6 +87,22 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("project.updated", z.object({ project: Project })),
   globalEvent("project.archived", z.object({ projectId: Id })),
   /**
+   * Audit of a permanent project-folder deletion (#182). `complete`: the folder is gone and
+   * `project.archived` follows in the same transaction, keeping the sessions' history.
+   * `partial`: `remaining` entries could not be removed; the project stays registered.
+   */
+  globalEvent(
+    "project.folder_deleted",
+    z.object({
+      projectId: Id,
+      /** The absolute folder the user confirmed. */
+      path: z.string().min(1),
+      outcome: z.enum(["complete", "partial"]),
+      /** Entries still on disk after a partial deletion. */
+      remaining: z.int().nonnegative().default(0),
+    }),
+  ),
+  /**
    * The user rearranged the project list (§13). `projectIds` is every non-archived project in
    * its new order; each one's `sortOrder` becomes its index. Archived projects keep theirs.
    */
@@ -89,6 +112,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("session.updated", z.object({ session: Session })),
   globalEvent("inbox.created", z.object({ item: InboxItem })),
   globalEvent("inbox.updated", z.object({ item: InboxItem })),
+  /** A staged/durable/rejected memory entry (#84), upserted into its projection. */
+  globalEvent("memory.entry", z.object({ entry: MemoryEntry })),
   globalEvent("automation.saved", z.object({ automation: Automation })),
   globalEvent("automation.deleted", z.object({ automationId: Id })),
   globalEvent("automation_run.updated", z.object({ run: AutomationRun })),
@@ -102,6 +127,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
     z.object({ automationId: Id.nullable(), projectId: Id.nullable() }),
   ),
   globalEvent("artifact.created", z.object({ artifact: Artifact })),
+  /** One recorded app test run (projected into `app_test_runs`). */
+  globalEvent("app_test.run", z.object({ run: AppTestRun })),
   globalEvent("settings.updated", z.object({ settings: Settings })),
   /**
    * The server added a runner, or re-registered one with new details (projected into
@@ -141,6 +168,28 @@ export const EventEnvelope = z.discriminatedUnion("type", [
     "message.dequeued",
     z.object({ sessionId: Id, messageId: Id, reason: z.enum(["sent", "dropped", "deleted"]) }),
   ),
+  /** A verified goal was set on a session (#85); the goal itself is on the session row too. */
+  globalEvent("goal.set", z.object({ sessionId: Id, goal: SessionGoal })),
+  /** The verifier judged a turn's evidence against the goal's objective (#85). */
+  globalEvent(
+    "goal.verified",
+    z.object({ sessionId: Id, goal: SessionGoal, verdict: GoalVerdict }),
+  ),
+  /** The verifier passed the objective on evidence: the goal is complete (#85). */
+  globalEvent("goal.completed", z.object({ sessionId: Id, goal: SessionGoal })),
+  /** A hard cap (tokens, rounds or the factory daily budget) stopped the goal loop (#85). */
+  globalEvent(
+    "goal.budget_spent",
+    z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() }),
+  ),
+  /** The goal could not be verified (no usable verdict, or a data-policy refusal) (#85). */
+  globalEvent("goal.failed", z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() })),
+  /**
+   * A remote agent token took a state-changing action (#176): an approval or question
+   * resolved, a message sent. `actor` is the token's label; the inbox item's own
+   * resolution carries it too. Audit only, nothing projects from it.
+   */
+  globalEvent("remote_agent.action", RemoteAgentAudit),
   /** A queued message's text was edited before delivery; its attachments stay. */
   globalEvent(
     "message.edited",
@@ -159,8 +208,35 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("conflict.created", z.object({ conflict: ConflictRecord })),
   /** A Send once batch was sent: its parts and the sessions they started (Control page). */
   globalEvent("send_once.sent", z.object({ batch: SendOnceBatch })),
+  /**
+   * A project group was created, renamed or had a project added or removed (Control page, #34).
+   * Organisation only: the payload is the whole group, and no project or session changes with it.
+   */
+  globalEvent("project_group.created", z.object({ group: ProjectGroup })),
+  globalEvent("project_group.updated", z.object({ group: ProjectGroup })),
+  /** A project group was deleted; its projects, their work and history are untouched. */
+  globalEvent("project_group.deleted", z.object({ groupId: Id })),
+  /**
+   * A group memory entry was staged, edited, shared or rejected (#199): the whole entry as it
+   * now is. Organisation and sharing only: no project, session or model reads it on its own.
+   */
+  globalEvent("project_group.memory_entry_changed", z.object({ entry: GroupMemoryEntry })),
+  /** A group memory entry was deleted (#199), with its group for the projection. */
+  globalEvent("project_group.memory_entry_deleted", z.object({ groupId: Id, entryId: Id })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
+  /**
+   * A background command ended on its runner (#86): its final snapshot and the full output the
+   * runner held. Not projected: the background service turns it into the completion card, the
+   * log artifact and the wake message when it is stored.
+   */
+  globalEvent(
+    "background.completed",
+    z.object({
+      command: BackgroundCommand,
+      output: z.string().max(BACKGROUND_FULL_LIMIT),
+    }),
+  ),
   // GitHub sync (§9); `sessionId` is the PR's linked session when there is one.
   globalEvent("github.synced", GITHUB_EVENT_PAYLOADS["github.synced"]),
   globalEvent("issue.opened", GITHUB_EVENT_PAYLOADS["issue.opened"]),
@@ -175,6 +251,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("pr.merged", GITHUB_EVENT_PAYLOADS["pr.merged"]),
   globalEvent("pr.closed", GITHUB_EVENT_PAYLOADS["pr.closed"]),
   globalEvent("review.submitted", GITHUB_EVENT_PAYLOADS["review.submitted"]),
+  /** A merge-fix run changed state (#130); the latest one per PR is its projection. */
+  globalEvent("merge_fix.updated", GITHUB_EVENT_PAYLOADS["merge_fix.updated"]),
   // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests and the
   // lessons its reviewers recorded.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),

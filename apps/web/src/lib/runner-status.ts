@@ -32,6 +32,13 @@ export function runnerStatusText(
         label: "Starting the runner…",
         detail: `Starting the runner…${note}`,
       };
+    case "draining":
+      // A planned restart (#66): waiting, not failed, and the line says so.
+      return {
+        tone: "waiting",
+        label: "Runner draining for restart…",
+        detail: `Runner draining for restart…${note}`,
+      };
     default:
       return {
         tone: runner.lastError ? "failed" : "waiting",

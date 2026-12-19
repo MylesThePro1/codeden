@@ -4,8 +4,8 @@ import { shorten } from "../util/text";
 import {
   type ApprovalContext,
   type ApprovalItem,
-  approvedByPolicy,
   decisionOf,
+  policyOutcome,
 } from "./approval-context";
 import { handleElicitation } from "./elicitation";
 import { commandRisk, patchRisk, permissionsRisk } from "./policy";
@@ -57,7 +57,9 @@ export async function handleServerRequest(
         toolCallItemId: p.itemId,
         options: ["allow_once", "allow_session", "deny"],
       };
-      if (approvedByPolicy(ac, p, item, risk)) return { decision: "accept" };
+      const outcome = policyOutcome(ac, p, item, risk);
+      if (outcome === "approved") return { decision: "accept" };
+      if (outcome === "refused") return { decision: "decline" };
       const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), withRisk(item, risk));
       const map: Record<string, CommandExecutionApprovalDecision> = {
         allow_once: "accept",
@@ -89,7 +91,9 @@ export async function handleServerRequest(
         options: ["allow_once", "allow_session", "deny"],
       };
       const risk = patchRisk(paths, p.grantRoot, ac.risk);
-      if (approvedByPolicy(ac, p, item, risk)) return { decision: "accept" };
+      const outcome = policyOutcome(ac, p, item, risk);
+      if (outcome === "approved") return { decision: "accept" };
+      if (outcome === "refused") return { decision: "decline" };
       const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), item);
       const map: Record<string, FileChangeApprovalDecision> = {
         allow_once: "accept",
@@ -119,7 +123,9 @@ export async function handleServerRequest(
       };
       // Granted for this turn only, so the next request is judged again.
       const risk = permissionsRisk(p.permissions, ac.risk);
-      if (approvedByPolicy(ac, p, item, risk)) return { permissions: granted, scope: "turn" };
+      const outcome = policyOutcome(ac, p, item, risk);
+      if (outcome === "approved") return { permissions: granted, scope: "turn" };
+      if (outcome === "refused") return { permissions: {}, scope: "turn" };
       const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), withRisk(item, risk));
       const decision = decisionOf(response);
       if (decision === "allow_once" || decision === "allow_session") {

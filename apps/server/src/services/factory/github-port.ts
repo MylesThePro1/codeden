@@ -4,16 +4,19 @@ import {
   type GitHubPrRef,
   type GithubAuthorAssociation,
   type GithubIssue,
+  type GithubLabelApplication,
   type GithubPrDetails,
   githubPrId,
+  type IssueTracker,
   type Mergeable,
   type PrMergeState,
 } from "@codeden/contracts";
-import { errorMessage } from "../errors";
+import { conflict, errorMessage } from "../errors";
 import { GithubRateLimitError } from "../github/client";
 import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
-import { authorAssociation } from "../github/graphql";
+import { labelApplications } from "../github/issue-reads";
+import type { TrackerRegistry } from "../tracker/tracker-registry";
 import { type CiExpectation, ciExpectation, type PolicyReads } from "./ci-policy";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
@@ -138,6 +141,14 @@ export interface FactoryGithub {
   /** Remove labels from an issue (one it doesn't have is no error); the projection follows. */
   unlabelIssue(projectId: string, number: number, labels: string[]): Promise<void>;
   comment(projectId: string, number: number, body: string): Promise<void>;
+  /**
+   * Who applied or removed each label on an issue, in order, with how they relate to the
+   * repository (the factory's label trust, `label-trust.ts`): labels are stranger-suppliable
+   * input, so only a trusted applier's label may steer routing or a split.
+   */
+  labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]>;
+  /** Close an issue as completed (a split parent whose children all merged). */
+  closeIssue(projectId: string, number: number): Promise<void>;
   /** Open issues (projection), for intake. */
   openIssues(projectId: string): GithubIssue[];
   /** One issue from the projection (open or closed); null when it was never synced. */
@@ -251,7 +262,17 @@ export class GithubFactoryPort implements FactoryGithub {
     }
   }
 
-  constructor(private readonly github: GithubService) {}
+  constructor(
+    private readonly github: GithubService,
+    private readonly trackers: TrackerRegistry = github.trackers,
+  ) {}
+
+  /** The project's tracker; issue writes fail loudly when it has none, as GitHub did. */
+  private trackerFor(projectId: string): IssueTracker {
+    const tracker = this.trackers.forProjectId(projectId);
+    if (!tracker) throw conflict("This project has no issue tracker", "no_issue_tracker");
+    return tracker;
+  }
 
   async viewerLogin(): Promise<string | null> {
     if (this.login && Date.now() - this.login.at < LOGIN_TTL_MS) return this.login.value;
@@ -265,20 +286,16 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async issueAuthor(projectId: string, number: number): Promise<IssueAuthor> {
-    const repo = this.github.githubRepo(projectId);
-    const data = await this.github.client.run(
-      async (o) =>
-        (await o.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number }))
-          .data,
-    );
-    return {
-      login: data.user?.login ?? null,
-      association: authorAssociation(data.author_association),
-    };
+    const author = await this.trackerFor(projectId).issueAuthor(number);
+    return { login: author.login, association: author.association ?? "none" };
   }
 
   commenters(projectId: string, number: number, opts: { pr: boolean }): Promise<Commenter[]> {
-    return commentOps.commenters(this.github, projectId, number, opts.pr);
+    const tracker = this.trackers.forProjectId(projectId);
+    if (!tracker) return Promise.resolve([]);
+    return tracker
+      .commenters(number, opts)
+      .then((list) => list.map((c) => ({ login: c.login, association: c.association ?? "none" })));
   }
 
   isGithubProject(projectId: string): boolean {
@@ -291,20 +308,31 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async createIssue(projectId: string, req: { title: string; body: string; labels: string[] }) {
-    const issue = await this.github.createIssue(projectId, req);
-    return { number: issue.number, url: issue.url, title: issue.title };
+    const ref = await this.trackerFor(projectId).createIssue(req);
+    if (ref.number === null) {
+      throw new Error(`The issue tracker returned no issue number for ${ref.key}`);
+    }
+    return { number: ref.number, url: ref.url, title: ref.title };
   }
 
   async labelIssue(projectId: string, number: number, labels: string[]): Promise<void> {
-    await this.github.labelIssue(projectId, number, { add: labels, remove: [] });
+    await this.trackerFor(projectId).setLabels(number, { add: labels, remove: [] });
   }
 
   async unlabelIssue(projectId: string, number: number, labels: string[]): Promise<void> {
-    await this.github.labelIssue(projectId, number, { add: [], remove: labels });
+    await this.trackerFor(projectId).setLabels(number, { add: [], remove: labels });
   }
 
   async comment(projectId: string, number: number, body: string): Promise<void> {
-    await this.github.commentOnIssue(projectId, number, body);
+    await this.trackerFor(projectId).comment(number, body);
+  }
+
+  async labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]> {
+    return labelApplications(this.github, projectId, number);
+  }
+
+  async closeIssue(projectId: string, number: number): Promise<void> {
+    await this.request(() => this.trackerFor(projectId).setStatus(number, "completed"));
   }
 
   openIssues(projectId: string): GithubIssue[] {
@@ -328,9 +356,11 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   prForSession(projectId: string, sessionId: string, branch: string | null): GitHubPrRef | null {
-    const pr = this.github.data
+    const matching = this.github.data
       .prs(projectId, "all", 200)
-      .find((p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch));
+      .filter((p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch));
+    // A session keeps its old merged PR after it opens a replacement: the open one is its PR.
+    const pr = matching.find((p) => p.state === "open" || p.state === "draft") ?? matching[0];
     return pr ? { number: pr.number, url: pr.url, state: pr.state, title: pr.title } : null;
   }
 

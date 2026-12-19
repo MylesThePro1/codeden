@@ -1,4 +1,9 @@
-import type { Session, WorkspaceStarting, WorkspaceStartStep } from "@codeden/contracts";
+import {
+  type Session,
+  startTimeoutDetail,
+  type WorkspaceStarting,
+  type WorkspaceStartStep,
+} from "@codeden/contracts";
 import type { InboxService } from "../inbox-service";
 import type { SessionRepo } from "./repo";
 
@@ -74,9 +79,17 @@ export function sweepStalledStarts(deps: StalledStartDeps): string[] {
     const starting = session.workspace?.starting;
     if (!starting || starting.stalled || session.archivedAt) continue;
     if (now - Date.parse(starting.since) < START_STALL_MS) continue;
+    const detail = startTimeoutDetail({
+      step: starting.step,
+      elapsedMs: now - Date.parse(starting.since),
+      budgetMs: START_STALL_MS,
+      attempt: 1,
+      maxAttempts: 1,
+    });
     const message =
       `Starting this session made no progress for ${START_STALL_MS / 60_000} minutes ` +
-      `(${startStepText(starting)}). The machine may be overloaded or the agent stuck. ` +
+      `(${startStepText(starting)}; ${detail}; retry when it is free). ` +
+      "The machine may be overloaded or the agent stuck. " +
       "Retry when it is free: it continues this same session.";
     const updated = deps.repo.update(session.id, (s) => ({
       ...s,

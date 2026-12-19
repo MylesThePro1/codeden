@@ -1,8 +1,10 @@
 import type {
+  AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
   ArchivedSessionsQueryInit,
   ArchiveSessionResponse,
+  AttachmentUpload,
   BoxAccountRequest,
   BoxAccountResult,
   ClaudeSdkStatus,
@@ -12,6 +14,7 @@ import type {
   ConflictRecord,
   CreateProjectRequest,
   CreateProjectResponse,
+  DailyControlSummary,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -19,7 +22,10 @@ import type {
   ExecutionBackendsResponse,
   ForkSessionRequest,
   ForkSessionResponse,
+  FsCreateDirectoryRequest,
+  FsCreateDirectoryResponse,
   FsListResponse,
+  GameToolchainResponse,
   GitCommitRequest,
   GitCommitResponse,
   GitPushRequest,
@@ -30,12 +36,20 @@ import type {
   HideProviderHistoryResponse,
   InboxAnswer,
   InboxItem,
+  IosToolchainResponse,
+  LimitedAction,
+  LinuxToolchainResponse,
+  ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
+  MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
+  ProjectDevServerResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
+  RecordDecisionRequest,
+  RecordDecisionResponse,
   RefreshModelsResponse,
   RefreshProjectResponse,
   ResolveConflictRequestInit,
@@ -45,6 +59,9 @@ import type {
   RestoreInboxResponse,
   ReviewSessionRequest,
   ReviewSessionResponse,
+  RewindPreviewResponse,
+  RewindSessionRequest,
+  RewindSessionResponse,
   Role,
   RuntimeResponse,
   Session,
@@ -64,10 +81,14 @@ import type {
   StartSessionResponse,
   StorageReport,
   SystemUsage,
+  TerminalRunCheckResponse,
+  ToolKind,
   ToolOutputResponse,
   TranscriptMessage,
+  TranscriptSearchKind,
   TranscriptSearchResponse,
   UiServerMessage,
+  UpdateProjectDevServerRequest,
   UpdateProjectRequest,
   UpdateSessionRequest,
   UpdateStatus,
@@ -83,6 +104,7 @@ import type {
   GithubApi,
   ImagesApi,
   OrchestrationApi,
+  RoutersApi,
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
@@ -103,8 +125,18 @@ export type TranscriptWatchMessage =
 export interface TranscriptSearchRequest {
   q: string;
   projectId?: string;
+  /** Only this session (the in-session prompt jump). */
+  sessionId?: string;
   /** Only sessions with this role. */
   role?: Role;
+  /** Only items of these kinds. */
+  kinds?: TranscriptSearchKind[];
+  /** Only tool calls of these kinds (implies tool calls). */
+  toolKinds?: ToolKind[];
+  /** Only items created at or after this ISO timestamp. */
+  from?: string;
+  /** Only items created at or before this ISO timestamp. */
+  to?: string;
   /** False leaves out archived sessions (they are included by default). */
   includeArchived?: boolean;
   /** The previous page's `nextCursor`. */
@@ -171,12 +203,32 @@ export interface CodeDenClient {
    */
   getToolOutput(sessionId: string, itemId: string): Promise<ToolOutputResponse>;
   sendMessage(sessionId: string, input: UserInputInit, mode: SendMode): Promise<void>;
+  /**
+   * Upload a file attached in the composer, streamed from disk as it is (no base64), before the
+   * message that sends it names it by `uploadId`. Rejects with the server's message past the
+   * `attachments.maxFileMb` limit.
+   */
+  uploadAttachment(file: File): Promise<AttachmentUpload>;
   interrupt(sessionId: string): Promise<void>;
   /**
    * "Compact now": the provider compacts the conversation as a turn of its own
    * (`ProviderCapabilities.compact`). Rejects with 409 while a turn runs or messages wait.
    */
   compactSession(sessionId: string): Promise<CompactSessionResponse>;
+  /**
+   * In-place rewind to the end of a turn: code, conversation, or both, keeping the same
+   * session. Rejects with 409 while a turn runs and when the provider can't rewind a
+   * conversation (`ProviderCapabilities.rewind`).
+   */
+  rewindSession(sessionId: string, req: RewindSessionRequest): Promise<RewindSessionResponse>;
+  /** What a code rewind to `turnId` would lose, for the confirmation dialog's list. */
+  rewindPreview(sessionId: string, turnId: string): Promise<RewindPreviewResponse>;
+  /**
+   * A limited session's next step (#89): snooze until the reset, resume at the reset or now
+   * (re-checking the data policy and provider health; a refusal comes back in the session's
+   * `limited.blockedReason`), or stop. Resolves with the updated session.
+   */
+  limitedAction(sessionId: string, action: LimitedAction): Promise<Session>;
   respond(sessionId: string, requestId: string, response: RuntimeResponse): Promise<void>;
   startSession(input: StartSessionRequestInit): Promise<StartSessionResponse>;
   stopSession(sessionId: string): Promise<void>;
@@ -203,6 +255,8 @@ export interface CodeDenClient {
   /** Hide a session and remove its worktree (§9); `force` drops uncommitted changes. */
   archiveSession(sessionId: string, opts?: { force?: boolean }): Promise<ArchiveSessionResponse>;
   unarchiveSession(sessionId: string): Promise<Session>;
+  /** Cancel automatic retries of a failing worktree removal (#128); archive retries now. */
+  cancelWorktreeRemoval(sessionId: string): Promise<Session>;
   /** Change model, effort or title; model and effort apply from the next turn. */
   updateSession(sessionId: string, patch: UpdateSessionRequest): Promise<Session>;
   /** Messages waiting behind a running turn: list, edit, delete, send now. */
@@ -256,6 +310,8 @@ export interface CodeDenClient {
   storage(): Promise<StorageReport>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
+  /** Move every local workspace into the configured folder (#172). */
+  moveWorkspaces(): Promise<WorkspaceResult>;
   executionBackends(query?: {
     projectId?: string;
     refresh?: boolean;
@@ -280,14 +336,30 @@ export interface CodeDenClient {
    * while a session of the project is working or about to (`ACTIVE_SESSION_STATUSES`).
    */
   archiveProject(projectId: string): Promise<void>;
+  /**
+   * Permanently delete a `local` project's folder from disk, then archive its record (#182).
+   * `confirmation` must be the project's exact name. Refused (409) for a GitHub project, an
+   * already archived one, an active session (`project_has_active_sessions`), or a folder that
+   * is linked, protected or overlaps another project. Its sessions' history is kept.
+   */
+  deleteProjectFolder(projectId: string, confirmation: string): Promise<void>;
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
+  /**
+   * Today's Control summary (#33): per project what went live, what is stuck and why, and
+   * what needs an answer from the owner, in plain words across all projects.
+   */
+  dailyControlSummary(): Promise<DailyControlSummary>;
+  listDecisions(projectId?: string): Promise<ListDecisionsResponse>;
+  recordDecision(req: RecordDecisionRequest): Promise<RecordDecisionResponse>;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;
   /** OS keychain secrets (API keys). Values are never echoed back. */
   readonly secrets: SecretsApi;
+  /** OpenAI-compatible routers added in Settings → Providers → Routers. */
+  readonly routers: RoutersApi;
   /** Network access (§15.1): on/off, the password, signed-in devices. */
   readonly network: NetworkApi;
   /** Sign-in for remote devices (§15.1). */
@@ -296,6 +368,48 @@ export interface CodeDenClient {
   // First-run setup (§14).
   /** Detection results; `refresh` re-runs every check instead of using the cache. */
   getSetupStatus(opts?: { refresh?: boolean }): Promise<SetupStatus>;
+  /**
+   * Minecraft toolchain detection (JDK, Gradle wrapper, plugin.yml, server dir, Docker) for
+   * the settings surface. Bounded server probes, cached per project folder until `refresh`.
+   */
+  getMinecraftToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<MinecraftToolchainResponse>;
+  /**
+   * Linux toolchain detection (distro, package manager, build/test/packaging/container/
+   * cross-compile, GUI, runtime, session, TUI and sandboxing tools) for the settings surface.
+   * Bounded server probes, cached per project folder until `refresh`.
+   */
+  getLinuxToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<LinuxToolchainResponse>;
+  /**
+   * This host's iOS/macOS toolchain detection (Xcode/xcodebuild, Swift, xtool, darwin SDK,
+   * SourceKit-LSP, lldb, Simulator orchestrators, usbmuxd/usbipd, signing, resource tools,
+   * Instruments, WSL) for the settings surface. Bounded server probes, cached until
+   * `refresh`.
+   */
+  getIosToolchain(opts?: { refresh?: boolean }): Promise<IosToolchainResponse>;
+  /**
+   * Android toolchain detection (JDK, Android CLI, SDK tree, adb, emulator acceleration,
+   * Gradle wrapper, project markers) for the settings surface. Bounded server probes,
+   * cached per project folder until `refresh`.
+   */
+  getAndroidToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<AndroidToolchainResponse>;
+  /**
+   * Game toolchain detection (engines and their headless build capability, Blender/REAPER,
+   * git-lfs, middleware config presence, shader and profiler tools) for the settings surface.
+   * Probed on the runner's machine, cached for a minute until `refresh`.
+   */
+  getGameToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<GameToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */
@@ -329,6 +443,7 @@ export interface CodeDenClient {
   installClaudeSdk(): Promise<ClaudeSdkStatus>;
   completeSetup(): Promise<void>;
   listDirectory(path: string | null, opts?: { showHidden?: boolean }): Promise<FsListResponse>;
+  createDirectory(input: FsCreateDirectoryRequest): Promise<FsCreateDirectoryResponse>;
 
   // Workbench (§12).
   getDiff(sessionId: string, scope: DiffScope): Promise<DiffResult>;
@@ -350,6 +465,31 @@ export interface CodeDenClient {
    * what is wrong with its `.codeden/project.json`.
    */
   listProjectChecks(projectId: string): Promise<ProjectChecksResponse>;
+  /**
+   * The policy decision before a chat code block runs in the bottom terminal: the same
+   * classifier and read-only allowlist as the agent's shell commands. `allow` runs it,
+   * `ask` needs the person's confirmation with `reason`, `deny` (read-only) refuses it.
+   */
+  checkTerminalRun(sessionId: string, command: string): Promise<TerminalRunCheckResponse>;
+  /**
+   * Apply an owner-edited starter snippet (§9, #103) to the project's `.codeden/project.json`.
+   * Existing checks are replaced only when `replaceChecks` is set.
+   */
+  applyProjectTypeSnippet(
+    projectId: string,
+    snippet: string,
+    replaceChecks?: boolean,
+  ): Promise<ProjectChecksResponse>;
+  /**
+   * The project's dev server and setup commands from `.codeden/project.json` (§9), with the
+   * folder's suggestion and the file's problems.
+   */
+  getProjectDevServer(projectId: string): Promise<ProjectDevServerResponse>;
+  /** Save them; `expectedSha256` refuses a file changed since it was read. */
+  saveProjectDevServer(
+    projectId: string,
+    request: UpdateProjectDevServerRequest,
+  ): Promise<ProjectDevServerResponse>;
   openTerminal(opts: OpenTerminalOptions): TerminalChannel;
   /** The session browser: live viewer socket, tabs, navigation, dev servers (§12.2). */
   readonly browser: BrowserApi;

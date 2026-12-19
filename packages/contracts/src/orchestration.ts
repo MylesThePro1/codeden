@@ -268,6 +268,8 @@ export const ProviderSwitchData = z.object({
    *   way (`attempt` of `maxAttempts`) before CodeDen switches.
    * - `endpoint_unavailable`: after those retries the endpoint was still down and the work
    *   moved to `to` (or `no_fallback`-like waiting when `to` is null).
+   * - `health_recovered`: a benched higher model answered a cheap health probe again and the
+   *   work moved back up to it at a turn boundary (`retryAt` is the probe time).
    */
   reason: z.enum([
     "usage_limit",
@@ -276,6 +278,7 @@ export const ProviderSwitchData = z.object({
     "model_removed",
     "endpoint_retry",
     "endpoint_unavailable",
+    "health_recovered",
   ]),
   from: ProviderId,
   /** The model that hit the limit; absent or null: the provider's default. */
@@ -309,7 +312,7 @@ export const ProjectStatus = z.object({
   project: z.object({
     id: Id,
     name: z.string(),
-    kind: z.enum(["github", "local"]),
+    kind: z.enum(["github", "bitbucket", "local"]),
     /**
      * The project's autonomy mode: tells the PM who merges pull requests (the user in manual and
      * assisted, the factory loop in the software and dark factory).

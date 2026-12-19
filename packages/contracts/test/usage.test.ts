@@ -57,9 +57,14 @@ describe("usage contracts", () => {
       reportedCostUsd: 0.01,
       costUsd: 0.01,
       costSource: "reported",
+      // What the turn was for (#155 added it to the ledger with a `work` default); the parse
+      // fills it in, so the fixture carries it to round-trip.
+      kind: "work",
       ts: "2026-11-07T10:00:00.000Z",
     };
-    expect(UsageEntry.parse(entry)).toEqual(entry);
+    // `kind` has a default for rows written before goal turns were ledgered separately.
+    expect(UsageEntry.parse(entry)).toEqual({ ...entry, kind: "work" });
+    expect(UsageEntry.parse({ ...entry, kind: "goal" }).kind).toBe("goal");
     const price = {
       provider: "codex",
       model: "gpt-5.2",

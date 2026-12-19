@@ -24,6 +24,13 @@ export type Locate = (
 export function execLocate(exec: Exec): Locate {
   return async (name) => {
     const run = await exec(name, ["--version"], { timeoutMs: 10_000 });
+    // A `--version` that timed out found the tool but could not verify it (#123).
+    if (run.timedOut)
+      return {
+        version: null,
+        broken: [],
+        unverified: [{ path: run.path ?? name, reason: "did not answer `--version` within 10s" }],
+      };
     if (run.notFound || run.code !== 0) return { version: null, broken: [] };
     const version = /\d+\.\d+\.\d+(?:-[\w.]+)?/.exec(run.stdout)?.[0] ?? null;
     return { command: { kind: "native", path: run.path ?? name }, version, broken: [] };
@@ -37,7 +44,11 @@ export const LOGIN_COMMANDS = {
   opencode: ["opencode", "auth", "login"],
   cursor: ["agent", "login"],
   antigravity: ["agy", "login"],
+  grok: ["grok", "login"],
+  kiro: ["kiro-cli", "login"],
+  pi: ["pi", "auth", "login"],
   gh: ["gh", "auth", "login", "--web", "--git-protocol", "https"],
+  glab: ["glab", "auth", "login"],
 } as const satisfies Record<LoginToolId, readonly string[]>;
 
 export type LoginTool = LoginToolId;
@@ -84,6 +95,12 @@ export async function lookupTool(
   const extra = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   if (lookup.command) {
     return { found: true, path: lookup.command.path, version: lookup.version, extra };
+  }
+  // Found on disk but unverified (its `--version` timed out, #123): the tool is present, so
+  // the check goes on to judge it by its own follow-up read instead of reporting absence.
+  const unverified = lookup.unverified?.[0];
+  if (unverified) {
+    return { found: true, path: unverified.path, version: null, extra };
   }
   if (lookup.broken.length === 0) {
     return { found: false, result: { ...check, state: "missing", ...notInstalled } };

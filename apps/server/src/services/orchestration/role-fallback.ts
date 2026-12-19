@@ -145,6 +145,10 @@ export function pickTarget(opts: {
   blockTrainingModels?: boolean;
   /** The target that just failed: never picked in this round. */
   exclude?: ModelTarget | null;
+  /** A benched target (#80 health): never picked while its bench is still ahead. */
+  benched?: (target: ModelTarget) => boolean;
+  /** Only `preferred`, no fall-through to every loaded provider's models (a switch back up). */
+  strictPreferred?: boolean;
 }): ModelTarget | null {
   const loaded = new Map(opts.providers.map((p) => [p.id, p]));
   const usable = (target: ModelTarget): ModelTarget | null => {
@@ -153,6 +157,7 @@ export function pickTarget(opts: {
     if (opts.readOnly && provider.capabilities.readOnly !== true) return null;
     if (opts.blockTrainingModels && modelTrainingOf(provider, target.model) === "may-train")
       return null;
+    if (opts.benched?.(target)) return null;
     if (opts.ready && !opts.ready.has(target.provider)) return null;
     if (limitedUntil(opts.limited, target, opts.now)) return null;
     if (opts.exclude && sameTarget(opts.exclude, target)) return null;
@@ -166,6 +171,7 @@ export function pickTarget(opts: {
     const found = usable(target);
     if (found) return found;
   }
+  if (opts.strictPreferred) return null;
   for (const id of autoOrder([...loaded.keys()])) {
     const provider = loaded.get(id) as ProviderInfo;
     const models: (string | null)[] =
@@ -201,7 +207,13 @@ export const roleName = (role: "orchestrator" | "pm") => (role === "pm" ? "PM" :
  */
 export function switchText(
   data: ProviderSwitchData,
-  names: { from: string; to: string; home?: string; fromFull?: string; toFull?: string },
+  names: {
+    from: string;
+    to: string;
+    home?: string;
+    fromFull?: string;
+    toFull?: string;
+  },
   tz: string,
 ): string {
   const until = data.retryAt ? ` (until ${localDateTime(new Date(data.retryAt), tz)})` : "";
@@ -218,6 +230,10 @@ export function switchText(
       return `Switched from ${names.from} to ${names.to}: ${names.from} hit its usage limit${until}.`;
     case "limit_reset":
       return `Switched back from ${names.from} to ${names.to}: ${names.home ?? names.to}'s usage limit has reset.`;
+    case "health_recovered": {
+      const probe = data.retryAt ? ` (probe at ${localDateTime(new Date(data.retryAt), tz)})` : "";
+      return `Switched back up from ${names.fromFull ?? names.from} to ${names.toFull ?? names.to}: ${names.to} answered a health probe again${probe} after being benched for failing.`;
+    }
     case "no_fallback":
       return `${names.from} hit its usage limit${until} and no other model or provider is ready to take over, so nothing was switched.${data.retryAt ? " Your message is queued and will be tried again once the limit resets." : ""} Sign in to another provider (Settings → Providers), or send your message again once the limit has reset.`;
     case "model_removed":

@@ -38,8 +38,11 @@ export class CodexEventMapper {
    * as a user message (with that id as `clientId`). Codex keeps only the text, so the sender
    * would otherwise be lost.
    */
-  /** Who sent each message on its way, by `clientUserMessageId`, and the checks round it starts. */
-  private readonly senders = new Map<string, { from: MessageSender; checksRound?: number }>();
+  /** Who sent each message on its way, by `clientUserMessageId`, and the round it starts. */
+  private readonly senders = new Map<
+    string,
+    { from: MessageSender; checksRound?: number; goalRound?: number }
+  >();
 
   constructor(
     sessionId: string,
@@ -77,6 +80,11 @@ export class CodexEventMapper {
     this.root.beginTurn(turnId);
   }
 
+  /** A new app-server process: its turn ids are its own (see `CodexThreadMapper`). */
+  forgetEndedTurns(): void {
+    this.root.forgetEndedTurns();
+  }
+
   /**
    * The `clientUserMessageId` to send with `input`, so its echo keeps the sender. Undefined for
    * the user's own messages (no sender recorded).
@@ -89,6 +97,7 @@ export class CodexEventMapper {
     this.senders.set(id, {
       from: input.from,
       ...(input.checksRound ? { checksRound: input.checksRound } : {}),
+      ...(input.goalRound ? { goalRound: input.goalRound } : {}),
     });
     return id;
   }

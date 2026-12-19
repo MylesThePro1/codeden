@@ -58,8 +58,12 @@ describe("detection parsers", () => {
           { id: "zai", name: "Z.AI", connections: [] },
         ]),
       ),
-    ).toEqual({ providers: ["Anthropic", "Google"], authMethod: "api key, environment" });
-    expect(parseOpenCodeAuth("[]")).toEqual({ providers: [], authMethod: null });
+    ).toEqual({
+      providers: ["Anthropic", "Google"],
+      providerIds: ["anthropic", "google"],
+      authMethod: "api key, environment",
+    });
+    expect(parseOpenCodeAuth("[]")).toEqual({ providers: [], providerIds: [], authMethod: null });
     expect(parseOpenCodeAuth("not json")).toBeNull();
   });
 
@@ -217,6 +221,58 @@ describe("SetupService", () => {
     expect(status.ready).toBe(false);
   });
 
+  it("keeps the last known check when a re-check times out, instead of reporting absence (#123)", async () => {
+    const table = {
+      ...happy,
+      "opencode --version": { stdout: "opencode v2.2.7" },
+      "opencode auth list --standalone --format json": {
+        stdout: JSON.stringify([
+          { id: "anthropic", name: "Anthropic", connections: [{ type: "oauth", label: "OAuth" }] },
+        ]),
+      },
+    };
+    let hang = false;
+    const exec: Exec = (command, args) =>
+      hang && basename(command) === "opencode"
+        ? new Promise(() => {})
+        : fakeExec(table)(command, args);
+    const setup = service(table, { exec, checkTimeoutMs: 50 });
+    const first = (await setup.status()).checks.find((c) => c.id === "opencode");
+    expect(first).toMatchObject({ state: "ok", installed: true });
+    // A wedged-but-alive OpenCode: the re-check's auth read never answers. The failure is
+    // real, but it is not evidence the binary is gone, so the last known check stands.
+    hang = true;
+    const after = (await setup.status({ refresh: true })).checks.find((c) => c.id === "opencode");
+    expect(after).toMatchObject({ state: "ok", installed: true });
+    expect(after?.message).not.toContain("not installed");
+  });
+
+  it("(b) a found-but-unverified OpenCode is installed, with its auth read deciding (#123)", async () => {
+    const unverified: ExecutableLookup = {
+      version: null,
+      broken: [],
+      unverified: [{ path: "/bin/opencode", reason: "did not answer `--version` within 8s" }],
+    };
+    const setup = service(
+      {
+        ...happy,
+        "opencode auth list --standalone --format json": {
+          stdout: JSON.stringify([
+            {
+              id: "anthropic",
+              name: "Anthropic",
+              connections: [{ type: "oauth", label: "OAuth" }],
+            },
+          ]),
+        },
+      },
+      { locate: fakeLocate(happy, { opencode: unverified }) },
+    );
+    const check = (await setup.status()).checks.find((c) => c.id === "opencode");
+    expect(check).toMatchObject({ installed: true, state: "ok", executablePath: "/bin/opencode" });
+    expect(check?.message).not.toContain("not installed");
+  });
+
   it("checks OpenCode: version, providers, the free tier and OpenCode 1", async () => {
     const run = async (extra: Record<string, Partial<ExecResult>>) => {
       const calls: string[] = [];
@@ -342,6 +398,31 @@ describe("SetupService", () => {
       state: "missing",
       fix: { kind: "upgrade", command: "agy update" },
     });
+  });
+
+  it("checks Grok Build: its CLI, the API key or cached login, and the sign-in command", async () => {
+    const run = async (env: NodeJS.ProcessEnv) =>
+      (
+        await service(
+          { "grok --version": { stdout: "grok 0.1.0" } },
+          { env, userHome: dir },
+        ).status()
+      ).checks.find((c) => c.id === "grok");
+    expect(await run({ XAI_API_KEY: "xai-secret" })).toMatchObject({
+      label: "Grok Build",
+      state: "ok",
+      loggedIn: true,
+      authMethod: "xai_api_key",
+    });
+    expect(await run({})).toMatchObject({
+      state: "warning",
+      loggedIn: null,
+      fix: { kind: "login", command: "/bin/grok login" },
+    });
+    // A cached sign-in is only inferred from Grok's own login file, which is never read.
+    mkdirSync(join(dir, ".grok"), { recursive: true });
+    writeFileSync(join(dir, ".grok", "auth.json"), "secret");
+    expect(await run({})).toMatchObject({ state: "ok", authMethod: "cached_token" });
   });
 
   it("warns when Windows process listing has no PowerShell, and checks the probe", async () => {

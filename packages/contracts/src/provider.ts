@@ -8,6 +8,7 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { SharedSkillFile } from "./group-sharing";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 
 /**
@@ -44,6 +45,12 @@ export const ProviderCapabilities = z.object({
   mcp: z.boolean(),
   skills: z.boolean(),
   /**
+   * Where the provider finds a project's skills, relative to the working directory, one folder
+   * per skill (`<dir>/<name>/SKILL.md`), such as `.claude/skills`. The runner writes a session's
+   * `SessionOptions.sharedSkills` there. Absent or empty: shared skills can't be delivered.
+   */
+  skillDirs: z.array(z.string().min(1)).optional(),
+  /**
    * An autonomy change reaches a running turn from its next tool call. When false (or absent),
    * a running turn keeps its autonomy and the change applies from the next turn.
    */
@@ -79,11 +86,43 @@ export const ProviderCapabilities = z.object({
    */
   compact: z.boolean().optional(),
   /**
+   * The conversation can be rewound in place to an earlier turn: the provider copies the
+   * conversation through that turn (`forkConversation` with `upTo`, its recorded `forkPoint`)
+   * and the session resumes the copy, keeping the same CodeDen session. False or absent: the
+   * conversation options of a rewind are disabled with this as the reason; rewinding the code
+   * alone needs no provider support (CodeDen checkpoints). Only adapters that report fork
+   * points on a root turn's end can set this honestly.
+   */
+  rewind: z.boolean().optional(),
+  /**
+   * On-demand compaction accepts a focus string (`ProviderSession.compact({ focus })`): the
+   * provider summarizes the conversation keeping what the focus names. False or absent: a
+   * guided summary falls back to whole-conversation compaction, labelled as such.
+   */
+  compactFocus: z.boolean().optional(),
+  /**
    * The provider reports each MCP server's live state while the session runs (connected,
    * starting, failed, needs sign-in, disabled) as `session.updated.mcpServers`. False or absent:
    * only the configured servers are known (What's loaded lists them from config, §12.4).
    */
   mcpStatus: z.boolean().optional(),
+  /**
+   * CodeDen's runner hosts the stdio MCP servers injected into this provider's sessions
+   * (`SessionOptions.mcpServers`) and starts each one only on its first tool call, answering
+   * `tools/list` from a cached listing when one exists (warmed by the MCP Test action or an
+   * earlier run). The server then stays up until it idles out or the session ends. False or
+   * absent: the provider starts its MCP servers itself, as soon as the session opens, and
+   * CodeDen cannot defer them — never simulated.
+   */
+  mcpLazyStart: z.boolean().optional(),
+  /**
+   * Tool results that reach the model through CodeDen's MCP host are capped entering context:
+   * `MCP_TOOL_OUTPUT_BUDGET_CHARS` per text block and `MCP_TOOL_OUTPUT_TOTAL_CHARS` for the
+   * whole serialized result (non-text content counts toward the total), with a visible
+   * truncation notice naming the file that holds the full output (shown as an artifact in the
+   * transcript). False or absent: results enter context in full, as the server returned them.
+   */
+  mcpOutputBudget: z.boolean().optional(),
   /**
    * The provider reports the hooks from the user's own settings that ran in a turn (event,
    * outcome, exit code, output) as `hook_run` items (§12.4). False or absent: hook runs stay out
@@ -104,6 +143,32 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /**
+   * An idle session can release its resident process and resume the same conversation from its
+   * resume token on the next send (`ProviderSession.suspend`, #99): the runner suspends it after
+   * `SessionOptions.idleSuspendMs` idle, never during a turn, an open approval or question, a
+   * running subagent or other background work. False or absent: the process stays for the
+   * session's whole life, as resume alone still allows a restart to reopen it.
+   */
+  resumable: z.boolean().optional(),
+  /**
+   * How a benched model can be health-probed again without a real turn (#80):
+   * - `one-shot`: a minimal tool-less request through the provider's utility model
+   *   (`provider.oneShot`), which reaches the model's endpoint (OpenCode shares one server).
+   * - `catalog`: no model request at all; the provider merely still lists the model and is
+   *   detected installed and signed in. Weaker evidence, used only where that is all there is.
+   * False or absent: CodeDen cannot honestly tell the model recovered, so it stays benched
+   * (re-probed only as its cooldown grows) and no session switches back up to it on health.
+   */
+  healthProbe: z.enum(["one-shot", "catalog"]).optional(),
+  /**
+   * Background commands are available to sessions on this provider (#86): either the provider
+   * moves a timed-out foreground shell command to the background itself instead of killing it
+   * (OpenCode), or the session reaches CodeDen's `run_background` MCP tool and the runner owns
+   * the process tree (§7.1). False or absent: neither — foreground commands stay the provider's
+   * own (and die at its timeout), and the tool is hidden for its sessions.
+   */
+  backgroundShell: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -144,6 +209,13 @@ export function modelMayTrain(model: Pick<ModelInfo, "dataPolicy"> | null | unde
   return model?.dataPolicy?.training === "may-train";
 }
 
+/** Why `model` cannot run right now (#61), or undefined when it is usable/unknown. */
+export function modelUnavailable(
+  model: Pick<ModelInfo, "unavailable"> | null | undefined,
+): ModelInfo["unavailable"] {
+  return model?.unavailable;
+}
+
 /**
  * Whether a project blocks models that may train (#10). Repository visibility is not stored, so
  * this fails closed: on by default, and absent (an older payload) counts as on. A public
@@ -153,6 +225,32 @@ export function projectBlocksTraining(
   project: { blockTrainingModels?: boolean } | null | undefined,
 ): boolean {
   return project?.blockTrainingModels !== false;
+}
+
+/**
+ * Whether a project's owner has explicitly opted in to open/free (may-train) models on it
+ * (#81, "Allow open/free models on private projects"). This is the same setting as
+ * {@link projectBlocksTraining}, read the other way: only an explicit `false` counts, so unset
+ * (an older payload, a project nobody configured) stays off — the #10 fail-closed default.
+ * Automatic paths (factory, failover/health promotion) read it through this gate.
+ */
+export function projectAllowsOpenModelsOnPrivate(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+): boolean {
+  return project?.blockTrainingModels === false;
+}
+
+/**
+ * Whether `model` may run in `project` (#10/#81): a may-train model only where the project
+ * blocks nothing (its owner explicitly allowed it); unknown/no-train always may. The pure
+ * counterpart of the server's per-provider check, for callers that already hold the model
+ * (the model picker).
+ */
+export function modelEligibleForProject(
+  project: { blockTrainingModels?: boolean } | null | undefined,
+  model: Pick<ModelInfo, "dataPolicy"> | null | undefined,
+): boolean {
+  return !projectBlocksTraining(project) || !modelMayTrain(model);
 }
 
 /** A model a provider offers. */
@@ -177,6 +275,20 @@ export const ModelInfo = z.object({
    * payloads from before it existed still parse.
    */
   dataPolicy: ModelDataPolicy.prefault(UNKNOWN_MODEL_DATA_POLICY),
+  /**
+   * Why this model cannot run right now, when the provider knows: its sub-provider (the
+   * `<providerID>/` prefix of an OpenCode model, #61) has no connected credential, env or
+   * config entry. Absent: the model is usable (or its state is unknown). The picker marks
+   * it unavailable and factory choice skips it, while other sub-providers' models run.
+   */
+  unavailable: z
+    .object({
+      /** Short reason, e.g. "openai is not connected in OpenCode". */
+      reason: z.string(),
+      /** The command that connects it, e.g. `opencode auth login`. */
+      fixCommand: z.string().optional(),
+    })
+    .optional(),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;
 
@@ -255,6 +367,20 @@ export const ProviderStatus = z.object({
   loginExpiresAt: Timestamp.nullable(),
   /** False when the installed version is outside the adapter's tested range. */
   supported: z.boolean(),
+  /**
+   * Sub-providers with a usable credential, env entry or config entry (#61): for OpenCode
+   * the provider ids (`anthropic`, `openai`, …) its models run under. Absent or empty when
+   * the provider has no sub-providers or none is connected. Models under other
+   * sub-providers cannot run.
+   */
+  connectedSubProviders: z.array(z.string()).optional(),
+  /**
+   * Opaque fingerprint of the current signed-in credential(s) (#63), never a secret (ids
+   * hashed, or a provider token that rotates on sign-in). Changes when the user signs in
+   * again for the same integration even when method/account/expiry look the same, so the
+   * server can end a sign-in back-off on a fresh detection.
+   */
+  loginFingerprint: z.string().optional(),
   issues: z.array(ProviderIssue).default([]),
   /** Copies that were found but do not run, skipped in favour of a working one (if any). */
   broken: z.array(BrokenExecutable).optional(),
@@ -344,6 +470,14 @@ export const SessionOptions = z.object({
    */
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
+  /**
+   * Skills the session gets besides the project's own: its project groups' (see
+   * `ProjectGroup.sharing`). Before the provider opens, the runner writes each one into the
+   * provider's `capabilities.skillDirs` in `cwd`, skipping a name the workspace already has a
+   * skill for (the project's wins), and removes the copies it wrote earlier that are no longer
+   * listed.
+   */
+  sharedSkills: z.array(SharedSkillFile).max(50).optional(),
   /** Extra env vars for the agent process (CodeDen secrets are never included). */
   env: z.record(z.string(), z.string()).optional(),
   /**
@@ -351,6 +485,13 @@ export const SessionOptions = z.object({
    * (the session's project turned it off, `Project.agentCiEnv`, §4.2). Absent means true.
    */
   ciEnv: z.boolean().optional(),
+  /**
+   * How long this session may sit idle (no turn running) before the runner suspends its process
+   * (#99, `capabilities.resumable`): `ProviderSession.suspend` releases it and the next send
+   * resumes the same conversation. 0 suspends never (exempt roles, the setting off). Absent: the
+   * runner's own default applies.
+   */
+  idleSuspendMs: z.int().nonnegative().optional(),
   /** Extra directories the agent may read/write. */
   additionalDirectories: z.array(z.string()).default([]),
   /**
@@ -359,6 +500,18 @@ export const SessionOptions = z.object({
    * approval, for example after a rebase (§11.2).
    */
   ownBranch: z.string().min(1).optional(),
+  /**
+   * The project's own GitHub repository, `owner/repo` (the one its `origin` is, which the
+   * project was detected from). Full's allow rule runs the `gh` writes that only change its
+   * issue and pull request pages (create, comment, edit, review, ready) without asking; every
+   * other repository, and every other gh write, keeps asking (§11.2).
+   */
+  ownRepo: z.string().min(1).optional(),
+  /**
+   * The project's default branch (its protected branch, usually `main`): a lease force-push
+   * never runs on it without asking, whatever the level below Unrestricted (§11.2).
+   */
+  defaultBranch: z.string().min(1).optional(),
   /** Start in plan mode where supported. */
   planMode: z.boolean().default(false),
   /**
@@ -373,11 +526,34 @@ export const SessionOptions = z.object({
    */
   codedenHome: z.string().min(1).optional(),
   /**
+   * Every folder new and existing session workspaces may live in (#172): the
+   * legacy `<home>/wt` plus the configured workspaces folder when different.
+   * Sibling-workspace allowance (#50, #94) applies under each root exactly as
+   * under `<home>/wt`. Omitted for runners that do not share the server's disk.
+   */
+  codedenWorktreeRoots: z.array(z.string().min(1)).optional(),
+  /**
    * The session's own artifacts folder in CodeDen's home (`<home>/artifacts/<session id>`, §6):
    * its screenshots and pasted images. Reading there runs freely, as in its own worktree; writing,
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * The person allowed agent CLIs to use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`). Absent: a provider that would read such config
+   * from the workspace refuses to start in one that has it, and says how to allow it.
+   */
+  allowRepositoryAgentConfig: z.boolean().optional(),
+  /**
+   * True when the session's model is known to may train on what it is sent (#10, #94): the
+   * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
+   * reads and ordinary work there ask at every level), because the classifier cannot tell a
+   * sibling project's training block from its worktree folder. Its own workspace and
+   * artifacts are unaffected. Omitted unless the model is known to may train. A live model
+   * switch refreshes it (`session.configure`'s `modelMayTrain`), so the policy never gates
+   * on the label the session opened with (#94 review).
+   */
+  modelMayTrain: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;
@@ -391,11 +567,18 @@ export const RuntimeResponse = z.discriminatedUnion("kind", [
     message: z.string().optional(),
     /** Who decided; default the user. CodeDen's own decisions are recorded as `policy`. */
     decidedBy: ApprovalDecider.optional(),
+    /**
+     * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+     * Recorded in the inbox resolution and the audit trail; the agent never sees it.
+     */
+    actor: z.string().min(1).max(100).optional(),
   }),
   z.object({
     kind: z.literal("answer"),
     /** Selected option labels and/or free text, keyed by question id. */
     answers: z.record(z.string(), z.array(z.string())),
+    /** The token label that answered, for a remote agent (#176); recorded like an approval's. */
+    actor: z.string().min(1).max(100).optional(),
   }),
   /** Withdraw the request (session stopping, request superseded). */
   z.object({ kind: z.literal("cancel") }),

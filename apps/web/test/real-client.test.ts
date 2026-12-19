@@ -1,10 +1,15 @@
-import type { SessionSnapshot, TranscriptMessage } from "@codeden/contracts";
+import type {
+  RunnerConnectionStatus,
+  SessionSnapshot,
+  TranscriptMessage,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TranscriptWatchMessage } from "@/lib/api/client";
 import { rankMentions } from "@/lib/api/http-client";
 import { RealtimeSocket } from "@/lib/api/realtime-socket";
 import { openTerminalSocket } from "@/lib/api/terminal-channel";
 import { buildFileTree } from "@/lib/file-tree";
+import { runnerStatusText } from "@/lib/runner-status";
 import { applyTranscriptMessage } from "@/lib/transcript/apply-transcript";
 import { transcriptFromSnapshot } from "@/lib/transcript/reducer";
 import { buildTimeline } from "@/lib/transcript/timeline";
@@ -119,6 +124,62 @@ describe("RealtimeSocket", () => {
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
+  it("closes a half-open socket whose ping gets no pong, then reconnects and resubscribes", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    socket.subscribe(3, () => {});
+    const ws = FakeSocket.instances[0];
+    if (!ws) throw new Error("no socket");
+    ws.open();
+    ws.push({ type: "hello", protocolVersion: 1, serverVersion: "test", seq: 0 });
+    // The heartbeat pings while subscribed...
+    vi.advanceTimersByTime(25_000);
+    expect(ws.sent).toContainEqual({ type: "ping", id: "1" });
+    expect(ws.readyState).toBe(1);
+    // ...and with no pong (the peer vanished without closing), the socket is closed so the
+    // backoff reconnect runs instead of sitting "open" on a dead connection (#65).
+    vi.advanceTimersByTime(10_001);
+    expect(ws.readyState).toBe(3);
+    ws.drop();
+    vi.advanceTimersByTime(600);
+    const again = FakeSocket.instances[1];
+    if (!again) throw new Error("no reconnect");
+    again.open();
+    expect(again.sent).toContainEqual({ type: "subscribe", fromSeq: 3, agentEvents: false });
+  });
+
+  it("keeps a socket whose pings are answered with pongs", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    socket.subscribe(0, () => {});
+    const ws = FakeSocket.instances[0];
+    if (!ws) throw new Error("no socket");
+    ws.open();
+    ws.push({ type: "hello", protocolVersion: 1, serverVersion: "test", seq: 0 });
+    vi.advanceTimersByTime(25_000);
+    ws.push({ type: "pong", id: "1" });
+    vi.advanceTimersByTime(25_000);
+    expect(ws.sent).toContainEqual({ type: "ping", id: "2" });
+    ws.push({ type: "pong", id: "2" });
+    vi.advanceTimersByTime(9_999);
+    expect(ws.readyState).toBe(1);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it("clears the heartbeat timers on unsubscribe", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    const unsubscribe = socket.subscribe(0, () => {});
+    const ws = FakeSocket.instances[0];
+    if (!ws) throw new Error("no socket");
+    ws.open();
+    ws.push({ type: "hello", protocolVersion: 1, serverVersion: "test", seq: 0 });
+    vi.advanceTimersByTime(25_000);
+    expect(ws.sent).toContainEqual({ type: "ping", id: "1" });
+    unsubscribe();
+    const sent = ws.sent.length;
+    vi.advanceTimersByTime(120_000);
+    expect(ws.sent).toHaveLength(sent);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
   it("keeps a successor socket's greeting timer when the old socket finally closes", () => {
     const socket = new RealtimeSocket("ws://x/ws");
     const unsubscribe = socket.subscribe(0, () => {});
@@ -149,6 +210,30 @@ describe("RealtimeSocket", () => {
     expect(ws.sent).toEqual([]);
     b();
     expect(ws.sent).toEqual([{ type: "unwatch_session", sessionId: "s1" }]);
+  });
+});
+
+describe("runner status text", () => {
+  const draining: RunnerConnectionStatus = {
+    state: "draining",
+    runnerId: "r1",
+    version: "0.0.0-old",
+    providers: [],
+    lastError: null,
+  };
+
+  it("names a draining runner as a planned restart, not a failure (#66)", () => {
+    expect(runnerStatusText("open", draining)).toEqual({
+      tone: "waiting",
+      label: "Runner draining for restart…",
+      detail: "Runner draining for restart…",
+    });
+    expect(
+      runnerStatusText("open", {
+        ...draining,
+        lastError: "Runner version 0.0.0-old differs from server 1.0.0",
+      })?.detail,
+    ).toContain("differs from server");
   });
 });
 

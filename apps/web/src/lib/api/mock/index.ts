@@ -144,9 +144,22 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       return delay({ itemId, text, totalBytes, truncated, outputBytes }, 80);
     },
 
+    uploadAttachment: (file) =>
+      delay(
+        {
+          uploadId: crypto.randomUUID(),
+          name: file.name || "attachment",
+          mediaType: file.type || "application/octet-stream",
+          sizeBytes: file.size,
+        },
+        40,
+      ),
+
     async sendMessage(sessionId, input, mode) {
       const active = running.get(sessionId);
-      if (active && mode === "queue") {
+      // Like the server: while a turn runs, a sent message waits in the queue; only steer
+      // reaches the running turn.
+      if (active && mode !== "steer") {
         queue.push(sessionId, { text: input.text, attachments: input.attachments ?? [] });
         return;
       }
@@ -200,6 +213,89 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       });
       running.set(sessionId, script.start());
       return { status: "compacting" as const };
+    },
+    async checkTerminalRun(sessionId, command) {
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!session) throw new ApiRequestError(404, "session_not_found", "No such session");
+      const readOnly =
+        session.role !== "agent" || session.autonomy === "read_only" || session.planMode === true;
+      // The real decision comes from the server's classifier; the mock only needs a believable
+      // spread for the UI: plain reads run, writes are flagged, read-only sessions refuse them.
+      const writes =
+        /(^|[;&|]\s*)(rm|rmdir|del|mv|chmod|chown|sudo|kill|git\s+push|npm\s+i|pnpm\s+add|curl|wget)\b|>>?/.test(
+          command,
+        );
+      if (!writes) return { decision: "allow" as const };
+      return readOnly
+        ? {
+            decision: "deny" as const,
+            reason: "Writing is not allowed in a read-only session",
+          }
+        : { decision: "ask" as const, reason: "This command can change files" };
+    },
+    async rewindSession(sessionId, req) {
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (
+        running.has(sessionId) ||
+        session?.status === "running" ||
+        session?.status === "waiting"
+      ) {
+        throw new ApiRequestError(409, "turn_running", "A turn is running: rewind once it ends.");
+      }
+      const threadId = world.transcript(sessionId).rootThreadId ?? `t-${sessionId}`;
+      world.emitAgent(sessionId, {
+        type: "item.completed",
+        threadId,
+        turnId: req.turnId,
+        item: {
+          id: uid("n"),
+          kind: "notice",
+          status: "completed",
+          level: "info",
+          code: "rewound",
+          message: `Rewound (${req.scope}) to the end of that turn.`,
+          data: { turnId: req.turnId, scope: req.scope },
+        },
+      });
+      const summarizeMode = req.summarizeFocus ? ("whole" as const) : ("none" as const);
+      if (req.summarizeFocus) {
+        const script = scriptedCompaction(world, sessionId, () => running.delete(sessionId));
+        running.set(sessionId, script.start());
+      }
+      return {
+        turnId: req.turnId,
+        scope: req.scope,
+        checkpointIndex: req.scope === "conversation" ? null : 0,
+        restored: [],
+        deleted: [],
+        summarizeMode,
+      };
+    },
+    async limitedAction(sessionId, action) {
+      const session = world.session(sessionId);
+      if (!session?.limited) {
+        throw new ApiRequestError(409, "not_limited", "This session is not limited.");
+      }
+      if (action === "stop") {
+        world.updateSession(sessionId, { status: "stopped", limited: null });
+      } else if (action === "resume_now") {
+        world.updateSession(sessionId, { limited: null });
+      } else {
+        world.updateSession(sessionId, {
+          limited: {
+            ...session.limited,
+            choice: action,
+            snoozedUntil: action === "snooze" ? session.limited.resetsAt : null,
+          },
+        });
+      }
+      return world.session(sessionId) ?? session;
+    },
+    async rewindPreview(sessionId, turnId) {
+      if (!world.snapshot.sessions.some((s) => s.id === sessionId)) {
+        throw new Error("Session not found");
+      }
+      return { turnId, checkpointIndex: 0, losses: [], dirty: [] };
     },
     async respond(sessionId, requestId, response) {
       const script = respond(world, sessionId, requestId, response);
@@ -396,6 +492,27 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     queue: queue.api({
       running: (sessionId) => running.has(sessionId),
       steer: (sessionId, input) => client.sendMessage(sessionId, input, "steer"),
+      interrupt: async (sessionId) => {
+        // Like the server's interrupt-and-send: end the turn, keep the queue.
+        running.get(sessionId)?.cancel();
+        running.delete(sessionId);
+        const t = world.transcript(sessionId);
+        const thread = t.threads[t.rootThreadId ?? ""];
+        const turnId = thread?.turnIds.at(-1);
+        if (thread && turnId && t.turns[turnId]?.status === "running") {
+          world.emitAgent(sessionId, {
+            type: "turn.interrupted",
+            threadId: thread.id,
+            turnId,
+            reason: "user",
+          });
+        }
+        world.updateSession(sessionId, { status: "idle" });
+      },
+      deliver: (sessionId) => {
+        const next = queue.shift(sessionId);
+        if (next) runTurn(sessionId, next.input.text);
+      },
     }),
     async archiveSession(sessionId) {
       running.get(sessionId)?.cancel();
@@ -415,6 +532,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     },
     async unarchiveSession(sessionId) {
       world.updateSession(sessionId, { archivedAt: null });
+      const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!session) throw new Error("Session not found");
+      return session;
+    },
+    async cancelWorktreeRemoval(sessionId) {
+      const before = world.snapshot.sessions.find((s) => s.id === sessionId);
+      if (!before) throw new Error("Session not found");
+      const cleanup = before.workspace?.cleanup;
+      world.updateSession(sessionId, {
+        workspace: {
+          ...before.workspace,
+          cleanup: {
+            attempts: cleanup?.attempts ?? 0,
+            ...(cleanup?.lastError ? { lastError: cleanup.lastError } : {}),
+            cancelled: true,
+          },
+        },
+      });
       const session = world.snapshot.sessions.find((s) => s.id === sessionId);
       if (!session) throw new Error("Session not found");
       return session;
@@ -481,6 +616,30 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
+    // The mock carries no cross-project day state: a quiet day, said plainly.
+    async dailyControlSummary() {
+      const now = new Date();
+      const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      return { day, generatedAt: now.toISOString(), projects: [] };
+    },
+    async listDecisions() {
+      return { groups: [] };
+    },
+    async recordDecision(req) {
+      const now = new Date().toISOString();
+      const decision = {
+        id: `dec_${crypto.randomUUID()}`,
+        scope: req.scope,
+        topic: req.topic,
+        topicKey: req.topic.toLowerCase().trim(),
+        body: req.body,
+        createdBy: "owner" as const,
+        createdAt: now,
+        supersedesId: null,
+        status: "active" as const,
+      };
+      return { decision, superseded: null };
+    },
 
     async updateSettings(patch: SettingsPatch) {
       const settings = Settings.parse(deepMerge(world.snapshot.settings, patch));

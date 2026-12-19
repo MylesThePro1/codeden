@@ -2,9 +2,11 @@ import {
   Artifact,
   Automation,
   type AutomationRun,
+  GroupMemoryEntry,
   InboxItem,
   type ItemRecord,
   inboxAttempts,
+  MemoryEntry,
   Project,
   Session,
   type Thread,
@@ -17,6 +19,8 @@ import type {
   automations,
   inboxItems,
   items,
+  memoryEntries,
+  projectGroupMemoryEntries,
   projects,
   sessions,
   threads,
@@ -29,6 +33,7 @@ type ProjectRow = typeof projects.$inferSelect;
 type SessionRow = typeof sessions.$inferSelect;
 type InboxRow = typeof inboxItems.$inferSelect;
 type RunRow = typeof automationRuns.$inferSelect;
+type MemoryRow = typeof memoryEntries.$inferSelect;
 type AutomationRow = typeof automations.$inferSelect;
 
 export function projectToRow(p: Project): ProjectRow {
@@ -54,11 +59,14 @@ export function projectToRow(p: Project): ProjectRow {
     agentCiEnv: p.agentCiEnv,
     // Events written before the setting existed carry none: block, failing closed (#10).
     blockTrainingModels: p.blockTrainingModels ?? true,
+    // Events written before group sharing existed carry none: take part in both stores.
+    groupSharing: p.groupSharing ?? null,
     // Events written before the setting existed carry none: those projects run locally.
     executionBackend: p.execution?.backend ?? "local",
     pinned: p.pinned,
     sortOrder: p.sortOrder,
     github: p.kind === "github" ? p.github : null,
+    bitbucket: p.kind === "bitbucket" ? p.bitbucket : null,
     remoteWarning: p.remoteWarning ?? null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -67,14 +75,30 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, factoryLimits, remoteWarning, executionBackend, ...rest } = r;
+  const {
+    github,
+    bitbucket,
+    factoryLimits,
+    remoteWarning,
+    executionBackend,
+    groupSharing,
+    ...rest
+  } = r;
   return Project.parse({
     ...rest,
+    groupSharing: groupSharing ?? undefined,
     execution: { backend: executionBackend },
     factoryLimits: factoryLimits ?? undefined,
     ...(r.kind === "github" ? { github } : {}),
+    ...(r.kind === "bitbucket" ? { bitbucket } : {}),
     ...(remoteWarning ? { remoteWarning } : {}),
   });
+}
+
+type GroupMemoryEntryRow = typeof projectGroupMemoryEntries.$inferSelect;
+
+export function rowToGroupMemoryEntry(r: GroupMemoryEntryRow): GroupMemoryEntry {
+  return GroupMemoryEntry.parse(r.entry);
 }
 
 /** Session columns only; `usage` and `startMeta` are written separately. */
@@ -83,7 +107,10 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     ...s,
     speed: s.speed ?? null,
     planMode: s.planMode ?? false,
+    prWatch: s.prWatch ?? false,
     checks: s.checks ?? null,
+    goal: s.goal ?? null,
+    appTest: s.appTest ?? null,
     result: s.result ?? null,
     archivedAt: s.archivedAt ?? null,
     worktreeRemovedAt: s.worktreeRemovedAt ?? null,
@@ -91,6 +118,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     workspace: s.workspace ?? null,
     forkedFrom: s.forkedFrom ?? null,
     startError: s.startError ?? null,
+    limited: s.limited ?? null,
     mcpServers: s.mcpServers ?? null,
   };
 }
@@ -105,6 +133,14 @@ export function inboxToRow(i: InboxItem): InboxRow {
 
 export function rowToInbox(r: InboxRow): InboxItem {
   return InboxItem.parse(r);
+}
+
+export function memoryToRow(e: MemoryEntry): MemoryRow {
+  return { ...e, modelId: e.modelId ?? null, decidedAt: e.decidedAt ?? null };
+}
+
+export function rowToMemory(r: MemoryRow): MemoryEntry {
+  return MemoryEntry.parse(r);
 }
 
 export function automationToRow(a: Automation): AutomationRow {

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
-import { agentEnv } from "@codeden/providers";
+import { shellEnv } from "@codeden/providers";
 import { redactUrls } from "../projects/detect";
 
 const windows = process.platform === "win32";
@@ -41,10 +41,15 @@ export function listening(url: string) {
  * package manager, shell and development server it starts. */
 export class PreviewProcess {
   private child?: ChildProcess;
+  /** Whether the process it started is still running (false once it exited or was stopped). */
+  get alive(): boolean {
+    const child = this.child;
+    return child !== undefined && child.exitCode === null && child.signalCode === null;
+  }
   run(cwd: string, command: string, output: (s: string) => void) {
     const child = spawn(command, {
       cwd,
-      env: agentEnv({
+      env: shellEnv({
         BROWSER: "none",
         NO_COLOR: "1",
         HOST: "127.0.0.1",
@@ -83,7 +88,7 @@ export class PreviewProcess {
         process.kill(-pid, "SIGTERM");
       } catch {}
     }
-    await Promise.race([closed, delay(2500, undefined, { ref: false })]);
+    await Promise.race([closed, delay(10_000, undefined, { ref: false })]);
     if (!windows) {
       try {
         process.kill(-pid, "SIGKILL");

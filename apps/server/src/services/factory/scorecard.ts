@@ -1,6 +1,8 @@
 import type {
   FactoryItem,
   FactoryItemCost,
+  FactoryModelScoreRow,
+  FactoryModelScores,
   FactoryScorecard,
   FactoryScorecardRow,
   ScorecardAgent,
@@ -223,4 +225,168 @@ export async function buildScorecard(
   );
   const costs = await itemCosts(ctx, projectId, project.factoryLimits, counted);
   return scorecard(projectId, counted, { models, costs }, now, days);
+}
+
+interface ModelTally {
+  agent: ScorecardAgent | null;
+  accepted: number;
+  sentBack: number;
+  failed: number;
+  reviseRounds: number;
+  projectIds: Set<string>;
+}
+
+function modelTally(rows: Map<string, ModelTally>, agent: ScorecardAgent | null): ModelTally {
+  const key = JSON.stringify(agent);
+  let row = rows.get(key);
+  if (!row) {
+    row = { agent, accepted: 0, sentBack: 0, failed: 0, reviseRounds: 0, projectIds: new Set() };
+    rows.set(key, row);
+  }
+  return row;
+}
+
+/** The models projects currently choose as builders and as reviewers, seed rows for `modelScores`. */
+export interface ModelScoreChoices {
+  builders: Array<{ agent: ScorecardAgent; projectId: string }>;
+  reviewers: Array<{ agent: ScorecardAgent; projectId: string }>;
+}
+
+/**
+ * The Control page's model scores (#35): the scorecard's outcomes over `items` from every
+ * project, builder and reviewer kept separate, with no second tracking pipeline — the same
+ * `scorecardOutcome`, models and revise rounds the per-project scorecard counts. Accepted
+ * merges needed no revise round and were not reverted; sent back merges merged only after
+ * revise rounds or were reverted; failed is failed as the scorecard counts it. `choices`
+ * seeds a row for each model a project's settings currently choose, so one with no finished
+ * work in the window is present with `finished` 0 (no data), not absent or read as a row of
+ * work with no failures.
+ *
+ * `resolveModel` canonicalizes a model id through the provider's catalog (an alias and the
+ * full id it runs are one model). It is applied to both sides — the model a session reported
+ * and the model a project's settings choose — so alias variants of one model never split
+ * into two rows or duplicate a choice as a no-data row. The default leaves ids as reported.
+ */
+export function modelScores(
+  items: FactoryItem[],
+  models: ReadonlyMap<string, string | null>,
+  now: Date,
+  days: ScorecardDays,
+  choices: ModelScoreChoices = { builders: [], reviewers: [] },
+  resolveModel: (provider: string, model: string | null) => string | null = (_provider, model) =>
+    model,
+): FactoryModelScores {
+  const end = now.getTime();
+  const since = end - days * DAY_MS;
+  const canonical = (a: ScorecardAgent | null): ScorecardAgent | null =>
+    a ? { ...a, model: resolveModel(a.provider, a.model) } : a;
+  const builders = new Map<string, ModelTally>();
+  const reviewers = new Map<string, ModelTally>();
+  for (const c of choices.builders)
+    modelTally(builders, canonical(c.agent)).projectIds.add(c.projectId);
+  for (const c of choices.reviewers)
+    modelTally(reviewers, canonical(c.agent)).projectIds.add(c.projectId);
+  let finished = 0;
+  for (const item of items) {
+    const outcome = scorecardOutcome(item, since, end);
+    if (!outcome) continue;
+    finished++;
+    const rows = [
+      modelTally(builders, canonical(agent(item.builderProvider, item.builderSessionId, models))),
+      modelTally(
+        reviewers,
+        canonical(agent(item.reviewerProvider, item.reviewerSessionId, models)),
+      ),
+    ];
+    for (const row of rows) {
+      row.reviseRounds += item.attempts;
+      row.projectIds.add(item.projectId);
+      if (outcome === "failed") row.failed++;
+      else if (item.attempts === 0 && revertedAt(item) === null) row.accepted++;
+      else row.sentBack++;
+    }
+  }
+  const toRows = (rows: Map<string, ModelTally>): FactoryModelScoreRow[] =>
+    [...rows.values()]
+      .map((r) => ({
+        agent: r.agent,
+        finished: r.accepted + r.sentBack + r.failed,
+        accepted: r.accepted,
+        sentBack: r.sentBack,
+        failed: r.failed,
+        reviseRounds: r.reviseRounds,
+        projectIds: [...r.projectIds].sort(),
+      }))
+      .sort((a, b) => {
+        const ka = JSON.stringify(a.agent);
+        const kb = JSON.stringify(b.agent);
+        return (
+          b.finished - a.finished || b.accepted - a.accepted || (ka < kb ? -1 : ka > kb ? 1 : 0)
+        );
+      });
+  return {
+    days,
+    since: new Date(since).toISOString(),
+    finished,
+    builders: toRows(builders),
+    reviewers: toRows(reviewers),
+  };
+}
+
+/**
+ * `GET /api/factory/model-scores`: every non-archived project's counted items and the models
+ * of their builder and reviewer sessions (looked up by id, as `buildScorecard`), plus the
+ * builder and reviewer models each project's saved tuning currently chooses — the primary
+ * choice and the fallback models new work may start on — so a chosen model with no finished
+ * work in the window still has a row to read as no data. Archived projects are excluded, as
+ * they are from the snapshot the Control page reads its project names from: their ids would
+ * otherwise surface with no name to show.
+ */
+export function buildModelScores(
+  ctx: Pick<FactoryContext, "projects" | "now" | "store" | "repo" | "sessions">,
+  days: ScorecardDays,
+): FactoryModelScores {
+  const projects = ctx.projects.list();
+  const now = ctx.now();
+  const end = now.getTime();
+  const since = end - days * DAY_MS;
+  const counted: FactoryItem[] = [];
+  const choices: ModelScoreChoices = { builders: [], reviewers: [] };
+  for (const project of projects) {
+    counted.push(
+      ...ctx.store.items(project.id).filter((i) => scorecardOutcome(i, since, end) !== null),
+    );
+    const tuning = ctx.store.loop(project.id)?.tuning;
+    if (!tuning) continue;
+    const builder = (agentFields: ScorecardAgent) =>
+      choices.builders.push({ agent: agentFields, projectId: project.id });
+    const reviewer = (agentFields: ScorecardAgent) =>
+      choices.reviewers.push({ agent: agentFields, projectId: project.id });
+    if (tuning.builderProvider !== "auto")
+      builder({ provider: tuning.builderProvider, model: tuning.builderModel });
+    if (tuning.docsBuilderProvider)
+      builder({ provider: tuning.docsBuilderProvider, model: tuning.docsBuilderModel });
+    for (const m of tuning.builderModels) builder({ provider: m.provider, model: m.model });
+    if (tuning.reviewerProvider !== "auto")
+      reviewer({ provider: tuning.reviewerProvider, model: tuning.reviewerModel });
+    for (const m of tuning.reviewerModels) reviewer({ provider: m.provider, model: m.model });
+  }
+  const models = ctx.repo.modelsOf(
+    counted.flatMap((i) => [i.builderSessionId, i.reviewerSessionId].filter((id) => id !== null)),
+  );
+  // One model, whichever id names it: a catalog entry's alias and the full id it runs
+  // (`opus` and `claude-opus-4-5`) canonicalize to the full id, on the session side and the
+  // choice side alike (`modelScores`), so the variants never split into two rows.
+  const catalogs = new Map<string, ReturnType<FactoryContext["sessions"]["models"]>>();
+  const resolveModel = (provider: string, model: string | null): string | null => {
+    if (!model) return model;
+    let list = catalogs.get(provider);
+    if (!list) {
+      list = ctx.sessions.models(provider);
+      catalogs.set(provider, list);
+    }
+    const entry = list.find((m) => m.id === model) ?? list.find((m) => m.resolvedId === model);
+    return entry ? (entry.resolvedId ?? entry.id) : model;
+  };
+  return modelScores(counted, models, now, days, choices, resolveModel);
 }

@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import type { GithubState } from "@/lib/api/feature-apis";
-import { ago } from "@/lib/format";
+import { ago, until } from "@/lib/format";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ChecksBadge, GithubUnavailable, LabelChip, ReviewDecisionBadge } from "./github-bits";
@@ -19,7 +19,16 @@ import { CheckRemoteButton, RemoteWarningBanner } from "./remote-check";
 
 const STATES: GithubState[] = ["open", "closed", "all"];
 
-function PrRow({ pr, onOpen }: { pr: GithubPr; onOpen: () => void }) {
+function PrRow({
+  pr,
+  onOpen,
+  staleSince,
+}: {
+  pr: GithubPr;
+  onOpen: () => void;
+  /** Set while sync is rate-limited: the row's badges are frozen at this sync, not live. */
+  staleSince?: string | null;
+}) {
   return (
     <button
       type="button"
@@ -32,6 +41,7 @@ function PrRow({ pr, onOpen }: { pr: GithubPr; onOpen: () => void }) {
         <span className="block truncate text-[13px] font-medium">{pr.title}</span>
         <span className="block truncate text-3xs text-muted-foreground">
           {pr.author ?? "unknown"} · {pr.headBranch} · updated {ago(pr.updatedAt)}
+          {staleSince && <span data-testid="github-pr-stale"> · stale since {staleSince}</span>}
         </span>
       </span>
       <ReviewDecisionBadge decision={pr.reviewDecision} />
@@ -101,22 +111,27 @@ function ListBox({ children, empty }: { children: React.ReactNode[]; empty: stri
   );
 }
 
-/** Project GitHub tab (§9): pull requests and issues with labels, status and checks. */
+/**
+ * Project forge tab (§9): pull requests and issues with labels, status and checks. GitHub is
+ * the full flow; Bitbucket shares the read-only projections (its PR rows open on Bitbucket,
+ * whose details and writes are Phase 2).
+ */
 export function ProjectGithub({ project }: { project: Project }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [state, setState] = useState<GithubState>("open");
   const [openPr, setOpenPr] = useState<GithubPr | null>(null);
-  const github = project.kind === "github";
+  const forge = project.kind === "github" || project.kind === "bitbucket";
+  const bitbucket = project.kind === "bitbucket";
   const prs = useQuery({
     queryKey: ["github", "prs", project.id, state],
     queryFn: () => client.github.prs(project.id, state),
-    enabled: github,
+    enabled: forge,
   });
   const issues = useQuery({
     queryKey: ["github", "issues", project.id, state],
     queryFn: () => client.github.issues(project.id, state),
-    enabled: github,
+    enabled: forge,
   });
   const sync = useMutation({
     mutationFn: () => client.github.sync(project.id),
@@ -124,16 +139,44 @@ export function ProjectGithub({ project }: { project: Project }) {
     onError: (e) => toast.error("Sync failed", { description: e.message }),
   });
 
-  if (!github) {
+  if (!forge) {
     return <GithubUnavailable localOnly action={<CheckRemoteButton projectId={project.id} />} />;
   }
   const connection = prs.data?.connection ?? issues.data?.connection;
   if (connection && !connection.connected) return <GithubUnavailable connection={connection} />;
   const syncStatus = prs.data?.sync;
+  const lastSuccess = syncStatus?.lastSuccessfulSyncAt ?? syncStatus?.lastSyncAt ?? null;
+  const staleSince = syncStatus?.rateLimited && lastSuccess ? ago(lastSuccess) : null;
+  // The pause is held until the first successful post-reset sync, so the reset can already
+  // be in the past while the banner still shows.
+  const resetPassed = syncStatus?.rateLimitResetAt
+    ? Date.parse(syncStatus.rateLimitResetAt) <= Date.now()
+    : false;
 
   return (
     <div className="space-y-6" data-testid="project-github">
       <RemoteWarningBanner project={project} />
+      {syncStatus?.rateLimited && (
+        <p
+          className="rounded-lg border border-status-waiting/40 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="github-sync-rate-limited"
+        >
+          {resetPassed ? (
+            <>
+              GitHub rate limited — the limit reset at {syncStatus.rateLimitResetAt}, waiting for
+              the first successful sync since.
+            </>
+          ) : (
+            <>
+              GitHub rate limited — sync paused until{" "}
+              {syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "the reset"}
+              {syncStatus.rateLimitResetAt && ` (${syncStatus.rateLimitResetAt})`}.
+            </>
+          )}{" "}
+          {lastSuccess && <>Last successful sync {ago(lastSuccess)}. </>}PR state below is from that
+          sync and may be stale.
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card/50 p-0.5 text-xs">
           {STATES.map((s) => (
@@ -151,11 +194,15 @@ export function ProjectGithub({ project }: { project: Project }) {
           ))}
         </div>
         <span className="ml-auto text-3xs text-muted-foreground">
-          {syncStatus?.lastError
-            ? `Sync error: ${syncStatus.lastError}`
-            : syncStatus?.lastSyncAt
-              ? `Synced ${ago(syncStatus.lastSyncAt)}`
-              : "Not synced yet"}
+          {syncStatus?.rateLimited
+            ? resetPassed
+              ? "Paused — awaiting first sync after reset"
+              : `Paused until ${syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "reset"}`
+            : syncStatus?.lastError
+              ? `Sync error: ${syncStatus.lastError}`
+              : lastSuccess
+                ? `Synced ${ago(lastSuccess)}`
+                : "Not synced yet"}
         </span>
         <Button size="xs" variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}>
           <RefreshCw className={cn(sync.isPending && "animate-spin")} /> Sync
@@ -168,7 +215,12 @@ export function ProjectGithub({ project }: { project: Project }) {
         ) : (
           <ListBox empty="No pull requests.">
             {(prs.data?.prs ?? []).map((pr) => (
-              <PrRow key={pr.id} pr={pr} onOpen={() => setOpenPr(pr)} />
+              <PrRow
+                key={pr.id}
+                pr={pr}
+                onOpen={() => (bitbucket ? platform.openExternal(pr.url) : setOpenPr(pr))}
+                staleSince={staleSince}
+              />
             ))}
           </ListBox>
         )}
@@ -185,7 +237,7 @@ export function ProjectGithub({ project }: { project: Project }) {
           </ListBox>
         )}
       </section>
-      <Dialog open={Boolean(openPr)} onOpenChange={(o) => !o && setOpenPr(null)}>
+      <Dialog open={!bitbucket && Boolean(openPr)} onOpenChange={(o) => !o && setOpenPr(null)}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>Pull request #{openPr?.number}</DialogTitle>

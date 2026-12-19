@@ -21,6 +21,8 @@ const NAMES: Record<string, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  grok: "Grok Build",
+  pi: "Pi",
 };
 
 /** The id of a provider's sign-in item: one per provider. */
@@ -45,7 +47,7 @@ function signinText(session: Session, message: string): Pick<InboxItem, "title" 
     title: `${name} isn't signed in${model}${command ? `: run \`${command}\`` : ""}`,
     body: [
       `A factory session on ${name} failed to sign in: ${message}.`,
-      `New factory work skips ${sub ? `${sub} models on ${name}` : name} until its login changes; after signing in, press Check now on the factory panel to use it again at once.`,
+      `New factory work skips ${sub ? `${sub} models on ${name}` : name} until its login changes; after signing in, press Check now on the factory panel to use it again at once — Check now clears this even when detection still shows the same login.`,
     ].join(" "),
   };
 }

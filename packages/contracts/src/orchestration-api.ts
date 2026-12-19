@@ -5,6 +5,7 @@ import { AutonomyLevel, Id, ModelSpeed, ReasoningEffort } from "./common";
 import { InboxItemStatus } from "./entities/inbox";
 import { Session } from "./entities/session";
 import { UnpushedWork } from "./execution";
+import { GoalUserState, SetSessionGoal } from "./goal";
 import { UserInput } from "./input";
 import { ConflictRecord, NoticeTarget } from "./orchestration";
 import { ConflictDecision } from "./work";
@@ -109,12 +110,26 @@ export const UpdateSessionRequest = z
      */
     planMode: z.boolean().optional(),
     /**
+     * The opt-in pull-request watch (#93): while on, a change to the session's PR (checks,
+     * review, conflict, merge or close) wakes the session with a notice only. Any action the
+     * agent then takes still needs its usual approvals.
+     */
+    prWatch: z.boolean().optional(),
+    /**
      * Keep going until checks pass (§9 Project checks), from the next turn's end. Only for a
      * session with frozen checks (`Session.checks`); the commands themselves never change.
      */
     untilChecksPass: z.boolean().optional(),
     /** Automatic rounds for `untilChecksPass`. */
     checkRounds: CheckRounds.optional(),
+    /**
+     * Set a verified goal (#85) on the session: after each turn CodeDen verifies the
+     * objective against evidence and continues the session until it is met or a cap stops
+     * the loop. Replaces any goal the session has.
+     */
+    goal: SetSessionGoal.optional(),
+    /** Pause, resume (`active`) or stop (`stopped`) the session's goal (#85). */
+    goalState: GoalUserState.optional(),
     title: z.string().trim().min(1).max(200).optional(),
   })
   .refine(
@@ -124,8 +139,11 @@ export const UpdateSessionRequest = z
       r.speed !== undefined ||
       r.autonomy !== undefined ||
       r.planMode !== undefined ||
+      r.prWatch !== undefined ||
       r.untilChecksPass !== undefined ||
       r.checkRounds !== undefined ||
+      r.goal !== undefined ||
+      r.goalState !== undefined ||
       r.title !== undefined,
     { message: "Nothing to change" },
   );

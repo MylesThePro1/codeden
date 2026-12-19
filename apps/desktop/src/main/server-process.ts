@@ -6,6 +6,17 @@ import { dirname } from "node:path";
 const LOG_LIMIT_BYTES = 5 * 1024 * 1024;
 
 /**
+ * How long the desktop server may take to report ready.
+ *
+ * A 60 s deadline killed servers that were merely slow: in released builds under translation
+ * on Apple silicon the same server took 81 s and 96 s to become ready (then stopped cleanly),
+ * and it was killed at 60.2-60.3 s on every attempt. A loaded machine can be as slow, so the
+ * deadline is 5 minutes, about 3x the worst measured start. It is a deadline, not a kill for
+ * being slow: the server is only stopped once it expires.
+ */
+export const SERVER_STARTUP_TIMEOUT_MS = 5 * 60_000;
+
+/**
  * Keep the server log from growing without bound: past `limit` it becomes `<file>.1`
  * (replacing an older one) and a fresh file starts. Never throws.
  */
@@ -56,8 +67,12 @@ export interface ServerProcessOptions {
   logFile: string;
   /** The server asks the updater to do something; answer with `send({ type: "update.done" })`. */
   onUpdateCommand: (id: string, command: DesktopUpdateCommand) => void;
-  /** How long the child can take to report readiness. Defaults to 60 seconds. */
+  /** How long the child can take to report readiness. Defaults to `SERVER_STARTUP_TIMEOUT_MS`. */
   startupTimeoutMs?: number;
+  /** Test seam: spawn the server child (defaults to `fork` from `node:child_process`). */
+  fork?: typeof fork;
+  /** Test seam: the login shell's PATH for the child (defaults to `loginShellPath`). */
+  loginPath?: () => Promise<string | undefined>;
   onExit?: (exit: ServerExit) => void;
   /** The process exited without being asked to (crash, or `codeden stop` from a terminal). */
   onUnexpectedExit: (code: number | null) => void;
@@ -82,7 +97,7 @@ export class ServerProcess {
 
   async start(): Promise<ServerReady> {
     // A Dock or Finder launch has launchd's minimal PATH: hand the server the login shell's.
-    const loginPath = await loginShellPath();
+    const loginPath = await (this.opts.loginPath ?? loginShellPath)();
     mkdirSync(dirname(this.opts.logFile), { recursive: true });
     rotateLog(this.opts.logFile);
     const out = openSync(this.opts.logFile, "a");
@@ -90,7 +105,7 @@ export class ServerProcess {
     if (this.opts.fake) args.push("--fake");
     let child: ChildProcess;
     try {
-      child = fork(this.opts.entry, args, {
+      child = (this.opts.fork ?? fork)(this.opts.entry, args, {
         stdio: ["ignore", out, out, "ipc"],
         env: {
           ...process.env,
@@ -114,10 +129,16 @@ export class ServerProcess {
         clearTimeout(deadline);
         reject(new ServerStartError(message, code));
       };
+      const timeoutMs = this.opts.startupTimeoutMs ?? SERVER_STARTUP_TIMEOUT_MS;
       const deadline = setTimeout(() => {
-        fail("The server exceeded its startup deadline");
-        child.kill("SIGKILL");
-      }, this.opts.startupTimeoutMs ?? 60_000);
+        const seconds = Math.round(timeoutMs / 1000);
+        this.opts.log(`server: no ready message after ${seconds} s; stopping it`);
+        fail(
+          `The server did not start within ${seconds} s. See ${this.opts.logFile} for what it was doing.`,
+        );
+        // Same graceful escalation as stop(): IPC shutdown, SIGTERM, then SIGKILL.
+        void this.stop({ stopRunner: false, timeoutMs: 5_000, graceMs: 2_000 });
+      }, timeoutMs);
       child.on("error", (error: NodeJS.ErrnoException) => {
         this.opts.log(`server: child process error (${error.code ?? "unknown"})`);
         if (!ready) fail("The server child process failed", error.code ?? null);
@@ -138,10 +159,10 @@ export class ServerProcess {
         }
       });
       child.once("close", (code, signal) => {
-        const reason = this.stopping
-          ? "expected"
-          : !ready
-            ? "startup"
+        const reason = !ready
+          ? "startup"
+          : this.stopping
+            ? "expected"
             : code === 0
               ? "stopped"
               : "unexpected";

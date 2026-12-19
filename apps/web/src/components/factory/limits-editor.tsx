@@ -7,7 +7,7 @@ import { DailyBudgetRow } from "./budget-fields";
 import { AdvancedSettings } from "./limits-advanced";
 import type { ReviewDraft } from "./review-tuning";
 import type { ScoutDraft } from "./scout-tuning";
-import { AdvancedToggle, FactoryGroup, FactoryRow, SwitchRow } from "./settings-rows";
+import { AdvancedToggle, FactoryGroup, FactoryRow, SELECT, SwitchRow } from "./settings-rows";
 import { SpotCheckField } from "./spot-check-tuning";
 
 /**
@@ -23,6 +23,7 @@ export type TuningDraft = AgentsDraft &
     | "maxChangedLines"
     | "maxChangedFiles"
     | "auditCommand"
+    | "projectChecks"
     | "watchTimeoutMin"
     | "maxOpenPrs"
     | "learnFromReviews"
@@ -38,6 +39,7 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     maxChangedLines: t.maxChangedLines,
     maxChangedFiles: t.maxChangedFiles,
     auditCommand: t.auditCommand,
+    projectChecks: t.projectChecks,
     reviews: t.reviews,
     maxReviewRounds: t.maxReviewRounds,
     maxFixAttempts: t.maxFixAttempts,
@@ -67,6 +69,10 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     reviewerSpeed: t.reviewerSpeed,
     reviewerEffort: t.reviewerEffort,
     reviewerFallback: t.reviewerFallback,
+    splitIssues: t.splitIssues,
+    splitGuidance: t.splitGuidance,
+    builderLabelRules: t.builderLabelRules,
+    labelClassifiers: t.labelClassifiers,
   };
 }
 
@@ -149,6 +155,30 @@ export function LimitsEditor({
           checked={limits.autoMerge}
           onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
         />
+        {tuning && onTuningChange && (
+          <FactoryRow
+            label="Split mixed issues"
+            htmlFor={`${id}-split`}
+            help="An issue with separately deliverable pieces can become one tracked issue per piece."
+            hint="Propose first (the default): the factory plans the split into typed child issues and waits for you to confirm — nothing is filed and the issue does not build until you do; rejecting keeps it whole. Split automatically files the children at once. Keep whole never splits. Only issues the factory already takes on are split, only labels a trusted person applied may steer it, and a held issue never is."
+          >
+            <select
+              id={`${id}-split`}
+              className={SELECT}
+              value={tuning.splitIssues}
+              onChange={(e) =>
+                onTuningChange({
+                  ...tuning,
+                  splitIssues: e.target.value as typeof tuning.splitIssues,
+                })
+              }
+            >
+              <option value="propose">Propose first</option>
+              <option value="auto">Split automatically</option>
+              <option value="keep">Keep whole</option>
+            </select>
+          </FactoryRow>
+        )}
         {!dark && tuning && onTuningChange && (
           <SwitchRow
             label="Approve specs before building"

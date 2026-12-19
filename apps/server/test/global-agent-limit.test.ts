@@ -75,6 +75,11 @@ beforeEach(() => {
       resolveAttachments: (i: UserInput) => i,
     },
     tokens,
+    // The shared turn limit is another line (none here): admit everything in this test.
+    turnLimit: {
+      admit: () => true,
+      release: () => undefined,
+    } as unknown as SessionServiceDeps["turnLimit"],
   } as unknown as SessionServiceDeps);
   lifecycle = new SessionLifecycle({
     db: env.db.db,

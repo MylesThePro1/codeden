@@ -43,6 +43,10 @@ const POSIX_LOGINS = [
   "~/.local/share/opencode/auth.json",
   "$XDG_DATA_HOME/opencode/auth.json",
   "~/.config/cursor/auth.json",
+  "~/.grok/auth.json",
+  "~/.local/share/kiro-cli/data.sqlite3",
+  "$XDG_DATA_HOME/kiro-cli/data.sqlite3",
+  "~/.aws/sso/cache/kiro-auth-token.json",
   "~/.config/gh/hosts.yml",
   "$XDG_CONFIG_HOME/gh/hosts.yml",
 ];
@@ -58,6 +62,9 @@ const WIN_LOGINS = [
   "C:\\Users\\me\\.claude.json",
   "$env:USERPROFILE\\.gemini\\oauth_creds.json",
   "C:\\Users\\me\\.local\\share\\opencode\\auth.json",
+  "%USERPROFILE%\\.grok\\auth.json",
+  "C:\\Users\\me\\AppData\\Local\\Kiro-Cli\\data.sqlite3",
+  "%LOCALAPPDATA%\\Kiro-Cli\\data.sqlite3",
   "C:\\Users\\me\\AppData\\Roaming\\GitHub CLI\\hosts.yml",
 ];
 

@@ -5,10 +5,14 @@ import {
   isElectronRuntime,
   powershell,
 } from "@codeden/providers";
+import { parseGlabAuthJson, parseGlabAuthText } from "../gitlab/glab";
 import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
 import { base, type CheckEnv, type CheckResult, installFix, MIN_NODE_MAJOR } from "./check-base";
 import { checkCursor } from "./check-cursor";
+import { checkGrok } from "./check-grok";
+import { checkKiro } from "./check-kiro";
+import { checkPi } from "./check-pi";
 import {
   expiresWithin,
   parseClaudeAuth,
@@ -224,6 +228,9 @@ export async function checkOpenCode({
     account: auth.providers.join(", "),
     state: "ok",
     message: `Connected: ${auth.providers.join(", ")}`,
+    // Only these sub-providers' models can run (#61); models under any other
+    // sub-provider are marked unavailable in the picker until it is connected.
+    detail: `Connected sub-providers: ${auth.providerIds.join(", ")}. Models under other sub-providers need \`opencode auth login\` first.`,
   };
 }
 
@@ -272,6 +279,42 @@ ${text.stderr}`,
     };
   }
   return { ...installed, loggedIn: true, account: auth.account, state: "ok", message: "Signed in" };
+}
+
+export async function checkGlab({ exec, locate, shell, platform }: CheckEnv): Promise<CheckResult> {
+  const tool = await lookupTool(locate, "glab", base("glab"), {
+    message: "GitLab CLI is not installed (optional)",
+    fix: installFix("glab", platform),
+  });
+  if (!tool.found) return tool.result;
+  const installed = {
+    ...base("glab"),
+    ...tool.extra,
+    installed: true,
+    version: tool.version,
+    executablePath: tool.path,
+  };
+  // glab owns GitLab auth: this reads whether a login exists, never the token itself.
+  const json = await exec(tool.path, ["auth", "status", "--all", "--output", "json"], {
+    timeoutMs: 15_000,
+  });
+  let hosts = json.code === 0 ? parseGlabAuthJson(json.stdout) : null;
+  if (!hosts) {
+    const text = await exec(tool.path, ["auth", "status", "--all"], { timeoutMs: 15_000 });
+    hosts = parseGlabAuthText(`${text.stdout}
+${text.stderr}`);
+  }
+  if (hosts.length === 0) {
+    return {
+      ...installed,
+      loggedIn: false,
+      state: "missing",
+      message: "Not signed in to GitLab",
+      fix: loginFix("glab", shell, tool.path),
+    };
+  }
+  const account = hosts.map((h) => (h.login ? `${h.login} (${h.host})` : h.host)).join(", ");
+  return { ...installed, loggedIn: true, account, state: "ok", message: "Signed in" };
 }
 
 export async function checkGit({ exec, platform }: CheckEnv): Promise<CheckResult> {
@@ -435,7 +478,11 @@ export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>
   opencode: checkOpenCode,
   cursor: checkCursor,
   antigravity: checkAntigravity,
+  grok: checkGrok,
+  kiro: checkKiro,
+  pi: checkPi,
   gh: checkGh,
+  glab: checkGlab,
   git: checkGit,
   browser: checkBrowser,
   node: checkNode,

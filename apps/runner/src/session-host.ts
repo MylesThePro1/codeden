@@ -1,11 +1,20 @@
 import { existsSync } from "node:fs";
-import type {
-  AgentEvent,
-  RunnerCommandOf,
-  RunnerEvent,
-  RunnerSessionInfo,
+import { availableParallelism, freemem } from "node:os";
+import {
+  type AgentEvent,
+  adaptiveStartBudgetMs,
+  type McpServerConfig,
+  type ProviderCapabilities,
+  type Role,
+  type RunnerCommandOf,
+  type RunnerEvent,
+  type RunnerSessionInfo,
+  type SessionOptions,
+  StartLatencyWindow,
+  startTimeoutDetail,
 } from "@codeden/contracts";
 import {
+  type ProviderAdapter,
   type ProviderRegistry,
   type ProviderSession,
   ProviderSessionError,
@@ -13,7 +22,9 @@ import {
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
+import type { LazyMcpHost } from "./mcp/lazy-host";
 import { agentSessionOptions } from "./session-env";
+import { syncSharedSkills } from "./workspace/shared-skills";
 
 export { CommandError };
 
@@ -27,15 +38,26 @@ interface Hosted {
   /** Serializes checkpoint writes for this session. */
   checkpointChain: Promise<void>;
   /** Why the session is closing, reported with its exit event. */
-  closeReason?: "stopped" | "runner_exit";
+  closeReason?: "stopped" | "runner_exit" | "rewound";
   /** A running turn was interrupted by a drain: report it as a runner restart. */
   drainInterrupted: boolean;
   /** A root turn was running when the runner started closing the session. */
   turnCutOff: boolean;
   /** `compact` asked for a compaction: the next root turn to start is it (`kind: "compact"`). */
   compactPending?: boolean;
+  /** A goal continue message (#85) is on its way: the next root turn is it (`kind: "goal"`). */
+  goalPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
+  /** Its process was released while idle (#99); the next send reopens it through resume. */
+  suspended: boolean;
+  /** When it last turned, was sent to, or was configured (idle-suspension clock, #99). */
+  lastActivityAt: number;
+  /** Idle this long before suspending (0: never), from its start options or the host default. */
+  idleSuspendMs: number;
+  /** Resolves when the pump has ended this session (a rewind waits for it before returning). */
+  done: Promise<void>;
+  resolveDone: () => void;
 }
 
 /** A steer during a compaction (the server answers the same when it knows first). */
@@ -44,7 +66,80 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /**
+   * The lazy MCP host (#92), loaded on first use (its MCP client SDK must not slow runner start),
+   * for providers with `capabilities.mcpLazyStart`: their injected stdio servers are handed to
+   * the host and reach the provider as HTTP endpoints instead, started on first tool call.
+   */
+  lazyMcp?: {
+    load: () => Promise<LazyMcpHost>;
+    peek: () => LazyMcpHost | undefined;
+    baseUrl: () => string;
+  };
+  /**
+   * Idle time after which a hosted session suspends (#99), when its start options don't say.
+   * Default 15 minutes. The server sends `SessionOptions.idleSuspendMs` per session (0 for
+   * exempt roles, from Settings), which wins.
+   */
+  idleSuspendMs?: number;
+  /** Roles never suspended when their start options don't say (default orchestrator, pm). */
+  idleSuspendExemptRoles?: readonly Role[];
+  /** How often idle sessions are checked for suspension; 0 turns the sweep off. Default 30 s. */
+  idleSuspendSweepMs?: number;
+  /**
+   * Free memory (MiB) kept in reserve on this machine (#99): below it, idle sessions suspend
+   * longest-idle first, ahead of their idle time. 0/absent turns the pressure trigger off.
+   * A function is re-read each sweep, so a pushed setting takes effect without a restart.
+   */
+  idleSuspendMemoryReserveMiB?: number | (() => number | undefined);
+  /** Free memory of this machine in bytes (tests inject a reading). Default `os.freemem()`. */
+  freeMemoryBytes?: () => number;
+  /** Runner-owned background work for a session (a running check, a #86 tree): never suspend under it. */
+  backgroundBusy?: (sessionId: string) => boolean;
+  /** Clock for idle accounting (tests). Default `Date.now`. */
+  now?: () => number;
+  /**
+   * Floor for the runner's own `openSession` budget when the server sends none (#114);
+   * tests shorten it. The budget grows with measured open latency, concurrent openings
+   * and a small core count (see `adaptiveStartBudgetMs`).
+   */
+  openTimeoutMs?: number;
 }
+
+/** Floor of the runner open budget: outlasts the serve-ready layer's worst case (#114). */
+export const RUNNER_OPEN_FLOOR_MS = 240_000;
+/** Cap of the runner open budget. */
+export const RUNNER_OPEN_CAP_MS = 480_000;
+
+/** A start still opening: cancellable, and bounded by the open budget. */
+interface Opening {
+  controller: AbortController;
+  /** Resolves when the owning `start()` has settled (success, failure or cancellation). */
+  done: Promise<void>;
+  finish: () => void;
+  /** Why it was cancelled, reported with its exit event. */
+  cancelReason?: "stopped" | "runner_exit";
+  /** The open budget ran out (its abort is the timeout's, not a caller's cancel). */
+  timedOut: boolean;
+}
+
+/** An opening start ended by its budget or by a cancel, before the adapter answered. */
+class OpeningEnded extends Error {
+  constructor(
+    readonly kind: "timeout" | "cancelled",
+    message: string,
+  ) {
+    super(message);
+    this.name = "OpeningEnded";
+  }
+}
+
+/** Idle before suspending when nothing says otherwise (#99): the Settings default's twin. */
+const DEFAULT_IDLE_SUSPEND_MS = 15 * 60_000;
+const DEFAULT_SUSPEND_EXEMPT_ROLES: readonly Role[] = ["orchestrator", "pm"];
+const IDLE_SWEEP_MS = 30_000;
+/** Provider events one session's pump handles before yielding to the rest of the event loop. */
+const PUMP_YIELD_EVERY = 64;
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -54,16 +149,51 @@ export interface SessionHostOptions {
  */
 export class SessionHost {
   private readonly sessions = new Map<string, Hosted>();
-  /** Sessions a `start` is opening, until they are hosted. */
-  private readonly opening = new Set<string>();
+  /**
+   * Sessions a `start` is opening, until they are hosted. This is not a queue: admission is
+   * bounded in one place only, the server's per-runner start slots (#114 follow-up; the
+   * runner boot queue that duplicated them is deleted). On the runner an opening start is
+   * cancellable (stop/drain/closeAll) and time-bounded, so a hung open frees its start.
+   */
+  private readonly opening = new Map<string, Opening>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
+  /** A memory reserve pushed by `runner.configure`, over the constructor's (#99). */
+  private memoryReserveMiB: number | undefined;
+  private sweeping: Promise<void> | undefined;
+  private sweepTimer: NodeJS.Timeout | undefined;
+  private readonly openFloorMs: number;
+  private readonly openLatencies = new StartLatencyWindow();
 
   constructor(
     private readonly registry: ProviderRegistry,
     private readonly emit: (event: RunnerEvent) => void,
     private readonly opts: SessionHostOptions = {},
-  ) {}
+  ) {
+    const sweepMs = opts.idleSuspendSweepMs ?? IDLE_SWEEP_MS;
+    if (sweepMs > 0) {
+      this.sweepTimer = setInterval(() => {
+        void this.suspendIdle().catch(() => undefined);
+      }, sweepMs);
+      this.sweepTimer.unref();
+    }
+    this.openFloorMs = opts.openTimeoutMs ?? RUNNER_OPEN_FLOOR_MS;
+  }
+
+  /** Stop the idle-suspension sweep (runner closing; tests). */
+  stopIdleSweep(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+  }
+
+  /** A free-memory reserve pushed by the server (#99); `undefined` keeps the constructor's. */
+  setIdleSuspendMemoryReserveMiB(mib: number | undefined): void {
+    if (mib !== undefined) this.memoryReserveMiB = mib;
+  }
+
+  private now(): number {
+    return this.opts.now?.() ?? Date.now();
+  }
 
   list(): RunnerSessionInfo[] {
     return [...this.sessions.entries()].map(([sessionId, h]) => ({
@@ -105,14 +235,46 @@ export class SessionHost {
     // A folder that isn't there (a host path sent to a sandbox, a removed worktree) is named as
     // such instead of failing later as a provider's `spawn ENOENT`.
     if (!existsSync(cmd.options.cwd)) throw cwdMissing(cmd.options.cwd);
-    this.opening.add(cmd.sessionId);
+    // Register as opening at once, so a racing second start is refused (`session_exists`)
+    // and stop/drain/closeAll can cancel this one while it opens (#114).
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const opening: Opening = { controller: new AbortController(), done, finish, timedOut: false };
+    this.opening.set(cmd.sessionId, opening);
+    // The server's remaining budget (from its boot begin) normally governs; slightly less
+    // of it here, so this runner's step/elapsed verdict lands before the server times out.
+    const budgetMs =
+      cmd.timeoutMs !== undefined
+        ? Math.max(1_000, cmd.timeoutMs - 2_000)
+        : adaptiveStartBudgetMs({
+            floorMs: this.openFloorMs,
+            capMs: RUNNER_OPEN_CAP_MS,
+            measuredP95Ms: this.openLatencies.p95(),
+            activeStarts: this.opening.size,
+            cores: availableParallelism(),
+          });
+    const began = Date.now();
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
+      await this.deliverSharedSkills(cmd, adapter.capabilities());
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options));
+        const options = await this.sessionOptions(adapter, cmd);
+        opened = await this.openWithBudget(adapter, options, opening, budgetMs, began);
       } catch (error) {
+        if (error instanceof OpeningEnded && error.kind === "cancelled") {
+          this.emit({
+            kind: "session.process",
+            sessionId: cmd.sessionId,
+            state: "exited",
+            exitCode: 0,
+            reason: opening.cancelReason ?? "stopped",
+          });
+          throw new CommandError("cancelled", error.message);
+        }
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
         // work off the provider instead of trying it again.
@@ -125,7 +287,26 @@ export class SessionHost {
         });
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
+      if (opening.controller.signal.aborted) {
+        // Cancelled in the instant the open answered: close it instead of hosting a
+        // session its caller already stopped.
+        await opened.close().catch(() => undefined);
+        this.emit({
+          kind: "session.process",
+          sessionId: cmd.sessionId,
+          state: "exited",
+          exitCode: 0,
+          reason: opening.cancelReason ?? "stopped",
+        });
+        throw new CommandError(
+          "cancelled",
+          `Opening ${cmd.sessionId} cancelled (${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })})`,
+        );
+      }
+      this.openLatencies.push(Date.now() - began);
       const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
+      let resolveDone: () => void = () => undefined;
+      const done = new Promise<void>((resolve) => (resolveDone = resolve));
       hosted = {
         providerId: cmd.providerId,
         session: opened,
@@ -136,10 +317,31 @@ export class SessionHost {
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
+        ...(cmd.input?.goalRound !== undefined ? { goalPending: true } : {}),
+        suspended: false,
+        lastActivityAt: this.now(),
+        idleSuspendMs: this.idleSuspendMsFor(cmd.options),
+        done,
+        resolveDone,
       };
+      if (opening.controller.signal.aborted) {
+        await opened.close().catch(() => undefined);
+        this.emit({
+          kind: "session.process",
+          sessionId: cmd.sessionId,
+          state: "exited",
+          exitCode: 0,
+          reason: opening.cancelReason ?? "stopped",
+        });
+        throw new CommandError(
+          "cancelled",
+          `Opening ${cmd.sessionId} cancelled (${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })})`,
+        );
+      }
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
       this.opening.delete(cmd.sessionId);
+      opening.finish();
     }
     const { session, checkpoints } = hosted;
     if (checkpoints) this.checkpoint(cmd.sessionId, hosted, undefined, true);
@@ -153,18 +355,185 @@ export class SessionHost {
     return { resumeToken: session.resumeToken() ?? null };
   }
 
+  /**
+   * Options for opening a session: the server's (with `CI=true`, see `agentSessionOptions`),
+   * with injected stdio MCP servers handed to the lazy host when the provider declares
+   * `mcpLazyStart` (#92): the provider then sees HTTP endpoints and no server process runs
+   * until a tool is actually called. HTTP servers (CodeDen's own) pass through untouched.
+   */
+  private async sessionOptions(
+    adapter: ProviderAdapter,
+    cmd: RunnerCommandOf<"session.start">,
+  ): Promise<SessionOptions> {
+    const options = agentSessionOptions(cmd.options);
+    const lazy = this.opts.lazyMcp;
+    if (!lazy || !adapter.capabilities().mcpLazyStart) return options;
+    if (!options.mcpServers.some((s) => s.transport === "stdio")) return options;
+    const host = await lazy.load();
+    const budget = adapter.capabilities().mcpOutputBudget ? undefined : Number.POSITIVE_INFINITY;
+    const base = lazy.baseUrl();
+    const mcpServers = options.mcpServers.map((server): McpServerConfig => {
+      if (server.transport === "http") return server;
+      const token = host.register(
+        options.sessionId,
+        {
+          name: server.name,
+          command: server.command,
+          args: server.args,
+          env: server.env ?? {},
+          cwd: options.cwd,
+          artifactsDir: options.artifactsDir,
+        },
+        budget,
+      );
+      return {
+        transport: "http",
+        name: server.name,
+        url: `${base}/${options.sessionId}/${encodeURIComponent(server.name)}`,
+        headers: { Authorization: `Bearer ${token}` },
+      };
+    });
+    return { ...options, mcpServers };
+  }
+
+  /**
+   * Write the session's shared skills (its project groups', #199) into the workspace before
+   * the provider reads its skills; a provider without skill folders gets none. A failure is
+   * logged and the session opens without them: shared skills never keep a session from starting.
+   */
+  private async deliverSharedSkills(
+    cmd: RunnerCommandOf<"session.start">,
+    capabilities: ProviderCapabilities,
+  ): Promise<void> {
+    const skills = cmd.options.sharedSkills;
+    if (!skills) return;
+    const dirs = capabilities.skills ? (capabilities.skillDirs ?? []) : [];
+    try {
+      const done = await syncSharedSkills(cmd.options.cwd, dirs, skills);
+      const parts = [
+        done.written.length > 0 && `written [${done.written.join(", ")}]`,
+        done.skipped.length > 0 && `project's own kept [${done.skipped.join(", ")}]`,
+        done.removed.length > 0 && `removed [${done.removed.join(", ")}]`,
+        done.blocked.length > 0 && `left alone (links) [${done.blocked.join(", ")}]`,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        this.opts.log?.(`session ${cmd.sessionId}: shared skills ${parts.join(", ")}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.opts.log?.(`session ${cmd.sessionId}: could not write shared skills: ${message}`);
+    }
+  }
+
+  /** Its suspend threshold: the start options' own, else the host default unless its role is exempt. */
+  private idleSuspendMsFor(options: RunnerCommandOf<"session.start">["options"]): number {
+    if (options.idleSuspendMs !== undefined) return options.idleSuspendMs;
+    const exempt = this.opts.idleSuspendExemptRoles ?? DEFAULT_SUSPEND_EXEMPT_ROLES;
+    if (exempt.includes(options.role)) return 0;
+    return this.opts.idleSuspendMs ?? DEFAULT_IDLE_SUSPEND_MS;
+  }
+
+  private touch(hosted: Hosted): void {
+    hosted.lastActivityAt = this.now();
+  }
+
+  /**
+   * `openSession` under its budget: the watchdog ends the race at the deadline or on
+   * cancel even when the adapter ignores the signal, and a session that opens after
+   * either is closed instead of hosted. Adapters that honour the signal (OpenCode's
+   * serve-ready wait) stop their start-up at once.
+   */
+  private async openWithBudget(
+    adapter: ProviderAdapter,
+    options: SessionOptions,
+    opening: Opening,
+    budgetMs: number,
+    began: number,
+  ): Promise<ProviderSession> {
+    const detail = () =>
+      startTimeoutDetail({
+        step: "opening",
+        elapsedMs: Date.now() - began,
+        budgetMs,
+        attempt: 1,
+        maxAttempts: 1,
+      });
+    const sessionPromise = adapter.openSession(options, {
+      signal: opening.controller.signal,
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watchdog = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        opening.timedOut = true;
+        opening.controller.abort();
+        reject(
+          new OpeningEnded("timeout", `${detail()}; retry the start — it resumes the same session`),
+        );
+      }, budgetMs);
+      opening.controller.signal.addEventListener(
+        "abort",
+        () => {
+          if (!opening.timedOut)
+            reject(
+              new OpeningEnded("cancelled", `${detail()}; retry by starting the session again`),
+            );
+        },
+        { once: true },
+      );
+    });
+    try {
+      return await Promise.race([sessionPromise, watchdog]);
+    } catch (error) {
+      sessionPromise.then(
+        (late) => {
+          void late.close().catch(() => undefined);
+        },
+        () => undefined,
+      );
+      // The abort itself is the verdict: an adapter rejecting because its start-up was
+      // aborted reports through the same timeout/cancelled path, with its detail.
+      if (opening.controller.signal.aborted) {
+        throw opening.timedOut
+          ? new OpeningEnded(
+              "timeout",
+              `${detail()}; retry the start — it resumes the same session`,
+            )
+          : new OpeningEnded("cancelled", `${detail()}; retry by starting the session again`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Cancel every start still opening; each settles promptly (its watchdog ends the race). */
+  private async cancelOpening(reason: "stopped" | "runner_exit"): Promise<void> {
+    const openings = [...this.opening.values()];
+    for (const o of openings) {
+      o.cancelReason ??= reason;
+      o.controller.abort();
+    }
+    await Promise.all(openings.map((o) => o.done));
+  }
+
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
+    // A send reopens a suspended process through the provider's resume path (#99).
+    hosted.suspended = false;
+    this.touch(hosted);
     await hosted.checkpointChain;
-    // A message's turn is work, never a compaction.
+    // A message's turn is work, never a compaction; a goal continue turn is a goal turn.
     const compactPending = hosted.compactPending;
+    const goalPending = hosted.goalPending;
     hosted.compactPending = false;
+    hosted.goalPending = cmd.input.goalRound !== undefined;
     try {
       await hosted.session.send(cmd.input);
     } catch (error) {
       // The server queues the message behind the running turn instead of failing the session.
       if (error instanceof ProviderSessionError && error.code === "turn_running") {
         hosted.compactPending = compactPending;
+        hosted.goalPending = goalPending;
         throw new CommandError("turn_running", error.message);
       }
       throw error;
@@ -173,6 +542,7 @@ export class SessionHost {
 
   async steer(cmd: RunnerCommandOf<"session.steer">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
+    this.touch(hosted);
     const { session } = hosted;
     if (!session.steer) throw new CommandError("unsupported", "This provider cannot steer turns");
     // A compaction has no conversation turn to fold a message into (Codex refuses outright).
@@ -191,22 +561,33 @@ export class SessionHost {
   }
 
   async interrupt(sessionId: string): Promise<void> {
-    await this.get(sessionId).session.interrupt();
+    const hosted = this.get(sessionId);
+    this.touch(hosted);
+    await hosted.session.interrupt();
   }
 
   /**
    * Compact the conversation now, as a turn of its own (`capabilities.compact`). The turn it
    * starts goes out marked `kind: "compact"`, whichever provider runs it.
    */
-  async compact(sessionId: string): Promise<void> {
+  async compact(sessionId: string, focus?: string): Promise<void> {
     const hosted = this.get(sessionId);
+    // Closing for a rewind: report it as not hosted, so the server resumes the rewound copy
+    // and compacts that instead of racing the closing provider process.
+    if (hosted.state === "closing") {
+      throw new CommandError("unknown_session", `Session ${sessionId} is closing`);
+    }
     if (!hosted.session.compact) {
       throw new CommandError("unsupported", "This provider cannot compact a conversation");
     }
+    // A guided summary's focus reaches only a provider that accepts one; elsewhere the
+    // compaction is the whole conversation (the server labels it so).
+    const focused = focus && this.registry.get(hosted.providerId)?.capabilities().compactFocus;
     await hosted.checkpointChain;
+    this.touch(hosted);
     hosted.compactPending = true;
     try {
-      await hosted.session.compact();
+      await hosted.session.compact(focused ? { focus } : undefined);
     } catch (error) {
       // As for a message: the server tells the user a turn is running. Refused before it
       // started, so the next turn isn't the compaction.
@@ -228,12 +609,19 @@ export class SessionHost {
    * change them live. Checks every requested setting before applying any.
    */
   async configure(cmd: RunnerCommandOf<"session.configure">): Promise<void> {
-    const { session } = this.get(cmd.sessionId);
-    const change: { model?: string | null; effort?: typeof cmd.effort; speed?: typeof cmd.speed } =
-      {};
+    const hosted = this.get(cmd.sessionId);
+    this.touch(hosted);
+    const { session } = hosted;
+    const change: {
+      model?: string | null;
+      effort?: typeof cmd.effort;
+      speed?: typeof cmd.speed;
+      modelMayTrain?: boolean;
+    } = {};
     if (cmd.model !== undefined) change.model = cmd.model;
     if (cmd.effort !== undefined) change.effort = cmd.effort;
     if (cmd.speed !== undefined) change.speed = cmd.speed;
+    if (cmd.modelMayTrain !== undefined) change.modelMayTrain = cmd.modelMayTrain;
     const turnSettings = Object.keys(change).length > 0;
     if (turnSettings && !session.configure) {
       throw new CommandError("unsupported", "This provider cannot change turn settings live");
@@ -250,6 +638,7 @@ export class SessionHost {
   }
 
   async respond(cmd: RunnerCommandOf<"session.respond">): Promise<void> {
+    this.touch(this.get(cmd.sessionId));
     try {
       await this.get(cmd.sessionId).session.respond(cmd.requestId, cmd.response);
     } catch (error) {
@@ -262,12 +651,49 @@ export class SessionHost {
     }
   }
 
-  async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
+  /**
+   * Close the hosted session for an in-place rewind: the server has stored a rewound copy's
+   * resume token, so the next send resumes that copy (`session.send` then finds nothing hosted
+   * and the server reopens it). The exit goes out as `rewound`, leaving the CodeDen session's
+   * status alone, unlike a stop.
+   */
+  async rewind(sessionId: string): Promise<void> {
     const hosted = this.get(sessionId);
+    if (hosted.state === "running") {
+      throw new CommandError("turn_running", "A turn is running on this session");
+    }
+    hosted.closeReason = "rewound";
+    hosted.state = "closing";
+    await hosted.session.close();
+    await hosted.checkpointChain;
+    // Wait until the pump has taken the session out of the host map: the server may compact
+    // (resume the rewound copy) as soon as this command answers.
+    await Promise.race([hosted.done, sleep(10_000)]);
+  }
+
+  async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
+    const hosted = this.sessions.get(sessionId);
+    if (!hosted) {
+      // Still opening: cancel it instead of answering unknown and letting it host (#114).
+      const opening = this.opening.get(sessionId);
+      if (!opening)
+        throw new CommandError("unknown_session", `Session ${sessionId} is not running`);
+      opening.cancelReason ??= reason;
+      opening.controller.abort();
+      await opening.done;
+      return;
+    }
     if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
     hosted.closeReason ??= reason;
     hosted.state = "closing";
-    await hosted.session.close();
+    try {
+      await hosted.session.close();
+    } finally {
+      // The session's lazy MCP servers end with it (#92) even when close() fails: a host never
+      // loaded has nothing to stop, and no started server is left behind either way.
+      const lazy = this.opts.lazyMcp?.peek();
+      if (lazy) await lazy.release(sessionId).catch(() => undefined);
+    }
     await hosted.checkpointChain;
   }
 
@@ -280,6 +706,7 @@ export class SessionHost {
   }
 
   async closeAll(): Promise<void> {
+    await this.cancelOpening("runner_exit");
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.stop(id, "runner_exit").catch(() => undefined)),
     );
@@ -290,6 +717,8 @@ export class SessionHost {
    * and wait for pending checkpoints. Sessions stay open (resumable) until `closeAll`.
    */
   async drain(timeoutMs: number): Promise<void> {
+    // A start still opening is cancelled, not drained around (#114).
+    await this.cancelOpening("runner_exit");
     const deadline = Date.now() + timeoutMs;
     while (this.running > 0 && Date.now() < deadline) await sleep(100);
     const stuck = [...this.sessions.values()].filter((h) => h.state === "running");
@@ -312,6 +741,79 @@ export class SessionHost {
       await chain;
       if (this.sessions.get(sessionId)?.checkpointChain === chain) return;
     }
+  }
+
+  /**
+   * Suspend every idle session past its threshold (#99), and — while this machine's free
+   * memory is under the reserve — idle ones longest-first ahead of their threshold. A session
+   * suspends only when its provider reports it resumable, can suspend, and says it is not busy
+   * (no turn, open approval or question, running subagent or background work); a refusal leaves
+   * it hosted and the next sweep asks again. Concurrent sweeps share one run.
+   */
+  async suspendIdle(at: number = this.now()): Promise<void> {
+    this.sweeping ??= this.sweep(at).finally(() => {
+      this.sweeping = undefined;
+    });
+    return this.sweeping;
+  }
+
+  private async sweep(at: number): Promise<void> {
+    const eligible = [...this.sessions.entries()]
+      .map(([sessionId, hosted]) => ({ sessionId, hosted }))
+      .filter(({ sessionId, hosted }) => this.suspendable(sessionId, hosted))
+      .sort((a, b) => a.hosted.lastActivityAt - b.hosted.lastActivityAt);
+    for (const { hosted } of eligible) {
+      if (hosted.idleSuspendMs > 0 && at - hosted.lastActivityAt >= hosted.idleSuspendMs) {
+        await this.trySuspend(hosted);
+      }
+    }
+    const reserveMiB = this.memoryReserveMiBValue();
+    if (!reserveMiB) return;
+    const reserveBytes = reserveMiB * 1024 * 1024;
+    const free = this.opts.freeMemoryBytes ?? freemem;
+    for (const { hosted } of eligible) {
+      if (hosted.suspended || hosted.idleSuspendMs <= 0) continue;
+      if (free() >= reserveBytes) break;
+      await this.trySuspend(hosted);
+    }
+  }
+
+  /** Whether the runner may ask this session to suspend (its provider still gets the last word). */
+  private suspendable(sessionId: string, hosted: Hosted): boolean {
+    if (hosted.suspended || hosted.state !== "idle") return false;
+    if (hosted.compactPending || hosted.compactTurnId) return false;
+    if (this.opts.backgroundBusy?.(sessionId)) return false;
+    const adapter = this.registry.get(hosted.providerId);
+    if (!adapter?.capabilities().resumable) return false;
+    return typeof hosted.session.suspend === "function";
+  }
+
+  private async trySuspend(hosted: Hosted): Promise<boolean> {
+    try {
+      await hosted.session.suspend?.();
+    } catch (error) {
+      // Busy is the provider's everyday refusal; anything else is worth one log line a sweep.
+      if (!(error instanceof ProviderSessionError && error.code === "busy")) {
+        this.opts.log?.(`suspend failed for a session: ${(error as Error).message}`);
+      }
+      return false;
+    }
+    hosted.suspended = true;
+    if (hosted.state === "idle") hosted.state = "suspended";
+    if (this.sessionsHas(hosted)) hosted.lastActivityAt = this.now();
+    return true;
+  }
+
+  /** Whether this exact hosted entry is still the runner's (it didn't end while suspending). */
+  private sessionsHas(hosted: Hosted): boolean {
+    for (const current of this.sessions.values()) if (current === hosted) return true;
+    return false;
+  }
+
+  private memoryReserveMiBValue(): number | undefined {
+    if (this.memoryReserveMiB !== undefined) return this.memoryReserveMiB;
+    const reserve = this.opts.idleSuspendMemoryReserveMiB;
+    return typeof reserve === "function" ? reserve() : reserve;
   }
 
   private get(sessionId: string): Hosted {
@@ -347,12 +849,16 @@ export class SessionHost {
 
   private async pump(sessionId: string, hosted: Hosted): Promise<void> {
     try {
+      let handled = 0;
       for await (const raw of hosted.session.events) {
         const event = this.rewrite(hosted, raw);
         // Track first: a turn's end queues its checkpoint before the server hears the turn
         // ended, so anything it asks after that (`settled`) waits for that checkpoint.
         this.track(sessionId, hosted, event);
         this.emit({ kind: "agent", sessionId, event });
+        // A provider that buffered a burst would otherwise keep the loop in microtasks,
+        // starving timers, sockets and commands until it drains (#599).
+        if (++handled % PUMP_YIELD_EVERY === 0) await pumped();
       }
       await hosted.checkpointChain;
       this.emit({
@@ -375,6 +881,7 @@ export class SessionHost {
       });
     } finally {
       this.sessions.delete(sessionId);
+      hosted.resolveDone();
     }
   }
 
@@ -393,6 +900,14 @@ export class SessionHost {
       return { ...event, kind: "compact" };
     }
     if (
+      hosted.goalPending &&
+      event.type === "turn.started" &&
+      event.threadId === hosted.rootThreadId
+    ) {
+      hosted.goalPending = false;
+      return { ...event, kind: "goal" };
+    }
+    if (
       hosted.drainInterrupted &&
       event.type === "turn.interrupted" &&
       event.threadId === hosted.rootThreadId
@@ -408,13 +923,20 @@ export class SessionHost {
     }
     const onRoot = "threadId" in event && event.threadId === hosted.rootThreadId;
     if (!onRoot) return;
-    if (event.type === "turn.started" && hosted.state !== "closing") hosted.state = "running";
+    if (event.type === "turn.started" && hosted.state !== "closing") {
+      hosted.state = "running";
+      hosted.suspended = false;
+      this.touch(hosted);
+    }
     if (
       event.type === "turn.completed" ||
       event.type === "turn.failed" ||
       event.type === "turn.interrupted"
     ) {
       if (hosted.state !== "closing") hosted.state = "idle";
+      // A turn ran, so its process was up: any suspended flag from a racing sweep is stale.
+      hosted.suspended = false;
+      this.touch(hosted);
       if (hosted.compactTurnId === event.turnId) hosted.compactTurnId = undefined;
       if (hosted.checkpoints) this.checkpoint(sessionId, hosted, event.turnId);
     }

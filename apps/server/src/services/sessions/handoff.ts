@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type {
   HandoffSessionRequest,
   Project,
@@ -7,23 +6,28 @@ import type {
   UserInput,
 } from "@codeden/contracts";
 import { badRequest, conflict, type ServiceError } from "../errors";
-import type { ProjectService } from "../projects/project-service";
-import { supportedSpeed } from "../providers/model-speed";
-import { type RunnerPort, toServiceError } from "../runner-port";
+import type { RunnerPort } from "../runner-port";
 import type { UtilityService } from "../utility";
 import { freezeChecks } from "./checks";
-import type { ForkStart } from "./fork";
+import {
+  BUSY,
+  type ContinuationDeps,
+  type ContinuationPlan,
+  continuationPlan,
+  continuationSession,
+  continuationStart,
+  lastReply,
+  latestCheckpoint,
+  NOT_STARTED,
+  providerName,
+  recheckSource,
+  sourceProject,
+  TITLE_MAX,
+} from "./continuation";
 import { buildHandoffBrief, handoffTranscript } from "./handoff-brief";
-import { inheritedStarter } from "./origin";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
-import type { SessionRepo, StoredStartMeta } from "./repo";
-import { requireGitRepo } from "./start-workspace";
+import type { SessionRepo } from "./repo";
 
-const BUSY = new Set(["running", "waiting"]);
-const NOT_STARTED = new Set(["created", "queued", "starting"]);
-const TITLE_MAX = 200;
-/** Writing a checkpoint stages the whole worktree; a big one can take a while. */
-const SETTLE_TIMEOUT_MS = 120_000;
 /** Root-thread items the utility model's transcript is made from (the newest of them). */
 const TRANSCRIPT_ITEMS = 600;
 
@@ -31,17 +35,9 @@ const TRANSCRIPT_ITEMS = 600;
  * A new session that continues another one from a brief, ready to be created and launched. Its
  * first message, the brief from CodeDen, is `meta.handoffBrief`: the launcher sends it.
  */
-export interface HandoffPlan {
-  session: Session;
-  meta: StoredStartMeta;
-  start: ForkStart;
-}
+export type HandoffPlan = ContinuationPlan;
 
-export interface HandoffDeps {
-  repo: SessionRepo;
-  projects: ProjectService;
-  /** The source's runner: it holds the source's checkpoints, and the new session runs there. */
-  runner: RunnerPort;
+export interface HandoffDeps extends ContinuationDeps {
   /** Writes the brief's summary (§7.4); without it the brief quotes the source's last reply. */
   utility?: Pick<UtilityService, "handoffSummary">;
 }
@@ -108,17 +104,14 @@ export async function planHandoff(
   const turns = repo.turnCount(source.id);
   const blocker = handoffBlocker(source, turns);
   if (blocker) throw blocker;
-  const project = handoffProject(deps.projects, source);
+  const project = sourceProject(
+    deps.projects,
+    source,
+    "Only agent sessions can be handed off",
+    "fork_unsupported",
+  );
   const target = targetProvider(runner, source, req.provider);
-  const { checkpoints } = await runner
-    .request(
-      { name: "checkpoint.list", cwd: project.path, sessionId: source.id, settled: true },
-      SETTLE_TIMEOUT_MS,
-    )
-    .catch((error: unknown) => {
-      throw toServiceError(error);
-    });
-  const checkpoint = checkpoints.at(-1)?.index ?? null;
+  const checkpoint = await latestCheckpoint(runner, project, source);
   const requests = repo
     .rootItems(source, ["user_message"])
     .flatMap((i) => (i.kind === "user_message" ? [i] : []));
@@ -130,15 +123,13 @@ export async function planHandoff(
   );
   const summary = (await deps.utility?.handoffSummary(transcript).catch(() => null)) ?? null;
 
-  const now = repo.get(source.id);
-  const late = handoffBlocker(now, repo.turnCount(source.id));
-  if (late) throw late;
-  if (repo.turnCount(source.id) !== turns) {
-    throw conflict(
-      "The session ran a turn while it was being handed off. Hand it off again.",
-      "source_changed",
-    );
-  }
+  const now = recheckSource(
+    repo,
+    source.id,
+    turns,
+    handoffBlocker,
+    "The session ran a turn while it was being handed off. Hand it off again.",
+  );
   const brief = buildHandoffBrief({
     session: now,
     providerName: providerName(runner, now.provider),
@@ -173,78 +164,27 @@ export function handoffPlan(
   brief: string,
   req: HandoffSessionRequest,
 ): HandoffPlan {
-  const same = target.id === source.provider;
-  const now = new Date().toISOString();
-  const session: Session = {
-    id: randomUUID(),
-    projectId: project.id,
-    role: "agent",
-    parentSessionId: null,
-    startedBy: { kind: "user" },
-    purpose: source.purpose,
+  const session = continuationSession({
+    source,
+    project,
+    target,
+    checkpoint,
+    request: req,
+    kind: "handoff",
     workKey: source.workKey,
-    scope: source.scope,
-    progress: null,
     title: req.title ?? handoffTitle(source, target.displayName),
-    provider: target.id,
-    model: req.model ?? (same ? source.model : null),
-    effort: req.effort ?? (same ? source.effort : null),
-    speed: supportedSpeed(
-      target,
-      req.model ?? (same ? source.model : null),
-      req.speed !== undefined
-        ? req.speed
-        : same && (!req.model || req.model === source.model)
-          ? source.speed
-          : null,
-    ),
     autonomy: source.autonomy,
     planMode: source.planMode ?? false,
+    // The handoff continues the source's work and PR, so its watch setting carries over (#93).
+    prWatch: source.prWatch ?? false,
     // Read again from the project's own folder, never the source's worktree (§9 Project checks).
     checks: freezeChecks(project.path, "agent", {
       untilPass: source.checks?.untilPass,
       maxRounds: source.checks?.maxRounds,
     }),
-    status: "starting",
-    cwd: project.path,
-    worktreePath: null,
-    branch: null,
-    baseBranch: null,
-    issue: source.issue,
-    pr: null,
-    resumeToken: null,
-    // The source's checkpoint lives on its runner: the new session runs there.
-    runnerId: source.runnerId,
-    automationRunId: null,
-    rootThreadId: null,
-    forkedFrom: { sessionId: source.id, checkpoint, kind: "handoff", ...inheritedStarter(source) },
-    createdAt: now,
-    updatedAt: now,
-    endedAt: null,
-  };
-  const start: ForkStart = {
-    workspace: { mode: "worktree", baseRef: source.branch ?? undefined, fetch: false },
-    fork: {
-      baseBranch: source.baseBranch ?? project.defaultBranch ?? null,
-      ...(checkpoint === null
-        ? {}
-        : { restoreCheckpoint: { sessionId: source.id, index: checkpoint } }),
-    },
-  };
-  const input: UserInput = { text: brief, attachments: [], from: "codeden" };
-  return {
-    session,
-    start,
-    meta: {
-      workspaceMode: "worktree",
-      workspaceFallback: null,
-      forced: null,
-      queuedBehind: [],
-      forkStart: start,
-      // Kept until a start delivers it, so a first start that fails doesn't lose it.
-      handoffBrief: input,
-    },
-  };
+  });
+  const start = continuationStart(source, project, checkpoint);
+  return continuationPlan(session, start, brief);
 }
 
 /**
@@ -260,17 +200,6 @@ export function withHandoffBrief(brief: UserInput, input: UserInput | undefined)
     text: `${brief.text}\n\n## The latest message${from}\n\n${input.text}`,
     from: "codeden",
   };
-}
-
-/** The source's project, unless it is archived. */
-function handoffProject(projects: ProjectService, source: Session): Project {
-  if (!source.projectId) {
-    throw badRequest("Only agent sessions can be handed off", "fork_unsupported");
-  }
-  const project = projects.get(source.projectId);
-  if (project.archivedAt) throw badRequest("The project is archived", "project_archived");
-  requireGitRepo(project);
-  return project;
 }
 
 /**
@@ -295,18 +224,6 @@ function targetProvider(runner: RunnerPort, source: Session, id: string): Provid
     );
   }
   return target;
-}
-
-function providerName(runner: RunnerPort, id: string): string {
-  return runner.providers().find((p) => p.id === id)?.displayName ?? id;
-}
-
-function lastReply(repo: SessionRepo, session: Session): string | null {
-  const replies = repo.rootItems(session, ["assistant_message"], 5);
-  for (const item of replies.reverse()) {
-    if (item.kind === "assistant_message" && item.text.trim()) return item.text;
-  }
-  return null;
 }
 
 function latestTodos(repo: SessionRepo, session: Session) {

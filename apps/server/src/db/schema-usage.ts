@@ -1,4 +1,4 @@
-import type { Role, UsageSource } from "@codeden/contracts";
+import type { Role, TurnKind, UsageSource } from "@codeden/contracts";
 import { index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -19,6 +19,8 @@ export const usageLedger = sqliteTable(
     model: text("model").notNull(),
     role: text("role").$type<Role>().notNull(),
     source: text("source").$type<UsageSource>().notNull(),
+    /** What the turn was for (`TurnKind`): goal turns are ledgered as `goal` (#85). */
+    kind: text("kind").$type<TurnKind>().notNull().default("work"),
     automationId: text("automation_id"),
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
