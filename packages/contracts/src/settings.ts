@@ -452,6 +452,16 @@ export const Settings = z.object({
        */
       prFeedback: z.boolean().default(true),
       /**
+       * Fix merge conflicts automatically when a merge is attempted: clicking Merge on a
+       * conflicting pull request, or a merge GitHub refuses for conflicts, starts its one
+       * merge-fix session (or rejoins the session already on its branch), which merges the
+       * base branch, resolves the conflicts and pushes. Every dispatch starts an agent
+       * session, which costs provider usage like any other turn. Off: the merge is attempted
+       * as before and GitHub's refusal is shown; conflicts are resolved by hand. The
+       * factory's own conflict repair is part of its merge checks and is unaffected.
+       */
+      autoMergeFix: z.boolean().default(true),
+      /**
        * Continue an agent session by itself after a turn fails for a passing reason: an
        * overloaded API or dropped connection (after 20 s, 90 s and 5 min, then it gives up) or
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.

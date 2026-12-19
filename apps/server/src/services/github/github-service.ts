@@ -39,6 +39,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, errorMessage, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
@@ -58,6 +59,7 @@ import { type ForgeSource, forgeFor, githubForge } from "./forge";
 import { fetchPullRequests } from "./graphql";
 import * as issues from "./issues";
 import { MergeFixService, type MergeFixSessionPort } from "./merge-fix-service";
+import { mergeConflicted } from "./merge-refusal";
 import { PrFilesCache, readPrInfo, withoutPatch } from "./pr-files";
 import {
   type CreatePullRequestInput,
@@ -130,6 +132,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   baseUrl?: string;
   /** Session starter for merge-fix runs (#130); container wires the real session service. */
   mergeFixSessions?: MergeFixSessionPort;
+  /** Reads the automatic merge-fix switch (`sessions.autoMergeFix`); absent means on. */
+  settings?: Pick<SettingsStore, "get">;
   /** Poll intervals (ms): idle (default 60 s) and while a session PR is open (default 15 s). */
   idleIntervalMs?: number;
   activeIntervalMs?: number;
@@ -414,16 +418,36 @@ export class GithubService {
   /**
    * The owner's Merge click (`POST /api/prs/:id/merge`, #130): a conflicting PR starts (or
    * rejoins) its one merge-fix run instead of a doomed merge attempt; anything else merges
-   * through the normal rail. Factory/internal merges keep using {@link mergePr} directly.
+   * through the normal rail. When GitHub refuses that merge for conflicts (the base moved
+   * between the read and the call), the PR is read again and the fixer starts for it too.
+   * With `sessions.autoMergeFix` off no fixer starts and the merge is attempted as before.
+   * Factory/internal merges keep using {@link mergePr} directly.
    */
   async requestMerge(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
     const pr = await this.getPrStatus(projectId, number);
-    if (pr.state === "open" && pr.mergeable === "conflicting") {
+    if (pr.state === "open" && pr.mergeable === "conflicting" && this.autoMergeFix()) {
       const mergeFix = await this.mergeFix.requestFix(pr, req);
       return { merged: false, sha: null, mergeFix };
     }
-    return this.mergePr(prId, req);
+    try {
+      return await this.mergePr(prId, req);
+    } catch (error) {
+      // GitHub may refuse the merge over conflicts the status read did not show yet: only a
+      // fresh read that still says conflicting starts the fixer (a head that moved and is
+      // now mergeable just surfaces GitHub's error).
+      if (!this.autoMergeFix() || !mergeConflicted(error)) throw error;
+      const fresh = await this.getPrStatus(projectId, number).catch(() => null);
+      if (!fresh) throw error;
+      if (fresh.state !== "open" || fresh.mergeable !== "conflicting") throw error;
+      const mergeFix = await this.mergeFix.requestFix(fresh, req);
+      return { merged: false, sha: null, mergeFix };
+    }
+  }
+
+  /** Whether the Merge click fixes conflicts by itself (`sessions.autoMergeFix`, default on). */
+  private autoMergeFix(): boolean {
+    return this.deps.settings?.get().sessions.autoMergeFix ?? true;
   }
 
   /** A fixer session's progress report (`report_merge_fix`, #130). */

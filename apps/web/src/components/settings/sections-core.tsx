@@ -163,6 +163,16 @@ export function GeneralSettings() {
           />
         </SettingRow>
         <SettingRow
+          label="Fix merge conflicts from Merge"
+          help="When a merge is attempted and GitHub reports conflicts, start a fixer session instead of failing."
+          hint="Clicking Merge on a conflicting pull request (or a merge GitHub refuses for conflicts) starts its one fixer agent session, or rejoins the session already on its branch: it merges the base branch, resolves the conflicts, runs the checks and pushes. It never merges the pull request itself. Every dispatch starts an agent session, so it costs provider usage like any other turn. The factory's own conflict repair is part of its merge checks and is unaffected."
+        >
+          <Switch
+            checked={settings.sessions.autoMergeFix}
+            onCheckedChange={(v) => update({ sessions: { autoMergeFix: v } })}
+          />
+        </SettingRow>
+        <SettingRow
           label="Retry after passing failures"
           help="Carry on after an overloaded API, a dropped connection or a usage limit."
           hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
