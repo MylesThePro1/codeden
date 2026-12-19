@@ -489,7 +489,9 @@ describe("Pi sessions", () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: "session.updated", model: "openai/gpt-5.6" }),
     );
-    expect(events).toContainEqual(expect.objectContaining({ type: "session.updated", effort: "high" }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "session.updated", effort: "high" }),
+    );
   });
 
   it("refreshes the model list without a session", async () => {

@@ -1,5 +1,6 @@
 import type {
   AndroidToolchainResponse,
+  GameToolchainResponse,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
@@ -107,6 +108,28 @@ export function useRefreshAndroidToolchain() {
     mutationFn: () => client.getAndroidToolchain({ refresh: true }),
     onSuccess: (next: AndroidToolchainResponse) =>
       queryClient.setQueryData(androidToolchainKey, next),
+  });
+}
+
+export const gameToolchainKey = ["game-toolchain"] as const;
+
+/** Detected game engines, DCC, middleware and shader tools per project (cached probes). */
+export function useGameToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: gameToolchainKey,
+    queryFn: () => client.getGameToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the runner's cache and share the fresh answer. */
+export function useRefreshGameToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getGameToolchain({ refresh: true }),
+    onSuccess: (next: GameToolchainResponse) => queryClient.setQueryData(gameToolchainKey, next),
   });
 }
 

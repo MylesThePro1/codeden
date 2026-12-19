@@ -5,6 +5,8 @@ import {
   type CliUpdateStatus,
   CODEDEN_VERSION,
   type DiffResult,
+  type GameEngineDetection,
+  type GameToolchainReport,
   type MinecraftToolchainReport,
   READ_ALOUD_SUMMARY_MAX_CHARS,
   type SetupStatus,
@@ -63,6 +65,7 @@ type WorkbenchApi = Pick<
   | "getSetupStatus"
   | "getMinecraftToolchain"
   | "getAndroidToolchain"
+  | "getGameToolchain"
   | "getCliUpdates"
   | "installCliUpdate"
   | "getUpdates"
@@ -343,6 +346,104 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
             suggestedChecks: ready
               ? ["gradlew.bat :app:assembleDebug", "gradlew.bat :app:testDebugUnitTest"]
               : [],
+            checkedAt,
+            cached: false,
+          };
+        }),
+      });
+    },
+    getGameToolchain: (opts) => {
+      const projects = world.snapshot.projects.filter(
+        (project) => !opts?.projectId || project.id === opts.projectId,
+      );
+      const checkedAt = Date.now();
+      return delay({
+        reports: projects.map((project, index): GameToolchainReport => {
+          const ready = index === 0;
+          const engines: GameEngineDetection[] = ready
+            ? [
+                {
+                  engine: "godot",
+                  projectFiles: ["project.godot"],
+                  tool: { path: "/usr/local/bin/godot", version: "4.8.stable.official" },
+                  build: "godot-headless",
+                  reasons: [
+                    "Godot editor found (4.8.stable.official): headless import, project check, scripts and exports run.",
+                    "Export templates for the editor's version found.",
+                  ],
+                  commands: [
+                    { label: "Import assets", command: "godot --headless --path . --import" },
+                    {
+                      label: "Load the project and parse scripts and scenes",
+                      command: "godot --headless --path . --quit",
+                    },
+                  ],
+                },
+              ]
+            : [];
+          return {
+            projectId: project.id,
+            projectName: project.name,
+            dir: project.path,
+            gameBuild: ready ? "godot-headless" : "unavailable",
+            reasons: ready
+              ? (engines[0]?.reasons ?? [])
+              : ["No game engine project markers found in this folder."],
+            engines,
+            dcc: {
+              blender: ready ? { path: "/usr/local/bin/blender", version: "Blender 5.3.0" } : null,
+              reaper: null,
+            },
+            gitLfs: {
+              found: ready,
+              version: ready ? "git-lfs/3.7.1" : null,
+              attributes: ready,
+            },
+            middleware: ready
+              ? [
+                  {
+                    id: "steamworks",
+                    label: "Steamworks",
+                    kind: "networking",
+                    evidence: ["steam_appid.txt"],
+                    note: "Free SDK from Valve. The project owns its app id and credentials; CodeDen never ships them or uploads a build.",
+                  },
+                ]
+              : [],
+            shaderCompilers: ready
+              ? [
+                  {
+                    id: "glslang",
+                    label: "glslang",
+                    path: "/usr/bin/glslangValidator",
+                    version: "Glslang Version: 16.0.0",
+                  },
+                ]
+              : [],
+            profilers: [],
+            platforms: ready
+              ? [
+                  {
+                    id: "devkitpro",
+                    label: "devkitPro homebrew",
+                    projectFiles: ["Makefile"],
+                    tools: [
+                      {
+                        id: "devkitpro-root",
+                        label: "devkitPro",
+                        path: "C:\\devkitPro",
+                        version: null,
+                      },
+                    ],
+                    reasons: [
+                      "devkitPro found at C:\\devkitPro.",
+                      "Nintendo's official SDKs are NDA material and need a devkit: CodeDen can never provide them.",
+                    ],
+                    commands: [{ label: "Build (Switch)", command: "make -j" }],
+                  },
+                ]
+              : [],
+            notes: ready ? ["REAPER not found: DAW work stays manual."] : [],
             checkedAt,
             cached: false,
           };
