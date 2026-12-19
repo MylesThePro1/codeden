@@ -13,7 +13,11 @@ import {
 } from "../src/services/updates/app-dir";
 import { installAppVersion } from "../src/services/updates/installer";
 import { writeUpdateResult } from "../src/services/updates/last-result";
-import { changelogSection, fetchReleaseNotes } from "../src/services/updates/registry";
+import {
+  changelogEntries,
+  changelogSection,
+  fetchReleaseNotes,
+} from "../src/services/updates/registry";
 import { type SelfUpdateHost, UpdateService } from "../src/services/updates/service";
 
 const REGISTRY = "http://registry.test";
@@ -89,6 +93,30 @@ describe("update check (§16)", () => {
     now += 7 * 3600_000;
     await s.status();
     expect(r.calls).toHaveLength(3);
+  });
+
+  it("never offers a source checkout an older release (fork builds outrank their base)", async () => {
+    // The source baseline is the fork version the build was made from, so a mine.N copy is
+    // not offered the plain release of its base (the false "update" a mismatched baseline
+    // used to show).
+    const base = { home: tempHome(), mode: () => "notify" as const, registry: REGISTRY };
+    const mine = new UpdateService({
+      ...base,
+      fetch: registry("0.13.2").fetch,
+      current: "0.13.2-mine.1",
+    });
+    expect(await mine.status()).toMatchObject({
+      current: "0.13.2-mine.1",
+      latest: "0.13.2",
+      updateAvailable: false,
+      source: "source",
+    });
+    const next = new UpdateService({
+      ...base,
+      fetch: registry("0.13.3-mine.1").fetch,
+      current: "0.13.2-mine.1",
+    });
+    expect((await next.status()).updateAvailable).toBe(true);
   });
 
   it("is quiet when up to date, offline or off", async () => {
@@ -388,6 +416,88 @@ describe("release notes", () => {
     const none = await fetchReleaseNotes("0.9.0", sources, fetchWith(null));
     expect(none.body).toBeNull();
     expect(none.url).toContain("/releases/tag/v0.9.0");
+  });
+
+  it("parses every version section, skipping other headings and repeated versions", () => {
+    const markdown = [
+      "# Changelog",
+      "## [Unreleased]",
+      "- not a release",
+      "## [0.13.3] - 2026-12-18",
+      "### Added",
+      "- New",
+      "## 0.13.2-mine.1",
+      "- Fork",
+      "## [0.13.2] - 2026-12-13",
+      "- Base",
+      "## Not a version",
+      "- ignored",
+      "## [0.13.2] - repeated",
+      "- again",
+    ].join("\r\n");
+    expect(changelogEntries(markdown)).toEqual([
+      { version: "0.13.3", date: "2026-12-18", body: "### Added\n- New" },
+      { version: "0.13.2-mine.1", date: null, body: "- Fork" },
+      { version: "0.13.2", date: "2026-12-13", body: "- Base" },
+    ]);
+  });
+
+  it("lists every release after the running one from the changelog", async () => {
+    const changelog = [
+      "## [0.13.3] - 2026-12-18",
+      "### Added",
+      "- New",
+      "## [0.13.2-mine.1] - 2026-12-15",
+      "- Fork",
+      "## [0.13.2] - 2026-12-13",
+      "- Base",
+    ].join("\n");
+    const calls: string[] = [];
+    const scripted = (async (url: string) => {
+      calls.push(String(url));
+      return String(url).includes("CHANGELOG")
+        ? new Response(changelog)
+        : new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+    const sources = {
+      releaseApi: "http://gh.test/v{version}",
+      changelog: "http://gh.test/CHANGELOG.md",
+    };
+    const notes = await fetchReleaseNotes("0.13.3", sources, scripted, { current: "0.13.2" });
+    expect(notes.releases?.map((release) => release.version)).toEqual(["0.13.3", "0.13.2-mine.1"]);
+    expect(notes.url).toBe("http://gh.test/CHANGELOG.md");
+    expect(notes.body).toBe("### Added\n- New");
+    // The list is enough: the release API is not asked.
+    expect(calls).toEqual(["http://gh.test/CHANGELOG.md"]);
+  });
+
+  it("keeps a version's own notes when there is no list, asking each host once", async () => {
+    const changelog = "## [0.13.2] - 2026-12-13\n\n- Base\n";
+    const calls: string[] = [];
+    const scripted = (async (url: string) => {
+      calls.push(String(url));
+      return String(url).includes("CHANGELOG")
+        ? new Response(changelog)
+        : new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+    const sources = {
+      releaseApi: "http://gh.test/v{version}",
+      changelog: "http://gh.test/CHANGELOG.md",
+    };
+    // The offered version is the running one: no list, but its changelog notes stay.
+    expect(await fetchReleaseNotes("0.13.2", sources, scripted, { current: "0.13.2" })).toEqual({
+      version: "0.13.2",
+      body: "- Base",
+      url: "https://github.com/MylesThePro1/codeden/releases/tag/v0.13.2",
+    });
+    expect(calls).toEqual(["http://gh.test/v0.13.2", "http://gh.test/CHANGELOG.md"]);
+
+    // A newer version missing from the changelog falls back too, without a second changelog read.
+    calls.length = 0;
+    const missing = await fetchReleaseNotes("0.13.4", sources, scripted, { current: "0.13.2" });
+    expect(missing.releases).toBeUndefined();
+    expect(missing.body).toBeNull();
+    expect(calls).toEqual(["http://gh.test/CHANGELOG.md", "http://gh.test/v0.13.4"]);
   });
 
   it("reads this fork's releases and changelog by default, never the official ones", async () => {

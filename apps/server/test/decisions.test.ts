@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { DecisionsService } from "../src/services/decisions";
+import type { ProjectService } from "../src/services/projects/project-service";
 import { SessionLauncher } from "../src/services/sessions/launcher";
 
 function makeDb() {
@@ -22,7 +23,7 @@ const projects = {
     if (id === "p2") return { id: "p2", name: "Other", archivedAt: null };
     throw new Error("not found");
   },
-} as any;
+} as unknown as Pick<ProjectService, "list" | "get">;
 
 describe("DecisionsService", () => {
   const dirs: string[] = [];

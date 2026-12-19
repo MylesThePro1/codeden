@@ -9,6 +9,12 @@ export const listIssues = defineTool({
   description: "List this project's GitHub issues (open by default), optionally by label.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true,
+  },
   isAvailable: inGithubProject,
   input: z.object({
     state: z.enum(["open", "closed", "all"]).optional(),
@@ -30,6 +36,12 @@ export const getIssue = defineTool({
   description: "One GitHub issue of this project with its body and comments.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true,
+  },
   isAvailable: inGithubProject,
   input: z.object({ number: z.int().positive() }),
   handler: async ({ number }, { services, projectId }) =>
@@ -43,6 +55,12 @@ export const triageIssue = defineTool({
     "Record a triage decision on an issue: ready, needs_info, unsafe, out_of_scope or duplicate, with labels to add or remove and an optional comment (close: true for out of scope or duplicates). Follow the project's policy. When you can't decide, choose needs_info (ask the author the specific questions in the comment) or unsafe (it needs a human decision); don't wait on the user.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   isAvailable: inGithubProject,
   input: z.object({
     number: z.int().positive(),
@@ -63,6 +81,12 @@ export const createIssue = defineTool({
     "Create a GitHub issue in this project (for planned work: include a work key and acceptance criteria in the body).",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   isAvailable: inGithubProject,
   input: z.object({
     title: z.string().trim().min(1).max(256),

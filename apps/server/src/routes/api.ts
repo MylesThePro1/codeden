@@ -13,6 +13,7 @@ import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
+import type { RemoteAgentStore } from "../remote/store";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage, forbidden } from "../services/errors";
@@ -27,12 +28,15 @@ import { controlRoutes } from "./control";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
+import { gitlabRoutes, projectGitlabRoutes } from "./gitlab";
 import { imageRoutes } from "./images";
 import { inboxRoutes } from "./inbox";
 import { memoryRoutes } from "./memory";
+import { modelProviderRoutes } from "./model-providers";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
+import { remoteAgentRoutes } from "./remote-agents";
 import { remoteImageRoutes } from "./remote-image";
 import { routerRoutes } from "./routers";
 import { searchRoutes } from "./search";
@@ -56,6 +60,8 @@ export interface ApiContext {
   shutdown: (opts: { stopRunner: boolean }) => void;
   /** Network access (§15.1). */
   network: NetworkRouteContext;
+  /** Remote agent tokens (#176), managed from this computer only. */
+  remoteAgents: RemoteAgentStore;
   log?: (message: string) => void;
 }
 
@@ -87,10 +93,12 @@ export function createApi(ctx: ApiContext) {
       .route("/projects", projectRoutes(s))
       .route("/execution", executionRoutes(s))
       .route("/projects", projectGithubRoutes(s))
+      .route("/projects", projectGitlabRoutes(s))
       .route("/projects", projectFactoryRoutes(s))
       .route("/factory", factoryRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
+      .route("/gitlab", gitlabRoutes(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
       .route("/sessions", workbenchRoutes(s))
@@ -115,6 +123,7 @@ export function createApi(ctx: ApiContext) {
       .route("/setup", setupRoutes(s))
       .route("/providers", providerRoutes(s))
       .route("/routers", routerRoutes(s))
+      .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage))
       .route("/toolchain", toolchainRoutes(s))
       .route("/updates", updateRoutes(s))
@@ -123,6 +132,10 @@ export function createApi(ctx: ApiContext) {
       .route("/secrets", secretRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
+      .route(
+        "/remote-agents",
+        remoteAgentRoutes({ store: ctx.remoteAgents, network: ctx.network.network }),
+      )
       .route("/", fileRoutes(s))
       .get("/settings", (c) => c.json(s.settings.get()))
       .patch("/settings", async (c) => {
@@ -154,6 +167,18 @@ export function createApi(ctx: ApiContext) {
           }
         }
         const before = s.settings.get().providers;
+        // A registered ACP agent's id is a provider id: never one a provider already has.
+        const nextAcpAgents = patch.providers?.acpAgents;
+        if (nextAcpAgents !== undefined) {
+          const taken = new Set(s.runner.providers().map((p) => p.id));
+          for (const agent of nextAcpAgents) {
+            if (!before.acpAgents.some((a) => a.id === agent.id) && taken.has(agent.id))
+              throw badRequest(
+                `"${agent.id}" is already a provider id. Pick another id for this ACP agent.`,
+                "provider_id_taken",
+              );
+          }
+        }
         // Ordered models are checked against what the runner lists now (full ids stored, a
         // bare name matched to the one it can only mean, or refused with suggestions): each
         // role's list, and every project's own lists. A provider the runner doesn't have
@@ -218,6 +243,15 @@ export function createApi(ctx: ApiContext) {
           return c.json({ error: { code: "invalid_settings", message: String(error) } }, 400);
         }
         s.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
+        // ACP agents changed: every runner registers, updates or removes them before the
+        // response, so a following detection or session start already sees them.
+        if (nextAcpAgents !== undefined) {
+          try {
+            await s.runners.configureAcpAgents?.(settings.providers.acpAgents);
+          } catch {
+            // A runner that is away gets the list at its next handshake.
+          }
+        }
         if (patch.imageGeneration) s.images.invalidate();
         // More (or fewer) shared turn slots: waiting turns start, or the line reads the new limit.
         if (patch.sessions?.maxActiveTurns !== undefined) s.sessions.turnLimitChanged();

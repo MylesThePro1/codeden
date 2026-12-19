@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { AcpAgentSettings } from "./acp-agents";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
 import { IncomeGoal } from "./income-goal";
 import { MemoryFlushSettings } from "./memory";
+import { TaskRoutingSettings } from "./model-providers";
 import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
 import { TokenSaverSettings } from "./token-saver";
@@ -161,6 +163,16 @@ export const Settings = z.object({
       default: AutonomyLevel.default("auto"),
     })
     .prefault({}),
+  /**
+   * Gitea/Forgejo instances whose remotes count as forge projects (§9), besides the public
+   * instances CodeDen knows (`gitea.com`, `codeberg.org`). Entries are URL authorities:
+   * `git.example.com`, or `git.example.com:3000` for a non-default port.
+   */
+  gitea: z
+    .object({
+      hosts: z.array(z.string().trim().min(1)).default([]),
+    })
+    .prefault({}),
   providers: z
     .object({
       orchestrator: RoleDefaults.prefault({}),
@@ -188,6 +200,25 @@ export const Settings = z.object({
        * them, and starting a session on one is refused. Sessions already on one keep working.
        */
       disabled: z.array(ProviderId).default([]),
+      /** The Models.dev catalog used to suggest models for a provider. */
+      catalog: z
+        .object({
+          url: z.url().default("https://models.dev/api.json"),
+          /** How old the cached catalog may be before it is labelled stale (refreshed on request). */
+          ttlHours: z.int().min(1).max(720).default(24),
+        })
+        .prefault({}),
+      /**
+       * Routing by task complexity (design shape): rules that name a full model for a kind of
+       * task. Nothing routes yet; when it does, it must use an existing rail with bounded cost.
+       */
+      taskRouting: TaskRoutingSettings,
+      /**
+       * ACP agents the user registered (Settings → Providers): each one appears as a provider
+       * driven by CodeDen's generic ACP client. Only command lines and env var names are here;
+       * their values live in the OS keychain (`AcpAgentSetting`).
+       */
+      acpAgents: AcpAgentSettings.default([]),
       /**
        * A project's own ordered model lists, by project id: they replace the role's list for
        * that project's sessions (the orchestrator has none: it belongs to no project).

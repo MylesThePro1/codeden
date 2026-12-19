@@ -67,6 +67,8 @@ export function homePaths(home: string) {
     token: join(home, "install-token"),
     /** Network access switch, password hash and remote sessions (§15.1). */
     remoteAccess: join(home, "remote-access.json"),
+    /** Remote agent tokens (handed to external agents, #176): their hashes only. */
+    remoteAgents: join(home, "remote-agents.json"),
     /** Failed remote sign-ins (address and time, never the password). */
     remoteAccessLog: join(home, "logs", "remote-access.log"),
     serverLock: join(home, "server.json"),

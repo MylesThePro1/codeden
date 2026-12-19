@@ -8,6 +8,7 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { SharedSkillFile } from "./group-sharing";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 
 /**
@@ -43,6 +44,12 @@ export const ProviderCapabilities = z.object({
   /** MCP servers can be injected (required for CodeDen tools). */
   mcp: z.boolean(),
   skills: z.boolean(),
+  /**
+   * Where the provider finds a project's skills, relative to the working directory, one folder
+   * per skill (`<dir>/<name>/SKILL.md`), such as `.claude/skills`. The runner writes a session's
+   * `SessionOptions.sharedSkills` there. Absent or empty: shared skills can't be delivered.
+   */
+  skillDirs: z.array(z.string().min(1)).optional(),
   /**
    * An autonomy change reaches a running turn from its next tool call. When false (or absent),
    * a running turn keeps its autonomy and the change applies from the next turn.
@@ -463,6 +470,14 @@ export const SessionOptions = z.object({
    */
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
+  /**
+   * Skills the session gets besides the project's own: its project groups' (see
+   * `ProjectGroup.sharing`). Before the provider opens, the runner writes each one into the
+   * provider's `capabilities.skillDirs` in `cwd`, skipping a name the workspace already has a
+   * skill for (the project's wins), and removes the copies it wrote earlier that are no longer
+   * listed.
+   */
+  sharedSkills: z.array(SharedSkillFile).max(50).optional(),
   /** Extra env vars for the agent process (CodeDen secrets are never included). */
   env: z.record(z.string(), z.string()).optional(),
   /**
@@ -534,11 +549,18 @@ export const RuntimeResponse = z.discriminatedUnion("kind", [
     message: z.string().optional(),
     /** Who decided; default the user. CodeDen's own decisions are recorded as `policy`. */
     decidedBy: ApprovalDecider.optional(),
+    /**
+     * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+     * Recorded in the inbox resolution and the audit trail; the agent never sees it.
+     */
+    actor: z.string().min(1).max(100).optional(),
   }),
   z.object({
     kind: z.literal("answer"),
     /** Selected option labels and/or free text, keyed by question id. */
     answers: z.record(z.string(), z.array(z.string())),
+    /** The token label that answered, for a remote agent (#176); recorded like an approval's. */
+    actor: z.string().min(1).max(100).optional(),
   }),
   /** Withdraw the request (session stopping, request superseded). */
   z.object({ kind: z.literal("cancel") }),

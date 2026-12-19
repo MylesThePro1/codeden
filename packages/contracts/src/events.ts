@@ -24,9 +24,11 @@ import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
 import { GoalVerdict, SessionGoal } from "./goal";
+import { GroupMemoryEntry } from "./group-sharing";
 import { MemoryEntry } from "./memory";
 import { ConflictRecord, Notice } from "./orchestration";
 import { ProjectGroup } from "./project-groups";
+import { RemoteAgentAudit } from "./remote-agents";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { SendOnceBatch } from "./send-once";
@@ -182,6 +184,12 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   ),
   /** The goal could not be verified (no usable verdict, or a data-policy refusal) (#85). */
   globalEvent("goal.failed", z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() })),
+  /**
+   * A remote agent token took a state-changing action (#176): an approval or question
+   * resolved, a message sent. `actor` is the token's label; the inbox item's own
+   * resolution carries it too. Audit only, nothing projects from it.
+   */
+  globalEvent("remote_agent.action", RemoteAgentAudit),
   /** A queued message's text was edited before delivery; its attachments stay. */
   globalEvent(
     "message.edited",
@@ -208,6 +216,13 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("project_group.updated", z.object({ group: ProjectGroup })),
   /** A project group was deleted; its projects, their work and history are untouched. */
   globalEvent("project_group.deleted", z.object({ groupId: Id })),
+  /**
+   * A group memory entry was staged, edited, shared or rejected (#199): the whole entry as it
+   * now is. Organisation and sharing only: no project, session or model reads it on its own.
+   */
+  globalEvent("project_group.memory_entry_changed", z.object({ entry: GroupMemoryEntry })),
+  /** A group memory entry was deleted (#199), with its group for the projection. */
+  globalEvent("project_group.memory_entry_deleted", z.object({ groupId: Id, entryId: Id })),
   /** A runner terminal exited. */
   globalEvent("pty.exited", z.object({ ptyId: PtyId, exitCode: z.int().nullable() })),
   /**

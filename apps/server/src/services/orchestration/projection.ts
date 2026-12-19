@@ -1,6 +1,12 @@
 import type { EventOf } from "@codeden/contracts";
 import { eq, inArray } from "drizzle-orm";
-import { conflicts, notices, projectGroups, sendOnceBatches } from "../../db/schema-orchestration";
+import {
+  conflicts,
+  notices,
+  projectGroupMemoryEntries,
+  projectGroups,
+  sendOnceBatches,
+} from "../../db/schema-orchestration";
 import type { Tx } from "../../events/projection-db";
 
 type OrchestrationEvent = EventOf<
@@ -12,6 +18,8 @@ type OrchestrationEvent = EventOf<
   | "project_group.created"
   | "project_group.updated"
   | "project_group.deleted"
+  | "project_group.memory_entry_changed"
+  | "project_group.memory_entry_deleted"
 >;
 
 /** Project orchestration events (§8) inside the append transaction, so they can be rebuilt. */
@@ -101,8 +109,33 @@ export function applyOrchestrationProjection(tx: Tx, e: OrchestrationEvent): voi
       return;
     }
     case "project_group.deleted":
-      // Only the group row goes: its projects, sessions and history are untouched.
+      // The group and its shared memory go: its projects, sessions and history are untouched.
       tx.delete(projectGroups).where(eq(projectGroups.id, e.payload.groupId)).run();
+      tx.delete(projectGroupMemoryEntries)
+        .where(eq(projectGroupMemoryEntries.groupId, e.payload.groupId))
+        .run();
+      return;
+    case "project_group.memory_entry_changed": {
+      const { entry } = e.payload;
+      const row = {
+        id: entry.id,
+        groupId: entry.groupId,
+        sourceProjectId: entry.sourceProjectId,
+        state: entry.state,
+        entry,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+      };
+      tx.insert(projectGroupMemoryEntries)
+        .values(row)
+        .onConflictDoUpdate({ target: projectGroupMemoryEntries.id, set: row })
+        .run();
+      return;
+    }
+    case "project_group.memory_entry_deleted":
+      tx.delete(projectGroupMemoryEntries)
+        .where(eq(projectGroupMemoryEntries.id, e.payload.entryId))
+        .run();
       return;
   }
 }

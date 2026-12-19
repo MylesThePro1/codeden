@@ -2,12 +2,14 @@
  * @codeden/contracts: the shared, zod-typed language of CodeDen.
  * Everything that crosses a process or network boundary is defined here first.
  */
+export * from "./acp-agents";
 export * from "./agent-config";
 export * from "./agent-config-hooks";
 export * from "./agent-config-loaded";
 export * from "./agent-config-mcp-test";
 export * from "./agent-config-skills";
 export * from "./agent-events";
+export * from "./android-toolchain";
 export * from "./api";
 export * from "./app-test";
 export * from "./automations-api";
@@ -46,8 +48,11 @@ export * from "./factory-scorecard";
 export * from "./factory-spot-checks";
 export * from "./factory-step-times";
 export * from "./form-answers";
+export * from "./game-toolchain";
 export * from "./github";
+export * from "./gitlab";
 export * from "./goal";
+export * from "./group-sharing";
 export * from "./hook-output";
 export * from "./hooks";
 export * from "./images-api";
@@ -57,6 +62,7 @@ export * from "./items";
 export * from "./mcp-status";
 export * from "./memory";
 export * from "./merge-fix";
+export * from "./model-providers";
 export * from "./network";
 export * from "./orchestration";
 export * from "./orchestration-api";
@@ -70,6 +76,7 @@ export * from "./projects-api";
 export * from "./provider";
 export * from "./provider-history";
 export * from "./redact";
+export * from "./remote-agents";
 export * from "./routers";
 export * from "./runner/browser";
 export * from "./runner/browser-forms";

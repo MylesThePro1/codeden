@@ -77,6 +77,23 @@ describe("SettingsStore with a broken settings.json", () => {
     expect(onDisk()).toEqual(Settings.parse({}));
   });
 
+  it("does not rewrite a file the schema refuses, worktree policy included", () => {
+    const original = `${JSON.stringify(
+      {
+        appearance: { theme: "purple" },
+        worktrees: { cleanup: false, afterDays: 30 },
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(file, original);
+
+    new SettingsStore(file);
+
+    expect(backups()).toHaveLength(1);
+    expect(backupText()).toBe(original);
+  });
+
   it("starts a missing file from defaults with no copy and no reset", () => {
     const store = new SettingsStore(file);
     expect(store.get()).toEqual(Settings.parse({}));

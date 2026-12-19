@@ -1,6 +1,7 @@
 import {
   checkTimeoutMs,
   isActiveSession,
+  isGameCheck,
   isMinecraftCheck,
   type ProjectCheck,
   type RunnerCommandResult,
@@ -137,7 +138,9 @@ export function runnerCheck(
           cwd: settled.session.cwd,
           ...(isMinecraftCheck(check)
             ? { minecraft: check.minecraft }
-            : { command: check.command }),
+            : isGameCheck(check)
+              ? { game: check.game }
+              : { command: check.command }),
           timeoutMs,
         },
         timeoutMs + CHECK_RUN_MARGIN_MS,

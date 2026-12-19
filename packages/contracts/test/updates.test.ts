@@ -7,6 +7,7 @@ import {
   defaultSettings,
   isNewerVersion,
   ReleaseNotes,
+  releaseRange,
   ServerToClientMessage,
   Settings,
   UpdateInstallRequest,
@@ -112,6 +113,37 @@ describe("update check", () => {
     });
   });
 
+  it("selects the releases between the running and offered versions, newest first", () => {
+    const entries = [
+      "0.13.1",
+      "0.13.2",
+      "0.13.2-mine.1",
+      "0.13.2-mine.2",
+      "0.13.3",
+      "0.13.3-mine.1",
+      "0.14.0",
+    ].map((version) => ({ version }));
+    const versions = (from: string, to: string) =>
+      releaseRange(entries, from, to).map((entry) => entry.version);
+
+    // The running version is left out, the offered one included, mine builds in order.
+    expect(versions("0.13.2", "0.13.3-mine.1")).toEqual([
+      "0.13.3-mine.1",
+      "0.13.3",
+      "0.13.2-mine.2",
+      "0.13.2-mine.1",
+    ]);
+    // `mine.N` outranks the plain release of its base, so a fork build sees the next one.
+    expect(versions("0.13.2-mine.1", "0.13.2-mine.2")).toEqual(["0.13.2-mine.2"]);
+    expect(versions("0.13.2", "0.13.2")).toEqual([]);
+    expect(versions("0.13.2", "0.13.2-mine.1")).toEqual(["0.13.2-mine.1"]);
+    expect(versions("0.13.1", "0.13.2")).toEqual(["0.13.2"]);
+    // Nothing newer than the offered version, even when the running one is older.
+    expect(versions("0.13.1", "0.13.1")).toEqual([]);
+    // An unknown running version lists everything up to the offered one.
+    expect(versions("unknown", "0.13.2")).toEqual(["0.13.2", "0.13.1"]);
+  });
+
   it("orders prerelease identifiers like semver", () => {
     expect(compareVersions("1.0.0-beta.2", "1.0.0-beta.10")).toBeLessThan(0);
     expect(compareVersions("1.0.0-alpha", "1.0.0-alpha.1")).toBeLessThan(0);
@@ -140,6 +172,14 @@ describe("update check", () => {
     });
     const notes = { version: "0.2.0", body: "## Added", url: "https://example.test/v0.2.0" };
     expect(ReleaseNotes.parse(notes)).toEqual(notes);
+    const listed = {
+      ...notes,
+      releases: [
+        { version: "0.2.0", date: "2026-11-20", body: "## Added" },
+        { version: "0.1.1", date: null, body: "- Fixed" },
+      ],
+    };
+    expect(ReleaseNotes.parse(JSON.parse(JSON.stringify(listed)))).toEqual(listed);
     const pointer = { version: "0.2.0", previous: "0.1.0", updatedAt: "2026-11-07T10:00:00Z" };
     expect(AppPointer.parse(JSON.parse(JSON.stringify(pointer)))).toEqual(pointer);
     expect(AppPointer.safeParse({ version: "" }).success).toBe(false);

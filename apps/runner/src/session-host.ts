@@ -4,6 +4,7 @@ import {
   type AgentEvent,
   adaptiveStartBudgetMs,
   type McpServerConfig,
+  type ProviderCapabilities,
   type Role,
   type RunnerCommandOf,
   type RunnerEvent,
@@ -23,6 +24,7 @@ import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
 import type { LazyMcpHost } from "./mcp/lazy-host";
 import { agentSessionOptions } from "./session-env";
+import { syncSharedSkills } from "./workspace/shared-skills";
 
 export { CommandError };
 
@@ -136,6 +138,8 @@ class OpeningEnded extends Error {
 const DEFAULT_IDLE_SUSPEND_MS = 15 * 60_000;
 const DEFAULT_SUSPEND_EXEMPT_ROLES: readonly Role[] = ["orchestrator", "pm"];
 const IDLE_SWEEP_MS = 30_000;
+/** Provider events one session's pump handles before yielding to the rest of the event loop. */
+const PUMP_YIELD_EVERY = 64;
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -255,6 +259,7 @@ export class SessionHost {
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
+      await this.deliverSharedSkills(cmd, adapter.capabilities());
       let opened: ProviderSession;
       try {
         const options = await this.sessionOptions(adapter, cmd);
@@ -389,6 +394,35 @@ export class SessionHost {
       };
     });
     return { ...options, mcpServers };
+  }
+
+  /**
+   * Write the session's shared skills (its project groups', #199) into the workspace before
+   * the provider reads its skills; a provider without skill folders gets none. A failure is
+   * logged and the session opens without them: shared skills never keep a session from starting.
+   */
+  private async deliverSharedSkills(
+    cmd: RunnerCommandOf<"session.start">,
+    capabilities: ProviderCapabilities,
+  ): Promise<void> {
+    const skills = cmd.options.sharedSkills;
+    if (!skills) return;
+    const dirs = capabilities.skills ? (capabilities.skillDirs ?? []) : [];
+    try {
+      const done = await syncSharedSkills(cmd.options.cwd, dirs, skills);
+      const parts = [
+        done.written.length > 0 && `written [${done.written.join(", ")}]`,
+        done.skipped.length > 0 && `project's own kept [${done.skipped.join(", ")}]`,
+        done.removed.length > 0 && `removed [${done.removed.join(", ")}]`,
+        done.blocked.length > 0 && `left alone (links) [${done.blocked.join(", ")}]`,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        this.opts.log?.(`session ${cmd.sessionId}: shared skills ${parts.join(", ")}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.opts.log?.(`session ${cmd.sessionId}: could not write shared skills: ${message}`);
+    }
   }
 
   /** Its suspend threshold: the start options' own, else the host default unless its role is exempt. */
@@ -815,12 +849,16 @@ export class SessionHost {
 
   private async pump(sessionId: string, hosted: Hosted): Promise<void> {
     try {
+      let handled = 0;
       for await (const raw of hosted.session.events) {
         const event = this.rewrite(hosted, raw);
         // Track first: a turn's end queues its checkpoint before the server hears the turn
         // ended, so anything it asks after that (`settled`) waits for that checkpoint.
         this.track(sessionId, hosted, event);
         this.emit({ kind: "agent", sessionId, event });
+        // A provider that buffered a burst would otherwise keep the loop in microtasks,
+        // starving timers, sockets and commands until it drains (#599).
+        if (++handled % PUMP_YIELD_EVERY === 0) await pumped();
       }
       await hosted.checkpointChain;
       this.emit({

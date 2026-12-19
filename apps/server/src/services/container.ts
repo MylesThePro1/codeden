@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Project, type Session } from "@codeden/contracts";
+import { acpSecretKey, messageFrom, type Project, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -30,12 +30,16 @@ import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
+import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
+import { GitLabService } from "./gitlab/gitlab-service";
+import { Glab } from "./gitlab/glab";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
+import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import { IncomeGoalService } from "./orchestration/income-goal";
 import { ModelHealth } from "./orchestration/model-health";
@@ -90,6 +94,8 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
+import { AndroidToolchain } from "./toolchains/android";
+import { GameToolchain } from "./toolchains/game";
 import { MinecraftToolchain } from "./toolchains/minecraft";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
@@ -123,7 +129,7 @@ export interface ServicesOptions {
   sandboxes?: SandboxService;
   secrets: SecretStore;
   exec?: Exec;
-  /** Finds claude, codex and gh for the setup checks (tests fake it with `exec`). */
+  /** Finds claude, codex, gh and glab for the setup checks (tests fake it with `exec`). */
   locate?: Locate;
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
@@ -205,6 +211,10 @@ export interface AppServices {
   projects: ProjectService;
   /** Bounded JDK/Gradle/plugin.yml/server-dir/Docker probes for Minecraft toolchain projects. */
   minecraftToolchain: MinecraftToolchain;
+  /** Bounded JDK/Android CLI/SDK/adb/emulator/Gradle probes for Android toolchain projects. */
+  androidToolchain: AndroidToolchain;
+  /** Bounded engine/DCC/middleware probes for game projects, on the runner's machine. */
+  gameToolchain: GameToolchain;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
   redetector: ProjectRedetector;
   sessionRepo: SessionRepo;
@@ -257,6 +267,8 @@ export interface AppServices {
   github: GithubService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
   bitbucket: BitbucketService;
+  /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
+  gitlab: GitLabService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -296,6 +308,8 @@ export interface AppServices {
   providerHistory: ProviderHistoryService;
   /** The user's OpenAI-compatible routers (Settings → Providers → Routers). */
   routers: RouterService;
+  /** Known provider templates, the Models.dev catalog, local probes and credential chains. */
+  modelProviders: ModelProviderService;
   userHome: string;
   /** A session's files, on the server's disk or its runner's (`docs/remote-runners.md` §10). */
   workspaceFs(session: Session): WorkspaceFs;
@@ -317,11 +331,20 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
       busy: homeSlots,
     });
+  // Gitea/Forgejo servers come from the Gitea CLI logins and from settings; one instance
+  // serves detection, sync and the read endpoints.
+  const gitea = new GiteaForges({
+    exec,
+    secrets: opts.secrets,
+    hosts: () => opts.settings.get().gitea.hosts,
+    fetch: opts.github?.fetch,
+  });
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
@@ -401,6 +424,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
     repo: sessionRepo,
     projects,
+    // Built below with the orchestration service; read only when a session starts.
+    groups: () => orchestration.groups,
     runner: opts.runner,
     runners,
     inbox,
@@ -424,6 +449,17 @@ export function createServices(opts: ServicesOptions): AppServices {
       };
     },
     startSlots,
+    // A registered ACP agent's credentials: names in settings, values in the keychain.
+    acpEnv: async (providerId) => {
+      const agent = opts.settings.get().providers.acpAgents.find((a) => a.id === providerId);
+      if (!agent?.envKeys.length) return undefined;
+      const values: Record<string, string> = {};
+      for (const env of agent.envKeys) {
+        const value = await opts.secrets.get(acpSecretKey(agent.id, env));
+        if (value) values[env] = value;
+      }
+      return Object.keys(values).length ? values : undefined;
+    },
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -607,7 +643,16 @@ export function createServices(opts: ServicesOptions): AppServices {
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
     }),
+    gitea,
     ...opts.github,
+    log: opts.log,
+  });
+  // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
+  const gitlab = new GitLabService({
+    glab: new Glab({ exec }),
+    projects: () => projects.list({ includeArchived: true }),
+    exec,
+    env: process.env,
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
@@ -721,6 +766,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
+  const modelProviders = new ModelProviderService({
+    settings: opts.settings,
+    home: opts.paths.home,
+    userHome,
+    ...(opts.routers?.fetch ? { fetch: opts.routers.fetch } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
   const routers = new RouterService({
     settings: opts.settings,
     store: opts.store,
@@ -740,6 +792,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     stopSession: (id) => (sessions as SessionService).stop(id),
     hasLease: (id) =>
       sessions.isDelivering(id) || sessions.hasOutbox(id) || checksLoop.isRunning(id),
+    // While session starts hold this runner's slots (#114), automatic removals wait.
+    saturated: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
     restore: async (id) => {
       await launcher.restoreWorktree(sessionRepo.get(id));
     },
@@ -869,6 +923,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     minecraftToolchain: new MinecraftToolchain({ exec }),
+    androidToolchain: new AndroidToolchain({ exec }),
+    gameToolchain: new GameToolchain({ runner: opts.runner }),
     redetector,
     sessionRepo,
     sessions,
@@ -990,6 +1046,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     providerHistory,
     routers,
+    modelProviders,
     checksLoop,
     hooksLoop,
     goalLoop,
@@ -1036,6 +1093,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     github,
     bitbucket,
+    gitlab,
     orchestration,
     incomeGoal,
     automations,

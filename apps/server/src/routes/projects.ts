@@ -6,15 +6,21 @@ import {
   DeleteProjectFolderRequest,
   type ProjectChecksResponse,
   ProjectCommandsQuery,
+  type ProjectDevServerResponse,
   ReorderProjectsRequest,
   type SessionFileList,
   type SlashCommandList,
+  UpdateProjectDevServerRequest,
   UpdateProjectRequest,
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { listFolderFiles } from "../services/files/session-files";
+import {
+  prepareDevServerSave,
+  readDevServerSettings,
+} from "../services/projects/dev-server-settings";
 import { inspectProjectConfig } from "../services/projects/project-config";
 import { applyStarterSnippet, projectTypeSuggestion } from "../services/projects/project-type";
 import { archivedSessionsPage } from "../services/sessions/archived";
@@ -81,6 +87,25 @@ export function projectRoutes(s: AppServices) {
         problems: inspectProjectConfig(path).problems,
         suggestion: projectTypeSuggestion(path),
       });
+    })
+    .get("/:id/dev-server", (c) => {
+      const project = s.projects.get(c.req.param("id"));
+      return c.json<ProjectDevServerResponse>(readDevServerSettings(project.path));
+    })
+    .put("/:id/dev-server", jsonBody(UpdateProjectDevServerRequest), (c) => {
+      const id = c.req.param("id");
+      const project = s.projects.get(id);
+      const request = c.req.valid("json");
+      const { content } = prepareDevServerSave(project.path, request);
+      // The config writer keeps a backup and re-checks the hash before replacing the file.
+      s.configFiles.write({
+        root: "project",
+        projectId: id,
+        path: ".codeden/project.json",
+        content,
+        expectedSha256: request.expectedSha256,
+      });
+      return c.json<ProjectDevServerResponse>(readDevServerSettings(project.path));
     })
     .post("/:id/refresh", async (c) => c.json(await s.redetector.refresh(c.req.param("id"))))
     .post("/:id/disconnect-github", async (c) =>

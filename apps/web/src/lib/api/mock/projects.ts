@@ -104,6 +104,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         factoryLimits: defaultFactoryLimits,
         killSwitch: false,
         blockTrainingModels: true,
+        groupSharing: { skills: true, memory: true },
         timezone: null,
         agentCiEnv: true,
         execution: { backend: "local" },
@@ -164,6 +165,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
                   defaultBranch: "main",
                 }
               : null,
+            gitlab: null,
             defaultBranch: "main",
             currentBranch: "main",
             packageManager: "pnpm" as const,
