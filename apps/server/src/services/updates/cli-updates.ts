@@ -12,7 +12,7 @@ import { z } from "zod";
 import { conflict, forbidden, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { SetupService } from "../setup/setup-service";
-import { CLI_PACKAGES, type CliCommand, cliCommand } from "./cli-commands";
+import { CLI_PACKAGES, type CliCommand, cliCommand, npmTool } from "./cli-commands";
 import { DEFAULT_REGISTRY } from "./registry";
 
 const RELEASE = z.string().regex(/^\d+\.\d+\.\d+$/);
@@ -98,7 +98,7 @@ export class CliUpdateService {
     const toolId = parsed.data;
     let latest: string | null = null;
     let error: string | null = null;
-    if (!SELF_UPDATING.has(toolId)) {
+    if (!SELF_UPDATING.has(toolId) && npmTool(toolId)) {
       const channel = id === "claude" ? claudeChannel(this.deps.home) : "latest";
       const key = `${toolId}/${channel}`;
       let entry = this.cache.get(key);
