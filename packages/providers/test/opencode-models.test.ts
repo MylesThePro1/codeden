@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cheapUtilityModel } from "../src/opencode/models";
+import { cheapUtilityModel, freeStatusOf } from "../src/opencode/models";
 import type { OcModel } from "../src/opencode/protocol";
 
 const model = (id: string, providerID: string, input?: number, output?: number): OcModel => ({
@@ -42,5 +42,18 @@ describe("cheapUtilityModel", () => {
       providerID: "opencode-go",
       id: "free",
     });
+  });
+});
+
+describe("freeStatusOf (the live catalog's free markers)", () => {
+  it("regression: the non-free muse-ember-1.1 is paid while its -free sibling is free", () => {
+    expect(freeStatusOf(model("muse-ember-1.1", "opencode-go", 2, 8))).toBe(false);
+    expect(freeStatusOf(model("muse-ember-1.1-free", "opencode-go"))).toBe(true);
+  });
+
+  it("a listed price wins over a free-looking name; no price and no marker is unknown", () => {
+    expect(freeStatusOf(model("something-free", "opencode", 1, 5))).toBe(false);
+    expect(freeStatusOf(model("mystery", "opencode"))).toBeUndefined();
+    expect(freeStatusOf(model("zero-cost", "opencode", 0, 0))).toBe(true);
   });
 });

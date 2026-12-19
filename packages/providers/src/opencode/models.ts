@@ -66,13 +66,16 @@ export function isUsableModel(m: OcModel): boolean {
 /**
  * Whether OpenCode's live catalog reports a model free: `true`/`false` when it says (a zero or
  * positive price, or the `-free` id marker OpenCode and OpenCode Go use), absent when it says
- * nothing. Only `true` may run under the owner's free-models-only directive; the policy itself
- * (`freeModelBlockReason`) decides, this just reads the catalog.
+ * nothing. A listed price wins over the name, so a model priced above zero is never taken as
+ * free just because its id looks free; only a model with no price at all is trusted by its
+ * `-free` marker. Only `true` may run under the owner's free-models-only directive; the policy
+ * itself (`freeModelBlockReason`) decides, this just reads the catalog.
  */
 export function freeStatusOf(m: Pick<OcModel, "id" | "cost">): boolean | undefined {
-  if (/(^|[-_])free($|[-_.])/i.test(m.id)) return true;
   const price = basePrice(m as OcModel);
-  return price === undefined ? undefined : price === 0;
+  if (price !== undefined) return price === 0;
+  if (/(^|[-_])free($|[-_.])/i.test(m.id)) return true;
+  return undefined;
 }
 
 /**
