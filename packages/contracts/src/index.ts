@@ -102,6 +102,7 @@ export * from "./usage";
 export * from "./version";
 export * from "./vision";
 export * from "./voice-api";
+export * from "./web-toolchain";
 export * from "./work";
 export * from "./workspaces";
 export * from "./worktrees";
