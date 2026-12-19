@@ -17,7 +17,7 @@ import { classifyDelete, listedPaths } from "./deletes";
 import { downloadWrites } from "./downloads";
 import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
-import { externalAction } from "./external-actions";
+import { externalAction, ghEnvOf } from "./external-actions";
 import { allInList, feedOf, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit, discardsWork } from "./git";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
@@ -61,7 +61,8 @@ import { gitWrites, toolWrites } from "./write-tools";
 
 export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
 /**
- * Risky-action classifier for the `auto` and `full` autonomy levels (§11.2). Provider-neutral:
+ * Risky-action classifier for the `auto`, `full` and `unrestricted` autonomy levels (§11.2).
+ * Provider-neutral:
  * adapters translate their tool calls into `classifyCommand` / `classifyWrite` /
  * `classifyRead` / `classifyFetch` calls. A risky result is turned into an approval request;
  * everything else runs freely. Writes inside the worktree, the extra roots and the OS temp
@@ -257,7 +258,7 @@ function classifyActions(
   depth: number,
   at: Placement,
 ): RiskAssessment {
-  const { tokens, elevated, chdir } = unwrap(cmd.words);
+  const { tokens, assigns, elevated, chdir } = unwrap(cmd.words);
   const found: RiskAssessment[] = [];
   if (elevated) found.push(risky("other", "Runs a command with elevated privileges"));
   const bin = binName(tokens[0]);
@@ -316,6 +317,7 @@ function classifyActions(
     const verdict = classifyGit(args, {
       ownBranch: ctx.ownBranch,
       currentBranch: ctx.currentBranch ?? (() => currentGitBranch(ctx.cwd)),
+      defaultBranch: ctx.defaultBranch,
       inWorktree: isInside(resolveAgainst(".", ctx), ctx.cwd, ctx),
     });
     // `git checkout <ref> -- .codeden/project.json` writes CodeDen's project config.
@@ -349,7 +351,7 @@ function classifyActions(
   found.push(crontabChange(bin, args) ?? SAFE);
   // Publishing, deploying, messaging and destroying data ask even at Full. A credentials read
   // found below keeps its own, more precise reason (and asks at Full too).
-  const external = externalAction(bin, args);
+  const external = externalAction(bin, args, ctx.ownRepo, ghEnvOf(assigns, ctx.env));
 
   const copies = copyWrites(bin, args, ctx);
   const outputs = [...toolOutputs(bin, args), ...registryExports(bin, args)];

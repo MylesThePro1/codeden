@@ -403,6 +403,7 @@ describe("issue intake ownership (§10.1)", () => {
     factoryLimits: FactoryLimits.parse({}),
     killSwitch: false,
     blockTrainingModels: true,
+    groupSharing: { skills: true, memory: true },
     timezone: null,
     agentCiEnv: true,
     execution: { backend: "local" },

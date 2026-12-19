@@ -8,6 +8,7 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { SharedSkillFile } from "./group-sharing";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 
 /**
@@ -43,6 +44,12 @@ export const ProviderCapabilities = z.object({
   /** MCP servers can be injected (required for CodeDen tools). */
   mcp: z.boolean(),
   skills: z.boolean(),
+  /**
+   * Where the provider finds a project's skills, relative to the working directory, one folder
+   * per skill (`<dir>/<name>/SKILL.md`), such as `.claude/skills`. The runner writes a session's
+   * `SessionOptions.sharedSkills` there. Absent or empty: shared skills can't be delivered.
+   */
+  skillDirs: z.array(z.string().min(1)).optional(),
   /**
    * An autonomy change reaches a running turn from its next tool call. When false (or absent),
    * a running turn keeps its autonomy and the change applies from the next turn.
@@ -463,6 +470,14 @@ export const SessionOptions = z.object({
    */
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
+  /**
+   * Skills the session gets besides the project's own: its project groups' (see
+   * `ProjectGroup.sharing`). Before the provider opens, the runner writes each one into the
+   * provider's `capabilities.skillDirs` in `cwd`, skipping a name the workspace already has a
+   * skill for (the project's wins), and removes the copies it wrote earlier that are no longer
+   * listed.
+   */
+  sharedSkills: z.array(SharedSkillFile).max(50).optional(),
   /** Extra env vars for the agent process (CodeDen secrets are never included). */
   env: z.record(z.string(), z.string()).optional(),
   /**
@@ -485,6 +500,18 @@ export const SessionOptions = z.object({
    * approval, for example after a rebase (§11.2).
    */
   ownBranch: z.string().min(1).optional(),
+  /**
+   * The project's own GitHub repository, `owner/repo` (the one its `origin` is, which the
+   * project was detected from). Full's allow rule runs the `gh` writes that only change its
+   * issue and pull request pages (create, comment, edit, review, ready) without asking; every
+   * other repository, and every other gh write, keeps asking (§11.2).
+   */
+  ownRepo: z.string().min(1).optional(),
+  /**
+   * The project's default branch (its protected branch, usually `main`): a lease force-push
+   * never runs on it without asking, whatever the level below Unrestricted (§11.2).
+   */
+  defaultBranch: z.string().min(1).optional(),
   /** Start in plan mode where supported. */
   planMode: z.boolean().default(false),
   /**
@@ -499,11 +526,24 @@ export const SessionOptions = z.object({
    */
   codedenHome: z.string().min(1).optional(),
   /**
+   * Every folder new and existing session workspaces may live in (#172): the
+   * legacy `<home>/wt` plus the configured workspaces folder when different.
+   * Sibling-workspace allowance (#50, #94) applies under each root exactly as
+   * under `<home>/wt`. Omitted for runners that do not share the server's disk.
+   */
+  codedenWorktreeRoots: z.array(z.string().min(1)).optional(),
+  /**
    * The session's own artifacts folder in CodeDen's home (`<home>/artifacts/<session id>`, §6):
    * its screenshots and pasted images. Reading there runs freely, as in its own worktree; writing,
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * The person allowed agent CLIs to use a repository's own agent config
+   * (`Settings.providers.repositoryAgentConfig`). Absent: a provider that would read such config
+   * from the workspace refuses to start in one that has it, and says how to allow it.
+   */
+  allowRepositoryAgentConfig: z.boolean().optional(),
   /**
    * True when the session's model is known to may train on what it is sent (#10, #94): the
    * session then gets no sibling-worktree allowance under CodeDen's home (`<home>/wt/...`
@@ -527,11 +567,18 @@ export const RuntimeResponse = z.discriminatedUnion("kind", [
     message: z.string().optional(),
     /** Who decided; default the user. CodeDen's own decisions are recorded as `policy`. */
     decidedBy: ApprovalDecider.optional(),
+    /**
+     * Who acted when it wasn't the user themselves: a remote agent token's label (#176).
+     * Recorded in the inbox resolution and the audit trail; the agent never sees it.
+     */
+    actor: z.string().min(1).max(100).optional(),
   }),
   z.object({
     kind: z.literal("answer"),
     /** Selected option labels and/or free text, keyed by question id. */
     answers: z.record(z.string(), z.array(z.string())),
+    /** The token label that answered, for a remote agent (#176); recorded like an approval's. */
+    actor: z.string().min(1).max(100).optional(),
   }),
   /** Withdraw the request (session stopping, request superseded). */
   z.object({ kind: z.literal("cancel") }),

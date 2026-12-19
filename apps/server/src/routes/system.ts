@@ -1,15 +1,20 @@
 import { createReadStream, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import {
+  AcpSecretKey,
+  acpSecretKey,
+  attachmentLimitBytes,
   CliUpdateRequest,
   FileReadQuery,
   FileWriteRequest,
+  FsCreateDirectoryRequest,
   HideProviderHistoryRequest,
   type HideProviderHistoryResponse,
   LoginToolId,
   ProjectModelsQuery,
   type ProjectModelsResponse,
   type ProviderHistoryResponse,
+  parseAcpSecretKey,
   type RefreshModelsResponse,
   SecretKey,
   type SecretsStatus,
@@ -19,7 +24,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
-import { listDirectories } from "../services/files/fs-browser";
+import { createDirectory, listDirectories } from "../services/files/fs-browser";
 import { projectProviderModels } from "../services/providers/project-models";
 import { refreshProviderModels } from "../services/runner-port";
 import { contentDisposition } from "./content-disposition";
@@ -105,15 +110,51 @@ export function fileRoutes(s: AppServices) {
         );
       },
     )
+    .post("/fs/mkdir", jsonBody(FsCreateDirectoryRequest), (c) =>
+      c.json(createDirectory(c.req.valid("json"), s.paths.home)),
+    )
     .get("/files", queryOf(FileReadQuery), (c) => c.json(s.configFiles.read(c.req.valid("query"))))
     .put("/files", jsonBody(FileWriteRequest), (c) =>
       c.json(s.configFiles.write(c.req.valid("json"))),
     );
 }
 
-/** `/api/artifacts`: list and serve stored files safely. */
+/**
+ * What `POST /api/artifacts/uploads` takes in its query: the file's name, and the media type the
+ * browser knows for it (its `content-type` header otherwise).
+ */
+const UploadQuery = z.object({
+  name: z.string().trim().min(1).max(1024),
+  mediaType: z.string().trim().min(1).max(255).optional(),
+});
+
+/**
+ * `/api/artifacts`: list and serve stored files safely, and receive the files attached in the
+ * app (`POST /uploads`: the raw bytes as the body, streamed to disk up to the configured
+ * limits, answered with the id a message names them by).
+ */
 export function artifactRoutes(s: AppServices) {
   return new Hono()
+    .post("/uploads", queryOf(UploadQuery), async (c) => {
+      const { name, mediaType } = c.req.valid("query");
+      const body = c.req.raw.body;
+      if (!body) throw badRequest("The upload has no body", "upload_failed");
+      const length = Number(c.req.header("content-length"));
+      const limitMb = s.settings.get().attachments.maxFileMb;
+      const upload = await s.uploads.receive(
+        Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]),
+        {
+          name,
+          mediaType:
+            mediaType ??
+            c.req.header("content-type")?.split(";")[0]?.trim() ??
+            "application/octet-stream",
+          ...(Number.isFinite(length) && length >= 0 ? { declaredBytes: length } : {}),
+        },
+        { bytes: attachmentLimitBytes(limitMb), mb: limitMb },
+      );
+      return c.json(upload);
+    })
     .get(
       "/",
       queryOf(z.object({ sessionId: z.string().optional(), projectId: z.string().optional() })),
@@ -139,9 +180,17 @@ export function artifactRoutes(s: AppServices) {
 
 /** `/api/secrets`: which keychain secrets are set; set and delete. Values are never returned. */
 export function secretRoutes(s: AppServices) {
+  /** A keychain key: a built-in secret, or an env var of a registered ACP agent. */
   const keyParam = (raw: string) => {
-    const key = SecretKey.safeParse(raw);
-    if (!key.success) throw badRequest("Unknown secret", "unknown_secret");
+    const fixed = SecretKey.safeParse(raw);
+    if (fixed.success) return fixed.data;
+    const key = AcpSecretKey.safeParse(raw);
+    const acp = parseAcpSecretKey(raw);
+    if (!key.success || !acp) throw badRequest("Unknown secret", "unknown_secret");
+    const agent = s.settings.get().providers.acpAgents.find((a) => a.id === acp.agentId);
+    if (!agent?.envKeys.includes(acp.env)) {
+      throw badRequest("Unknown secret", "unknown_secret");
+    }
     return key.data;
   };
   return new Hono()
@@ -149,7 +198,16 @@ export function secretRoutes(s: AppServices) {
       const keys = await Promise.all(
         SecretKey.options.map(async (key) => ({ key, set: (await s.secrets.get(key)) !== null })),
       );
-      const body: SecretsStatus = { backend: s.secrets.backend, keys };
+      // Every env var of every registered agent, set or not, so the UI can show each field.
+      const acpKeys = await Promise.all(
+        s.settings.get().providers.acpAgents.flatMap((agent) =>
+          agent.envKeys.map(async (env) => {
+            const key = acpSecretKey(agent.id, env);
+            return { key, set: (await s.secrets.get(key)) !== null };
+          }),
+        ),
+      );
+      const body: SecretsStatus = { backend: s.secrets.backend, keys, acpKeys };
       return c.json(body);
     })
     .put("/:key", jsonBody(SetSecretRequest), async (c) => {

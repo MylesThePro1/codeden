@@ -6,12 +6,15 @@ import {
   type AgentEvent,
   agentEventToNewEvent,
   type BillingMode,
+  checkLabel,
   FactoryLimits,
   type ModelInfo,
   type Notice,
   type Project,
+  type ProjectCheck,
   type ProviderInfo,
   type ProviderStatus,
+  type RunnerCommandResult,
   type Session,
   type StartSessionRequest,
   type StartSessionResponse,
@@ -27,8 +30,10 @@ import type { LedgerTurn } from "../../src/services/factory/item-cost";
 import { VISION_TEMPLATE } from "../../src/services/factory/vision";
 import { InboxService } from "../../src/services/inbox-service";
 import type { NoticeDraft } from "../../src/services/orchestration/notices";
+import { readProjectConfig } from "../../src/services/projects/project-config";
 import { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
+import { BuildLanes, DEFAULT_BUILD_LIMIT } from "../../src/services/sessions/build-lanes";
 import { SessionRepo } from "../../src/services/sessions/repo";
 import type { SessionService } from "../../src/services/sessions/session-service";
 import { SettingsStore } from "../../src/settings-store";
@@ -75,6 +80,10 @@ export interface FactoryEnv {
   archived: string[];
   /** Commands the factory ran (the audit), with their working directory. */
   execs: Array<{ command: string; args: string[]; cwd: string | undefined }>;
+  /** Project checks the factory asked the runner to run, in order (the frozen list). */
+  checkRuns: ProjectCheck[];
+  /** What each project check answers, by label: the next result in its list (the last repeats). */
+  checkScript: Map<string, RunnerCommandResult<"check.run">[]>;
   notices: NoticeDraft[];
   spend: { usd: number; tokens: number };
   /** Session filters the budget asked spend for (null: the whole project). */
@@ -92,6 +101,8 @@ export interface FactoryEnv {
   providers: string[];
   /** The models a provider lists (none unless a test sets them), as the runner reports them. */
   models: Record<string, ModelInfo[]>;
+  /** Extra capabilities per provider, over the scripted ones (e.g. `projectModels`). */
+  capabilities: Record<string, Partial<ProviderInfo["capabilities"]>>;
   /** What detection reports per provider, over "installed and signed in". */
   detected: Record<string, Partial<ProviderStatus>>;
   /** How many times the factory asked the runner to detect providers. */
@@ -201,6 +212,8 @@ export function createFactoryEnv(
     stopped: [],
     archived: [],
     execs,
+    checkRuns: [],
+    checkScript: new Map(),
     notices: [],
     spend: { usd: 0, tokens: 0 },
     spendFilters: [],
@@ -208,6 +221,7 @@ export function createFactoryEnv(
     billing: {},
     providers: opts.providers ?? ["claude", "codex"],
     models: {},
+    capabilities: {},
     detected: {},
     detections: 0,
     rateLimits: [],
@@ -309,7 +323,10 @@ export function createFactoryEnv(
             id,
             displayName: id,
             models: env.models[id] ?? [],
-            capabilities: { modelSpeed: env.models[id]?.some((m) => m.speeds?.length) },
+            capabilities: {
+              modelSpeed: env.models[id]?.some((m) => m.speeds?.length),
+              ...env.capabilities[id],
+            },
           }) as ProviderInfo,
       ),
     isConnected: () => true,
@@ -330,6 +347,7 @@ export function createFactoryEnv(
     },
   } as unknown as RunnerPort;
 
+  const checkRan = new Map<string, number>();
   const build = () =>
     new FactoryService({
       db: db.db,
@@ -338,6 +356,27 @@ export function createFactoryEnv(
       repo,
       sessions,
       runner,
+      // The project's own heavy-build limit, as the server reads it: from its folder.
+      lanes: new BuildLanes(
+        () => readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT,
+      ),
+      runCheck: async (_builder, check) => {
+        env.checkRuns.push(check);
+        const label = checkLabel(check);
+        const list = env.checkScript.get(label);
+        if (!list || list.length === 0)
+          return {
+            exitCode: 0,
+            timedOut: false,
+            cancelled: false,
+            durationMs: 5,
+            output: "ok",
+            truncated: false,
+          };
+        const n = checkRan.get(label) ?? 0;
+        checkRan.set(label, n + 1);
+        return list[Math.min(n, list.length - 1)] as RunnerCommandResult<"check.run">;
+      },
       usage: {
         spendSince: (_day: string, _projectId?: string, ids?: ReadonlySet<string>) => {
           env.spendFilters.push(ids ? [...ids] : null);

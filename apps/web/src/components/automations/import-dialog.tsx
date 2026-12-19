@@ -135,10 +135,16 @@ function PreviewRow({
               </span>
             )}
             {item.fullPermissions && (
-              <span className="flex items-start gap-1.5 text-2xs text-status-waiting">
+              <span
+                className={cn(
+                  "flex items-start gap-1.5 text-2xs",
+                  level === "unrestricted" ? "text-status-failed" : "text-status-waiting",
+                )}
+              >
                 <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                Full permissions: it never asks before acting. Check the prompt before you switch it
-                on.
+                {level === "unrestricted"
+                  ? "Unrestricted permissions: it never asks, subagents included, and acts anywhere on this machine. Check the prompt before you switch it on."
+                  : "Full permissions: it runs routine repo work without asking and still asks for the dangerous set. Check the prompt before you switch it on."}
               </span>
             )}
           </>

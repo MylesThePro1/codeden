@@ -22,6 +22,8 @@ const NAMES: Record<string, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
   fx: "fx",
+  grok: "Grok Build",
+  pi: "Pi",
 };
 
 /** The id of a provider's sign-in item: one per provider. */

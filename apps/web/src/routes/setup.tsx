@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Check, Loader2, Mic, Volume2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { GpuSummary } from "@/components/settings/sections-hardware";
 import { useSettings } from "@/components/settings/settings-ui";
 import { ProjectSourcePicker } from "@/components/setup/add-project-dialog";
 import { SetupChecklist, useSetupStatus } from "@/components/setup/checklist";
@@ -42,6 +43,7 @@ function Extras() {
         </span>
       </div>
       <LocalWhisperCard recommended={!browserStt} />
+      <GpuSummary />
       <div className={row}>
         <Volume2 className="size-4 text-muted-foreground" />
         <div className="flex-1">

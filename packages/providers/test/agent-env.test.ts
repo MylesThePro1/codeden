@@ -9,7 +9,10 @@ import { claudeEnv } from "../src/claude/options";
 import { startAppServer } from "../src/codex/process";
 import { CURSOR_AGENT } from "../src/cursor/adapter";
 import { FX_AGENT } from "../src/fx/adapter";
+import { GROK_AGENT } from "../src/grok/adapter";
+import { KIRO_AGENT } from "../src/kiro/adapter";
 import { openCodeServerEnv } from "../src/opencode/server";
+import { piEnv } from "../src/pi/env";
 import { builtinProviders } from "../src/registry";
 import { agentEnv } from "../src/util/agent-env";
 import type { ResolvedCommand } from "../src/util/exec";
@@ -116,6 +119,9 @@ const SPAWN_ENV: Record<string, () => Env | Promise<Env>> = {
   cursor: () => acpAgentEnv(CURSOR_AGENT),
   antigravity: () => acpAgentEnv(ANTIGRAVITY_AGENT),
   fx: () => acpAgentEnv(FX_AGENT),
+  grok: () => acpAgentEnv(GROK_AGENT),
+  kiro: () => acpAgentEnv(KIRO_AGENT),
+  pi: () => piEnv(SESSION_EXTRAS),
 };
 
 describe("agent session environment", () => {

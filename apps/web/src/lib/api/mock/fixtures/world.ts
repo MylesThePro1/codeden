@@ -40,6 +40,8 @@ function project(
     updatedAt: ago(30),
     archivedAt: null,
     ...p,
+    // A spread of a partial would leave it optional: fill it here, after the overrides.
+    groupSharing: p.groupSharing ?? { skills: true, memory: true },
   };
   if (!repo) return { ...base, kind: "local" };
   const [owner = "", name = ""] = repo.split("/");

@@ -42,6 +42,23 @@ export function Policy() {
       >
         <Switch checked={p.cleanup} onCheckedChange={(cleanup) => patch({ cleanup })} />
       </SettingRow>
+      <SettingRow
+        label="Workspaces folder"
+        help="Folder for new session workspaces, e.g. a Dev Drive on Windows. Leave empty for the default <home>/wt. CODEDEN_WORKTREES overrides this. Existing workspaces stay where they are until moved."
+      >
+        <input
+          type="text"
+          key={p.directory ?? ""}
+          aria-label="Workspaces folder"
+          defaultValue={p.directory ?? ""}
+          placeholder="<home>/wt (default)"
+          className={cn(control, "w-64 max-w-full font-mono")}
+          onBlur={(e) => {
+            const value = e.currentTarget.value.trim();
+            if (value !== (p.directory ?? "")) patch({ directory: value || null });
+          }}
+        />
+      </SettingRow>
       {fields.map(([key, label, min, max]) => (
         <SettingRow key={key} label={label}>
           {key === "hourlyUsd" || key === "monthlyUsd" ? (

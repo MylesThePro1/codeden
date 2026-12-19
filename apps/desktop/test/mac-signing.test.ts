@@ -66,8 +66,11 @@ async function packedApp() {
     prepareNativeModules: AfterPack;
   };
   const out = mkdtempSync(join(tmpdir(), "codeden-afterpack-"));
-  const modules = join(out, "mac", "CodeDen.app", "Contents", "Resources", "app", "node_modules");
+  const app = join(out, "mac", "CodeDen.app", "Contents", "Resources", "app");
+  const modules = join(app, "node_modules");
   const stage = join(out, "stage");
+  mkdirSync(join(app, "dist"), { recursive: true });
+  for (const file of ["server.js", "runner.js"]) writeFileSync(join(app, "dist", file), "");
   mkdirSync(modules, { recursive: true });
   const context = {
     appOutDir: join(out, "mac"),
@@ -75,7 +78,7 @@ async function packedApp() {
     arch: 1, // x64
     packager: { appInfo: { productFilename: "CodeDen" }, info: { appDir: stage } },
   };
-  return { config, out, modules, stage, context };
+  return { config, out, app, modules, stage, context };
 }
 
 describe("native modules in the packed app (afterPack)", () => {
@@ -116,6 +119,16 @@ describe("native modules in the packed app (afterPack)", () => {
     const { config, out, context } = await packedApp();
     try {
       await expect(config.prepareNativeModules(context)).rejects.toThrow(/keyring-darwin-x64/);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it("fails the build when the packed app has no runner bundle", async () => {
+    const { config, out, app, context } = await packedApp();
+    try {
+      rmSync(join(app, "dist", "runner.js"));
+      await expect(config.prepareNativeModules(context)).rejects.toThrow(/dist\/runner\.js/);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

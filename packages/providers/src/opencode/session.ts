@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   type AgentEvent,
   type AutonomyLevel,
   PROVIDER_SUSPENDED_MESSAGE,
   PROVIDER_SUSPENDED_NOTICE,
   type ReasoningEffort,
+  type RouterRuntime,
   type RuntimeResponse,
   type SessionOptions,
   type UserInput,
@@ -16,15 +19,22 @@ import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { isOpenCodeTransportFailure, seg } from "./client";
 import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
-import { mcpName, openCodeConfig, toPromptBody } from "./config";
+import {
+  isMissingMcpRoute,
+  mcpName,
+  openCodeConfig,
+  registerSessionMcp,
+  toPromptBody,
+} from "./config";
 import { retryOnDatabaseContention } from "./database";
 import type { TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
 import { OpenCodePolicy } from "./policy";
+import { type OpenCodeServerLease, type OpenCodeServerPool, openCodeServerKey } from "./pool";
 import { readProjectConfig } from "./project-config";
 import type { OcEvent } from "./protocol";
-import { OpenCodeServer } from "./server";
+import type { OpenCodeServer } from "./server";
 import { mcpServerNames, OpenCodeModelChoice, openOrResume } from "./session-open";
 
 /** How long a session's server stays up after its last turn before it is closed (issue #4). */
@@ -32,6 +42,14 @@ export const OPENCODE_IDLE_CLOSE_MS = 5 * 60_000;
 
 export interface OpenCodeSessionConfig {
   executable: ResolvedCommand;
+  /** The servers this runner's OpenCode sessions share (issue #170). */
+  servers: OpenCodeServerPool;
+  /**
+   * Whether this OpenCode has the runtime MCP route (a shared server registers each session's
+   * MCP servers at its own directory). `supported: false` once an older one said no: its
+   * sessions get their MCP servers in a private server's process config instead.
+   */
+  mcpRuntime?: { supported?: boolean };
   /** Directory of the env-guard plugin (`guardPluginDir()`); none in some tests. */
   pluginDir?: string;
   /** Reasoning efforts a model (CodeDen id) offers, from the model list. */
@@ -46,13 +64,19 @@ export interface OpenCodeSessionConfig {
   databaseRetryDelaysMs?: readonly number[];
   /** Timeout of each HTTP request to the server (tests shorten it). */
   requestTimeoutMs?: number;
+  /** Aborting stops waiting for a server start (a shared server keeps serving the others). */
+  signal?: AbortSignal;
+  /** The user's routers at boot time (`provider.configure`), as custom providers. */
+  routers?: () => readonly RouterRuntime[];
 }
 
 /**
- * An OpenCode session (§7.2): one private `opencode serve` per CodeDen session, and one
- * OpenCode session in it, created in the session's working directory. OpenCode keeps the
- * conversation in its own database, so after a crash or restart the next `send()` starts a
- * new server and continues the same OpenCode session (the resume token).
+ * An OpenCode session (§7.2): one OpenCode session, created in the session's working directory,
+ * on a server shared with the runner's other OpenCode sessions whose server-start settings
+ * match (`OpenCodeServerPool`, issue #170). OpenCode keeps the conversation in its own database,
+ * so after a crash or restart the next `send()` gets a server again and continues the same
+ * OpenCode session (the resume token). Each session keeps its own folder, permissions, model
+ * and MCP servers; the shared server only saves the process.
  */
 export class OpenCodeSession implements ProviderSession {
   readonly events = new AsyncQueue<AgentEvent>();
@@ -62,6 +86,7 @@ export class OpenCodeSession implements ProviderSession {
   /** The `/` commands and skills OpenCode lists for the worktree, and how input is routed. */
   private readonly commands: OpenCodeCommands;
   private server: OpenCodeServer | undefined;
+  private lease: OpenCodeServerLease | undefined;
   private starting: Promise<OpenCodeServer> | undefined;
   /** A suspension still closing the old server: the next boot waits for it (#99). */
   private suspending: Promise<void> | undefined;
@@ -122,7 +147,10 @@ export class OpenCodeSession implements ProviderSession {
       {
         cwd: opts.cwd,
         extraRoots: opts.additionalDirectories,
+        ...(opts.ownRepo ? { ownRepo: opts.ownRepo } : {}),
+        ...(opts.defaultBranch ? { defaultBranch: opts.defaultBranch } : {}),
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
+        ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
         ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
@@ -271,25 +299,30 @@ export class OpenCodeSession implements ProviderSession {
   }
 
   /**
-   * Release the server while idle (#99): the resume token is already recorded, so the next
-   * `send()` starts a new server and resumes the same OpenCode session. The internal idle timer
-   * (`armIdleClose`) calls this too; the runner's sweep calls it for every provider alike.
+   * Release this session's server while idle (#99): the resume token is already recorded, so
+   * the next `send()` gets a server again and resumes the same OpenCode session. On a shared
+   * server the process stays for the sessions still using it and closes with the last one
+   * (issue #170). The internal idle timer (`armIdleClose`) calls this too; the runner's sweep
+   * calls it for every provider alike.
    */
   async suspend(): Promise<void> {
     if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
     if (this.suspending) return this.suspending;
     const server = this.server;
+    const lease = this.lease;
     if (!server || server.exited) return;
     if (this.busy || !this.mapper.rootSession) {
       throw new ProviderSessionError("busy", "Session is busy");
     }
     this.cancelIdleClose();
     this.server = undefined;
+    this.lease = undefined;
     this.liveShells.clear();
     this.stream?.abort();
     this.stream = undefined;
     const done = (async () => {
-      await server.close();
+      if (lease) await lease.release();
+      else await server.close();
       this.notices.pending.push({
         code: PROVIDER_SUSPENDED_NOTICE,
         message: PROVIDER_SUSPENDED_MESSAGE,
@@ -311,7 +344,13 @@ export class OpenCodeSession implements ProviderSession {
     this.mapper.endTurn({ type: "interrupted" });
     this.events.close();
     this.stream?.abort();
-    await this.server?.close();
+    this.stream = undefined;
+    const lease = this.lease;
+    const server = this.server;
+    this.lease = undefined;
+    this.server = undefined;
+    if (lease) await lease.release();
+    else await server?.close();
   }
 
   // ---------------------------------------------------------------- internals
@@ -332,8 +371,10 @@ export class OpenCodeSession implements ProviderSession {
     if (route.type === "command") {
       return retryOnDatabaseContention(() => runCommand(server.client, path, route, input), delays);
     }
-    const body = toPromptBody(this.withInstructions(input));
-    const moved = body.text.length - input.text.length;
+    const instructed = this.withInstructions(input);
+    const body = toPromptBody(instructed);
+    // Instructions go before the text; notes about large attachments after it.
+    const moved = instructed.text.length - input.text.length;
     // A queued prompt is not repeated: only a request OpenCode refused (the shared database
     // was busy, so nothing ran) is retried, with the same body, in this same session (#16).
     await retryOnDatabaseContention(
@@ -372,49 +413,107 @@ export class OpenCodeSession implements ProviderSession {
       ? readProjectConfig(this.opts.projectDir, { skipIn: this.opts.cwd })
       : undefined;
     for (const message of project?.warnings ?? []) this.notice("project_config_skipped", message);
-    const server = await OpenCodeServer.start(this.config.executable, {
-      cwd: this.opts.cwd,
-      ...(this.opts.env ? { env: this.opts.env } : {}),
-      config: openCodeConfig({
-        mcpServers: this.opts.mcpServers,
+    for (;;) {
+      // A shared server holds no session's MCP servers in its process config: each session
+      // registers its own at its directory once it is open (issue #170). An OpenCode without
+      // that route gets a private server with them in its config instead.
+      const mcpInConfig = this.config.mcpRuntime?.supported === false;
+      const config = openCodeConfig({
+        mcpServers: mcpInConfig ? this.opts.mcpServers : [],
         ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
-      }),
-      ...(project?.config ? { projectConfig: project.config } : {}),
-      ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
-      ...(this.config.requestTimeoutMs !== undefined
-        ? { requestTimeoutMs: this.config.requestTimeoutMs }
-        : {}),
-    });
-    try {
-      if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
-      this.server = server;
-      server.onExit((code, stderr) => this.onExit(server, code, stderr));
-      this.stream?.abort();
-      const stream = new AbortController();
-      this.stream = stream;
-      await server.client.subscribe(
-        (event) => this.onEvent(event),
-        stream.signal,
-        () => {
-          // The event stream ended while the server runs: without events nothing can be
-          // followed, so stop the server; the next send starts a new one and resumes.
-          if (!this.closed && this.server === server) void server.close();
-        },
+        routers: this.config.routers?.() ?? [],
+      });
+      // Only the settings that shape the server process decide sharing: a session's folder,
+      // model, permissions and (when the runtime route exists) MCP servers stay its own.
+      const key = openCodeServerKey({
+        env: this.opts.env ?? {},
+        config,
+        projectConfig: project?.config ?? {},
+        ...(this.config.requestTimeoutMs !== undefined
+          ? { requestTimeoutMs: this.config.requestTimeoutMs }
+          : {}),
+      });
+      const lease = await abortable(
+        this.config.servers.acquire(key, this.config.executable, {
+          cwd: tmpdir(),
+          ...(this.opts.env ? { env: this.opts.env } : {}),
+          config,
+          ...(project?.config ? { projectConfig: project.config } : {}),
+          ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
+          ...(this.config.requestTimeoutMs !== undefined
+            ? { requestTimeoutMs: this.config.requestTimeoutMs }
+            : {}),
+        }),
+        this.config.signal,
+        // A cancelled session's server keeps serving the others; its late lease is let go.
+        (late) => void late.release(),
       );
-      await this.openSession(server);
-      void this.loadMcpNames(server);
-      void this.commands.refresh(server.client);
-      // Idle from here until its first turn starts (or the next one ends).
-      this.armIdleClose();
-      return server;
-    } catch (error) {
-      // Detach first so the close is not read as a crash (`onExit` ignores a server that is
-      // no longer ours); the next send starts a fresh one and resumes (#64).
-      if (this.server === server) this.server = undefined;
-      this.stream = undefined;
-      await server.close();
-      throw error;
+      if (this.config.signal?.aborted) {
+        await lease.release();
+        throw abortReason(this.config.signal);
+      }
+      const server = lease.server;
+      try {
+        if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+        this.server = server;
+        this.lease = lease;
+        server.onExit((code, stderr) => this.onExit(server, code, stderr));
+        this.stream?.abort();
+        const stream = new AbortController();
+        this.stream = stream;
+        await server.client.subscribe(
+          (event) => this.onEvent(event),
+          stream.signal,
+          () => {
+            // The event stream ended while the server runs: without events nothing can be
+            // followed. Mark the server suspect (others on it keep their own streams) and
+            // fail this session's turn; the next send gets a server and resumes.
+            if (!this.closed && this.server === server) {
+              this.onExit(server, null, "the event stream ended", true);
+            }
+          },
+        );
+        await this.openSession(server);
+        if (!mcpInConfig && this.opts.mcpServers.length) {
+          try {
+            await registerSessionMcp(server.client, this.opts.cwd, this.opts.mcpServers);
+          } catch (error) {
+            if (
+              !isMissingMcpRoute(error) ||
+              !this.config.mcpRuntime ||
+              this.config.mcpRuntime.supported === false
+            ) {
+              throw error;
+            }
+            this.config.mcpRuntime.supported = false;
+            await this.detach(server, lease);
+            continue;
+          }
+        }
+        void this.loadMcpNames(server);
+        void this.commands.refresh(server.client);
+        // Idle from here until its first turn starts (or the next one ends).
+        this.armIdleClose();
+        return server;
+      } catch (error) {
+        // Detach first so the close is not read as a crash (`onExit` ignores a server that is
+        // no longer ours); the next send starts a fresh one and resumes (#64).
+        if (this.server === server) this.server = undefined;
+        if (this.lease === lease) this.lease = undefined;
+        this.stream = undefined;
+        await lease.release();
+        throw error;
+      }
     }
+  }
+
+  /** Leave a server without ending the session, for a boot that retries on another one. */
+  private async detach(server: OpenCodeServer, lease: OpenCodeServerLease): Promise<void> {
+    if (this.server === server) this.server = undefined;
+    if (this.lease === lease) this.lease = undefined;
+    this.stream?.abort();
+    this.stream = undefined;
+    await lease.release();
   }
 
   /**
@@ -461,7 +560,7 @@ export class OpenCodeSession implements ProviderSession {
 
   /** MCP servers the session can see, so their tools render as MCP calls. */
   private async loadMcpNames(server: OpenCodeServer): Promise<void> {
-    const names = await mcpServerNames(server.client);
+    const names = await mcpServerNames(server.client, this.opts.cwd);
     this.toolCtx.mcpServers = [...new Set([...this.toolCtx.mcpServers, ...names.map(mcpName)])];
   }
 
@@ -477,13 +576,19 @@ export class OpenCodeSession implements ProviderSession {
 
   private onEvent(event: OcEvent): void {
     if (event.type === "shell.created") {
-      this.liveShells.add(event.data.info.id);
+      // Shell events name no session: its working folder says whose it is. Without one, keep
+      // the server for every session rather than close it under a running shell.
+      if (this.ownsDirectory(event.data.info.cwd)) this.liveShells.add(event.data.info.id);
       return;
     }
     if (event.type === "shell.exited") {
       this.liveShells.delete(event.data.id);
       return;
     }
+    // One server serves many sessions, so everything else is filtered to this session (and
+    // its subagent sessions) before it reaches the mapper or the approval handling: another
+    // session's permission request must never be answered with this session's policy.
+    if (!this.ownsEvent(event)) return;
     if (event.type === "permission.asked") {
       void handlePermission(event.data, this.deps());
       return;
@@ -493,10 +598,27 @@ export class OpenCodeSession implements ProviderSession {
       return;
     }
     if (event.type === "command.updated" || event.type === "skill.updated") {
+      if (event.location?.directory && !this.ownsDirectory(event.location.directory)) return;
       if (this.server) this.commands.updated(this.server.client);
       return;
     }
     this.mapper.handle(event);
+  }
+
+  /** Whether an event belongs to this session or its subagents (a shared server sends all). */
+  private ownsEvent(event: OcEvent): boolean {
+    if (event.type === "session.created") {
+      return !!event.data.parentID && this.mapper.ownsSession(event.data.parentID);
+    }
+    const session = (event as { data?: { sessionID?: unknown } }).data?.sessionID;
+    return typeof session !== "string" || this.mapper.ownsSession(session);
+  }
+
+  /** Whether a folder is this session's working folder (or inside it). */
+  private ownsDirectory(directory: string | undefined): boolean {
+    if (!directory) return true;
+    const relative = path.relative(path.resolve(this.opts.cwd), path.resolve(directory));
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
   }
 
   /** A warning for the next turn, once per session for a given message. */
@@ -559,12 +681,17 @@ export class OpenCodeSession implements ProviderSession {
   private dropWedgedServer(server: OpenCodeServer, error: unknown): void {
     if (!isOpenCodeTransportFailure(error)) return;
     if (this.closed || this.server !== server || this.busy) return;
+    const lease = this.lease;
     this.server = undefined;
+    this.lease = undefined;
     this.liveShells.clear();
     this.stream?.abort();
     this.stream = undefined;
     this.cancelIdleClose();
-    void server.close();
+    // Marked suspect, not killed: other sessions on the server finish their work, while new
+    // sends start a fresh server (issue #170). With no other session left it closes now.
+    if (lease) void lease.release({ suspect: true });
+    else void server.close();
   }
 
   /**
@@ -584,24 +711,76 @@ export class OpenCodeSession implements ProviderSession {
     }
   }
 
-  private onExit(server: OpenCodeServer, code: number | null, stderr: string): void {
+  private onExit(
+    server: OpenCodeServer,
+    code: number | null,
+    stderr: string,
+    suspect = false,
+  ): void {
     if (this.closed || server !== this.server) return;
+    const lease = this.lease;
+    this.server = undefined;
+    this.lease = undefined;
     this.cancelIdleClose();
     this.liveShells.clear();
     this.stream?.abort();
+    this.stream = undefined;
     this.broker.cancelAll();
     this.mapper.endTurn({
       type: "failed",
       code: "provider_exited",
       // The next message starts a new server and resumes the session.
       kind: "transient",
-      message: `opencode serve exited (code ${code ?? "unknown"})`,
+      message: suspect
+        ? "opencode event stream ended"
+        : `opencode serve exited (code ${code ?? "unknown"})`,
       ...(stderr ? { detail: stderr.slice(-2000) } : {}),
     });
     this.turnPending = false;
+    void lease?.release(suspect ? { suspect: true } : undefined);
   }
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new Error("Aborted while starting OpenCode");
+}
+
+/**
+ * `promise`, or a rejection as soon as `signal` aborts. The promise keeps running (a shared
+ * server start belongs to every session waiting on it): `onLate` gets its value if it still
+ * succeeds, so a cancelled session can let go of the lease it no longer needs.
+ */
+function abortable<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  onLate: (value: T) => void,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    void promise.then(onLate, () => {});
+    return Promise.reject(abortReason(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      void promise.then(onLate, () => {});
+      reject(abortReason(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }

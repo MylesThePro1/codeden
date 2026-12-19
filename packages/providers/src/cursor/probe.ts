@@ -1,28 +1,12 @@
-import type { AcpModel } from "../acp/config";
 import { startAgent } from "../acp/process";
-import type { AcpInitializeResult } from "../acp/protocol";
 import { AcpRpcError, METHOD_NOT_FOUND } from "../acp/rpc";
 import { type ResolvedCommand, runCommand } from "../util/exec";
 import { cursorLoginRequired, readCursorLogin } from "./detect";
 import { CURSOR_CLIENT_CAPABILITIES } from "./extensions";
 import { parseModelList } from "./models";
+import type { CursorProbe } from "./probe-types";
 
-/** What a short-lived `agent acp` showed. */
-export interface CursorProbe {
-  /** The CLI answered `initialize`: it has the `acp` command. */
-  acp: boolean;
-  models: AcpModel[];
-  current?: string;
-  /** Why the ACP server didn't start, when it didn't. */
-  error?: string;
-  /** What the CLI reported in `initialize` (its capabilities). */
-  info?: AcpInitializeResult;
-  /**
-   * `agent status` said signed in, but listing models asked for a login: the stored login
-   * can't be used, and an ACP `authenticate` would open the browser.
-   */
-  loginRequired?: boolean;
-}
+export type { CursorProbe } from "./probe-types";
 
 /**
  * Start `agent acp` once and check that it answers `initialize` (which also reports its

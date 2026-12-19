@@ -29,6 +29,14 @@ export type RiskAssessment =
        * read-only refusal of the home. Ranked below every other risk, so it never hides one.
        */
       fullAllows?: true;
+      /**
+       * One of Full's explicit allow rules: Full runs it without asking, Auto and below still
+       * ask. Only for actions a rule proves safe to repeat on the project's own repo or a
+       * branch it may rewrite (`./git`, `./external-actions`), never for a risk the classifier
+       * could not read. Ranked like `fullAllows`: below every risk Full still asks about, so it
+       * never hides one.
+       */
+      fullApproves?: true;
     };
 
 export const SAFE: RiskAssessment = { risky: false };
@@ -54,6 +62,10 @@ export const worktreeRisk = (reason: string): RiskAssessment => ({
 export const allowsAtFull = (risk: RiskAssessment): boolean =>
   risk.risky && risk.fullAllows === true;
 
+/** True for a verdict one of Full's explicit allow rules approves (`fullApproves`). */
+export const approvesAtFull = (risk: RiskAssessment): boolean =>
+  risk.risky && risk.fullApproves === true;
+
 /** True for a verdict on CodeDen's own credential files. */
 export const touchesCodeden = (risk: RiskAssessment): boolean =>
   risk.risky && risk.codeden === true;
@@ -68,16 +80,50 @@ export const asksAtEveryLevel = (risk: RiskAssessment): boolean =>
 /**
  * True for a verdict Full still asks about: what every level asks about, and the truly
  * dangerous set the owner named for #17: secrets and credentials, writes or deletes outside
- * the workspace, force pushes and other destructive git, and code downloaded to run.
+ * the workspace, force pushes and other destructive git, and code downloaded to run. A verdict
+ * one of Full's explicit allow rules approves (`fullApproves`: its own repo's issue and PR
+ * writes, a lease force-push of an unprotected branch) is not in it.
  */
 export const asksAtFull = (risk: RiskAssessment): boolean =>
   risk.risky &&
-  risk.fullAllows !== true &&
+  !allowsAtFull(risk) &&
+  !approvesAtFull(risk) &&
   (asksAtEveryLevel(risk) ||
     risk.action === "outside_worktree" ||
     risk.action === "secrets" ||
     risk.action === "git_destructive" ||
     risk.action === "network");
+
+/**
+ * True for a verdict Unrestricted refuses instead of approving (§11.2). Unrestricted never
+ * asks, so every verdict that reached an approval under Full is either approved or refused;
+ * these stay refused, because approving them would hand the agent the means to take over
+ * CodeDen, the user's accounts or the machine:
+ * - CodeDen's own home and credential files (`codeden`), except the sibling-worktree
+ *   allowance Full already has (`fullAllows`; `inWorktrees` withdraws it for a may-train
+ *   model, so the data-policy guard #10/#45/#81/#94 still refuses there);
+ * - secrets access: secrets files, agent CLIs' logins, environment dumps;
+ * - agents' own allow-lists (a write that would switch CodeDen's approvals off);
+ * - command lines and location walks the classifier cannot judge (`always` on anything but
+ *   an external action, which Unrestricted approves: opting out of asking covers publishing
+ *   and deploying too, and those are audited instead).
+ */
+export function refusesAtUnrestricted(risk: RiskAssessment): boolean {
+  if (!risk.risky) return false;
+  if (risk.codeden === true && risk.fullAllows !== true) return true;
+  if (risk.action === "secrets") return true;
+  return risk.always === true && risk.action !== "other";
+}
+
+/** The reason an Unrestricted refusal shows the agent: what it may not do, and what to do instead. */
+export function unrestrictedRefusal(risk: RiskAssessment): string {
+  const what = risk.risky ? risk.reason : "This action";
+  return (
+    `Refused even at Unrestricted: ${what}. ` +
+    "Unrestricted never asks, but it does not hand over CodeDen's own credentials, an agent's login or allow-list, a secrets file, or an action the classifier can't read. " +
+    "Find another way that stays inside the worktree, or report what you needed and why."
+  );
+}
 
 /**
  * How severe a verdict is: the highest permission level that still asks about it. CodeDen's own
@@ -87,8 +133,8 @@ export const asksAtFull = (risk: RiskAssessment): boolean =>
  */
 function severity(risk: RiskAssessment): number {
   if (!risk.risky) return 0;
-  // A read Full allows ranks above no risk at all, and below every risk that asks.
-  if (risk.fullAllows === true) return 0.5;
+  // What Full allows ranks above no risk at all, and below every risk that asks.
+  if (risk.fullAllows === true || risk.fullApproves === true) return 0.5;
   if (risk.codeden === true) return 4;
   if (risk.always === true) return 3;
   return risk.action === "outside_worktree" ? 2 : 1;

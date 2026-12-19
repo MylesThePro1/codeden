@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  AcpAgentSetting,
   McpLinkResponse,
+  RouterRuntime,
   RunnerBackendId,
   RunnerCommand,
   RunnerCommandResult,
@@ -10,12 +13,14 @@ import type {
 import { FORK_POINT_MISSING, type ProviderRegistry, refreshProcessPath } from "@codeden/providers";
 import type { BrowserCommandHandlers } from "./browser";
 import { CommandError } from "./errors";
+import { detectGameToolchain } from "./game/detect";
 import {
   createCheckpoint,
   diffCheckpoints,
   listCheckpoints,
   restoreFiles,
 } from "./git/checkpoints";
+import { cwdMissing } from "./git/exec";
 import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
@@ -30,7 +35,11 @@ import type { BackgroundRegistry } from "./workspace/background";
 import type { CheckRunner } from "./workspace/checks";
 import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
+import type { HookRunner } from "./workspace/hooks";
+import { cleanupOf } from "./workspace/ignored";
 import { removeWithLeftovers, stopWithLeftovers } from "./workspace/leftover-processes";
+import { moveWorkspace } from "./workspace/move";
+import { readProjectConfig } from "./workspace/project-config";
 import { inspectWorkspace } from "./workspace/recovery";
 import { prepareWorkspace } from "./workspace/worktree";
 
@@ -51,6 +60,8 @@ export interface RunnerCore {
   files: WorkspaceFsHost;
   /** `check.*`: a session's project checks (§9 Project checks). */
   checks: CheckRunner;
+  /** `hook.*`: a session's project hooks (§9.1), with their own slot, never a check's. */
+  hooks: HookRunner;
   /** `background.*`: runner-owned background commands (#86, §7.1). */
   backgrounds: BackgroundRegistry;
   /** The docker CLI, to take down Compose projects agents left in worktrees (#704); null: none. */
@@ -65,8 +76,17 @@ export interface RunnerCore {
   drain: (opts: { reason: string; timeoutMs?: number; exitWhenDrained?: boolean }) => void;
   /** Point the MCP proxy at an upstream; returns the agent-facing proxy URL. */
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
+  /** Register, update or remove the user's ACP agents (Settings → Providers). */
+  configureAcpAgents?: (agents: readonly AcpAgentSetting[]) => void;
   /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
   configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
+  /** Apply the server's routers to the provider adapters (`provider.configure`). */
+  configureRouters?: (routers: readonly RouterRuntime[]) => void;
+  /**
+   * Managed workspaces roots (#172): `<home>/wt` plus any configured folder,
+   * from `CODEDEN_WORKTREES` at startup and `runner.configure` pushes.
+   */
+  worktreeRoots?: string[];
   /** An `mcp.response` frame from a server connection, for the proxy's link upstream. */
   mcpResponse: (from: McpLinkChannel, frame: McpLinkResponse) => void;
   /** Exit the process shortly after the current result is sent. */
@@ -91,12 +111,17 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "runner.configure":
       core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
+      if (command.acpAgents) core.configureAcpAgents?.(command.acpAgents);
+      if (command.worktreeRoots) core.worktreeRoots = [...command.worktreeRoots];
       return {
         mcpProxyUrl: core.configureMcp({
           url: command.mcpUpstreamUrl,
           link: command.mcpLink ?? false,
         }),
       };
+    case "provider.configure":
+      core.configureRouters?.(command.routers);
+      return {};
     case "runner.shutdown":
       core.shutdown();
       return {};
@@ -189,6 +214,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
       return prepareWorkspace(command, {
         home: core.home,
+        roots: core.worktreeRoots,
         supervisor: core.supervisor,
         emit: core.emit,
       });
@@ -207,8 +233,13 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
           terminals.hasUnder(command.path) ||
           command.sessionIds.some((id) => core.browser.has?.(id)),
       };
-    case "workspace.inspect":
-      return inspectWorkspace(command, core.home);
+    case "workspace.inspect": {
+      const { config, error } = await readProjectConfig(command.repoPath);
+      if (error) core.log?.(`cleanup: ${error}`);
+      return inspectWorkspace(command, core.home, core.worktreeRoots, cleanupOf(config));
+    }
+    case "workspace.move":
+      return moveWorkspace(command, core.home, core.worktreeRoots, core.log);
     case "workspace.remove":
       if (
         command.expected &&
@@ -223,6 +254,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
         );
       return removeWithLeftovers(command, {
         home: core.home,
+        roots: core.worktreeRoots,
         supervisor: core.supervisor,
         terminals,
         log: core.log,
@@ -255,10 +287,16 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "session.stop": {
       core.checks.cancel(command.sessionId);
+      core.hooks.cancel(command.sessionId);
       // The session's background trees go with it, explicitly (#86): no orphans for the
       // leftover sweep to miss on Windows once the provider tree is gone.
       await core.backgrounds.stopSession(command.sessionId);
-      const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
+      const ctx = {
+        home: core.home,
+        roots: core.worktreeRoots,
+        supervisor: core.supervisor,
+        cwds: () => host.cwds(),
+      };
       await stopWithLeftovers({ ...ctx, log: core.log }, command.sessionId, async () => {
         await host.stop(command.sessionId);
         // The session's browser context (cookies, tabs) ends with the session.
@@ -285,6 +323,11 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return core.checks.run(command);
     case "check.cancel":
       return { cancelled: core.checks.cancel(command.sessionId) };
+
+    case "hook.run":
+      return core.hooks.run(command);
+    case "hook.cancel":
+      return { cancelled: core.hooks.cancel(command.sessionId) };
 
     case "background.start":
       return core.backgrounds.start(command);
@@ -328,6 +371,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
 
     case "ports.list":
       return { ports: await listPorts(command.probe) };
+
+    case "game.detect":
+      if (!existsSync(command.cwd)) throw cwdMissing(command.cwd);
+      return detectGameToolchain(command.cwd, { refresh: command.refresh });
 
     case "mcp.test": {
       // Loaded on first use: the MCP client adds about 300 ms to every runner start otherwise.

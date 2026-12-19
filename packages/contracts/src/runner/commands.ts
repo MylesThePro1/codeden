@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcpAgentSettings } from "../acp-agents";
 import { McpServerSpec } from "../agent-config";
 import {
   MCP_TEST_MAX_TIMEOUT_MS,
@@ -10,8 +11,16 @@ import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
+import { GameCheckConfig, GameMachineReport } from "../game-toolchain";
+import { HOOK_OUTPUT_LIMIT } from "../hooks";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, MinecraftSmokeConfig, ProjectConfigFile } from "../project-config";
+import {
+  BuildCacheEnv,
+  CHECK_MAX_TIMEOUT_SEC,
+  HOOK_MAX_TIMEOUT_SEC,
+  MinecraftSmokeConfig,
+  ProjectConfigFile,
+} from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -20,6 +29,7 @@ import {
   SessionOptions,
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
+import { RouterRuntime } from "../routers";
 import { RecoveryPoint, WorkspaceInspection } from "../workspaces";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
@@ -78,6 +88,18 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * setting stands. 0 turns the memory-pressure trigger off.
      */
     idleSuspendMemoryReserveMiB: z.int().min(0).max(1048576).optional(),
+    /**
+     * The user's registered ACP agents: the runner registers one generic ACP adapter per
+     * entry (and removes the ones gone from the list). Absent: the runner's registrations
+     * stay as they are, so an older server never clears them.
+     */
+    acpAgents: AcpAgentSettings.optional(),
+    /**
+     * Managed workspaces roots on the server's disk (#172), pushed so the
+     * runner accepts workspaces under the configured folder as well as
+     * `<home>/wt`. Absent: the runner's own roots (env or default) stand.
+     */
+    worktreeRoots: z.array(z.string().min(1)).optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),
@@ -107,6 +129,15 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** The project's folder on the runner's machine (its main checkout). */
     projectDir: z.string().min(1),
     refresh: z.boolean().optional(),
+  }),
+  /**
+   * Runtime provider settings the server owns: the user's routers, as the whole list (an
+   * empty one clears them). Applied to the provider adapters that offer them (OpenCode, as
+   * custom providers); API keys stay in the runner's memory.
+   */
+  z.object({
+    name: z.literal("provider.configure"),
+    routers: z.array(RouterRuntime),
   }),
   /** One tool-less utility-model call (§7.4) through a provider's `utilityModel()`. */
   z.object({
@@ -178,6 +209,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
        */
       seenSetups: z.array(z.array(z.string())).optional(),
       /**
+       * Shared build caches for the setup commands this runs (§9 Build caches), from the
+       * project's `.codeden/project.json`. Omitted: their environment is as without them.
+       */
+      buildCache: BuildCacheEnv.optional(),
+      /**
        * A forked session's starting point: once a new worktree is created, its files are made to
        * match this checkpoint of another session (as uncommitted changes on top of the branch)
        * before setup commands run. Ignored when the worktree already existed. Not supported
@@ -223,6 +259,19 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Create an empty non-repository working directory on the target runner. */
   z.object({ name: z.literal("workspace.role") }),
+  /**
+   * Move one managed workspace to another managed root (#172): the runner
+   * copies/moves the folder, runs `git worktree repair`, verifies branch, HEAD
+   * and status at the destination, and only then drops the source. On any
+   * failure it puts the workspace back and throws; the server has not yet
+   * updated any stored path.
+   */
+  z.object({
+    name: z.literal("workspace.move"),
+    repoPath: z.string().min(1),
+    from: z.string().min(1),
+    to: z.string().min(1),
+  }),
   /** Runtime leases, including terminals and browser contexts. */
   z.object({ name: z.literal("workspace.busy"), sessionIds: z.array(Id), path: z.string() }),
   z.object({
@@ -245,6 +294,14 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     input: UserInput.optional(),
     /** Snapshot the cwd at session start and every turn end (§9). Default true in git repos. */
     checkpoints: z.boolean().optional(),
+    /**
+     * The server's remaining adaptive budget for this start (#114), measured from when its
+     * boot began (its start slot was taken), not from when this command was sent: time the
+     * start waited queued for a slot never charges against it. The runner gives `openSession`
+     * (slightly less than) this long from receipt, so the runner's step/elapsed verdict
+     * normally lands first; its own adaptive budget applies when this is omitted.
+     */
+    timeoutMs: z.int().positive().max(900_000).optional(),
   }),
   /** Start a new turn. */
   z.object({ name: z.literal("session.send"), sessionId: Id, input: UserInput }),
@@ -328,16 +385,17 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   ...AppTestCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
-   * report how it ended, with the end of its combined output: either `command`, a shell line,
-   * or `minecraft`, a smoke check that boots a server and stops it cleanly (#104). One check
-   * runs per session at a time; `check.cancel` and `session.stop` kill it. Fails with
-   * `cwd_missing` when the folder is gone and `check_running` when the session already runs one.
+   * report how it ended, with the end of its combined output: `command`, a shell line,
+   * `minecraft`, a smoke check that boots a server and stops it cleanly (#104), or `game`, an
+   * engine action run as an argv (docs/game-toolchain.md). One check runs per session at a
+   * time; `check.cancel` and `session.stop` kill it. Fails with `cwd_missing` when the folder
+   * is gone and `check_running` when the session already runs one.
    */
   z.object({
     name: z.literal("check.run"),
     sessionId: Id,
     cwd: z.string().min(1),
-    /** Shell command to run. Absent for a Minecraft smoke check (exactly one of the two). */
+    /** Shell command to run. Absent for a Minecraft smoke or game check (exactly one shape). */
     command: z.string().min(1).optional(),
     /**
      * A Minecraft smoke check (#104): boot a dedicated server from its preset in an isolated
@@ -347,6 +405,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * command.
      */
     minecraft: MinecraftSmokeConfig.optional(),
+    /**
+     * A game check (docs/game-toolchain.md): a Godot, Unity or Unreal action resolved here to
+     * an argv (never a shell) and run only when the engine or build tool is on this machine;
+     * otherwise it fails with a named reason before starting anything.
+     */
+    game: GameCheckConfig.optional(),
     /** Kill the command's process tree after this long. */
     timeoutMs: z
       .int()
@@ -357,9 +421,36 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * environment sets is kept. Default true; false (`Project.agentCiEnv` off) adds nothing.
      */
     ciEnv: z.boolean().optional(),
+    /**
+     * Shared build caches for this check (§9 Build caches), from the project's
+     * `.codeden/project.json`. Omitted: its environment is as without them.
+     */
+    buildCache: BuildCacheEnv.optional(),
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
+  /**
+   * Run one project hook command (§9.1) in the session's working directory and report how it
+   * ended, with the end of its combined output. Hooks are not checks: they hold no check slot
+   * and produce no check card. One hook runs per session at a time; `hook.cancel` and
+   * `session.stop` kill it. Fails with `cwd_missing` when the folder is gone and `hook_running`
+   * when the session already runs one.
+   */
+  z.object({
+    name: z.literal("hook.run"),
+    sessionId: Id,
+    cwd: z.string().min(1),
+    command: z.string().min(1).max(2000),
+    /** Kill the command's process tree after this long. */
+    timeoutMs: z
+      .int()
+      .positive()
+      .max(HOOK_MAX_TIMEOUT_SEC * 1000),
+    /** Add `CI=true` as agent sessions get it (§4.2). Default true. */
+    ciEnv: z.boolean().optional(),
+  }),
+  /** Kill the session's running hook, if any (`cancelled` says whether one ran). */
+  z.object({ name: z.literal("hook.cancel"), sessionId: Id }),
   /**
    * Start a background command (#86) in the session's folder and answer at once with its
    * snapshot: the runner owns the process tree and emits `background.completed` when it ends,
@@ -495,6 +586,19 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     probe: z.array(z.int().min(1).max(65535)).optional(),
   }),
   /**
+   * Bounded, read-only probe of this machine and a project folder for game tooling
+   * (docs/game-toolchain.md): engine project markers, editor and build tools on PATH,
+   * Blender/REAPER, git-lfs, middleware config presence, shader and profiler tools and the
+   * devkitPro, Xbox GDK and PlayStation homebrew platform toolchains, each version from a
+   * short `--version` probe. Nothing is installed, downloaded or licensed. Cached for a
+   * minute unless `refresh` is true.
+   */
+  z.object({
+    name: z.literal("game.detect"),
+    cwd: z.string().min(1),
+    refresh: z.boolean().optional(),
+  }),
+  /**
    * Connection test of an MCP server (§12.4): start it (stdio) or reach its URL (http/sse),
    * run `initialize` and `tools/list`, then stop it. A failing server is an `ok: false` result.
    */
@@ -544,7 +648,9 @@ export const RunnerCommandResults = {
     /** Every provider after the refresh; set when the command asked for `waitForModels`. */
     providers: z.array(ProviderInfo).optional(),
   }),
+  "game.detect": GameMachineReport,
   "provider.models": ProjectModels,
+  "provider.configure": Empty,
   "provider.oneShot": z.object({ text: z.string(), model: z.string() }),
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,
@@ -598,6 +704,18 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  "hook.run": z.object({
+    /** Null when it was killed (timed out, cancelled) or couldn't start. */
+    exitCode: z.int().nullable(),
+    timedOut: z.boolean(),
+    cancelled: z.boolean(),
+    durationMs: z.int().nonnegative(),
+    /** The end of its combined output, at most `HOOK_OUTPUT_LIMIT` characters. */
+    output: z.string().max(HOOK_OUTPUT_LIMIT),
+    /** The output was longer than `output`. */
+    truncated: z.boolean(),
+  }),
+  "hook.cancel": z.object({ cancelled: z.boolean() }),
   "background.start": BackgroundCommand,
   "background.poll": BackgroundCommand,
   "background.stop": BackgroundCommand,
@@ -606,10 +724,26 @@ export const RunnerCommandResults = {
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),
+  "workspace.move": z.object({ cwd: z.string().min(1) }),
   "workspace.remove": z.object({
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */
     discardedChanges: z.boolean().optional(),
+    /**
+     * The project's `cleanup.teardown` commands, in order, when any were declared: how each
+     * ended and the end of its output, so a failure is audited with the removal.
+     */
+    teardown: z
+      .array(
+        z.object({
+          command: z.string(),
+          /** Null when the command was killed (timeout, budget) before it exited. */
+          exitCode: z.int().nullable(),
+          ok: z.boolean(),
+          outputTail: z.string().optional(),
+        }),
+      )
+      .optional(),
   }),
   "session.start": z.object({ resumeToken: z.string().nullable() }),
   "session.send": Empty,

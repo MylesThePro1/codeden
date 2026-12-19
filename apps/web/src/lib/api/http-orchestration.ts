@@ -3,6 +3,7 @@ import {
   ConflictRecord,
   CrossProjectChangePreview,
   CrossProjectChangeResult,
+  DeleteGroupMemoryEntryResponse,
   DeleteProjectGroupResponse,
   GithubConnection,
   GithubIssue,
@@ -12,6 +13,8 @@ import {
   GithubPrDiff,
   GithubPrsResponse,
   GithubSyncStatus,
+  GroupMemoryEntriesResponse,
+  GroupMemoryEntry,
   IncomeGoalProgress,
   MergePrResponse,
   Notice,
@@ -106,8 +109,8 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
       get("/orchestration/project-groups", (v) => ProjectGroupsResponse.parse(v)),
     createProjectGroup: (request) =>
       post("/orchestration/project-groups", request, (v) => ProjectGroup.parse(v)),
-    renameProjectGroup: (groupId, name) =>
-      http.call("PATCH", `/orchestration/project-groups/${enc(groupId)}`, { name }, (v) =>
+    updateProjectGroup: (groupId, patch) =>
+      http.call("PATCH", `/orchestration/project-groups/${enc(groupId)}`, patch, (v) =>
         ProjectGroup.parse(v),
       ),
     deleteProjectGroup: (groupId) =>
@@ -128,6 +131,34 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
     projectGroupStatus: (groupId) =>
       get(`/orchestration/project-groups/${enc(groupId)}/status`, (v) =>
         ProjectGroupStatus.parse(v),
+      ),
+    projectGroupMemory: (groupId) =>
+      get(`/orchestration/project-groups/${enc(groupId)}/memory`, (v) =>
+        GroupMemoryEntriesResponse.parse(v),
+      ),
+    stageGroupMemory: (groupId, request) =>
+      post(`/orchestration/project-groups/${enc(groupId)}/memory`, request, (v) =>
+        GroupMemoryEntry.parse(v),
+      ),
+    updateGroupMemoryEntry: (groupId, entryId, text) =>
+      http.call(
+        "PATCH",
+        `/orchestration/project-groups/${enc(groupId)}/memory/${enc(entryId)}`,
+        { text },
+        (v) => GroupMemoryEntry.parse(v),
+      ),
+    decideGroupMemoryEntry: (groupId, entryId, decision) =>
+      post(
+        `/orchestration/project-groups/${enc(groupId)}/memory/${enc(entryId)}/decide`,
+        { decision },
+        (v) => GroupMemoryEntry.parse(v),
+      ),
+    deleteGroupMemoryEntry: (groupId, entryId) =>
+      http.call(
+        "DELETE",
+        `/orchestration/project-groups/${enc(groupId)}/memory/${enc(entryId)}`,
+        undefined,
+        (v) => DeleteGroupMemoryEntryResponse.parse(v),
       ),
     previewCrossProjectChange: (groupId, brief) =>
       post(

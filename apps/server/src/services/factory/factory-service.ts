@@ -1,6 +1,7 @@
 import {
   DRAIN_PER_PROJECT,
   DRAIN_UNAVAILABLE,
+  FACTORY_HOLD_LABEL,
   type FactoryAdmitRequest,
   type FactoryAllowLargeChangeRequest,
   type FactoryAnalysisReport,
@@ -20,6 +21,7 @@ import {
   type FactoryLoop,
   type FactoryLoopState,
   type FactoryModelScores,
+  type FactoryOverview,
   type FactoryPlanRoundRequest,
   type FactoryProofResponse,
   type FactoryReleaseRequest,
@@ -45,6 +47,7 @@ import {
   type Session,
   type SetAutonomyModeRequest,
   type SetAutonomyModeResponse,
+  type StartWorkQueueFactoryItemResponse,
   type StepTimeRange,
   type VisionResponse,
 } from "@codeden/contracts";
@@ -73,7 +76,8 @@ import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
 import { fileFollowUp } from "./follow-ups";
 import { dismissFollowUp } from "./follow-ups-held";
 import type { FactoryGithub } from "./github-port";
-import { holdIssue, releaseIssue } from "./hold";
+import { holdIssue, issueHeld, releaseIssue } from "./hold";
+import { intakeIssues } from "./intake";
 import { itemCosts } from "./item-cost";
 import { allowLargeChange } from "./large-change";
 import { pendingCiRecheck, settleLegacyCiNotices } from "./legacy-ci";
@@ -81,6 +85,7 @@ import { forgetLesson, keepLessons } from "./lessons";
 import { runTick } from "./loop";
 import { MainCiReads } from "./main-ci";
 import { PrFiles } from "./overlap";
+import { factoryOverview } from "./overview";
 import { reportReproduction, submitAnalysis } from "./pipeline";
 import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
@@ -137,6 +142,10 @@ export interface FactoryServiceDeps {
   exec: Exec;
   placement?: import("./sessions").FactorySessionsDeps["placement"];
   runnerAudit?: import("./runner-audit").RunnerAudit;
+  /** Run a frozen project check on its builder's runner (the merge gate, `project-checks.ts`). */
+  runCheck?: import("./runner-audit").RunnerCheck;
+  /** Heavy-build slots per project, shared with the session checks loop (`build-lanes.ts`). */
+  lanes: import("../sessions/build-lanes").BuildLanes;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
@@ -225,6 +234,8 @@ export class FactoryService {
       settings: deps.settings,
       exec: deps.exec,
       runnerAudit: deps.runnerAudit,
+      runCheck: deps.runCheck,
+      lanes: deps.lanes,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),
@@ -380,6 +391,11 @@ export class FactoryService {
   /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live state. */
   proof(): FactoryProofResponse {
     return buildProof(this.data, this.deps.projects.list());
+  }
+
+  /** The Giga-Factory overview (upstream #573): every factory project as one light row. */
+  overview(): FactoryOverview {
+    return factoryOverview(this.ctx, this.deps.projects.list());
   }
 
   vision(projectId: string): VisionResponse {
@@ -774,6 +790,75 @@ export class FactoryService {
     const item = await decisions.admit(this.ctx, projectId, req, by);
     this.soon(projectId);
     return item;
+  }
+
+  /**
+   * Hand one entry to the factory from the Work queue: an item that already exists is
+   * admitted (when ignored) or reported, and an issue intake never took in on its own (opened
+   * before the factory was switched on) is taken in now. A held issue is refused; a pull
+   * request has no intake of its own, so only an item already made for it can be acted on.
+   */
+  async startWork(
+    projectId: string,
+    kind: "issue" | "pr",
+    number: number,
+  ): Promise<StartWorkQueueFactoryItemResponse> {
+    const existing = this.itemForWork(projectId, kind, number);
+    if (existing) {
+      if (existing.stage === "ignored") {
+        await this.admit(projectId, { itemId: existing.id }, "user");
+        return {
+          status: "admitted",
+          itemId: existing.id,
+          reason: "Let into the factory; a person merges its result.",
+        };
+      }
+      return {
+        status: "already_in_factory",
+        itemId: existing.id,
+        reason: `Already a factory item at stage ${existing.stage}.`,
+      };
+    }
+    if (kind === "pr") {
+      throw conflict(
+        "The factory starts from issues, not pull requests: send the pull request to the PM instead.",
+        "factory_pr_unsupported",
+      );
+    }
+    const project = this.deps.projects.get(projectId);
+    const issue = this.ctx.github.issue(projectId, number);
+    if (!issue) {
+      throw notFound(`No open issue #${number} in ${project.name}`, "work_queue_entry_not_found");
+    }
+    if (issueHeld(issue)) {
+      throw conflict(
+        `Issue #${number} is held (${FACTORY_HOLD_LABEL}); release it before starting factory work.`,
+        "factory_issue_held",
+      );
+    }
+    const loop = this.data.loopOrNew(projectId, this.ctx.now());
+    await intakeIssues(this.ctx, project, loop, { force: new Set([number]) });
+    const item = this.itemForWork(projectId, "issue", number);
+    if (!item) {
+      throw conflict(
+        "The issue wasn't taken in: CodeDen doesn't know which GitHub account it uses yet. Sync GitHub and try again.",
+        "factory_intake_skipped",
+      );
+    }
+    if (item.stage === "ignored") {
+      await this.admit(projectId, { itemId: item.id }, "user");
+      return {
+        status: "admitted",
+        itemId: item.id,
+        reason: "Let into the factory; a person merges its result.",
+      };
+    }
+    await this.tick(projectId);
+    return {
+      status: "tick_requested",
+      itemId: item.id,
+      reason: `Issue #${number} was taken in; the loop is classifying and queuing it.`,
+    };
   }
 
   /** Correct the type of an item that hasn't started. */

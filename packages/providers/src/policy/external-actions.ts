@@ -73,6 +73,17 @@ const GH_WRITES: Record<string, readonly string[]> = {
   pr: ["create", "merge", "close", "reopen", "edit", "comment", "review", "ready"],
 };
 
+/**
+ * The `gh` writes that only change the project's own issue and pull request pages, so Full
+ * runs them there without asking (`fullApproves`). Everything else stays gated, merging into
+ * the default branch, releases, workflow runs, secrets, repository changes and sign-ins
+ * included, and so does every write that names another repository.
+ */
+const GH_OWN_REPO_WRITES: Record<string, readonly string[]> = {
+  issue: ["create", "comment", "edit"],
+  pr: ["create", "comment", "edit", "review", "ready"],
+};
+
 /** Sign-ins: starting a login flow hands a CLI the user's credentials (#50). */
 const SIGN_INS: Record<string, readonly string[]> = {
   docker: ["login"],
@@ -186,11 +197,81 @@ function methodOf(lower: string[]): string {
   return "";
 }
 
+/** The repository a `gh` command names with `-R`/`--repo`, or undefined for the current one. */
+function ghRepoOf(lower: readonly string[]): string | undefined {
+  let repo: string | undefined;
+  for (let i = 0; i < lower.length; i += 1) {
+    const word = lower[i] as string;
+    if (word === "-r" || word === "--repo") {
+      if (lower[i + 1] !== undefined) repo = lower[i + 1];
+      i += 1;
+    } else if (word.startsWith("--repo=")) {
+      repo = word.slice("--repo=".length);
+    } else if (word.startsWith("-r") && !word.startsWith("--") && word.length > 2) {
+      repo = word.slice(2);
+    }
+  }
+  return repo;
+}
+
+/** `owner/repo` from a gh repository argument (a host may lead it), lower-cased. */
+function repoSlug(repo: string): string {
+  return repo.split("/").filter(Boolean).slice(-2).join("/").toLowerCase();
+}
+
+/** The host a gh repository argument names, if it leads with one (`github.com/o/r`). */
+function repoHost(repo: string): string | undefined {
+  const parts = repo.split("/").filter(Boolean);
+  return parts.length > 2 ? parts[0]?.toLowerCase() : undefined;
+}
+
+/** `GH_REPO`/`GH_HOST` from the session's environment, or an assignment in the command. */
+export interface GhEnv {
+  repo?: string;
+  host?: string;
+}
+
+/** `GH_REPO` and `GH_HOST` as the command would see them: its own assignments win. */
+export function ghEnvOf(
+  assigns: readonly string[],
+  env?: Readonly<Record<string, string | undefined>>,
+): GhEnv {
+  let repo = env?.GH_REPO;
+  let host = env?.GH_HOST;
+  for (const assign of assigns) {
+    const repoMatch = /^GH_REPO=(.*)$/s.exec(assign);
+    if (repoMatch) repo = repoMatch[1];
+    const hostMatch = /^GH_HOST=(.*)$/s.exec(assign);
+    if (hostMatch) host = hostMatch[1];
+  }
+  return { ...(repo !== undefined ? { repo } : {}), ...(host !== undefined ? { host } : {}) };
+}
+
+/**
+ * True when the gh command acts on the project's own repository: no repository named (the
+ * worktree's own), or the one named is `ownRepo`; on github.com (a `GH_HOST` or host in the
+ * argument elsewhere is not the project's own).
+ */
+function ownGhRepo(named: string | undefined, ownRepo: string, env: GhEnv): boolean {
+  if (env.host !== undefined && env.host.toLowerCase() !== "github.com") return false;
+  if (named === undefined) return true;
+  const host = repoHost(named);
+  if (host !== undefined && host !== "github.com") return false;
+  return repoSlug(named) === repoSlug(ownRepo);
+}
+
 /**
  * The risk of an action that leaves the machine or destroys data, or undefined. `bin` is the
- * command's program and `args` its words after it, with their case.
+ * command's program and `args` its words after it, with their case. `ownRepo` (`owner/repo`,
+ * `RiskContext.ownRepo`) is the project's repository: `gh` writes to it that only touch its
+ * issue and pull request pages are approved by Full's allow rule.
  */
-export function externalAction(bin: string, args: string[]): RiskAssessment | undefined {
+export function externalAction(
+  bin: string,
+  args: string[],
+  ownRepo?: string,
+  ghEnv: GhEnv = {},
+): RiskAssessment | undefined {
   const lower = args.map((a) => a.toLowerCase());
   const sub = subcommand(lower);
   const publishes = PUBLISHES[bin];
@@ -230,6 +311,16 @@ export function externalAction(bin: string, args: string[]): RiskAssessment | un
     const group = words[0] ?? "";
     const verb = words[1] ?? "";
     if (GH_WRITES[group]?.includes(verb)) {
+      const named = ghRepoOf(lower) ?? ghEnv.repo;
+      const own = ownRepo !== undefined && ownGhRepo(named, ownRepo, ghEnv);
+      if (own && GH_OWN_REPO_WRITES[group]?.includes(verb)) {
+        return {
+          risky: true,
+          action: "other",
+          reason: `Runs gh ${group} ${verb} in the project's own repository`,
+          fullApproves: true,
+        };
+      }
       return gated(`Runs gh ${group} ${verb}, which acts outside this machine`);
     }
     // `gh api` with fields or a non-GET method sends a change, however it is spelled.

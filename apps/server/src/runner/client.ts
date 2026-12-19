@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  type AcpAgentSetting,
   CODEDEN_VERSION,
   HOME_RUNNER_ID,
+  type RouterRuntime,
   RUNNER_PROTOCOL_VERSION,
   type RunnerCommand,
   type RunnerCommandName,
@@ -70,6 +72,8 @@ export interface RunnerClientOptions {
   store: EventStore;
   /** Loopback: how to start a runner when none is live; `null` only attaches to one. */
   launch: RunnerLaunchConfig | null;
+  /** Loopback: why launching is unavailable, shown when no runner is live. */
+  launchProblem?: string;
   /** Called on every connection status change. */
   onStatus?: (status: RunnerConnectionStatus) => void;
   /** Ephemeral stream data (terminal output, browser frames). */
@@ -96,6 +100,22 @@ export interface RunnerClientOptions {
    * handshake and pushed with `runner.configure`. 0 turns the pressure trigger off.
    */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /**
+   * The user's registered ACP agents (Settings → Providers), read at every handshake and
+   * pushed with `runner.configure` so the runner loads them as providers. Also re-sent while
+   * connected when the settings change (`configureAcpAgents`).
+   */
+  acpAgents?: () => readonly AcpAgentSetting[];
+  /**
+   * Managed workspaces roots on this runner (#172), pushed with
+   * `runner.configure` after each handshake. Only set for the home runner.
+   */
+  worktreeRoots?: () => readonly string[] | undefined;
+  /**
+   * The user's routers with their API keys (kept in memory on the runner), read at every
+   * handshake and after each router change, pushed with `provider.configure`.
+   */
+  routers?: () => Promise<readonly RouterRuntime[]>;
   /** How long a version-mismatch drain may wait for running turns. Default 5 minutes. */
   drainTimeoutMs?: number;
   /**
@@ -190,6 +210,8 @@ export class RunnerClient {
   private readonly guard: UntrustedRunnerGuard | undefined;
   /** Durable events waiting to be stored together (`onEvents`). */
   private readonly intake = new RunnerEventIntake((batch) => this.onEvents(batch));
+  /** Connections let go in a row because an event could not be stored (`replayUnstored`). */
+  private storeFailures = 0;
   /** Connections let go because the runner stopped answering: nothing they bring counts. */
   private readonly dropped = new WeakSet<RunnerTransport>();
   /** The current connection's watchdog and its ping timer. */
@@ -213,9 +235,41 @@ export class RunnerClient {
     return this.proxyUrl;
   }
 
+  /**
+   * Push the current workspaces roots (#172) to this runner, e.g. after the
+   * setting changed. No-op when not connected or no roots are configured.
+   */
+  async pushWorktreeRoots(): Promise<void> {
+    const roots = this.opts.worktreeRoots?.();
+    if (!roots || this.current.state !== "connected") return;
+    const result = await this.request({
+      name: "runner.configure",
+      mcpUpstreamUrl: this.opts.mcpLink ? null : (this.opts.mcpUpstreamUrl ?? null),
+      ...(this.opts.mcpLink ? { mcpLink: true } : {}),
+      worktreeRoots: [...roots],
+    });
+    this.proxyUrl = result.mcpProxyUrl;
+  }
+
   /** Where the runner runs, from its last `welcome`; null before one (or from older runners). */
   get hostInfo(): RunnerHostInfo | null {
     return this.where;
+  }
+
+  /**
+   * Push the user's ACP agents to a connected runner (Settings → Providers changed): the
+   * runner registers, updates or removes them without a restart. A runner that is away
+   * gets the list at its next handshake; nothing throws here.
+   */
+  async configureAcpAgents(agents: readonly AcpAgentSetting[]): Promise<void> {
+    if (this.current.state !== "connected") return;
+    const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
+    await this.request({
+      name: "runner.configure",
+      mcpUpstreamUrl: mcpUpstreamUrl ?? null,
+      ...(this.opts.mcpLink ? { mcpLink: true } : {}),
+      acpAgents: [...agents],
+    });
   }
 
   /** The current exec link process's pid, when the link is a local child process. */
@@ -320,6 +374,10 @@ export class RunnerClient {
   }
 
   private async runConnectLoop(signal: AbortSignal): Promise<void> {
+    // After a connection let go because an event could not be stored, the replay waits a while.
+    if (this.storeFailures > 0) {
+      await pause(Math.min(250 * 2 ** (this.storeFailures - 1), 5_000), signal);
+    }
     while (!signal.aborted) {
       try {
         await this.connect(signal);
@@ -391,7 +449,11 @@ export class RunnerClient {
             return;
           }
           if (msg.type === "mcp.request" || msg.type === "mcp.cancel" || msg.type === "mcp.ack") {
-            if (welcomed) mcp?.receive(msg);
+            if (!welcomed) return;
+            // Events are stored before an MCP request that came after them is answered.
+            this.intake.flush();
+            if (transport && this.dropped.has(transport)) return;
+            mcp?.receive(msg);
             return;
           }
           this.handle(msg, settle);
@@ -444,6 +506,7 @@ export class RunnerClient {
       home: this.opts.home,
       lockFile: this.opts.lockFile,
       launch: this.opts.launch,
+      launchProblem: this.opts.launchProblem,
       startTimeouts: this.opts.startTimeouts,
       signal,
       log: this.opts.log,
@@ -608,8 +671,16 @@ export class RunnerClient {
     // The proxy tunnels over this connection, or forwards to the server's loopback `/mcp`.
     const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
     const memoryReserveMiB = this.opts.idleSuspendMemoryReserveMiB?.();
+    const acpAgents = this.opts.acpAgents?.();
+    // Workspaces roots (#172) go only to a runner on this disk: the home
+    // runner (no backend reported, or `local`), never a sandbox's clone host.
+    const worktreeRoots =
+      !msg.backend || msg.backend === "local" ? this.opts.worktreeRoots?.() : undefined;
     const configured =
-      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined
+      mcpUpstreamUrl !== undefined ||
+      memoryReserveMiB !== undefined ||
+      acpAgents !== undefined ||
+      worktreeRoots !== undefined
         ? this.request({
             name: "runner.configure",
             mcpUpstreamUrl: mcpUpstreamUrl ?? null,
@@ -617,14 +688,25 @@ export class RunnerClient {
             ...(memoryReserveMiB !== undefined
               ? { idleSuspendMemoryReserveMiB: memoryReserveMiB }
               : {}),
+            ...(acpAgents !== undefined ? { acpAgents: [...acpAgents] } : {}),
+            ...(worktreeRoots !== undefined ? { worktreeRoots: [...worktreeRoots] } : {}),
           })
             .then((r) => {
               this.proxyUrl = r.mcpProxyUrl;
             })
             .catch((error: unknown) => log?.(`runner: configure failed: ${String(error)}`))
         : Promise.resolve();
+    // Routers before any provider lists models, so the first probe already sees them (an older
+    // runner is drained and restarted instead, so it is never sent a command it doesn't know).
+    const routers =
+      this.opts.routers && !mismatch
+        ? this.opts
+            .routers()
+            .then((list) => this.pushRouters(list))
+            .catch((error: unknown) => log?.(`runner: routers not configured: ${String(error)}`))
+        : Promise.resolve();
     if (!mismatch && !msg.draining) {
-      void configured.then(() => {
+      void Promise.all([configured, routers]).then(() => {
         if (this.runnerId === msg.runnerId && this.current.state === "connected") {
           this.opts.onReady?.(msg.runnerId);
         }
@@ -642,9 +724,27 @@ export class RunnerClient {
   }
 
   /**
+   * Push the current routers to the runner (after a router change): they apply to the
+   * OpenCode servers started from now on. Does nothing when not connected; failures are logged.
+   */
+  async configureRouters(): Promise<void> {
+    if (this.current.state !== "connected" || !this.opts.routers) return;
+    try {
+      await this.pushRouters(await this.opts.routers());
+    } catch (error) {
+      this.opts.log?.(`runner: routers not configured: ${String(error)}`);
+    }
+  }
+
+  private pushRouters(routers: readonly RouterRuntime[]): Promise<unknown> {
+    return this.request({ name: "provider.configure", routers: [...routers] });
+  }
+
+  /**
    * Persist durable events that arrived together and their ack position in one transaction,
-   * then ack the highest. If the batch can't be stored, each event is stored on its own
-   * (`onEvent`), so one bad event doesn't hold back the others.
+   * then ack the highest. If the batch can't be stored, its events are stored one at a time
+   * (`onEvent`), in order, up to the first that fails: an ack covers every seq up to it, so
+   * nothing after an event that wasn't stored may be acked (`replayUnstored`).
    */
   private onEvents(batch: RunnerEventMessage[]): void {
     const runnerId = this.runnerId;
@@ -659,7 +759,11 @@ export class RunnerClient {
       });
     } catch (error) {
       this.opts.log?.(`runner: storing ${batch.length} events together failed: ${String(error)}`);
-      for (const msg of batch) this.onEvent(msg);
+      for (const msg of batch) {
+        if (this.onEvent(msg)) continue;
+        this.replayUnstored();
+        return;
+      }
       return;
     }
     for (const { msg, reason } of result.refused) {
@@ -670,13 +774,33 @@ export class RunnerClient {
       if (msg.event.kind === "runner.draining") this.noteDraining();
     }
     this.lastAckedSeq = Math.max(this.lastAckedSeq, result.ackSeq);
+    this.storeFailures = 0;
     this.send({ type: "ack", seq: result.ackSeq });
   }
 
-  /** Persist a durable event and its ack position atomically, then ack. */
-  private onEvent(msg: RunnerEventMessage): void {
+  /**
+   * An event could not be stored. The runner's ack covers every seq up to the one acked, so no
+   * later event may be acked before it is stored: what is queued is dropped, unacked, and the
+   * connection let go. On reconnect the runner replays its journal from the last stored event,
+   * after a pause that grows while storing keeps failing.
+   */
+  private replayUnstored(): void {
+    this.intake.clear();
+    const transport = this.transport;
+    if (!transport) return;
+    this.storeFailures += 1;
+    this.dropped.add(transport);
+    this.onClosed(transport, undefined, "An event could not be stored; the runner sends it again");
+    void transport.close("event not stored").catch(() => undefined);
+  }
+
+  /**
+   * Persist a durable event and its ack position atomically, then ack. False when it could not
+   * be stored (not acked).
+   */
+  private onEvent(msg: RunnerEventMessage): boolean {
     const runnerId = this.runnerId;
-    if (!runnerId) return;
+    if (!runnerId) return true;
     if (msg.seq > this.lastAckedSeq) {
       try {
         const guard = this.guard;
@@ -695,11 +819,12 @@ export class RunnerClient {
       } catch (error) {
         // Not acked: the runner keeps it journaled and redelivers it after a reconnect.
         this.opts.log?.(`runner: failed to store event ${msg.seq}: ${String(error)}`);
-        return;
+        return false;
       }
       this.lastAckedSeq = msg.seq;
     }
     this.send({ type: "ack", seq: msg.seq });
+    return true;
   }
 
   /**

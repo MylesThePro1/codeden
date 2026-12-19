@@ -1,10 +1,10 @@
 import type { AutonomyLevel, ProviderInfo } from "@codeden/contracts";
-import { Eye, type LucideIcon, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import { Eye, type LucideIcon, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * The permission levels of an agent session (§11.2), from Read-only to Full, with one plain
- * line each. Stored as `autonomy`; shown everywhere as "Permissions".
+ * The permission levels of an agent session (§11.2), from Read-only to Unrestricted, with one
+ * plain line each. Stored as `autonomy`; shown everywhere as "Permissions".
  */
 export const AUTONOMY: Record<
   AutonomyLevel,
@@ -34,14 +34,34 @@ export const AUTONOMY: Record<
   full: {
     label: "Full",
     short: "Full",
-    description: "Works in the local workspace without asking; dangerous actions still ask.",
+    description:
+      "Works in the local workspace without asking, and runs its own repo's issue and PR writes and lease force-pushes of unprotected branches. The dangerous set still asks.",
     icon: ShieldOff,
     tone: "text-status-waiting",
+  },
+  unrestricted: {
+    label: "Unrestricted",
+    short: "Unrestricted",
+    description:
+      "Never asks, subagents included: also runs what Full asks about (writes outside the worktree, force pushes, publishing, deploying), anywhere on this machine. Still refuses CodeDen's own credentials, agent logins and allow-lists, and secrets files.",
+    icon: ShieldX,
+    tone: "text-status-failed",
   },
 };
 
 /** The ladder in order, least to most permissive. */
-export const AUTONOMY_LEVELS: AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];
+export const AUTONOMY_LEVELS: AutonomyLevel[] = [
+  "read_only",
+  "supervised",
+  "auto",
+  "full",
+  "unrestricted",
+];
+
+/** True for the levels above Full, which the UI shows as a danger. */
+export function isUnrestricted(level: AutonomyLevel): boolean {
+  return level === "unrestricted";
+}
 
 /**
  * Whether a provider can run the `read_only` level (`capabilities.readOnly`). Unknown

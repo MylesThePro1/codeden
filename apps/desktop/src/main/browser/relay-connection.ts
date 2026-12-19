@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Json, RelayHost, RelayOptions, RelaySocket, RelayTarget } from "./relay";
+import type { Json, RelayHost, RelayOptions, RelaySocket, RelayTarget } from "./relay-types";
 import { isAllowedBrowserUrl } from "./urls";
 
 const CAPTURE_TIMEOUT_MS = 30_000;

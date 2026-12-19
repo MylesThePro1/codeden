@@ -11,7 +11,15 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   timeout: 60_000,
-  expect: { timeout: 15_000 },
+  expect: {
+    timeout: 15_000,
+    // Screenshot comparisons (only where a spec asks for one) are deterministic: no
+    // animation frame, no caret, CSS pixels. Baselines are per platform (`-linux`,
+    // `-win32`, ...) and are only written by a person running with --update-snapshots and
+    // reviewing the diff: CI never updates them. Mask moving regions (toasts, relative
+    // times) per call with `mask`.
+    toHaveScreenshot: { animations: "disabled", caret: "hide", scale: "css" },
+  },
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {

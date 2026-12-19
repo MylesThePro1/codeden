@@ -23,10 +23,12 @@ import { NetworkAccess } from "./network/access";
 import type { InterfaceMap } from "./network/addresses";
 import { HttpListener } from "./network/listener";
 import { RemoteAccessStore } from "./network/store";
-import { ensureHome, type HomePaths } from "./paths";
+import { ensureHome, ensureWorktreesRoot, type HomePaths, resolveWorktrees } from "./paths";
 import { BROWSER_LOOPBACK_ONLY_PATHS, mountBrowserSockets } from "./realtime/browser-routes";
 import { WsHub } from "./realtime/hub";
 import { TerminalBridge } from "./realtime/terminals";
+import { createRemoteMcpHandler } from "./remote/mcp";
+import { RemoteAgentStore } from "./remote/store";
 import { createApi } from "./routes/api";
 import { findWebDir, mountWeb } from "./routes/static";
 import type { RunnerClient } from "./runner/client";
@@ -35,11 +37,13 @@ import {
   defaultRunnerLaunch,
   type RunnerLaunchConfig,
   type RunnerStartTimeouts,
+  runnerLaunchProblem,
 } from "./runner/launcher";
-import { loopbackOrigins, securityMiddleware } from "./security";
+import { isRemoteRequest, loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { routerRuntime } from "./services/routers/router-service";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
@@ -103,7 +107,7 @@ export interface StartServerOptions {
   utility?: UtilityService;
   /** Runs CLI tools (detection, git); injectable for tests. */
   exec?: Exec;
-  /** Finds claude, codex and gh for the setup checks; injectable for tests. */
+  /** Finds claude, codex, gh and glab for the setup checks; injectable for tests. */
   locate?: Locate;
   /**
    * Picks up PATH changes before a setup re-check (default: the Windows registry's `Path`).
@@ -127,6 +131,8 @@ export interface StartServerOptions {
   voice?: { elevenLabsBaseUrl?: string; openAiBaseUrl?: string };
   /** Local Whisper downloads and runtime (tests). */
   localStt?: ServicesOptions["localStt"];
+  /** Local Kokoro downloads and runtime (tests). */
+  localTts?: ServicesOptions["localTts"];
   /** Orchestration seams and timings (§8): GitHub/automation ports, wake debounce, ask_pm wait. */
   orchestration?: ServicesOptions["orchestration"];
   /**
@@ -223,10 +229,24 @@ async function startOwnedServer(
   const store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
   if (settings.reset) reportFileReset(settings.reset, FILE_RESET_NOTICES.settings, { store, log });
+  // Create a configured workspaces folder when it is a real folder (#172); a
+  // linked one is refused at allocation and by doctor, not created through.
+  try {
+    ensureWorktreesRoot(
+      resolveWorktrees(paths.home, settings.get().worktrees.directory).dir,
+      paths.home,
+    );
+  } catch (error) {
+    log(`workspaces folder: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const startedAt = Date.now();
   let port = opts.port;
   let runner: RunnerClient | undefined;
   let closing: Promise<void> | undefined;
+  const secrets =
+    opts.secrets === "memory"
+      ? new MemorySecretStore()
+      : (opts.secrets ?? (await createSecretStore(log)));
 
   // Runners call back into the terminal and browser bridges and session recovery, which exist
   // once the services and routes below are made; nothing connects before `add` at the end.
@@ -238,6 +258,12 @@ async function startOwnedServer(
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     // Idle suspension's memory reserve (#99), read afresh at each runner handshake.
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
+    // The user's ACP agents, read afresh at each handshake and pushed again when they change.
+    acpAgents: () => settings.get().providers.acpAgents,
+    worktreeRoots: () => resolveWorktrees(paths.home, settings.get().worktrees.directory).roots,
+    // The user's routers, read afresh at each handshake and after each change (their keys
+    // come from the keychain into the runner's memory, never a file).
+    routers: () => routerRuntime(settings.get().providers.routers, secrets),
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);
@@ -260,10 +286,6 @@ async function startOwnedServer(
     updateStatus: () => services.updates.snapshot(),
     artifacts: { artifactForPath: (path) => services.artifacts.artifactForPath(path) },
   });
-  const secrets =
-    opts.secrets === "memory"
-      ? new MemorySecretStore()
-      : (opts.secrets ?? (await createSecretStore(log)));
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const sandboxes = new SandboxService({
@@ -301,6 +323,7 @@ async function startOwnedServer(
     imageEngines: opts.imageEngines ?? (builtin ? undefined : new ImageEngineRegistry([])),
     voice: opts.voice,
     localStt: opts.localStt,
+    localTts: opts.localTts,
     orchestration: opts.orchestration,
     github: opts.github,
     automations: opts.automations,
@@ -314,6 +337,21 @@ async function startOwnedServer(
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
     delegate: opts.delegate,
+    routers: {
+      onChanged: () => {
+        // Every runner applies the routers to the servers it starts from now on, and the home
+        // runner lists OpenCode's models again so the picker follows at once.
+        void runners.configureRouters();
+        const home = runners.home();
+        if (home.isConnected()) {
+          void home
+            .request({ name: "provider.detect", providerId: "opencode" })
+            .catch((error: unknown) =>
+              log(`routers: listing OpenCode models failed: ${String(error)}`),
+            );
+        }
+      },
+    },
     log,
   });
   // Find out early whether `generate_image` can be offered to agents.
@@ -322,6 +360,7 @@ async function startOwnedServer(
   services.turnLimit.start();
   services.orchestration.start();
   services.github.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
+  services.bitbucket.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
   // A folder may have gained a git checkout or a GitHub remote while CodeDen was away.
   services.redetector.start();
   services.usage.start();
@@ -338,6 +377,7 @@ async function startOwnedServer(
   services.autoRetry.start();
   services.limited.start();
   services.checksLoop.start();
+  services.hooksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
@@ -369,6 +409,15 @@ async function startOwnedServer(
     securityLogFile: paths.remoteAccessLog,
     log,
   });
+  // Scoped tokens for external agents (#176): hashes only, managed from this computer.
+  const remoteAgents = new RemoteAgentStore(paths.remoteAgents, Date.now, (reset) =>
+    reportFileReset(reset, FILE_RESET_NOTICES.remoteAgents, { store, log }),
+  );
+  if (remoteAgents.enabled && remoteAgents.allowRemote) {
+    log(
+      "remote agent tokens are allowed from other devices: use https through your own tunnel or VPN; CodeDen does not terminate TLS",
+    );
+  }
   const sessionCookie = () => `codeden_session_${port}`;
   const tokenCookie = () => `codeden_token_${port}`;
   const allowedOrigins = () => {
@@ -385,8 +434,10 @@ async function startOwnedServer(
       allowedOrigins,
       // `/mcp` authenticates agents with per-session tokens instead of the install token.
       publicPaths: new Set(["/api/health", "/mcp"]),
+      // The remote agent endpoint authenticates with its own scoped tokens (#176).
+      selfAuthenticatedPaths: new Set(["/remote/mcp"]),
       // Agents and the desktop app only: never reachable from another device.
-      loopbackOnlyPaths: new Set(["/mcp", ...BROWSER_LOOPBACK_ONLY_PATHS]),
+      loopbackOnlyPaths: new Set(["/mcp", "/api/remote-agents", ...BROWSER_LOOPBACK_ONLY_PATHS]),
       remote: {
         enabled: () => network.enabled,
         ownHosts: () => network.ownHosts(),
@@ -402,6 +453,7 @@ async function startOwnedServer(
     runnerStatus,
     startedAt,
     network: { network, sessionCookie, tokenCookie, token: opts.token },
+    remoteAgents,
     log,
     shutdown: ({ stopRunner }) => {
       opts.onShutdownStart?.();
@@ -418,6 +470,8 @@ async function startOwnedServer(
   app.route("/api", api);
   const mcp = createMcpHandler({ tokens: services.mcpTokens, registry: services.tools, log });
   app.all("/mcp", (c) => mcp(c.req.raw));
+  const remoteMcp = createRemoteMcpHandler({ store: remoteAgents, services, log });
+  app.all("/remote/mcp", (c) => remoteMcp(c.req.raw, { remote: isRemoteRequest(c) }));
   app.get(
     "/ws",
     upgradeWebSocket(() => hub.handlers()),
@@ -482,6 +536,8 @@ async function startOwnedServer(
       ...(opts.openCodeExecutable ? ["--opencode", opts.openCodeExecutable] : []),
     ];
     const launch = opts.runner ?? defaultRunnerLaunch(args) ?? null;
+    const launchProblem = launch ? undefined : runnerLaunchProblem();
+    if (launchProblem) log(`runner: ${launchProblem}`);
     runner = runners.add({
       id: HOME_RUNNER_ID,
       backend: "local",
@@ -489,6 +545,7 @@ async function startOwnedServer(
       dir: paths.home,
       lockFile: paths.runnerLock,
       launch,
+      launchProblem,
       startTimeouts: opts.runnerStartTimeouts,
     });
     const started = runner.start();
@@ -505,6 +562,7 @@ async function startOwnedServer(
       services.turnLimit.stop();
       services.orchestration.stop();
       services.github.stop();
+      services.bitbucket.stop();
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
       services.usage.stop();
@@ -520,6 +578,7 @@ async function startOwnedServer(
       services.autoRetry.stop();
       services.limited.stop();
       services.checksLoop.stop();
+      services.hooksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();
@@ -528,6 +587,7 @@ async function startOwnedServer(
       services.updates.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
+      await services.localTts.stop();
       await redetectorStopped;
       stopUpdateEvents();
       stopBrowserEvents();

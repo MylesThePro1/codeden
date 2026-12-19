@@ -10,8 +10,11 @@ import { MergeFixRun } from "./merge-fix";
 
 // ---------------------------------------------------------------- connection
 
-/** Where the GitHub token came from: `gh auth token` at runtime, or the OS keychain. */
-export const GithubTokenSource = z.enum(["gh", "keychain"]);
+/**
+ * Where a forge token came from: `gh auth token` at runtime, the OS keychain, or the Gitea
+ * CLI's login (`tea`).
+ */
+export const GithubTokenSource = z.enum(["gh", "keychain", "tea"]);
 export type GithubTokenSource = z.infer<typeof GithubTokenSource>;
 
 /** Whether CodeDen can reach GitHub. The token itself never leaves the server. */
@@ -608,10 +611,10 @@ export type WorkQueueSyncState = z.infer<typeof WorkQueueSyncState>;
 export const WorkQueueProject = z.object({
   id: Id,
   name: z.string(),
-  kind: z.enum(["github", "local"]),
-  /** `owner/repo` for a GitHub project; null for a local-only one. */
+  kind: z.enum(["github", "bitbucket", "local"]),
+  /** `owner/repo` (or `workspace/repo`) for a forge project; null for a local-only one. */
   repo: z.string().min(1).nullable(),
-  /** When its GitHub projections were last synced; null local-only or never synced. */
+  /** When its issue/PR projections were last synced; null local-only or never synced. */
   lastSyncAt: Timestamp.nullable(),
   sync: WorkQueueSyncState,
   /** The last sync error, when there is one. */
@@ -690,8 +693,9 @@ export type StartWorkQueueFactoryItemRequest = z.infer<typeof StartWorkQueueFact
 export const StartWorkQueueFactoryItemResponse = z.object({
   /**
    * `admitted`: an ignored factory item was let in. `already_in_factory`: the entry already
-   * has a factory item at `stage`. `tick_requested`: no item yet; the loop was asked to
-   * tick and picks eligible work up itself.
+   * has a factory item at `stage`. `tick_requested`: the entry was taken in and the loop was
+   * asked to classify and queue it; `itemId` is that item when it exists, null when none was
+   * made (the loop picks eligible work up itself).
    */
   status: z.enum(["admitted", "already_in_factory", "tick_requested"]),
   itemId: Id.nullable(),

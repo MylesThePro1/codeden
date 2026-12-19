@@ -35,6 +35,13 @@ Pick a file to open it in the editor. Without any project, `/memory` shows the g
 
 Nested scans skip dot-folders and build output.
 
+### Rules files from other tools
+
+The Memory page covers the files in the table above: Claude Code's and Codex's own, plus the shared `AGENTS.md`. Rule files other editors use, such as Cursor's `.cursor/rules/*.mdc` or `.cursorrules` and Cline's `.clinerules`, are not read, shown or edited by CodeDen. If the agent CLI you run reads them itself, they still apply to that agent; CodeDen just doesn't manage them. Rules every agent should follow belong in `AGENTS.md`.
+
+Settings files resolve local over project over user, as the provider defines it (Claude Code's `disableAllHooks` is one example, in the Hooks section below). Memory files are all loaded together: user-level first, then the project's, then the more specific nested and local ones.
+
+
 ## Editing safely
 
 - **Diff before save.** Every save shows a diff of what will change, and you confirm it.
@@ -84,6 +91,10 @@ The **MCP servers** tab lists every server each provider will load, by scope, in
 - **Enabled:** switch a server off without deleting it.
 
 Every change shows its diff first.
+
+### Start from a preset
+
+**Add server** can start from a known server instead of an empty form. **Claude in Chrome** fills in the stdio bridge Claude Code ships to its Chrome extension, `claude --claude-in-chrome-mcp`, saved under the name `chrome`: Claude Code reserves `claude-in-chrome` for its own copy and skips a configured server with that name. CodeDen writes only that entry. The extension is yours to install and connect, and Claude Code must be signed in to a Claude account (an API key keeps Chrome integration off); it registers the browser's native-messaging host the first time Chrome integration is enabled. Review the values, **Test** the connection, then save.
 
 ### Test a server
 

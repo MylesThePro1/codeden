@@ -1,0 +1,3 @@
+#!/bin/sh
+sleep 5
+echo 'openjdk version "17.0.11" 2024-04-16' >&2

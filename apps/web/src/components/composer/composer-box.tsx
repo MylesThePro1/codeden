@@ -1,4 +1,10 @@
-import type { Session, UserInputInit } from "@codeden/contracts";
+import {
+  attachmentLimitBytes,
+  DEFAULT_ATTACHMENT_LIMIT_MB,
+  DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  type Session,
+  type UserInputInit,
+} from "@codeden/contracts";
 import { FileIcon, ImageIcon, Paperclip } from "lucide-react";
 import {
   type ClipboardEvent,
@@ -19,6 +25,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useClient } from "@/lib/api";
+import { type MessageKey, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { useComposerBounds } from "@/lib/toast-placement";
 import { cn } from "@/lib/utils";
@@ -30,10 +38,11 @@ import { DictationStrip } from "./dictation-strip";
 import { useDictation } from "./use-dictation";
 import { VoiceButton } from "./voice-button";
 
-export const composerPlaceholders: Record<Session["role"], string> = {
-  orchestrator: "Ask the orchestrator to start a project, triage issues or check on work…",
-  pm: "Message the project manager…",
-  agent: "Message the agent — @ to mention files, @thread to attach a session, / for commands",
+/** The placeholder each role's composer shows, as a key in the message catalog. */
+export const composerPlaceholderKeys: Record<Session["role"], MessageKey> = {
+  orchestrator: "composer.orchestrator",
+  pm: "composer.pm",
+  agent: "composer.agent",
 };
 
 /** A draft can be sent with text, attachments or both. */
@@ -46,9 +55,12 @@ export const draftInput = (draft: Draft): UserInputInit => ({
   attachments: toInputAttachments(draft.attachments),
 });
 
-/** Enter sends; Shift+Enter and IME composition keep typing. */
+/**
+ * Enter sends; Shift+Enter, Alt+Enter (Option+Enter on macOS) and IME composition keep typing.
+ * Alt+Enter types its newline through `insertNewlineOnAltEnter`.
+ */
 export const isSendKey = (e: KeyboardEvent<HTMLTextAreaElement>) =>
-  e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
+  e.key === "Enter" && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing;
 
 /**
  * The composer's input box (§13), shared by session composers and the composer of a role
@@ -98,10 +110,20 @@ export function ComposerBox({
   /** Overrides the dictation engine from Settings (tests). */
   dictationEngine?: SpeechToText;
 }) {
+  const t = useT();
   const draft = useComposerStore((s) => getDraft(s, draftKey));
   const focusToken = useComposerStore((s) => s.focusToken);
   const { setText, addAttachments, removeAttachment } = useComposerStore.getState();
   const dictationLanguage = useSnapshotData((s) => s.settings.voice.dictation.language, null);
+  const attachmentLimitMb = useSnapshotData(
+    (s) => s.settings.attachments.maxFileMb,
+    DEFAULT_ATTACHMENT_LIMIT_MB,
+  );
+  const attachmentTotalLimitMb = useSnapshotData(
+    (s) => s.settings.attachments.maxTotalMb,
+    DEFAULT_ATTACHMENT_TOTAL_LIMIT_MB,
+  );
+  const client = useClient();
   const dictation = useDictation({
     baseText: draft.text,
     onText: (t) => setText(draftKey, t),
@@ -129,14 +151,39 @@ export function ComposerBox({
 
   const attach = async (files: File[]) => {
     if (files.length === 0) return;
+    const perFile = attachmentLimitBytes(attachmentLimitMb);
+    const tooLarge = files.filter((f) => f.size > perFile).map((f) => f.name || "A pasted file");
+    if (tooLarge.length > 0) {
+      toast.error(`Attachments are limited to ${attachmentLimitMb} MB each`, {
+        description: `${tooLarge.join(", ")}. The limit is in Settings, Agent sessions.`,
+      });
+    }
+    const within = files.filter((f) => f.size <= perFile);
+    if (within.length === 0) return;
+    const already = draft.attachments.reduce((n, a) => n + a.sizeBytes, 0);
+    const adding = within.reduce((n, f) => n + f.size, 0);
+    if (
+      attachmentTotalLimitMb > 0 &&
+      already + adding > attachmentLimitBytes(attachmentTotalLimitMb)
+    ) {
+      toast.error(`Attachments are limited to ${attachmentTotalLimitMb} MB per message`, {
+        description: "Remove some, or raise the limit in Settings, Agent sessions.",
+      });
+      return;
+    }
+    const uploading = toast.loading(
+      within.length === 1 ? "Attaching the file…" : "Attaching files…",
+    );
     try {
-      const { attachments, tooLarge } = await filesToAttachments(files);
+      const { attachments, failed } = await filesToAttachments(within, attachmentLimitMb, (file) =>
+        client.uploadAttachment(file),
+      );
       if (attachments.length > 0) addAttachments(draftKey, attachments);
-      if (tooLarge.length > 0) {
-        toast.error("Attachments are limited to 20 MB", { description: tooLarge.join(", ") });
-      }
+      for (const f of failed) toast.error(`Couldn't attach ${f.name}`, { description: f.message });
     } catch (e) {
       toast.error("Couldn't attach the file", { description: (e as Error).message });
+    } finally {
+      toast.dismiss(uploading);
     }
   };
   // Touch screens get a Photos / Files menu: a file input that takes any type hides the
@@ -147,7 +194,7 @@ export function ComposerBox({
       size="icon-sm"
       className="text-muted-foreground"
       onClick={coarse ? undefined : () => fileInput.current?.click()}
-      aria-label="Attach files"
+      aria-label={t("composer.attach")}
     >
       <Paperclip />
     </Button>
@@ -199,7 +246,7 @@ export function ComposerBox({
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={placeholder}
-            aria-label="Message"
+            aria-label={t("composer.message")}
             role={combobox ? "combobox" : undefined}
             aria-autocomplete={combobox ? "list" : undefined}
             aria-expanded={combobox ? combobox.open : undefined}
@@ -230,17 +277,17 @@ export function ComposerBox({
                 <DropdownMenuTrigger asChild>{attachButton}</DropdownMenuTrigger>
                 <DropdownMenuContent align="start" side="top">
                   <DropdownMenuItem onSelect={() => photoInput.current?.click()}>
-                    <ImageIcon /> Photos
+                    <ImageIcon /> {t("composer.photos")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
-                    <FileIcon /> Files
+                    <FileIcon /> {t("composer.files")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
               <Tooltip>
                 <TooltipTrigger asChild>{attachButton}</TooltipTrigger>
-                <TooltipContent>Attach files or paste an image</TooltipContent>
+                <TooltipContent>{t("composer.attachHint")}</TooltipContent>
               </Tooltip>
             )}
             {options}

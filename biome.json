@@ -11,9 +11,11 @@
       "**",
       "!**/dist",
       "!apps/server/drizzle",
+      "!apps/server/test/fixtures/web-toolchain/broken/package.json",
       "!**/*.gen.ts",
       "!pnpm-lock.yaml",
-      "!**/*.md"
+      "!**/*.md",
+      "!apps/server/test/fixtures/web-toolchain/broken"
     ]
   },
   "formatter": {

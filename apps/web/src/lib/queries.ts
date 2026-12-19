@@ -1,4 +1,15 @@
-import type { Project, ProjectChecksResponse, Session, Snapshot } from "@codeden/contracts";
+import type {
+  AndroidToolchainResponse,
+  GameToolchainResponse,
+  GpuProbe,
+  IosToolchainResponse,
+  LinuxToolchainResponse,
+  MinecraftToolchainResponse,
+  Project,
+  ProjectChecksResponse,
+  Session,
+  Snapshot,
+} from "@codeden/contracts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
@@ -54,6 +65,139 @@ export function useRecheckSetup() {
   return useMutation({
     mutationFn: () => client.getSetupStatus({ refresh: true }),
     onSuccess: (next) => queryClient.setQueryData(setupKey, next),
+  });
+}
+
+export const minecraftToolchainKey = ["minecraft-toolchain"] as const;
+
+/** Detected Minecraft toolchain state per project (bounded server probes, cached). */
+export function useMinecraftToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: minecraftToolchainKey,
+    queryFn: () => client.getMinecraftToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshMinecraftToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getMinecraftToolchain({ refresh: true }),
+    onSuccess: (next: MinecraftToolchainResponse) =>
+      queryClient.setQueryData(minecraftToolchainKey, next),
+  });
+}
+
+export const iosToolchainKey = ["ios-toolchain"] as const;
+
+/** This host's iOS/macOS toolchain state (bounded server probes, cached). */
+export function useIosToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: iosToolchainKey,
+    queryFn: () => client.getIosToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshIosToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getIosToolchain({ refresh: true }),
+    onSuccess: (next: IosToolchainResponse) => queryClient.setQueryData(iosToolchainKey, next),
+  });
+}
+
+export const androidToolchainKey = ["android-toolchain"] as const;
+
+/** Detected Android toolchain state per project (bounded server probes, cached). */
+export function useAndroidToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: androidToolchainKey,
+    queryFn: () => client.getAndroidToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+export const linuxToolchainKey = ["linux-toolchain"] as const;
+
+/** Detected Linux toolchain state per project (bounded server probes, cached). */
+export function useLinuxToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: linuxToolchainKey,
+    queryFn: () => client.getLinuxToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshAndroidToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getAndroidToolchain({ refresh: true }),
+    onSuccess: (next: AndroidToolchainResponse) =>
+      queryClient.setQueryData(androidToolchainKey, next),
+  });
+}
+
+export const gpuKey = ["gpu"] as const;
+
+/** This machine's graphics adapters (bounded server probes, cached for a minute). */
+export function useGpu() {
+  const client = useClient();
+  return useQuery({
+    queryKey: gpuKey,
+    queryFn: () => client.getGpu(),
+    staleTime: 60_000,
+  });
+}
+
+export function useRefreshLinuxToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getLinuxToolchain({ refresh: true }),
+    onSuccess: (next: LinuxToolchainResponse) => queryClient.setQueryData(linuxToolchainKey, next),
+  });
+}
+
+export const gameToolchainKey = ["game-toolchain"] as const;
+
+/** Detected game engines, DCC, middleware and shader tools per project (cached probes). */
+export function useGameToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: gameToolchainKey,
+    queryFn: () => client.getGameToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshGpu() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getGpu({ refresh: true }),
+    onSuccess: (next: GpuProbe) => queryClient.setQueryData(gpuKey, next),
+  });
+}
+
+/** Probe again past the runner's cache and share the fresh answer. */
+export function useRefreshGameToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getGameToolchain({ refresh: true }),
+    onSuccess: (next: GameToolchainResponse) => queryClient.setQueryData(gameToolchainKey, next),
   });
 }
 
@@ -155,12 +299,13 @@ export function useProjectArchived(projectId: string | null | undefined): boolea
   );
 }
 
-const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [] };
+const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [], suggestion: null };
 
 /**
  * The project's checks a new session would freeze (§9 Project checks), read from its
- * `.codeden/project.json`, with what is wrong with the file; empty while loading and when it has
- * none. Read again when the New session view opens, so an edit to the file shows up.
+ * `.codeden/project.json`, with what is wrong with the file and the detected-type suggestion;
+ * empty while loading and when it has none. Read again when the New session view opens, so an
+ * edit to the file shows up.
  */
 export function useProjectChecks(projectId: string): ProjectChecksResponse {
   const client = useClient();

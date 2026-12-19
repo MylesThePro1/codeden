@@ -134,6 +134,34 @@ describe("the merge-fix stop-list", () => {
     }
   });
 
+  it("reads a protected path the way the file system names it", () => {
+    for (const path of [
+      "./docs/DESIGN.md",
+      "docs/DESIGN.md/",
+      "docs/../docs/DESIGN.md",
+      "docs//DESIGN.md",
+      "./apps/server/drizzle/meta/../meta/_journal.json",
+    ]) {
+      expect(mergeFixProtectedStop([path]), path).not.toBeNull();
+    }
+  });
+
+  it.runIf(process.platform === "win32")("reads a backslash path", () => {
+    expect(mergeFixProtectedStop(["docs\\DESIGN.md"])).not.toBeNull();
+    expect(mergeFixProtectedStop(["apps\\server\\drizzle\\0007_new.sql"])).not.toBeNull();
+  });
+
+  it("does not stop a path beside a protected one", () => {
+    for (const path of [
+      "docs/DESIGN.md.bak",
+      "mydocs/design.md",
+      "docs/design.mdx",
+      "apps/server/drizzle-guide.md",
+    ]) {
+      expect(mergeFixProtectedStop([path]), path).toBeNull();
+    }
+  });
+
   it("names only the protected paths and dedupes them", () => {
     const stop = mergeFixProtectedStop([
       "src/app.ts",

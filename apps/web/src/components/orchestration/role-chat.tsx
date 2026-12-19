@@ -7,14 +7,16 @@ import { toInputAttachments } from "@/components/composer/attachments";
 import {
   ComposerBox,
   canSendDraft,
-  composerPlaceholders,
+  composerPlaceholderKeys,
   isSendKey,
 } from "@/components/composer/composer-box";
+import { insertNewlineOnAltEnter } from "@/components/composer/composer-newline.fork";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
 import { ThreadView } from "@/components/thread/thread-view";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import type { OrchestrationRole } from "@/lib/api/feature-apis";
+import { useT } from "@/lib/i18n";
 import { useProject } from "@/lib/queries";
 import { getDraft, useComposerStore } from "@/stores/composer";
 import { ReadOnlyBadge } from "./role-badge";
@@ -37,6 +39,7 @@ export function StartComposer({
   projectId: string | null;
 }) {
   const client = useClient();
+  const t = useT();
   const key = roleDraftKey(role, projectId);
   const draft = useComposerStore((s) => getDraft(s, key));
   const { setText, clear } = useComposerStore.getState();
@@ -57,8 +60,9 @@ export function StartComposer({
   return (
     <ComposerBox
       draftKey={key}
-      placeholder={composerPlaceholders[role]}
+      placeholder={t(composerPlaceholderKeys[role])}
       onKeyDown={(e) => {
+        insertNewlineOnAltEnter(e);
         if (!isSendKey(e)) return;
         e.preventDefault();
         submit();

@@ -1,0 +1,7 @@
+[package]
+name = "imperium-tools"
+version = "0.1.0"
+
+[dependencies]
+gtk4 = "0.9"
+ratatui = "0.29"

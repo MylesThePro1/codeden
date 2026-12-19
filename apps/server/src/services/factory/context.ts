@@ -10,12 +10,16 @@ import type {
   InboxItem,
   ParsedVision,
   Project,
+  ProjectCheck,
+  RunnerCommandResult,
+  Session,
 } from "@codeden/contracts";
 import type { SettingsStore } from "../../settings-store";
 import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
 import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
+import type { BuildLanes } from "../sessions/build-lanes";
 import type { SessionRepo } from "../sessions/repo";
 import type { RateLimitReading } from "./availability";
 import type { FactoryGithub } from "./github-port";
@@ -53,6 +57,16 @@ export interface FactoryContext {
   settings: SettingsStore;
   exec: Exec;
   runnerAudit?: import("./runner-audit").RunnerAudit;
+  /**
+   * Run one of an item's frozen project checks on its builder's runner (the `check.run` rail).
+   * Null when the runner or worktree couldn't run it: it is retried later, never a failure.
+   */
+  runCheck?: (
+    builder: Session,
+    check: ProjectCheck,
+  ) => Promise<RunnerCommandResult<"check.run"> | null>;
+  /** Heavy-build slots per project, shared with the session checks loop (`build-lanes.ts`). */
+  lanes: BuildLanes;
   /** One call to the utility model (the "Identify type" step); null when none answered. */
   complete: (job: string, system: string, prompt: string) => Promise<string | null>;
   /**

@@ -1,6 +1,7 @@
 import type {
   Automation,
   AutomationRun,
+  BitbucketRepo,
   ErrorInfo,
   FactoryLimits,
   ForkOrigin,
@@ -11,6 +12,7 @@ import type {
   Item,
   JsonValue,
   McpServerState,
+  ProjectGroupSharing,
   ProjectRemoteWarning,
   QueueSender,
   ReasoningEffort,
@@ -61,7 +63,7 @@ export const projects = sqliteTable(
   "projects",
   {
     id: text("id").primaryKey(),
-    kind: text("kind", { enum: ["github", "local"] }).notNull(),
+    kind: text("kind", { enum: ["github", "bitbucket", "local"] }).notNull(),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
     path: text("path").notNull(),
@@ -85,6 +87,8 @@ export const projects = sqliteTable(
     blockTrainingModels: integer("block_training_models", { mode: "boolean" })
       .notNull()
       .default(true),
+    /** Opt-outs from a group's shared skills/memory (#199); null: both on (fail open to the group's opt-in). */
+    groupSharing: json<ProjectGroupSharing>("group_sharing"),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
     executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
       .notNull()
@@ -93,6 +97,8 @@ export const projects = sqliteTable(
     /** Manual list position (§13); the migration backfills it from the alphabetical order. */
     sortOrder: integer("sort_order").notNull().default(0),
     github: json<GitHubRepo>("github"),
+    /** Bitbucket coordinates for a `bitbucket` project; null otherwise. */
+    bitbucket: json<BitbucketRepo>("bitbucket"),
     /** Set when re-detection found the GitHub remote missing (§9); null when all is well. */
     remoteWarning: json<ProjectRemoteWarning>("remote_warning"),
     createdAt: text("created_at").notNull(),

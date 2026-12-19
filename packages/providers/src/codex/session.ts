@@ -31,6 +31,7 @@ import type { Model, SandboxPolicy, TurnStartParams } from "./protocol/v2";
 import type { CodexRpc } from "./rpc";
 import { openCodexThread, startTurn } from "./thread-open";
 import { TurnStartWatch } from "./turn-start-watch";
+import { storedTurn } from "./turns";
 
 export interface CodexSessionConfig {
   executable: ResolvedCommand;
@@ -95,6 +96,8 @@ export class CodexSession implements ProviderSession {
   private openedOn: CodexRpc | undefined;
   /** Root turns Codex starts (`turn/started` on the session's thread): `compact` waits on it. */
   private readonly rootTurns = new TurnStartWatch();
+  /** A check of a turn Codex reported idle in flight: repeated idle statuses share it. */
+  private reconciling: Promise<void> | undefined;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -455,7 +458,12 @@ export class CodexSession implements ProviderSession {
               cwd: this.opts.cwd,
               extraRoots: this.opts.additionalDirectories,
               ...(this.opts.ownBranch ? { ownBranch: this.opts.ownBranch } : {}),
+              ...(this.opts.ownRepo ? { ownRepo: this.opts.ownRepo } : {}),
+              ...(this.opts.defaultBranch ? { defaultBranch: this.opts.defaultBranch } : {}),
               ...(this.opts.codedenHome ? { codedenHome: this.opts.codedenHome } : {}),
+              ...(this.opts.codedenWorktreeRoots
+                ? { codedenWorktreeRoots: this.opts.codedenWorktreeRoots }
+                : {}),
               ...(this.opts.artifactsDir ? { artifactsDir: this.opts.artifactsDir } : {}),
               ...(this.mayTrain ? { modelMayTrain: true } : {}),
               ...(this.opts.env ? { env: { ...process.env, ...this.opts.env } } : {}),
@@ -470,6 +478,7 @@ export class CodexSession implements ProviderSession {
     );
     started = rpc;
     this.rpc = rpc;
+    this.mapper.forgetEndedTurns();
     // The thread may still be archived through a short-lived app-server after a crash.
     await this.parked?.archived;
     await this.openThread(rpc, { report: true });
@@ -582,9 +591,39 @@ export class CodexSession implements ProviderSession {
       this.flushPendingNotices(n.params.turn.id);
     }
     this.mapper.handle(n);
+    if (
+      n.method === "thread/status/changed" &&
+      n.params.threadId === this.mapper.codexThreadId &&
+      n.params.status.type === "idle"
+    ) {
+      void this.reconcileIdle();
+    }
     if (n.method === "turn/started" && n.params.threadId === this.mapper.codexThreadId) {
       this.rootTurns.note();
     }
+  }
+
+  /**
+   * Codex says the thread is idle while a turn still runs here: its `turn/completed` may have
+   * been lost. The idle status alone never ends a turn: Codex reports it between turns and
+   * before a turn's own end bookkeeping, and it names no turn, so a delayed one could retire
+   * the next turn. The turn's stored status is the authority: close it only when Codex
+   * persisted that exact turn as finished, and only while it is still the running turn.
+   */
+  private reconcileIdle(): Promise<void> {
+    this.reconciling ??= (async () => {
+      const turnId = this.mapper.currentTurnId;
+      const threadId = this.mapper.codexThreadId;
+      const rpc = this.rpc;
+      if (!turnId || !threadId || !rpc || rpc.isClosed) return;
+      const turn = await storedTurn(rpc, threadId, turnId);
+      if (!turn || turn.status === "inProgress") return;
+      if (this.mapper.currentTurnId !== turnId || this.mapper.codexThreadId !== threadId) return;
+      this.mapper.handle({ method: "turn/completed", params: { threadId, turn } });
+    })().finally(() => {
+      this.reconciling = undefined;
+    });
+    return this.reconciling;
   }
 
   private onExit(code: number | null, stderr: string, exited?: CodexRpc): void {

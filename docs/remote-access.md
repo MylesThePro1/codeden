@@ -49,6 +49,36 @@ CodeDen doesn't need anything extra to work away from home: put your phone and y
 
 Never forward CodeDen's port on your router to the internet.
 
+## Through an SSH tunnel
+
+If you can reach the computer over SSH, you can forward CodeDen's port instead of joining a VPN.
+On the computer you are sitting at:
+
+```
+ssh -N -L 4317:127.0.0.1:4317 me@myserver
+```
+
+Then open `http://127.0.0.1:4317/?token=<install token>` in your browser. The server prints that
+URL with `codeden --no-open` while a server is running (the token is also in
+`~/.codeden/install-token`). Leave network access off, or keep it loopback-only
+(`codeden network on --loopback-only`): the tunnel is the only way in, and CodeDen sees the
+connection as coming from the computer itself, exactly as if you were sitting at it. Anyone who
+can SSH in can already read that token, so the tunnel is no weaker a door than your SSH login.
+
+- `-N` runs the tunnel without a remote shell; forward another local port if 4317 is taken
+  (`-L 9000:127.0.0.1:4317`).
+- A phone, or anything that needs notifications or dictation, still needs HTTPS: use Tailscale
+  Serve (above) for that.
+- CodeDen ships no SSH tunnel daemon or relay; this is your own SSH client.
+
+## Headless machines
+
+`codeden serve` runs the server in the foreground without opening a browser (and without
+printing the sign-in URL), so it fits a server with no desktop. `codeden --no-open` does the
+same for the default command, and `codeden status`, `codeden stop`, `codeden password` and
+`codeden network` work without the UI. Reach it with an SSH tunnel, a VPN, or a proxy as above.
+
+
 ## What a plain http address can't do
 
 Network access serves CodeDen over plain `http://` (there's no certificate for an address like `192.168.1.20`). Phones only allow some features on secure (`https://`) pages, so on a phone or tablet:
@@ -84,7 +114,7 @@ How CodeDen treats a request for a trusted address: it counts as coming from ano
 - **Only a hash is stored.** The password is kept as a salted scrypt hash in `~/.codeden/remote-access.json` (readable only by you where the OS supports file modes). Each device's 90-day session token is random; only its SHA-256 hash is stored, with the device's browser name and when it was last seen.
 - **Session cookie.** A signed-in device holds the token in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` when CodeDen is served over HTTPS, including through a trusted origin).
 - **Who is remote** is decided by the connection's own address: anything other than this computer's loopback (`127.0.0.0/8`, `::1`, and their IPv4-mapped forms) is remote. `X-Forwarded-For` and similar headers are never trusted, so they grant nothing. The one addition is a trusted origin (above): a request naming its host is also remote, which only ever demands more.
-- **Remote devices sign in with the password; the install token doesn't work for them.** This computer keeps using the install token exactly as before, so `npx codeden` and the desktop app are unaffected.
+- **Remote devices sign in with the password; the install token doesn't work for them.** This computer keeps using the install token exactly as before, so `npx codeden` and the desktop app are unaffected. The desktop app can also open another CodeDen server in its own window, where it signs in with that server's password like any remote device: see [Other CodeDen servers](desktop.md#other-codeden-servers).
 - **Guessing is throttled.** Only failed sign-ins count, per address. After three wrong passwords each try has to wait 1 s, then 2 s, 4 s … up to 30 s; ten failures within 15 minutes lock that address out for 15 minutes. Other devices keep working. Failed sign-ins are logged with their address (never the password) in `~/.codeden/logs/remote-access.log`.
 - **What a signed-in device can reach:** the web UI, its HTTP API and its WebSockets (live updates, the terminal and browser panels), the same things you can do at the computer.
 - **What is never reachable from the network, even when it's on:** the agents' MCP endpoint (`/mcp`, which answers 404), the runner (it keeps listening on `127.0.0.1` only, as does its MCP proxy), and changing network access itself: the switch and the password can only be changed on the computer running CodeDen (or with the CLI there). A phone can see the settings and sign devices out.

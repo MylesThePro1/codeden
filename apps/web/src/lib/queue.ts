@@ -1,4 +1,9 @@
-import type { EventEnvelope, QueuedMessage, QueueSender } from "@codeden/contracts";
+import type {
+  EventEnvelope,
+  QueuedMessage,
+  QueuedMessageList,
+  QueueSender,
+} from "@codeden/contracts";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -55,8 +60,8 @@ export function useQueuedMessages(sessionId: string) {
       if (queueEventSession(env) !== sessionId) return;
       if (env.type === "message.dequeued" && env.payload.reason !== "sent") {
         const { messageId, reason } = env.payload;
-        const cached = queryClient.getQueryData<QueuedMessage[]>(queueKey(sessionId));
-        const message = cached?.find((m) => m.id === messageId);
+        const cached = queryClient.getQueryData<QueuedMessageList>(queueKey(sessionId));
+        const message = cached?.messages.find((m) => m.id === messageId);
         if (message && isOpenPrPrompt(message.input.text)) {
           usePrRequestsStore.getState().forget(sessionId);
         }
@@ -93,8 +98,8 @@ function droppedRestorer(queryClient: QueryClient, sessionId: string) {
     });
   };
   return (messageId: string) => {
-    const cached = queryClient.getQueryData<QueuedMessage[]>(queueKey(sessionId));
-    const message = cached?.find((m) => m.id === messageId);
+    const cached = queryClient.getQueryData<QueuedMessageList>(queueKey(sessionId));
+    const message = cached?.messages.find((m) => m.id === messageId);
     if (message?.from !== "user") return;
     if (pending.length === 0) setTimeout(flush, 0);
     pending.push(message);

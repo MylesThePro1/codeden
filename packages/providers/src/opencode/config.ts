@@ -1,29 +1,101 @@
+import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import type { McpServerConfig, ReasoningEffort, UserInput } from "@codeden/contracts";
+import type {
+  McpServerConfig,
+  ReasoningEffort,
+  RouterRuntime,
+  UserInput,
+} from "@codeden/contracts";
 import { ProviderSessionError } from "../adapter";
 import { explicitModel } from "../util/model";
+import { type OpenCodeClient, OpenCodeHttpError } from "./client";
 import { pluginConfigPath } from "./plugin";
 import type { OcModelRef, OcPermissionRule } from "./protocol";
+import { routerProviderConfig } from "./routers";
 
 /**
  * The inline config (`OPENCODE_CONFIG_CONTENT`) for a session's server, layered over the
- * user's own OpenCode config: CodeDen's MCP servers and the env-guard plugin.
+ * user's own OpenCode config: CodeDen's MCP servers, the env-guard plugin, and the user's
+ * routers as custom providers.
  */
 export function openCodeConfig(opts: {
   mcpServers: readonly McpServerConfig[];
   pluginDir?: string;
+  routers?: readonly RouterRuntime[];
 }): Record<string, unknown> {
   const servers: Record<string, unknown> = {};
   for (const server of opts.mcpServers) servers[mcpName(server.name)] = mcpServerConfig(server);
   return {
     ...(opts.pluginDir ? { plugins: [pluginConfigPath(opts.pluginDir)] } : {}),
     ...(opts.mcpServers.length ? { mcp: { servers } } : {}),
+    ...routerProviderConfig(opts.routers ?? []),
   };
 }
 
 /** MCP server names become tool-name prefixes (`<server>_<tool>`); keep them simple. */
 export function mcpName(name: string): string {
   return name.replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
+/** The `location[directory]` query OpenCode's location-scoped routes take. */
+export function locationQuery(directory: string): string {
+  return `location[directory]=${encodeURIComponent(directory)}`;
+}
+
+/**
+ * A session's MCP server as OpenCode's runtime MCP route takes it
+ * (`PUT /api/experimental/mcp/:name?location[directory]=…`). Registering it for the
+ * session's own directory keeps one session's server and bearer token out of the others'
+ * reach on a shared server.
+ */
+export function runtimeMcpConfig(server: McpServerConfig): Record<string, unknown> {
+  if (server.transport === "http") {
+    return {
+      type: "remote",
+      url: server.url,
+      ...(server.headers ? { headers: server.headers } : {}),
+      oauth: false,
+      codemode: false,
+      ...(server.toolTimeoutSec ? { timeout: { execution: server.toolTimeoutSec * 1000 } } : {}),
+    };
+  }
+  return {
+    type: "local",
+    command: [server.command, ...server.args],
+    ...(server.env ? { environment: server.env } : {}),
+    codemode: false,
+  };
+}
+
+/**
+ * Register a session's MCP servers on its OpenCode server, at the session's directory. A
+ * shared server has none in its process config (they would be every session's), so each
+ * session adds its own after opening.
+ */
+export async function registerSessionMcp(
+  client: OpenCodeClient,
+  directory: string,
+  servers: readonly McpServerConfig[],
+): Promise<void> {
+  for (const server of servers) {
+    await client.put(
+      `/api/experimental/mcp/${encodeURIComponent(mcpName(server.name))}?${locationQuery(directory)}`,
+      { config: runtimeMcpConfig(server) },
+    );
+  }
+}
+
+/**
+ * Whether an MCP registration failed because this OpenCode has no runtime MCP route (an
+ * older version): the session then falls back to a private server with its MCP servers in
+ * the process config. A 404 for an unknown location is not that.
+ */
+export function isMissingMcpRoute(error: unknown): boolean {
+  if (!(error instanceof OpenCodeHttpError)) return false;
+  if (error.status === 405) return true;
+  if (error.status !== 404) return false;
+  const tag = (error.body as { _tag?: unknown } | undefined)?._tag;
+  return tag !== "LocationNotFoundError";
 }
 
 /**
@@ -120,11 +192,62 @@ export interface OcPromptBody {
   delivery?: "steer" | "queue";
 }
 
-/** CodeDen input -> prompt body. Files and images go as `file://` or `data:` URIs. */
+/**
+ * Largest file attachment handed to OpenCode as a file part. OpenCode puts a file part's whole
+ * contents into the model's context, so anything bigger would crowd out or overflow it (a 1 MB
+ * log already fills a 64K-token context and forces a compaction that loses the file). Larger
+ * files stay where CodeDen stored them, and the message names their paths for the agent to open
+ * with its tools (read with an offset, grep, a shell command).
+ */
+export const OPENCODE_INLINE_FILE_MAX_BYTES = 64 * 1024;
+
+/**
+ * Largest image handed to OpenCode as a file part: OpenCode refuses any attachment over 20 MB
+ * ("Attachment exceeds the 20971520 byte limit"). A larger image is named by path instead, like
+ * a large file, so the turn still runs.
+ */
+export const OPENCODE_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+/** A file's size in bytes, or undefined when it can't be read (OpenCode then reports it). */
+function sizeOf(path: string): number | undefined {
+  try {
+    return statSync(path).size;
+  } catch {
+    return undefined;
+  }
+}
+
+const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+/**
+ * The lines that name attachments too large to hand over whole, appended to the message text;
+ * empty when there are none.
+ */
+export function largeAttachmentNote(paths: { path: string; size: number }[]): string {
+  if (paths.length === 0) return "";
+  const list = paths.map((p) => `- ${p.path} (${mb(p.size)})`).join("\n");
+  const intro =
+    "Attached files, too large to include in full. They are stored on disk: open them with " +
+    "your tools (read parts of them, search them, run commands on them) rather than reading " +
+    "them whole:";
+  return `\n\n${intro}\n${list}`;
+}
+
+/**
+ * CodeDen input -> prompt body. Files and images go as `file://` or `data:` URIs, except files
+ * over `OPENCODE_INLINE_FILE_MAX_BYTES` and images over `OPENCODE_MAX_ATTACHMENT_BYTES`, which
+ * the text names by path (`largeAttachmentNote`).
+ */
 export function toPromptBody(input: UserInput, delivery?: "steer" | "queue"): OcPromptBody {
   const files: { uri: string; name?: string }[] = [];
+  const large: { path: string; size: number }[] = [];
   for (const attachment of input.attachments) {
     if (attachment.type === "file") {
+      const size = sizeOf(attachment.path);
+      if (size !== undefined && size > OPENCODE_INLINE_FILE_MAX_BYTES) {
+        large.push({ path: attachment.path, size });
+        continue;
+      }
       files.push({
         uri: pathToFileURL(attachment.path).href,
         ...(attachment.name ? { name: attachment.name } : {}),
@@ -132,14 +255,20 @@ export function toPromptBody(input: UserInput, delivery?: "steer" | "queue"): Oc
       continue;
     }
     const source = attachment.source;
-    if (source.type === "path") files.push({ uri: pathToFileURL(source.path).href });
-    else if (source.type === "base64")
+    if (source.type === "path") {
+      const size = sizeOf(source.path);
+      if (size !== undefined && size > OPENCODE_MAX_ATTACHMENT_BYTES) {
+        large.push({ path: source.path, size });
+        continue;
+      }
+      files.push({ uri: pathToFileURL(source.path).href });
+    } else if (source.type === "base64")
       files.push({ uri: `data:${attachment.mediaType};base64,${source.data}` });
     else
       throw new Error("Artifact attachments must be resolved to a path or base64 before sending");
   }
   return {
-    text: input.text,
+    text: input.text + largeAttachmentNote(large),
     ...(files.length ? { files } : {}),
     ...(delivery ? { delivery } : {}),
   };

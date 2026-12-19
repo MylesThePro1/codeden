@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SavedTranscriptSearch, Settings } from "@codeden/contracts";
@@ -68,6 +75,23 @@ describe("SettingsStore with a broken settings.json", () => {
     expect(backupText()).toBe(original);
     expect(store.reset?.reason).toMatch(/^appearance\.theme: /);
     expect(onDisk()).toEqual(Settings.parse({}));
+  });
+
+  it("does not rewrite a file the schema refuses, worktree policy included", () => {
+    const original = `${JSON.stringify(
+      {
+        appearance: { theme: "purple" },
+        worktrees: { cleanup: false, afterDays: 30 },
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(file, original);
+
+    new SettingsStore(file);
+
+    expect(backups()).toHaveLength(1);
+    expect(backupText()).toBe(original);
   });
 
   it("starts a missing file from defaults with no copy and no reset", () => {
@@ -185,5 +209,46 @@ describe("telling the user about a reset", () => {
     const b = fileResetInboxItem({ file, copy: `${file}.invalid-2`, reason: "x" }, notice);
     expect(a.id).toBe("inbox:file-reset:settings.json.invalid-1");
     expect(a.id).not.toBe(b.id);
+  });
+});
+
+describe("Antigravity starts off", () => {
+  it("turns it off once in a settings file from before the change, and keeps a later choice", () => {
+    writeFileSync(file, JSON.stringify({ appearance: { theme: "light" } }));
+    const store = new SettingsStore(file);
+    expect(store.get().providers.disabled).toContain("antigravity");
+    expect(store.get().providers.repositoryAgentConfig).toBe(false);
+
+    // The person turns it on: the next load keeps it on (the saved file has the allowance field).
+    store.update({ providers: { disabled: [] } });
+    expect(new SettingsStore(file).get().providers.disabled).toEqual([]);
+  });
+
+  it("leaves a file written after the change as it is", () => {
+    writeFileSync(file, JSON.stringify(Settings.parse({ providers: { disabled: [] } })));
+    expect(new SettingsStore(file).get().providers.disabled).toEqual([]);
+  });
+});
+
+describe("workspaces folder setting (#172)", () => {
+  it("stores an absolute folder outside the home, and refuses relative, home and linked ones", async () => {
+    const store = new SettingsStore(file);
+    const alt = mkdtempSync(join(tmpdir(), "codeden-alt-"));
+    const target = mkdtempSync(join(tmpdir(), "codeden-target-"));
+    try {
+      expect(store.update({ worktrees: { directory: alt } }).worktrees.directory).toBe(alt);
+      expect(onDisk().worktrees.directory).toBe(alt);
+      store.update({ worktrees: { directory: null } });
+      expect(onDisk().worktrees.directory).toBeNull();
+
+      expect(() => store.update({ worktrees: { directory: "relative" } })).toThrow(/absolute/);
+      expect(() => store.update({ worktrees: { directory: dir } })).toThrow(/home folder/);
+      const link = join(alt, "linked-wt");
+      symlinkSync(target, link, "junction");
+      expect(() => store.update({ worktrees: { directory: link } })).toThrow(/folder link/);
+    } finally {
+      await removeTree(alt);
+      await removeTree(target);
+    }
   });
 });

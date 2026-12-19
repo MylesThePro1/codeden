@@ -1,6 +1,7 @@
 /**
- * OpenCode adapter: a private `opencode serve --stdio` per session, driven over OpenCode's v2
- * HTTP API with its event stream (SSE). Types for the routes used are in `./protocol`.
+ * OpenCode adapter: shared `opencode serve --stdio` servers (one per matching start settings,
+ * issue #170), driven over OpenCode's v2 HTTP API with its event stream (SSE). Types for the
+ * routes used are in `./protocol`.
  */
 export { OPENCODE_PROVIDER_ID, OpenCodeAdapter, type OpenCodeAdapterOptions } from "./adapter";
 export { OpenCodeClient, OpenCodeHttpError, SseParser } from "./client";
@@ -33,5 +34,12 @@ export { OPENCODE_UTILITY_MODEL, OpenCodeUtilityModel } from "./one-shot";
 export { guardPluginSource, HIDDEN_ENV_VARS } from "./plugin";
 export { OpenCodePolicy } from "./policy";
 export { type OpenCodeProbe, probeOpenCode } from "./probe";
+export {
+  OPENAI_COMPATIBLE_PACKAGE,
+  ROUTER_PROVIDER_KEY,
+  routerIds,
+  routerProviderConfig,
+  routerUnavailability,
+} from "./routers";
 export { OpenCodeServer, openCodeServerEnv } from "./server";
 export { OpenCodeSession } from "./session";

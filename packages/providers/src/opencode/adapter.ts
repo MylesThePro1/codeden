@@ -2,6 +2,7 @@ import type {
   ModelInfo,
   ProviderCapabilities,
   ProviderStatus,
+  RouterRuntime,
   SessionOptions,
 } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
@@ -16,6 +17,7 @@ import { locateOpenCode } from "./locate";
 import { fallbackOpenCodeModels, modelEfforts } from "./models";
 import { OpenCodeUtilityModel } from "./one-shot";
 import { guardPluginDir } from "./plugin";
+import { OpenCodeServerPool } from "./pool";
 import { type OpenCodeProbe, probeOpenCode } from "./probe";
 import { OpenCodeProjectModels } from "./project-models";
 import type { CatalogPolling } from "./ready";
@@ -57,6 +59,8 @@ const capabilities: ProviderCapabilities = {
   reasoningEffort: true,
   mcp: true,
   skills: true,
+  // Where OpenCode scans a working folder for skills (opencode-commands.ts).
+  skillDirs: [".opencode/skills"],
   liveAutonomy: true,
   readOnly: true,
   compact: true,
@@ -94,7 +98,7 @@ export interface OpenCodeAdapterOptions {
   requestTimeoutMs?: number;
 }
 
-/** OpenCode through a private `opencode serve` per session, over its v2 HTTP API (§7.2). */
+/** OpenCode through shared `opencode serve` servers, over its v2 HTTP API (§7.2, issue #170). */
 export class OpenCodeAdapter implements ProviderAdapter {
   readonly id = OPENCODE_PROVIDER_ID;
   readonly displayName = "OpenCode";
@@ -104,6 +108,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private probing: Promise<OpenCodeProbe> | undefined;
   /** One utility model per adapter, so its shared server serves every small job. */
   private utility: OpenCodeUtilityModel | undefined;
+  /** The user's routers, pushed by the server (`provider.configure`). */
+  private routers: readonly RouterRuntime[] = [];
   /** Lists made with a project's own config (#643), per project. */
   private readonly projectLists = new OpenCodeProjectModels({
     probe: async (exe, projectConfig) =>
@@ -112,6 +118,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
   });
 
   constructor(private readonly options: OpenCodeAdapterOptions = {}) {}
+
+  /** The OpenCode servers this runner's sessions share (issue #170). */
+  private readonly servers = new OpenCodeServerPool();
+  /** Whether this OpenCode has the runtime MCP route; shared sessions register MCP with it. */
+  private readonly mcpRuntime: { supported?: boolean } = {};
 
   /** `opencode`, looked up every time: the runner outlives updates and reinstalls. */
   private executable(): ResolvedCommand | undefined {
@@ -139,6 +150,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   capabilities(): ProviderCapabilities {
     return { ...capabilities };
+  }
+
+  /**
+   * The user's routers as custom providers. Their models join the list on the next probe, so
+   * the per-project lists (made with each project's own config) are dropped as well.
+   */
+  configureRouters(routers: readonly RouterRuntime[]): void {
+    this.routers = routers;
+    this.projectLists.clear();
   }
 
   models(): ModelInfo[] {
@@ -179,7 +199,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return { ...listed, models: withDataPolicy(OPENCODE_PROVIDER_ID, listed.models) };
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(
+    opts: SessionOptions,
+    ctx?: { signal?: AbortSignal },
+  ): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
@@ -187,6 +210,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const listFor = () => this.projectLists.cached(opts.projectDir) ?? this.catalog.list();
     const session = new OpenCodeSession(opts, {
       executable,
+      servers: this.servers,
+      mcpRuntime: this.mcpRuntime,
       ...(this.options.idleTimeoutMs !== undefined
         ? { idleTimeoutMs: this.options.idleTimeoutMs }
         : {}),
@@ -197,12 +222,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const id = model ?? list.find((m) => m.isDefault)?.id;
         return list.find((m) => m.id === id)?.contextWindow;
       },
+      routers: () => this.routers,
       ...(this.options.databaseRetryDelaysMs
         ? { databaseRetryDelaysMs: this.options.databaseRetryDelaysMs }
         : {}),
       ...(this.options.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.options.requestTimeoutMs }
         : {}),
+      ...(ctx?.signal ? { signal: ctx.signal } : {}),
     });
     try {
       await session.start();
@@ -222,6 +249,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(this.options.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.options.requestTimeoutMs }
         : {}),
+      routers: () => this.routers,
     });
     return this.utility;
   }
@@ -229,6 +257,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private probeOptions(projectConfig?: Record<string, unknown>) {
     return {
       timeoutMs: this.options.probeTimeoutMs,
+      routers: this.routers,
       ...(projectConfig ? { projectConfig } : {}),
       ...(this.options.catalog ? { catalog: this.options.catalog } : {}),
     };

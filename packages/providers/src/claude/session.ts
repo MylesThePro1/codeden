@@ -23,7 +23,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
 import { str, toJson } from "../util/text";
-import { policyHook, type ShellState } from "./hook";
+import { type AutoApproval, policyHook, type ShellState } from "./hook";
 import { ClaudeEventMapper } from "./mapper";
 import { ClaudeMcpConfig } from "./mcp-config";
 import { McpStatusRefresher } from "./mcp-refresh";
@@ -137,7 +137,10 @@ export class ClaudeSession implements ProviderSession {
         cwd: opts.cwd,
         extraRoots: opts.additionalDirectories,
         ...(opts.ownBranch ? { ownBranch: opts.ownBranch } : {}),
+        ...(opts.ownRepo ? { ownRepo: opts.ownRepo } : {}),
+        ...(opts.defaultBranch ? { defaultBranch: opts.defaultBranch } : {}),
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
+        ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
         ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
@@ -427,7 +430,9 @@ export class ClaudeSession implements ProviderSession {
     if (this.q && this.prompts) return this.prompts;
     const prompts = new AsyncQueue<SDKUserMessage>();
     const abort = new AbortController();
-    const preToolUse = policyHook(this.policy, this.shell);
+    const preToolUse = policyHook(this.policy, this.shell, (approval) =>
+      this.recordAutoApproval(approval),
+    );
     let q: Query;
     try {
       q = this.config.query({
@@ -585,6 +590,38 @@ export class ClaudeSession implements ProviderSession {
     const response = await this.broker.request(ctx, item, options.signal);
     return this.toPermissionResult(toolName, input, response);
   };
+
+  /**
+   * An action the Unrestricted level approved without asking, recorded as a completed approval
+   * in its thread (the event log and the transcript's audit trail, §11.2): what ran, why no ask
+   * was made, and the session and time from the event around it.
+   */
+  private recordAutoApproval(approval: AutoApproval): void {
+    const { toolUseId, toolName, toolInput, risk } = approval;
+    if (!risk.risky) return;
+    const id = toolUseId ? `audit-${toolUseId}` : `audit-${randomUUID()}`;
+    const reason = `No ask at Unrestricted: ${risk.reason}`;
+    const item: ItemOf<"approval_request"> = {
+      id,
+      kind: "approval_request",
+      status: "completed",
+      requestId: id,
+      action: risk.action,
+      title: approvalTitle(toolName, toolInput),
+      reason,
+      toolName,
+      toolInput: toJson(toolInput),
+      decision: "allow_once",
+      decidedBy: "policy",
+      autoApproved: { level: "unrestricted", reason },
+      options: ["allow_once", "allow_session", "deny"],
+      ...(str(toolInput, "command")
+        ? { command: str(toolInput, "command"), cwd: this.opts.cwd }
+        : {}),
+      ...(str(toolInput, "file_path") ? { paths: [str(toolInput, "file_path") as string] } : {}),
+    };
+    this.broker.record(this.mapper.ctxForTool(toolUseId), item);
+  }
 
   private toPermissionResult(
     toolName: string,

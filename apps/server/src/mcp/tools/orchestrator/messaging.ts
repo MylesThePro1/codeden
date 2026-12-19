@@ -11,6 +11,12 @@ export const getOverview = defineTool({
     "Current state of every project: running and queued work (work key, purpose, status, progress, age), upcoming scheduled runs, open inbox items, recent finishes and failures, work running in several projects, and informational PM messages.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({}),
   handler: async (_input, { services }) =>
@@ -28,6 +34,12 @@ export const listInbox = defineTool({
     "Open inbox items (questions, approvals, PRs to review, failed runs, triage decisions, conflicts), optionally for one project or of one kind.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({
     projectId: z.string().min(1).optional(),
@@ -60,6 +72,12 @@ export const messagePm = defineTool({
     "Send a message to a project's PM without waiting for the answer (it reports back later with a message). Use ask_pm when you need the answer now.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   alwaysLoad: true,
   input: z.object({
     projectId: z.string().min(1),
@@ -101,6 +119,12 @@ export const askPm = defineTool({
     "Ask a project's PM a question or pass it a request and wait for its answer (default up to 3 minutes). The PM knows everything running and scheduled in its project, so ask it before any work is started there. If the answer does not arrive in time the call returns 'pending' and the answer arrives later as a message.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   alwaysLoad: true,
   input: z.object({
     projectId: z.string().min(1),

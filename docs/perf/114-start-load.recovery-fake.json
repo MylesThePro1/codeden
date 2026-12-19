@@ -1,0 +1,41 @@
+{
+  "issue": 114,
+  "commit": "1d717c4383380d26148323a6f932986c4f37f1fd",
+  "sourceVersion": "0.13.2",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "cores": 12,
+    "availableParallelism": 12,
+    "memoryBytes": 34128322560,
+    "loadavg": [0, 0, 0]
+  },
+  "parallelStarts": 3,
+  "arms": [
+    {
+      "arm": "fake-concurrent",
+      "sessions": 30,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 452018.1,
+      "startsPerMinute": 4,
+      "maxConcurrent": 30,
+      "startMs": {
+        "p50": 156279.2,
+        "p95": 251343.8,
+        "max": 272661.6
+      },
+      "boxCpuPct": 99.6,
+      "benchRssMb": 121.52000000000001
+    }
+  ],
+  "caveats": [
+    "One sample on a shared machine; repeat before comparing small deltas.",
+    "Box CPU is sampled from os.cpus() over each arm; per-child provider CPU/RSS is not attributed.",
+    "Fake arm provider is in-process; serve arms use the fake-opencode stub, not a real opencode binary.",
+    "Admission pinned at CODEDEN_PARALLEL_STARTS=3 (the 6-core default min(4,cores/2)); host cores may differ from the 6-core target.",
+    "Success-path latency is governed by the stub delay / Fake turn, not by the start budget; budgets only decide when a slow start fails."
+  ]
+}

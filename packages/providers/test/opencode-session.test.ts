@@ -19,6 +19,7 @@ type Logged = {
   kind: string;
   method?: string;
   path?: string;
+  query?: string;
   body?: Record<string, unknown>;
   config?: Record<string, unknown>;
   hasPassword?: boolean;
@@ -153,6 +154,7 @@ afterEach(async () => {
   delete process.env.FAKE_OPENCODE_STATE;
   delete process.env.FAKE_OPENCODE_MODE;
   delete process.env.FAKE_OPENCODE_MODELS_DELAY_MS;
+  delete process.env.FAKE_OPENCODE_URL_DELAY_MS;
 });
 
 describe("OpenCode session", () => {
@@ -455,18 +457,22 @@ describe("OpenCode session", () => {
     });
     const events = await reader.turn("mcp");
     const config = logged().find((r) => r.kind === "start")?.config;
-    expect(config).toEqual({
-      mcp: {
-        servers: {
-          codeden: {
-            type: "remote",
-            url: "http://127.0.0.1:9/mcp",
-            headers: { Authorization: "Bearer role-token" },
-            oauth: false,
-            codemode: false,
-            timeout: 600000,
-          },
-        },
+    // A shared server holds no session's MCP servers in its process config (issue #170)...
+    expect(config).toEqual({});
+    // ...the session registers its own at its own directory instead.
+    const registered = logged().find(
+      (r) =>
+        r.kind === "request" && r.method === "PUT" && r.path === "/api/experimental/mcp/codeden",
+    );
+    expect(registered?.query).toBe(`?location[directory]=${encodeURIComponent(dir)}`);
+    expect(registered?.body).toEqual({
+      config: {
+        type: "remote",
+        url: "http://127.0.0.1:9/mcp",
+        headers: { Authorization: "Bearer role-token" },
+        oauth: false,
+        codemode: false,
+        timeout: { execution: 600000 },
       },
     });
     expect(completed(events, "tool_call")[0]?.item).toMatchObject({
@@ -899,6 +905,213 @@ describe("OpenCode session", () => {
     expect(starts).toHaveLength(2);
     expect(starts.at(-1)?.pid).not.toBe(first);
   }, 30_000);
+});
+
+describe("OpenCode shared servers (#170)", () => {
+  const starts = () => logged().filter((r) => r.kind === "start");
+
+  it("serves several sessions from one server, keeping their turns apart", async () => {
+    const a = adapter();
+    const first = await open({}, a);
+    const second = await open({}, a);
+    const third = await open({}, a);
+    expect(starts()).toHaveLength(1);
+    expect(new Set([first, second, third].map((s) => s.session.resumeToken())).size).toBe(3);
+
+    await Promise.all([
+      first.reader.turn("hello"),
+      second.reader.turn("hello"),
+      third.reader.turn("hello"),
+    ]);
+    for (const { reader } of [first, second, third]) {
+      const ends = reader.all.filter(isRootEnd);
+      expect(ends).toHaveLength(1);
+      expect(ends[0]).toMatchObject({ type: "turn.completed" });
+      // Only this session's events: the others' turns on the same server never leak in.
+      expect(completed(reader.all, "assistant_message")).toHaveLength(1);
+      expect(validateEventStream(reader.all)).toEqual([]);
+    }
+  });
+
+  it("keeps sessions with different start settings (login, env) on their own servers", async () => {
+    const a = adapter();
+    await open({ env: { CODEDEN_TEST_EXTRA: "one" } }, a);
+    await open({ env: { CODEDEN_TEST_EXTRA: "two" } }, a);
+    expect(starts()).toHaveLength(2);
+    // The same settings again join the existing server.
+    await open({ env: { CODEDEN_TEST_EXTRA: "one" } }, a);
+    expect(starts()).toHaveLength(2);
+    expect(
+      starts()
+        .map((s) => (s as { extraEnv?: string }).extraEnv)
+        .sort(),
+    ).toEqual(["one", "two"]);
+  });
+
+  it("cancelling one session's start leaves the shared server for the other", async () => {
+    process.env.FAKE_OPENCODE_URL_DELAY_MS = "300";
+    const a = adapter();
+    const controller = new AbortController();
+    const cancelled = a.openSession(options({ sessionId: "cancelled" }), {
+      signal: controller.signal,
+    });
+    const kept = a.openSession(options({ sessionId: "kept" }));
+    controller.abort();
+    await expect(cancelled).rejects.toThrow(/abort/i);
+    const session = await kept;
+    sessions.push(session);
+    // One start for both, and the cancelled session did not close it.
+    expect(starts()).toHaveLength(1);
+    const reader = new Reader(session);
+    expect((await reader.turn("hello")).at(-1)).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("keeps each session's MCP server and token at its own directory", async () => {
+    const a = adapter();
+    const other = mkdtempSync(join(tmpdir(), "codeden-opencode-other-"));
+    const mcp = (token: string) => ({
+      transport: "http" as const,
+      name: "codeden",
+      url: "http://127.0.0.1:9/mcp",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await open({ mcpServers: [mcp("token-one")] }, a);
+    await open({ cwd: other, mcpServers: [mcp("token-two")] }, a);
+    // One server, and each session registered its own MCP entry for its own folder.
+    expect(starts()).toHaveLength(1);
+    const puts = logged().filter(
+      (r) =>
+        r.kind === "request" && r.method === "PUT" && r.path === "/api/experimental/mcp/codeden",
+    );
+    expect(puts).toHaveLength(2);
+    const byDirectory = new Map(
+      puts.map((r) => [
+        new URLSearchParams((r.query ?? "").slice(1)).get("location[directory]"),
+        (r.body?.config as { headers?: { Authorization?: string } })?.headers?.Authorization,
+      ]),
+    );
+    expect(byDirectory.get(dir)).toBe("Bearer token-one");
+    expect(byDirectory.get(other)).toBe("Bearer token-two");
+  });
+
+  it("routes each session's approval to its own policy on a shared server", async () => {
+    const a = adapter();
+    const first = await open({ autonomy: "supervised" }, a);
+    const second = await open({ autonomy: "supervised" }, a);
+    expect(starts()).toHaveLength(1);
+    const requestIds: string[][] = [[], []];
+    first.reader.answer = (item) => {
+      requestIds[0]?.push(item.requestId);
+      return { kind: "approval", decision: "allow_once" };
+    };
+    second.reader.answer = (item) => {
+      requestIds[1]?.push(item.requestId);
+      return { kind: "approval", decision: "allow_once" };
+    };
+    await Promise.all([first.reader.turn("shell"), second.reader.turn("shell")]);
+    // One approval each: neither session saw (or answered) the other's request.
+    expect(requestIds[0]).toHaveLength(1);
+    expect(requestIds[1]).toHaveLength(1);
+    expect(requestIds[0]?.[0]).not.toBe(requestIds[1]?.[0]);
+    for (const { reader } of [first, second]) {
+      expect(completed(reader.all, "tool_call")[0]?.item).toMatchObject({ status: "completed" });
+      expect(validateEventStream(reader.all)).toEqual([]);
+    }
+  });
+
+  it("recovers every session on it when a shared server crashes", async () => {
+    const a = adapter();
+    const first = await open({}, a);
+    const second = await open({}, a);
+    await first.reader.turn("hello");
+    await second.reader.turn("hello");
+    const tokens = [first.session.resumeToken(), second.session.resumeToken()];
+    const crashed = starts()[0]?.pid as number;
+
+    // Both sessions have a turn running when the server exits: both turns fail, and both
+    // sessions have handled the exit by the time their failure is read.
+    const [crashing, victim] = await Promise.all([
+      first.reader.turn("crash"),
+      second.reader.turn("slow"),
+    ]);
+    for (const turn of [crashing, victim]) {
+      expect(turn.at(-1)).toMatchObject({
+        type: "turn.failed",
+        error: { code: "provider_exited", kind: "transient" },
+      });
+    }
+    await waitFor(() => !alive(crashed));
+
+    // Both resume the same OpenCode sessions on one replacement server.
+    const [again1, again2] = await Promise.all([
+      first.reader.turn("hello"),
+      second.reader.turn("hello"),
+    ]);
+    expect(again1.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(again2.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect([first.session.resumeToken(), second.session.resumeToken()]).toEqual(tokens);
+    expect(starts()).toHaveLength(2);
+    expect(starts()[1]?.pid).not.toBe(crashed);
+  });
+
+  it("closing one session leaves the other serving; the last close ends the server", async () => {
+    const a = adapter();
+    const first = await open({}, a);
+    const second = await open({}, a);
+    const pid = starts()[0]?.pid as number;
+    await first.session.close();
+    expect(alive(pid)).toBe(true);
+    expect((await second.reader.turn("hello")).at(-1)).toMatchObject({ type: "turn.completed" });
+    await second.session.close();
+    await waitFor(() => !alive(pid));
+  });
+
+  it("closes the server once every session on it is idle, and resumes on the next message", async () => {
+    const a = adapter({ idleTimeoutMs: 150 });
+    const first = await open({}, a);
+    const second = await open({}, a);
+    const pid = starts()[0]?.pid as number;
+    const token = second.session.resumeToken();
+    await waitFor(() => !alive(pid));
+    expect(first.reader.all.some((e) => e.type === "turn.failed")).toBe(false);
+
+    const events = await second.reader.turn("hello again");
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(second.session.resumeToken()).toBe(token);
+    expect(starts()).toHaveLength(2);
+  });
+
+  it("falls back to a private server with MCP in its config when OpenCode lacks the runtime route", async () => {
+    process.env.FAKE_OPENCODE_MODE = "no-runtime-mcp";
+    const a = adapter();
+    const { reader } = await open(
+      {
+        mcpServers: [{ transport: "http", name: "codeden", url: "http://127.0.0.1:9/mcp" }],
+      },
+      a,
+    );
+    await reader.turn("mcp");
+    const started = starts();
+    expect(started).toHaveLength(2);
+    expect(started.at(-1)?.config).toMatchObject({
+      mcp: { servers: { codeden: { type: "remote" } } },
+    });
+  });
+
+  it("leaves no process behind: the server and its child are gone after the last close", async () => {
+    process.env.FAKE_OPENCODE_MODE = "tree";
+    const a = adapter();
+    const session = await open({}, a);
+    await session.reader.turn("hello");
+    const server = starts()[0]?.pid as number;
+    const child = logged().find((r) => r.kind === "child")?.pid as number;
+    expect(alive(server)).toBe(true);
+    expect(alive(child)).toBe(true);
+
+    await session.session.close();
+    await waitFor(() => !alive(server));
+    await waitFor(() => !alive(child));
+  }, 20_000);
 });
 
 describe("OpenCode utility model", () => {

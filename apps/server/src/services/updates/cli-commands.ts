@@ -9,7 +9,10 @@ export const CLI_PACKAGES = {
   claude: "@anthropic-ai/claude-code",
   codex: "@openai/codex",
   opencode: "@opencode/cli",
-} satisfies Record<Exclude<CliTool, "cursor" | "antigravity" | "fx">, string>;
+} satisfies Record<
+  Exclude<CliTool, "cursor" | "antigravity" | "fx" | "kiro" | "pi" | "grok">,
+  string
+>;
 
 export interface CliCommand {
   file: string;
@@ -64,7 +67,9 @@ export async function cliCommand(
     display: shellCommandLine(defaultShell(), program, args),
   });
   if (/[\r\n]/.test(file) || (process.platform === "win32" && /[%!"^]/.test(file))) return null;
-  if (id === "cursor" || id === "antigravity") return command(file, "update");
+  if (id === "cursor" || id === "antigravity" || id === "kiro" || id === "pi" || id === "grok") {
+    return command(file, "update");
+  }
   if (id === "fx") return command(file, "upgrade");
   if (!latest || !/^\d+\.\d+\.\d+$/.test(latest)) return null;
   const pkg = CLI_PACKAGES[id];

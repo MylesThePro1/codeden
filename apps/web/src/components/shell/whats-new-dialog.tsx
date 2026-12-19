@@ -12,7 +12,19 @@ import {
 } from "@/components/ui/dialog";
 import { useClient } from "@/lib/api";
 
-/** "What's new": the release notes for `version` (GitHub Release body or CHANGELOG). */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** `2026-12-13` as `13 Dec 2026`; anything else is shown as it came. */
+function formatReleaseDate(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  if (!year || !month || !day || !MONTHS[month - 1]) return date;
+  return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+/**
+ * "What's new": every release after the running version up to `version`, newest first, each
+ * with its own notes (GitHub Release body or CHANGELOG). Without a list, `version`'s notes.
+ */
 export function WhatsNewDialog({
   version,
   open,
@@ -33,6 +45,7 @@ export function WhatsNewDialog({
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
+  const releases = notes.data?.releases ?? [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl" data-testid="whats-new">
@@ -40,9 +53,26 @@ export function WhatsNewDialog({
           <DialogTitle>What's new in CodeDen {version}</DialogTitle>
           <DialogDescription>Release notes from the CodeDen repository.</DialogDescription>
         </DialogHeader>
-        <div className="max-h-[50vh] overflow-y-auto text-sm">
+        <div className="max-h-[60vh] overflow-y-auto text-sm" data-testid="whats-new-notes">
           {notes.isPending ? (
             <p className="text-muted-foreground">Loading the release notes...</p>
+          ) : releases.length > 0 ? (
+            <div className="space-y-5">
+              {releases.map((release) => (
+                <section key={release.version} data-testid="whats-new-release">
+                  <h3 className="sticky top-0 z-10 mb-1.5 bg-popover py-1 font-medium text-sm">
+                    {release.version}
+                    {release.date && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        · {formatReleaseDate(release.date)}
+                      </span>
+                    )}
+                  </h3>
+                  <Markdown>{release.body}</Markdown>
+                </section>
+              ))}
+            </div>
           ) : notes.data?.body ? (
             <Markdown>{notes.data.body}</Markdown>
           ) : (
@@ -55,7 +85,7 @@ export function WhatsNewDialog({
           {notes.data?.url && (
             <Button variant="ghost" size="sm" asChild>
               <a href={notes.data.url} target="_blank" rel="noreferrer">
-                <ExternalLink /> Release page
+                <ExternalLink /> {releases.length > 0 ? "Full changelog" : "Release page"}
               </a>
             </Button>
           )}

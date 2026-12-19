@@ -1,74 +1,10 @@
-import { lstat, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
+import type { ProjectCleanup, RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { git, gitText } from "../git/exec";
-import { isInside } from "../util/paths";
+import { git } from "../git/exec";
 import { checkExpected } from "./recovery";
 import { discardFolder, isManagedWorktreePath } from "./trash";
-
-/**
- * Where a worktree path stands:
- * - `missing`: nothing is there.
- * - `registered`: a linked worktree of the repository (a `.git` file, listed by git).
- * - `orphan`: a folder without `.git`, such as what an interrupted removal leaves behind.
- * - `foreign`: something git-managed that isn't a linked worktree of this repository (the
- *   repository itself, another clone, a worktree of another repository). Never removed.
- */
-export type WorktreeState = "missing" | "registered" | "orphan" | "foreign";
-
-export interface WorktreeInfo {
-  state: WorktreeState;
-  /** Listed by `git worktree list` (also when its folder is gone or half-deleted). */
-  registered: boolean;
-  /** Locked with `git worktree lock`. */
-  locked: boolean;
-  /** The repository or another worktree lies inside the path. */
-  containsOther: boolean;
-}
-
-async function canonical(path: string): Promise<string> {
-  const real = await realpath(path).catch(() => resolve(path));
-  return process.platform === "win32" ? real.toLowerCase() : real;
-}
-
-async function listWorktrees(repo: string): Promise<{ path: string; locked: boolean }[]> {
-  const out = await gitText(repo, ["worktree", "list", "--porcelain"]).catch(() => "");
-  const list: { path: string; locked: boolean }[] = [];
-  for (const block of out.split(/\r?\n\r?\n/)) {
-    const lines = block.split(/\r?\n/);
-    if (!lines[0]?.startsWith("worktree ")) continue;
-    const locked = lines.some((l) => l === "locked" || l.startsWith("locked "));
-    list.push({ path: lines[0].slice("worktree ".length), locked });
-  }
-  return list;
-}
-
-/** Classify `path` against the worktrees of `repo` (see `WorktreeState`). */
-export async function worktreeState(repo: string, path: string): Promise<WorktreeInfo> {
-  const target = await canonical(path);
-  let registered = false;
-  let locked = false;
-  let containsOther = false;
-  for (const wt of await listWorktrees(repo)) {
-    const other = await canonical(wt.path);
-    if (other === target) {
-      registered = true;
-      locked = wt.locked;
-    } else if (isInside(target, other)) {
-      containsOther = true;
-    }
-  }
-  if (isInside(target, await canonical(repo))) containsOther = true;
-
-  const info = { registered, locked, containsOther };
-  const stat = await lstat(path).catch(() => undefined);
-  if (!stat) return { state: "missing", ...info };
-  if (stat.isSymbolicLink() || !stat.isDirectory()) return { state: "orphan", ...info };
-  const dotGit = await lstat(resolve(path, ".git")).catch(() => undefined);
-  if (!dotGit) return { state: "orphan", ...info };
-  return { state: dotGit.isFile() && registered ? "registered" : "foreign", ...info };
-}
+import { type WorktreeInfo, worktreeState } from "./worktree-state";
 
 /** Whether a registered worktree has uncommitted changes (ignored files don't count). */
 async function isDirty(path: string): Promise<boolean> {
@@ -87,17 +23,19 @@ async function isDirty(path: string): Promise<boolean> {
 export async function assertRemovable(
   cmd: RunnerCommandOf<"workspace.remove">,
   home: string,
+  roots?: readonly string[],
+  cleanup?: ProjectCleanup,
 ): Promise<WorktreeInfo> {
   const path = resolve(cmd.path);
   const info = await worktreeState(cmd.repoPath, path);
   const leftAlone = (why: string) =>
     new CommandError("not_a_worktree", `${path} ${why}, so it was left alone`);
-  if (cmd.expected && (!isManagedWorktreePath(home, path) || info.state !== "registered"))
+  if (cmd.expected && (!isManagedWorktreePath(home, path, roots) || info.state !== "registered"))
     throw leftAlone("changed since inspection");
   if (info.state === "missing") return info;
   if (info.containsOther) throw leftAlone("contains the repository or another worktree");
   if (info.state === "foreign") throw leftAlone("is not a worktree of this repository");
-  if (info.state === "orphan" && !isManagedWorktreePath(home, path)) {
+  if (info.state === "orphan" && !isManagedWorktreePath(home, path, roots)) {
     throw leftAlone("is no longer a git worktree and is outside CodeDen's worktree folder");
   }
   if (info.state !== "registered" || cmd.force) return info;
@@ -108,7 +46,7 @@ export async function assertRemovable(
     );
   }
   if (cmd.expected) {
-    await checkExpected(path, cmd.expected);
+    await checkExpected(path, cmd.expected, cleanup);
     return info;
   }
   if (await isDirty(path)) {
@@ -137,16 +75,18 @@ export async function removeWorkspace(
   cmd: RunnerCommandOf<"workspace.remove">,
   home: string,
   log?: (message: string) => void,
+  roots?: readonly string[],
+  cleanup?: ProjectCleanup,
 ): Promise<RunnerCommandResult<"workspace.remove">> {
   const path = resolve(cmd.path);
-  const info = await assertRemovable(cmd, home);
+  const info = await assertRemovable(cmd, home, roots, cleanup);
   const registered = info.state === "registered";
   const discardedChanges = registered && cmd.force === true && (await isDirty(path));
   try {
     if (registered && info.locked) {
       await git(cmd.repoPath, ["worktree", "unlock", path]).catch(() => undefined);
     }
-    if (info.state !== "missing") await discardFolder(home, path, log);
+    if (info.state !== "missing") await discardFolder(home, path, log, roots);
   } finally {
     // Also after a failure: if an in-place delete got past `.git`, the record is stale and the
     // leftover folder is an orphan the next attempt deletes.

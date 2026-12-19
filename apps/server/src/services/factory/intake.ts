@@ -70,23 +70,34 @@ export function takenIn(loop: FactoryLoop, issue: GithubIssue): boolean {
   return issue.labels.includes(FACTORY_LABEL) || opened >= since;
 }
 
+/** Issues a person handed over from the work queue: taken in whatever their age. */
+export interface IntakeOptions {
+  force?: ReadonlySet<number>;
+}
+
 /**
  * New issues (opened after the factory was switched on, or labelled for it) become items:
  * trusted ones wait to be classified, untrusted ones are ignored. While the account CodeDen
  * uses on GitHub is unknown, issues by authors not listed by name wait for the next tick
  * rather than being ignored by mistake. A held issue (`hold.ts`) isn't taken in until released.
+ * `force` takes named issues in even when they were opened before the factory was switched on
+ * (the work queue's Start in factory); a hold still wins.
  */
 export async function intakeIssues(
   ctx: FactoryContext,
   project: Project,
   loop: FactoryLoop,
+  opts: IntakeOptions = {},
 ): Promise<FactoryLoop> {
   const items = ctx.store.items(project.id);
   const known = new Set(items.flatMap((i) => (i.issue ? [i.issue.number] : [])));
   const openIssues = ctx.github.openIssues(project.id);
   const open = new Set(openIssues.map((i) => i.number));
   const fresh = openIssues.filter(
-    (issue) => !known.has(issue.number) && !issueHeld(issue) && takenIn(loop, issue),
+    (issue) =>
+      !known.has(issue.number) &&
+      !issueHeld(issue) &&
+      (opts.force?.has(issue.number) === true || takenIn(loop, issue)),
   );
   const ignored = items.filter((i) => i.stage === "ignored");
   if (fresh.length === 0 && ignored.length === 0) return loop;

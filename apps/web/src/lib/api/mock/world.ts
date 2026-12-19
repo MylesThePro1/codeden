@@ -28,7 +28,7 @@ import { automations, projects, runner, runners, scheduled, settings } from "./f
 
 type Listener = (msg: ServerToClientMessage) => void;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-export type DomainEventInit = DistributiveOmit<
+type DomainEventInit = DistributiveOmit<
   Exclude<EventEnvelope, { type: `agent.${string}` }>,
   "seq" | "ts"
 >;
@@ -191,6 +191,7 @@ export class MockWorld {
       turns: Object.values(t.turns).map((turn) => ({ ...turn, sessionId })),
       items,
       earlierTurns: 0,
+      usage: t.usage,
     };
   }
 }

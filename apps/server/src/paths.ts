@@ -1,6 +1,11 @@
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import {
+  firstLinkedComponent,
+  resolveWorktreesDir,
+  type WorktreesResolution,
+} from "@codeden/contracts";
 
 /**
  * Resolve the data directory (§6): explicit value, then `CODEDEN_HOME`, then `~/.codeden`.
@@ -13,6 +18,46 @@ export function resolveHome(explicit?: string): string {
   return join(homedir(), ".codeden");
 }
 
+/**
+ * Where new workspaces go (#172): `CODEDEN_WORKTREES` wins over the persisted
+ * `Settings.worktrees.directory`, which wins over `<home>/wt`. `roots` always
+ * lists the legacy folder first, so older workspaces stay managed.
+ */
+export function resolveWorktrees(home: string, setting?: string | null): WorktreesResolution {
+  return resolveWorktreesDir({ home, setting, env: process.env.CODEDEN_WORKTREES });
+}
+
+/**
+ * The shallowest existing component of `dir` that is a symlink/junction, if
+ * any. Components shared with `boundary` (the home) are skipped — see
+ * `firstLinkedComponent` in contracts.
+ */
+export function linkedComponent(dir: string, boundary?: string): string | null {
+  return firstLinkedComponent(
+    resolve(dir),
+    (prefix) => {
+      try {
+        return lstatSync(prefix).isSymbolicLink();
+      } catch {
+        return false;
+      }
+    },
+    process.platform,
+    boundary,
+  );
+}
+
+/**
+ * Create `dir` (a workspaces root) unless it is reached through a folder link.
+ * Returns the link it refused because of, or null when the folder is ready.
+ */
+export function ensureWorktreesRoot(dir: string, boundary?: string): string | null {
+  const linked = linkedComponent(dir, boundary);
+  if (linked) return linked;
+  mkdirSync(dir, { recursive: true });
+  return linkedComponent(dir, boundary);
+}
+
 /** Well-known paths inside the data directory. */
 export function homePaths(home: string) {
   return {
@@ -22,13 +67,18 @@ export function homePaths(home: string) {
     token: join(home, "install-token"),
     /** Network access switch, password hash and remote sessions (§15.1). */
     remoteAccess: join(home, "remote-access.json"),
+    /** Remote agent tokens (handed to external agents, #176): their hashes only. */
+    remoteAgents: join(home, "remote-agents.json"),
     /** Failed remote sign-ins (address and time, never the password). */
     remoteAccessLog: join(home, "logs", "remote-access.log"),
     serverLock: join(home, "server.json"),
     runnerDir: join(home, "runner"),
     runnerLock: join(home, "runner", "runner.json"),
+    /** Legacy workspaces folder; new workspaces may live in the resolved one (#172). */
     worktrees: join(home, "wt"),
     artifacts: join(home, "artifacts"),
+    /** Attachments uploaded in the app, waiting for the message that sends them. */
+    uploads: join(home, "uploads"),
     logs: join(home, "logs"),
     /** The orchestrator's working directory (§8.1). */
     orchestrator: join(home, "orchestrator"),
@@ -50,5 +100,9 @@ export function ensureHome(home: string): HomePaths {
   for (const dir of [paths.home, paths.runnerDir, paths.worktrees, paths.artifacts, paths.logs]) {
     mkdirSync(dir, { recursive: true });
   }
+  // An env-configured workspaces folder is created here too; a linked one is
+  // left alone (allocation and doctor refuse it with the reason).
+  const envDir = process.env.CODEDEN_WORKTREES?.trim();
+  if (envDir && resolve(envDir) !== resolve(paths.worktrees)) ensureWorktreesRoot(envDir, home);
   return paths;
 }

@@ -24,7 +24,7 @@ export interface SetupServiceDeps {
   nodeVersion?: string;
   browserProbe?: Partial<BrowserProbe>;
   now?: () => number;
-  /** Finds claude, codex and gh (default: PATH, then their known install locations). */
+  /** Finds claude, codex, gh and glab (default: PATH, then their known install locations). */
   locate?: Locate;
   /**
    * The user's home folder, for known install locations and the CLIs' own settings (default:
@@ -54,7 +54,11 @@ const ORDER: SetupToolId[] = [
   "cursor",
   "antigravity",
   "fx",
+  "grok",
+  "kiro",
+  "pi",
   "gh",
+  "glab",
   "git",
   "browser",
   "node",
@@ -68,6 +72,9 @@ export const PROVIDER_CHECKS: readonly SetupToolId[] = [
   "cursor",
   "antigravity",
   "fx",
+  "grok",
+  "kiro",
+  "pi",
 ];
 
 /**

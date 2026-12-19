@@ -6,7 +6,9 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
+  inConfiguredWorktreeRoots,
   inWorktrees,
+  isOwnWorkspacePath,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
@@ -18,10 +20,10 @@ import {
   type PathContext,
   providerPath,
   resolveAgainst,
-  SHELL_DRIVES,
 } from "./paths";
 import { projectConfigWrite } from "./project-config";
 import { loginRisk, touchesProviderLogin } from "./provider-logins";
+import { SHELL_DRIVES } from "./ps-variables";
 import { braceAlternatives } from "./secrets";
 import type { ShellDialect } from "./shell";
 import type { Input } from "./stdin-scripts";
@@ -40,6 +42,17 @@ export interface RiskContext extends PathContext {
   ownBranch?: string;
   /** The branch checked out in the worktree. Defaults to reading `cwd`'s git `HEAD`. */
   currentBranch?: () => string | undefined;
+  /**
+   * The project's default branch (`SessionOptions.defaultBranch`): protected, so never
+   * force-pushed, even with a lease (`./git`).
+   */
+  defaultBranch?: string;
+  /**
+   * The project's own GitHub repository, `owner/repo` (`SessionOptions.ownRepo`): `gh` writes
+   * to it that only change its issue and pull request pages are approved by Full's allow rule
+   * (`./external-actions`). Undefined: every gh write keeps asking.
+   */
+  ownRepo?: string;
   /** The functions the command line being read has defined (`./blocks`); callers leave it out. */
   functions?: FunctionTable;
   /** What the commands being read get on their input (`./stdin-scripts`); callers leave it out. */
@@ -77,6 +90,19 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
       return worktreeRisk(`Writes ${target}, in another worktree`);
     }
     return credentialsRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`);
+  }
+  // Ordinary work in a sibling worktree under a configured root outside the
+  // home (#172) runs at Full, like `<home>/wt/`; the session's own folder
+  // there is its workspace, handled below.
+  if (
+    inConfiguredWorktreeRoots(target, ctx) &&
+    !isInWorkspace(target, ctx) &&
+    !isOwnWorkspacePath(target, ctx) &&
+    !isSecretPath(target) &&
+    !looksCredential(target, ctx)
+  ) {
+    if (ctx.modelMayTrain) return credentialsRisk(`Writes ${target}, in another worktree`);
+    return worktreeRisk(`Writes ${target}, in another worktree`);
   }
   const permissions = agentPermissionsWrite(target, ctx);
   if (permissions) return permissions;
@@ -116,6 +142,25 @@ export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
       fullAllows: true,
     };
   }
+  // A sibling worktree under a configured root outside the home (#172) reads
+  // exactly like one under `<home>/wt/`: Full runs it, Auto asks, read-only
+  // sessions refuse it. The session's own worktree there stays free.
+  if (
+    inConfiguredWorktreeRoots(target, homeCtx) &&
+    !isInWorkspace(target, ctx) &&
+    !isOwnWorkspacePath(target, homeCtx) &&
+    !isSecretPath(target) &&
+    !looksCredential(target, ctx)
+  ) {
+    if (ctx.modelMayTrain) return credentialsRisk(`Reads another worktree: ${target}`);
+    return {
+      risky: true,
+      action: "outside_worktree",
+      reason: `Reads another worktree: ${target}`,
+      codeden: true,
+      fullAllows: true,
+    };
+  }
   if (touchesProviderLogin(target, ctx)) return loginRisk(`Reads an agent CLI's login: ${target}`);
   if (isSecretPath(target)) return risky("secrets", `Reads the secrets file ${target}`);
   return SAFE;
@@ -140,7 +185,27 @@ export function classifyGlob(
   }
   const reading = forReading({ ...ctx, dir });
   const reaching = alts.filter((alt) => touchesCodedenHome(alt, reading));
-  if (reaching.length === 0) return SAFE;
+  if (reaching.length === 0) {
+    // Listing a sibling worktree under a configured root (#172) is the same
+    // read as under `<home>/wt/`.
+    if (
+      inConfiguredWorktreeRoots(dir, reading) &&
+      !isInWorkspace(dir, ctx) &&
+      !isOwnWorkspacePath(dir, reading) &&
+      !looksCredential(dir, reading) &&
+      !touchesCodedenCredentials(dir, reading)
+    ) {
+      if (ctx.modelMayTrain) return credentialsRisk(`Lists another worktree: ${pattern}`);
+      return {
+        risky: true,
+        action: "outside_worktree",
+        reason: `Lists another worktree: ${pattern}`,
+        codeden: true,
+        fullAllows: true,
+      };
+    }
+    return SAFE;
+  }
   // Listing only another worktree under `<home>/wt/` is a read Full allows (#50, narrowed
   // on #70 review: the rest of the home keeps asking), refused for read-only sessions like
   // the home reads in `classifyRead`.

@@ -1,4 +1,6 @@
 import type {
+  AcpAgentSetting,
+  RouterRuntime,
   RunnerBackendId,
   RunnerConnectionStatus,
   RunnerRecord,
@@ -38,6 +40,8 @@ export interface RunnerSpec {
   lockFile: string;
   /** Loopback: how to start it when none is live; `null` only attaches to a running one. */
   launch: RunnerLaunchConfig | null;
+  /** Loopback: why launching is unavailable, shown when no runner is live. */
+  launchProblem?: string;
   pool?: RunnerRecord["pool"];
   sandboxRef?: string | null;
   projectId?: string | null;
@@ -58,6 +62,12 @@ export interface RunnerHubOptions {
   mcpLink?: McpHandler;
   /** Idle-suspension memory reserve (MiB) pushed to each runner on connect (#99). */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /** The user's registered ACP agents, pushed to each runner on connect and on change. */
+  acpAgents?: () => readonly AcpAgentSetting[];
+  /** Managed workspaces roots (#172), pushed to the home runner only. */
+  worktreeRoots?: () => readonly string[] | undefined;
+  /** The user's routers (with their keys), pushed to each runner and after each change. */
+  routers?: () => Promise<readonly RouterRuntime[]>;
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -160,9 +170,13 @@ export class RunnerHub implements RunnerRouter {
       db: this.opts.db,
       store: this.opts.store,
       launch: spec.launch,
+      launchProblem: spec.launchProblem,
       mcpUpstreamUrl: mcpOverLink ? undefined : this.opts.mcpUpstreamUrl?.(),
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
+      acpAgents: this.opts.acpAgents,
+      worktreeRoots: record.home ? this.opts.worktreeRoots : undefined,
+      routers: this.opts.routers,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
       requestTimeoutFloorMs: this.opts.requestTimeoutFloorMs,
@@ -198,10 +212,40 @@ export class RunnerHub implements RunnerRouter {
     return this.entries.get(id)?.client;
   }
 
+  /** Push the current workspaces roots (#172) to the home runner, if connected. */
+  async pushWorktreeRoots(): Promise<void> {
+    await this.homeClient()
+      ?.pushWorktreeRoots()
+      .catch((error: unknown) => {
+        this.opts.log?.(`runner: pushing workspaces roots failed: ${String(error)}`);
+      });
+  }
+
   /** The home runner's client, if one is configured. */
   homeClient(): RunnerClient | undefined {
     for (const entry of this.entries.values()) if (entry.spec.home) return entry.client;
     return undefined;
+  }
+
+  /**
+   * Push the user's ACP agents to every connected runner (Settings → Providers changed):
+   * each registers, updates or removes them without a restart. Runners that are away get the
+   * list at their next handshake, and a failing runner never fails the others.
+   */
+  async configureAcpAgents(agents: readonly AcpAgentSetting[]): Promise<void> {
+    await Promise.all(
+      [...this.entries.values()].map(({ client }) =>
+        client.configureAcpAgents(agents).catch(() => undefined),
+      ),
+    );
+  }
+
+  /**
+   * Push the current routers to every connected runner (after a router change): each applies
+   * them to the provider servers it starts from then on, and lists its models again.
+   */
+  async configureRouters(): Promise<void> {
+    await Promise.all([...this.entries.values()].map((e) => e.client.configureRouters()));
   }
 
   home(): RunnerPort {

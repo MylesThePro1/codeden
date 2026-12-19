@@ -11,7 +11,7 @@ The technical details behind CodeDen: where it keeps its data, how to configure 
 | Settings | **Settings** in the UI, stored in `<home>/settings.json` (non-secret) |
 | Usage prices and budgets | **Usage** in the UI, stored in `<home>/usage-settings.json` |
 | API keys | Settings, stored in the OS keychain |
-| Per-project setup | `.codeden/project.json` in the repo: worktree setup commands, the dev server, the project's checks and how many run at once |
+| Per-project setup | `.codeden/project.json` in the repo: worktree setup commands, the dev server, the project's checks and how many run at once, and what a removed worktree may clean up |
 | Automations | `~/.codeden/automations/*.md` (all projects) and `<repo>/.codeden/automations/*.md` |
 | Project vision | `<repo>/.codeden/VISION.md`, or `<repo>/VISION.md` when that is missing (software and dark factory) |
 
@@ -49,6 +49,8 @@ A minimal `.codeden/project.json`:
 
 With `checks`, sessions can **keep going until checks pass**: after each turn CodeDen runs them in the session's worktree and sends failures back to the agent, up to a round cap.
 
+`cleanup` declares what a removed worktree may clean up: `{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }`. Teardown commands run in the worktree just before it is removed (each bounded to 2 minutes, at most 10), with their output recorded; disposable globs mark ignored files that are safe to delete with it. They are relative to the worktree root, never match tracked files and never reach outside it. Known build and cache folders (`node_modules`, `dist`, `.venv`, `__pycache__`, `.pytest_cache`, `target`, `.gradle` and the like) need no glob. A worktree with other ignored files is kept, naming them, unless the project declares teardown commands.
+
 A check can also be a **Minecraft smoke check** — `{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true }, "timeoutSec": 600 }`. Required: `preset` (`paper` or `mod-server`; `client`/`runClient` is refused before launch — dedicated servers only), `jar` (relative to the session folder) and `eula: true` (the owner's EULA acceptance in version control; without it nothing launches, and editing an `eula.txt` in a server folder is never a substitute). Optional: `java` (default `java`), `heapMb` (default 2048), `port` (default: a free port allocated per run), `args`, `plugins`/`mods` (copied into the run dir), `readyText` (default `Done (`), `stopText` (default `Stopping`), `commands` (sent after ready, before `stopCommand`, default `stop`), `expectLog`/`forbidLog` (texts that must / must not appear in the redacted log), `stopTimeoutSec` (default 30) and `logFile` (default `codeden-minecraft-smoke.log`, confined to the run dir). CodeDen copies the jar into an isolated run dir under the session folder's `run/`, boots it offline on loopback, and passes only on a clean stop with every expected line seen and no forbidden one; any other ending kills the server's whole process tree, so no Java is left running. The redacted, bounded server log in the run dir is ready to attach to the pull request as evidence.
 
 ## CLI reference
@@ -80,7 +82,7 @@ Environment variables: `CODEDEN_HOME` (data directory), `CODEDEN_DEBUG=1` (serve
 
 ## Updating
 
-CodeDen checks npm for a new version when it starts and every 6 hours (only the package name is sent; turn it off under **Settings > General > Updates**). When one is out, a banner says so: **What's new** shows the release notes, **Update now** installs it and restarts CodeDen, and the page reconnects on its own. Running agents are drained and resumed, the same as after any runner restart.
+CodeDen checks npm for a new version when it starts and every 6 hours (only the package name is sent; turn it off under **Settings > General > Updates**). When one is out, a banner says so: **What's new** lists every release since the one you run (newest first, each with its own notes; without a list, the offered version's notes), **Update now** installs it and restarts CodeDen, and the page reconnects on its own. Running agents are drained and resumed, the same as after any runner restart.
 
 - **How it works.** New versions install side by side into `~/.codeden/app/<version>/`, and `~/.codeden/app/current.json` names the one to run. Whatever `codeden` you start (`npx codeden`, a global install) checks that file first and runs the newer installed version in its place, so there's nothing to reinstall by hand. The previous version is kept for rollback.
 - **Install automatically.** Set **Updates** to *Install automatically* to download new versions in the background; they start the next time you open CodeDen (or right away with **Restart now**).

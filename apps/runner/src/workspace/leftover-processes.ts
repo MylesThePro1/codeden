@@ -16,11 +16,16 @@ import {
 import type { TerminalHost } from "../pty/terminal-host";
 import { isInside } from "../util/paths";
 import { type DockerCli, hasComposeFile, removeComposeLeftovers } from "./compose";
+import { cleanupOf } from "./ignored";
+import { readProjectConfig } from "./project-config";
 import { assertRemovable, removeWorkspace } from "./removal";
+import { runTeardown } from "./teardown";
 import { isManagedWorktreePath } from "./trash";
 
 export interface LeftoverContext {
   home: string;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
   supervisor: Pick<ProcessSupervisor, "list">;
   /** Working directories of the hosted sessions, by session id. */
   cwds: () => Map<string, string>;
@@ -68,7 +73,7 @@ export async function stopWithLeftovers(
   const cwd = cwds.get(sessionId);
   const own =
     cwd !== undefined &&
-    isManagedWorktreePath(ctx.home, cwd) &&
+    isManagedWorktreePath(ctx.home, cwd, ctx.roots) &&
     ![...cwds].some(
       ([id, other]) => id !== sessionId && (isInside(cwd, other) || isInside(other, cwd)),
     );
@@ -127,7 +132,9 @@ const COMPOSE_WAIT_MS = 60_000;
 
 export interface RemoveContext {
   home: string;
-  supervisor: Pick<ProcessSupervisor, "killUnder">;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
+  supervisor: Pick<ProcessSupervisor, "killUnder" | "runShell">;
   terminals: Pick<TerminalHost, "closeUnder">;
   log?: (message: string) => void;
   /** Reads the process table and ends process trees (tests). */
@@ -148,22 +155,41 @@ export async function removeWithLeftovers(
   cmd: RunnerCommandOf<"workspace.remove">,
   ctx: RemoveContext,
 ): Promise<RunnerCommandResult<"workspace.remove">> {
-  const info = await assertRemovable(cmd, ctx.home);
+  // The project's own folder is the source of its cleanup declaration, never the worktree's
+  // copy (the same rule as hooks): an agent can't widen what its worktree lets CodeDen delete.
+  const { config, error } = await readProjectConfig(cmd.repoPath);
+  if (error) ctx.log?.(`cleanup: ${error}`);
+  const cleanup = cleanupOf(config);
+  const info = await assertRemovable(cmd, ctx.home, ctx.roots, cleanup);
   await ctx.terminals.closeUnder(cmd.path);
   await ctx.supervisor.killUnder(cmd.path);
   if (info.state !== "missing") {
     if (ctx.docker !== null && (await hasComposeFile(cmd.path))) {
       const { docker, log } = ctx;
       const home = resolve(ctx.home);
-      const compose = removeComposeLeftovers({ home, removing: resolve(cmd.path), docker, log });
+      const compose = removeComposeLeftovers({
+        home,
+        removing: resolve(cmd.path),
+        docker,
+        log,
+        roots: ctx.roots,
+      });
       // A slow Docker finishes in the background: the removal stays within the server's deadline.
       await Promise.race([compose, delay(COMPOSE_WAIT_MS, undefined, { ref: false })]);
     }
     const removing = { home: ctx.home, log: ctx.log, removing: true, ...ctx.processes };
     await endProcessesInside(cmd.path, removing);
   }
+  const teardown =
+    info.state !== "missing" && cleanup.teardown.length > 0
+      ? await runTeardown(cmd.path, cleanup.teardown, {
+          supervisor: ctx.supervisor,
+          log: ctx.log,
+        })
+      : undefined;
   try {
-    return await removeWorkspace(cmd, ctx.home, ctx.log);
+    const result = await removeWorkspace(cmd, ctx.home, ctx.log, ctx.roots, cleanup);
+    return teardown ? { ...result, teardown } : result;
   } catch (error) {
     if (!(error instanceof CommandError) || error.code !== "worktree_in_use") throw error;
     const holders = await processesStillInside(cmd.path, ctx.processes?.table);

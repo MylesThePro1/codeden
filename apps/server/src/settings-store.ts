@@ -1,6 +1,13 @@
 import { existsSync } from "node:fs";
-import { Settings, type SettingsPatch } from "@codeden/contracts";
+import { dirname } from "node:path";
+import {
+  configuredWorktreesProblem,
+  Settings,
+  type SettingsPatch,
+  worktreeLinkMessage,
+} from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "./json-file";
+import { linkedComponent } from "./paths";
 import { type FileReset, loadUserJsonFile } from "./user-json-file";
 
 /** Loads and saves `<home>/settings.json` (non-secret user settings). */
@@ -16,13 +23,24 @@ export class SettingsStore {
     const existed = existsSync(file);
     const { value, reset } = loadUserJsonFile(file, Settings);
     const previous = existed
-      ? (readJsonFile(file) as { worktrees?: { policy?: unknown } } | null)
+      ? (readJsonFile(file) as {
+          worktrees?: { policy?: unknown };
+          providers?: { repositoryAgentConfig?: unknown };
+        } | null)
       : null;
+    // A file written before Antigravity started off, and before the repository-config
+    // allowance existed: turn Antigravity off once. After the next save the allowance is in
+    // the file, so a person who turns Antigravity back on keeps it on.
+    const beforeAntigravityOff =
+      previous !== null && previous.providers?.repositoryAgentConfig === undefined;
+    if (beforeAntigravityOff && !value.providers.disabled.includes("antigravity")) {
+      value.providers.disabled.push("antigravity");
+    }
     if (previous?.worktrees && previous.worktrees.policy !== 2) {
       value.worktrees.cleanup = true;
       value.worktrees.afterDays = 1;
       writeJsonFile(file, value);
-    } else if (!existed) writeJsonFile(file, value);
+    } else if (!existed || beforeAntigravityOff) writeJsonFile(file, value);
     this.current = value;
     this.reset = reset;
   }
@@ -41,6 +59,17 @@ export class SettingsStore {
   update(patch: SettingsPatch): Settings {
     const merged = deepMerge(this.current, patch);
     const next = Settings.parse(merged);
+    // A new workspaces folder (#172) must be a real folder outside the home,
+    // never reached through a link: git would resolve the link to another
+    // drive while CodeDen stores the linked path.
+    const directory = next.worktrees.directory;
+    if (directory && directory !== this.current.worktrees.directory) {
+      const home = dirname(this.file);
+      const problem = configuredWorktreesProblem(directory, home);
+      if (problem) throw new Error(problem);
+      const linked = linkedComponent(directory, home);
+      if (linked) throw new Error(worktreeLinkMessage(linked));
+    }
     writeJsonFile(this.file, next);
     this.current = next;
     return next;

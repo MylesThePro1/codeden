@@ -113,6 +113,8 @@ const PROVIDER_NAMES: Record<string, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
   fx: "fx",
+  kiro: "Kiro CLI",
+  pi: "Pi",
 };
 
 /** Alerts for current windows at or above `warnPercent` (or flagged by the provider). */

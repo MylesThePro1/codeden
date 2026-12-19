@@ -16,10 +16,16 @@ import {
   type Usage,
   type UserInput,
 } from "@codeden/contracts";
+import { readProjectConfig } from "../../src/services/projects/project-config";
 import type { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
 import { AutoCompact, type AutoCompactDeps } from "../../src/services/sessions/auto-compact";
 import { AutoRetry } from "../../src/services/sessions/auto-retry";
+import {
+  BuildLanes,
+  DEFAULT_BUILD_LIMIT,
+  resolveBuildLanes,
+} from "../../src/services/sessions/build-lanes";
 import { ChecksLoop } from "../../src/services/sessions/checks-loop";
 import { Outbox } from "../../src/services/sessions/outbox";
 import {
@@ -116,7 +122,7 @@ export interface ChecksEnv {
     usage?: Usage,
   ) => string;
   /** A session with the given checks (`null`: none), ready for its first turn. */
-  newSession: (checks?: SessionChecks | null) => string;
+  newSession: (checks?: SessionChecks | null, projectId?: string) => string;
   /** The checks card of a turn. */
   card: (
     sessionId: string,
@@ -140,7 +146,8 @@ export function createChecksEnv(
   const script = new Map<string, Array<CheckRunResult | "hang">>();
   const ran = new Map<string, number>();
   const turnEnds: TurnEnd[] = [];
-  let release: (() => void) | undefined;
+  /** Check runs hanging, by session, until `check.cancel` (or the env closes). */
+  const releases = new Map<string, () => void>();
   let turnNo = 0;
 
   const agent = (sessionId: string, ...events: AgentEvent[]) =>
@@ -192,17 +199,15 @@ export function createChecksEnv(
         ran.set(key, n + 1);
         const next = list[Math.min(n, list.length - 1)] ?? pass();
         if (next === "hang") {
-          await new Promise<void>((resolve) => {
-            release = resolve;
-          });
+          await new Promise<void>((resolve) => releases.set(command.sessionId, resolve));
+          releases.delete(command.sessionId);
           return { ...pass(""), exitCode: null, cancelled: true };
         }
         return next;
       }
       if (command.name === "check.cancel") {
-        const had = release !== undefined;
-        release?.();
-        release = undefined;
+        const had = releases.has(command.sessionId);
+        releases.get(command.sessionId)?.();
         return { cancelled: had };
       }
       if (command.name === "session.send" || command.name === "session.compact") {
@@ -237,10 +242,19 @@ export function createChecksEnv(
     db: env.db.db,
     store: env.store,
     repo: env.repo,
-    project: () => env.githubProject,
+    // Both test projects exist; each keeps its own build limit from its folder.
+    project: (id) => (id === env.localProject.id ? env.localProject : env.githubProject),
     runnerOf: () => runner,
     send,
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    // The project's own limit, read where sessions read it: from its folder, never a worktree.
+    lanes: new BuildLanes(
+      (id) => {
+        const project = id === env.localProject.id ? env.localProject : env.githubProject;
+        return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+      },
+      () => resolveBuildLanes(settings().limits.buildLanes),
+    ),
   });
   sessions.setCheckRuns(loop);
   const autoRetry = new AutoRetry({
@@ -279,14 +293,15 @@ export function createChecksEnv(
     calls,
     script,
     turnEnds,
-    hanging: () => release !== undefined,
+    hanging: () => releases.size > 0,
     turnCount: () => turnNo,
     turn,
-    newSession: (checks: SessionChecks | null = CHECKS) => {
+    newSession: (checks: SessionChecks | null = CHECKS, projectId = env.githubProject.id) => {
       const s = env.addSession({
         status: "running",
         ...(checks ? { checks } : {}),
         resumeToken: "thread-1",
+        projectId,
       });
       agent(s.id, { type: "thread.started", thread: { id: T } });
       return s.id;
@@ -301,7 +316,8 @@ export function createChecksEnv(
       ),
     sends: () => calls.flatMap((c) => (c.name === "session.send" ? [c.input] : [])),
     close: async () => {
-      release?.();
+      for (const release of releases.values()) release();
+      releases.clear();
       autoCompact.stop();
       autoRetry.stop();
       loop.stop();

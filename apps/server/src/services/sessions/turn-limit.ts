@@ -69,6 +69,12 @@ export interface SharedTurnLimitDeps {
   machine?: () => Promise<TurnMachine>;
   /** A waiting turn may start now: start it (admission is checked again on the way). */
   onSlot: (sessionId: string) => void;
+  /**
+   * Whether a session still has something to serve (a queued message, a pending start). A
+   * waiter with nothing left is dropped instead of blocking the line. Absent: every waiter is
+   * kept (the line is only cleaned when a slot frees).
+   */
+  hasWork?: (sessionId: string) => boolean;
   log?: (message: string) => void;
   /** How often the machine is read again and waiting turns retried (default 30 s). */
   retryMs?: number;
@@ -149,6 +155,8 @@ export class SharedTurnLimit {
   admit(session: Session): boolean {
     if (session.role !== "agent") return true;
     if (this.reserved.has(session.id)) return true;
+    // A waiter whose work is gone (a rejected turn, a deleted message) never blocks a send.
+    this.prune();
     // A sign-in is the real reason it waits: leave that wait alone.
     if (session.workspace?.waiting?.login && !this.waiting.has(session.id)) return false;
     const holders = this.holders();
@@ -194,11 +202,19 @@ export class SharedTurnLimit {
     if (session) this.clearWaiting(session);
   }
 
+  /** Drop waiters with nothing left to serve: a rejected turn or a deleted message. */
+  private prune(): void {
+    const hasWork = this.deps.hasWork;
+    if (!hasWork) return;
+    for (const id of [...this.waiting.keys()]) if (hasWork(id) === false) this.forget(id);
+  }
+
   /** Serve waiting turns, oldest first, while slots are free. */
   pump(): void {
     if (this.pumping) return;
     this.pumping = true;
     try {
+      this.prune();
       for (const id of [...this.waiting.keys()]) {
         if (!this.waiting.has(id)) continue;
         const session = this.deps.repo.find(id)?.session;
