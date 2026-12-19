@@ -5,6 +5,7 @@ import {
   LinuxToolchainReport,
   LinuxToolchainResponse,
   linuxFamily,
+  parseCapabilityMask,
   parseKernelVersion,
   parseOsRelease,
 } from "../src";
@@ -71,6 +72,14 @@ describe("Linux toolchain contracts", () => {
     expect(firstVersion("no numbers here")).toBeNull();
   });
 
+  it("parses a capability mask into its set bits", () => {
+    expect(parseCapabilityMask("000000c000000000")).toEqual([38, 39]);
+    expect(parseCapabilityMask("1")).toEqual([0]);
+    expect(parseCapabilityMask("")).toEqual([]);
+    // CAP_NET_BIND_SERVICE (10) and CAP_SYS_ADMIN (21) are set in a typical root mask.
+    expect(parseCapabilityMask("0000000000200400")).toEqual([10, 21]);
+  });
+
   it("round-trips a report and its response", () => {
     const report = {
       projectId: "p1",
@@ -86,6 +95,13 @@ describe("Linux toolchain contracts", () => {
       },
       packageManager: { name: "apt" as const, command: "apt-get", version: "3.0.3" },
       projectMarkers: ["CMakeLists.txt", "debian/control"],
+      signals: [
+        {
+          id: "gtk4",
+          file: "Cargo.toml",
+          evidence: 'gtk4 = "0.9"',
+        },
+      ],
       probes: [
         {
           id: "gcc",

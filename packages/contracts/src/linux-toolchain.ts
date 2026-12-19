@@ -36,9 +36,15 @@ export const LinuxProbeGroup = z.enum([
   "cross-compile",
   "gui",
   "runtime",
+  "observability",
   "session",
   "tui",
   "sandboxing",
+  "system",
+  "i18n",
+  "accessibility",
+  "release",
+  "virtualization",
 ]);
 export type LinuxProbeGroup = z.infer<typeof LinuxProbeGroup>;
 
@@ -92,6 +98,8 @@ export const LinuxToolchainReasonCode = z.enum([
   "package-manager-missing",
   "build-tool-missing",
   "kernel-too-old",
+  "io-uring-disabled",
+  "ebpf-unavailable",
   "packaging-tool-missing",
   "container-runtime-not-running",
   "gui-toolkit-missing",
@@ -107,11 +115,22 @@ export const LinuxToolchainReason = z.object({
 });
 export type LinuxToolchainReason = z.infer<typeof LinuxToolchainReason>;
 
+/** One project-artifact signal: a toolkit or framework the project's own files name. */
+export const LinuxProjectSignal = z.object({
+  /** Stable id (`gtk4`, `qt6`, `slint`, `ratatui`, `gettext`, ...). */
+  id: z.string().min(1).max(60),
+  /** The file the evidence came from, relative to the project. */
+  file: z.string().min(1).max(200),
+  /** The matched token (`gtk4 = "0.9"`, `find_package(Qt6 ...)`, `msgid`). */
+  evidence: z.string().min(1).max(200),
+});
+export type LinuxProjectSignal = z.infer<typeof LinuxProjectSignal>;
+
 /**
  * One project's Linux toolchain report: the host distro and package manager, what each
- * bounded probe saw, the project's own packaging/build markers and the verdict with named
- * reasons. Probes never install, download or create anything, and the report is cached per
- * project folder until refreshed.
+ * bounded probe saw, the project's own packaging/build markers and toolkit signals, and the
+ * verdict with named reasons. Probes never install, download or create anything, and the
+ * report is cached per project folder until refreshed.
  */
 export const LinuxToolchainReport = z.object({
   projectId: z.string(),
@@ -126,6 +145,8 @@ export const LinuxToolchainReport = z.object({
   packageManager: LinuxPackageManagerProbe,
   /** Build, packaging and CI markers found in the project folder. */
   projectMarkers: z.array(z.string().max(200)),
+  /** GUI/TUI/i18n/io_uring/eBPF toolkits the project's manifests name. */
+  signals: z.array(LinuxProjectSignal),
   probes: z.array(LinuxProbe),
   linuxPipeline: LinuxPipelineState,
   reasons: z.array(LinuxToolchainReason),
@@ -225,4 +246,17 @@ export function linuxFamily(id: string | null, like: string[] = []): LinuxFamily
 /** The first version-like token in a tool's output (`gcc (Ubuntu 15.2.0-4) 15.2.0` -> `15.2.0`). */
 export function firstVersion(output: string): string | null {
   return /\d+\.\d+(?:\.\d+)?/.exec(output)?.[0] ?? null;
+}
+
+/**
+ * Parse `/proc/self/status`'s `CapEff` hex mask (or any capability bitmask) into the set
+ * capability numbers. For the eBPF row: CAP_BPF is 39, CAP_PERFMON is 38, CAP_SYS_ADMIN 21.
+ */
+export function parseCapabilityMask(hex: string): number[] {
+  const value = BigInt(`0x${hex.trim() || "0"}`);
+  const caps: number[] = [];
+  for (let bit = 0; bit < 64; bit++) {
+    if ((value >> BigInt(bit)) & 1n) caps.push(bit);
+  }
+  return caps;
 }

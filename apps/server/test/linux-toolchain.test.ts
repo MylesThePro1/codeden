@@ -1,11 +1,8 @@
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../src/services/exec";
-import {
-  type LinuxProjectRef,
-  LinuxToolchain,
-  packagingToolFor,
-} from "../src/services/toolchains/linux";
+import { type LinuxProjectRef, LinuxToolchain } from "../src/services/toolchains/linux";
+import { packagingToolFor } from "../src/services/toolchains/linux-project";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "linux-toolchain");
 
@@ -84,6 +81,7 @@ const UBUNTU_FILES = {
   "/etc/os-release": UBUNTU,
   "/sys/kernel/security/lsm": "lockdown,capability,landlock,yama",
   "/sys/kernel/btf/vmlinux": "",
+  "/proc/self/status": "Name:\tnode\nCapEff:\t000000c000000000\n",
 };
 
 describe("Linux toolchain detection", () => {
@@ -104,9 +102,14 @@ describe("Linux toolchain detection", () => {
     expect(report.projectMarkers).toEqual([
       "CMakeLists.txt",
       "Makefile",
+      "Cargo.toml",
       "Dockerfile",
       ".github/workflows",
       "debian/control",
+    ]);
+    expect(report.signals).toEqual([
+      { id: "gtk4", file: "Cargo.toml", evidence: 'gtk4 = "0.9"' },
+      { id: "ratatui", file: "Cargo.toml", evidence: 'ratatui = "0.29"' },
     ]);
     expect(report.linuxPipeline).toBe("ready");
     expect(report.reasons).toEqual([]);
@@ -145,13 +148,16 @@ describe("Linux toolchain detection", () => {
     expect(report.distro.family).toBe("fedora");
     expect(report.linuxPipeline).toBe("ready");
     expect(report.reasons.map((r) => r.code)).toEqual([
+      "ebpf-unavailable",
       "packaging-tool-missing",
       "container-runtime-not-running",
       "gui-toolkit-missing",
       "session-not-running",
       "sandbox-unavailable",
     ]);
-    expect(report.reasons[0]?.detail).toContain("snapcraft.yaml needs snapcraft");
+    expect(report.reasons.find((r) => r.code === "packaging-tool-missing")?.detail).toContain(
+      "snapcraft.yaml needs snapcraft",
+    );
     expect(report.probes.find((p) => p.id === "docker")).toMatchObject({
       state: "not-running",
       version: "28.5.1",
@@ -174,8 +180,7 @@ describe("Linux toolchain detection", () => {
       "build-tool-missing",
       "build-tool-missing",
       "kernel-too-old",
-      "gui-toolkit-missing",
-      "session-not-running",
+      "ebpf-unavailable",
       "sandbox-unavailable",
     ]);
     expect(report.probes.find((p) => p.id === "io_uring")).toMatchObject({

@@ -271,6 +271,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
               distro: { family: "unknown", id: null, name: null, version: null },
               packageManager: { name: "unknown", command: null, version: null },
               projectMarkers: [],
+              signals: [],
               probes: [],
               linuxPipeline: "unavailable",
               reasons: [
@@ -292,6 +293,10 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
             distro: { family: "debian", id: "ubuntu", name: "Ubuntu 26.04 LTS", version: "26.04" },
             packageManager: { name: "apt", command: "apt-get", version: "3.0.3" },
             projectMarkers: ["CMakeLists.txt", "debian/control", ".github/workflows"],
+            signals: [
+              { id: "gtk4", file: "Cargo.toml", evidence: 'gtk4 = "0.9"' },
+              { id: "ratatui", file: "Cargo.toml", evidence: 'ratatui = "0.29"' },
+            ],
             probes: [
               { id: "gcc", group: "build", state: "ok", version: "15.2.0", detail: "gcc 15.2.0" },
               { id: "make", group: "build", state: "ok", version: "4.4.1", detail: "make 4.4.1" },
