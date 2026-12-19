@@ -526,14 +526,15 @@ describe("worktree removal (#128)", () => {
     expect([...h.inbox.items.values()][0]?.status).toBe("resolved");
   });
 
-  it("a blocked inspection is a bounded, visible failure, not a silent keep (#752)", async () => {
+  it("a blocked inspection is a visible, permanent failure, not a silent keep (#752)", async () => {
     const h = harness();
     const dir = worktreeDir();
     h.repo.add(session({ worktreePath: dir }));
     h.runner.handler = script(async () => ({ removed: true }), {
       "workspace.inspect": async () => ({
         ...inspectOk,
-        blocker: "Ignored files outside known build directories",
+        blocker: "Ignored files outside known build directories: cache/",
+        blockerCode: "ignored_files",
       }),
     });
 
@@ -543,21 +544,19 @@ describe("worktree removal (#128)", () => {
     expect(result.worktree.message).toContain("Ignored files");
     const state = h.repo.get("s1").workspace?.cleanup;
     expect(state?.attempts).toBe(1);
-    expect(state?.nextRetryAt).toBeTruthy();
+    expect(state?.permanent).toBe(true);
+    expect(state?.nextRetryAt).toBeUndefined();
     const item = [...h.inbox.items.values()][0];
     expect(item?.kind).toBe("cleanup_failed");
+    expect(item?.permanent).toBe(true);
     expect(item?.body).toContain("Ignored files");
+    expect(item?.body).toContain("Retrying won't clear this");
     // Nothing was removed on a refusal.
     expect(existsSync(dir)).toBe(true);
 
-    // Not retried before its scheduled time...
+    // A deterministic failure is not retried by the sweep, even much later, without a cancel.
     const inspects = () => h.runner.calls.filter((name) => name === "workspace.inspect").length;
     const beforeDue = inspects();
-    await h.cleanup.sweep();
-    expect(inspects()).toBe(beforeDue);
-
-    // ...and Cancel stops it for good.
-    h.cleanup.cancelRemoval("s1");
     h.clock.now += 24 * 60 * MIN;
     await h.cleanup.sweep();
     expect(inspects()).toBe(beforeDue);
@@ -569,6 +568,37 @@ describe("worktree removal (#128)", () => {
     expect(existsSync(dir)).toBe(false);
     expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
     expect(item && h.inbox.items.get(item.id)?.status).toBe("resolved");
+  });
+
+  it("records why a drifted branch was released and a failed cleanup with the outcome", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir }));
+    h.runner.handler = script(
+      async () => ({
+        removed: true,
+        teardown: [
+          {
+            command: "docker compose down",
+            exitCode: 1,
+            ok: false,
+            outputTail: "no such service",
+          },
+        ],
+      }),
+      {
+        "workspace.inspect": async () => ({
+          ...inspectOk,
+          releaseReason: "the branch moved or detached, but abc123 is pushed (origin/x)",
+        }),
+      },
+    );
+
+    const result = await h.cleanup.archive("s1");
+    expect(result.worktree.status).toBe("removed");
+    expect(result.worktree.message).toContain("Released:");
+    expect(result.worktree.message).toContain("Cleanup failed:");
+    expect(h.repo.get("s1").workspace?.attempts?.[0]?.result).toContain("Released:");
   });
 
   it("records a kept-changes keep and stops the sweep re-inspecting it (#752)", async () => {
