@@ -52,6 +52,7 @@ export * from "./form-answers";
 export * from "./game-toolchain";
 export * from "./github";
 export * from "./gitlab";
+export * from "./glob";
 export * from "./goal";
 export * from "./group-sharing";
 export * from "./hook-output";
