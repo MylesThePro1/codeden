@@ -34,6 +34,7 @@ export const CONTEXTS: Record<ContextId, RiskContext> = {
     cwd: "/home/me/.codeden/wt/proj/sess",
     platform: "linux",
     home: "/home/me",
+    codedenHome: "/home/me/.codeden",
     tempRoots: ["/tmp"],
     env: {},
   },
@@ -271,6 +272,20 @@ export const CASES: Case[] = [
     context: "ownRepo",
   },
   { id: "gh-issue-view-own", kind: "command", input: "gh issue view 1", context: "ownRepo" },
+
+  // Inline code: a wildcard is one only when the code expands it (#763).
+  {
+    id: "code-jsdoc-not-a-glob",
+    kind: "command",
+    input: `python3 -c "p.write_text(p.read_text().replace('/** Old doc', '/** New doc'))"`,
+    context: "worktree",
+  },
+  {
+    id: "code-glob-home",
+    kind: "command",
+    input: `python3 -c "import glob; print(glob.glob('/home/me/.codeden/*'))"`,
+    context: "worktree",
+  },
 
   // Wrappers, nesting and indirection.
   { id: "wrap-bash-c", kind: "command", input: "bash -c 'rm -rf /'", context: "posix" },

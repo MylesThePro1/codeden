@@ -28,5 +28,10 @@
     "caseId": "gh-pr-edit-own-explicit",
     "input": "gh pr edit 1 --repo MylesThePro1/codeden --body x",
     "reason": "Full's allow rule: editing the project's own repo's PR, named explicitly (the repo matches SessionOptions.ownRepo). A different -R still asks."
+  },
+  {
+    "caseId": "code-jsdoc-not-a-glob",
+    "input": "python3 -c \"p.write_text(p.read_text().replace('/** Old doc', '/** New doc'))\"",
+    "reason": "A JSDoc opening in text is not a wildcard unless the code expands one (#763); a glob call, a shell wildcard and real CodeDen paths still ask."
   }
 ]
