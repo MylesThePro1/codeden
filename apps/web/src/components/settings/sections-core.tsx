@@ -15,7 +15,6 @@ import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/l
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
-import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
@@ -33,8 +32,6 @@ export function GeneralSettings() {
   const t = useT();
   const { language, setLanguage } = useI18n();
   const { settings, update } = useSettings();
-  const preference = useThemeStore((s) => s.preference);
-  const setPreference = useThemeStore((s) => s.setPreference);
   const density = useLayoutStore((s) => s.density);
   const setDensity = useLayoutStore((s) => s.setDensity);
   const systemUsage = useLayoutStore((s) => s.systemUsageVisible);
@@ -42,23 +39,6 @@ export function GeneralSettings() {
   return (
     <>
       <SettingsSection title={t("settings.appearance.title")}>
-        <SettingRow
-          label={t("settings.appearance.theme")}
-          help={t("settings.appearance.themeHelp")}
-        >
-          <Segmented<ThemePreference>
-            value={preference}
-            onChange={(v) => {
-              setPreference(v);
-              update({ appearance: { theme: v } });
-            }}
-            options={[
-              { value: "dark", label: t("settings.appearance.dark") },
-              { value: "light", label: t("settings.appearance.light") },
-              { value: "system", label: t("settings.appearance.system") },
-            ]}
-          />
-        </SettingRow>
         <SettingRow
           label={t("settings.appearance.density")}
           help={t("settings.appearance.densityHelp")}

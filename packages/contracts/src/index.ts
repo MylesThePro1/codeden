@@ -100,6 +100,7 @@ export * from "./start-budget";
 export * from "./subagent";
 export * from "./system-usage";
 export * from "./terminal-run";
+export * from "./theme";
 export * from "./token-saver";
 export * from "./tool-output";
 export * from "./toolchain";
