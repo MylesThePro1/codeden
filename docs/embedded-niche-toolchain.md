@@ -33,17 +33,17 @@ Status values:
 
 | # | Platform | Status | What CodeDen does / the blocker |
 |---|---|---|---|
-| 1 | Samsung Tizen TV | **external** | Documented Tizen Studio / `tizen` CLI web-app workflow. **Unverified** this pass: no Tizen toolchain on the box. |
-| 2 | LG webOS TV | **external** | Documented webOS TV CLI (`ares-*`) web-app workflow. **Unverified** this pass. |
+| 1 | Samsung Tizen TV | **external** | Verified from Samsung's developer docs: Tizen Studio, the `tizen` CLI and `sdb` device tooling, plus a TV emulator. No Tizen toolchain on this box. |
+| 2 | LG webOS TV | **external** | Verified from LG's developer docs: webOS CLI and webOS Studio, a simulator, and the Developer Mode app. The older webOS TV CLI (`ares-*`) is deprecated since March 2024. |
 | 3 | Roku | **external** | BrightScript + SceneGraph; primary docs at developer.roku.com (verified). No Roku tooling on the box. |
 | 4 | Android TV / Google TV | **external** | Android SDK + Gradle + `adb`; see the Android toolchain slice. **Unverified** this pass. |
 | 5 | Fire TV (Fire OS) | **external** | Android-based; `adb` workflow. **Unverified** this pass. |
 | 6 | Fire TV (Vega OS) | **external** | Vega SDK 2.0 / OS 2.0 (GA): Vega CLI, Vega Studio (VS Code), Vega Virtual Device, VDA utility. Verified from Amazon's developer docs. |
 | 7 | Apple TV (tvOS) | **external** | Xcode + tvOS SDK and simulator. **Unverified** this pass; requires macOS. |
-| 8 | Vizio SmartCast | **external** | HTML5 apps in Chromium, developer-mode whitelisting, no emulator (per third-party integration docs). **Unverified**: no official Vizio developer documentation checked yet. |
+| 8 | Vizio SmartCast | **external** | HTML5 apps in Chromium. Developer portal verified at developer.vizio.com (SSO sign-in); no emulator per third-party integration docs. Developer-mode whitelisting is the documented test path. |
 | 9 | Titan OS | **external** | HTML5 apps with the npm `@titan-os/sdk`; DevView tooling; no emulator. Verified from docs.titanos.tv. |
 | 10 | TiVo | **external** | **Unverified**: no primary developer documentation checked yet. |
-| 11 | "V" | **external** | **Unverified**: the brief's name could not be resolved to one platform (possibly VIDAA/Hisense). Recorded as written, not guessed. |
+| 11 | "V" | **external** | **Likely VIDAA OS, now branded V**: vidaa.com points visitors to v-home.com. The mapping is inferred from that banner, not confirmed by the owner. |
 | 12 | Remote/focus navigation, media playback, DRM, store rules | **external** | Per-platform guidance documented; no device actions. |
 
 ### H.2 Routers (OpenWrt)
@@ -127,6 +127,10 @@ Status values:
 | Fire OS + Vega | Vega OS 2.0 and SDK 2.0 GA; Vega CLI, Vega Studio, Virtual Device | developer.amazon.com/docs/vega |
 | Titan | Titan OS S.L. Linux-based TV OS; HTML5; `@titan-os/sdk`; DevView | docs.titanos.tv |
 | Roku | BrightScript + SceneGraph | developer.roku.com |
+| Tizen | Tizen Studio, `tizen` CLI, `sdb`, TV emulator | developer.samsung.com/smarttv |
+| webOS | webOS CLI + webOS Studio, simulator, Developer Mode app; old webOS TV CLI deprecated 2024-03 | webostv.developer.lge.com |
+| Vizio | Developer portal (SSO); SmartCast HTML5 apps | developer.vizio.com |
+| VIDAA / V | VIDAA OS; vidaa.com now points to the V brand (v-home.com) | vidaa.com |
 
 ## Corrections to the brief
 
@@ -135,13 +139,16 @@ Status values:
 - **Matter**: the brief says 1.5/1.6; 1.6.1 is the current specification.
 - **Thread**: the brief says 1.4; 1.4.1 is the current specification.
 - **OpenWrt 25.12**: confirmed as the current stable series (not a pre-release).
-- **"V" (Smart TVs)**: unresolved; recorded as written rather than guessed.
+- **"V" (Smart TVs)**: most likely VIDAA OS, which now brands itself V (vidaa.com
+  points to v-home.com). The mapping is inferred from that banner, not confirmed by the
+  owner.
 
 ## Unverified register
 
 | Row | Why unverified |
 |---|---|
-| Tizen, webOS, Android TV, Apple TV, Vizio, TiVo, "V" | Not checked against primary sources in this first pass; no toolchain installed here. |
+| Android TV, Apple TV, TiVo | Not checked against primary sources yet; no toolchain installed here. |
+| "V" mapping | Inferred from vidaa.com's banner only; the owner has not confirmed it. |
 | Home Assistant, Mosquitto | Not checked yet. |
 | Raspberry Pi 5 rows | Not checked yet. |
 | Niche rows | Not checked yet. |
