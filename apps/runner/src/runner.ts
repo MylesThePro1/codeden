@@ -162,6 +162,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   let stopped = false;
   const journal = new Journal(dir, {
     owned: ownsHome,
+    onAppend: (message) => attached?.deliver(message),
     onAppendError: (error) => {
       stopped = true;
       log(`journal: append failed, stopping runner for recovery: ${error.message}`);
@@ -273,8 +274,10 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return;
     }
     try {
-      const msg = journal.append(event);
-      attached?.deliver(msg);
+      // Streamed deltas are already merged per session by the batcher; the journal merges
+      // everything written in the same turn into one append.
+      if (event.kind === "agent" && event.event.type === "item.delta") journal.queueDelta(event);
+      else journal.append(event);
     } catch (error) {
       // onAppendError has already scheduled recovery. Let it close the running sessions.
       if (!stopped) throw error;
