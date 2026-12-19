@@ -45,6 +45,10 @@ export function ProjectSourcePicker({
       );
       const facts = [
         detected.github ? `GitHub ${detected.github.owner}/${detected.github.repo}` : null,
+        detected.bitbucket
+          ? `Bitbucket ${detected.bitbucket.workspace}/${detected.bitbucket.repo}`
+          : null,
+        detected.gitlab ? `GitLab ${detected.gitlab.path}` : null,
         detected.packageManager ? `Detected ${detected.packageManager}` : null,
         detected.suggestedSetupCommands.length
           ? `suggested setup: ${detected.suggestedSetupCommands.join(" && ")}`
@@ -60,12 +64,14 @@ export function ProjectSourcePicker({
   const valid =
     source === "folder"
       ? Boolean(folder)
-      : /^((https:\/\/|git@)github\.com[:/].+\/.+|[\w.-]+\/[\w.-]+)$/.test(url.trim());
+      : // Any git URL the server accepts (GitHub, Bitbucket, GitLab and others), or owner/repo.
+        /^(https?:\/\/|ssh:\/\/|git@[\w.-]+:)\S+$/.test(url.trim()) ||
+        /^[\w.-]+\/[\w.-]+$/.test(url.trim());
 
   return (
     // In a height-capped dialog the sources scroll and the submit row stays in view.
     <div className="flex min-h-0 flex-col gap-4">
-      <div className="-mx-1 min-h-0 space-y-4 overflow-y-auto px-1 py-px scroll-thin">
+      <div className="min-h-0 space-y-4 overflow-y-auto px-1 py-px scroll-thin">
         <div className="grid grid-cols-2 gap-2">
           {(
             [
@@ -73,7 +79,7 @@ export function ProjectSourcePicker({
                 "folder",
                 FolderOpen,
                 "Local folder",
-                "Any folder; GitHub features turn on when it has a GitHub remote.",
+                "Choose or create a folder; GitHub features turn on when it has a GitHub remote.",
               ],
               [
                 "clone",

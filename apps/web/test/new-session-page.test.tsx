@@ -14,6 +14,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ClientProvider } from "@/lib/api";
 import type { CodeDenClient } from "@/lib/api/client";
 import { createMockClient } from "@/lib/api/mock";
+import { I18nProvider } from "@/lib/i18n";
 import { NewSessionPage } from "@/routes/new-session";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useNewSessionStore } from "@/stores/new-session";
@@ -226,7 +227,9 @@ async function openDraftInHistory(client: CodeDenClient) {
     <ClientProvider client={client}>
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
-          <RouterProvider router={router} />
+          <I18nProvider language="en">
+            <RouterProvider router={router} />
+          </I18nProvider>
         </TooltipProvider>
       </QueryClientProvider>
     </ClientProvider>,

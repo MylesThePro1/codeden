@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Bot, Minus } from "lucide-react";
 import type { CSSProperties, Ref } from "react";
-import { useRoleSession } from "@/components/orchestration/role-chat";
+import { useRoleSession } from "@/components/orchestration/role-session";
 import { cn } from "@/lib/utils";
 import { QuickChat } from "../quick-chat";
 

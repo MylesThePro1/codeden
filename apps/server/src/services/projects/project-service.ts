@@ -9,6 +9,7 @@ import {
   type DisconnectGithubResponse,
   FactoryLimits,
   isFactoryMode,
+  onGithub,
   type Project,
   type ProjectDetection,
   type RefreshProjectResponse,
@@ -23,9 +24,11 @@ import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import { cloneDestination } from "./clone-destination";
+import { deleteProjectFolder } from "./delete-folder";
 import {
   detectPlainFolder,
   detectProject,
+  type GiteaMatcher,
   isDirectory,
   normalizeCloneUrl,
   redactUrls,
@@ -41,6 +44,8 @@ export interface ProjectServiceDeps {
   exec: Exec;
   /** Where clones go when the user doesn't pick a folder (`~/codeden-projects`). */
   projectsDir: string;
+  /** Suggests Gitea/Forgejo coordinates for a remote (the user's Gitea CLI servers). */
+  gitea?: GiteaMatcher;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -125,7 +130,10 @@ export class ProjectService {
     }
     if (!stat.isDirectory()) throw badRequest(`Not a folder: ${folder}`, "not_a_folder");
 
-    const detected = await detectProject(this.deps.exec, folder, { askOrigin: true });
+    const detected = await detectProject(this.deps.exec, folder, {
+      askOrigin: true,
+      gitea: this.deps.gitea,
+    });
     const path = detected.gitRoot ?? folder;
     const existing = this.list({ includeArchived: true }).find((p) => samePath(p.path, path));
     if (existing && existing.archivedAt === null) {
@@ -160,9 +168,13 @@ export class ProjectService {
     // is still refused when its model newly may train.
     if (patch.blockTrainingModels !== undefined)
       next.blockTrainingModels = patch.blockTrainingModels;
+    // Opting out of a group's sharing applies to sessions opened from now on; a running
+    // session keeps what it opened with.
+    if (patch.groupSharing !== undefined)
+      next.groupSharing = { ...current.groupSharing, ...patch.groupSharing };
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
-      if (patch.execution.backend === "docker" && current.kind !== "github") {
+      if (patch.execution.backend === "docker" && !onGithub(current)) {
         throw badRequest(
           "Docker sandboxes need a GitHub project: each container clones the repository from GitHub",
           "backend_unavailable",
@@ -232,6 +244,78 @@ export class ProjectService {
   }
 
   /**
+   * Permanently delete a `local` project's folder from disk, then archive its record (#182).
+   * The path comes from the project row, never from the caller. Refused for a GitHub project
+   * (its folder is a remote's checkout), an archived one, a wrong typed name, and while a
+   * session of the project is working or about to (`ACTIVE_SESSION_STATUSES`, as archive).
+   * The deletion itself refuses linked, protected or overlapping paths (see
+   * `deleteProjectFolder`); `project.folder_deleted` audits it. A partial deletion records
+   * what remains and keeps the project registered.
+   */
+  deleteFolder(id: string, confirmation: string, dataHome: string): void {
+    const project = this.get(id);
+    if (project.kind !== "local") {
+      throw conflict(
+        `${project.name} is a GitHub project: its folder is a checkout of a remote. Disconnect GitHub first, or archive it.`,
+        "project_not_local",
+      );
+    }
+    if (project.archivedAt !== null) {
+      throw conflict("This project is already archived.", "project_archived");
+    }
+    if (confirmation !== project.name) {
+      throw badRequest(
+        "Type the project name exactly to confirm deletion.",
+        "delete_confirmation_mismatch",
+      );
+    }
+    const active = this.activeSessionCount(id);
+    if (active > 0) {
+      throw conflict(
+        active === 1
+          ? "1 session of this project is still working or waiting to start. Stop it first."
+          : `${active} sessions of this project are still working or waiting to start. Stop them first.`,
+        "project_has_active_sessions",
+      );
+    }
+    const result = deleteProjectFolder(project.path, {
+      dataHome,
+      projectsDir: this.deps.projectsDir,
+      otherProjectPaths: this.list({ includeArchived: true })
+        .filter((other) => other.id !== id)
+        .map((other) => other.path),
+    });
+    if (result.failed.length > 0) {
+      this.deps.store.append([
+        {
+          type: "project.folder_deleted",
+          sessionId: null,
+          payload: {
+            projectId: id,
+            path: project.path,
+            outcome: "partial",
+            remaining: result.failed.length,
+          },
+        },
+      ]);
+      const first = result.failed[0] as { path: string; message: string };
+      throw conflict(
+        `Deleted ${result.removed} entries, but ${result.failed.length} could not be removed (first: ${first.path}: ${first.message}). Some files are already gone; the project stays registered. Check the folder, then try again.`,
+        "project_folder_delete_failed",
+      );
+    }
+    // One transaction: the audit trail and the archive land together, and the sessions stay.
+    this.deps.store.append([
+      {
+        type: "project.folder_deleted",
+        sessionId: null,
+        payload: { projectId: id, path: project.path, outcome: "complete", remaining: 0 },
+      },
+      { type: "project.archived", sessionId: null, payload: { projectId: id } },
+    ]);
+  }
+
+  /**
    * Detect the folder's git checkout and GitHub remote again and apply what changed (§9, see
    * `reconcileProject`): a folder that gained a GitHub `origin` becomes a `github` project; one
    * that lost it keeps its coordinates and gets a `remoteWarning`. Appends `project.updated`
@@ -248,7 +332,9 @@ export class ProjectService {
         detected: null,
       };
     }
-    const detected = await detectProject(this.deps.exec, before.path);
+    const detected = await detectProject(this.deps.exec, before.path, {
+      gitea: this.deps.gitea,
+    });
     // Re-read: another change (a rename, a pin) may have landed while git ran.
     return this.apply(id, detected);
   }
@@ -293,7 +379,7 @@ export class ProjectService {
       );
     }
     const detected = isDirectory(project.path)
-      ? await detectProject(this.deps.exec, project.path)
+      ? await detectProject(this.deps.exec, project.path, { gitea: this.deps.gitea })
       : null;
     if (detected?.github) {
       const { owner, repo } = detected.github;
@@ -351,6 +437,7 @@ export class ProjectService {
       timezone: null,
       agentCiEnv: true,
       blockTrainingModels: true,
+      groupSharing: { skills: true, memory: true },
       execution: { backend: "local" as const },
       pinned: false,
       sortOrder: this.nextSortOrder(),
@@ -358,9 +445,21 @@ export class ProjectService {
       updatedAt: now,
       archivedAt: null,
     };
-    return detected.github
-      ? { ...base, kind: "github", github: detected.github }
-      : { ...base, kind: "local" };
+    if (req.forge === "gitea") {
+      if (!detected.gitea) {
+        throw badRequest(
+          "origin is not on a Gitea/Forgejo server CodeDen knows; add the host in settings or log in with the Gitea CLI",
+          "no_gitea_remote",
+        );
+      }
+      return { ...base, kind: "github", github: detected.gitea };
+    }
+    if (detected.github) return { ...base, kind: "github", github: detected.github };
+    if (detected.bitbucket) return { ...base, kind: "bitbucket", bitbucket: detected.bitbucket };
+    // The remote is on one of the user's own Gitea servers (a configured host or CLI login):
+    // treat it as that project's forge, the same way a GitHub origin connects on its own.
+    if (detected.gitea) return { ...base, kind: "github", github: detected.gitea };
+    return { ...base, kind: "local" };
   }
 
   /** How many of the project's sessions are working or about to, archived ones included. */

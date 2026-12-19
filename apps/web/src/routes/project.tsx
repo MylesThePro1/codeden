@@ -19,6 +19,7 @@ import { ProjectMode } from "@/components/factory/project-mode";
 import { ProjectGithub } from "@/components/github/project-github";
 import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import { NowNext } from "@/components/project/now-next";
+import { ProjectDevServer } from "@/components/project/project-dev-server";
 import { ProjectExecution } from "@/components/project/project-execution";
 import { ProjectSettings } from "@/components/project/project-settings";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
@@ -94,6 +95,11 @@ export function ProjectPage({
                   </button>
                 )}
               </span>
+            ) : project.kind === "bitbucket" ? (
+              <span className="flex items-center gap-1" data-testid="project-bitbucket-repo">
+                <GitBranch className="size-3" /> {project.bitbucket.workspace}/
+                {project.bitbucket.repo}
+              </span>
             ) : (
               <span className="flex items-center gap-1">
                 <FolderGit2 className="size-3" /> Local folder
@@ -166,6 +172,7 @@ export function ProjectPage({
             <div className="max-w-3xl">
               <ProjectSettings project={project} />
               <ProjectExecution project={project} />
+              <ProjectDevServer projectId={project.id} />
             </div>
           ) : (
             <>

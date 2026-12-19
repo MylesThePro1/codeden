@@ -2,19 +2,23 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import {
+  type AcpAgentSetting,
   CODEDEN_VERSION,
   RUNNER_PROTOCOL_VERSION,
   type RunnerBackendId,
   type RunnerEvent,
   type RunnerLock,
   type RunnerStream,
+  resolveWorktreesDir,
   UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
 import {
   builtinProviders,
   configureClaudeSdk,
   FakeProvider,
+  GenericAcpAdapter,
   loadFixture,
   OpenCodeAdapter,
   type ProviderAdapter,
@@ -43,6 +47,7 @@ import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
+import { HookRunner } from "./workspace/hooks";
 import { emptyTrash } from "./workspace/trash";
 
 export interface StartRunnerOptions {
@@ -158,6 +163,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   let stopped = false;
   const journal = new Journal(dir, {
     owned: ownsHome,
+    onAppend: (message) => attached?.deliver(message),
     onAppendError: (error) => {
       stopped = true;
       log(`journal: append failed, stopping runner for recovery: ${error.message}`);
@@ -215,6 +221,37 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     );
   });
 
+  // The user's registered ACP agents (Settings → Providers), pushed by the server. Registered
+  // here as generic ACP adapters, updated in place when their command line changes, and
+  // removed when they are deleted; the server re-sends the list whenever it changes.
+  const acpAgents = new Map<string, GenericAcpAdapter>();
+  const configureAcpAgents = (agents: readonly AcpAgentSetting[]): void => {
+    const keep = new Set(agents.map((a) => a.id));
+    for (const [id, adapter] of acpAgents) {
+      if (keep.has(id)) continue;
+      registry.unregister(id);
+      acpAgents.delete(id);
+      log(`acp: removed ${adapter.displayName}`);
+    }
+    for (const agent of agents) {
+      const existing = acpAgents.get(agent.id);
+      if (existing) {
+        existing.update(agent);
+        registry.touch();
+        continue;
+      }
+      // Built-in providers (and the fake ones) keep their ids: never replace one.
+      if (registry.get(agent.id)) {
+        log(`acp: "${agent.id}" is already a provider; skipped`);
+        continue;
+      }
+      const adapter = new GenericAcpAdapter(agent);
+      registry.register(adapter);
+      acpAgents.set(agent.id, adapter);
+      log(`acp: registered ${adapter.displayName}`);
+    }
+  };
+
   const connections = new Set<ServerConnection>();
   let draining = false;
   let drainExit: Promise<void> | undefined;
@@ -238,8 +275,10 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return;
     }
     try {
-      const msg = journal.append(event);
-      attached?.deliver(msg);
+      // Streamed deltas are already merged per session by the batcher; the journal merges
+      // everything written in the same turn into one append.
+      if (event.kind === "agent" && event.event.type === "item.delta") journal.queueDelta(event);
+      else journal.append(event);
     } catch (error) {
       // onAppendError has already scheduled recovery. Let it close the running sessions.
       if (!stopped) throw error;
@@ -276,6 +315,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       return lazyHost;
     }));
   const checks = new CheckRunner(supervisor);
+  const hooks = new HookRunner(supervisor);
   const backgrounds = new BackgroundRegistry(supervisor, emit);
   const host = new SessionHost(registry, emit, {
     log,
@@ -297,7 +337,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       : {}),
     // A running check or background command (#86) is work: an idle session under one never
     // suspends (#99).
-    backgroundBusy: (sessionId) => checks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
+    backgroundBusy: (sessionId) =>
+      checks.isBusy(sessionId) || hooks.isBusy(sessionId) || backgrounds.isBusy(sessionId),
   });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
@@ -334,6 +375,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
 
   const core: RunnerCore = {
     home: opts.home,
+    // Env-configured roots stand until the server pushes the setting's (#172).
+    worktreeRoots: resolveWorktreesDir({ home: opts.home }).roots,
     backend: opts.backend ?? "local",
     version,
     journal,
@@ -344,6 +387,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     browser,
     files,
     checks,
+    hooks,
     backgrounds,
     docker:
       opts.docker !== undefined
@@ -356,6 +400,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     log,
     mcpTools,
     isDraining: () => draining,
+    configureRouters: (routers) => {
+      for (const adapter of registry.list()) adapter.configureRouters?.(routers);
+    },
     drain: ({ reason, timeoutMs, exitWhenDrained }) => {
       if (!draining) {
         draining = true;
@@ -376,6 +423,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       mcpUpstream = link ? mcpLink : url ? new HttpMcpUpstream(url) : undefined;
       return mcpUpstream ? `http://127.0.0.1:${port}/mcp` : null;
     },
+    configureAcpAgents,
     mcpResponse: (from, frame) => mcpLink.receive(from, frame),
     configureIdleSuspend: (memoryReserveMiB) =>
       host.setIdleSuspendMemoryReserveMiB(memoryReserveMiB),
@@ -468,14 +516,41 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   writeFileSync(tmp, `${JSON.stringify(lock, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, lockFile);
   log(`runner ${journal.runnerId} listening on 127.0.0.1:${port}`);
+  // What a stuck or streaming runner spends its main thread on (#599): event-loop lag, journal
+  // append and replay time, and queued bytes. Logged only when a period did something.
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
+  const diagnostics = setInterval(() => {
+    const eventLoopMaxMs = Math.round(loopDelay.max / 1e6);
+    loopDelay.reset();
+    const { appendCount, appendMaxMs, journalQueuedBytes } = journal.takeAppendDiagnostics();
+    const { replayMaxMs = 0, socketQueuedBytes = 0 } = attached?.takeDiagnostics() ?? {};
+    if (
+      !appendCount &&
+      !replayMaxMs &&
+      !journalQueuedBytes &&
+      !socketQueuedBytes &&
+      eventLoopMaxMs < 100
+    )
+      return;
+    log(
+      `runner diagnostics: eventLoopMaxMs=${eventLoopMaxMs} appendCount=${appendCount} appendMaxMs=${appendMaxMs.toFixed(1)} replayMaxMs=${replayMaxMs.toFixed(1)} journalQueuedBytes=${journalQueuedBytes} socketQueuedBytes=${socketQueuedBytes}`,
+    );
+  }, 60_000);
+  diagnostics.unref();
   // Ask providers for their models now, so pickers are right before the first session.
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
   // Finish deleting worktrees a previous run moved to the trash; it never throws.
-  void emptyTrash(opts.home, { log });
+  void emptyTrash(opts.home, { log, roots: core.worktreeRoots });
   // Compose projects agents started in worktrees that are gone by now (#704); never throws.
-  if (core.docker && existsSync(join(opts.home, "wt"))) {
-    void removeComposeLeftovers({ home: resolve(opts.home), docker: core.docker, log });
+  if (core.docker && (core.worktreeRoots ?? []).some((root) => existsSync(root))) {
+    void removeComposeLeftovers({
+      home: resolve(opts.home),
+      roots: core.worktreeRoots,
+      docker: core.docker,
+      log,
+    });
   }
 
   const removeLock = () => removeOwnLock(lockFile);
@@ -496,6 +571,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     closing ??= (async () => {
       // Stop advertising first so a new server spawns a fresh runner instead of reconnecting.
       clearInterval(lockWatch);
+      clearInterval(diagnostics);
+      loopDelay.disable();
       host.stopIdleSweep();
       removeLock();
       stopProviderUpdates();

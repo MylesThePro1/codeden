@@ -9,6 +9,12 @@ export const getProjectStatus = defineTool({
     "Current state of this project: running and queued work (work key, purpose, status, progress, age), next scheduled automation runs, open inbox items, recent finishes and failures. The same digest you get with every message, refreshed now.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({}),
   handler: async (_input, { services, projectId }) =>
@@ -25,6 +31,12 @@ export const listScheduledRuns = defineTool({
   description: "Upcoming scheduled automation runs of this project, soonest first.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ limit: z.int().min(1).max(50).optional() }),
   handler: async ({ limit }, { services, projectId }) => {
@@ -40,6 +52,12 @@ export const skipNextRun = defineTool({
     "Skip the next scheduled run of an automation in this project (for example because the same work started by hand will still be running).",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ automationId: z.string().min(1) }),
   handler: async ({ automationId }, { services, projectId }) => {
@@ -55,6 +73,12 @@ export const pauseAutomation = defineTool({
   description: "Pause an automation in this project: no runs until resume_automation.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ automationId: z.string().min(1) }),
   handler: async ({ automationId }, { services, projectId }) => {
@@ -69,6 +93,12 @@ export const resumeAutomation = defineTool({
   description: "Resume a paused automation in this project.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ automationId: z.string().min(1) }),
   handler: async ({ automationId }, { services, projectId }) => {
@@ -83,6 +113,12 @@ export const cancelQueuedRun = defineTool({
   description: "Cancel an automation run of this project that is queued and has not started.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ runId: z.string().min(1) }),
   handler: async ({ runId }, { services, projectId }) => {

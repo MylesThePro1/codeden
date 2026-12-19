@@ -1,3 +1,4 @@
+import { onGithub } from "@codeden/contracts";
 import type { AppServices } from "../../../services/container";
 import type { ToolAvailabilityContext } from "../../define";
 
@@ -9,7 +10,7 @@ export function inGithubProject(services: AppServices, caller?: ToolAvailability
   if (!caller) return true;
   if (!caller.projectId) return false;
   try {
-    return services.projects.get(caller.projectId).kind === "github";
+    return onGithub(services.projects.get(caller.projectId));
   } catch {
     return false;
   }

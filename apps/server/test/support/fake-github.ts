@@ -42,6 +42,11 @@ export class FakeGithub {
   commentFillRateLimited = false;
   /** Issues the issues listing leaves out for now (GitHub listing them late). */
   readonly unlisted = new Set<number>();
+  /**
+   * Merge refusals GitHub gives next, one per entry (a 409 conflict, a 405, ...). `after` runs
+   * as the refusal is sent, to change the PR the way GitHub would have (e.g. to conflicting).
+   */
+  readonly mergeRefusals: Array<{ status: number; message: string; after?: () => void }> = [];
   /** Git objects created through the Git Data API. */
   readonly gitData = new FakeGitData();
   private clock = Date.parse("2026-11-01T00:00:00Z");
@@ -342,6 +347,11 @@ export class FakeGithub {
     if (m && method === "PUT") {
       const issue = this.issues.get(Number(m[1]));
       if (!issue?.pr) return notFound;
+      const refusal = this.mergeRefusals.shift();
+      if (refusal) {
+        refusal.after?.();
+        return { status: refusal.status, data: { message: refusal.message } };
+      }
       this.touch(issue.number, (i) => {
         if (!i.pr) return;
         i.pr.merged = true;

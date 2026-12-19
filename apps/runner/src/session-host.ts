@@ -1,13 +1,17 @@
 import { existsSync } from "node:fs";
 import { availableParallelism, freemem } from "node:os";
-import type {
-  AgentEvent,
-  McpServerConfig,
-  Role,
-  RunnerCommandOf,
-  RunnerEvent,
-  RunnerSessionInfo,
-  SessionOptions,
+import {
+  type AgentEvent,
+  adaptiveStartBudgetMs,
+  type McpServerConfig,
+  type ProviderCapabilities,
+  type Role,
+  type RunnerCommandOf,
+  type RunnerEvent,
+  type RunnerSessionInfo,
+  type SessionOptions,
+  StartLatencyWindow,
+  startTimeoutDetail,
 } from "@codeden/contracts";
 import {
   type ProviderAdapter,
@@ -20,6 +24,7 @@ import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
 import type { LazyMcpHost } from "./mcp/lazy-host";
 import { agentSessionOptions } from "./session-env";
+import { syncSharedSkills } from "./workspace/shared-skills";
 
 export { CommandError };
 
@@ -93,14 +98,48 @@ export interface SessionHostOptions {
   backgroundBusy?: (sessionId: string) => boolean;
   /** Clock for idle accounting (tests). Default `Date.now`. */
   now?: () => number;
-  /** How many sessions may be opened at once on this runner (boot queue). */
-  bootLimit?: number;
+  /**
+   * Floor for the runner's own `openSession` budget when the server sends none (#114);
+   * tests shorten it. The budget grows with measured open latency, concurrent openings
+   * and a small core count (see `adaptiveStartBudgetMs`).
+   */
+  openTimeoutMs?: number;
+}
+
+/** Floor of the runner open budget: outlasts the serve-ready layer's worst case (#114). */
+export const RUNNER_OPEN_FLOOR_MS = 240_000;
+/** Cap of the runner open budget. */
+export const RUNNER_OPEN_CAP_MS = 480_000;
+
+/** A start still opening: cancellable, and bounded by the open budget. */
+interface Opening {
+  controller: AbortController;
+  /** Resolves when the owning `start()` has settled (success, failure or cancellation). */
+  done: Promise<void>;
+  finish: () => void;
+  /** Why it was cancelled, reported with its exit event. */
+  cancelReason?: "stopped" | "runner_exit";
+  /** The open budget ran out (its abort is the timeout's, not a caller's cancel). */
+  timedOut: boolean;
+}
+
+/** An opening start ended by its budget or by a cancel, before the adapter answered. */
+class OpeningEnded extends Error {
+  constructor(
+    readonly kind: "timeout" | "cancelled",
+    message: string,
+  ) {
+    super(message);
+    this.name = "OpeningEnded";
+  }
 }
 
 /** Idle before suspending when nothing says otherwise (#99): the Settings default's twin. */
 const DEFAULT_IDLE_SUSPEND_MS = 15 * 60_000;
 const DEFAULT_SUSPEND_EXEMPT_ROLES: readonly Role[] = ["orchestrator", "pm"];
 const IDLE_SWEEP_MS = 30_000;
+/** Provider events one session's pump handles before yielding to the rest of the event loop. */
+const PUMP_YIELD_EVERY = 64;
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -110,18 +149,21 @@ const IDLE_SWEEP_MS = 30_000;
  */
 export class SessionHost {
   private readonly sessions = new Map<string, Hosted>();
-  /** Sessions a `start` is opening, until they are hosted. */
-  private readonly opening = new Set<string>();
+  /**
+   * Sessions a `start` is opening, until they are hosted. This is not a queue: admission is
+   * bounded in one place only, the server's per-runner start slots (#114 follow-up; the
+   * runner boot queue that duplicated them is deleted). On the runner an opening start is
+   * cancellable (stop/drain/closeAll) and time-bounded, so a hung open frees its start.
+   */
+  private readonly opening = new Map<string, Opening>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
   /** A memory reserve pushed by `runner.configure`, over the constructor's (#99). */
   private memoryReserveMiB: number | undefined;
   private sweeping: Promise<void> | undefined;
   private sweepTimer: NodeJS.Timeout | undefined;
-  /** Bounded concurrent boots (#114): a start waits its turn instead of colliding. */
-  private readonly bootLimit: number;
-  private bootActive = 0;
-  private readonly bootWaiting: Array<() => void> = [];
+  private readonly openFloorMs: number;
+  private readonly openLatencies = new StartLatencyWindow();
 
   constructor(
     private readonly registry: ProviderRegistry,
@@ -135,12 +177,7 @@ export class SessionHost {
       }, sweepMs);
       this.sweepTimer.unref();
     }
-    const fromEnv = Number(process.env.CODEDEN_PARALLEL_STARTS);
-    this.bootLimit =
-      opts.bootLimit ??
-      (Number.isInteger(fromEnv) && fromEnv > 0
-        ? fromEnv
-        : Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))));
+    this.openFloorMs = opts.openTimeoutMs ?? RUNNER_OPEN_FLOOR_MS;
   }
 
   /** Stop the idle-suspension sweep (runner closing; tests). */
@@ -177,42 +214,6 @@ export class SessionHost {
     return [...this.sessions.values()].filter((h) => h.state === "running").length;
   }
 
-  /** Boots in flight or waiting: the machine is busy opening agents. */
-  get bootBusy(): boolean {
-    return this.bootActive >= this.bootLimit || this.bootWaiting.length > 0;
-  }
-
-  /** Boots waiting for a slot, not counting the one being acquired. */
-  bootWaitingFor(): number {
-    return this.bootWaiting.length;
-  }
-
-  /** Take a boot slot, waiting in line when all are held. The release is idempotent. */
-  private async acquireBoot(): Promise<() => void> {
-    if (this.bootActive < this.bootLimit && this.bootWaiting.length === 0) {
-      this.bootActive += 1;
-      return this.bootReleaser();
-    }
-    await new Promise<void>((resolve) => {
-      this.bootWaiting.push(resolve);
-    });
-    return this.bootReleaser();
-  }
-
-  private bootReleaser(): () => void {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = this.bootWaiting.shift();
-      if (next) {
-        next();
-        return;
-      }
-      this.bootActive = Math.max(0, this.bootActive - 1);
-    };
-  }
-
   /**
    * Open a provider session and host it. A session that is hosted, or still being opened by
    * an earlier start, is refused with `session_exists`: a second open would run the
@@ -234,18 +235,46 @@ export class SessionHost {
     // A folder that isn't there (a host path sent to a sandbox, a removed worktree) is named as
     // such instead of failing later as a provider's `spawn ENOENT`.
     if (!existsSync(cmd.options.cwd)) throw cwdMissing(cmd.options.cwd);
-    // Mark as opening before taking a boot slot, so a racing second start is refused at once
-    // (`session_exists`) instead of waiting for the queue and opening a duplicate (#114).
-    this.opening.add(cmd.sessionId);
-    const releaseBoot = await this.acquireBoot();
+    // Register as opening at once, so a racing second start is refused (`session_exists`)
+    // and stop/drain/closeAll can cancel this one while it opens (#114).
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const opening: Opening = { controller: new AbortController(), done, finish, timedOut: false };
+    this.opening.set(cmd.sessionId, opening);
+    // The server's remaining budget (from its boot begin) normally governs; slightly less
+    // of it here, so this runner's step/elapsed verdict lands before the server times out.
+    const budgetMs =
+      cmd.timeoutMs !== undefined
+        ? Math.max(1_000, cmd.timeoutMs - 2_000)
+        : adaptiveStartBudgetMs({
+            floorMs: this.openFloorMs,
+            capMs: RUNNER_OPEN_CAP_MS,
+            measuredP95Ms: this.openLatencies.p95(),
+            activeStarts: this.opening.size,
+            cores: availableParallelism(),
+          });
+    const began = Date.now();
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
+      await this.deliverSharedSkills(cmd, adapter.capabilities());
       let opened: ProviderSession;
       try {
         const options = await this.sessionOptions(adapter, cmd);
-        opened = await adapter.openSession(options);
+        opened = await this.openWithBudget(adapter, options, opening, budgetMs, began);
       } catch (error) {
+        if (error instanceof OpeningEnded && error.kind === "cancelled") {
+          this.emit({
+            kind: "session.process",
+            sessionId: cmd.sessionId,
+            state: "exited",
+            exitCode: 0,
+            reason: opening.cancelReason ?? "stopped",
+          });
+          throw new CommandError("cancelled", error.message);
+        }
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
         // work off the provider instead of trying it again.
@@ -258,6 +287,23 @@ export class SessionHost {
         });
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
+      if (opening.controller.signal.aborted) {
+        // Cancelled in the instant the open answered: close it instead of hosting a
+        // session its caller already stopped.
+        await opened.close().catch(() => undefined);
+        this.emit({
+          kind: "session.process",
+          sessionId: cmd.sessionId,
+          state: "exited",
+          exitCode: 0,
+          reason: opening.cancelReason ?? "stopped",
+        });
+        throw new CommandError(
+          "cancelled",
+          `Opening ${cmd.sessionId} cancelled (${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })})`,
+        );
+      }
+      this.openLatencies.push(Date.now() - began);
       const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
       let resolveDone: () => void = () => undefined;
       const done = new Promise<void>((resolve) => (resolveDone = resolve));
@@ -278,10 +324,24 @@ export class SessionHost {
         done,
         resolveDone,
       };
+      if (opening.controller.signal.aborted) {
+        await opened.close().catch(() => undefined);
+        this.emit({
+          kind: "session.process",
+          sessionId: cmd.sessionId,
+          state: "exited",
+          exitCode: 0,
+          reason: opening.cancelReason ?? "stopped",
+        });
+        throw new CommandError(
+          "cancelled",
+          `Opening ${cmd.sessionId} cancelled (${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })})`,
+        );
+      }
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
       this.opening.delete(cmd.sessionId);
-      releaseBoot();
+      opening.finish();
     }
     const { session, checkpoints } = hosted;
     if (checkpoints) this.checkpoint(cmd.sessionId, hosted, undefined, true);
@@ -336,6 +396,35 @@ export class SessionHost {
     return { ...options, mcpServers };
   }
 
+  /**
+   * Write the session's shared skills (its project groups', #199) into the workspace before
+   * the provider reads its skills; a provider without skill folders gets none. A failure is
+   * logged and the session opens without them: shared skills never keep a session from starting.
+   */
+  private async deliverSharedSkills(
+    cmd: RunnerCommandOf<"session.start">,
+    capabilities: ProviderCapabilities,
+  ): Promise<void> {
+    const skills = cmd.options.sharedSkills;
+    if (!skills) return;
+    const dirs = capabilities.skills ? (capabilities.skillDirs ?? []) : [];
+    try {
+      const done = await syncSharedSkills(cmd.options.cwd, dirs, skills);
+      const parts = [
+        done.written.length > 0 && `written [${done.written.join(", ")}]`,
+        done.skipped.length > 0 && `project's own kept [${done.skipped.join(", ")}]`,
+        done.removed.length > 0 && `removed [${done.removed.join(", ")}]`,
+        done.blocked.length > 0 && `left alone (links) [${done.blocked.join(", ")}]`,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        this.opts.log?.(`session ${cmd.sessionId}: shared skills ${parts.join(", ")}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.opts.log?.(`session ${cmd.sessionId}: could not write shared skills: ${message}`);
+    }
+  }
+
   /** Its suspend threshold: the start options' own, else the host default unless its role is exempt. */
   private idleSuspendMsFor(options: RunnerCommandOf<"session.start">["options"]): number {
     if (options.idleSuspendMs !== undefined) return options.idleSuspendMs;
@@ -346,6 +435,85 @@ export class SessionHost {
 
   private touch(hosted: Hosted): void {
     hosted.lastActivityAt = this.now();
+  }
+
+  /**
+   * `openSession` under its budget: the watchdog ends the race at the deadline or on
+   * cancel even when the adapter ignores the signal, and a session that opens after
+   * either is closed instead of hosted. Adapters that honour the signal (OpenCode's
+   * serve-ready wait) stop their start-up at once.
+   */
+  private async openWithBudget(
+    adapter: ProviderAdapter,
+    options: SessionOptions,
+    opening: Opening,
+    budgetMs: number,
+    began: number,
+  ): Promise<ProviderSession> {
+    const detail = () =>
+      startTimeoutDetail({
+        step: "opening",
+        elapsedMs: Date.now() - began,
+        budgetMs,
+        attempt: 1,
+        maxAttempts: 1,
+      });
+    const sessionPromise = adapter.openSession(options, {
+      signal: opening.controller.signal,
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watchdog = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        opening.timedOut = true;
+        opening.controller.abort();
+        reject(
+          new OpeningEnded("timeout", `${detail()}; retry the start — it resumes the same session`),
+        );
+      }, budgetMs);
+      opening.controller.signal.addEventListener(
+        "abort",
+        () => {
+          if (!opening.timedOut)
+            reject(
+              new OpeningEnded("cancelled", `${detail()}; retry by starting the session again`),
+            );
+        },
+        { once: true },
+      );
+    });
+    try {
+      return await Promise.race([sessionPromise, watchdog]);
+    } catch (error) {
+      sessionPromise.then(
+        (late) => {
+          void late.close().catch(() => undefined);
+        },
+        () => undefined,
+      );
+      // The abort itself is the verdict: an adapter rejecting because its start-up was
+      // aborted reports through the same timeout/cancelled path, with its detail.
+      if (opening.controller.signal.aborted) {
+        throw opening.timedOut
+          ? new OpeningEnded(
+              "timeout",
+              `${detail()}; retry the start — it resumes the same session`,
+            )
+          : new OpeningEnded("cancelled", `${detail()}; retry by starting the session again`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Cancel every start still opening; each settles promptly (its watchdog ends the race). */
+  private async cancelOpening(reason: "stopped" | "runner_exit"): Promise<void> {
+    const openings = [...this.opening.values()];
+    for (const o of openings) {
+      o.cancelReason ??= reason;
+      o.controller.abort();
+    }
+    await Promise.all(openings.map((o) => o.done));
   }
 
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
@@ -504,7 +672,17 @@ export class SessionHost {
   }
 
   async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
-    const hosted = this.get(sessionId);
+    const hosted = this.sessions.get(sessionId);
+    if (!hosted) {
+      // Still opening: cancel it instead of answering unknown and letting it host (#114).
+      const opening = this.opening.get(sessionId);
+      if (!opening)
+        throw new CommandError("unknown_session", `Session ${sessionId} is not running`);
+      opening.cancelReason ??= reason;
+      opening.controller.abort();
+      await opening.done;
+      return;
+    }
     if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
     hosted.closeReason ??= reason;
     hosted.state = "closing";
@@ -528,6 +706,7 @@ export class SessionHost {
   }
 
   async closeAll(): Promise<void> {
+    await this.cancelOpening("runner_exit");
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.stop(id, "runner_exit").catch(() => undefined)),
     );
@@ -538,6 +717,8 @@ export class SessionHost {
    * and wait for pending checkpoints. Sessions stay open (resumable) until `closeAll`.
    */
   async drain(timeoutMs: number): Promise<void> {
+    // A start still opening is cancelled, not drained around (#114).
+    await this.cancelOpening("runner_exit");
     const deadline = Date.now() + timeoutMs;
     while (this.running > 0 && Date.now() < deadline) await sleep(100);
     const stuck = [...this.sessions.values()].filter((h) => h.state === "running");
@@ -668,12 +849,16 @@ export class SessionHost {
 
   private async pump(sessionId: string, hosted: Hosted): Promise<void> {
     try {
+      let handled = 0;
       for await (const raw of hosted.session.events) {
         const event = this.rewrite(hosted, raw);
         // Track first: a turn's end queues its checkpoint before the server hears the turn
         // ended, so anything it asks after that (`settled`) waits for that checkpoint.
         this.track(sessionId, hosted, event);
         this.emit({ kind: "agent", sessionId, event });
+        // A provider that buffered a burst would otherwise keep the loop in microtasks,
+        // starving timers, sockets and commands until it drains (#599).
+        if (++handled % PUMP_YIELD_EVERY === 0) await pumped();
       }
       await hosted.checkpointChain;
       this.emit({

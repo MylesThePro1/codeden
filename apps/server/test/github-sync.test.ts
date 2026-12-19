@@ -260,6 +260,34 @@ describe("github sync", () => {
     expect(types(mark).filter((t) => t === "issue.updated")).toHaveLength(2);
   });
 
+  it("still picks up a late-listed issue after the cursor jumps past the overlap", async () => {
+    env.gh.addIssue({ title: "A" });
+    env.gh.addIssue({ title: "B" });
+    await env.service.syncNow(P);
+    // A changes, then B changes much later (a stretched poll interval, as quota pacing causes).
+    env.gh.touch(1, (i) => i.labels.push("ready"));
+    env.gh.touch(2, (i) => {
+      i.title = "B2";
+    });
+    const b = env.gh.issues.get(2);
+    if (!b) throw new Error("no issue 2");
+    b.updatedAt = new Date(Date.parse(b.updatedAt) + 10 * 60_000)
+      .toISOString()
+      .replace(/\.\d{3}Z$/, "Z");
+    // GitHub lists only B this poll: A comes late.
+    env.gh.unlisted.add(1);
+    const mark = env.events.length;
+    await env.service.syncNow(P);
+    expect(types(mark)).toEqual(["issue.updated"]);
+
+    env.gh.unlisted.delete(1);
+    await env.service.syncNow(P);
+    const forA = env.events
+      .slice(mark)
+      .filter((e) => (e.payload as { issue?: { number: number } }).issue?.number === 1);
+    expect(forA.map((e) => e.type)).toEqual(["issue.labeled"]);
+  });
+
   it("reports a close that keeps the stored row's updated_at (GitHub's whole seconds)", async () => {
     env.gh.addIssue({ title: "A" });
     await env.service.syncNow(P);

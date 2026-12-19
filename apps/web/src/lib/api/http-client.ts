@@ -1,4 +1,5 @@
 import {
+  AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
   BoxAccountResult,
@@ -12,18 +13,25 @@ import {
   DismissInboxResponse,
   ExecutionBackendsResponse,
   ForkSessionResponse,
+  FsCreateDirectoryResponse,
   FsListResponse,
+  GameToolchainResponse,
   GitCommitResponse,
   GitPushResponse,
   GitStatusResponse,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
+  ListDecisionsResponse,
   LoginCommandResponse,
+  MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
+  ProjectDevServerResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
+  RecordDecisionRequest,
+  RecordDecisionResponse,
   RefreshModelsResponse,
   RefreshProjectResponse,
   RemoteImageGrant,
@@ -64,6 +72,7 @@ import {
   httpAgentConfigApi,
   httpBrowserApi,
   httpImagesApi,
+  httpRoutersApi,
   httpSecretsApi,
   httpVoiceApi,
 } from "./http-features";
@@ -226,6 +235,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
     boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
+    moveWorkspaces: () =>
+      post("/execution/storage/move-workspaces", undefined, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
       const params = new URLSearchParams();
       if (projectId) params.set("projectId", projectId);
@@ -243,17 +254,51 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     async archiveProject(id) {
       await call("DELETE", `/projects/${enc(id)}`);
     },
+    async deleteProjectFolder(id, confirmation) {
+      await post(`/projects/${enc(id)}/delete-folder`, { confirmation });
+    },
     automations: httpAutomationsApi(http),
     factory: httpFactoryApi(http),
     dailyControlSummary: () => get("/control/daily-summary", (v) => DailyControlSummary.parse(v)),
+    listDecisions: (projectId) =>
+      get(
+        `/control/decisions${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
+        (v) => ListDecisionsResponse.parse(v),
+      ),
+    recordDecision: (req) =>
+      post("/control/decisions", RecordDecisionRequest.parse(req), (v) =>
+        RecordDecisionResponse.parse(v),
+      ),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),
+    routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     auth: httpAuthApi(origin),
 
     getSetupStatus: (o) =>
       get(`/setup/status${o?.refresh ? "?refresh=1" : ""}`, (v) => SetupStatus.parse(v)),
+    getMinecraftToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/minecraft${qs}`, (v) => MinecraftToolchainResponse.parse(v));
+    },
+    getAndroidToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/android${qs}`, (v) => AndroidToolchainResponse.parse(v));
+    },
+    getGameToolchain: (o) => {
+      const params = new URLSearchParams();
+      if (o?.projectId) params.set("projectId", o.projectId);
+      if (o?.refresh) params.set("refresh", "1");
+      const qs = params.size ? `?${params}` : "";
+      return get(`/toolchain/game${qs}`, (v) => GameToolchainResponse.parse(v));
+    },
     getCliUpdates: (refresh) =>
       get(`/setup/cli-updates${refresh ? "?refresh=1" : ""}`, (v) => CliUpdateStatus.parse(v)),
     installCliUpdate: (request) =>
@@ -295,6 +340,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/fs/list${qs}`, (v) => FsListResponse.parse(v));
     },
+    createDirectory: (input) => post("/fs/mkdir", input, (v) => FsCreateDirectoryResponse.parse(v)),
 
     getDiff: (id, scope) => post(`/sessions/${enc(id)}/diff`, scope, (v) => DiffResult.parse(v)),
     restoreFiles: (id, req) =>
@@ -319,6 +365,18 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       ),
     listProjectChecks: (id) =>
       get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v)),
+    applyProjectTypeSnippet: (id, snippet, replaceChecks) =>
+      post(
+        `/projects/${enc(id)}/project-type/apply`,
+        { snippet, replaceChecks: replaceChecks ?? false },
+        (v) => ProjectChecksResponse.parse(v),
+      ),
+    getProjectDevServer: (id) =>
+      get(`/projects/${enc(id)}/dev-server`, (v) => ProjectDevServerResponse.parse(v)),
+    saveProjectDevServer: (id, request) =>
+      call("PUT", `/projects/${enc(id)}/dev-server`, request, (v) =>
+        ProjectDevServerResponse.parse(v),
+      ),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,
     remoteImageUrl: async (url) => {

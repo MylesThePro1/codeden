@@ -47,6 +47,8 @@ export interface ItemEntry {
   threadId: string;
   /** Order within the thread, when known from the server projection. */
   position?: number;
+  /** When the item was recorded: its stored event's time (the timestamps); absent if unknown. */
+  createdAt?: string;
 }
 
 /** Client-side transcript of one session, built from a snapshot plus live agent events. */
@@ -123,6 +125,7 @@ export function transcriptFromSnapshot(snap: SessionSnapshot): TranscriptState {
       turnId: r.turnId,
       threadId: r.threadId,
       position: r.position,
+      createdAt: r.createdAt,
     };
     ensureThread(state, r.threadId).itemIds.push(r.item.id);
   }
@@ -213,7 +216,7 @@ export function applyAgentEvent(
 
   const upsertItem = (threadId: string, turnId: string, item: Item) => {
     const existing = state.items[item.id];
-    state.items[item.id] = { item, threadId, turnId };
+    state.items[item.id] = { item, threadId, turnId, createdAt: existing?.createdAt ?? ts };
     if (!existing) touchThread(threadId).itemIds.push(item.id);
   };
 

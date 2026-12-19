@@ -2,10 +2,13 @@ import {
   ConflictDecision,
   type CrossProjectChangePreview,
   type CrossProjectChangeResult,
+  type DeleteGroupMemoryEntryResponse,
   type DeleteProjectGroupResponse,
   type GithubConnection,
   type GithubPr,
   type GithubPrDetails,
+  type GroupMemoryEntriesResponse,
+  type GroupMemoryEntry,
   type IncomeGoal,
   IncomeGoal as IncomeGoalSchema,
   incomeGoalProgress,
@@ -156,6 +159,7 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
       ? (world.snapshot.sessions.find((s) => s.id === sessionId)?.status ?? "failed")
       : null;
   let groups: ProjectGroup[] = [];
+  let groupMemory: GroupMemoryEntry[] = [];
   const refresh = (batch: SendOnceBatch): SendOnceBatch => ({
     ...batch,
     items: batch.items.map((item) => {
@@ -467,26 +471,85 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         const group: ProjectGroup = {
           id: uid("pg"),
           name,
+          description: request.description ?? null,
           projectIds,
+          sharing: { skills: false, memory: false, ...request.sharing },
+          skills: request.skills ?? [],
           createdAt: now(),
           updatedAt: now(),
         };
         groups = [...groups, group];
         return delay(group);
       },
-      async renameProjectGroup(groupId, name) {
+      async updateProjectGroup(groupId, patch) {
         const group = groupOf(groupId);
-        const clean = name.trim();
-        if (clean === group.name) return delay(group);
-        assertGroupNameFree(clean, groupId);
-        const next: ProjectGroup = { ...group, name: clean, updatedAt: now() };
+        const name = patch.name !== undefined ? patch.name.trim() : group.name;
+        if (name !== group.name) assertGroupNameFree(name, groupId);
+        const next: ProjectGroup = {
+          ...group,
+          name,
+          description: patch.description !== undefined ? patch.description : group.description,
+          sharing: { ...group.sharing, ...patch.sharing },
+          skills: patch.skills ?? group.skills,
+          updatedAt: now(),
+        };
         groups = groups.map((g) => (g.id === groupId ? next : g));
         return delay(next);
       },
       async deleteProjectGroup(groupId): Promise<DeleteProjectGroupResponse> {
         groupOf(groupId);
         groups = groups.filter((g) => g.id !== groupId);
+        groupMemory = groupMemory.filter((e) => e.groupId !== groupId);
         return delay({ groupId, deleted: true });
+      },
+      async projectGroupMemory(groupId): Promise<GroupMemoryEntriesResponse> {
+        groupOf(groupId);
+        return delay({ entries: groupMemory.filter((e) => e.groupId === groupId) });
+      },
+      async stageGroupMemory(groupId, request) {
+        const group = groupOf(groupId);
+        if (!group.sharing.memory) throw new Error(`“${group.name}” does not share its memory`);
+        const at = now();
+        const entry: GroupMemoryEntry = {
+          id: uid("gme"),
+          groupId,
+          kind: request.kind ?? "fact",
+          text: request.text.trim(),
+          state: "staged",
+          sourceProjectId: null,
+          sourceSessionId: null,
+          sourceRole: "user",
+          createdAt: at,
+          updatedAt: at,
+          decidedAt: null,
+        };
+        groupMemory = [...groupMemory, entry];
+        return delay(entry);
+      },
+      async updateGroupMemoryEntry(groupId, entryId, text) {
+        const entry = groupMemory.find((e) => e.id === entryId && e.groupId === groupId);
+        if (!entry) throw new Error("Memory entry not found");
+        if (entry.state !== "staged") throw new Error("Only a staged entry can be edited");
+        const next = { ...entry, text: text.trim(), updatedAt: now() };
+        groupMemory = groupMemory.map((e) => (e.id === entryId ? next : e));
+        return delay(next);
+      },
+      async decideGroupMemoryEntry(groupId, entryId, decision) {
+        const entry = groupMemory.find((e) => e.id === entryId && e.groupId === groupId);
+        if (!entry) throw new Error("Memory entry not found");
+        if (entry.state !== "staged") throw new Error(`This entry is already ${entry.state}`);
+        const next: GroupMemoryEntry = {
+          ...entry,
+          state: decision === "share" ? "shared" : "rejected",
+          decidedAt: now(),
+          updatedAt: now(),
+        };
+        groupMemory = groupMemory.map((e) => (e.id === entryId ? next : e));
+        return delay(next);
+      },
+      async deleteGroupMemoryEntry(groupId, entryId): Promise<DeleteGroupMemoryEntryResponse> {
+        groupMemory = groupMemory.filter((e) => !(e.id === entryId && e.groupId === groupId));
+        return delay({ groupId, entryId, deleted: true });
       },
       async addProjectToGroup(groupId, projectId) {
         const group = groupOf(groupId);
@@ -784,13 +847,28 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
             "No factory item yet — the loop was asked to tick and picks up eligible work itself.",
         });
       },
-      issues: (projectId) =>
+      issues: (projectId, state = "open") =>
         delay({
           connection,
           sync: null,
-          issues: mockIssues.filter((i) => i.projectId === projectId),
+          issues: mockIssues
+            .filter((i) => i.projectId === projectId && (state === "all" || i.state === state))
+            .slice(0, 100),
         }),
-      prs: (projectId) => delay({ connection, sync: null, prs: prsFor(projectId) }),
+      prs: (projectId, state = "open") =>
+        delay({
+          connection,
+          sync: null,
+          prs: prsFor(projectId)
+            .filter((p) =>
+              state === "all"
+                ? true
+                : state === "open"
+                  ? p.state === "open" || p.state === "draft"
+                  : p.state === "closed" || p.state === "merged",
+            )
+            .slice(0, 100),
+        }),
       async issue(projectId, number) {
         const found = mockIssues.find((i) => i.projectId === projectId && i.number === number);
         if (!found) throw new Error("Issue not found");

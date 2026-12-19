@@ -1,0 +1,6 @@
+---
+section: security
+---
+
+- **Read-only sessions refuse more `gh` write forms and ask before login-file reads.** A `gh api` command is read the way gh reads its options, so glued and clustered fields (`-ftitle=x`, `-iftitle=x`), a method repeated after a GET (`-X GET -X POST`), `--method=POST` and the `graphql` endpoint are refused, and so is a command gh would run differently from the one checked (`gh --preview search api …`). Plain GET requests still run. ACP and OpenCode read-only sessions now ask about a read Auto would ask about (an agent's or gh's login files, SSH keys, `.env`), as Claude's already did, and their approvals offer no session-wide grant.
+- **Read-only sessions run reads whose operators are quoted where every shell reads them alike.** `gh pr list --jq ".[] | .number"`, `jq '.[] | select(.a == "b")'` and `grep -E 'foo|bar'` run in bash. Where PowerShell or cmd may run the command, quoted `& | < > ^ % !` and other shell-dependent quoting are still refused, with a message that says how to write it. A wildcard class a regular expression can't hold (`[z-a]`) matches any one character rather than everything or nothing, and classes and `?` also match a character outside the BMP.

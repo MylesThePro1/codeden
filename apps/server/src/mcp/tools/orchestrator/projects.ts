@@ -11,6 +11,9 @@ const describeDefaultProvider = describeProviderParam(
   "An id that isn't loaded is refused while the runner is connected. A session uses it only while it is loaded (one the PM starts without naming a provider, only while it is ready), and otherwise falls back to the Settings default. Pick one that is ready.",
 );
 
+/** Unrestricted (§11.2) is the user's own choice, behind a warning: no agent sets it. */
+const ProjectLevel = AutonomyLevel.exclude(["unrestricted"]);
+
 function compactProject(p: Project) {
   return {
     id: p.id,
@@ -36,6 +39,12 @@ export const listProjects = defineTool({
     "List every CodeDen project with its id, name, kind (github or local), path and defaults. Use the ids with ask_pm, message_pm and update_project.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({}),
   handler: async (_input, { services }) => ({
@@ -50,6 +59,12 @@ export const createProject = defineTool({
     "Add a project: either an existing local folder (`path`) or a git URL / owner/repo to clone (`cloneUrl`). Only do this when the user asked for it.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   describeInput: describeDefaultProvider,
   input: z
     .object({
@@ -57,7 +72,7 @@ export const createProject = defineTool({
       cloneUrl: z.string().min(1).optional().describe("https URL, git@ URL or owner/repo"),
       name: z.string().trim().min(1).max(100).optional(),
       defaultProvider: ProviderId.optional(),
-      autonomy: AutonomyLevel.optional(),
+      autonomy: ProjectLevel.optional(),
     })
     .refine((v) => Boolean(v.path) !== Boolean(v.cloneUrl), {
       message: "Give exactly one of path or cloneUrl",
@@ -81,15 +96,21 @@ export const createProject = defineTool({
 export const updateProject = defineTool({
   name: "update_project",
   description:
-    "Change a project's name, default provider, default autonomy level, timezone, default branch, or whether its agent sessions run with CI=true. Pass null to clear an override. The autonomy level (read_only, supervised, auto, full: which actions an agent asks about) is what the project's new sessions start with: sessions that exist keep theirs, which only the user changes (each session's Permissions picker, or Apply to open sessions in the project's Settings tab). It is not the project's autonomy mode (who finds work and who merges), which this tool doesn't change.",
+    "Change a project's name, default provider, default autonomy level, timezone, default branch, or whether its agent sessions run with CI=true. Pass null to clear an override. The autonomy level (read_only, supervised, auto, full: which actions an agent asks about; only the user picks unrestricted) is what the project's new sessions start with: sessions that exist keep theirs, which only the user changes (each session's Permissions picker, or Apply to open sessions in the project's Settings tab). It is not the project's autonomy mode (who finds work and who merges), which this tool doesn't change.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   describeInput: describeDefaultProvider,
   input: z.object({
     projectId: z.string().min(1),
     name: z.string().trim().min(1).max(100).optional(),
     defaultProvider: ProviderId.nullable().optional(),
-    autonomy: AutonomyLevel.nullable().optional(),
+    autonomy: ProjectLevel.nullable().optional(),
     timezone: z.string().nullable().optional(),
     defaultBranch: z.string().nullable().optional(),
     agentCiEnv: z

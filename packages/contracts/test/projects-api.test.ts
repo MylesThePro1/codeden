@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  DeleteProjectFolderRequest,
   DisconnectGithubResponse,
   EventEnvelope,
+  FsCreateDirectoryRequest,
+  FsCreateDirectoryResponse,
   Project,
+  ProjectDevServerResponse,
   ProjectRefreshOutcome,
   RefreshProjectResponse,
+  UpdateProjectDevServerRequest,
 } from "../src";
 import { sampleProject, ts } from "./fixtures";
 
@@ -26,6 +31,7 @@ const detected = {
     remoteUrl: "https://github.com/acme/codeden.git",
     defaultBranch: "main",
   },
+  gitlab: null,
   defaultBranch: "main",
   currentBranch: "main",
   packageManager: "pnpm",
@@ -86,5 +92,69 @@ describe("project re-detection", () => {
 
   it("round-trips the disconnect response", () => {
     expect(roundTrip(DisconnectGithubResponse, { project: local }).project.kind).toBe("local");
+  });
+
+  it("round-trips the delete-folder request and its audit event", () => {
+    expect(roundTrip(DeleteProjectFolderRequest, { confirmation: "app" })).toEqual({
+      confirmation: "app",
+    });
+    const event = roundTrip(EventEnvelope, {
+      type: "project.folder_deleted",
+      sessionId: null,
+      payload: { projectId: "p1", path: "C:/Projects/app", outcome: "partial", remaining: 2 },
+      seq: 3,
+      ts,
+    });
+    expect(event.type === "project.folder_deleted" && event.payload.outcome).toBe("partial");
+  });
+});
+
+describe("dev server settings contracts", () => {
+  const settings = {
+    devServer: { command: "pnpm dev", port: 5173, cwd: "web" },
+    setup: ["pnpm install"],
+    suggestion: { command: "pnpm run dev", setup: ["pnpm install --frozen-lockfile"] },
+    problems: [],
+    valid: true,
+    sha256: "a".repeat(64),
+  };
+
+  it("round-trips the settings, with and without a dev server", () => {
+    expect(roundTrip(ProjectDevServerResponse, settings)).toEqual(settings);
+    const empty = roundTrip(ProjectDevServerResponse, {
+      ...settings,
+      devServer: null,
+      setup: [],
+      suggestion: { command: null, setup: [] },
+      problems: ["checks: expected array, received string"],
+      valid: false,
+      sha256: null,
+    });
+    expect(empty.devServer).toBeNull();
+    expect(empty.sha256).toBeNull();
+  });
+
+  it("round-trips a save and rejects an empty command", () => {
+    const request = { devServer: { command: "npm run dev" }, setup: [], expectedSha256: null };
+    expect(roundTrip(UpdateProjectDevServerRequest, request)).toEqual(request);
+    expect(
+      UpdateProjectDevServerRequest.safeParse({ ...request, devServer: { command: "" } }).success,
+    ).toBe(false);
+  });
+});
+
+describe("folder creation contracts", () => {
+  it("round-trips an existing parent and a single folder name", () => {
+    const input = { parent: "/projects", name: "My App" };
+    expect(FsCreateDirectoryRequest.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+    expect(FsCreateDirectoryResponse.parse({ path: "/projects/My App" })).toEqual({
+      path: "/projects/My App",
+    });
+  });
+
+  it("rejects unsafe and non-portable folder names", () => {
+    for (const name of ["", ".", "..", "../escape", "a/b", "a\\b", ".git", "CON", "foo.", "foo "]) {
+      expect(FsCreateDirectoryRequest.safeParse({ parent: "/projects", name }).success).toBe(false);
+    }
   });
 });

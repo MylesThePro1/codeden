@@ -5,6 +5,7 @@ import {
   AutomationTrigger,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { askedAutonomy } from "../../../services/automations/approval";
 import { pmChangeInbox } from "../../../services/automations/pm-change-notice";
 import { defineTool, ToolError } from "../../define";
 
@@ -20,6 +21,18 @@ const fields = {
   guards: AutomationGuardsPatch,
   workKey: z.string().min(1).max(200).describe("<kind>:<id>, e.g. automation:release-notes"),
 };
+
+/**
+ * Unrestricted is the user's choice alone, behind its warning: a PM never creates or raises an
+ * automation to it. (An automation a person set to it runs capped at what that person approved.)
+ */
+function refuseUnrestricted(action: AutomationAction | undefined): void {
+  if (action && askedAutonomy({ action }) === "unrestricted") {
+    throw new ToolError(
+      "Unrestricted permissions are the user's choice: use 'full' or lower, and the user can raise it in Automations",
+    );
+  }
+}
 
 const summary = (a: Automation) => ({
   id: a.id,
@@ -37,6 +50,12 @@ export const createAutomation = defineTool({
     "Create an automation for this project (or all projects with allProjects: true): a trigger (cron schedule, event or manual), an action (start an agent session with a prompt, message you, or triage), optional guards and work key. Validated like automation files. It is always created OFF: tell the user, who switches it on in Automations. Use permissions (action.autonomy) no higher than the job needs; 'read_only' for audits and reports.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   input: z.object({
     ...fields,
     description: fields.description.optional(),
@@ -45,6 +64,7 @@ export const createAutomation = defineTool({
     allProjects: z.boolean().optional(),
   }),
   handler: async ({ allProjects, ...input }, { services, projectId }) => {
+    refuseUnrestricted(input.action);
     const created = services.automations.definitions.create(
       { ...input, projectId: allProjects ? undefined : projectId, enabled: false },
       { createdBy: "pm" },
@@ -65,6 +85,12 @@ export const updateAutomation = defineTool({
     "Change an automation of this project that lives in CodeDen (not a .md file): any of name, description, trigger, action, guards or work key. Validated like automation files. Changing the trigger, action or guards of an automation that is on switches it OFF: tell the user, who reviews the change (it is in their inbox) and switches it on again in Automations. Renaming or a new description keeps it as it is. File-based automations are edited in their file; automations for all projects only by the user.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({
     automationId: z.string().min(1),
     name: fields.name.optional(),
@@ -84,6 +110,7 @@ export const updateAutomation = defineTool({
     if (current.target.projectId !== projectId) {
       throw new ToolError(`Automation ${automationId} belongs to another project`);
     }
+    refuseUnrestricted(patch.action);
     const updated = services.automations.definitions.update(automationId, patch, {
       switchOffOnChange: true,
     });

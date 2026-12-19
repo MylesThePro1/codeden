@@ -27,6 +27,7 @@ const project: Project = {
   factoryLimits: {} as Project["factoryLimits"],
   killSwitch: false,
   blockTrainingModels: true,
+  groupSharing: { skills: true, memory: true },
   timezone: "UTC",
   agentCiEnv: true,
   execution: { backend: "local" },

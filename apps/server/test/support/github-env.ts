@@ -1,14 +1,15 @@
 import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  Project,
-  RawEventEnvelope,
-  RunnerCommandName,
-  RunnerCommandOf,
-  Session,
-  StartSessionRequest,
-  StartSessionResponse,
+import {
+  type Project,
+  type RawEventEnvelope,
+  type RunnerCommandName,
+  type RunnerCommandOf,
+  type Session,
+  Settings,
+  type StartSessionRequest,
+  type StartSessionResponse,
 } from "@codeden/contracts";
 import { type Database, openDatabase } from "../../src/db/client";
 import { EventStore } from "../../src/events/store";
@@ -36,6 +37,8 @@ export interface GithubEnv {
   artifacts: ArtifactService;
   inbox: InboxService;
   secrets: MemorySecretStore;
+  /** The user settings the merge rail reads; tests may replace it between calls. */
+  settings: Settings;
   /** Tokens `gh auth token` prints, in order (the last one repeats). */
   ghTokens: string[];
   /** Log lines the services emitted (sync logs: backoffs, degraded comment fills). */
@@ -79,6 +82,8 @@ export interface GithubEnvOptions {
   /** Rails for the work queue's send-to-PM / start-factory-item actions. */
   pmRail?: GithubServiceDeps["pmRail"];
   factoryRail?: GithubServiceDeps["factoryRail"];
+  /** The user settings the merge rail reads; defaults to `Settings.parse({})`. */
+  settings?: Settings;
 }
 
 export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
@@ -224,6 +229,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     home: dir,
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
+    settings: { get: () => env.settings },
     log: (message: string) => env.logs.push(message),
     // Scripted merge-fix starter (#130): records the brief and creates the fixer session row;
     // the test then plays the agent (reports, result, GitHub state) deterministically.
@@ -256,6 +262,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     artifacts,
     inbox,
     secrets,
+    settings: opts.settings ?? Settings.parse({}),
     events,
     githubProject,
     localProject,

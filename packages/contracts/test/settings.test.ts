@@ -1,12 +1,33 @@
 import { describe, expect, it } from "vitest";
 import {
   ACTIVE_TURNS_MAX,
+  AcpSecretKey,
+  acpSecretKey,
   CustomModel,
   defaultSettings,
   ModelRef,
+  parseAcpSecretKey,
+  routerSecretKey,
+  SecretKey,
   Settings,
   speechExcerpt,
 } from "../src";
+
+describe("Settings.appearance.language", () => {
+  it("defaults to English, so older settings files still parse", () => {
+    expect(defaultSettings().appearance.language).toBe("en");
+    expect(Settings.parse({ appearance: { theme: "light" } }).appearance.language).toBe("en");
+  });
+
+  it("round-trips the supported languages and rejects others", () => {
+    for (const language of ["en", "pt-BR"] as const) {
+      const parsed = Settings.parse({ appearance: { language } });
+      expect(parsed.appearance.language).toBe(language);
+      expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    }
+    expect(() => Settings.parse({ appearance: { language: "fr" } })).toThrow();
+  });
+});
 
 describe("Settings.providers.disabled", () => {
   it("defaults to none, round-trips provider ids and rejects malformed ones", () => {
@@ -15,6 +36,71 @@ describe("Settings.providers.disabled", () => {
     expect(parsed.providers.disabled).toEqual(["cursor", "antigravity"]);
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
     expect(() => Settings.parse({ providers: { disabled: ["Not A Provider"] } })).toThrow();
+  });
+});
+
+describe("Settings.providers.acpAgents", () => {
+  it("defaults to none, round-trips registered agents and fills optional parts", () => {
+    expect(defaultSettings().providers.acpAgents).toEqual([]);
+    const parsed = Settings.parse({
+      providers: {
+        acpAgents: [
+          { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--experimental-acp"] },
+          {
+            id: "grok",
+            label: "Grok",
+            command: "grok",
+            envKeys: ["XAI_API_KEY", "GROK_HOME"],
+          },
+        ],
+      },
+    });
+    expect(parsed.providers.acpAgents[0]).toEqual({
+      id: "gemini",
+      label: "Gemini CLI",
+      command: "gemini",
+      args: ["--experimental-acp"],
+      envKeys: [],
+    });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    // A settings file from before ACP agents existed still loads.
+    expect(Settings.parse({ providers: { disabled: [] } }).providers.acpAgents).toEqual([]);
+  });
+
+  it("rejects a missing command, a malformed or duplicate id, and bad env names", () => {
+    const agent = { id: "gemini", label: "Gemini", command: "gemini" };
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, command: " " }] } }),
+    ).toThrow();
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, id: "Not A Slug" }] } }),
+    ).toThrow();
+    expect(() => Settings.parse({ providers: { acpAgents: [agent, { ...agent }] } })).toThrow(
+      /unique/,
+    );
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, envKeys: ["not-an-env"] }] } }),
+    ).toThrow();
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, envKeys: ["A", "A"] }] } }),
+    ).toThrow(/unique/);
+    expect(() =>
+      Settings.parse({ providers: { acpAgents: [{ ...agent, envKeys: ["CODEDEN_HOME"] }] } }),
+    ).toThrow(/CodeDen/);
+  });
+});
+
+describe("ACP secret keys", () => {
+  it("names a keychain entry per agent env var, and parses it back", () => {
+    expect(acpSecretKey("gemini", "GEMINI_API_KEY")).toBe("acp.gemini.GEMINI_API_KEY");
+    expect(parseAcpSecretKey("acp.gemini.GEMINI_API_KEY")).toEqual({
+      agentId: "gemini",
+      env: "GEMINI_API_KEY",
+    });
+    expect(AcpSecretKey.parse("acp.my-agent.X")).toBe("acp.my-agent.X");
+    expect(SecretKey.parse("github.token")).toBe("github.token");
+    expect(parseAcpSecretKey("github.token")).toBeUndefined();
+    expect(AcpSecretKey.safeParse("acp.gemini.lower").success).toBe(false);
   });
 });
 
@@ -171,6 +257,101 @@ describe("Settings.search.saved", () => {
   });
 });
 
+describe("Settings.voice.manualReadAloud", () => {
+  it("defaults to on, 1x and skipping code, so settings files from before it still load", () => {
+    // A settings file written before the option existed, with finished-turn read-aloud off.
+    const old = Settings.parse({
+      voice: { readAloud: { enabled: false, engine: "browser", voice: null } },
+    });
+    expect(old.voice.manualReadAloud).toEqual({ enabled: true, rate: 1, skipCode: true });
+    expect(old.voice.readAloud.enabled).toBe(false);
+    expect(defaultSettings().voice.manualReadAloud.enabled).toBe(true);
+  });
+
+  it("round-trips its values and keeps the rate within 0.75x to 2x", () => {
+    const parsed = Settings.parse({
+      voice: { manualReadAloud: { enabled: false, rate: 1.5, skipCode: false } },
+    });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(parsed.voice.manualReadAloud).toEqual({ enabled: false, rate: 1.5, skipCode: false });
+    expect(
+      Settings.parse({ voice: { manualReadAloud: { rate: 0.75 } } }).voice.manualReadAloud.rate,
+    ).toBe(0.75);
+    expect(
+      Settings.parse({ voice: { manualReadAloud: { rate: 2 } } }).voice.manualReadAloud.rate,
+    ).toBe(2);
+    expect(() => Settings.parse({ voice: { manualReadAloud: { rate: 0.5 } } })).toThrow();
+    expect(() => Settings.parse({ voice: { manualReadAloud: { rate: 2.5 } } })).toThrow();
+  });
+});
+
+describe("Settings.providers.routers", () => {
+  it("defaults to no routers, so older settings files still parse", () => {
+    expect(defaultSettings().providers.routers).toEqual([]);
+    expect(
+      Settings.parse({ providers: { agent: { provider: "codex" } } }).providers.routers,
+    ).toEqual([]);
+  });
+
+  it("round-trips routers with their cached models and last discovery", () => {
+    const routers = [
+      {
+        id: "freellmapi",
+        name: "FreeLLMAPI",
+        baseUrl: "https://freellmapi.example/v1",
+        models: [{ id: "gpt-6.1-sol", label: "GPT 6.1 Sol", contextWindow: 400000 }],
+        modelsAt: "2026-12-16T10:00:00.000Z",
+        modelsError: null,
+      },
+      {
+        id: "router-9router",
+        name: "9Router",
+        baseUrl: "http://127.0.0.1:20128/v1",
+        models: [],
+        modelsAt: null,
+        modelsError: "Could not reach http://127.0.0.1:20128/v1 (ECONNREFUSED)",
+      },
+    ];
+    const parsed = Settings.parse({ providers: { routers } });
+    expect(parsed.providers.routers).toEqual(routers);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+
+  it("keeps API keys out of settings, even when a caller passes one", () => {
+    const parsed = Settings.parse({
+      providers: {
+        routers: [
+          {
+            id: "freellmapi",
+            name: "FreeLLMAPI",
+            baseUrl: "https://freellmapi.example/v1",
+            apiKey: "sk-must-not-be-stored",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(parsed)).not.toContain("sk-must-not-be-stored");
+    expect(parsed.providers.routers[0]).not.toHaveProperty("apiKey");
+  });
+
+  it("rejects malformed routers", () => {
+    const base = { id: "freellmapi", name: "FreeLLMAPI", baseUrl: "https://x.example/v1" };
+    expect(
+      Settings.safeParse({ providers: { routers: [{ ...base, id: "Not An Id" }] } }).success,
+    ).toBe(false);
+    expect(
+      Settings.safeParse({ providers: { routers: [{ ...base, baseUrl: "not a url" }] } }).success,
+    ).toBe(false);
+    expect(Settings.safeParse({ providers: { routers: [{ ...base, name: "  " }] } }).success).toBe(
+      false,
+    );
+  });
+
+  it("names a router's keychain entry after its id", () => {
+    expect(routerSecretKey("freellmapi")).toBe("router.freellmapi.apiKey");
+  });
+});
+
 describe("speechExcerpt", () => {
   it("keeps whole leading sentences that fit", () => {
     expect(speechExcerpt("One. Two is here! Three?", 20)).toBe("One. Two is here!");
@@ -188,6 +369,7 @@ describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
     expect(defaultSettings().sessions).toEqual({
       prFeedback: true,
+      autoMergeFix: true,
       autoRetry: true,
       maxActiveTurns: "auto",
       providerIdleSuspendMinutes: 15,
@@ -236,6 +418,12 @@ describe("Settings.sessions", () => {
     expect(Settings.parse(JSON.parse(JSON.stringify(off)))).toEqual(off);
     expect(off.sessions.prFeedback).toBe(false);
     expect(Settings.safeParse({ sessions: { prFeedback: "yes" } }).success).toBe(false);
+    // The Merge button's automatic conflict fix is on by default, like PR feedback.
+    expect(Settings.parse({}).sessions.autoMergeFix).toBe(true);
+    const noFix = Settings.parse({ sessions: { autoMergeFix: false } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(noFix)))).toEqual(noFix);
+    expect(noFix.sessions.autoMergeFix).toBe(false);
+    expect(Settings.safeParse({ sessions: { autoMergeFix: "yes" } }).success).toBe(false);
   });
 
   it("defaults the shared turn limit to Automatic and round-trips a number", () => {

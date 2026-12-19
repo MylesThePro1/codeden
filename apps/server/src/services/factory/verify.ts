@@ -4,6 +4,7 @@ import {
   isFactoryMode,
   type Project,
   type ReviewVerdict,
+  usesProjectChecks,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import { decideReview } from "./agent-review";
@@ -20,11 +21,12 @@ import { prDecidedOutside, readyForYou } from "./merge";
 import { escalate, failItem, markStuck, runAudit } from "./outcomes";
 import { changedPaths, clearFailures, isUiFile, withVisionFile } from "./policy";
 import { decidedPr } from "./pr-gone";
+import { projectChecksGate } from "./project-checks";
 import { joinQueue, leaveQueue } from "./queue";
 import {
   advanceConflicting,
   baseBranchOf,
-  restoreForAudit,
+  restoreForChecks,
   settleConflict,
   trackedHead,
   trackHead,
@@ -133,7 +135,12 @@ export async function advanceVerifying(
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   const worktree = builder?.worktreePath ?? null;
   const remote = !!builder?.workspace?.backend && builder.workspace.backend !== "local";
-  const auditConfigured = Boolean(loop.tuning.auditCommand);
+  const projectChecksMode = loop.tuning.projectChecks;
+  // `instead`: the project's checks replace the audit command in the merge gate. With no
+  // frozen checks there is nothing to replace it with, so the audit still runs.
+  const auditConfigured =
+    Boolean(loop.tuning.auditCommand) &&
+    !(projectChecksMode === "instead" && item.projectChecks.length > 0);
   const headKey = `${item.id}:${pr.headSha ?? ""}`;
   const auditKey = JSON.stringify([
     headKey,
@@ -147,8 +154,8 @@ export async function advanceVerifying(
   // the builder is mid-turn, and not on a head a rebase is about to replace. Until then it is
   // pending (still required before a merge), never skipped.
   const auditable = builder !== undefined && worktreeSettled(builder) && !conflicting;
-  if (auditable && builder && loop.tuning.auditCommand && !auditCache.has(auditKey)) {
-    const command = loop.tuning.auditCommand;
+  if (auditable && builder && auditConfigured && !auditCache.has(auditKey)) {
+    const command = loop.tuning.auditCommand as string;
     if (remote) {
       const result = await ctx.runnerAudit?.(builder, command, pr.headSha ?? "").catch(() => {
         ctx.log?.(
@@ -161,6 +168,17 @@ export async function advanceVerifying(
       auditCache.set(auditKey, await runAudit(ctx, command, worktree));
     }
   }
+  // The project's own checks (`.codeden/project.json`), frozen when the builder started: run on
+  // the PR head in the same lane session checks use, and shown on the Tests merge check.
+  const projectChecks = projectChecksGate(
+    ctx,
+    project,
+    item,
+    builder,
+    pr.headSha ?? null,
+    projectChecksMode,
+    auditable,
+  );
   const evidence = await gatherEvidence(ctx, project, item, pr, headKey);
   // An exact revert's automated check stands in for the agent review (`revert.ts`).
   const checked = await checkRevert(ctx, project, item, pr);
@@ -204,6 +222,7 @@ export async function advanceVerifying(
     testOutput: evidence.testOutput,
     audit: auditConfigured ? (auditCache.get(auditKey) ?? null) : null,
     auditConfigured,
+    projectChecks,
     ciTimedOut: !kicking && age >= ctx.ciGraceMs,
     ciAbsent: ci.absent,
     ciWait: ci.wait,
@@ -238,11 +257,16 @@ export async function advanceVerifying(
         (await beforeAgentTurn(current)) ?? advanceConflicting(ctx, project, loop, current, pr)
       );
     }
-    // The audit is due but cleanup removed the builder's worktree: bring it back first.
-    if (auditConfigured && builder?.worktreeRemovedAt && !auditCache.has(auditKey)) {
+    // The audit (or the project checks replacing it) is due but cleanup removed the builder's
+    // worktree: bring it back first.
+    if (
+      builder?.worktreeRemovedAt &&
+      ((auditConfigured && !auditCache.has(auditKey)) ||
+        (usesProjectChecks(loop.tuning) && item.projectChecks.length > 0 && !projectChecks?.result))
+    ) {
       return (
         (await beforeAgentTurn(current)) ??
-        restoreForAudit(ctx, project, loop, current, builder, pr.headSha)
+        restoreForChecks(ctx, project, loop, current, builder, pr.headSha)
       );
     }
     const review = checks.find((c) => c.name === "review")?.state;

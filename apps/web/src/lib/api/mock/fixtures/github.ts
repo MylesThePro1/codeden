@@ -35,7 +35,7 @@ export function checks(list: [string, string | null][]): GithubChecksSummary {
 }
 
 /** PR 57's checks: e2e is running and the preview deploy is queued. */
-export const searchPrChecks: [string, string | null][] = [
+const searchPrChecks: [string, string | null][] = [
   ["ci / typecheck", "success"],
   ["ci / lint", "success"],
   ["ci / unit", "success"],

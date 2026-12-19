@@ -95,6 +95,11 @@ describe("workspace lifecycle", () => {
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(failing)))).toEqual(failing);
     const cancelled = { ...state, cleanup: { attempts: 1, cancelled: true } };
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(cancelled)))).toEqual(cancelled);
+    const kept = {
+      ...state,
+      cleanup: { attempts: 0, kept: "The worktree has uncommitted changes, so it was kept" },
+    };
+    expect(WorkspaceState.parse(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
     expect(WorkspaceState.safeParse({ cleanup: { attempts: -1 } }).success).toBe(false);
     const saved = {
       ...state,

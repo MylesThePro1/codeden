@@ -5,22 +5,33 @@ import {
   CrossProjectChangePreview,
   CrossProjectChangeRequest,
   CrossProjectChangeResult,
+  DecideGroupMemoryEntryRequest,
   DeleteProjectGroupResponse,
   EventEnvelope,
+  GroupMemoryEntriesResponse,
+  GroupMemoryEntry,
   PreviewCrossProjectChangeRequest,
+  Project,
   ProjectGroup,
   ProjectGroupStatus,
   ProjectGroupsResponse,
+  renderSkillFile,
   SendOnceBatch,
   SendOncePreview,
+  SharedSkillFile,
+  StageGroupMemoryRequest,
+  UpdateGroupMemoryEntryRequest,
   UpdateProjectGroupRequest,
 } from "../src";
-import { ts } from "./fixtures";
+import { sampleProject, ts } from "./fixtures";
 
 const group = {
   id: "pg1",
   name: "Storefront family",
+  description: null,
   projectIds: ["p1", "p2"],
+  sharing: { skills: false, memory: false },
+  skills: [],
   createdAt: ts,
   updatedAt: ts,
 };
@@ -44,7 +55,20 @@ describe("project group contracts (#34)", () => {
     expect(() => ProjectGroup.parse({ ...group, projectIds: "p1" })).toThrow();
   });
 
-  it("validates create, rename and add requests", () => {
+  it("fills sharing, skills and description for a group written before they existed", () => {
+    const { description: _d, sharing: _s, skills: _k, ...legacy } = group;
+    expect(ProjectGroup.parse(legacy)).toEqual(group);
+    // A project written before group sharing parses as taking part in both stores.
+    expect(Project.parse({ ...sampleProject, groupSharing: undefined }).groupSharing).toEqual({
+      skills: true,
+      memory: true,
+    });
+    expect(
+      Project.parse({ ...sampleProject, groupSharing: { memory: false } }).groupSharing,
+    ).toEqual({ skills: true, memory: false });
+  });
+
+  it("validates create, update and add requests", () => {
     expect(CreateProjectGroupRequest.parse({ name: "  Family  " })).toEqual({
       name: "Family",
       projectIds: [],
@@ -58,6 +82,9 @@ describe("project group contracts (#34)", () => {
     expect(UpdateProjectGroupRequest.parse({ name: "Renamed" })).toEqual({ name: "Renamed" });
     expect(() => UpdateProjectGroupRequest.parse({})).toThrow();
     expect(() => UpdateProjectGroupRequest.parse({ name: " " })).toThrow();
+    expect(
+      UpdateProjectGroupRequest.parse({ sharing: { memory: true }, description: "Shared" }),
+    ).toEqual({ sharing: { memory: true }, description: "Shared" });
 
     expect(AddProjectToGroupRequest.parse({ projectId: "p3" })).toEqual({ projectId: "p3" });
     expect(() => AddProjectToGroupRequest.parse({})).toThrow();
@@ -203,5 +230,66 @@ describe("project group contracts (#34)", () => {
     };
     expect(EventEnvelope.parse(deleted)).toEqual(deleted);
     expect(() => EventEnvelope.parse({ ...deleted, payload: { groupId: 42 } })).toThrow();
+  });
+
+  it("round-trips a group's skills and the skill file a session gets", () => {
+    const skill = { name: "release-notes", description: "Write the changelog", body: "# Steps" };
+    const withSkill = ProjectGroup.parse({ ...group, skills: [skill], sharing: { skills: true } });
+    expect(withSkill.skills).toEqual([skill]);
+    expect(withSkill.sharing).toEqual({ skills: true, memory: false });
+    expect(() =>
+      ProjectGroup.parse({ ...group, skills: [skill, { ...skill, description: "dupe" }] }),
+    ).toThrow();
+    expect(() =>
+      ProjectGroup.parse({ ...group, skills: [{ ...skill, name: "Not Valid" }] }),
+    ).toThrow();
+
+    const file = renderSkillFile(skill);
+    expect(file.name).toBe("release-notes");
+    expect(file.content).toBe(
+      '---\nname: release-notes\ndescription: "Write the changelog"\n---\n\n# Steps\n',
+    );
+    expect(SharedSkillFile.parse(file)).toEqual(file);
+  });
+
+  it("round-trips memory entries through staging, editing and deciding", () => {
+    const entry = {
+      id: "gme1",
+      groupId: "pg1",
+      kind: "decision" as const,
+      text: "Shared header lives in the ui package",
+      state: "staged" as const,
+      sourceProjectId: "p1",
+      sourceSessionId: "s1",
+      sourceRole: "agent" as const,
+      createdAt: ts,
+      updatedAt: ts,
+      decidedAt: null,
+    };
+    expect(GroupMemoryEntry.parse(entry)).toEqual(entry);
+    expect(
+      GroupMemoryEntry.parse({ ...entry, state: "shared", decidedAt: ts, sourceProjectId: null })
+        .state,
+    ).toBe("shared");
+    expect(() => GroupMemoryEntry.parse({ ...entry, text: "" })).toThrow();
+    expect(() => GroupMemoryEntry.parse({ ...entry, state: "visible" })).toThrow();
+    expect(GroupMemoryEntriesResponse.parse({ entries: [entry] }).entries).toHaveLength(1);
+
+    expect(StageGroupMemoryRequest.parse({ text: "  A fact  " })).toEqual({
+      kind: "fact",
+      text: "A fact",
+    });
+    expect(UpdateGroupMemoryEntryRequest.parse({ text: "Edited" }).text).toBe("Edited");
+    expect(DecideGroupMemoryEntryRequest.parse({ decision: "share" }).decision).toBe("share");
+    expect(() => DecideGroupMemoryEntryRequest.parse({ decision: "publish" })).toThrow();
+
+    const changed = {
+      seq: 3,
+      sessionId: null,
+      ts,
+      type: "project_group.memory_entry_changed",
+      payload: { entry },
+    };
+    expect(EventEnvelope.parse(changed)).toEqual(changed);
   });
 });

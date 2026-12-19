@@ -13,7 +13,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import type { FileContent, FileReadQuery, FileRoot, FileWriteRequest } from "@codeden/contracts";
 import { badRequest, conflict, forbidden, ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
-import { resolveInside } from "./path-guard";
+import { isGitRelative, resolveInsideTarget } from "./path-guard";
 
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 
@@ -77,8 +77,13 @@ export class ConfigFiles {
   }
 
   write(req: FileWriteRequest): FileContent {
-    const { absolutePath, relativePath } = this.locate(req.root, req.projectId, req.path);
-    if (relativePath.split(/[\\/]/).includes(".git")) {
+    const { absolutePath, relativePath, realRelativePath } = this.locate(
+      req.root,
+      req.projectId,
+      req.path,
+    );
+    // The path as given and as the file system resolves it: a link cannot hide a `.git` folder.
+    if (isGitRelative(relativePath) || isGitRelative(realRelativePath)) {
       throw forbidden("Files inside .git cannot be edited", "path_blocked");
     }
     const exists = existsSync(absolutePath);
@@ -113,13 +118,17 @@ export class ConfigFiles {
 
   private locate(root: FileRoot, projectId: string | undefined, path: string) {
     const dir = this.rootDir(root, projectId);
-    const absolutePath = resolveInside(dir, path);
+    const { target: absolutePath, real, realRoot } = resolveInsideTarget(dir, path);
     const relativePath = relative(dir, absolutePath).split(sep).join("/");
+    const realRelativePath = relative(realRoot, real).split(sep).join("/");
     if (!relativePath) throw badRequest("A file path is required", "not_a_file");
-    const lower = relativePath.toLowerCase();
-    if (BLOCKED[root].some((b) => lower === b.toLowerCase())) {
-      throw forbidden("This file holds credentials and cannot be opened", "path_blocked");
+    // Checked by the real path too: a link inside the root may not rename a blocked file.
+    for (const name of [relativePath, realRelativePath]) {
+      const lower = name.toLowerCase();
+      if (BLOCKED[root].some((b) => lower === b.toLowerCase())) {
+        throw forbidden("This file holds credentials and cannot be opened", "path_blocked");
+      }
     }
-    return { absolutePath, relativePath };
+    return { absolutePath, relativePath, realRelativePath };
   }
 }

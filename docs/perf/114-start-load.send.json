@@ -1,0 +1,85 @@
+{
+  "issue": 114,
+  "commit": "8a99b2f9880516e3d7eb850c28b3f47b6a34865e",
+  "sourceVersion": "0.13.2",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "cores": 12,
+    "availableParallelism": 12,
+    "memoryBytes": 34128322560,
+    "loadavg": [0, 0, 0]
+  },
+  "parallelStarts": 3,
+  "startDeadlineMs": 720000,
+  "arms": [
+    {
+      "arm": "fake-concurrent",
+      "sessions": 36,
+      "failures": 0,
+      "timeoutFailures": 0,
+      "failureMessages": [],
+      "wallMs": 454219.8,
+      "startsPerMinute": 4.8,
+      "maxConcurrent": 36,
+      "startMs": {
+        "p50": 143097.4,
+        "p95": 296052,
+        "max": 296348.8
+      },
+      "queueWaitMs": {
+        "p50": 113227,
+        "p95": 265296,
+        "max": 265870
+      },
+      "beyond30": {
+        "starts": 6,
+        "queueWaitMs": {
+          "p50": 240952,
+          "p95": 265870,
+          "max": 265870
+        },
+        "endToEndMs": {
+          "p50": 272580.7,
+          "p95": 296348.8,
+          "max": 296348.8
+        }
+      },
+      "send": {
+        "sessions": 36,
+        "failures": 1,
+        "timeoutFailures": 0,
+        "failureMessages": [
+          "HTTP 409: {\"error\":{\"code\":\"workspace_busy\",\"message\":\"Workspace transition in progress. Retry when it finishes.\"}}"
+        ],
+        "statuses": {
+          "sent": 35,
+          "queued": 0,
+          "steered": 0
+        },
+        "requestMs": {
+          "p50": 2987.5,
+          "p95": 16421.8,
+          "max": 17407.3
+        }
+      },
+      "boxNodeProcesses": {
+        "before": 78,
+        "after": 73
+      },
+      "boxCpuPct": 100,
+      "benchRssMb": 127.97999999999999
+    }
+  ],
+  "caveats": [
+    "One sample on a shared machine; repeat before comparing small deltas.",
+    "Box CPU is sampled from os.cpus() over each arm; per-child provider CPU/RSS is not attributed.",
+    "Concurrent box load is the box-wide node.exe count before/after each arm (a proxy for concurrent agent sessions, this bench's own children included) plus box CPU: the box may be deliberately busy with agent-per-issue work.",
+    "Fake arm provider is in-process; serve arms use the fake-opencode stub, not a real opencode binary.",
+    "Admission pinned at CODEDEN_PARALLEL_STARTS=3 (the 6-core default min(4,cores/2)); host cores may differ from the 6-core target.",
+    "fake-concurrent launches more starts than 30 so the 31st+ slot wait (queueWaitMs) and end-to-end latency including that wait are measured; startMs is POST -> idle, so it includes queue time.",
+    "The send arm prompts every started session at once: requestMs is the server + runner session.send round trip when delivered (a queued answer returns without calling the runner); queued-message delivery latency is not measured.",
+    "Success-path latency is governed by the stub delay / Fake turn, not by the start budget; budgets only decide when a slow start fails."
+  ]
+}
