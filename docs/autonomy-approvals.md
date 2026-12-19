@@ -23,6 +23,23 @@ The provider gates are `ClaudePolicy.gate` (`packages/providers/src/claude/permi
 `levelAllows` (Codex), `OpenCodePolicy.gate` (`.../opencode/policy.ts`) and `AcpPolicy.gate`
 (`.../acp/policy.ts`); all four read the same two functions.
 
+| Decision | Where |
+|---|---|
+| The five levels | `packages/contracts/src/common.ts:32` |
+| Does Full ask? | `packages/providers/src/policy/assessment.ts:87` (`asksAtFull`) |
+| Does Unrestricted refuse? | `packages/providers/src/policy/assessment.ts:111` (`refusesAtUnrestricted`) |
+| Ranking of verdicts | `packages/providers/src/policy/assessment.ts:134` (`severity`), `:148` (`mostSevere`) |
+| Claude's gate | `packages/providers/src/claude/permissions.ts:160` (`ClaudePolicy.gate`) |
+| Codex's level | `packages/providers/src/codex/policy.ts:27` (`levelAllows`) |
+| OpenCode's gate | `packages/providers/src/opencode/policy.ts:178` (`gate`) |
+| ACP's gate | `packages/providers/src/acp/policy.ts:222` (`gate`) |
+| Codex's record of a policy approval | `packages/providers/src/codex/approval-context.ts:38` (`policyOutcome`) |
+| External actions (gh, publish, deploy) | `packages/providers/src/policy/external-actions.ts:269` (`externalAction`), gh writes at `:65` |
+| Git pushes | `packages/providers/src/policy/git.ts:120` (`classifyPush`) |
+| Where a command runs | `packages/providers/src/policy/run-folder.ts:160` (`folderRisk`), `packages/providers/src/policy/workdir.ts:37` (`runsInRisk`) |
+| Writes and reads | `packages/providers/src/policy/targets.ts:73` (`classifyWrite`), `:122` (`classifyRead`) |
+| The guard's own copy of the rule | `scripts/classifier-guard/compare.mjs:21` (`asksAtFull`) |
+
 ## Equivalence table
 
 | Verdict | Example | Auto | Full | Unrestricted |
@@ -37,7 +54,8 @@ The provider gates are `ClaudePolicy.gate` (`packages/providers/src/claude/permi
 | `secrets` | `.env`, agent login, environment dump | ask | ask | **refuse** |
 | `codeden` | CodeDen's home or credentials | ask | ask | **refuse** |
 | `always` on an edit | write an agent's own allow-list | ask | ask | **refuse** |
-| unreadable / too deep | `eval "$CMD"`, a 5-deep script | ask | ask | **refuse** |
+| too deep (`always`) | a 5-deep `bash -c` script | ask | ask | **refuse** |
+| unreadable command line | `eval "$CMD"` (no `always`) | ask | run | run |
 
 Unrestricted never asks, but it is not "never refuses": the last four rows (and anything the
 classifier cannot read) are declined with `unrestrictedRefusal`.
