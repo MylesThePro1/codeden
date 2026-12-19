@@ -186,6 +186,8 @@ describe("MCP from a sandbox runner, over its link", () => {
       mcpLink: true,
       // The idle-suspension memory reserve rides along (#99).
       idleSuspendMemoryReserveMiB: 4096,
+      // The registered ACP agents (#294), none here.
+      acpAgents: [],
     });
     expect(client.mcpProxyUrl).toBe(runner.mcpUrl);
 

@@ -17,20 +17,18 @@ export function promptFor(
       named.push(attachment.path);
       continue;
     }
+    const source = attachment.source;
+    if (source.type === "artifact" || source.type === "upload") {
+      throw new Error("Artifact attachments must be resolved to a path or base64 before sending");
+    }
     if (!images) {
-      if (attachment.source.type === "path") named.push(attachment.source.path);
+      if (source.type === "path") named.push(source.path);
       else named.push(attachment.name ?? "an attached image");
       continue;
     }
-    if (attachment.source.type === "artifact") {
-      throw new Error("Artifact attachments must be resolved to a path or base64 before sending");
-    }
     sent.push({
       type: "image",
-      data:
-        attachment.source.type === "base64"
-          ? attachment.source.data
-          : readFileSync(attachment.source.path).toString("base64"),
+      data: source.type === "base64" ? source.data : readFileSync(source.path).toString("base64"),
       mimeType: attachment.mediaType,
     });
   }
