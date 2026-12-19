@@ -23,19 +23,35 @@ export interface WorktreeInfo {
   containsOther: boolean;
 }
 
+/** One checkout from `git worktree list --porcelain` (the repository itself is listed too). */
+export interface ListedWorktree {
+  path: string;
+  /** Checked-out branch name, null when HEAD is detached (or the entry is bare). */
+  branch: string | null;
+  locked: boolean;
+}
+
 async function canonical(path: string): Promise<string> {
   const real = await realpath(path).catch(() => resolve(path));
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
-async function listWorktrees(repo: string): Promise<{ path: string; locked: boolean }[]> {
+/**
+ * Every checkout of `repo`, the repository itself first (`git worktree list` order). A repo
+ * git can't list reads as none, as before.
+ */
+export async function listWorktrees(repo: string): Promise<ListedWorktree[]> {
   const out = await gitText(repo, ["worktree", "list", "--porcelain"]).catch(() => "");
-  const list: { path: string; locked: boolean }[] = [];
+  const list: ListedWorktree[] = [];
   for (const block of out.split(/\r?\n\r?\n/)) {
     const lines = block.split(/\r?\n/);
     if (!lines[0]?.startsWith("worktree ")) continue;
-    const locked = lines.some((l) => l === "locked" || l.startsWith("locked "));
-    list.push({ path: lines[0].slice("worktree ".length), locked });
+    const branch = lines.find((l) => l.startsWith("branch "));
+    list.push({
+      path: lines[0].slice("worktree ".length),
+      branch: branch ? branch.slice("branch ".length).replace(/^refs\/heads\//, "") : null,
+      locked: lines.some((l) => l === "locked" || l.startsWith("locked ")),
+    });
   }
   return list;
 }
