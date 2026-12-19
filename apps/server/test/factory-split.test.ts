@@ -515,7 +515,9 @@ describe("label trust (#649 review)", () => {
     env = createFactoryEnv({ providers: ["claude", "codex"] });
     const { enable, tick, item } = factorySteps(() => env);
     models();
-    env.models.codex = [ModelInfo.parse({ id: "mini", label: "Mini", isDefault: true, free: true })];
+    env.models.codex = [
+      ModelInfo.parse({ id: "mini", label: "Mini", isDefault: true, free: true }),
+    ];
     await enable("software_factory", {
       tuning: {
         builderProvider: "claude",
