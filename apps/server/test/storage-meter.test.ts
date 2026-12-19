@@ -1,9 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "@codeden/contracts";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { GiB, StorageMeter } from "../src/services/sessions/storage-meter";
+import { children, GiB, StorageMeter } from "../src/services/sessions/storage-meter";
 
 const policy = { ...Settings.parse({}).worktrees, reserveGiB: 0, budgetGiB: 1 };
 let home: string;
@@ -12,7 +20,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "codeden-meter-"));
   for (const name of ["a", "b"]) mkdirSync(join(home, "wt", "project", name), { recursive: true });
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 test("a start never waits for a scan, and an allocation doesn't cause another", async () => {
   let scans = 0;
@@ -112,6 +120,27 @@ test("a deep change under an unchanged root is measured after a restart", async 
   utimesSync(deep, new Date(), new Date());
   const second = new StorageMeter(home);
   expect(await second.refresh()).toBe(15_100);
+});
+
+test("never follows a link out of the workspaces root", async () => {
+  const outside = mkdtempSync(join(tmpdir(), "codeden-meter-outside-"));
+  writeFileSync(join(outside, "big.bin"), "x".repeat(10_000));
+  const root = join(home, "wt", "project", "a");
+  const link = join(root, "outside");
+  try {
+    symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    rmSync(outside, { recursive: true, force: true });
+    return; // this environment does not allow links
+  }
+  try {
+    const meter = new StorageMeter(home);
+    expect((await meter.measurePath(root)).bytes).toBe(0);
+    expect(children(root)).not.toContain(link);
+  } finally {
+    unlinkSync(link);
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test("a restart reuses the saved root sizes and skips unchanged workspaces", async () => {

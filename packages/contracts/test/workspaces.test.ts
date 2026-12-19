@@ -8,6 +8,7 @@ import {
   RunnerCommandResults,
   RunnerPool,
   StartSessionRequest,
+  StorageCancelResult,
   StorageReport,
   WorkspaceAction,
   WorkspaceState,
@@ -151,5 +152,12 @@ describe("workspace lifecycle", () => {
       ],
     };
     expect(StorageReport.parse(report)).toEqual(report);
+    const measured = {
+      ...report,
+      scanning: true,
+      measuredAt: "2026-12-19T10:00:00.000Z",
+    };
+    expect(StorageReport.parse(measured)).toEqual(measured);
+    expect(StorageCancelResult.parse({ cancelled: true })).toEqual({ cancelled: true });
   });
 });

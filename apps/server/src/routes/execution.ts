@@ -2,6 +2,7 @@ import {
   BoxAccountRequest,
   BoxAccountResult,
   type ExecutionBackendsResponse,
+  StorageCancelResult,
   StorageReport,
   WorkspaceAction,
   WorkspaceResult,
@@ -34,6 +35,13 @@ export function executionRoutes(s: AppServices) {
     )
     .post("/storage", jsonBody(WorkspaceAction), async (c) =>
       c.json(WorkspaceResult.parse(await s.worktreeCleanup.storage.act(c.req.valid("json")))),
+    )
+    .post("/storage/measure", async (c) => {
+      c.header("Cache-Control", "no-store");
+      return c.json(StorageReport.parse(await s.worktreeCleanup.storage.measureNow()));
+    })
+    .post("/storage/cancel", (c) =>
+      c.json(StorageCancelResult.parse(s.worktreeCleanup.storage.cancelMeasure())),
     )
     .post("/storage/move-workspaces", async (c) => {
       if (isRemoteRequest(c)) throw forbidden("Move workspaces on the computer running CodeDen.");
