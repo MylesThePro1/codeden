@@ -611,6 +611,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
       start: (req) => sessions.start(req),
