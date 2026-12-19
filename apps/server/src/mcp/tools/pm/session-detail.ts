@@ -17,6 +17,12 @@ export const getSession = defineTool({
     "One of this project's agent sessions in detail: status, progress and result, its last message in full, and the questions and approvals it is waiting on with their inbox ids (answer questions with answer_question; approvals and MCP servers' forms, marked with `mcpServer`, wait for the user). Takes the full session id or a unique prefix of at least 6 characters, as updates and the status digest show them.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ sessionId: z.string().min(1) }),
   handler: async ({ sessionId }, { services, projectId }) => {

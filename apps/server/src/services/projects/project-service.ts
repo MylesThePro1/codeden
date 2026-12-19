@@ -9,6 +9,7 @@ import {
   type DisconnectGithubResponse,
   FactoryLimits,
   isFactoryMode,
+  onGithub,
   type Project,
   type ProjectDetection,
   type RefreshProjectResponse,
@@ -27,6 +28,7 @@ import { deleteProjectFolder } from "./delete-folder";
 import {
   detectPlainFolder,
   detectProject,
+  type GiteaMatcher,
   isDirectory,
   normalizeCloneUrl,
   redactUrls,
@@ -42,6 +44,8 @@ export interface ProjectServiceDeps {
   exec: Exec;
   /** Where clones go when the user doesn't pick a folder (`~/codeden-projects`). */
   projectsDir: string;
+  /** Suggests Gitea/Forgejo coordinates for a remote (the user's Gitea CLI servers). */
+  gitea?: GiteaMatcher;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -126,7 +130,10 @@ export class ProjectService {
     }
     if (!stat.isDirectory()) throw badRequest(`Not a folder: ${folder}`, "not_a_folder");
 
-    const detected = await detectProject(this.deps.exec, folder, { askOrigin: true });
+    const detected = await detectProject(this.deps.exec, folder, {
+      askOrigin: true,
+      gitea: this.deps.gitea,
+    });
     const path = detected.gitRoot ?? folder;
     const existing = this.list({ includeArchived: true }).find((p) => samePath(p.path, path));
     if (existing && existing.archivedAt === null) {
@@ -161,9 +168,13 @@ export class ProjectService {
     // is still refused when its model newly may train.
     if (patch.blockTrainingModels !== undefined)
       next.blockTrainingModels = patch.blockTrainingModels;
+    // Opting out of a group's sharing applies to sessions opened from now on; a running
+    // session keeps what it opened with.
+    if (patch.groupSharing !== undefined)
+      next.groupSharing = { ...current.groupSharing, ...patch.groupSharing };
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
-      if (patch.execution.backend === "docker" && current.kind !== "github") {
+      if (patch.execution.backend === "docker" && !onGithub(current)) {
         throw badRequest(
           "Docker sandboxes need a GitHub project: each container clones the repository from GitHub",
           "backend_unavailable",
@@ -321,7 +332,9 @@ export class ProjectService {
         detected: null,
       };
     }
-    const detected = await detectProject(this.deps.exec, before.path);
+    const detected = await detectProject(this.deps.exec, before.path, {
+      gitea: this.deps.gitea,
+    });
     // Re-read: another change (a rename, a pin) may have landed while git ran.
     return this.apply(id, detected);
   }
@@ -366,7 +379,7 @@ export class ProjectService {
       );
     }
     const detected = isDirectory(project.path)
-      ? await detectProject(this.deps.exec, project.path)
+      ? await detectProject(this.deps.exec, project.path, { gitea: this.deps.gitea })
       : null;
     if (detected?.github) {
       const { owner, repo } = detected.github;
@@ -424,6 +437,7 @@ export class ProjectService {
       timezone: null,
       agentCiEnv: true,
       blockTrainingModels: true,
+      groupSharing: { skills: true, memory: true },
       execution: { backend: "local" as const },
       pinned: false,
       sortOrder: this.nextSortOrder(),
@@ -431,8 +445,20 @@ export class ProjectService {
       updatedAt: now,
       archivedAt: null,
     };
+    if (req.forge === "gitea") {
+      if (!detected.gitea) {
+        throw badRequest(
+          "origin is not on a Gitea/Forgejo server CodeDen knows; add the host in settings or log in with the Gitea CLI",
+          "no_gitea_remote",
+        );
+      }
+      return { ...base, kind: "github", github: detected.gitea };
+    }
     if (detected.github) return { ...base, kind: "github", github: detected.github };
     if (detected.bitbucket) return { ...base, kind: "bitbucket", bitbucket: detected.bitbucket };
+    // The remote is on one of the user's own Gitea servers (a configured host or CLI login):
+    // treat it as that project's forge, the same way a GitHub origin connects on its own.
+    if (detected.gitea) return { ...base, kind: "github", github: detected.gitea };
     return { ...base, kind: "local" };
   }
 

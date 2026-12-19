@@ -10,9 +10,11 @@ import {
   summarizeActivity,
 } from "@codeden/contracts";
 import { eq, inArray } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
+import type { RemoteAgentStore } from "../remote/store";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage, forbidden } from "../services/errors";
@@ -35,6 +37,7 @@ import { modelProviderRoutes } from "./model-providers";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
+import { remoteAgentRoutes } from "./remote-agents";
 import { remoteImageRoutes } from "./remote-image";
 import { routerRoutes } from "./routers";
 import { searchRoutes } from "./search";
@@ -42,12 +45,38 @@ import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
 import { artifactRoutes, fileRoutes, providerRoutes, secretRoutes, setupRoutes } from "./system";
 import { systemUsageRoutes } from "./system-usage";
+import { terminalRunRoutes } from "./terminal-run.fork";
 import { toolchainRoutes } from "./toolchain";
 import { updateRoutes } from "./updates";
 import { usageRoutes } from "./usage";
 import { errorResponse, queryOf } from "./validate";
 import { speechRoutes, voiceRoutes } from "./voice";
 import { utilityRoutes, workbenchRoutes } from "./workbench";
+
+/**
+ * Largest JSON request body: room for a message with a few inline attachments (each at most
+ * `MAX_ATTACHMENT_BYTES`, a third more as base64). Files attached in the app don't count: they
+ * are uploaded on their own, streamed to disk (`POST /api/artifacts/uploads`).
+ */
+export const MAX_JSON_BODY_BYTES = 64 * 1024 * 1024;
+
+const jsonLimit = bodyLimit({
+  maxSize: MAX_JSON_BODY_BYTES,
+  onError: (c) =>
+    c.json(
+      {
+        error: {
+          code: "request_too_large",
+          message: "The request is larger than 64 MB; attach large files instead of inlining them",
+        },
+      },
+      413,
+    ),
+});
+
+/** `jsonLimit` on JSON bodies; other bodies (uploads, audio) have limits of their own. */
+const limitJsonBodies: MiddlewareHandler = (c, next) =>
+  c.req.header("content-type")?.toLowerCase().includes("json") ? jsonLimit(c, next) : next();
 
 export interface ApiContext {
   services: AppServices;
@@ -58,6 +87,8 @@ export interface ApiContext {
   shutdown: (opts: { stopRunner: boolean }) => void;
   /** Network access (§15.1). */
   network: NetworkRouteContext;
+  /** Remote agent tokens (#176), managed from this computer only. */
+  remoteAgents: RemoteAgentStore;
   log?: (message: string) => void;
 }
 
@@ -71,6 +102,7 @@ export function createApi(ctx: ApiContext) {
   return (
     new Hono()
       .onError((error, c) => errorResponse(error, c, ctx.log))
+      .use(limitJsonBodies)
       .get("/health", (c) => {
         const body: HealthResponse = {
           ok: true,
@@ -97,6 +129,7 @@ export function createApi(ctx: ApiContext) {
       .route("/gitlab", gitlabRoutes(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
+      .route("/sessions", terminalRunRoutes(s))
       .route("/sessions", workbenchRoutes(s))
       .route("/sessions", sessionBrowserRoutes(s))
       .route("/browser", browserRoutes(s))
@@ -128,6 +161,10 @@ export function createApi(ctx: ApiContext) {
       .route("/secrets", secretRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
+      .route(
+        "/remote-agents",
+        remoteAgentRoutes({ store: ctx.remoteAgents, network: ctx.network.network }),
+      )
       .route("/", fileRoutes(s))
       .get("/settings", (c) => c.json(s.settings.get()))
       .patch("/settings", async (c) => {

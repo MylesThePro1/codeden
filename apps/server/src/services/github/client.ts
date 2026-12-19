@@ -81,6 +81,11 @@ export class GithubClient {
 
   constructor(private readonly deps: GithubClientDeps) {}
 
+  /** The auth this client's token comes from (the forge seam reads its connection state). */
+  get auth(): GithubAuth {
+    return this.deps.auth;
+  }
+
   /**
    * The latest `x-ratelimit-*` snapshot of every bucket GitHub has reported (REST `core`,
    * `graphql`, … — separate quotas, and every project syncs through this one client, so the

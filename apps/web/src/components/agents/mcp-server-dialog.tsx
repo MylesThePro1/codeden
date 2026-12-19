@@ -5,7 +5,6 @@ import type {
   McpServerEntry,
   McpServerTarget,
 } from "@codeden/contracts";
-import { MCP_SERVER_PRESETS } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Loader2, PlugZap } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -26,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { emptyMcpForm, formToSpec, type McpForm, mcpFormValid, specToForm } from "./mcp-form";
+import { MCP_PRESETS } from "./mcp-presets";
 import { McpTestResultView, useMcpTest } from "./mcp-test-result";
 import { PatchDialog } from "./patch-dialog";
 
@@ -170,20 +170,20 @@ export function McpServerDialog({
             )}
             {!locked && (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-2xs text-muted-foreground">Presets</span>
-                {MCP_SERVER_PRESETS.map((preset) => (
+                <span className="text-2xs text-muted-foreground">Start from</span>
+                {MCP_PRESETS.map((preset) => (
                   <Button
                     key={preset.id}
                     type="button"
-                    variant="outline"
                     size="sm"
+                    variant="outline"
                     title={preset.description}
                     onClick={() => {
                       setName(preset.name);
                       setForm(specToForm(preset.spec));
                     }}
                   >
-                    {preset.name}
+                    {preset.label}
                   </Button>
                 ))}
               </div>

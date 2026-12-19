@@ -50,7 +50,13 @@ export function githubRepoChanged(
   next: Project,
 ): boolean {
   if (!before || next.kind !== "github") return false;
-  return !before.github || !sameGithubRepo(before.github, next.github);
+  if (!before.github) return true;
+  if (!sameGithubRepo(before.github, next.github)) return true;
+  // Another forge or server with the same owner/repo names is another repository too.
+  return (
+    (before.github.forge ?? "github") !== (next.github.forge ?? "github") ||
+    (before.github.serverUrl ?? null) !== (next.github.serverUrl ?? null)
+  );
 }
 
 /**

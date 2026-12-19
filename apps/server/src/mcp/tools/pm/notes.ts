@@ -8,6 +8,12 @@ export const readProjectNotes = defineTool({
   description: `Read your notes for this project (${NOTES_PATH}): decisions, conventions, follow-ups you recorded earlier.`,
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({}),
   handler: async (_input, { services, projectId }) => {
     const content = services.orchestration.notes.read(projectId);
@@ -21,6 +27,12 @@ export const updateProjectNotes = defineTool({
   description: `Update your notes for this project (${NOTES_PATH}). mode 'append' (default) adds a section; 'replace' rewrites them. Keep them short and current.`,
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   input: z.object({
     content: z.string().min(1).max(100_000),
     mode: z.enum(["append", "replace"]).optional(),
@@ -38,6 +50,12 @@ export const messageOrchestrator = defineTool({
     "Send a message to the orchestrator. Set informational: true for routine updates (they never wake it and show in its next status digest); leave it false only when the orchestrator must act or answer. replyTo answers an earlier question by its ask id.",
   roles: ["pm"],
   scope: "session",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   alwaysLoad: true,
   input: z.object({
     text: z.string().min(1).max(20_000),

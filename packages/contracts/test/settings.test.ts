@@ -365,10 +365,26 @@ describe("speechExcerpt", () => {
   });
 });
 
+describe("Settings.attachments", () => {
+  it("defaults to the limits that applied before they were settings, and round-trips raised ones", () => {
+    expect(defaultSettings().attachments).toEqual({ maxFileMb: 20, maxTotalMb: 0 });
+    const raised = Settings.parse({ attachments: { maxFileMb: 500, maxTotalMb: 2000 } });
+    expect(raised.attachments).toEqual({ maxFileMb: 500, maxTotalMb: 2000 });
+    expect(Settings.parse(JSON.parse(JSON.stringify(raised)))).toEqual(raised);
+    for (const maxFileMb of [0, 501, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxFileMb } }).success).toBe(false);
+    }
+    for (const maxTotalMb of [-1, 2001, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxTotalMb } }).success).toBe(false);
+    }
+  });
+});
+
 describe("Settings.sessions", () => {
   it("turns PR feedback on by default, so settings files from before it existed still load", () => {
     expect(defaultSettings().sessions).toEqual({
       prFeedback: true,
+      autoMergeFix: true,
       autoRetry: true,
       maxActiveTurns: "auto",
       providerIdleSuspendMinutes: 15,
@@ -417,6 +433,12 @@ describe("Settings.sessions", () => {
     expect(Settings.parse(JSON.parse(JSON.stringify(off)))).toEqual(off);
     expect(off.sessions.prFeedback).toBe(false);
     expect(Settings.safeParse({ sessions: { prFeedback: "yes" } }).success).toBe(false);
+    // The Merge button's automatic conflict fix is on by default, like PR feedback.
+    expect(Settings.parse({}).sessions.autoMergeFix).toBe(true);
+    const noFix = Settings.parse({ sessions: { autoMergeFix: false } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(noFix)))).toEqual(noFix);
+    expect(noFix.sessions.autoMergeFix).toBe(false);
+    expect(Settings.safeParse({ sessions: { autoMergeFix: "yes" } }).success).toBe(false);
   });
 
   it("defaults the shared turn limit to Automatic and round-trips a number", () => {

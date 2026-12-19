@@ -7,14 +7,16 @@ import {
   type GithubLabelApplication,
   type GithubPrDetails,
   githubPrId,
+  type IssueTracker,
   type Mergeable,
   type PrMergeState,
 } from "@codeden/contracts";
-import { errorMessage } from "../errors";
+import { conflict, errorMessage } from "../errors";
 import { GithubRateLimitError } from "../github/client";
 import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
-import { authorAssociation } from "../github/graphql";
+import { labelApplications } from "../github/issue-reads";
+import type { TrackerRegistry } from "../tracker/tracker-registry";
 import { type CiExpectation, ciExpectation, type PolicyReads } from "./ci-policy";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
@@ -260,7 +262,17 @@ export class GithubFactoryPort implements FactoryGithub {
     }
   }
 
-  constructor(private readonly github: GithubService) {}
+  constructor(
+    private readonly github: GithubService,
+    private readonly trackers: TrackerRegistry = github.trackers,
+  ) {}
+
+  /** The project's tracker; issue writes fail loudly when it has none, as GitHub did. */
+  private trackerFor(projectId: string): IssueTracker {
+    const tracker = this.trackers.forProjectId(projectId);
+    if (!tracker) throw conflict("This project has no issue tracker", "no_issue_tracker");
+    return tracker;
+  }
 
   async viewerLogin(): Promise<string | null> {
     if (this.login && Date.now() - this.login.at < LOGIN_TTL_MS) return this.login.value;
@@ -274,20 +286,16 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async issueAuthor(projectId: string, number: number): Promise<IssueAuthor> {
-    const repo = this.github.githubRepo(projectId);
-    const data = await this.github.client.run(
-      async (o) =>
-        (await o.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number }))
-          .data,
-    );
-    return {
-      login: data.user?.login ?? null,
-      association: authorAssociation(data.author_association),
-    };
+    const author = await this.trackerFor(projectId).issueAuthor(number);
+    return { login: author.login, association: author.association ?? "none" };
   }
 
   commenters(projectId: string, number: number, opts: { pr: boolean }): Promise<Commenter[]> {
-    return commentOps.commenters(this.github, projectId, number, opts.pr);
+    const tracker = this.trackers.forProjectId(projectId);
+    if (!tracker) return Promise.resolve([]);
+    return tracker
+      .commenters(number, opts)
+      .then((list) => list.map((c) => ({ login: c.login, association: c.association ?? "none" })));
   }
 
   isGithubProject(projectId: string): boolean {
@@ -300,40 +308,31 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async createIssue(projectId: string, req: { title: string; body: string; labels: string[] }) {
-    const issue = await this.github.createIssue(projectId, req);
-    return { number: issue.number, url: issue.url, title: issue.title };
+    const ref = await this.trackerFor(projectId).createIssue(req);
+    if (ref.number === null) {
+      throw new Error(`The issue tracker returned no issue number for ${ref.key}`);
+    }
+    return { number: ref.number, url: ref.url, title: ref.title };
   }
 
   async labelIssue(projectId: string, number: number, labels: string[]): Promise<void> {
-    await this.github.labelIssue(projectId, number, { add: labels, remove: [] });
+    await this.trackerFor(projectId).setLabels(number, { add: labels, remove: [] });
   }
 
   async unlabelIssue(projectId: string, number: number, labels: string[]): Promise<void> {
-    await this.github.labelIssue(projectId, number, { add: [], remove: labels });
+    await this.trackerFor(projectId).setLabels(number, { add: [], remove: labels });
   }
 
   async comment(projectId: string, number: number, body: string): Promise<void> {
-    await this.github.commentOnIssue(projectId, number, body);
+    await this.trackerFor(projectId).comment(number, body);
   }
 
   async labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]> {
-    return commentOps.labelApplications(this.github, projectId, number);
+    return labelApplications(this.github, projectId, number);
   }
 
   async closeIssue(projectId: string, number: number): Promise<void> {
-    const repo = this.github.githubRepo(projectId);
-    await this.request(() =>
-      this.github.client.run(async (o) => {
-        await o.rest.issues.update({
-          owner: repo.owner,
-          repo: repo.repo,
-          issue_number: number,
-          state: "closed",
-          state_reason: "completed",
-        });
-      }),
-    );
-    this.github.sync.soon(projectId);
+    await this.request(() => this.trackerFor(projectId).setStatus(number, "completed"));
   }
 
   openIssues(projectId: string): GithubIssue[] {
