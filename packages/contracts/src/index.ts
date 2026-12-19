@@ -79,6 +79,7 @@ export * from "./provider";
 export * from "./provider-history";
 export * from "./redact";
 export * from "./remote-agents";
+export * from "./roblox-toolchain";
 export * from "./routers";
 export * from "./runner/browser";
 export * from "./runner/browser-forms";
