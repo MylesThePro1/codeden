@@ -34,6 +34,7 @@ import type {
   InboxAnswer,
   InboxItem,
   LimitedAction,
+  LinuxToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
@@ -362,6 +363,15 @@ export interface CodeDenClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<MinecraftToolchainResponse>;
+  /**
+   * Linux toolchain detection (distro, package manager, build/test/packaging/container/
+   * cross-compile, GUI, runtime, session, TUI and sandboxing tools) for the settings surface.
+   * Bounded server probes, cached per project folder until `refresh`.
+   */
+  getLinuxToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<LinuxToolchainResponse>;
   getCliUpdates(refresh?: boolean): Promise<CliUpdateStatus>;
   installCliUpdate(request: CliUpdateRequest): Promise<CliUpdateStatus>;
   /** The npm registry version check and self-update state (`settings.updates.mode`). */

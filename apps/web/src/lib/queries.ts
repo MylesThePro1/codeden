@@ -1,4 +1,5 @@
 import type {
+  LinuxToolchainResponse,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
@@ -83,6 +84,28 @@ export function useRefreshMinecraftToolchain() {
     mutationFn: () => client.getMinecraftToolchain({ refresh: true }),
     onSuccess: (next: MinecraftToolchainResponse) =>
       queryClient.setQueryData(minecraftToolchainKey, next),
+  });
+}
+
+export const linuxToolchainKey = ["linux-toolchain"] as const;
+
+/** Detected Linux toolchain state per project (bounded server probes, cached). */
+export function useLinuxToolchain() {
+  const client = useClient();
+  return useQuery({
+    queryKey: linuxToolchainKey,
+    queryFn: () => client.getLinuxToolchain(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshLinuxToolchain() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getLinuxToolchain({ refresh: true }),
+    onSuccess: (next: LinuxToolchainResponse) => queryClient.setQueryData(linuxToolchainKey, next),
   });
 }
 

@@ -4,6 +4,7 @@ import {
   type CliUpdateStatus,
   CODEDEN_VERSION,
   type DiffResult,
+  type LinuxToolchainReport,
   type MinecraftToolchainReport,
   READ_ALOUD_SUMMARY_MAX_CHARS,
   type SetupStatus,
@@ -61,6 +62,7 @@ type WorkbenchApi = Pick<
   CodeDenClient,
   | "getSetupStatus"
   | "getMinecraftToolchain"
+  | "getLinuxToolchain"
   | "getCliUpdates"
   | "installCliUpdate"
   | "getUpdates"
@@ -246,6 +248,101 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
               ],
             },
             docker: { installed: false, version: null },
+            checkedAt,
+            cached: false,
+          };
+        }),
+      });
+    },
+    getLinuxToolchain: (opts) => {
+      const projects = world.snapshot.projects.filter(
+        (project) => !opts?.projectId || project.id === opts.projectId,
+      );
+      const checkedAt = Date.now();
+      return delay({
+        reports: projects.map((project, index): LinuxToolchainReport => {
+          if (index > 0) {
+            return {
+              projectId: project.id,
+              projectName: project.name,
+              dir: project.path,
+              host: "other",
+              kernel: null,
+              distro: { family: "unknown", id: null, name: null, version: null },
+              packageManager: { name: "unknown", command: null, version: null },
+              projectMarkers: [],
+              probes: [],
+              linuxPipeline: "unavailable",
+              reasons: [
+                {
+                  code: "host-not-linux",
+                  detail: "no /etc/os-release: Linux toolchain detection runs on a Linux host",
+                },
+              ],
+              checkedAt,
+              cached: false,
+            };
+          }
+          return {
+            projectId: project.id,
+            projectName: project.name,
+            dir: project.path,
+            host: "linux",
+            kernel: "6.12.0-15-generic",
+            distro: { family: "debian", id: "ubuntu", name: "Ubuntu 26.04 LTS", version: "26.04" },
+            packageManager: { name: "apt", command: "apt-get", version: "3.0.3" },
+            projectMarkers: ["CMakeLists.txt", "debian/control", ".github/workflows"],
+            probes: [
+              { id: "gcc", group: "build", state: "ok", version: "15.2.0", detail: "gcc 15.2.0" },
+              { id: "make", group: "build", state: "ok", version: "4.4.1", detail: "make 4.4.1" },
+              {
+                id: "docker",
+                group: "containers",
+                state: "not-running",
+                version: "28.5.1",
+                detail: "docker 28.5.1 is installed but its daemon is not running",
+              },
+              { id: "gtk4", group: "gui", state: "ok", version: "4.20.1", detail: "gtk4 4.20.1" },
+              {
+                id: "qt6",
+                group: "gui",
+                state: "missing",
+                version: null,
+                detail: "Package Qt6Core was not found",
+              },
+              {
+                id: "io_uring",
+                group: "runtime",
+                state: "ok",
+                version: "6.12.0-15-generic",
+                detail: "kernel 6.12.0-15-generic has io_uring (5.1+)",
+              },
+              {
+                id: "landlock",
+                group: "sandboxing",
+                state: "ok",
+                version: "6.12.0-15-generic",
+                detail: "Landlock is in the running kernel's LSM list",
+              },
+              {
+                id: "session",
+                group: "session",
+                state: "ok",
+                version: "wayland",
+                detail: "wayland session on wayland-0",
+              },
+            ],
+            linuxPipeline: "ready",
+            reasons: [
+              {
+                code: "packaging-tool-missing",
+                detail: "debian/control needs dpkg-deb, which is not installed",
+              },
+              {
+                code: "container-runtime-not-running",
+                detail: "docker is installed but its daemon is not running",
+              },
+            ],
             checkedAt,
             cached: false,
           };
