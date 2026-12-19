@@ -704,3 +704,23 @@ item step times (`step-times.ts`) and session work keys. Single-user, local fram
 seat or org analytics. This is the same read-model family as §8's diagnostics row; the acceptance
 there applies (counts cheap, percentiles only with coverage labels, export as JSON/CSV of the
 same rows). Nothing is built here beyond §8's audit.
+
+## GPU acceleration (platform compute)
+
+The full audit, named states and matrix are in `docs/gpu.md`; this is the one-row summary.
+CodeDen is a harness, so model inference belongs to the agents and local servers it drives, and
+its own GPU-relevant compute is voice:
+
+- **Local Whisper** is already GPU-capable: Vulkan on Windows/Linux, Metal on macOS, with a
+  per-model child-process check and a CPU fallback (`apps/server/src/services/voice/local/gpu-check.ts`).
+- **Local Kokoro** runs on ONNX Runtime's CPU build; Settings → Voice can request CUDA/CoreML
+  and it falls back to the CPU when the runtime has no such provider
+  (`apps/server/src/services/voice/local-tts/local-tts-service.ts`).
+- **Memory has no embeddings** (§13.1), so there is nothing to accelerate there today.
+- **Ollama, LM Studio, vLLM, SGLang and llama.cpp** own their GPU offload; CodeDen only connects
+  to them (`docs/model-providers.md`).
+- **The System panel** reads only `nvidia-smi` (`apps/server/src/services/system-usage.ts:144`).
+
+Detection is `GET /api/system/gpu`, Settings → Hardware and a `codeden doctor` row; it returns
+named states (`no-gpu`, `gpu-no-driver`, `gpu` with the CUDA version and unified memory) and
+never installs a driver, a CUDA library or a runtime.

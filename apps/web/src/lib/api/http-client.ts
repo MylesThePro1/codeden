@@ -18,6 +18,7 @@ import {
   GitCommitResponse,
   GitPushResponse,
   GitStatusResponse,
+  GpuProbe,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
@@ -316,6 +317,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
     getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
+    getGpu: (o) => get(`/system/gpu${o?.refresh ? "?refresh=1" : ""}`, (v) => GpuProbe.parse(v)),
     async completeSetup() {
       await post("/setup/complete");
     },

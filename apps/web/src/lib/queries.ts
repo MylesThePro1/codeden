@@ -1,5 +1,6 @@
 import type {
   AndroidToolchainResponse,
+  GpuProbe,
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
@@ -107,6 +108,28 @@ export function useRefreshAndroidToolchain() {
     mutationFn: () => client.getAndroidToolchain({ refresh: true }),
     onSuccess: (next: AndroidToolchainResponse) =>
       queryClient.setQueryData(androidToolchainKey, next),
+  });
+}
+
+export const gpuKey = ["gpu"] as const;
+
+/** This machine's graphics adapters (bounded server probes, cached for a minute). */
+export function useGpu() {
+  const client = useClient();
+  return useQuery({
+    queryKey: gpuKey,
+    queryFn: () => client.getGpu(),
+    staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshGpu() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getGpu({ refresh: true }),
+    onSuccess: (next: GpuProbe) => queryClient.setQueryData(gpuKey, next),
   });
 }
 

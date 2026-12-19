@@ -17,7 +17,9 @@ describe("Settings > Voice > Local (Kokoro)", () => {
     const status = await screen.findByTestId("kokoro-model-status");
     expect(status.textContent).toMatch(/Not downloaded · .* download/);
     expect(screen.getByTestId("kokoro-indicators").textContent).toContain("Works offline");
-    expect(screen.getByTestId("kokoro-indicators").textContent).toContain("CPU only, no GPU");
+    expect(screen.getByTestId("kokoro-indicators").textContent).toContain(
+      "CPU by default, GPU optional",
+    );
     expect(screen.getByRole("button", { name: "Test voice" })).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("button", { name: /Download/ }));
     await waitFor(() => expect(download).toHaveBeenCalledWith("kokoro-v1.0"));
@@ -43,7 +45,7 @@ describe("Settings > Voice > Local (Kokoro)", () => {
     };
     expect(kokoroVoiceStatus(installed, s)).toEqual({
       ok: true,
-      text: "Kokoro Heart, on this computer's CPU.",
+      text: "Kokoro Heart, on this computer.",
     });
   });
 

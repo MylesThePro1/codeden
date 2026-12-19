@@ -313,6 +313,13 @@ export const Settings = z.object({
             .object({
               model: KokoroModelId.default("kokoro-v1.0"),
               voice: z.string().min(1).max(40).default("af_heart"),
+              /**
+               * Try the graphics card's execution provider for Kokoro (CUDA on Windows and
+               * Linux, CoreML on macOS). The runtime CodeDen ships is CPU-only, so this falls
+               * back to the CPU; a GPU-enabled sherpa-onnx runtime is the user's own install
+               * (docs/gpu.md). Off by default: never required.
+               */
+              gpu: z.boolean().default(false),
             })
             .prefault({}),
           /** What gets read when a turn finishes (§11.3); see `ReadAloudContent`. */

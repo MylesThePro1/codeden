@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
@@ -29,6 +30,7 @@ import {
 } from "@/components/settings/sections-core";
 import { DesktopSettings } from "@/components/settings/sections-desktop";
 import { GithubSettings } from "@/components/settings/sections-github";
+import { HardwareSettings } from "@/components/settings/sections-hardware";
 import { ImageSettings } from "@/components/settings/sections-images";
 import { NotificationSettings } from "@/components/settings/sections-media";
 import { MinecraftToolchainSettings } from "@/components/settings/sections-minecraft";
@@ -99,6 +101,12 @@ const SECTIONS: {
     labelKey: "settings.section.android",
     icon: Smartphone,
     render: () => <AndroidToolchainSettings />,
+  },
+  {
+    id: "hardware",
+    labelKey: "settings.section.hardware",
+    icon: Zap,
+    render: () => <HardwareSettings />,
   },
   {
     id: "storage",
