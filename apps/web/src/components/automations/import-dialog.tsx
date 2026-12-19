@@ -144,7 +144,7 @@ function PreviewRow({
                 <AlertTriangle className="mt-px size-3.5 shrink-0" />
                 {level === "unrestricted"
                   ? "Unrestricted permissions: it never asks, subagents included, and acts anywhere on this machine. Check the prompt before you switch it on."
-                  : "Full permissions: it never asks before acting. Check the prompt before you switch it on."}
+                  : "Full permissions: it runs routine repo work without asking and still asks for the dangerous set. Check the prompt before you switch it on."}
               </span>
             )}
           </>

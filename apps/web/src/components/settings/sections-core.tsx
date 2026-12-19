@@ -502,9 +502,11 @@ export function AutonomySettings() {
       {dialog}
       <SettingRow
         label="Risky actions"
-        help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto. Unrestricted auto-approves them instead, except the refusals it keeps (CodeDen's own credentials, agent logins and allow-lists, secrets), and records each in the audit trail."
+        help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto. Full also runs its own repo's issue and PR writes (create, comment, edit, review, ready) and lease force-pushes of unprotected branches, while secrets, writes outside the worktree, force pushes to main, downloaded code, publishing or deploying and other repositories still ask. Unrestricted runs all of those too, except the refusals it keeps (CodeDen's own credentials, agent logins and allow-lists, secrets), and records each auto-approval in the audit trail."
       >
-        <span className="text-2xs text-muted-foreground">Always ask</span>
+        <span className="text-2xs text-muted-foreground">
+          Auto asks · Full allows some · Unrestricted never asks
+        </span>
       </SettingRow>
     </SettingsSection>
   );
