@@ -120,6 +120,81 @@ and a push's remote name is trusted to be the project's own (`origin`), since th
 does not read remote URLs. A bare branch name that is not checked out stays gated because git
 could read it as a tag; use `HEAD:<branch>` or `refs/heads/<branch>`.
 
+## Inline scripts with JSDoc `/**` or `../` imports (upstream #763)
+
+Reproduced against this fork's classifier with a session worktree at
+`/home/me/.codeden/wt/proj/sess`:
+
+| Case | Before | After |
+|---|---|---|
+| `python3 -c "p.write_text(p.read_text().replace('/** Old doc', '/** New doc'))"` | `secrets`, `codeden`: asks at Auto, Full **and** Unrestricted | safe |
+| `node -e "…readFileSync('a.ts').replace('../store','./store')"` | `outside_worktree`, `fullAllows`: asks at Auto, **runs at Full** | unchanged |
+| `node -e "…readFileSync('/home/me/.codeden/install-token')"` | `secrets`, `codeden`: asks everywhere | unchanged |
+| `python3 -c "import glob; print(glob.glob('/home/me/.codeden/*'))"` | `secrets`, `codeden`: asks everywhere | unchanged |
+| `cat /home/me/.codeden/*` (a shell wildcard) | `secrets`, `codeden`: asks everywhere | unchanged |
+| `node -e "…readFileSync('../store/.env')"` | `secrets`, `codeden`: asks everywhere | unchanged |
+
+The first case was the real over-ask: `inlineCodePaths`
+(`packages/providers/src/policy/inline-code.ts:156`) hands every string literal to
+`classifyRead` (`packages/providers/src/policy/targets.ts:122`), and
+`touchesCodedenHome` (`packages/providers/src/policy/codeden-home.ts:393`) expands `**` as a
+wildcard from the root, so a comment's opening reached CodeDen's home.
+
+The fix keeps a literal's `*`, `?` or `[` as a wildcard only when the code expands wildcards
+(`EXPANDS_WILDCARDS`, `inline-code.ts:142`: `glob`, `fnmatch`, Ruby's `Dir[…]`). A shell run
+from the code is still judged as a command line, where its own wildcards count. The second
+case already ran at Full on this fork: `../store` from the worktree is under the worktrees root,
+so it is a sibling read Full allows (`fullAllows`) that Auto still asks about; it is not the
+every-level ask the issue saw upstream. The tests are in
+`packages/providers/test/risk-code-reads.test.ts`; the guard cases `code-jsdoc-not-a-glob` and
+`code-glob-home` are in `scripts/classifier-guard/corpus.ts`, with one exact allowance for the
+loosened JSDoc case.
+
+## Per-project Unrestricted for agent-started sessions (upstream #765): design
+
+Design only; not implemented in this PR. Upstream #765 proposes a per-project switch, off by
+default, that lets sessions agents start run at Unrestricted instead of being clamped to Full.
+This fork has no such clamp yet (`unrestrictedRefused`/`allowedLevel` do not exist here): a
+session takes `req.autonomy ?? project.autonomy ?? settings.autonomy.default`
+(`apps/server/src/services/sessions/session-service.ts:1598`). The design below is how the
+switch should land here when the clamp does.
+
+- **Setting shape.** `Settings.autonomy.agentsUnrestrictedProjects: string[]` (project ids,
+  empty by default) beside `default` in `packages/contracts/src/settings.ts:160-165`, stored in
+  `settings.json`; no database migration. The UI is Project → Settings, one switch, off by
+  default, with one destructive confirmation when turned on and no confirmation when turned
+  off.
+- **One decision helper.** `allowedLevel(projectId, effective)` in contracts caps `effective`
+  at `full` unless the project is listed and the effective level is `unrestricted`. Every
+  caller reads the list from Settings at each decision: creation
+  (`session-service.ts:1598`), launch (`apps/server/src/services/sessions/launcher.ts:846`),
+  `PATCH /api/sessions/:id` (`apps/server/src/services/sessions/reconfigure.ts:52-109`), and
+  the pending config a runner reads on resume. No agent MCP tool changes the list or a
+  session's level.
+- **Scope.** Only that project, and only agent-role sessions started by something other than
+  the user (PM, orchestrator, factory, automations, accepted triage, and forks or hand-offs of
+  their work). The orchestrator and PMs stay read-only by role at every level. An automation
+  run keeps the cap a person approved (`apps/server/src/services/automations/approval.ts`),
+  and the PM's automation editor still refuses Unrestricted
+  (`apps/server/src/mcp/tools/pm/automation-edit.ts:30`), so the switch never raises one.
+- **Child-session inheritance.** Provider-internal subagents (Claude Task, Codex spawned
+  threads, OpenCode child sessions) go through the parent's policy, so they inherit it.
+  CodeDen `delegate_task` children are capped at the parent's level by `minAutonomy`
+  (`packages/contracts/src/delegate.ts:92`, `apps/server/src/services/delegate/delegate-service.ts:211-213`):
+  a child of a Full parent stays Full even in a listed project, and only a child of an
+  Unrestricted parent may be Unrestricted. Forks and hand-offs copy the source's level
+  (`apps/server/src/services/sessions/fork.ts:222`,
+  `apps/server/src/services/sessions/handoff.ts:176`), so they pass through the helper like any
+  other creation.
+- **Turning it off.** Open agent sessions in that project that may no longer run Unrestricted
+  (started by an agent, currently Unrestricted) are lowered to Full live, through the same
+  path as the Permissions picker. Sessions the user set to Unrestricted themselves are left
+  alone.
+- **What stays in force.** Everything in the tables above: CodeDen's own home and credentials,
+  agent logins and allow-lists, secrets, and the refusals Unrestricted keeps. The switch only
+  decides whether an agent-started session may be Unrestricted; it never changes what each
+  level asks. The default level stays Auto.
+
 ## What stays refused
 
 - **Writes to main:** `gh pr merge`, and any force push of a protected branch; a plain
