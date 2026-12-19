@@ -11,7 +11,7 @@ import {
   type Mergeable,
   type PrMergeState,
 } from "@codeden/contracts";
-import { errorMessage } from "../errors";
+import { conflict, errorMessage } from "../errors";
 import { GithubRateLimitError } from "../github/client";
 import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
@@ -270,7 +270,7 @@ export class GithubFactoryPort implements FactoryGithub {
   /** The project's tracker; issue writes fail loudly when it has none, as GitHub did. */
   private trackerFor(projectId: string): IssueTracker {
     const tracker = this.trackers.forProjectId(projectId);
-    if (!tracker) throw new Error(`Project ${projectId} has no issue tracker`);
+    if (!tracker) throw conflict("This project has no issue tracker", "no_issue_tracker");
     return tracker;
   }
 
