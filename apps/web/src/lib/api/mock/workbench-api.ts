@@ -339,6 +339,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
               tv: false,
             },
             signing: { configured: false, via: "none", keystore: null, apksigner: false },
+            security: { jadx: null, apktool: null, androguard: null },
             suggestedChecks: ready
               ? ["gradlew.bat :app:assembleDebug", "gradlew.bat :app:testDebugUnitTest"]
               : [],

@@ -68,6 +68,13 @@ function ReportRow({ report }: { report: AndroidToolchainReport }) {
         <Chip>{gradle}</Chip>
         {report.project.manifest ? <Chip>manifest</Chip> : null}
         {report.signing.configured ? <Chip>signing via {report.signing.via}</Chip> : null}
+        {report.security.jadx || report.security.apktool || report.security.androguard ? (
+          <Chip>
+            {["jadx", "apktool", "androguard"]
+              .filter((name) => report.security[name as keyof typeof report.security])
+              .join(", ")}
+          </Chip>
+        ) : null}
         {report.project.compose ? <Chip>Compose</Chip> : null}
         {report.project.wear ? <Chip>Wear</Chip> : null}
         {report.project.auto ? <Chip>Auto</Chip> : null}

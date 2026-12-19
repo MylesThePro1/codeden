@@ -191,6 +191,17 @@ export const AndroidProjectProbe = z.object({
 export type AndroidProjectProbe = z.infer<typeof AndroidProjectProbe>;
 
 /**
+ * Presence of the Apache-2.0 reverse-engineering tools (never downloaded or bundled):
+ * each version line, or null when the tool is not installed.
+ */
+export const AndroidSecurityProbe = z.object({
+  jadx: z.string().nullable(),
+  apktool: z.string().nullable(),
+  androguard: z.string().nullable(),
+});
+export type AndroidSecurityProbe = z.infer<typeof AndroidSecurityProbe>;
+
+/**
  * What release signing the project declares: the reference only. CodeDen never reads a
  * password, generates a keystore or stores one; `keystore` is a path or the name of the
  * environment variable / Gradle property the build reads.
@@ -227,6 +238,7 @@ export const AndroidToolchainReport = z.object({
   gradle: AndroidGradleProbe,
   project: AndroidProjectProbe,
   signing: AndroidSigningProbe,
+  security: AndroidSecurityProbe,
   /** Commands this project can run through the check rails, host-correct wrapper first. */
   suggestedChecks: z.array(z.string()),
   /** When the probes last ran (epoch ms). */

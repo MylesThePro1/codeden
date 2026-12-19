@@ -73,6 +73,9 @@ const TOOLS = {
   "adb version": { stdout: "Android Debug Bridge version 1.0.41" },
   "adb devices": { stdout: "List of devices attached\nemulator-5554\tdevice\n" },
   "emulator -accel-check": { stdout: ACCEL_OUTPUT },
+  "jadx --version": { stdout: "1.5.1" },
+  "apktool --version": { stdout: "2.12.0" },
+  "androguard --version": { stdout: "4.1.3" },
 };
 
 function tool(
@@ -149,6 +152,7 @@ describe("Android toolchain detection", () => {
       keystore: "ANDROID_KEYSTORE_PATH",
       apksigner: true,
     });
+    expect(report.security).toEqual({ jadx: "1.5.1", apktool: "2.12.0", androguard: "4.1.3" });
     expect(report.reasons).toEqual([]);
     expect(report.cached).toBe(false);
     expect(report.checkedAt).toBe(1_000);

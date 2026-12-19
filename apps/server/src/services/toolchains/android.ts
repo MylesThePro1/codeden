@@ -11,6 +11,7 @@ import {
   type AndroidSdkManagerProbe,
   type AndroidSdkProbe,
   type AndroidSdkSource,
+  type AndroidSecurityProbe,
   type AndroidSigningProbe,
   type AndroidToolchainReason,
   type AndroidToolchainReport,
@@ -290,6 +291,8 @@ export class AndroidToolchain {
       });
     }
 
+    const security = await this.probeSecurity();
+
     const gradle = dirExists ? this.probeGradle(dir) : this.emptyGradle();
     const androidProject = dirExists ? this.probeProject(dir, gradle) : this.emptyProject();
     const hasAndroidMarker =
@@ -335,6 +338,7 @@ export class AndroidToolchain {
       gradle,
       project: androidProject,
       signing: dirExists ? this.probeSigning(dir, gradle, sdk) : this.emptySigning(),
+      security,
       suggestedChecks: this.suggestedChecks({ androidBuild, gradle, adb, dir }),
       checkedAt: this.now(),
       cached: false,
@@ -585,7 +589,14 @@ export class AndroidToolchain {
     const via = envRef ? "env" : storeFile ? "gradle" : "none";
     const apksigner = sdk.root
       ? sdk.buildTools.some((v) =>
-          isFile(join(sdk.root as string, "build-tools", v, this.isWindows ? "apksigner.bat" : "apksigner")),
+          isFile(
+            join(
+              sdk.root as string,
+              "build-tools",
+              v,
+              this.isWindows ? "apksigner.bat" : "apksigner",
+            ),
+          ),
         )
       : false;
     return {
@@ -598,6 +609,28 @@ export class AndroidToolchain {
 
   private emptySigning(): AndroidSigningProbe {
     return { configured: false, via: "none", keystore: null, apksigner: false };
+  }
+
+  /** The Apache-2.0 analysis tools, presence only: never downloaded, never bundled. */
+  private async probeSecurity(): Promise<AndroidSecurityProbe> {
+    const [jadx, apktool, androguard] = await Promise.all([
+      this.toolVersion("jadx", ["--version"]),
+      this.toolVersion("apktool", ["--version"]),
+      this.toolVersion("androguard", ["--version"]),
+    ]);
+    return { jadx, apktool, androguard };
+  }
+
+  /** A tool's first output line, or null when it is not installed or printed nothing. */
+  private async toolVersion(command: string, args: string[]): Promise<string | null> {
+    const result = await this.deps.exec(command, args, { timeoutMs: this.timeouts.sdk });
+    if (result.notFound) return null;
+    return (
+      `${result.stdout}\n${result.stderr}`
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find(Boolean) ?? null
+    );
   }
 
   /** Commands the project can run through the check rails, host-correct wrapper first. */

@@ -56,6 +56,7 @@ const report = {
     tv: false,
   },
   signing: { configured: false, via: "none" as const, keystore: null, apksigner: false },
+  security: { jadx: null, apktool: null, androguard: null },
   suggestedChecks: ["./gradlew :app:assembleDebug"],
   checkedAt: 1_000,
   cached: false,
