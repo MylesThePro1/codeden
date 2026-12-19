@@ -31,6 +31,7 @@ import type {
   GitPushRequest,
   GitPushResponse,
   GitStatusResponse,
+  GpuProbe,
   HandoffSessionRequest,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
@@ -38,6 +39,7 @@ import type {
   InboxItem,
   IosToolchainResponse,
   LimitedAction,
+  LinuxToolchainResponse,
   ListDecisionsResponse,
   LoginCommandResponse,
   LoginToolId,
@@ -78,6 +80,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  StorageCancelResult,
   StorageReport,
   SystemUsage,
   TerminalRunCheckResponse,
@@ -307,6 +310,10 @@ export interface CodeDenClient {
    * can't be used; with `projectId`, also whether that project may use it.
    */
   storage(): Promise<StorageReport>;
+  /** Start a storage measurement now, or join the running one. */
+  measureStorage(): Promise<StorageReport>;
+  /** Stop a running measurement (the storage page does this when it is left). */
+  cancelStorageMeasure(): Promise<StorageCancelResult>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   /** Move every local workspace into the configured folder (#172). */
@@ -376,6 +383,15 @@ export interface CodeDenClient {
     refresh?: boolean;
   }): Promise<MinecraftToolchainResponse>;
   /**
+   * Linux toolchain detection (distro, package manager, build/test/packaging/container/
+   * cross-compile, GUI, runtime, session, TUI and sandboxing tools) for the settings surface.
+   * Bounded server probes, cached per project folder until `refresh`.
+   */
+  getLinuxToolchain(opts?: {
+    projectId?: string;
+    refresh?: boolean;
+  }): Promise<LinuxToolchainResponse>;
+  /**
    * This host's iOS/macOS toolchain detection (Xcode/xcodebuild, Swift, xtool, darwin SDK,
    * SourceKit-LSP, lldb, Simulator orchestrators, usbmuxd/usbipd, signing, resource tools,
    * Instruments, WSL) for the settings surface. Bounded server probes, cached until
@@ -406,6 +422,11 @@ export interface CodeDenClient {
   getUpdates(opts?: { refresh?: boolean }): Promise<UpdateStatus>;
   /** This computer's CPU, memory and GPU load, for the System panel. */
   getSystemUsage(): Promise<SystemUsage>;
+  /**
+   * This computer's graphics adapters and the acceleration they expose (bounded server
+   * probes, cached for a minute; `refresh` re-probes). Detection only.
+   */
+  getGpu(opts?: { refresh?: boolean }): Promise<GpuProbe>;
   /** One-click self-update: install, restart, roll back, release notes (§16). */
   readonly updates: UpdatesApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;

@@ -121,6 +121,40 @@ describe("threads and turns", () => {
     });
   });
 
+  it("keeps a session with a sign-in failure alive, and says it once per provider", () => {
+    p.apply("s1", { type: "turn.completed", threadId: T, turnId: U, stopReason: "end_turn" });
+    const auth = (turnId: string): AgentEvent[] => [
+      { type: "turn.started", threadId: T, turnId },
+      {
+        type: "turn.failed",
+        threadId: T,
+        turnId,
+        error: { message: "Account authentication is unavailable", kind: "auth" },
+      },
+    ];
+    const signin = () =>
+      [...p.inbox.values()].filter((i) => i.id.startsWith("inbox:provider-signin:"));
+    p.apply("s1", ...auth("u-auth-1"));
+    // Not the end of the session: it stays usable, with no run_failed item.
+    expect(p.session().status).toBe("idle");
+    expect([...p.inbox.values()].filter((i) => i.kind === "run_failed")).toHaveLength(0);
+    expect(signin()).toHaveLength(1);
+    expect(signin()[0]).toMatchObject({ status: "open", notify: "needs_you" });
+    expect(signin()[0]?.title).toContain("isn't signed in");
+    // The next failure updates the same item instead of adding another.
+    p.apply("s1", ...auth("u-auth-2"));
+    expect(signin()).toHaveLength(1);
+    expect(signin()[0]?.attempts).toBe(2);
+    // A turn that works closes it.
+    p.apply(
+      "s1",
+      { type: "turn.started", threadId: T, turnId: "u-ok" },
+      { type: "turn.completed", threadId: T, turnId: "u-ok", stopReason: "end_turn" },
+    );
+    expect(signin()[0]?.status).toBe("resolved");
+    expect(p.session().status).toBe("idle");
+  });
+
   it("marks a factory session's failed run as factory activity, the factory handles it", () => {
     const ts = "2026-11-12T10:00:00.000Z";
     const factory = { ...sampleSession, startedBy: FACTORY_STARTER };

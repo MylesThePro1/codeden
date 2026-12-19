@@ -15,12 +15,14 @@ import { git, gitOk, isWorkTree } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import type { ProcessSupervisor } from "../process/supervisor";
 import { endProcessesInside } from "../process/worktree-processes";
+import { buildCacheProcessEnv } from "./build-cache";
 import { prepareClone } from "./clone";
 import { PROJECT_CONFIG_PATH, readProjectConfig } from "./project-config";
 import { recoverCheckout } from "./recovery";
 import { forgetWorktree, removeWorkspace } from "./removal";
 import { runSetup, type SetupStep } from "./setup";
 import { discardFolder, isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
+import { branchTakenError, reuseBranchWorktree } from "./worktree-reuse";
 import { worktreeState } from "./worktree-state";
 
 export interface WorkspaceContext {
@@ -176,14 +178,49 @@ async function createWorktree(
     if (!isManagedWorktreePath(ctx.home, path, ctx.roots) || cmd.branch !== cmd.recovery.branch)
       throw new CommandError("path_exists", "Unexpected recovery target");
     await forgetWorktree(repo, path);
-    return recoverCheckout(repo, path, cmd.sessionId, cmd.recovery);
+    // The branch may still be checked out in a worktree that survived the removal: recover
+    // into that one (its saved state is verified) instead of failing to check it out twice.
+    const existing = await reuseBranchWorktree(repo, path, cmd.recovery.branch, ctx);
+    return recoverCheckout(repo, existing?.cwd ?? path, cmd.sessionId, cmd.recovery);
   }
   const reuse = await clearTarget(repo, path, ctx);
-  if (reuse) return reuse;
+  if (reuse) {
+    // A detached checkout at the target is reattached to the branch it was on when that
+    // branch is free: its uncommitted work stays. When another worktree holds the branch,
+    // that one is the branch's checkout (reused or refused below).
+    if (cmd.branch && reuse.branch === null && (await branchExists(repo, cmd.branch))) {
+      try {
+        await git(reuse.cwd, ["switch", cmd.branch], { timeoutMs: 10 * 60_000 });
+        reuse.branch = cmd.branch;
+      } catch {
+        const other = await reuseBranchWorktree(repo, path, cmd.branch, ctx);
+        if (other) return other;
+        throw new CommandError(
+          "worktree_in_use",
+          `The worktree at ${reuse.cwd} is detached from a branch and could not switch to ${cmd.branch} without losing its uncommitted changes. Inspect it, commit or stash them, then start again.`,
+        );
+      }
+    }
+    return reuse;
+  }
   await mkdir(dirname(path), { recursive: true });
-  const base = await resolveBase(repo, cmd);
   if (cmd.branch && (await branchExists(repo, cmd.branch))) {
-    await git(repo, ["worktree", "add", path, cmd.branch], { timeoutMs: 10 * 60_000 });
+    // One checkout per branch: attach to the worktree that has it (pruning a stale record),
+    // or refuse with a reason, instead of letting `git worktree add` fail with its raw error.
+    const reused = await reuseBranchWorktree(repo, path, cmd.branch, ctx);
+    if (reused) return reused;
+    try {
+      await git(repo, ["worktree", "add", path, cmd.branch], { timeoutMs: 10 * 60_000 });
+    } catch (error) {
+      // Another prepare may have taken the branch between the check and the add.
+      if (!branchTakenError(error)) throw error;
+      const raced = await reuseBranchWorktree(repo, path, cmd.branch, ctx);
+      if (raced) return raced;
+      throw new CommandError(
+        "worktree_in_use",
+        `The branch ${cmd.branch} is checked out in another worktree. Inspect it, wait for its session to finish, or release it, then start again.`,
+      );
+    }
     return { cwd: path, branch: cmd.branch, created: true };
   }
   if (cmd.requireExistingBranch)
@@ -191,6 +228,7 @@ async function createWorktree(
       "branch_missing",
       "The original branch is missing. Select a recovery point before continuing.",
     );
+  const base = await resolveBase(repo, cmd);
   const branch = cmd.branch ?? (await uniqueBranch(repo, `codeden/${short}`));
   await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, base], {
     timeoutMs: 10 * 60_000,
@@ -291,6 +329,7 @@ export async function prepareWorkspace(
       commands,
       supervisor: ctx.supervisor,
       emit: ctx.emit,
+      env: buildCacheProcessEnv(cmd.buildCache, ctx.home),
     });
   }
   if (!held) return { ...target, config, setup };

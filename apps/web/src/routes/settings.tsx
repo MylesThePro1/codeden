@@ -21,6 +21,8 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Terminal,
+  Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
@@ -34,8 +36,10 @@ import {
 import { DesktopSettings } from "@/components/settings/sections-desktop";
 import { GameToolchainSettings } from "@/components/settings/sections-game";
 import { GithubSettings } from "@/components/settings/sections-github";
+import { HardwareSettings } from "@/components/settings/sections-hardware";
 import { ImageSettings } from "@/components/settings/sections-images";
 import { IosToolchainSettings } from "@/components/settings/sections-ios";
+import { LinuxToolchainSettings } from "@/components/settings/sections-linux";
 import { NotificationSettings } from "@/components/settings/sections-media";
 import { MinecraftToolchainSettings } from "@/components/settings/sections-minecraft";
 import { NetworkSettings } from "@/components/settings/sections-network";
@@ -107,6 +111,12 @@ const SECTIONS: {
     render: () => <MinecraftToolchainSettings />,
   },
   {
+    id: "linux",
+    labelKey: "settings.section.linux",
+    icon: Terminal,
+    render: () => <LinuxToolchainSettings />,
+  },
+  {
     id: "ios",
     labelKey: "settings.section.ios",
     icon: Hammer,
@@ -117,6 +127,12 @@ const SECTIONS: {
     labelKey: "settings.section.android",
     icon: Smartphone,
     render: () => <AndroidToolchainSettings />,
+  },
+  {
+    id: "hardware",
+    labelKey: "settings.section.hardware",
+    icon: Zap,
+    render: () => <HardwareSettings />,
   },
   {
     id: "game",

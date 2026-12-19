@@ -19,6 +19,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { ForgeRemote } from "./forges";
 import { GitLabRepo } from "./gitlab";
 import { SetSessionGoal } from "./goal";
 import { ProjectGroupSharingPatch } from "./group-sharing";
@@ -92,6 +93,12 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /**
+   * The forge `origin` names (GitHub, Bitbucket or Azure DevOps), independent of the
+   * forge-specific fields beside it: the project model still keys off `github`/`bitbucket`
+   * until the issue-tracker seam lands (#720/#180).
+   */
+  forge: ForgeRemote.nullable().default(null),
   /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
   bitbucket: BitbucketRepo.nullable().default(null),
   /**
@@ -811,9 +818,9 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `grok`: Grok Build, `grok`; `kiro`: Kiro
- * CLI, `kiro-cli`; `pi`: Pi), then `gh`, `glab`, `git`, the browser, Node.js and `processes`
- * (process listing, which leftover clean-up depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `fx`: fx, `fx`; `grok`: Grok Build,
+ * `grok`; `kiro`: Kiro CLI, `kiro-cli`; `pi`: Pi), then `gh`, `glab`, `git`, the browser, Node.js
+ * and `processes` (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -821,6 +828,7 @@ export const SetupToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "fx",
   "grok",
   "kiro",
   "pi",
@@ -836,8 +844,9 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`; `grok` runs `grok login`; `kiro` runs
- * `kiro-cli login`; `pi` runs `pi auth login`; `glab` runs `glab auth login`).
+ * `agent login`; `antigravity` runs `agy login`; `fx` runs `fx login`; `grok` runs
+ * `grok login`; `kiro` runs `kiro-cli login`; `pi` runs `pi auth login`; `glab` runs
+ * `glab auth login`).
  */
 export const LoginToolId = z.enum([
   "claude",
@@ -845,6 +854,7 @@ export const LoginToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "fx",
   "grok",
   "kiro",
   "pi",

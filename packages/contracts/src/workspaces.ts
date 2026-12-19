@@ -7,6 +7,12 @@ const Sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const RecoveryPoint = z.object({
   head: Sha,
   branch: z.string().min(1),
+  /**
+   * The branch actually checked out when the point was taken (null: detached). Absent means
+   * `branch`. A checkout whose branch moved or detached is only released after its drift was
+   * judged safe, and this keeps that release's final check honest; restore still uses `branch`.
+   */
+  checkedOut: z.string().nullable().optional(),
   tree: Sha.optional(),
   index: Sha.optional(),
 });
@@ -107,6 +113,8 @@ export const WorkspaceState = z.object({
       lastError: z.string().optional(),
       cancelled: z.boolean().optional(),
       kept: z.string().optional(),
+      /** A retry can't clear this (a branch with unpushed work, unknown ignored files): act. */
+      permanent: z.boolean().optional(),
     })
     .optional(),
   /** Admission refused before a provider received the request. */
@@ -128,9 +136,38 @@ export const WorkspaceState = z.object({
   starting: WorkspaceStarting.optional(),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
+/**
+ * Why an inspection refused a checkout. These are the refusals a retry cannot clear by itself:
+ * the server stops the bounded retry sequence at once and asks for a fix or a release.
+ */
+export const WorkspaceBlockerCode = z.enum([
+  /** Ignored files that are neither known build output nor declared disposable. */
+  "ignored_files",
+  /** The branch moved or detached, and its commits or tracked changes aren't safe to drop. */
+  "branch_changed",
+  /** A git operation is in progress, or hidden state needs attention. */
+  "git_state",
+  /** Submodules or unresolved files. */
+  "submodules",
+  /** Index flags may hide local changes. */
+  "index_flags",
+  /** The storage path is redirected, outside CodeDen storage, or not a verified checkout. */
+  "path",
+  /** The checkout belongs to another repository. */
+  "checkout",
+]);
+export type WorkspaceBlockerCode = z.infer<typeof WorkspaceBlockerCode>;
+
 /** Assessment on the machine hosting the checkout. */
 export const WorkspaceInspection = z.object({
   blocker: z.string().nullable(),
+  /** The blocker's stable code; absent from older runners. */
+  blockerCode: WorkspaceBlockerCode.optional(),
+  /**
+   * Why a checkout whose branch moved or detached was released anyway, for the removal
+   * outcome: its head is on a remote or has no unmerged commits, and tracked files are clean.
+   */
+  releaseReason: z.string().optional(),
   changes: z.boolean(),
   bytes: z.number().nonnegative(),
   head: Sha.nullable(),
@@ -195,6 +232,13 @@ export const StorageReport = z.object({
   worktreeRoots: z.array(z.string()).optional(),
   /** Some sizes are still being measured in the background. */
   measuring: z.boolean().optional(),
+  /**
+   * A measurement is running in the background; rows are filled in as it goes and the page
+   * polls until it ends.
+   */
+  scanning: z.boolean().optional(),
+  /** When the sizes in this snapshot were last measured; absent before the first scan. */
+  measuredAt: z.iso.datetime().optional(),
   usage: z.array(
     z.object({
       backend: RunnerBackendId,
@@ -229,3 +273,6 @@ export const WorkspaceAction = z.object({
 export type WorkspaceAction = z.infer<typeof WorkspaceAction>;
 export const WorkspaceResult = z.object({ ok: z.boolean(), message: z.string() });
 export type WorkspaceResult = z.infer<typeof WorkspaceResult>;
+/** Whether a running storage measurement was stopped (the storage page does this when it closes). */
+export const StorageCancelResult = z.object({ cancelled: z.boolean() });
+export type StorageCancelResult = z.infer<typeof StorageCancelResult>;

@@ -172,6 +172,13 @@ export function cardMessage(data: CheckRunData, outcome?: CheckRunOutcome): stri
   const noun = total === 1 ? "check" : "checks";
   switch (outcome) {
     case undefined: {
+      if (data.globalWaiting) {
+        const { ahead, lanes } = data.globalWaiting;
+        const lane = `${lanes} lane${lanes === 1 ? "" : "s"}`;
+        return ahead === 0
+          ? `Waiting for a build slot (next in line, ${lane})`
+          : `Waiting for a build slot (${ahead} ahead, ${lane})`;
+      }
       if (data.waiting !== undefined)
         return data.waiting === 1
           ? `Waiting for a build slot (next in line)`

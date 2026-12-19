@@ -14,6 +14,8 @@ afterEach(() => env.close());
 
 const types = (from = 0) => env.events.slice(from).map((e) => e.type);
 const waitTick = () => new Promise((r) => setTimeout(r, 20));
+const listings = () =>
+  env.gh.requests.filter((r) => r.path.endsWith("/issues") && r.method === "GET");
 
 /** Run `act` once, while the next GitHub request to a path ending in `suffix` is in flight. */
 function during(suffix: string, act: () => void): void {
@@ -279,13 +281,35 @@ describe("github sync", () => {
     const mark = env.events.length;
     await env.service.syncNow(P);
     expect(types(mark)).toEqual(["issue.updated"]);
+    const sinceStretched = Date.parse(listings().at(-1)?.query.get("since") ?? "");
 
     env.gh.unlisted.delete(1);
     await env.service.syncNow(P);
+    // The cursor advanced at most one second short of the overlap, so this listing still
+    // reached back over A's change.
+    const sinceNext = Date.parse(listings().at(-1)?.query.get("since") ?? "");
+    expect(sinceNext - sinceStretched).toBeLessThanOrEqual(2 * 60_000 - 1000);
     const forA = env.events
       .slice(mark)
       .filter((e) => (e.payload as { issue?: { number: number } }).issue?.number === 1);
     expect(forA.map((e) => e.type)).toEqual(["issue.labeled"]);
+  });
+
+  it("keeps a short poll's full advance: the cap never binds", async () => {
+    env.gh.addIssue({ title: "A" });
+    await env.service.syncNow(P);
+    env.gh.touch(1, (i) => i.labels.push("ready"));
+    await env.service.syncNow(P);
+    const issue = env.gh.issues.get(1);
+    if (!issue) throw new Error("no issue 1");
+    const before = listings().length;
+    await env.service.syncNow(P);
+    // One listing, starting from the issue's own update: the cap did not push the cursor back,
+    // so nothing is re-read and no extra request is made.
+    expect(listings().length - before).toBe(1);
+    expect(listings().at(-1)?.query.get("since")).toBe(
+      new Date(Date.parse(issue.updatedAt) - 2 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    );
   });
 
   it("reports a close that keeps the stored row's updated_at (GitHub's whole seconds)", async () => {

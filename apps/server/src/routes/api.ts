@@ -32,6 +32,7 @@ import { browserRoutes, sessionBrowserRoutes } from "./browser";
 import { controlRoutes } from "./control";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
+import { forgeRoutes } from "./forges";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
 import { gitlabRoutes, projectGitlabRoutes } from "./gitlab";
 import { imageRoutes } from "./images";
@@ -130,6 +131,7 @@ export function createApi(ctx: ApiContext) {
       .route("/factory", factoryRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
+      .route("/forges", forgeRoutes(s))
       .route("/gitlab", gitlabRoutes(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
@@ -157,7 +159,7 @@ export function createApi(ctx: ApiContext) {
       .route("/providers", providerRoutes(s))
       .route("/routers", routerRoutes(s))
       .route("/model-providers", modelProviderRoutes(s))
-      .route("/system", systemUsageRoutes(s.systemUsage))
+      .route("/system", systemUsageRoutes(s.systemUsage, s.gpu))
       .route("/toolchain", toolchainRoutes(s))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
@@ -330,6 +332,8 @@ export function createApi(ctx: ApiContext) {
         if (patch.imageGeneration) s.images.invalidate();
         // More (or fewer) shared turn slots: waiting turns start, or the line reads the new limit.
         if (patch.sessions?.maxActiveTurns !== undefined) s.sessions.turnLimitChanged();
+        // More (or fewer) build lanes: waiting check runs start, or the line reads the new limit.
+        if (patch.limits?.buildLanes !== undefined) s.buildLanes.recheck();
         // A new workspaces folder (#172) reaches the home runner at once, so
         // its managed-path checks accept the new root without a restart.
         if (patch.worktrees && "directory" in patch.worktrees)

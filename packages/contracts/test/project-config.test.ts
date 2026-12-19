@@ -62,6 +62,20 @@ describe("parseProjectConfig", () => {
     expect(hookMatches({ ...hook, matcher: "Edit" }, "Bash")).toBe(false);
   });
 
+  it("reads the shared build cache opt-ins, off by default", () => {
+    const { config } = parse({ sharedCargoTarget: true, gradleBuildCache: true, sccache: true });
+    expect(config).toMatchObject({
+      sharedCargoTarget: true,
+      gradleBuildCache: true,
+      sccache: true,
+    });
+    expect(parse({}).config).toMatchObject({
+      sharedCargoTarget: false,
+      gradleBuildCache: false,
+      sccache: false,
+    });
+  });
+
   it("describes every key of the format", () => {
     for (const key of [
       "setup",
@@ -69,6 +83,9 @@ describe("parseProjectConfig", () => {
       "defaultProvider",
       "checks",
       "maxConcurrentBuilds",
+      "sharedCargoTarget",
+      "gradleBuildCache",
+      "sccache",
       "hooks",
       "repoMap",
     ]) {

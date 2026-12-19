@@ -1,5 +1,6 @@
 import type { ErrorKind } from "@codeden/contracts";
 import { isAccessDenied, isCredentialFailure } from "../util/access-denied";
+import { databaseFailure, withDatabaseDetail } from "../util/database-error";
 import { isDatabaseContention } from "./database";
 import type { OcError } from "./protocol";
 
@@ -49,6 +50,15 @@ export function classifyOpenCodeError(
     return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
   }
   if (ENDPOINT_DOWN.test(text)) return { kind: "endpoint_unavailable" };
+  // The agent's own database: contention clears on its own (the server's automatic retry
+  // continues this same session, #16), while a full disk or an oversized value only gets
+  // worse by retrying - it fails with the real reason instead.
+  const database = databaseFailure(error);
+  if (database) {
+    return database.kind === "full" || database.kind === "too_large"
+      ? { kind: "fatal" }
+      : { kind: "transient" };
+  }
   // The shared database being busy (many sessions, a migration race): it clears on its own,
   // so the server's automatic retry continues this same session (#16).
   if (isDatabaseContention(text)) return { kind: "transient" };
@@ -75,14 +85,17 @@ export type TurnOutcome =
  */
 export function failure(error: OcError | undefined): TurnOutcome {
   const { kind, retryAt } = classifyOpenCodeError(error);
-  const message = error?.message || "OpenCode turn failed";
-  const status = error?.status ?? Number(STATUS_IN_MESSAGE.exec(message)?.[1] ?? 0);
-  const accessDenied = error !== undefined && isAccessDenied(status, `${error.type} ${message}`);
+  const raw = error?.message || "OpenCode turn failed";
+  // Keep the wrapper's words and add the real database code, message and statement when it is
+  // one: "Failed to execute statement" alone says nothing about what to fix.
+  const message = withDatabaseDetail(raw, error);
+  const status = error?.status ?? Number(STATUS_IN_MESSAGE.exec(raw)?.[1] ?? 0);
+  const accessDenied = error !== undefined && isAccessDenied(status, `${error.type} ${raw}`);
   return {
     type: "failed",
     code: error?.type ? `opencode_${error.type.replace(/[^a-z0-9]+/gi, "_")}` : "turn_failed",
     message:
-      error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(message)
+      error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(raw)
         ? `${message}. OpenCode doesn't list it for this session: set its provider in your global OpenCode config or in the project's opencode.json (a file that isn't valid JSON is left out), then use Refresh models in the model picker`
         : accessDenied
           ? `${message}. The signed-in key does not have access to this model: check this model's access for the key in the provider's settings — \`opencode auth login\` will not fix it.`

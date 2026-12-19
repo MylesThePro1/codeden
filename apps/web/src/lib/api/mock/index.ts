@@ -492,6 +492,27 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     queue: queue.api({
       running: (sessionId) => running.has(sessionId),
       steer: (sessionId, input) => client.sendMessage(sessionId, input, "steer"),
+      interrupt: async (sessionId) => {
+        // Like the server's interrupt-and-send: end the turn, keep the queue.
+        running.get(sessionId)?.cancel();
+        running.delete(sessionId);
+        const t = world.transcript(sessionId);
+        const thread = t.threads[t.rootThreadId ?? ""];
+        const turnId = thread?.turnIds.at(-1);
+        if (thread && turnId && t.turns[turnId]?.status === "running") {
+          world.emitAgent(sessionId, {
+            type: "turn.interrupted",
+            threadId: thread.id,
+            turnId,
+            reason: "user",
+          });
+        }
+        world.updateSession(sessionId, { status: "idle" });
+      },
+      deliver: (sessionId) => {
+        const next = queue.shift(sessionId);
+        if (next) runTurn(sessionId, next.input.text);
+      },
     }),
     async archiveSession(sessionId) {
       running.get(sessionId)?.cancel();

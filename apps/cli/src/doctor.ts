@@ -19,11 +19,13 @@ import {
 } from "@codeden/providers";
 import {
   checkSetup,
+  gpuDoctorRow,
   homePaths,
   installProblem,
   linkedComponent,
   listInstalled,
   packageRoot,
+  probeGpu,
   projectTypeChecksWarning,
   readLiveRunnerLock,
   readPointer,
@@ -191,9 +193,10 @@ export async function doctor(
 ): Promise<number> {
   const paths = homePaths(home);
   const installed = opts.install ? await installClaudeSupport(paths.deps) : true;
-  const [status, server] = await Promise.all([
+  const [status, server, gpu] = await Promise.all([
     checkSetup({ home }),
     findRunningServer(paths.serverLock),
+    probeGpu(),
   ]);
   const runner = readLiveRunnerLock(paths.runnerLock);
   const worktrees = await workspacesDoctorRow(home, paths.settings);
@@ -212,6 +215,7 @@ export async function doctor(
       "Runner",
       runner ? `running on port ${runner.port} (pid ${runner.pid})` : "not running",
     ],
+    gpuDoctorRow(gpu),
   ];
   for (const [label, mod, purpose] of NATIVE) {
     const error = loadError(mod);

@@ -316,7 +316,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       });
       return lazyHost;
     }));
-  const checks = new CheckRunner(supervisor);
+  const checks = new CheckRunner(supervisor, process.env, undefined, opts.home);
   const hooks = new HookRunner(supervisor);
   const backgrounds = new BackgroundRegistry(supervisor, emit);
   const host = new SessionHost(registry, emit, {

@@ -38,6 +38,7 @@ const PENDING: { id: string; label: string }[] = [
   { id: "opencode", label: "OpenCode" },
   { id: "cursor", label: "Cursor" },
   { id: "antigravity", label: "Antigravity CLI" },
+  { id: "fx", label: "fx" },
   { id: "grok", label: "Grok Build" },
   { id: "pi", label: "Pi" },
   { id: "gh", label: "GitHub CLI" },

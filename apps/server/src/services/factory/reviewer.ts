@@ -7,7 +7,7 @@ import {
 } from "@codeden/contracts";
 import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
-import { turnOf } from "./agent-choice";
+import { resolveAgentChoice, turnOf } from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
 import { letGoReviewer } from "./cleanup";
@@ -17,6 +17,7 @@ import type { FactoryPr } from "./github-port";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
+import { fallbackText, recordModelFallback } from "./model-warning";
 import { failItem } from "./outcomes";
 import { REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
@@ -113,7 +114,7 @@ function chooseReviewer(
         note: `Waiting: no review provider available: model "${loop.tuning.reviewerModel}" needs its provider — use "${full}". Change it in Settings → Factory → Agents (Reviewer provider/model).`,
       };
   }
-  return pickReviewer({
+  const picked = pickReviewer({
     author: {
       provider: item.builderProvider ?? builder?.provider ?? null,
       model: builder?.model ?? null,
@@ -138,6 +139,32 @@ function chooseReviewer(
     },
     name: (id) => ctx.sessions.displayName(id),
   });
+  if (picked.wait || !project) return picked;
+  // The same last check as a builder's start: never hand a session a model the provider no
+  // longer offers. An available choice is kept exactly as picked.
+  const resolved = resolveAgentChoice(
+    ctx,
+    project,
+    {
+      provider: picked.provider,
+      model: picked.model,
+      effort: picked.effort,
+      speed: picked.speed,
+    },
+    "review",
+  );
+  if ("waiting" in resolved.choice) return { wait: true, note: resolved.choice.waiting };
+  if (resolved.fallback) recordModelFallback(ctx, item, resolved.fallback);
+  const warning = resolved.fallback ? fallbackText(resolved.fallback) : null;
+  return {
+    ...picked,
+    provider: resolved.choice.provider,
+    model: resolved.choice.model,
+    effort: resolved.choice.effort,
+    speed: resolved.choice.speed,
+    crossProvider: resolved.choice.provider !== (item.builderProvider ?? builder?.provider ?? null),
+    note: [picked.note, warning].filter(Boolean).join(" · ") || null,
+  };
 }
 
 /** Start a reviewer session for the item (the whole review, or the brief given). */

@@ -9,8 +9,17 @@ import { z } from "zod";
  * `system` always switches between a dark and a light theme.
  */
 
-/** Built-in dark themes. `codeden-dark` is CodeDen's own dark theme and the default. */
-export const DARK_THEME_PRESETS = ["codeden-dark", "contrast-dark", "hearth", "dusk"] as const;
+/**
+ * Built-in dark themes. `codeden-dark` is CodeDen's own dark theme, and `midnight` is the
+ * original near-black one and the default.
+ */
+export const DARK_THEME_PRESETS = [
+  "codeden-dark",
+  "midnight",
+  "contrast-dark",
+  "hearth",
+  "dusk",
+] as const;
 /** Built-in light themes. `codeden-light` is CodeDen's own light theme and the default. */
 export const LIGHT_THEME_PRESETS = ["codeden-light", "contrast-light"] as const;
 
@@ -71,7 +80,7 @@ export type ThemeTokenOverrides = z.infer<typeof ThemeTokenOverrides>;
 
 /** A custom dark theme: a dark preset to start from, plus the colours the user changed. */
 export const CustomDarkTheme = z.object({
-  base: DarkThemePreset.default("codeden-dark"),
+  base: DarkThemePreset.default("midnight"),
   tokens: ThemeTokenOverrides.default({}),
 });
 export type CustomDarkTheme = z.infer<typeof CustomDarkTheme>;
@@ -88,7 +97,7 @@ export const AppearanceSettings = z.object({
   /** Which slot is shown: dark (the default), light, or whichever the OS prefers. */
   theme: z.enum(["system", "dark", "light"]).default("dark"),
   /** The theme used in dark mode. */
-  darkTheme: DarkThemeChoice.default("codeden-dark"),
+  darkTheme: DarkThemeChoice.default("midnight"),
   /** The theme used in light mode. */
   lightTheme: LightThemeChoice.default("codeden-light"),
   /** The custom theme of each slot, used when that slot's choice is `custom`. */

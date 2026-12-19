@@ -19,7 +19,7 @@ const RELEASE = z.string().regex(/^\d+\.\d+\.\d+$/);
 const SIX_HOURS = 6 * 3600_000;
 
 /** Tools whose CLI updates itself (`<tool> update`), so npm is never asked for a release. */
-const SELF_UPDATING = new Set<CliTool>(["cursor", "antigravity", "kiro", "pi", "grok"]);
+const SELF_UPDATING = new Set<CliTool>(["cursor", "antigravity", "fx", "kiro", "pi", "grok"]);
 
 interface Dependencies {
   setup: Pick<SetupService, "status" | "checkTool">;
@@ -98,18 +98,18 @@ export class CliUpdateService {
     const toolId = parsed.data;
     let latest: string | null = null;
     let error: string | null = null;
-    if (!SELF_UPDATING.has(toolId)) {
+    const pkg =
+      toolId === "claude" || toolId === "codex" || toolId === "opencode"
+        ? CLI_PACKAGES[toolId]
+        : null;
+    if (pkg && !SELF_UPDATING.has(toolId)) {
       const channel = id === "claude" ? claudeChannel(this.deps.home) : "latest";
       const key = `${toolId}/${channel}`;
       let entry = this.cache.get(key);
       if (refresh || !entry || Date.now() - entry.at >= SIX_HOURS) {
         entry = {
           at: Date.now(),
-          result: release(
-            CLI_PACKAGES[toolId as keyof typeof CLI_PACKAGES],
-            channel,
-            this.deps.fetch ?? fetch,
-          ),
+          result: release(pkg, channel, this.deps.fetch ?? fetch),
         };
         this.cache.set(key, entry);
       }

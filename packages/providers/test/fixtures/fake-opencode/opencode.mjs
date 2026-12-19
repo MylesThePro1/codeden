@@ -15,6 +15,7 @@
 // FAKE_OPENCODE_URL_DELAY_MS: the URL line is printed that late, like a server on a busy machine.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_OPENCODE_MODE ?? "";
@@ -63,6 +64,15 @@ log({
   extraEnv: process.env.CODEDEN_TEST_EXTRA ?? null,
 });
 
+// A real child of the server (like a user's MCP server), kept until the server's tree is
+// killed: `tree` mode ignores the stdin close so the test can check the whole tree ends.
+if (mode === "tree") {
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  log({ kind: "child", pid: child.pid });
+}
+
 const sessions = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
 const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(sessions));
 let databaseBusyOnce = mode === "database-busy-once";
@@ -74,6 +84,8 @@ if (mode === "hang-after-start") {
   if (hangArmed && stateFile) writeFileSync(`${stateFile}.hang-after-start`, "1");
 }
 let wedged = false;
+// Runtime MCP servers added through `/api/experimental/mcp/:name`, by location directory.
+const runtimeMcp = new Map();
 const clients = new Set();
 const waiters = new Map(); // permission/form id -> resolve(reply)
 const running = new Map(); // session id -> { interrupted, steers: [] }
@@ -256,7 +268,9 @@ const SCRIPTS = {
     say(sid, msg, "Planned.", 1);
   },
   async mcp(sid, msg) {
-    const server = Object.keys(config.mcp?.servers ?? {})[0] ?? "codeden";
+    const directory = sessions[sid]?.location?.directory;
+    const runtime = [...(runtimeMcp.get(directory)?.keys() ?? [])];
+    const server = runtime[0] ?? Object.keys(config.mcp?.servers ?? {})[0] ?? "codeden";
     await tool(sid, msg, `${server}_finish`, { summary: "done" }, async () => ({ text: "finished" }));
     say(sid, msg, "Called MCP.", 1);
   },
@@ -374,7 +388,16 @@ const server = createServer((req, res) => {
     }
     if (path === "/api/model") return mode === "models-error" ? send(res, 500, { message: "models down" }) : send(res, 200, { data: modelsLoaded() ? [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] : [] });
     if (path === "/api/model/default") return send(res, 200, { data: mode === "no-providers" || !modelsLoaded() ? null : MODELS[0] });
-    if (path === "/api/mcp") return send(res, 200, { data: [{ name: "playwright", status: "connected" }, ...Object.keys(config.mcp?.servers ?? {}).map((name) => ({ name, status: "connected" }))] });
+    if (path === "/api/mcp") {
+      const directory = url.searchParams.get("location[directory]") ?? process.cwd();
+      return send(res, 200, {
+        data: [
+          { name: "playwright", status: "connected" },
+          ...Object.keys(config.mcp?.servers ?? {}).map((name) => ({ name, status: "connected" })),
+          ...[...(runtimeMcp.get(directory)?.keys() ?? [])].map((name) => ({ name, status: "connected" })),
+        ],
+      });
+    }
     if (path === "/api/command" || path === "/api/skill") {
       const directory = url.searchParams.get("location[directory]") ?? process.cwd();
       const found = lists({ directory });
@@ -406,6 +429,22 @@ const server = createServer((req, res) => {
       send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
       if (hangArmed) wedged = true;
       return;
+    }
+    if ((p = m(/^\/api\/experimental\/mcp\/([^/]+)$/))) {
+      // An older OpenCode has no runtime MCP route: the session falls back to a private server.
+      if (mode === "no-runtime-mcp") return send(res, 404, { message: "no route" });
+      const name = decodeURIComponent(p[1]);
+      const directory = url.searchParams.get("location[directory]") ?? process.cwd();
+      if (req.method === "PUT") {
+        const entry = runtimeMcp.get(directory) ?? new Map();
+        entry.set(name, body.config);
+        runtimeMcp.set(directory, entry);
+        return send(res, 204);
+      }
+      if (req.method === "DELETE") {
+        runtimeMcp.get(directory)?.delete(name);
+        return send(res, 204);
+      }
     }
     if (path === "/api/session" && req.method === "POST") {
       const sid = id("ses");
@@ -500,5 +539,6 @@ if (mode !== "hang") {
 process.stdin.on("data", () => {});
 process.stdin.on("end", () => {
   log({ kind: "stdin-closed" });
+  if (mode === "tree") return;
   process.exit(0);
 });

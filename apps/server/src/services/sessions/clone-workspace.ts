@@ -1,4 +1,4 @@
-import type { Project, Session, WorkspaceRequest } from "@codeden/contracts";
+import type { BuildCacheEnv, Project, Session, WorkspaceRequest } from "@codeden/contracts";
 import { ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { RunnerPort } from "../runner-port";
@@ -9,6 +9,8 @@ import { type SetupGateDeps, seenSetups, settleSetup } from "./setup-gate";
 export interface PreparedWorkspace {
   cwd: string;
   worktreePath: string | null;
+  /** The runner made the workspace in this operation (false: it reused one already there). */
+  created: boolean;
   newBranch?: boolean;
   branch: string | null;
   baseBranch: string | null;
@@ -32,7 +34,7 @@ export async function prepareCloneWorkspace(
   session: Session,
   project: Project,
   req: WorkspaceRequest,
-  opts: { fork: boolean; gate: SetupGateDeps },
+  opts: { fork: boolean; gate: SetupGateDeps; buildCache?: BuildCacheEnv },
 ): Promise<PreparedWorkspace> {
   if (opts.fork) {
     throw new ServiceError(
@@ -74,6 +76,7 @@ export async function prepareCloneWorkspace(
       fetch: true,
       setupCommands: req.setupCommands ?? [],
       seenSetups: seenSetups(project),
+      ...(opts.buildCache ? { buildCache: opts.buildCache } : {}),
       ...(credential ? { credential } : {}),
     },
     opts.gate.timeoutMs,
@@ -81,6 +84,7 @@ export async function prepareCloneWorkspace(
   return {
     cwd: result.cwd,
     worktreePath: null,
+    created: result.created,
     branch: result.branch,
     baseBranch: req.mode === "worktree" ? (baseRef ?? null) : null,
     fallback: null,

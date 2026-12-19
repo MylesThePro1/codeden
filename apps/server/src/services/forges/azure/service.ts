@@ -1,0 +1,202 @@
+import {
+  type AzureConnection,
+  type AzureDevOpsRepo,
+  type AzureRepository,
+  type GithubChecksSummary,
+  type GithubIssue,
+  type GithubPr,
+  type Project,
+  parseAzureDevOpsRemote,
+} from "@codeden/contracts";
+import { badRequest } from "../../errors";
+import type { Exec } from "../../exec";
+import type { SecretStore } from "../../secrets";
+import { AzureDevOpsAuth } from "./auth";
+import { AzureDevOpsClient } from "./client";
+import {
+  type AzureBuildRaw,
+  type AzurePullRequestRaw,
+  type AzureRepositoryRaw,
+  type AzureWorkItemRaw,
+  buildToCheck,
+  summarizeAzureChecks,
+  toIssue,
+  toPullRequest,
+} from "./rows";
+
+export interface AzureDevOpsServiceDeps {
+  secrets: SecretStore;
+  exec: Exec;
+  /** `fetch` for the Azure REST calls (tests pass a fake Azure DevOps). */
+  fetch?: typeof fetch;
+  apiVersion?: string;
+}
+
+/**
+ * Azure DevOps, read-only: the project folder's remote is detected with git, and repositories,
+ * pull requests (with builds as checks) and work items are fetched through the REST API and
+ * returned in the shapes the GitHub projection already uses.
+ *
+ * Not here yet (named in `docs/competitive-gaps.md`): a background sync and database
+ * projection, the web views, write paths (PRs, comments, merges), and the project-kind seam
+ * that would make an Azure project first-class (upstream #720, fork #180).
+ */
+export class AzureDevOpsService {
+  readonly auth: AzureDevOpsAuth;
+  readonly client: AzureDevOpsClient;
+
+  constructor(private readonly deps: AzureDevOpsServiceDeps) {
+    this.auth = new AzureDevOpsAuth(deps.secrets);
+    this.client = new AzureDevOpsClient({
+      auth: this.auth,
+      fetch: deps.fetch,
+      apiVersion: deps.apiVersion,
+    });
+  }
+
+  /** Whether a PAT is saved. The value itself is never returned. */
+  async connection(): Promise<AzureConnection> {
+    const configured = (await this.auth.token()) !== null;
+    return {
+      configured,
+      backend: this.deps.secrets.backend,
+      message: configured
+        ? null
+        : "No Azure DevOps personal access token is saved. Add one with Code, Build and Work Items (read) scopes in Settings.",
+    };
+  }
+
+  /** The Azure DevOps repository `origin` names for a project, or null for another remote. */
+  async repoForProject(project: Project): Promise<AzureDevOpsRepo | null> {
+    const result = await this.deps.exec(
+      "git",
+      ["-C", project.path, "remote", "get-url", "origin"],
+      {
+        timeoutMs: 10_000,
+      },
+    );
+    if (result.code !== 0) return null;
+    const origin = result.stdout.trim();
+    return origin ? parseAzureDevOpsRemote(origin) : null;
+  }
+
+  /** Like {@link repoForProject}, but a readable 400 when the folder has no Azure remote. */
+  private async requireRepo(project: Project): Promise<AzureDevOpsRepo> {
+    const repo = await this.repoForProject(project);
+    if (!repo) {
+      throw badRequest(
+        `${project.name} has no Azure DevOps remote on origin`,
+        "not_an_azure_project",
+      );
+    }
+    return repo;
+  }
+
+  async repositories(
+    project: Project,
+  ): Promise<{ repo: AzureDevOpsRepo; repositories: AzureRepository[] }> {
+    const repo = await this.requireRepo(project);
+    const body = await this.client.get<{ value?: AzureRepositoryRaw[] }>(repo, "git/repositories");
+    return {
+      repo,
+      repositories: (body.value ?? []).flatMap((raw) =>
+        raw.id && raw.name
+          ? [
+              {
+                id: raw.id,
+                name: raw.name,
+                defaultBranch: raw.defaultBranch ?? null,
+                webUrl: raw.webUrl ?? null,
+              },
+            ]
+          : [],
+      ),
+    };
+  }
+
+  /**
+   * Open (or closed) pull requests, newest first as Azure lists them, with builds from the same
+   * source branch rolled up as checks. `limit` caps what is kept.
+   */
+  async pullRequests(
+    project: Project,
+    opts: { state?: "open" | "closed" | "all"; limit?: number } = {},
+  ): Promise<{ repo: AzureDevOpsRepo; prs: GithubPr[] }> {
+    const repo = await this.requireRepo(project);
+    const state = opts.state ?? "open";
+    const limit = opts.limit ?? 50;
+    const body = await this.client.get<{ value?: AzurePullRequestRaw[] }>(
+      repo,
+      `git/repositories/${encodeURIComponent(repo.repo)}/pullrequests`,
+      {
+        "searchCriteria.status": state === "open" ? "active" : "all",
+        // Closed lists filter after the fact, so ask for more than a page.
+        $top: String(state === "open" ? limit : Math.min(limit * 4, 200)),
+      },
+    );
+    const builds = await this.builds(repo);
+    const rows = (body.value ?? []).filter((pr) =>
+      state === "closed"
+        ? pr.status === "completed" || pr.status === "abandoned"
+        : state === "open"
+          ? pr.status === "active" || pr.status === undefined
+          : true,
+    );
+    return {
+      repo,
+      prs: rows
+        .slice(0, limit)
+        .map((raw) => toPullRequest(raw, { projectId: project.id, repo, builds })),
+    };
+  }
+
+  /** Work items of the project's team project, newest changed first, in the issue shape. */
+  async workItems(
+    project: Project,
+    opts: { limit?: number } = {},
+  ): Promise<{ repo: AzureDevOpsRepo; issues: GithubIssue[] }> {
+    const repo = await this.requireRepo(project);
+    const limit = Math.min(opts.limit ?? 50, 200);
+    const query = [
+      "SELECT [System.Id] FROM WorkItems",
+      `WHERE [System.TeamProject] = '${repo.project.replace(/'/g, "''")}'`,
+      "ORDER BY [System.ChangedDate] DESC",
+    ].join(" ");
+    const found = await this.client.post<{ workItems?: Array<{ id?: number }> }>(
+      repo,
+      "wit/wiql",
+      { query },
+      {},
+      "collection",
+    );
+    const ids = (found.workItems ?? []).flatMap((w) => (w.id ? [w.id] : [])).slice(0, limit);
+    if (ids.length === 0) return { repo, issues: [] };
+    const items = await this.client.get<{ value?: AzureWorkItemRaw[] }>(
+      repo,
+      "wit/workitems",
+      { ids: ids.join(","), $expand: "all" },
+      "collection",
+    );
+    return {
+      repo,
+      issues: (items.value ?? [])
+        .map((raw) => toIssue(raw, project.id, repo))
+        .filter((issue): issue is GithubIssue => issue !== null),
+    };
+  }
+
+  /** The project's recent builds as a checks summary. */
+  async buildsSummary(
+    project: Project,
+  ): Promise<{ repo: AzureDevOpsRepo; checks: GithubChecksSummary }> {
+    const repo = await this.requireRepo(project);
+    return { repo, checks: summarizeAzureChecks((await this.builds(repo)).map(buildToCheck)) };
+  }
+
+  private async builds(repo: AzureDevOpsRepo): Promise<AzureBuildRaw[]> {
+    const body = await this.client.get<{ value?: AzureBuildRaw[] }>(repo, "build/builds", {
+      $top: "100",
+    });
+    return body.value ?? [];
+  }
+}

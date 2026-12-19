@@ -36,8 +36,10 @@ import type { CheckRunner } from "./workspace/checks";
 import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
 import type { HookRunner } from "./workspace/hooks";
+import { cleanupOf } from "./workspace/ignored";
 import { removeWithLeftovers, stopWithLeftovers } from "./workspace/leftover-processes";
 import { moveWorkspace } from "./workspace/move";
+import { readProjectConfig } from "./workspace/project-config";
 import { inspectWorkspace } from "./workspace/recovery";
 import { prepareWorkspace } from "./workspace/worktree";
 
@@ -231,8 +233,11 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
           terminals.hasUnder(command.path) ||
           command.sessionIds.some((id) => core.browser.has?.(id)),
       };
-    case "workspace.inspect":
-      return inspectWorkspace(command, core.home, core.worktreeRoots);
+    case "workspace.inspect": {
+      const { config, error } = await readProjectConfig(command.repoPath);
+      if (error) core.log?.(`cleanup: ${error}`);
+      return inspectWorkspace(command, core.home, core.worktreeRoots, cleanupOf(config));
+    }
     case "workspace.move":
       return moveWorkspace(command, core.home, core.worktreeRoots, core.log);
     case "workspace.remove":

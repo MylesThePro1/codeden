@@ -43,7 +43,7 @@ A short tour of how CodeDen is put together. The full, locked design is in [DESI
 - **Provider adapters** in `packages/providers` turn each provider's protocol into one normalized event model: a thread of turns, each holding items (messages, reasoning, tool calls, plans, approvals, questions, subagents, notices).
   - **Claude Code** through the Claude Agent SDK, pointed at your installed `claude` binary so it inherits your login and settings.
   - **Codex** through `codex app-server` over JSON-RPC, with protocol types generated from the installed Codex.
-  - **OpenCode** through a private `opencode serve` per session, over its HTTP API and event stream.
+  - **OpenCode** through shared `opencode serve` servers (one per matching start settings, issue #170), over its HTTP API and event stream.
   - **Cursor** (`agent acp`), **Antigravity CLI** (`agy acp --process-per-session`) and **Kiro CLI** (`kiro-cli acp --agent-engine=v3`) through their Agent Client Protocol servers, on one generic ACP client (`packages/providers/src/acp`) that each adapter configures.
   - **Fake** and **Replay** providers for deterministic tests and demos.
 - **Honest capabilities.** Each adapter declares what it supports (resume, steer, interrupt, approvals, subagents, images, ...). The UI and orchestration read those flags and never branch on a provider's name.

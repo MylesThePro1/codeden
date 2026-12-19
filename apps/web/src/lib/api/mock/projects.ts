@@ -10,6 +10,8 @@ type MockProjectApi = Pick<
   | "createProject"
   | "updateProject"
   | "storage"
+  | "measureStorage"
+  | "cancelStorageMeasure"
   | "workspaceAction"
   | "moveWorkspaces"
   | "boxAccount"
@@ -23,6 +25,18 @@ type MockProjectApi = Pick<
 
 const NOT_GITHUB =
   "Docker sandboxes need a GitHub project: each container clones the repository from GitHub";
+
+const emptyStorageReport = () => ({
+  rows: [],
+  freeBytes: 0,
+  databaseBytes: 0,
+  branches: 0,
+  checkpoints: 0,
+  unknown: [],
+  trashBytes: 0,
+  artifactBytes: 0,
+  usage: [],
+});
 
 /** `owner/repo` from a GitHub clone URL (`https://github.com/o/r(.git)`, `git@github.com:o/r`). */
 function githubFrom(url: string): { owner: string; repo: string } | null {
@@ -157,6 +171,11 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
                   defaultBranch: "main",
                 }
               : null,
+            forge: github
+              ? { kind: "github", owner: github.owner, repo: github.repo }
+              : bitbucket
+                ? { kind: "bitbucket", workspace: bitbucket.workspace, repo: bitbucket.repo }
+                : null,
             bitbucket: bitbucket
               ? {
                   workspace: bitbucket.workspace,
@@ -177,17 +196,13 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
     },
 
     async storage() {
-      return {
-        rows: [],
-        freeBytes: 0,
-        databaseBytes: 0,
-        branches: 0,
-        checkpoints: 0,
-        unknown: [],
-        trashBytes: 0,
-        artifactBytes: 0,
-        usage: [],
-      };
+      return emptyStorageReport();
+    },
+    async measureStorage() {
+      return emptyStorageReport();
+    },
+    async cancelStorageMeasure() {
+      return { cancelled: false };
     },
     async boxAccount() {
       throw new Error("Connect to your CodeDen server to manage accounts.");

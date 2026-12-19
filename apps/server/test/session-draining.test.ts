@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import type { RunnerCommandName, RunnerCommandOf, UserInput } from "@codeden/contracts";
+import {
+  type RunnerCommandName,
+  type RunnerCommandOf,
+  Settings,
+  type UserInput,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpTokenStore } from "../src/mcp/tokens";
 import { RunnerCommandError } from "../src/runner/client";
@@ -76,7 +81,7 @@ beforeEach(() => {
     store: env.store,
     repo: env.repo,
     sessions,
-    settings: {} as SettingsStore,
+    settings: { get: () => Settings.parse({}) } as SettingsStore,
     utility: {} as UtilityService,
     tokens,
   });

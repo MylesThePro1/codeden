@@ -8,6 +8,7 @@ import type {
 } from "@codeden/contracts";
 import { ProviderSessionError } from "../adapter";
 import { explicitModel } from "../util/model";
+import { type OpenCodeClient, OpenCodeHttpError } from "./client";
 import { pluginConfigPath } from "./plugin";
 import type { OcModelRef, OcPermissionRule } from "./protocol";
 import { routerProviderConfig } from "./routers";
@@ -34,6 +35,67 @@ export function openCodeConfig(opts: {
 /** MCP server names become tool-name prefixes (`<server>_<tool>`); keep them simple. */
 export function mcpName(name: string): string {
   return name.replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
+/** The `location[directory]` query OpenCode's location-scoped routes take. */
+export function locationQuery(directory: string): string {
+  return `location[directory]=${encodeURIComponent(directory)}`;
+}
+
+/**
+ * A session's MCP server as OpenCode's runtime MCP route takes it
+ * (`PUT /api/experimental/mcp/:name?location[directory]=…`). Registering it for the
+ * session's own directory keeps one session's server and bearer token out of the others'
+ * reach on a shared server.
+ */
+export function runtimeMcpConfig(server: McpServerConfig): Record<string, unknown> {
+  if (server.transport === "http") {
+    return {
+      type: "remote",
+      url: server.url,
+      ...(server.headers ? { headers: server.headers } : {}),
+      oauth: false,
+      codemode: false,
+      ...(server.toolTimeoutSec ? { timeout: { execution: server.toolTimeoutSec * 1000 } } : {}),
+    };
+  }
+  return {
+    type: "local",
+    command: [server.command, ...server.args],
+    ...(server.env ? { environment: server.env } : {}),
+    codemode: false,
+  };
+}
+
+/**
+ * Register a session's MCP servers on its OpenCode server, at the session's directory. A
+ * shared server has none in its process config (they would be every session's), so each
+ * session adds its own after opening.
+ */
+export async function registerSessionMcp(
+  client: OpenCodeClient,
+  directory: string,
+  servers: readonly McpServerConfig[],
+): Promise<void> {
+  for (const server of servers) {
+    await client.put(
+      `/api/experimental/mcp/${encodeURIComponent(mcpName(server.name))}?${locationQuery(directory)}`,
+      { config: runtimeMcpConfig(server) },
+    );
+  }
+}
+
+/**
+ * Whether an MCP registration failed because this OpenCode has no runtime MCP route (an
+ * older version): the session then falls back to a private server with its MCP servers in
+ * the process config. A 404 for an unknown location is not that.
+ */
+export function isMissingMcpRoute(error: unknown): boolean {
+  if (!(error instanceof OpenCodeHttpError)) return false;
+  if (error.status === 405) return true;
+  if (error.status !== 404) return false;
+  const tag = (error.body as { _tag?: unknown } | undefined)?._tag;
+  return tag !== "LocationNotFoundError";
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   type InboxItem,
   isFactorySession,
   type RawEventEnvelope,
+  type RunnerCommandResult,
   type Session,
   type SessionStatus,
   type Settings,
@@ -116,6 +117,23 @@ const TRANSIENT = new Set([
   "git_timeout",
   "runner_unavailable",
   "draining",
+  // The checkout moved under the release (a late write, a branch update): the next run can
+  // find it settled, unlike a refusal of what it found.
+  "workspace_changed",
+]);
+/**
+ * Runner refusals a retry can't clear by itself: the inspection found ignored files nobody
+ * declared disposable, a moved branch with unpushed commits or tracked changes, hidden git
+ * state; or the checkout is locked or no longer a worktree. One run records the real reason,
+ * the sweep stops, and the inbox asks for a fix, a release or a cancel (#128's bound, spent
+ * once instead of three times on the same deterministic failure).
+ */
+const PERMANENT = new Set([
+  "workspace_protected",
+  "not_a_worktree",
+  "worktree_locked",
+  "path_exists",
+  "not_a_repo",
 ]);
 /** Sessions that may be using their worktree right now; never cleaned up. */
 const IN_USE: ReadonlySet<SessionStatus> = new Set(ACTIVE_SESSION_STATUSES);
@@ -137,7 +155,12 @@ export function cleanupDue(session: Session, now: Date, settings: Settings["work
   // after the user cancelled it or the worktree was deliberately kept (#128); a manual retry
   // (archive/storage) resets this state.
   const failing = session.workspace?.cleanup;
-  if (failing?.cancelled || failing?.kept || (failing?.attempts ?? 0) >= REMOVAL_MAX_RUNS)
+  if (
+    failing?.cancelled ||
+    failing?.kept ||
+    failing?.permanent ||
+    (failing?.attempts ?? 0) >= REMOVAL_MAX_RUNS
+  )
     return false;
   if (failing?.nextRetryAt && now.getTime() < Date.parse(failing.nextRetryAt)) return false;
   if (session.archivedAt) return true;
@@ -391,12 +414,18 @@ export class WorktreeCleanup {
     const before = this.deps.repo.get(id);
     const attempts = before.workspace?.cleanup?.attempts ?? 0;
     const lastError = before.workspace?.cleanup?.lastError;
+    const permanent = before.workspace?.cleanup?.permanent;
     this.writeQuietly(`cancel removal retries for ${id}`, () =>
       this.deps.repo.workspaceUpdate([id], (s) => ({
         ...s,
         workspace: {
           ...s.workspace,
-          cleanup: { attempts, ...(lastError ? { lastError } : {}), cancelled: true },
+          cleanup: {
+            attempts,
+            ...(lastError ? { lastError } : {}),
+            ...(permanent ? { permanent } : {}),
+            cancelled: true,
+          },
         },
       })),
     );
@@ -477,6 +506,8 @@ export class WorktreeCleanup {
       if (failing?.cancelled)
         return outcome("failed", failing.lastError ?? "Removal cancelled by the user");
       if (failing?.kept) return outcome("failed", failing.kept);
+      if (failing?.permanent)
+        return outcome("failed", failing.lastError ?? "Worktree removal failed");
       if ((failing?.attempts ?? 0) >= REMOVAL_MAX_RUNS)
         return outcome("failed", failing?.lastError ?? "Worktree removal failed");
       if (failing?.nextRetryAt && this.now().getTime() < Date.parse(failing.nextRetryAt))
@@ -492,7 +523,10 @@ export class WorktreeCleanup {
         // An explicit keep, not a failure: say why and stop re-inspecting it every sweep.
         this.recordKeep(id, attempt.message ?? "The worktree was kept");
       }
-      const result = attempt.status === "removed" ? "Workspace released" : attempt.message;
+      // A removed workspace keeps the notes it was released with (a drifted branch's reason,
+      // a failed cleanup) in the history, not just a bare "released".
+      const result =
+        attempt.status === "removed" ? (attempt.message ?? "Workspace released") : attempt.message;
       const history = this.deps.repo.get(id).workspace?.attempts ?? [];
       if (result && history[0]?.result !== result)
         this.writeQuietly(`record removal outcome for ${id}`, () =>
@@ -535,9 +569,13 @@ export class WorktreeCleanup {
         }
         const message = errorMessage(error);
         this.deps.log?.(`worktree cleanup: could not remove ${session.worktreePath}: ${message}`);
+        // A deterministic refusal (a moved branch with unpushed work, ignored files nobody
+        // declared disposable, a lock) spends one run, not the whole bound: the same retry
+        // would fail the same way and only grow the history.
+        const permanent = PERMANENT.has(runnerErrorCode(error) ?? "");
         const attempts = baseAttempts + 1;
         const nextRetryAt =
-          attempts < REMOVAL_MAX_RUNS
+          !permanent && attempts < REMOVAL_MAX_RUNS
             ? new Date(this.now().getTime() + this.retryDelay(attempts)).toISOString()
             : undefined;
         this.writeQuietly(`record failed removal for ${id}`, () =>
@@ -549,11 +587,17 @@ export class WorktreeCleanup {
                 attempts,
                 ...(nextRetryAt ? { nextRetryAt } : {}),
                 lastError: message,
+                ...(permanent ? { permanent: true } : {}),
               },
             },
           })),
         );
-        this.reportFailure(session, message, { attempts, nextRetryAt, manual: opts.manual });
+        this.reportFailure(session, message, {
+          attempts,
+          nextRetryAt,
+          permanent,
+          manual: opts.manual,
+        });
         return result.outcome;
       }
     } finally {
@@ -613,6 +657,8 @@ export class WorktreeCleanup {
       };
     }
     let discarded = false;
+    let releaseReason: string | undefined;
+    let teardown: RunnerCommandResult<"workspace.remove">["teardown"];
     const { repo } = this.deps;
     const occupants = repo
       .inFolder(session.worktreePath)
@@ -644,12 +690,18 @@ export class WorktreeCleanup {
         REMOVE_TIMEOUT_MS,
       );
       if (check.blocker) {
-        // The runner refused (ignored files it can't vouch for, a locked or redirected
-        // checkout...): a failure with the #148 bound, retry and cancel, so it is visible and
-        // not retried forever (#752).
+        // The runner refused (ignored files it can't vouch for, a moved branch with unpushed
+        // work, a locked or redirected checkout...): a visible failure with the #128 bound,
+        // retry and cancel. Its code makes it permanent, so it is not retried three times.
         return {
           outcome: outcome("failed", check.blocker),
-          failure: { session, error: new Error(check.blocker) },
+          failure: {
+            session,
+            error: Object.assign(new Error(check.blocker), {
+              code: "workspace_protected",
+              ...(check.blockerCode ? { blockerCode: check.blockerCode } : {}),
+            }),
+          },
         };
       }
       if (!opts.force && !check.recovery)
@@ -685,6 +737,8 @@ export class WorktreeCleanup {
         REMOVE_TIMEOUT_MS,
       );
       discarded = result.discardedChanges === true;
+      releaseReason = check.releaseReason;
+      teardown = result.teardown;
     } catch (error) {
       if (repo.get(id).workspace?.releasing) await this.reconcile(repo.get(id));
       const message = errorMessage(error);
@@ -705,7 +759,20 @@ export class WorktreeCleanup {
     this.forced.delete(id);
     this.clearFailure(id);
     this.deps.log?.(`worktree cleanup: removed ${session.worktreePath}`);
-    return done(outcome("removed", discarded ? "Its uncommitted changes were discarded" : null));
+    const failed = (teardown ?? []).filter((step) => !step.ok);
+    const notes = [
+      discarded ? "Its uncommitted changes were discarded" : null,
+      releaseReason ? `Released: ${releaseReason}` : null,
+      failed.length > 0
+        ? `Cleanup failed: ${failed
+            .map(
+              (step) =>
+                `\`${step.command}\`${step.exitCode === null ? " was killed" : ` exited ${step.exitCode}`}`,
+            )
+            .join(", ")}`
+        : null,
+    ].filter((note): note is string => note !== null);
+    return done(outcome("removed", notes.length > 0 ? notes.join(". ") : null));
   }
 
   /** The jittered wait before the next automatic run, after `attempts` failed runs (#175). */
@@ -727,7 +794,8 @@ export class WorktreeCleanup {
   private deferSaturated(id: string): void {
     const now = this.now();
     const cleanup = this.deps.repo.get(id).workspace?.cleanup;
-    if (cleanup?.cancelled || (cleanup?.attempts ?? 0) >= REMOVAL_MAX_RUNS) return;
+    if (cleanup?.cancelled || cleanup?.permanent || (cleanup?.attempts ?? 0) >= REMOVAL_MAX_RUNS)
+      return;
     if (cleanup?.nextRetryAt && Date.parse(cleanup.nextRetryAt) > now.getTime()) return;
     const nextRetryAt = new Date(
       now.getTime() + (this.deps.saturationDeferMs ?? SATURATION_DEFER_MS),
@@ -965,18 +1033,25 @@ export class WorktreeCleanup {
   private reportFailure(
     session: Session,
     message: string,
-    state: { attempts: number; nextRetryAt?: string; manual?: boolean },
+    state: { attempts: number; nextRetryAt?: string; permanent?: boolean; manual?: boolean },
   ): void {
-    const schedule = state.nextRetryAt
-      ? `CodeDen will try again at ${state.nextRetryAt} unless you cancel it below.`
-      : `Automatic retries have stopped after ${state.attempts} attempt${state.attempts === 1 ? "" : "s"}.`;
+    const schedule = state.permanent
+      ? "Retrying won't clear this: fix what the message names (or move the files out), then Retry now. Release anyway deletes the worktree as it is, and Cancel stops automatic retries."
+      : state.nextRetryAt
+        ? `CodeDen will try again at ${state.nextRetryAt} unless you cancel it below.`
+        : `Automatic retries have stopped after ${state.attempts} attempt${state.attempts === 1 ? "" : "s"}.`;
     this.putCleanupItem(
       session,
       {
         title: `Couldn't remove the worktree: ${session.title ?? session.purpose}`,
-        body: `${message}\n\nAttempt ${state.attempts} of ${REMOVAL_MAX_RUNS} failed. ${schedule} Use Retry now to try again immediately, or Cancel to stop automatic retries.`,
+        body: `${message}\n\n${
+          state.permanent
+            ? schedule
+            : `Attempt ${state.attempts} of ${REMOVAL_MAX_RUNS} failed. ${schedule} Use Retry now to try again immediately, or Cancel to stop automatic retries.`
+        }`,
         notify: "failure",
         attempts: state.attempts,
+        permanent: state.permanent,
       },
       { reopenDismissed: state.manual === true },
     );
@@ -990,6 +1065,7 @@ export class WorktreeCleanup {
       body: string;
       notify: "failure" | "needs_you";
       attempts?: number;
+      permanent?: boolean;
     },
     opts: { reopenDismissed?: boolean } = {},
   ): void {
@@ -997,7 +1073,7 @@ export class WorktreeCleanup {
     if (!inbox) return;
     const id = cleanupInboxId(session.id);
     const existing = inbox.find(id);
-    const { title, body, notify, attempts } = item;
+    const { title, body, notify, attempts, permanent } = item;
     if (
       (existing?.status === "dismissed" && !opts.reopenDismissed) ||
       (existing?.status === "open" &&
@@ -1024,6 +1100,7 @@ export class WorktreeCleanup {
       pr: session.pr,
       automationRunId: session.automationRunId,
       ...(attempts !== undefined ? { attempts } : {}),
+      ...(permanent ? { permanent: true } : {}),
       createdAt: existing?.status === "open" ? existing.createdAt : now,
       updatedAt: now,
       resolvedAt: null,

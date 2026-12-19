@@ -33,7 +33,7 @@ const TOKENS = Buffer.from([..." ,.!?həlˈOwɜɹdðɪb"].map((c, i) => `${c} ${
 /** A fake Kokoro that records calls and returns 0.1 s of samples per sentence. */
 function fakeKokoro(calls: string[], opts: { delayMs?: number } = {}): LoadKokoro {
   return async (load) => {
-    calls.push(`load:${load.modelPath.split(/[\\/]/).pop()}:${load.threads}`);
+    calls.push(`load:${load.modelPath.split(/[\\/]/).pop()}:${load.threads}:${load.provider}`);
     return {
       sampleRate: 24_000,
       async generate(phonemes, { speakerId, speed }) {
@@ -105,7 +105,9 @@ describe("local Kokoro service", () => {
       onnx: filePin("model.int8.onnx", "/int8.onnx"),
     },
   ];
-  const service = (over: { runtime?: TtsRuntimePin; delayMs?: number; idleMs?: number } = {}) => {
+  const service = (
+    over: { runtime?: TtsRuntimePin; delayMs?: number; idleMs?: number; load?: LoadKokoro } = {},
+  ) => {
     const settings = new SettingsStore(join(dir, "settings.json"));
     const svc = new LocalTtsService({
       runtimeDir: join(dir, "deps", "tts"),
@@ -117,7 +119,7 @@ describe("local Kokoro service", () => {
       sharedFiles: ["voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-gb-en.txt"].map((f) =>
         filePin(f),
       ),
-      loadKokoro: fakeKokoro(calls, { delayMs: over.delayMs }),
+      loadKokoro: over.load ?? fakeKokoro(calls, { delayMs: over.delayMs }),
       idleUnloadMs: over.idleMs ?? 60_000,
     });
     return { svc, settings };
@@ -270,7 +272,7 @@ describe("local Kokoro service", () => {
     expect(frames[0]?.length).toBe(4 + 4_800);
     expect(view.getInt16(4, true)).toBe(Math.round(0.5 * 32767));
     expect(calls).toEqual([
-      "load:model.onnx:4",
+      "load:model.onnx:4:cpu",
       "gen:21:1.25:həlˈO wˈɜɹld.",
       "gen:21:1.25:ðə bˈɪld!",
     ]);
@@ -292,6 +294,27 @@ describe("local Kokoro service", () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(calls.at(-1)).toBe("release");
     expect(svc.status().loaded).toBeNull();
+  });
+
+  it("tries the graphics card when asked, and falls back to the CPU", async () => {
+    const providers: string[] = [];
+    const { svc, settings } = service({
+      load: async (opts) => {
+        providers.push(opts.provider);
+        if (opts.provider !== "cpu") throw new Error("no CUDA provider");
+        return {
+          sampleRate: 24_000,
+          generate: async () => new Float32Array(2_400).fill(0.5),
+          release: async () => {},
+        };
+      },
+    });
+    settings.update({ voice: { readAloud: { local: { gpu: true } } } });
+    svc.download("kokoro-v1.0");
+    await svc.settled();
+    const frames = await collect(svc.synthesize({ text: "Hello." }));
+    expect(providers).toEqual(["cuda", "cpu"]);
+    expect(frames).toHaveLength(1);
   });
 
   it("frees the loaded model before deleting it", async () => {

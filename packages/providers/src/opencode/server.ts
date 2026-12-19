@@ -86,9 +86,10 @@ export interface OpenCodeServerOptions {
 }
 
 /**
- * One private `opencode serve --stdio` (§7.2). It listens on a random 127.0.0.1 port with a
- * per-process password, prints `{"url": ...}` on stdout, and exits when its stdin closes, so it
- * never outlives the runner, even when the runner is killed.
+ * One `opencode serve --stdio` (§7.2), shared by the sessions of a runner whose start settings
+ * match (`OpenCodeServerPool`). It listens on a random 127.0.0.1 port with a per-process
+ * password, prints `{"url": ...}` on stdout, and exits when its stdin closes, so it never
+ * outlives the runner, even when the runner is killed.
  */
 export class OpenCodeServer {
   private exitedFlag = false;
