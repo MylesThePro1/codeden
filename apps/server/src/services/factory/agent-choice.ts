@@ -115,6 +115,10 @@ export interface BuilderChoice {
   routedLabel: string | null;
   /** What to tell the user when a routed builder couldn't run and the build fell back. */
   notice: string | null;
+  /** The model fallback that ran instead of the asked one, when it couldn't. */
+  fallback: ModelFallback | null;
+  /** The asked model is gone and nothing else can run: the item fails with this. */
+  failure: string | null;
 }
 
 /**
@@ -134,24 +138,42 @@ export async function chooseBuilderForItem(
   const labels = await trustedIssueLabels(ctx, item);
   const wanted = builderWanted(item, tuning, labels);
   const choice = chooseAgent(ctx, project, wanted, what, trustedBuilder);
-  if (!wanted.labelRule) return { choice, wanted, routedLabel: null, notice: null };
-  const routed =
-    !("waiting" in choice) &&
-    choice.provider === wanted.provider &&
-    (wanted.model === null || choice.model === wanted.model);
-  if (routed) return { choice, wanted, routedLabel: wanted.labelRule, notice: null };
-  const fallbackWanted = builderWanted(item, tuning, []);
-  const fallback = chooseAgent(ctx, project, fallbackWanted, what, trustedBuilder);
-  if ("waiting" in fallback)
-    return { choice: fallback, wanted: fallbackWanted, routedLabel: null, notice: null };
-  const name = (w: AgentWanted, c: AgentChoice) =>
-    `${ctx.sessions.displayName(c.provider)} (${c.model ?? w.model ?? "its default model"})`;
-  const asked = `${ctx.sessions.displayName(wanted.provider)} (${wanted.model ?? "its default model"})`;
+  let next: Omit<BuilderChoice, "fallback" | "failure">;
+  if (!wanted.labelRule) {
+    next = { choice, wanted, routedLabel: null, notice: null };
+  } else {
+    const routed =
+      !("waiting" in choice) &&
+      choice.provider === wanted.provider &&
+      (wanted.model === null || choice.model === wanted.model);
+    if (routed) {
+      next = { choice, wanted, routedLabel: wanted.labelRule, notice: null };
+    } else {
+      const fallbackWanted = builderWanted(item, tuning, []);
+      const fallback = chooseAgent(ctx, project, fallbackWanted, what, trustedBuilder);
+      if ("waiting" in fallback) {
+        next = { choice: fallback, wanted: fallbackWanted, routedLabel: null, notice: null };
+      } else {
+        const name = (w: AgentWanted, c: AgentChoice) =>
+          `${ctx.sessions.displayName(c.provider)} (${c.model ?? w.model ?? "its default model"})`;
+        const asked = `${ctx.sessions.displayName(wanted.provider)} (${wanted.model ?? "its default model"})`;
+        next = {
+          choice: fallback,
+          wanted: fallbackWanted,
+          routedLabel: null,
+          notice: `Label “${wanted.labelRule}” routes to ${asked}, which can't run now: building on ${name(fallbackWanted, fallback)} instead`,
+        };
+      }
+    }
+  }
+  // Last check before dispatch: a saved model the provider no longer offers must never start a
+  // session that dies on "Model unavailable". The choice above is kept whenever it can run.
+  const resolved = resolveAgentChoice(ctx, project, next.choice, what);
   return {
-    choice: fallback,
-    wanted: fallbackWanted,
-    routedLabel: null,
-    notice: `Label “${wanted.labelRule}” routes to ${asked}, which can't run now: building on ${name(fallbackWanted, fallback)} instead`,
+    ...next,
+    choice: resolved.choice,
+    fallback: resolved.fallback,
+    failure: resolved.failure,
   };
 }
 
@@ -275,7 +297,8 @@ function noProviderWaiting(
  * The provider and model to start on: the wanted ones (with the wanted effort) when that provider
  * is available (offered by the runner, not backed off); otherwise another available provider
  * (the project's, then the agent default, then any), with its default model and effort. `auto`
- * stays `auto` while every provider is available. Nothing available: it waits, naming the
+ * is resolved to a checked provider and model too (a warm one first), never left to the provider:
+ * its own default can be a model it no longer serves. Nothing available: it waits, naming the
  * configured provider/model, why each loaded one can't run and the setting to change (`what`
  * naming the work); the loop re-checks every tick, so a provider that loads or signs in is
  * picked up without anything external changing.
@@ -328,7 +351,6 @@ export function chooseAgent(
   ];
   const turn = targets.length > 1 ? (wanted.turn ?? 0) % targets.length : 0;
   const ordered = [...targets.slice(turn), ...targets.slice(0, turn)];
-  const wantedModel = chosen ? pickModel(ctx, project, wanted.provider, wanted.model) : null;
   for (const target of ordered) {
     if (target.provider === "auto" || !available.includes(target.provider)) continue;
     const model = pickModel(ctx, project, target.provider, target.model);
@@ -347,26 +369,16 @@ export function chooseAgent(
     };
   }
   const warm = slots.find((s) => s.warm && !s.reason);
-  if (!chosen && warm && modelAllowed(project, ctx.sessions.provider(warm.id), null))
-    return { provider: warm.id, model: null, effort: null };
+  if (!chosen && warm) {
+    const model = pickModel(ctx, project, warm.id, null);
+    if (model !== "none" && modelAllowed(project, ctx.sessions.provider(warm.id), model))
+      return { provider: warm.id, model, effort: null };
+  }
   // A provider the runner doesn't offer must not read as available: starting on it fails every
   // tick and never reaches the fallback below, deadlocking the queue (#58). With nothing offered
-  // yet, the wait below re-checks next tick instead.
-  const offered = chosen ? registered.includes(wanted.provider) : registered.length > 0;
-  if (
-    offered &&
-    blocked.length === 0 &&
-    providers.length === available.length &&
-    wantedModel !== "none" &&
-    (!chosen || modelAllowed(project, ctx.sessions.provider(wanted.provider), wanted.model))
-  ) {
-    return {
-      provider: wanted.provider,
-      model: chosen ? wanted.model : null,
-      speed: chosen ? wanted.speed : undefined,
-      effort: chosen ? (wanted.effort ?? null) : null,
-    };
-  }
+  // yet, the wait below re-checks next tick instead. A provider is always named, even under
+  // `auto`: leaving the model to the provider lets it pick its own default, which can be a
+  // model it no longer serves ("Model unavailable" that never recovers).
   if (available.length === 0) {
     return { waiting: noProviderWaiting(ctx, wanted, what, blocked, registered) };
   }
@@ -389,6 +401,160 @@ export function chooseAgent(
       : "";
   return {
     waiting: `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`,
+  };
+}
+
+/** One model checked against the provider's registry before a factory session starts. */
+interface DispatchModel {
+  /** The listed model to start on; the provider's default is resolved to its entry. */
+  model: string | null;
+  /** The concrete model the ask meant (null: the provider's default isn't known). */
+  intended: string | null;
+  /** Why it can't run; null when it can. */
+  reason: string | null;
+  /** The ask names a model the provider doesn't offer: a config problem, not a limit. */
+  gone: boolean;
+}
+
+/**
+ * `provider`/`model` as a start can use it. A null model (or `default`) is resolved to a listed
+ * model, so the provider never picks its own default - the one that can be a model it no longer
+ * serves. A model the provider lists is kept as asked; one it doesn't is gone, unless the user
+ * added it as a custom model or the provider hasn't listed anything yet (nothing to judge).
+ */
+function dispatchModel(
+  ctx: FactoryContext,
+  project: Project,
+  provider: string,
+  asked: string | null,
+): DispatchModel {
+  const model = asked === DEFAULT_MODEL_ID ? null : asked;
+  const info = ctx.sessions.provider(provider);
+  const models = ctx.sessions.models(provider);
+  const name = ctx.sessions.displayName(provider);
+  const why = (id: string | null) => ctx.sessions.modelUnavailable(provider, id);
+  const policy = (id: string | null) =>
+    modelAllowed(project, info, id)
+      ? null
+      : `${name}: may train on what it is sent, and the project blocks that`;
+  const say = (id: string | null) => {
+    const u = why(id);
+    return u ? `${name}: ${u.reason}` : policy(id);
+  };
+  if (models.length === 0) {
+    return { model, intended: model, reason: say(model), gone: false };
+  }
+  if (model === null) {
+    const fallback = findModel(info, null);
+    // The "default" entry is the provider's own choice, not a model to pin.
+    const intended = fallback && fallback.id !== DEFAULT_MODEL_ID ? fallback.id : null;
+    const first = [...(intended ? [intended] : []), ...models.map((m) => m.id)]
+      .filter((id) => id !== DEFAULT_MODEL_ID)
+      .find((id) => !why(id) && modelAllowed(project, info, id));
+    if (first && (intended === null || first === intended))
+      return { model: first, intended, reason: null, gone: false };
+    if (first)
+      return {
+        model: first,
+        intended,
+        reason: `${name}: its default model "${intended}" is unavailable`,
+        gone: false,
+      };
+    return {
+      model: intended,
+      intended,
+      reason: say(intended) ?? `${name}: every model is unavailable`,
+      gone: false,
+    };
+  }
+  if (
+    findModel(info, model) ||
+    (ctx.settings.get().models.custom[provider] ?? []).some((m) => m.id === model)
+  ) {
+    return { model, intended: model, reason: say(model), gone: false };
+  }
+  return {
+    model,
+    intended: model,
+    reason: `${name} doesn't list the model "${model}" any more`,
+    gone: true,
+  };
+}
+
+/** A start that had to run on another model than the one asked for. */
+export interface ModelFallback {
+  /** The model asked for, as people read it: `OpenCode (opencode-go/muse-ember-1.1-free)`. */
+  asked: string;
+  /** Where the work runs instead. */
+  used: string;
+  /** Why the asked one can't run. */
+  reason: string;
+}
+
+/** A choice checked against the registry, with what happened when it couldn't run. */
+export interface ResolvedAgentChoice {
+  choice: AgentChoice | AgentWait;
+  fallback: ModelFallback | null;
+  /**
+   * The asked model is gone (not a limit) and no fallback can run: the work fails with this
+   * instead of starting a session that dies on "Model unavailable" every tick.
+   */
+  failure: string | null;
+}
+
+/**
+ * The choice to dispatch, checked against the provider's model registry: the asked one as is
+ * when it can run (never silently swapped), else the project's default provider/model, else the
+ * first ready provider's default, with a warning for the item. When nothing can run it waits -
+ * or, for a model the provider doesn't offer at all, fails with a reason that names the setting.
+ */
+export function resolveAgentChoice(
+  ctx: FactoryContext,
+  project: Project,
+  asked: AgentChoice | AgentWait,
+  what: string,
+): ResolvedAgentChoice {
+  if ("waiting" in asked) return { choice: asked, fallback: null, failure: null };
+  const first = dispatchModel(ctx, project, asked.provider, asked.model);
+  if (!first.reason) {
+    if (first.model === asked.model) return { choice: asked, fallback: null, failure: null };
+    // The provider's default, named: the same model it would pick, pinned so it can't drift.
+    return { choice: { ...asked, model: first.model }, fallback: null, failure: null };
+  }
+  const name = (provider: string, model: string | null) =>
+    model ? `${ctx.sessions.displayName(provider)} (${model})` : ctx.sessions.displayName(provider);
+  const ready = ctx.sessions.providers(project.id);
+  const targets: Array<{ provider: string; model: string | null }> = [];
+  if (project.defaultProvider) {
+    targets.push({ provider: project.defaultProvider, model: project.defaultModel ?? null });
+  }
+  for (const id of ready) targets.push({ provider: id, model: null });
+  for (const target of targets) {
+    if (!ready.includes(target.provider)) continue;
+    const next = dispatchModel(ctx, project, target.provider, target.model);
+    if (next.reason) continue;
+    const used = name(target.provider, next.model);
+    return {
+      choice: { provider: target.provider, model: next.model, effort: null },
+      fallback: {
+        asked: name(asked.provider, first.intended ?? asked.model),
+        used,
+        reason: first.reason,
+      },
+      failure: null,
+    };
+  }
+  const hint = settingHint(what);
+  if (first.gone) {
+    const failure = `No model available for ${what}: ${first.reason}, and no other model can run now. Change it in ${hint}.`;
+    return { choice: { waiting: failure }, fallback: null, failure };
+  }
+  return {
+    choice: {
+      waiting: `Waiting: ${first.reason}. Re-checked every tick; change it in ${hint} if that is wrong.`,
+    },
+    fallback: null,
+    failure: null,
   };
 }
 
@@ -484,7 +650,7 @@ export function needsFreshSession(
 }
 
 /** The model id that stands for "the provider's default model", like no model at all. */
-const DEFAULT_MODEL_ID = "default";
+export const DEFAULT_MODEL_ID = "default";
 
 /** Lowercase words of an id or a name: `claude-opus-5-5` and `Opus 5.5` → `claude opus 5 5`. */
 const words = (s: string) =>

@@ -84,35 +84,52 @@ export class SessionRecovery {
       );
     };
     let hosted = await this.hostedSessions(runner);
-    if (!hosted) return;
-    // Sessions that ended (completed, failed or stopped) before approvals expired on
-    // session end can still hold a prompt nobody can answer (#29): clear those whatever
-    // runner hosts them, so an upgrade restart needs no manual dismiss.
-    const expired = repo.expireEndedSessionRequests();
-    if (expired > 0)
-      this.deps.log?.(`recovery: expired ${expired} open request(s) of ended sessions`);
-    for (const id of candidates) {
-      if (!stillCutOff(id)) continue;
-      // Resuming the candidates before this one took a while, and the session may have come
-      // back by another path meanwhile: ask the runner again what it hosts now.
-      hosted ??= await this.hostedSessions(runner);
-      if (!hosted) return;
-      if (hosted.has(id) || !stillCutOff(id)) continue;
-      // A runner that died without a word left its turns and approvals open: close them
-      // first, so a dead approval can't keep the resumed session waiting.
-      repo.closeOrphanedTurns(id);
-      const session = repo.find(id)?.session;
-      if (!session || !isCutOff(session.status)) continue;
-      if (lastCompaction(repo, session)) {
-        this.settleCompaction(session);
-        continue;
+    if (hosted) {
+      // Sessions that ended (completed, failed or stopped) before approvals expired on
+      // session end can still hold a prompt nobody can answer (#29): clear those whatever
+      // runner hosts them, so an upgrade restart needs no manual dismiss.
+      const expired = repo.expireEndedSessionRequests();
+      if (expired > 0)
+        this.deps.log?.(`recovery: expired ${expired} open request(s) of ended sessions`);
+      for (const id of candidates) {
+        if (!stillCutOff(id)) continue;
+        // Resuming the candidates before this one took a while, and the session may have come
+        // back by another path meanwhile: ask the runner again what it hosts now.
+        hosted ??= await this.hostedSessions(runner);
+        if (!hosted) break;
+        if (hosted.has(id) || !stillCutOff(id)) continue;
+        // A runner that died without a word left its turns and approvals open: close them
+        // first, so a dead approval can't keep the resumed session waiting.
+        repo.closeOrphanedTurns(id);
+        const session = repo.find(id)?.session;
+        if (!session || !isCutOff(session.status)) continue;
+        if (lastCompaction(repo, session)) {
+          this.settleCompaction(session);
+          continue;
+        }
+        await this.resume(session, runner.providers());
+        hosted = undefined;
       }
-      await this.resume(session, runner.providers());
-      hosted = undefined;
     }
 
     sessions.releaseOutboxes(onThisRunner);
     for (const id of sessions.sessionsWithQueuedMessages().filter(onThisRunner)) {
+      const session = repo.find(id)?.session;
+      // The server says a turn runs but the runner has none (a lost turn end): close it, so
+      // the queue goes instead of waiting for an end that never comes. A turn really running
+      // is left alone; its end delivers the queue.
+      if (hosted && session && (session.status === "running" || session.status === "waiting")) {
+        const state = hosted.get(id);
+        if (!state || state === "idle" || state === "suspended" || state === "closing") {
+          this.deps.log?.(
+            `recovery: session ${id} has queued messages but no running turn (${state ?? "not hosted"}); closing it`,
+          );
+          repo.closeOrphanedTurns(id);
+          repo.update(id, (s) =>
+            s.status === "running" || s.status === "waiting" ? { ...s, status: "idle" } : s,
+          );
+        }
+      }
       await sessions.flushOutbox(id).catch(() => undefined);
     }
 
@@ -148,11 +165,13 @@ export class SessionRecovery {
     });
   }
 
-  /** The sessions the runner hosts right now; undefined (and logged) when it can't say. */
-  private async hostedSessions(runner: RunnerPort): Promise<Set<string> | undefined> {
+  /** The sessions the runner hosts right now and their states; undefined (and logged) when it can't say. */
+  private async hostedSessions(
+    runner: RunnerPort,
+  ): Promise<Map<string, "idle" | "running" | "closing" | "suspended"> | undefined> {
     try {
       const status = await runner.request({ name: "runner.status" }, 10_000);
-      return new Set(status.sessions.map((s) => s.sessionId));
+      return new Map(status.sessions.map((s) => [s.sessionId, s.state]));
     } catch (error) {
       this.deps.log?.(`recovery: runner status failed: ${errorMessage(error)}`);
       return undefined;

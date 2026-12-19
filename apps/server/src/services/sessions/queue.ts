@@ -1,7 +1,13 @@
-import type { ProviderInfo, QueuedMessage, SendQueuedNowResponse } from "@codeden/contracts";
+import type {
+  ProviderInfo,
+  QueuedMessage,
+  QueuedMessageList,
+  SendQueuedNowResponse,
+} from "@codeden/contracts";
 import { badRequest, conflict, notFound } from "../errors";
 import { type ArtifactLookup, clientInput } from "./client-items";
 import type { Outbox } from "./outbox";
+import { isNoTurnError } from "./outbox-holds";
 import type { SessionRepo } from "./repo";
 import type { SessionService } from "./session-service";
 
@@ -24,10 +30,18 @@ const BUSY = new Set(["running", "waiting"]);
 export class QueueService {
   constructor(private readonly deps: QueueServiceDeps) {}
 
-  /** A session's queued messages as the browser sees them, next first. */
-  list(sessionId: string): QueuedMessage[] {
+  /**
+   * A session's queued messages as the browser sees them, next first, with the hold on their
+   * delivery when there is one. The count, the next message's wait and the reason all come
+   * from this one answer.
+   */
+  list(sessionId: string): QueuedMessageList {
     this.deps.repo.get(sessionId);
-    return this.deps.outbox.list(sessionId).map((m) => this.present(m));
+    const hold = this.deps.sessions.holdInfo(sessionId);
+    return {
+      messages: this.deps.outbox.list(sessionId).map((m) => this.present(m)),
+      ...(hold ? { hold } : {}),
+    };
   }
 
   edit(sessionId: string, messageId: string, text: string): QueuedMessage {
@@ -44,31 +58,57 @@ export class QueueService {
   }
 
   /**
-   * Steer the running turn with a queued message, ahead of its place. Only a running turn
-   * can take it (409 `no_turn` otherwise; the queue sends it next, in order), and only on a
-   * provider that can steer. If the steer fails the message goes back in its place.
+   * Get a queued message moving now:
+   * - no turn running: deliver the queue now, in order;
+   * - a steerable turn running: fold it into that turn (steer);
+   * - a turn running that cannot steer: end it, keeping the queue, so the queue goes next.
+   * A message taken for a steer is out of the queue before anything is awaited, and put back
+   * exactly once if the steer fails: it can never be delivered twice.
    */
   async sendNow(sessionId: string, messageId: string): Promise<SendQueuedNowResponse> {
     const message = this.require(sessionId, messageId);
     const session = this.deps.repo.get(sessionId);
     if (!BUSY.has(session.status)) {
-      // Nudge delivery so an idle session with a waiting queue sends its next message, in order.
-      void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
-      throw conflict("No turn is running: the queue sends this message next", "no_turn");
+      // An idle session drains at once: the head of the queue goes, in order.
+      this.deps.sessions.releaseQueueHold(sessionId);
+      await this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
+      return { status: this.deps.outbox.get(sessionId, messageId) ? "queued" : "sent" };
+    }
+    // A busy status with no turn behind it (a lost turn end): settle it and drain, instead of
+    // steering or interrupting a turn that does not exist.
+    if (this.deps.sessions.settleStaleTurn(sessionId)) {
+      this.deps.sessions.releaseQueueHold(sessionId);
+      await this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
+      return { status: this.deps.outbox.get(sessionId, messageId) ? "queued" : "sent" };
     }
     const canSteer = this.deps.providers(sessionId).find((p) => p.id === session.provider)
       ?.capabilities.steer;
-    if (!canSteer) throw conflict("This provider cannot steer a running turn", "unsupported");
-    // Taken out before anything is awaited: delivery can no longer pick it up.
-    this.deps.outbox.remove(message, "sent");
-    try {
-      await this.deps.sessions.steer(sessionId, message.input);
-      return { status: "steered" };
-    } catch (error) {
-      this.deps.outbox.restore(message);
-      void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
-      throw error;
+    if (canSteer) {
+      // Taken out before anything is awaited: delivery can no longer pick it up.
+      this.deps.outbox.remove(message, "sent");
+      try {
+        await this.deps.sessions.steer(sessionId, message.input);
+        return { status: "steered" };
+      } catch (error) {
+        this.deps.outbox.restore(message);
+        // The turn was over after all: settle the status and let the queue go.
+        if (isNoTurnError(error)) {
+          this.deps.sessions.settleStaleTurn(sessionId, true);
+          await this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
+          return { status: this.deps.outbox.get(sessionId, messageId) ? "queued" : "sent" };
+        }
+        void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
+        throw error;
+      }
     }
+    // It stays queued (in order) and the turn's end delivers it: interrupt, never clear.
+    try {
+      await this.deps.sessions.interruptKeepingQueue(sessionId);
+    } catch (error) {
+      if (!isNoTurnError(error)) throw error;
+    }
+    void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
+    return { status: "interrupted" };
   }
 
   /** The queued message, or 409 `already_sent` / 404 when it is no longer queued. */

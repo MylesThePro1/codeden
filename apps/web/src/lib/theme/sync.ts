@@ -1,5 +1,5 @@
 import {
-  type AppearanceSettings,
+  AppearanceSettings,
   type Settings,
   type SettingsPatch,
   type Snapshot,
@@ -25,15 +25,7 @@ export function canonical(a: AppearanceSettings): string {
   ]);
 }
 
-const DEFAULT = canonical({
-  theme: "dark",
-  darkTheme: "codeden-dark",
-  lightTheme: "codeden-light",
-  custom: {
-    dark: { base: "codeden-dark", tokens: {} },
-    light: { base: "codeden-light", tokens: {} },
-  },
-});
+const DEFAULT = canonical(AppearanceSettings.parse({}));
 
 /**
  * What to do with the server's appearance: keep this window's (`push`), take the server's

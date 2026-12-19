@@ -184,6 +184,8 @@ describe("MCP from a sandbox runner, over its link", () => {
       name: "runner.configure",
       mcpUpstreamUrl: null,
       mcpLink: true,
+      // The registered ACP agents ride along (none here).
+      acpAgents: [],
       // The idle-suspension memory reserve rides along (#99).
       idleSuspendMemoryReserveMiB: 4096,
       // The registered ACP agents (#294), none here.

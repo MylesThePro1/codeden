@@ -43,7 +43,15 @@ export function usePullRequestOffer(sessionId: string): PullRequestOffer {
   });
   const latest = useTranscriptsStore(useShallow((s) => latestUserMessage(s.byId[sessionId])));
   const asked = usePrRequestsStore((s) => s.asked[sessionId]);
-  return pullRequestOffer({ session, project, pr, connected, queue, latest, asked });
+  return pullRequestOffer({
+    session,
+    project,
+    pr,
+    connected,
+    queue: queue?.messages,
+    latest,
+    asked,
+  });
 }
 
 /**

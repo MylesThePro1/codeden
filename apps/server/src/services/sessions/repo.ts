@@ -738,6 +738,34 @@ export class SessionRepo {
     return row ? rowToTurn(row) : null;
   }
 
+  /** Whether the session has a turn still open (its start stored, no end yet). */
+  hasRunningTurn(sessionId: string): boolean {
+    const row = this.db
+      .select({ id: turns.id })
+      .from(turns)
+      .where(and(eq(turns.sessionId, sessionId), eq(turns.status, "running")))
+      .limit(1)
+      .get();
+    return row !== undefined;
+  }
+
+  /** Whether an approval or provider question of the session is still open. */
+  hasOpenRequest(sessionId: string): boolean {
+    const row = this.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          eq(items.sessionId, sessionId),
+          inArray(items.kind, ["approval_request", "user_question"]),
+          eq(items.status, "in_progress"),
+        ),
+      )
+      .limit(1)
+      .get();
+    return row !== undefined;
+  }
+
   /** The index of the checkpoint written when a turn ended (§9), or null when there is none. */
   turnCheckpoint(sessionId: string, turnId: string): number | null {
     const row = this.db

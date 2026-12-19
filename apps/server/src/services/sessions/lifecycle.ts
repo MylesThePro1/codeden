@@ -71,11 +71,17 @@ export class SessionLifecycle {
   /** The 30 s sweep of starts that made no progress (#5), separate from the queue drain. */
   private sweepTimer?: NodeJS.Timeout;
   start(): void {
-    // A start that made no progress for 10 minutes explains itself and offers Retry (#5).
-    this.sweepTimer = setInterval(() => this.deps.sessions.sweepStalledStarts(), 30000);
+    // A start that made no progress for 10 minutes explains itself and offers Retry (#5), and
+    // a queued message whose nudge was lost is reconciled instead of waiting forever.
+    this.sweepTimer = setInterval(() => {
+      this.deps.sessions.sweepStalledStarts();
+      void this.deps.sessions.reconcileQueued().catch(() => undefined);
+    }, 30000);
     this.sweepTimer.unref?.();
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
     this.scheduleDrain();
+    // A restart reconciles at once: a message queued before it may wait on a turn that is gone.
+    void this.deps.sessions.reconcileQueued().catch(() => undefined);
   }
 
   stop(): void {
@@ -148,9 +154,17 @@ export class SessionLifecycle {
             }
           });
         }
-        const settled = session.status === "idle" || session.status === "failed";
+        // Settled with messages waiting (a turn ended, never started or was cut off by a
+        // restart): deliver them. An interrupted session is settled too; the queue's own
+        // checks decide whether it can go.
+        const settled =
+          session.status === "idle" ||
+          session.status === "failed" ||
+          session.status === "interrupted";
         if (settled && this.deps.sessions.hasOutbox(session.id)) {
-          setImmediate(() => void this.deps.sessions.flushOutbox(session.id));
+          setImmediate(
+            () => void this.deps.sessions.flushOutbox(session.id).catch(() => undefined),
+          );
         }
         // A turn ended (or never started): pass its shared slot on, outside this notification.
         if (session.role === "agent" && !HOLDING_TURN.has(session.status)) {
