@@ -40,6 +40,7 @@ import type {
   MinecraftToolchainResponse,
   Project,
   ProjectChecksResponse,
+  ProjectDevServerResponse,
   ProjectModelsResponse,
   ProviderHistoryResponse,
   RecordDecisionRequest,
@@ -81,6 +82,7 @@ import type {
   TranscriptSearchKind,
   TranscriptSearchResponse,
   UiServerMessage,
+  UpdateProjectDevServerRequest,
   UpdateProjectRequest,
   UpdateSessionRequest,
   UpdateStatus,
@@ -426,6 +428,16 @@ export interface CodeDenClient {
     snippet: string,
     replaceChecks?: boolean,
   ): Promise<ProjectChecksResponse>;
+  /**
+   * The project's dev server and setup commands from `.codeden/project.json` (§9), with the
+   * folder's suggestion and the file's problems.
+   */
+  getProjectDevServer(projectId: string): Promise<ProjectDevServerResponse>;
+  /** Save them; `expectedSha256` refuses a file changed since it was read. */
+  saveProjectDevServer(
+    projectId: string,
+    request: UpdateProjectDevServerRequest,
+  ): Promise<ProjectDevServerResponse>;
   openTerminal(opts: OpenTerminalOptions): TerminalChannel;
   /** The session browser: live viewer socket, tabs, navigation, dev servers (§12.2). */
   readonly browser: BrowserApi;
