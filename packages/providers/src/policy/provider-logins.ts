@@ -10,7 +10,7 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
 
 /**
  * The agent CLIs' own logins (§11.2, §15): Claude Code's, Codex's, Antigravity CLI's, Gemini CLI's, OpenCode's,
- * Cursor CLI's, Kiro CLI's, Pi's and the GitHub CLI's OAuth tokens and keys, kept as plain files in the user's
+ * Cursor CLI's, Grok Build's, Kiro CLI's, Pi's and the GitHub CLI's OAuth tokens and keys, kept as plain files in the user's
  * home. An agent that reads or copies one can take over the account, so reading, copying,
  * moving, archiving or searching one (or the folder that holds it) asks at every level, Full
  * included. Writing one already asks as a write outside the worktree. Their settings (Codex's
@@ -84,6 +84,7 @@ export function providerLoginFolders(ctx: PathContext): string[] {
     ...under("APPDATA", "GitHub CLI"),
     ...under("CURSOR_CONFIG_DIR"),
     ...under("XDG_CONFIG_HOME", "cursor"),
+    p.join(home, ".grok"),
     // Kiro CLI keeps its login in `data.sqlite3` (`auth_kv`) in its data folder.
     ...under("XDG_DATA_HOME", "kiro-cli"),
     p.join(home, "Library", "Application Support", "kiro-cli"),

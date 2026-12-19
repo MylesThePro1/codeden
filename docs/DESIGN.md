@@ -308,6 +308,12 @@ interface ProviderSession {
   - **Models.** Until a session reports the account's models, offer Default. Change model through the `model` option and effort through `effortLevel`.
   - **Saved permission rules.** `~/.kiro/settings/permissions.yaml` and agent `allowedTools` can run tools without asking; the first turn warns about them (workspace rules live outside the repository, under `~/.kiro/workspace-roots`). Writes to Kiro's permission files ask at every level.
   - **Limits.** No structured questions, child threads, steering, rollback, fork, on-demand compaction or utility model.
+- **Grok Build.** The `grok` adapter uses `grok agent stdio` through the generic client: xAI documents it as an ACP agent over JSON-RPC on stdin/stdout (docs.x.ai/build/cli/headless-scripting).
+  - **Finding it.** `grok` on PATH, checked with `version`. No version gate: the ACP docs pin no minimum. Detection probes ACP with `initialize` only.
+  - **Sign-in.** `authenticate` selects `xai.api_key` when `XAI_API_KEY` is set, else `cached_token` (Grok's own cached login), always with the docs' example's `_meta.headless` marker so no sign-in flow opens. Login state comes from `XAI_API_KEY`, else the `~/.grok/auth.json` a sign-in writes (its existence only, never its content), else unknown, with `grok login` offered rather than claiming a sign-out.
+  - **Modes and models.** No modes, effort option or vendor extensions are claimed, since the ACP docs describe none; a session that lists no modes is never sent `session/set_mode`. Models come from the session's `model` option, with Default until it reports them.
+  - **Approvals.** ACP permission requests, decided by CodeDen's policy. Read-only is enforced by that policy, as there is no documented read-only mode.
+  - **Limits.** No plan mode, questions, child threads, steering, rollback, fork, on-demand compaction or utility model. Images, MCP reach, resume and idle suspension follow what the CLI reports.
 
 ### 7.3 Normalized event model
 
@@ -1178,6 +1184,7 @@ Browser speech recognition doesn't work inside Electron, so dictation there uses
 | Antigravity CLI | Fifth provider | Antigravity CLI over ACP (§7.2), with setup, model selection, thinking levels, permission requests, planning, interrupt and resume |
 | Kiro CLI | Sixth provider | Kiro CLI over ACP (§7.2), with setup, model selection, effort levels, permission requests, interrupt and resume |
 | Pi | Seventh provider | Pi through its RPC mode (§7.2), with a gate extension for approvals and MCP servers, setup, model selection, thinking levels, steering, interrupt, compaction and resume |
+| Grok Build | Eighth provider | Grok Build over ACP (§7.2), with setup, model selection, permission requests, interrupt and resume |
 | Later | | More ACP agents, OpenCode's revert, fork and plan agent, more runner backends (Docker Sandboxes, SSH/VPS, a dial-out link), local-only projects in sandboxes, webhooks, GitLab and other forges, remote/mobile access |
 
 ## 20. Spikes before M1 (de-risk first)

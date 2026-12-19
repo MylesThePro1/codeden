@@ -306,7 +306,9 @@ describe("api schemas", () => {
       "opencode",
       "cursor",
       "antigravity",
+      "grok",
       "kiro",
+      "pi",
       "gh",
       "glab",
     ]);
