@@ -38,6 +38,7 @@ import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
 import { artifactRoutes, fileRoutes, providerRoutes, secretRoutes, setupRoutes } from "./system";
 import { systemUsageRoutes } from "./system-usage";
+import { terminalRunRoutes } from "./terminal-run.fork";
 import { updateRoutes } from "./updates";
 import { usageRoutes } from "./usage";
 import { errorResponse, queryOf } from "./validate";
@@ -90,6 +91,7 @@ export function createApi(ctx: ApiContext) {
       .route("/github", githubRoutes(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
+      .route("/sessions", terminalRunRoutes(s))
       .route("/sessions", workbenchRoutes(s))
       .route("/sessions", sessionBrowserRoutes(s))
       .route("/browser", browserRoutes(s))
