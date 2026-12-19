@@ -796,8 +796,9 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `glab`, `git`, the browser,
- * Node.js and `processes` (process listing, which leftover clean-up depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `kiro`: Kiro CLI, `kiro-cli`), then `gh`,
+ * `glab`, `git`, the browser, Node.js and `processes` (process listing, which leftover clean-up
+ * depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -805,6 +806,7 @@ export const SetupToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "kiro",
   "gh",
   "glab",
   "git",
@@ -816,7 +818,8 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`; `glab` runs `glab auth login`).
+ * `agent login`; `antigravity` runs `agy login`; `kiro` runs `kiro-cli login`; `glab` runs
+ * `glab auth login`).
  */
 export const LoginToolId = z.enum([
   "claude",
@@ -824,6 +827,7 @@ export const LoginToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "kiro",
   "gh",
   "glab",
 ]);

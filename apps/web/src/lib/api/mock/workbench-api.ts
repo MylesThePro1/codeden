@@ -328,6 +328,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         opencode: "opencode auth login",
         cursor: "agent login",
         antigravity: "agy login",
+        kiro: "kiro-cli login",
         gh: "gh auth login",
         glab: "glab auth login",
       }[tool];
