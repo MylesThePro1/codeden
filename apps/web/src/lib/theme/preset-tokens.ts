@@ -7,6 +7,58 @@ import type { ThemeTokens } from "./tokens";
  */
 
 /**
+ * Midnight: the near-black dark theme CodeDen used before the bright-rooms change (#335), back
+ * as a preset and the default. Its palette is the pre-#335 `.dark` block exactly, except
+ * `input`: the white outline at 11% read at 1.33:1 on the page (1.38:1 on cards), below the
+ * 3:1 WCAG 2.2 AA needs for control outlines, so it is the same white at 34% (3.08:1 on the
+ * page, 3.11:1 on cards). Every other pair already met AA.
+ */
+export const MIDNIGHT: ThemeTokens = {
+  background: "oklch(0.177 0.009 264)",
+  foreground: "oklch(0.94 0.006 264)",
+  card: "oklch(0.218 0.011 264)",
+  "card-foreground": "oklch(0.94 0.006 264)",
+  popover: "oklch(0.21 0.01 264)",
+  "popover-foreground": "oklch(0.94 0.006 264)",
+  primary: "oklch(0.8 0.15 70)",
+  "primary-foreground": "oklch(0.21 0.04 60)",
+  secondary: "oklch(0.235 0.01 264)",
+  "secondary-foreground": "oklch(0.9 0.006 264)",
+  muted: "oklch(0.225 0.009 264)",
+  "muted-foreground": "oklch(0.72 0.014 264)",
+  accent: "oklch(0.255 0.011 264)",
+  "accent-foreground": "oklch(0.96 0.006 264)",
+  destructive: "oklch(0.68 0.19 24)",
+  border: "oklch(1 0 0 / 7.5%)",
+  input: "oklch(1 0 0 / 34%)",
+  ring: "oklch(0.8 0.15 70 / 50%)",
+  "chart-1": "oklch(0.8 0.15 70)",
+  "chart-2": "oklch(0.7 0.12 230)",
+  "chart-3": "oklch(0.72 0.14 155)",
+  "chart-4": "oklch(0.7 0.15 300)",
+  "chart-5": "oklch(0.7 0.17 25)",
+  sidebar: "oklch(0.151 0.008 264)",
+  "sidebar-foreground": "oklch(0.86 0.008 264)",
+  "sidebar-primary": "oklch(0.8 0.15 70)",
+  "sidebar-primary-foreground": "oklch(0.21 0.04 60)",
+  "sidebar-accent": "oklch(0.215 0.01 264)",
+  "sidebar-accent-foreground": "oklch(0.96 0.006 264)",
+  "sidebar-border": "oklch(1 0 0 / 6%)",
+  "sidebar-ring": "oklch(0.8 0.15 70 / 50%)",
+  "status-running": "oklch(0.72 0.13 235)",
+  "status-waiting": "oklch(0.8 0.15 75)",
+  "status-done": "oklch(0.74 0.14 155)",
+  "status-failed": "oklch(0.68 0.19 24)",
+  "status-idle": "oklch(0.55 0.012 264)",
+  panel: "oklch(0.155 0.008 264)",
+  glow: "oklch(0.8 0.15 70 / 10%)",
+  message: "oklch(0.235 0.01 264)",
+  surface: "oklch(0.185 0.009 264)",
+  "diff-add": "oklch(0.74 0.15 150)",
+  "diff-del": "oklch(0.7 0.18 25)",
+};
+
+/**
  * High contrast dark, for bright rooms (#661): a dimmed cool slate rather than near-black, with
  * distinct surface steps and opaque text, outlines and focus colour, so contrast doesn't
  * depend on what is behind them.
