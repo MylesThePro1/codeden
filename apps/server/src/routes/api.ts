@@ -155,7 +155,7 @@ export function createApi(ctx: ApiContext) {
       .route("/providers", providerRoutes(s))
       .route("/routers", routerRoutes(s))
       .route("/model-providers", modelProviderRoutes(s))
-      .route("/system", systemUsageRoutes(s.systemUsage))
+      .route("/system", systemUsageRoutes(s.systemUsage, s.gpu))
       .route("/toolchain", toolchainRoutes(s))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))

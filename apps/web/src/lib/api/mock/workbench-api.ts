@@ -7,6 +7,7 @@ import {
   type DiffResult,
   type GameEngineDetection,
   type GameToolchainReport,
+  type GpuProbe,
   type IosToolchainReport,
   type LinuxToolchainReport,
   type MinecraftToolchainReport,
@@ -74,6 +75,7 @@ type WorkbenchApi = Pick<
   | "installCliUpdate"
   | "getUpdates"
   | "getSystemUsage"
+  | "getGpu"
   | "updates"
   | "network"
   | "auth"
@@ -720,6 +722,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       return delay(cliUpdates(), 900);
     },
     getSystemUsage: () => delay(mockSystemUsage(), 120),
+    getGpu: () => delay(mockGpuProbe(), 120),
     getUpdates: () =>
       delay({
         current: CODEDEN_VERSION,
@@ -951,5 +954,36 @@ function mockSystemUsage(): SystemUsage {
         memoryTotalBytes: 12 * gib,
       },
     ],
+  };
+}
+
+/** The mock machine's graphics adapters, in the shape the probe returns. */
+function mockGpuProbe(): GpuProbe {
+  return {
+    state: "gpu",
+    devices: [
+      {
+        name: "NVIDIA GeForce RTX 4070",
+        vendor: "nvidia",
+        backends: ["cuda", "vulkan", "directml"],
+        driverVersion: "551.23",
+        cudaVersion: "12.4",
+        memoryTotalBytes: 12 * 1024 ** 3,
+        unifiedMemory: false,
+      },
+      {
+        name: "Intel(R) UHD Graphics",
+        vendor: "intel",
+        backends: ["vulkan", "directml"],
+        driverVersion: "31.0.101.4502",
+        cudaVersion: null,
+        memoryTotalBytes: 1024 ** 3,
+        unifiedMemory: false,
+      },
+    ],
+    platform: "win32-x64",
+    detail:
+      "Win32_VideoController: 2 adapters; nvidia-smi: 1 cards (CUDA 12.4); Vulkan loader; DirectML",
+    checkedAt: Date.now(),
   };
 }

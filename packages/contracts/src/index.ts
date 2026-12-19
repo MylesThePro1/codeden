@@ -53,6 +53,7 @@ export * from "./game-toolchain";
 export * from "./github";
 export * from "./gitlab";
 export * from "./goal";
+export * from "./gpu";
 export * from "./group-sharing";
 export * from "./hook-output";
 export * from "./hooks";

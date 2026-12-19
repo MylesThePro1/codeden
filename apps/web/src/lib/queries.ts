@@ -1,6 +1,7 @@
 import type {
   AndroidToolchainResponse,
   GameToolchainResponse,
+  GpuProbe,
   IosToolchainResponse,
   LinuxToolchainResponse,
   MinecraftToolchainResponse,
@@ -147,6 +148,18 @@ export function useRefreshAndroidToolchain() {
   });
 }
 
+export const gpuKey = ["gpu"] as const;
+
+/** This machine's graphics adapters (bounded server probes, cached for a minute). */
+export function useGpu() {
+  const client = useClient();
+  return useQuery({
+    queryKey: gpuKey,
+    queryFn: () => client.getGpu(),
+    staleTime: 60_000,
+  });
+}
+
 export function useRefreshLinuxToolchain() {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -165,6 +178,16 @@ export function useGameToolchain() {
     queryKey: gameToolchainKey,
     queryFn: () => client.getGameToolchain(),
     staleTime: 60_000,
+  });
+}
+
+/** Probe again past the server's cache and share the fresh answer. */
+export function useRefreshGpu() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.getGpu({ refresh: true }),
+    onSuccess: (next: GpuProbe) => queryClient.setQueryData(gpuKey, next),
   });
 }
 

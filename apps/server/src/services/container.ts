@@ -36,6 +36,7 @@ import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
 import { GitLabService } from "./gitlab/gitlab-service";
 import { Glab } from "./gitlab/glab";
+import { GpuProbeService } from "./gpu";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
@@ -236,6 +237,8 @@ export interface AppServices {
   turnLimit: SharedTurnLimit;
   /** One sampler for the System panel and the turn limit's machine reading. */
   systemUsage: SystemUsageSampler;
+  /** Bounded graphics-adapter probes for Settings → Hardware and `codeden doctor`. */
+  gpu: GpuProbeService;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -497,6 +500,8 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   // One sampler for the System panel and for what Automatic may run on.
   const systemUsage = new SystemUsageSampler();
+  // Detection only: the GPU probe never installs a driver or a runtime.
+  const gpu = new GpuProbeService({ exec });
   const turnLimit = new SharedTurnLimit({
     repo: sessionRepo,
     settings: opts.settings,
@@ -962,6 +967,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     sessions,
     turnLimit,
     systemUsage,
+    gpu,
     queue,
     lifecycle,
     recovery: new SessionRecovery({

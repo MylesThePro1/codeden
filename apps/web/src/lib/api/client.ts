@@ -31,6 +31,7 @@ import type {
   GitPushRequest,
   GitPushResponse,
   GitStatusResponse,
+  GpuProbe,
   HandoffSessionRequest,
   HandoffSessionResponse,
   HideProviderHistoryResponse,
@@ -416,6 +417,11 @@ export interface CodeDenClient {
   getUpdates(opts?: { refresh?: boolean }): Promise<UpdateStatus>;
   /** This computer's CPU, memory and GPU load, for the System panel. */
   getSystemUsage(): Promise<SystemUsage>;
+  /**
+   * This computer's graphics adapters and the acceleration they expose (bounded server
+   * probes, cached for a minute; `refresh` re-probes). Detection only.
+   */
+  getGpu(opts?: { refresh?: boolean }): Promise<GpuProbe>;
   /** One-click self-update: install, restart, roll back, release notes (§16). */
   readonly updates: UpdatesApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;

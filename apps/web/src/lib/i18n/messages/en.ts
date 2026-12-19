@@ -67,6 +67,7 @@ export const en = {
   "settings.section.linux": "Linux toolchain",
   "settings.section.ios": "iOS toolchain",
   "settings.section.android": "Android toolchain",
+  "settings.section.hardware": "Hardware",
   "settings.section.game": "Game toolchain",
   "settings.section.storage": "Storage & runners",
   "settings.section.providers": "Providers",
