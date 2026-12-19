@@ -31,6 +31,12 @@ export const listInboxItems = defineTool({
     "Every open inbox item of this project (the status digest names only the first few): id, kind, title, linked issue and PR numbers, session, when it was raised, and whether you may resolve it with resolve_inbox_item. Use it to find stale items, such as a triage decision whose issue is already closed.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({}),
   handler: async (_input, { services, projectId }) => {
     const items = services.inbox.list({ projectId });
@@ -61,6 +67,12 @@ export const resolveInboxItem = defineTool({
     "Resolve a stale inbox item of this project with a one-line reason: a triage decision whose issue was closed or is already being worked on, or an informational message that no longer applies. Only triage decisions and informational messages; approvals, questions and messages that ask the user to act stay with the user. The item stays in the inbox history as resolved by you, and the user can restore it.",
   roles: ["pm"],
   scope: "project",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({
     inboxItemId: z.string().min(1),
     reason: z.string().min(1).max(500).describe("Why it no longer needs the user, in one line"),
