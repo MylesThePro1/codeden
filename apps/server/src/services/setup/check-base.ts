@@ -1,5 +1,9 @@
 import type { SetupCheck, SetupCommand, SetupToolId } from "@codeden/contracts";
-import { antigravityInstallCommand, cursorInstallCommand } from "@codeden/providers";
+import {
+  antigravityInstallCommand,
+  cursorInstallCommand,
+  grokInstallCommand,
+} from "@codeden/providers";
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
 import type { Locate } from "./tool-lookup";
@@ -12,6 +16,7 @@ const LABELS: Record<SetupToolId, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  grok: "Grok Build",
   gh: "GitHub CLI",
   git: "git",
   browser: "Browser",
@@ -43,6 +48,12 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         kind: "install",
         command: antigravityInstallCommand(platform),
         url: "https://antigravity.google/docs/cli/getting-started/",
+      };
+    case "grok":
+      return {
+        kind: "install",
+        command: grokInstallCommand(platform),
+        url: "https://docs.x.ai/build/overview",
       };
     case "gh":
       return {

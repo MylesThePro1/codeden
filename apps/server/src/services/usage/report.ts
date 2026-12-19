@@ -42,6 +42,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
+  grok: "Grok Build",
   fake: "Fake",
 };
 

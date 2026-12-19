@@ -102,6 +102,8 @@ export interface AcpAgentSpec {
    * Without one, CodeDen never authenticates: the agent uses the login it already has.
    */
   authMethod?: string;
+  /** Extra fields sent with `authenticate` (a vendor's headless marker, say). */
+  authParams?: Record<string, unknown>;
   /**
    * Checked before `authenticate` (while `initialize` runs): an error message when the
    * agent's login can't be used, so the session fails as "sign in again" instead of the agent

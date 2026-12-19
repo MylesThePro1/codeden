@@ -306,6 +306,7 @@ describe("api schemas", () => {
       "opencode",
       "cursor",
       "antigravity",
+      "grok",
       "gh",
     ]);
     const check = roundTrip(SetupCheck, {

@@ -43,6 +43,7 @@ const POSIX_LOGINS = [
   "~/.local/share/opencode/auth.json",
   "$XDG_DATA_HOME/opencode/auth.json",
   "~/.config/cursor/auth.json",
+  "~/.grok/auth.json",
   "~/.config/gh/hosts.yml",
   "$XDG_CONFIG_HOME/gh/hosts.yml",
 ];
@@ -58,6 +59,7 @@ const WIN_LOGINS = [
   "C:\\Users\\me\\.claude.json",
   "$env:USERPROFILE\\.gemini\\oauth_creds.json",
   "C:\\Users\\me\\.local\\share\\opencode\\auth.json",
+  "%USERPROFILE%\\.grok\\auth.json",
   "C:\\Users\\me\\AppData\\Roaming\\GitHub CLI\\hosts.yml",
 ];
 

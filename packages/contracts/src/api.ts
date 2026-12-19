@@ -784,8 +784,8 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`), then `gh`, `git`, the browser, Node.js
- * and `processes` (process listing, which leftover clean-up depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `grok`: Grok Build, `grok`), then `gh`,
+ * `git`, the browser, Node.js and `processes` (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -793,6 +793,7 @@ export const SetupToolId = z.enum([
   "opencode",
   "cursor",
   "antigravity",
+  "grok",
   "gh",
   "git",
   "browser",
@@ -803,9 +804,17 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`).
+ * `agent login`; `antigravity` runs `agy login`; `grok` runs `grok login`).
  */
-export const LoginToolId = z.enum(["claude", "codex", "opencode", "cursor", "antigravity", "gh"]);
+export const LoginToolId = z.enum([
+  "claude",
+  "codex",
+  "opencode",
+  "cursor",
+  "antigravity",
+  "grok",
+  "gh",
+]);
 export type LoginToolId = z.infer<typeof LoginToolId>;
 
 /** A command the UI runs in its embedded terminal to fix a check (§14 step 3). */

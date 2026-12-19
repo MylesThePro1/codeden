@@ -9,6 +9,7 @@ import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
 import { base, type CheckEnv, type CheckResult, installFix, MIN_NODE_MAJOR } from "./check-base";
 import { checkCursor } from "./check-cursor";
+import { checkGrok } from "./check-grok";
 import {
   expiresWithin,
   parseClaudeAuth,
@@ -438,6 +439,7 @@ export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>
   opencode: checkOpenCode,
   cursor: checkCursor,
   antigravity: checkAntigravity,
+  grok: checkGrok,
   gh: checkGh,
   git: checkGit,
   browser: checkBrowser,
