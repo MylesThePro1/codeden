@@ -34,14 +34,14 @@ Verification:
 | # | Item | CodeDen role | Verification | Anchor / what is known |
 |---|---|---|---|---|
 | 1 | Luau language and gradual type system (`--!strict`) | external | verified | `luau-lang/luau` (MIT, public): the repo ships the `luau` REPL and the `luau-analyze` type checker and linter; language docs at luau.org |
-| 2 | Editor tooling: luau-lsp, StyLua, Selene | external | pending | Named in the brief; repository anchors not resolved yet (GitHub REST API was rate-limited) |
+| 2 | Editor tooling: luau-lsp, StyLua, Selene | external | verified | `JohnnyMorganz/luau-lsp` (MIT), `JohnnyMorganz/StyLua` (MPL-2.0), `Kampfkarren/selene` (MPL-2.0); re-checked 2026-12-19 |
 | 3 | `task` scheduler and performance idioms | external | pending | Roblox engine documentation (create.roblox.com); not fetched yet |
 
 ### G2.2 Rojo
 
 | # | Item | CodeDen role | Verification | Anchor / what is known |
 |---|---|---|---|---|
-| 4 | Project files, sourcemap sync, `rojo serve`, `rojo build`, package and model layout | external | verified (anchor) | `rojo-rbx/rojo` was verified in the fork master plan; not re-checked here. Not installed on this box |
+| 4 | Project files, sourcemap sync, `rojo serve`, `rojo build`, package and model layout | external | verified (anchor) | `rojo-rbx/rojo` (MPL-2.0) re-checked 2026-12-19; not installed on this box |
 | 5 | Rojo Studio plugin (the Studio side of `rojo serve`) | external | pending | Studio plugin flow; not exercised (no Studio on this box) |
 
 ### G2.3 Studio MCP
@@ -134,7 +134,8 @@ Verification:
 | `Roblox/creator-docs` | Docs source repo | 2026-12-18 | Public; the prose is CC-BY-4.0, the code samples MIT. The Studio MCP pages link their source here |
 | `Roblox/studio-rust-mcp-server` | Reference implementation | 2026-12-18 | Public archive since 2026-04-03, MIT; superseded by the built-in server |
 | `luau-lang/luau` | Language | 2026-12-18 | Public, MIT; ships `luau` and `luau-analyze` |
-| `rojo-rbx/rojo` | Tool | Master plan | Verified in the fork master plan, not re-checked this turn |
+| `rojo-rbx/rojo` | Tool | 2026-12-19 | Public, MPL-2.0 |
+| `JohnnyMorganz/luau-lsp`, `JohnnyMorganz/StyLua`, `Kampfkarren/selene` | Editor tooling | 2026-12-19 | Public; MIT, MPL-2.0, MPL-2.0 |
 
 The Roblox documentation pages are the primary source; `Roblox/creator-docs`
 is the same content's source of truth, so a claim can always be checked
@@ -174,6 +175,5 @@ installs them.
 | Row | Status | Reason | How to settle it |
 |---|---|---|---|
 | 2, 3, 5, 23-39 | pending | Not checked yet in this slice | Fetch each primary doc and record the anchor, or exercise it on a box with Studio installed |
-| Anchor checks for luau-lsp, StyLua, Selene, Rojo Studio plugin | unverified | GitHub REST API was rate-limited during this check; github.com page checks were used for the anchors above | Re-run `gh api repos/<owner>/<repo>` when the limit resets |
 | Studio MCP live behaviour | unverified | Studio is not installed on this box | Owner installs Studio; then enable the MCP server and verify with `list_roblox_studios` |
 | DevEx rates and eligibility | unverified | Vendor page not fetched; values change | Fetch the DevEx page and pin it with a date |
