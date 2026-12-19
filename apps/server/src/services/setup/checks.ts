@@ -7,6 +7,7 @@ import {
 } from "@codeden/providers";
 import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
+import { checkFx } from "./check-fx";
 import { base, type CheckEnv, type CheckResult, installFix, MIN_NODE_MAJOR } from "./check-base";
 import { checkCursor } from "./check-cursor";
 import {
@@ -438,6 +439,7 @@ export const CHECKS: Record<SetupToolId, (env: CheckEnv) => Promise<CheckResult>
   opencode: checkOpenCode,
   cursor: checkCursor,
   antigravity: checkAntigravity,
+  fx: checkFx,
   gh: checkGh,
   git: checkGit,
   browser: checkBrowser,

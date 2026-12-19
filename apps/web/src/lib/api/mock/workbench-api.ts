@@ -251,6 +251,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         opencode: "opencode auth login",
         cursor: "agent login",
         antigravity: "agy login",
+        fx: "fx login",
         gh: "gh auth login",
       }[tool];
       const [bin = tool, ...args] = command.split(" ");
