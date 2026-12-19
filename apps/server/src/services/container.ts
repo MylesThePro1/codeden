@@ -776,6 +776,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     stopSession: (id) => (sessions as SessionService).stop(id),
     hasLease: (id) =>
       sessions.isDelivering(id) || sessions.hasOutbox(id) || checksLoop.isRunning(id),
+    // While session starts hold this runner's slots (#114), automatic removals wait.
+    saturated: (id) => startSlots.busy(runners.forSession(id).runnerId() ?? "home"),
     restore: async (id) => {
       await launcher.restoreWorktree(sessionRepo.get(id));
     },

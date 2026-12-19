@@ -240,6 +240,8 @@ function harness(
     inbox,
     retryDelaysMs: [1, 1],
     sweepRetryDelaysMs: [5 * 60_000, 15 * 60_000],
+    // 0.5 is no jitter: the scheduled times stay exact unless a test asks otherwise.
+    random: () => 0.5,
     dbBusyDelaysMs: [1, 1, 1],
     sleep: async (ms) => {
       sleeps.push(ms);
@@ -300,6 +302,89 @@ describe("worktree removal (#128)", () => {
     expect(item?.body).not.toContain("archive the session again");
     expect(item?.body).toContain("timed out");
     expect(item?.attempts).toBe(3);
+  });
+
+  it("treats a git timeout during removal as transient, within the bounded runs (#175)", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.runner.handler = script(async () => {
+      throw new RunnerError("git_timeout", "git worktree remove timed out after 60 s");
+    });
+
+    // One run: the in-call retries try it again instead of reporting it as definitive...
+    const first = await h.cleanup.removeWorktree("s1", { force: false });
+    expect(first.status).toBe("failed");
+    expect(first.message).toContain("git worktree remove");
+    expect(h.runner.removeCalls).toBeGreaterThan(1);
+    expect(h.runner.removeCalls).toBeLessThanOrEqual(3);
+    // ...and it is persisted as attempt 1 with a scheduled next run.
+    expect(h.repo.get("s1").workspace?.cleanup?.attempts).toBe(1);
+    expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeTruthy();
+
+    // The sweep retries at the scheduled times, then stops after the bound.
+    h.clock.now += 5 * MIN;
+    await h.cleanup.sweep();
+    h.clock.now += 15 * MIN;
+    await h.cleanup.sweep();
+    expect(h.repo.get("s1").workspace?.cleanup?.attempts).toBe(3);
+    const bounded = h.runner.removeCalls;
+    h.clock.now += 24 * 60 * MIN;
+    await h.cleanup.sweep();
+    expect(h.runner.removeCalls).toBe(bounded);
+  });
+
+  it("completes a removal that timed out once in git, on its in-call retry (#175)", async () => {
+    const h = harness();
+    h.repo.add(session());
+    let removes = 0;
+    h.runner.handler = script(async () => {
+      removes++;
+      if (removes === 1)
+        throw new RunnerError("git_timeout", "git worktree remove timed out after 60 s");
+      return { removed: true };
+    });
+
+    const outcome = await h.cleanup.removeWorktree("s1", { force: false });
+    expect(outcome.status).toBe("removed");
+    expect(removes).toBe(2);
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
+  });
+
+  it("backs off exponentially with jitter, and defers while the runner is saturated (#175)", async () => {
+    const h = harness({
+      sweepRetryDelaysMs: [1_000, 4_000],
+      saturationDeferMs: 500,
+      random: () => 1, // +20% jitter
+    });
+    h.repo.add(session());
+    h.runner.handler = script(async () => {
+      throw new RunnerError("git_timeout", "git rev-parse timed out after 180 s");
+    });
+
+    const start = h.clock.now;
+    await h.cleanup.removeWorktree("s1", { force: false });
+    const afterFirst = h.repo.get("s1").workspace?.cleanup;
+    expect(afterFirst?.attempts).toBe(1);
+    expect(Date.parse(afterFirst?.nextRetryAt ?? "") - start).toBe(1_200);
+
+    // Due, but the runner is busy starting sessions: deferred without a runner call or attempt.
+    h.clock.now += 1_200;
+    h.cleanup.deps.saturated = () => true;
+    const calls = h.runner.removeCalls;
+    await h.cleanup.sweep();
+    expect(h.runner.removeCalls).toBe(calls);
+    const deferred = h.repo.get("s1").workspace?.cleanup;
+    expect(deferred?.attempts).toBe(1);
+    expect(Date.parse(deferred?.nextRetryAt ?? "") - h.clock.now).toBe(500);
+
+    // Once it is free again, the next run doubles the wait (4 s, +20%).
+    h.clock.now += 500;
+    h.cleanup.deps.saturated = () => false;
+    await h.cleanup.sweep();
+    const second = h.repo.get("s1").workspace?.cleanup;
+    expect(second?.attempts).toBe(2);
+    expect(Date.parse(second?.nextRetryAt ?? "") - h.clock.now).toBe(4_800);
   });
 
   it("removes the worktree while a session.start is wedged and stop times out", async () => {
