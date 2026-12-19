@@ -10,7 +10,8 @@ import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
-import { fetchPullRequests, type GqlPullRequest, toGithubPr } from "./graphql";
+import { type ForgeSource, forgeFor } from "./forge";
+import { type GqlPullRequest, toGithubPr } from "./graphql";
 import { BODY_LIMIT, fillNewComments, unapplied } from "./issues";
 import {
   ACTIVE_INTERVAL_MS,
@@ -28,6 +29,8 @@ import type { GithubStore, SyncState } from "./store";
 
 export interface GithubSyncDeps {
   client: GithubClient;
+  /** The forge of each project's repository: GitHub, or Gitea behind the same shapes. */
+  forge: ForgeSource;
   store: GithubStore;
   events: EventStore;
   /** Projects to sync (only `github` projects that are not archived are used). */
@@ -74,7 +77,6 @@ export function rateLimitPause(state: Pick<SyncState, "lastSyncAt" | "rateLimite
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 const MAX_BACKOFF_MS = 15 * 60_000;
-const BASELINE_OPEN_PAGES = 5;
 const BASELINE_CLOSED_DAYS = 30;
 const PAGE_SIZE = 100;
 /** How far behind the cursor the incremental listing starts (late-listed issues). */
@@ -249,8 +251,10 @@ export class GithubSync {
   private resetKey(projectId: string): string | null {
     const project = this.deps.projects().find((p) => p.id === projectId);
     if (!project) return null;
+    // The forge and server are part of the key: switching a project to Gitea (or another
+    // server) must restart the sync, not continue GitHub's cursors.
     return project.kind === "github"
-      ? `${project.github.owner}/${project.github.repo}`.toLowerCase()
+      ? `${project.github.forge ?? "github"}:${project.github.serverUrl ?? "https://github.com"}:${project.github.owner}/${project.github.repo}`.toLowerCase()
       : "";
   }
 
@@ -261,35 +265,12 @@ export class GithubSync {
     state: SyncState,
     stale: () => boolean,
   ): Promise<void> {
-    const listed: RestIssue[] = [];
-    await this.deps.client.run(async (octokit) => {
-      for (let page = 1; page <= BASELINE_OPEN_PAGES; page++) {
-        const res = await octokit.rest.issues.listForRepo({
-          owner: repo.owner,
-          repo: repo.repo,
-          state: "open",
-          per_page: 100,
-          page,
-        });
-        listed.push(...(res.data as RestIssue[]));
-        if (res.data.length < 100) break;
-      }
-      const since = new Date(this.now() - BASELINE_CLOSED_DAYS * 86_400_000).toISOString();
-      const closed = await octokit.rest.issues.listForRepo({
-        owner: repo.owner,
-        repo: repo.repo,
-        state: "closed",
-        sort: "updated",
-        since,
-        per_page: 100,
-      });
-      listed.push(...(closed.data as RestIssue[]));
-    });
+    const forge = forgeFor(this.deps.forge, repo);
+    const since = new Date(this.now() - BASELINE_CLOSED_DAYS * 86_400_000).toISOString();
+    const listed = await forge.baselineIssues(repo, since);
     const issues = listed.filter((i) => !i.pull_request).map((i) => this.issueOf(projectId, i));
-    const prNodes = await fetchPullRequests(
-      this.deps.client,
-      repo.owner,
-      repo.repo,
+    const prNodes = await forge.pullRequests(
+      repo,
       listed.filter((i) => i.pull_request).map((i) => i.number),
     );
     const prs = prNodes.map(({ node }) => this.prOf(projectId, node, undefined));
@@ -321,24 +302,17 @@ export class GithubSync {
     tick: number,
     stale: () => boolean,
   ): Promise<void> {
+    const forge = forgeFor(this.deps.forge, repo);
     const key = `issues?since=${state.since ?? ""}`;
     const listed: RestIssue[] = [];
     let etag: string | null = null;
     let pages = 0;
     for (;;) {
-      const res = await this.deps.client.conditionalGet<RestIssue[]>(
-        "GET /repos/{owner}/{repo}/issues",
-        {
-          owner: repo.owner,
-          repo: repo.repo,
-          state: "all",
-          sort: "updated",
-          direction: "asc",
-          per_page: PAGE_SIZE,
-          ...(state.since ? { since: overlap(state.since) } : {}),
-          ...(pages > 0 ? { page: pages + 1 } : {}),
-        },
+      const res = await forge.changedIssues(
+        repo,
+        state.since ? overlap(state.since) : null,
         pages === 0 ? state.etags[key] : undefined,
+        pages + 1,
       );
       if (res.status === 304) break;
       pages++;
@@ -395,9 +369,7 @@ export class GithubSync {
       if (refreshDue(projectId, tier, tick, pace)) refresh.add(pr.number);
     }
     if (refresh.size > 0) {
-      const fetched = await fetchPullRequests(this.deps.client, repo.owner, repo.repo, [
-        ...refresh,
-      ]);
+      const fetched = await forge.pullRequests(repo, [...refresh]);
       for (const { node, viewer } of fetched) {
         const prev = this.deps.store.pr(projectId, node.number);
         const next = this.prOf(projectId, node, prev);
@@ -406,7 +378,16 @@ export class GithubSync {
     }
     // Under quota pressure the comment bodies are shed first: as on a fill error, the event
     // degrades to an `issue.updated` carrying the new count.
-    const fills = await fillNewComments(this.deps, repo, events, { skip: pace > 1 });
+    const fills = await fillNewComments(
+      {
+        store: this.deps.store,
+        forge: (target) => forgeFor(this.deps.forge, target),
+        log: this.deps.log,
+      },
+      repo,
+      events,
+      { skip: pace > 1 },
+    );
     const fresh = unapplied(this.deps.store, events);
     // No await between the check and the append: a repository change can't slip in between.
     if (stale()) return;

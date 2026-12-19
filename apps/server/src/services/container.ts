@@ -30,6 +30,7 @@ import { isFactorySession } from "./factory/starter";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
+import { GiteaForges } from "./gitea/forges";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
 import { GitLabService } from "./gitlab/gitlab-service";
@@ -327,11 +328,20 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
       busy: homeSlots,
     });
+  // Gitea/Forgejo servers come from the Gitea CLI logins and from settings; one instance
+  // serves detection, sync and the read endpoints.
+  const gitea = new GiteaForges({
+    exec,
+    secrets: opts.secrets,
+    hosts: () => opts.settings.get().gitea.hosts,
+    fetch: opts.github?.fetch,
+  });
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
@@ -630,6 +640,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       admit: (projectId, itemId) => services.factory.admit(projectId, { itemId }, "user"),
       tick: (projectId) => services.factory.checkNow(projectId),
     }),
+    gitea,
     ...opts.github,
     log: opts.log,
   });
