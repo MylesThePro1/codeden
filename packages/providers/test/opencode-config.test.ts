@@ -21,6 +21,7 @@ import { guardPluginSource, HIDDEN_ENV_VARS } from "../src/opencode/plugin";
 import { mergeConfig, openCodeServerEnv } from "../src/opencode/server";
 import { TurnUsage } from "../src/opencode/usage";
 import { knownLocations } from "../src/util/known-locations";
+import { FAKE_ROUTER_CHAT_STREAM } from "./fixtures/fake-router";
 
 describe("OpenCode config", () => {
   it("parses provider/model ids, keeping slashes in the model id", () => {
@@ -231,6 +232,26 @@ describe("OpenCode config", () => {
     parser.push('data: {"a"');
     parser.push(':1}\r\n\r\nevent: x\ndata: {"b":2}\n\n: comment\n\n');
     expect(seen).toEqual(['{"a":1}', '{"b":2}']);
+  });
+
+  it("reads an OpenAI-compatible router's chat completion stream", () => {
+    // The router protocol a turn uses (through OpenCode): OpenAI chunks, then [DONE].
+    const seen: string[] = [];
+    const parser = new SseParser((d) => seen.push(d));
+    // Half a chunk first: a stream arrives in pieces.
+    const stream = FAKE_ROUTER_CHAT_STREAM;
+    parser.push(stream.slice(0, 40));
+    parser.push(stream.slice(40));
+    expect(seen.at(-1)).toBe("[DONE]");
+    const chunks = seen.slice(0, -1).map(
+      (data) =>
+        JSON.parse(data) as {
+          choices: { delta: { content?: string } }[];
+        },
+    );
+    expect(chunks.map((c) => c.choices[0]?.delta.content ?? "").join("")).toBe(
+      "Hello from the router.",
+    );
   });
 });
 

@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import type { ReactNode } from "react";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 
 /**
  * Top bar of non-thread pages, matching the thread header height. `onBack` adds a ← before the
@@ -20,6 +21,7 @@ export function PageHeader({
   actions?: ReactNode;
   onBack?: () => void;
 }) {
+  const t = useT();
   return (
     <header className="flex min-h-[var(--page-bar)] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-4 py-1.5 sm:h-[var(--page-bar)] sm:flex-nowrap sm:px-5 sm:py-0">
       <MobileNavButton />
@@ -28,8 +30,8 @@ export function PageHeader({
           size="icon-sm"
           variant="ghost"
           onClick={onBack}
-          aria-label="Back"
-          title="Back"
+          aria-label={t("shell.back")}
+          title={t("shell.back")}
           className="-ml-1.5"
         >
           <ArrowLeft />

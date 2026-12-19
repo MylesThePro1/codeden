@@ -10,6 +10,7 @@ import type { ReactElement } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ClientProvider, type CodeDenClient } from "@/lib/api";
 import { createMockClient } from "@/lib/api/mock";
+import { I18nProvider } from "@/lib/i18n";
 
 /**
  * Render with the client, query and tooltip providers the app uses. `withRouter` mounts the
@@ -34,7 +35,9 @@ export function renderWithClient(
   const result = render(
     <ClientProvider client={client}>
       <QueryClientProvider client={queryClient}>
-        <TooltipProvider>{content}</TooltipProvider>
+        <TooltipProvider>
+          <I18nProvider language="en">{content}</I18nProvider>
+        </TooltipProvider>
       </QueryClientProvider>
     </ClientProvider>,
   );

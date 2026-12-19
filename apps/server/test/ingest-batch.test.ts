@@ -216,6 +216,22 @@ describe("ingestRunnerEvents", () => {
   });
 });
 
+describe("EventStore.appendSteps", () => {
+  it("rolls the whole batch back when one of its builds fails", () => {
+    const { store } = freshStore();
+    const before = store.headSeq();
+    expect(() =>
+      store.appendSteps([
+        () => [{ type: "pty.exited", sessionId: null, payload: { ptyId: "p1", exitCode: 0 } }],
+        () => {
+          throw new Error("projection failed");
+        },
+      ]),
+    ).toThrow("projection failed");
+    expect(store.headSeq()).toBe(before);
+  });
+});
+
 describe("RunnerEventIntake", () => {
   it("stores what arrived together as one batch, and flush stores the queue at once", async () => {
     const batches: number[][] = [];
@@ -230,5 +246,20 @@ describe("RunnerEventIntake", () => {
     expect(batches).toEqual([[1, 2], [3], [4, 5], [6]]);
     await new Promise((r) => setImmediate(r));
     expect(batches).toHaveLength(4);
+  });
+
+  it("clear drops what is queued, and nothing of it is stored", async () => {
+    const batches: number[][] = [];
+    const intake = new RunnerEventIntake((b) => batches.push(b.map((m) => m.seq)), 2);
+    const events = script();
+    for (const m of events.slice(0, 3)) intake.push(m);
+    intake.clear();
+    await new Promise((r) => setImmediate(r));
+    expect(batches).toEqual([]);
+    const fourth = events[3];
+    if (!fourth) throw new Error("missing event");
+    intake.push(fourth);
+    intake.flush();
+    expect(batches).toEqual([[4]]);
   });
 });

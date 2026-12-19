@@ -32,6 +32,13 @@ export class RunnerEventIntake {
     while (this.queue.length > 0) this.store(this.queue.splice(0, this.maxBatch));
   }
 
+  /** Forget everything queued: none of it is stored (the runner sends it again). */
+  clear(): void {
+    if (this.scheduled) clearImmediate(this.scheduled);
+    this.scheduled = undefined;
+    this.queue = [];
+  }
+
   private schedule(): void {
     this.scheduled ??= setImmediate(() => {
       this.scheduled = undefined;

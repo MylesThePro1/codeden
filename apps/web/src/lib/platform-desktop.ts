@@ -35,6 +35,7 @@ export function createDesktopPlatform(api: CodedenDesktopApi, web: PlatformBridg
       nativeBrowser: Boolean(api.browser),
     },
     nativeBrowser: api.browser ?? null,
+    remoteServers: api.servers ?? null,
     notificationPermission: () => "granted",
     requestNotificationPermission: async () => "granted",
     notify(title, opts) {

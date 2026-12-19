@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { AttachmentUpload } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
+import { MAX_JSON_BODY_BYTES } from "../src/routes/api";
 import { removeTree } from "./support/remove-tree";
 
 const TOKEN = "b".repeat(64);
@@ -93,10 +94,11 @@ describe("POST /api/artifacts/uploads", () => {
 
   it("refuses JSON bodies past the API's limit before parsing them", async () => {
     const chunk = new Uint8Array(1024 * 1024).fill(120);
+    const chunks = Math.floor(MAX_JSON_BODY_BYTES / chunk.length) + 1;
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (sent++ >= 65) return controller.close();
+        if (sent++ >= chunks) return controller.close();
         controller.enqueue(chunk);
       },
     });

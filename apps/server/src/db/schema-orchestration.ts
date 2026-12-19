@@ -1,4 +1,10 @@
-import type { ConflictRecord, Notice, ProjectGroup, SendOnceBatch } from "@codeden/contracts";
+import type {
+  ConflictRecord,
+  GroupMemoryEntry,
+  Notice,
+  ProjectGroup,
+  SendOnceBatch,
+} from "@codeden/contracts";
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -86,8 +92,9 @@ export const sendOnceBatches = sqliteTable(
 );
 
 /**
- * Project groups (#34): the owner's organisation only — a name and its project ids. Nothing
- * about a project reads this table; a row changing never touches projects, sessions or history.
+ * Project groups (#34): a name, its project ids and, when the owner opts in, the skills and
+ * memory it shares with them (#199). Nothing about a project reads this table on its own; a row
+ * changing never touches projects, sessions or history.
  */
 export const projectGroups = sqliteTable(
   "project_groups",
@@ -99,4 +106,54 @@ export const projectGroups = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [index("project_groups_created").on(t.createdAt)],
+);
+
+/**
+ * A project group's shared memory entries (#199): each staged, shared or rejected entry, with
+ * its source project and state as columns for filtering. The projection applies a write inside
+ * the append transaction, so several projects' writes never lose one another.
+ */
+export const projectGroupMemoryEntries = sqliteTable(
+  "project_group_memory_entries",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id").notNull(),
+    sourceProjectId: text("source_project_id"),
+    state: text("state", { enum: ["staged", "shared", "rejected"] }).notNull(),
+    entry: json<GroupMemoryEntry>("entry").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("project_group_memory_group").on(t.groupId, t.state)],
+);
+
+/**
+ * Owner decisions (#216): recorded once, followed by every session. A newer decision on the same
+ * scope + normalized topic supersedes the older one; history is kept (rows are never deleted).
+ * scopeKind 'global' applies to every project; 'project' applies to one projectId.
+ */
+export const decisions = sqliteTable(
+  "decisions",
+  {
+    id: text("id").primaryKey(),
+    scopeKind: text("scope_kind", { enum: ["global", "project"] }).notNull(),
+    /** The project this decision applies to; null for global. */
+    projectId: text("project_id"),
+    /** The topic as the owner wrote it. */
+    topic: text("topic").notNull(),
+    /** Normalized topic key (see normalizeDecisionTopic) used for supersession. */
+    topicKey: text("topic_key").notNull(),
+    body: text("body").notNull(),
+    createdBy: text("created_by").notNull().default("owner"),
+    createdAt: text("created_at").notNull(),
+    /** The decision this one replaced; null when it is the first for the topic. */
+    supersedesId: text("supersedes_id"),
+    status: text("status", { enum: ["active", "superseded"] })
+      .notNull()
+      .default("active"),
+  },
+  (t) => [
+    index("decisions_scope_status").on(t.scopeKind, t.projectId, t.status),
+    index("decisions_topic").on(t.scopeKind, t.projectId, t.topicKey, t.status),
+  ],
 );

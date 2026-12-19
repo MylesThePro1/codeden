@@ -1,4 +1,5 @@
 import { tmpdir } from "node:os";
+import type { RouterRuntime } from "@codeden/contracts";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
@@ -7,6 +8,7 @@ import { modelRef } from "./config";
 import { retryOnDatabaseContention } from "./database";
 import { cheapUtilityModel } from "./models";
 import { type CatalogPolling, type OcCatalog, readProviderCatalog } from "./ready";
+import { routerProviderConfig } from "./routers";
 import { OpenCodeServer } from "./server";
 
 /** Empty string = no model chosen in Settings: a free one is picked (`cheapUtilityModel`). */
@@ -22,6 +24,8 @@ export interface OpenCodeUtilityOptions {
   idleCloseMs?: number;
   /** Timeout of each HTTP request to the server (tests shorten it). */
   requestTimeoutMs?: number;
+  /** The user's routers, so a utility model on one is known to the shared server. */
+  routers?: () => readonly RouterRuntime[];
 }
 
 /**
@@ -112,6 +116,7 @@ export class OpenCodeUtilityModel implements UtilityModel {
       const server = await retryOnDatabaseContention(() =>
         OpenCodeServer.start(exe, {
           cwd: tmpdir(),
+          config: routerProviderConfig(this.options.routers?.() ?? []),
           ...(this.options.requestTimeoutMs !== undefined
             ? { requestTimeoutMs: this.options.requestTimeoutMs }
             : {}),

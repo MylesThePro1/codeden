@@ -55,7 +55,7 @@ export interface FixtureWorkItem {
   checks?: { passed: number; failed: number; total: number };
 }
 
-export type FixtureCheckName =
+type FixtureCheckName =
   | "ci"
   | "tests"
   | "test_results"
@@ -64,7 +64,7 @@ export type FixtureCheckName =
   | "ui_evidence"
   | "size";
 
-export interface FixtureChecks {
+interface FixtureChecks {
   prNumber: number;
   title: string;
   checks: {

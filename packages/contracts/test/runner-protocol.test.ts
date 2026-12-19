@@ -162,6 +162,33 @@ describe("runner protocol", () => {
     );
   });
 
+  it("round-trips provider.configure with the user's routers, keys included", () => {
+    const command = roundTrip(RunnerCommand, {
+      name: "provider.configure",
+      routers: [
+        {
+          id: "freellmapi",
+          name: "FreeLLMAPI",
+          baseUrl: "https://freellmapi.example/v1",
+          apiKey: "sk-router",
+          models: [{ id: "gpt-6.1-sol" }],
+          modelsAt: "2026-12-16T10:00:00.000Z",
+          modelsError: null,
+        },
+      ],
+    });
+    expect(command.name === "provider.configure" && command.routers[0]?.apiKey).toBe("sk-router");
+    // The whole list is always sent: an empty one clears the runner's routers.
+    const cleared = roundTrip(RunnerCommand, { name: "provider.configure", routers: [] });
+    expect(cleared.name === "provider.configure" && cleared.routers).toEqual([]);
+    roundTrip(RunnerCommandResults["provider.configure"], {});
+    // A router without a key is fine (a local endpoint may need none).
+    roundTrip(RunnerCommand, {
+      name: "provider.configure",
+      routers: [{ id: "local", name: "Local", baseUrl: "http://127.0.0.1:1234/v1" }],
+    });
+  });
+
   it("round-trips provider.models for a project, and session options naming the project", () => {
     const command = roundTrip(RunnerCommand, {
       name: "provider.models",

@@ -74,6 +74,11 @@ describe("delegate_task (#88)", () => {
     expect(minAutonomy("full", "auto")).toBe("auto");
     expect(minAutonomy("read_only", "full")).toBe("read_only");
     expect(minAutonomy("supervised", "supervised")).toBe("supervised");
+    // Unrestricted is above Full: a child inherits it only when the parent has it too.
+    expect(minAutonomy("unrestricted", "full")).toBe("full");
+    expect(minAutonomy("full", "unrestricted")).toBe("full");
+    expect(minAutonomy("unrestricted", "unrestricted")).toBe("unrestricted");
+    expect(minAutonomy("unrestricted", "read_only")).toBe("read_only");
     expect(delegatePresetCap("architect")).toBe("read_only");
     expect(delegatePresetCap("review")).toBe("read_only");
     expect(delegatePresetCap("editor")).toBeNull();

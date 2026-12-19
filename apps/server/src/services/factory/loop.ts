@@ -23,6 +23,7 @@ import { settleLateStarts } from "./late-start";
 import { briefLessons } from "./lessons";
 import { openPrFiles, scheduleOrder } from "./overlap";
 import { budgetExceeded, localDay, mayBuild, queueOrder } from "./policy";
+import { freezeProjectChecks } from "./project-checks";
 import { closeReplacedPrs } from "./rebuild";
 import { recoverInfraFailures } from "./recover";
 import { resumeWhenGreen, reviseAfterReverts } from "./revert";
@@ -363,6 +364,8 @@ async function startBuilder(
       builderLabelRule: routedLabel,
       note: notice,
     }));
+    // The project's checks, from its main checkout: the PR branch can't change its own gate.
+    freezeProjectChecks(ctx, project, ctx.store.item(item.id) ?? item, loop.tuning);
     return true;
   } catch (error) {
     ctx.store.updateItem(item.id, (i) => ({

@@ -61,7 +61,8 @@ import { gitWrites, toolWrites } from "./write-tools";
 
 export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
 /**
- * Risky-action classifier for the `auto` and `full` autonomy levels (§11.2). Provider-neutral:
+ * Risky-action classifier for the `auto`, `full` and `unrestricted` autonomy levels (§11.2).
+ * Provider-neutral:
  * adapters translate their tool calls into `classifyCommand` / `classifyWrite` /
  * `classifyRead` / `classifyFetch` calls. A risky result is turned into an approval request;
  * everything else runs freely. Writes inside the worktree, the extra roots and the OS temp

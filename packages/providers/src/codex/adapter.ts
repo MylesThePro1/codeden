@@ -50,6 +50,8 @@ const capabilities: ProviderCapabilities = {
   modelSpeed: true,
   mcp: true,
   skills: true,
+  // Where Codex reads a repository's skills.
+  skillDirs: [".agents/skills"],
   // Approval and sandbox policy are per turn (`turn/start` overrides): changes wait for it.
   liveAutonomy: false,
   readOnly: true,

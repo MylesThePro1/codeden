@@ -1,24 +1,33 @@
 import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import type { McpServerConfig, ReasoningEffort, UserInput } from "@codeden/contracts";
+import type {
+  McpServerConfig,
+  ReasoningEffort,
+  RouterRuntime,
+  UserInput,
+} from "@codeden/contracts";
 import { ProviderSessionError } from "../adapter";
 import { explicitModel } from "../util/model";
 import { pluginConfigPath } from "./plugin";
 import type { OcModelRef, OcPermissionRule } from "./protocol";
+import { routerProviderConfig } from "./routers";
 
 /**
  * The inline config (`OPENCODE_CONFIG_CONTENT`) for a session's server, layered over the
- * user's own OpenCode config: CodeDen's MCP servers and the env-guard plugin.
+ * user's own OpenCode config: CodeDen's MCP servers, the env-guard plugin, and the user's
+ * routers as custom providers.
  */
 export function openCodeConfig(opts: {
   mcpServers: readonly McpServerConfig[];
   pluginDir?: string;
+  routers?: readonly RouterRuntime[];
 }): Record<string, unknown> {
   const servers: Record<string, unknown> = {};
   for (const server of opts.mcpServers) servers[mcpName(server.name)] = mcpServerConfig(server);
   return {
     ...(opts.pluginDir ? { plugins: [pluginConfigPath(opts.pluginDir)] } : {}),
     ...(opts.mcpServers.length ? { mcp: { servers } } : {}),
+    ...routerProviderConfig(opts.routers ?? []),
   };
 }
 

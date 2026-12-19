@@ -1,5 +1,6 @@
 import {
   ArchiveSessionRequest,
+  acpSecretKey,
   type CompactSessionResponse,
   EditQueuedMessageRequest,
   ForkSessionRequest,
@@ -124,8 +125,9 @@ export function sessionRoutes(s: AppServices, installToken: string) {
       })
       // The transcript as Markdown, secrets redacted, to copy or download and share (§13).
       .get("/:id/export", async (c) => {
+        const session = s.sessionRepo.find(c.req.param("id"))?.session;
         const body: SessionTranscriptExport = await exportSessionTranscript(s, c.req.param("id"), {
-          knownSecrets: [installToken],
+          knownSecrets: [installToken, ...(await acpSecrets(s, session?.provider))],
         });
         return c.json(body);
       })
@@ -176,4 +178,16 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         return c.json(body);
       })
   );
+}
+
+/** The keychain values of a registered ACP agent's env vars, for redacting an export. */
+async function acpSecrets(s: AppServices, provider: string | undefined): Promise<string[]> {
+  const agent = provider
+    ? s.settings.get().providers.acpAgents.find((a) => a.id === provider)
+    : undefined;
+  if (!agent) return [];
+  const values = await Promise.all(
+    agent.envKeys.map((env) => s.secrets.get(acpSecretKey(agent.id, env))),
+  );
+  return values.filter((value): value is string => !!value);
 }

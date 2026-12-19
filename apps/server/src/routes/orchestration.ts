@@ -2,6 +2,7 @@ import {
   AddProjectToGroupRequest,
   CreateProjectGroupRequest,
   CrossProjectChangeRequest,
+  DecideGroupMemoryEntryRequest,
   ListConflictsQuery,
   ListNoticesQuery,
   PreviewCrossProjectChangeRequest,
@@ -12,8 +13,10 @@ import {
   type RoleSessionResponse,
   SendOnceRequest,
   SetIncomeGoalRequest,
+  StageGroupMemoryRequest,
   StartFreshRoleRequest,
   type StartFreshRoleResponse,
+  UpdateGroupMemoryEntryRequest,
   UpdateIncomeFigureRequest,
   UpdateProjectGroupRequest,
   UpdateSendOncePreviewRequest,
@@ -92,12 +95,57 @@ export function orchestrationRoutes(s: AppServices) {
       // Project groups (#34): the owner's organisation only — see ProjectGroupsService.
       .get("/project-groups", (c) => c.json({ groups: o.groups.list() }))
       .post("/project-groups", jsonBody(CreateProjectGroupRequest), async (c) => {
-        const { name, projectIds } = c.req.valid("json");
-        return c.json(o.groups.create(name, projectIds), 201);
+        return c.json(o.groups.create(c.req.valid("json")), 201);
       })
       .get("/project-groups/:groupId", (c) => c.json(o.groups.get(c.req.param("groupId"))))
       .patch("/project-groups/:groupId", jsonBody(UpdateProjectGroupRequest), async (c) =>
-        c.json(o.groups.rename(c.req.param("groupId"), c.req.valid("json").name)),
+        c.json(o.groups.update(c.req.param("groupId"), c.req.valid("json"))),
+      )
+      // Shared memory (#199): the owner's page lists every entry and reviews them; sessions
+      // use the MCP tools, which apply the model data policy per entry.
+      .get("/project-groups/:groupId/memory", (c) =>
+        c.json({ entries: o.groups.listMemory(c.req.param("groupId")) }),
+      )
+      .post("/project-groups/:groupId/memory", jsonBody(StageGroupMemoryRequest), async (c) => {
+        const { kind, text } = c.req.valid("json");
+        return c.json(
+          o.groups.stageMemory({
+            projectId: null,
+            sessionId: null,
+            role: "user",
+            groupId: c.req.param("groupId"),
+            kind,
+            text,
+          }),
+          201,
+        );
+      })
+      .patch(
+        "/project-groups/:groupId/memory/:entryId",
+        jsonBody(UpdateGroupMemoryEntryRequest),
+        async (c) =>
+          c.json(
+            o.groups.updateMemoryEntry(
+              c.req.param("groupId"),
+              c.req.param("entryId"),
+              c.req.valid("json").text,
+            ),
+          ),
+      )
+      .post(
+        "/project-groups/:groupId/memory/:entryId/decide",
+        jsonBody(DecideGroupMemoryEntryRequest),
+        async (c) =>
+          c.json(
+            o.groups.decideMemoryEntry(
+              c.req.param("groupId"),
+              c.req.param("entryId"),
+              c.req.valid("json").decision,
+            ),
+          ),
+      )
+      .delete("/project-groups/:groupId/memory/:entryId", (c) =>
+        c.json(o.groups.deleteMemoryEntry(c.req.param("groupId"), c.req.param("entryId"))),
       )
       .delete("/project-groups/:groupId", (c) =>
         c.json(o.groups.deleteGroup(c.req.param("groupId"))),

@@ -34,6 +34,11 @@ export interface DictationHintsQuery {
 const GLOSSARY_MAX_CHARS = 450;
 /** How much of the text before the clip goes after the glossary. */
 const CONTEXT_CHARS = 240;
+/**
+ * The most text scanned per message. The end of a message holds the words a dictated clip
+ * most likely refers to, and a long message then costs no more to scan than a short one.
+ */
+export const DICTATION_HINT_TEXT_MAX_CHARS = 500;
 /** Recent messages read for identifiers. */
 const RECENT_MESSAGES = 40;
 const MAX_SESSION_TERMS = 24;
@@ -49,9 +54,13 @@ const CODE_SPAN = /`([^`\n]{2,60})`/g;
 /** Identifiers and file names in messages, most frequent (then most recent) last. */
 export function sessionTerms(messages: readonly string[]): string[] {
   const scores = new Map<string, number>();
-  messages.forEach((text, i) => {
+  messages.forEach((message, i) => {
     // Newer messages (first in the list) weigh more.
     const weight = 1 + (messages.length - i) / messages.length;
+    const text =
+      message.length > DICTATION_HINT_TEXT_MAX_CHARS
+        ? message.slice(-DICTATION_HINT_TEXT_MAX_CHARS)
+        : message;
     const found = new Set<string>();
     for (const m of text.matchAll(CODE_SPAN)) {
       const span = (m[1] ?? "").trim().replace(/\(\)$/, "");

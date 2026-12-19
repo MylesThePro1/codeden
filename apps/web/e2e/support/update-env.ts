@@ -43,6 +43,11 @@ export async function startUpdateEnv(): Promise<UpdateEnv> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CODEDEN_HOME: "",
+    // The CLI's own folders stay in the run's temp folder, like the e2e server's.
+    XDG_DATA_HOME: join(base, "xdg", "data"),
+    XDG_CONFIG_HOME: join(base, "xdg", "config"),
+    XDG_STATE_HOME: join(base, "xdg", "state"),
+    XDG_CACHE_HOME: join(base, "xdg", "cache"),
     CODEDEN_UPDATE_CHECK: "1",
     CODEDEN_UPDATE_REGISTRY: registry.url,
     CODEDEN_RELEASE_NOTES_URL: `${registry.url}/notes/v{version}`,

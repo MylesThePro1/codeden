@@ -1,0 +1,5 @@
+---
+section: fixed
+---
+
+- **The embedded terminal gets the user's real PATH, and Windows PowerShell is always found.** A shell started by CodeDen now inherits the user's and the machine's PATH even when the launcher that started CodeDen had none or an incomplete one (a service, a shortcut, a minimal shell): the registry's `Path` is merged in at runner start, expanded the way Windows does at logon, with duplicates dropped and existing entries kept in order, and `PATHEXT` is restored when missing. `where node`, `node --version` and the pnpm scripts that call node, vite or tsdown work in terminals, checks and setup commands. A PATH given twice under different names (`Path` and `PATH`) becomes one, so a second empty copy can't hide the real one. Terminals prefer PowerShell 7 (`pwsh`) when installed and otherwise use the Windows PowerShell that ships with Windows, by full path, so neither is left to a launcher's PATH; the terminal keeps the user's profile (as a real terminal does) without the banner, while commands run without it.

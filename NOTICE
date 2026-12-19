@@ -1,0 +1,9 @@
+# Notices
+
+CodeDen includes code derived from the pull request "feat(voice): on-demand read aloud and
+native local Kokoro TTS" (leonvanzyl/codeden#731), contributed by c0d3x27 and licensed under
+the MIT License this repository ships in LICENSE.
+
+Local Kokoro support downloads third-party files only when the user asks for them:
+Kokoro 82M model and voice data (Apache-2.0, hexgrad/Kokoro-82M), sherpa-onnx (Apache-2.0)
+and ONNX Runtime (MIT).

@@ -178,7 +178,9 @@ export class DesktopUpdateService {
   notes(version: string): Promise<ReleaseNotes> {
     let cached = this.notesCache.get(version);
     if (!cached) {
-      cached = fetchReleaseNotes(version, this.deps.notes, this.deps.fetch);
+      cached = fetchReleaseNotes(version, this.deps.notes, this.deps.fetch, {
+        current: this.current,
+      });
       cached.catch(() => this.notesCache.delete(version));
       this.notesCache.set(version, cached);
     }

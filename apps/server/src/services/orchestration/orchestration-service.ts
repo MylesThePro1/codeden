@@ -214,6 +214,7 @@ export class OrchestrationService {
       projects: deps.projects,
       sendOnce: this.sendOnce,
       statusFor: (projectId) => this.projectStatus(projectId),
+      log: deps.log,
     });
   }
 

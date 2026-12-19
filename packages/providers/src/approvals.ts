@@ -112,6 +112,7 @@ function completed(item: Request, response: RuntimeResponse, declined: boolean):
         status: response.decision === "deny" ? "declined" : "completed",
         decision: response.decision,
         decidedBy: response.decidedBy ?? "user",
+        ...(response.actor ? { actor: response.actor } : {}),
       };
     }
     return { ...item, status: "cancelled" };
