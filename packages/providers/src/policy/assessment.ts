@@ -80,6 +80,37 @@ export const asksAtFull = (risk: RiskAssessment): boolean =>
     risk.action === "network");
 
 /**
+ * True for a verdict Unrestricted refuses instead of approving (§11.2). Unrestricted never
+ * asks, so every verdict that reached an approval under Full is either approved or refused;
+ * these stay refused, because approving them would hand the agent the means to take over
+ * CodeDen, the user's accounts or the machine:
+ * - CodeDen's own home and credential files (`codeden`), except the sibling-worktree
+ *   allowance Full already has (`fullAllows`; `inWorktrees` withdraws it for a may-train
+ *   model, so the data-policy guard #10/#45/#81/#94 still refuses there);
+ * - secrets access: secrets files, agent CLIs' logins, environment dumps;
+ * - agents' own allow-lists (a write that would switch CodeDen's approvals off);
+ * - command lines and location walks the classifier cannot judge (`always` on anything but
+ *   an external action, which Unrestricted approves: opting out of asking covers publishing
+ *   and deploying too, and those are audited instead).
+ */
+export function refusesAtUnrestricted(risk: RiskAssessment): boolean {
+  if (!risk.risky) return false;
+  if (risk.codeden === true && risk.fullAllows !== true) return true;
+  if (risk.action === "secrets") return true;
+  return risk.always === true && risk.action !== "other";
+}
+
+/** The reason an Unrestricted refusal shows the agent: what it may not do, and what to do instead. */
+export function unrestrictedRefusal(risk: RiskAssessment): string {
+  const what = risk.risky ? risk.reason : "This action";
+  return (
+    `Refused even at Unrestricted: ${what}. ` +
+    "Unrestricted never asks, but it does not hand over CodeDen's own credentials, an agent's login or allow-list, a secrets file, or an action the classifier can't read. " +
+    "Find another way that stays inside the worktree, or report what you needed and why."
+  );
+}
+
+/**
  * How severe a verdict is: the highest permission level that still asks about it. CodeDen's own
  * credentials (every level asks, and read-only sessions are refused) come before what else every
  * level asks about, then a write outside the worktree, which Full asks about, then the risks only

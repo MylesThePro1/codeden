@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync }
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
-import { removeWorkspace, worktreeState } from "../src/workspace/removal";
+import { removeWorkspace } from "../src/workspace/removal";
 import { emptyTrash, isManagedWorktreePath, trashDir } from "../src/workspace/trash";
 import { prepareWorkspace } from "../src/workspace/worktree";
+import { worktreeState } from "../src/workspace/worktree-state";
 import { makeRepo, removeDir, sh, tempDir, waitUntil, write } from "./helpers";
 
 const homes: string[] = [];
@@ -269,5 +270,16 @@ describe("isManagedWorktreePath", () => {
     expect(isManagedWorktreePath(home, join(home, "wt", ".trash", "s1"))).toBe(false);
     expect(isManagedWorktreePath(home, join(home, "repos", "app", "s1"))).toBe(false);
     expect(isManagedWorktreePath(home, resolve("/elsewhere/wt/app/s1"))).toBe(false);
+  });
+
+  it("accepts a configured root with the same shape (#172)", () => {
+    const home = resolve("/data/codeden");
+    const root = resolve("/dev-drive/codeden-wt");
+    expect(isManagedWorktreePath(home, join(root, "app", "s1"), [root])).toBe(true);
+    expect(isManagedWorktreePath(home, join(home, "wt", "app", "s1"), [root])).toBe(true);
+    expect(isManagedWorktreePath(home, root, [root])).toBe(false);
+    expect(isManagedWorktreePath(home, join(root, "app"), [root])).toBe(false);
+    expect(isManagedWorktreePath(home, join(root, ".trash", "s1"), [root])).toBe(false);
+    expect(isManagedWorktreePath(home, join(root, "..", "x", "y"), [root])).toBe(false);
   });
 });

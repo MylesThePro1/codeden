@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Switch } from "@/components/ui/switch";
 import { platform } from "@/lib/platform";
+import { RemoteServersSettings } from "./sections-servers";
 import { SettingRow, SettingsSection, useSettings } from "./settings-ui";
 
 /**
@@ -16,52 +17,55 @@ export function DesktopSettings() {
   });
   const desktop = settings.desktop;
   return (
-    <SettingsSection title="App" description="How CodeDen behaves as an app on this computer.">
-      <SettingRow
-        label="Open at login"
-        help={
-          loginSupported
-            ? "Start CodeDen in the tray when you log in, so agents and automations are ready."
-            : "Not available for this kind of install."
-        }
-      >
-        <Switch
-          data-testid="launch-at-login"
-          checked={desktop.launchAtLogin}
-          disabled={!loginSupported}
-          onCheckedChange={(launchAtLogin) => update({ desktop: { launchAtLogin } })}
-        />
-      </SettingRow>
-      <SettingRow
-        label="Keep running in the tray"
-        help="Closing the window leaves CodeDen in the tray (menu bar on macOS). Quit from its menu."
-      >
-        <Switch
-          checked={desktop.closeToTray}
-          onCheckedChange={(closeToTray) => update({ desktop: { closeToTray } })}
-        />
-      </SettingRow>
-      <SettingRow
-        label="Keep the computer awake"
-        help="Prevent sleep while an agent is running. The display can still turn off."
-      >
-        <Switch
-          checked={desktop.keepAwake}
-          onCheckedChange={(keepAwake) => update({ desktop: { keepAwake } })}
-        />
-      </SettingRow>
-      {platform.capabilities.nativeBrowser && (
+    <>
+      <SettingsSection title="App" description="How CodeDen behaves as an app on this computer.">
         <SettingRow
-          label="Native browser"
-          help="Show session browsers as real browser views in the panel: native scrolling, text selection and DevTools. Off uses the streamed view. Applies to browsers opened from now on."
+          label="Open at login"
+          help={
+            loginSupported
+              ? "Start CodeDen in the tray when you log in, so agents and automations are ready."
+              : "Not available for this kind of install."
+          }
         >
           <Switch
-            data-testid="native-browser"
-            checked={desktop.nativeBrowser}
-            onCheckedChange={(nativeBrowser) => update({ desktop: { nativeBrowser } })}
+            data-testid="launch-at-login"
+            checked={desktop.launchAtLogin}
+            disabled={!loginSupported}
+            onCheckedChange={(launchAtLogin) => update({ desktop: { launchAtLogin } })}
           />
         </SettingRow>
-      )}
-    </SettingsSection>
+        <SettingRow
+          label="Keep running in the tray"
+          help="Closing the window leaves CodeDen in the tray (menu bar on macOS). Quit from its menu."
+        >
+          <Switch
+            checked={desktop.closeToTray}
+            onCheckedChange={(closeToTray) => update({ desktop: { closeToTray } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Keep the computer awake"
+          help="Prevent sleep while an agent is running. The display can still turn off."
+        >
+          <Switch
+            checked={desktop.keepAwake}
+            onCheckedChange={(keepAwake) => update({ desktop: { keepAwake } })}
+          />
+        </SettingRow>
+        {platform.capabilities.nativeBrowser && (
+          <SettingRow
+            label="Native browser"
+            help="Show session browsers as real browser views in the panel: native scrolling, text selection and DevTools. Off uses the streamed view. Applies to browsers opened from now on."
+          >
+            <Switch
+              data-testid="native-browser"
+              checked={desktop.nativeBrowser}
+              onCheckedChange={(nativeBrowser) => update({ desktop: { nativeBrowser } })}
+            />
+          </SettingRow>
+        )}
+      </SettingsSection>
+      <RemoteServersSettings />
+    </>
   );
 }

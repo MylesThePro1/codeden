@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { AcpSecretKey } from "./acp-agents";
 import { Usage } from "./agent-events";
+import { BitbucketRepo } from "./bitbucket";
 import { CheckRounds } from "./checks";
 import {
   AutonomyLevel,
@@ -17,7 +19,9 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { GitLabRepo } from "./gitlab";
 import { SetSessionGoal } from "./goal";
+import { ProjectGroupSharingPatch } from "./group-sharing";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import {
@@ -27,6 +31,7 @@ import {
   ProviderInfo,
   RuntimeResponse,
 } from "./provider";
+import { SecretKey } from "./secret-keys";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -71,6 +76,12 @@ export const CreateProjectRequest = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   defaultProvider: ProviderId.nullable().optional(),
   autonomy: AutonomyLevel.nullable().optional(),
+  /**
+   * Create on Gitea when `origin` matched a configured Gitea/Forgejo server. Omitted: the forge
+   * detection found (GitHub, or Gitea when only a Gitea server matched; `detected.gitea` says
+   * which). Never applied to a remote outside the user's own Gitea servers.
+   */
+  forge: z.literal("gitea").optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 
@@ -81,6 +92,20 @@ export const ProjectDetection = z.object({
   gitRoot: z.string().nullable(),
   remoteUrl: z.string().nullable(),
   github: GitHubRepo.nullable(),
+  /** Bitbucket coordinates when `origin` is a bitbucket.org remote; null otherwise. */
+  bitbucket: BitbucketRepo.nullable().default(null),
+  /**
+   * GitLab coordinates when `origin` is on GitLab (gitlab.com or a self-hosted host). Additive
+   * to `github`: in this slice GitLab is a read-only forge beside the GitHub flow, not a
+   * project kind of its own (see `docs/gitlab.md`).
+   */
+  gitlab: GitLabRepo.nullable().default(null),
+  /**
+   * Gitea/Forgejo coordinates when `origin` is on one of the user's Gitea CLI servers (or a
+   * configured host): a suggestion the user picks in the project's settings, never applied on
+   * its own. Absent from older servers and when nothing matched.
+   */
+  gitea: GitHubRepo.nullable().optional(),
   defaultBranch: z.string().nullable(),
   currentBranch: z.string().nullable(),
   packageManager: PackageManager.nullable(),
@@ -118,6 +143,8 @@ export const UpdateProjectRequest = z.object({
   agentCiEnv: z.boolean().optional(),
   /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10; `false` is the #81 open/free-models opt-in). */
   blockTrainingModels: z.boolean().optional(),
+  /** Opt out of a group's shared skills or memory without leaving the group (`Project.groupSharing`). */
+  groupSharing: ProjectGroupSharingPatch.optional(),
   /**
    * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
    * isn't on GitHub and while Docker isn't available, with the reason.
@@ -784,8 +811,9 @@ export type InboxCounts = z.infer<typeof InboxCounts>;
 
 /**
  * A first-run check (§14): the agent CLIs (`claude`, `codex`, `opencode`, `cursor`: the Cursor
- * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `grok`: Grok Build, `grok`), then `gh`,
- * `git`, the browser, Node.js and `processes` (process listing, which leftover clean-up depends on).
+ * CLI, `agent`; `antigravity`: Antigravity CLI, `agy`; `grok`: Grok Build, `grok`; `kiro`: Kiro
+ * CLI, `kiro-cli`; `pi`: Pi), then `gh`, `glab`, `git`, the browser, Node.js and `processes`
+ * (process listing, which leftover clean-up depends on).
  */
 export const SetupToolId = z.enum([
   "claude",
@@ -794,7 +822,11 @@ export const SetupToolId = z.enum([
   "cursor",
   "antigravity",
   "grok",
+  "kiro",
+  "pi",
   "gh",
+  "glab",
+  "glab",
   "git",
   "browser",
   "node",
@@ -804,7 +836,8 @@ export type SetupToolId = z.infer<typeof SetupToolId>;
 
 /**
  * Setup checks whose sign-in command the UI can run in its embedded terminal (`cursor` runs
- * `agent login`; `antigravity` runs `agy login`; `grok` runs `grok login`).
+ * `agent login`; `antigravity` runs `agy login`; `grok` runs `grok login`; `kiro` runs
+ * `kiro-cli login`; `pi` runs `pi auth login`; `glab` runs `glab auth login`).
  */
 export const LoginToolId = z.enum([
   "claude",
@@ -813,7 +846,10 @@ export const LoginToolId = z.enum([
   "cursor",
   "antigravity",
   "grok",
+  "kiro",
+  "pi",
   "gh",
+  "glab",
 ]);
 export type LoginToolId = z.infer<typeof LoginToolId>;
 
@@ -952,6 +988,31 @@ export const FsListResponse = z.object({
 });
 export type FsListResponse = z.infer<typeof FsListResponse>;
 
+/** A single new directory name, portable across the supported platforms. */
+export const FolderName = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (name) =>
+      name === name.trim() &&
+      !name.endsWith(".") &&
+      !/[<>:"/\\|?*]/.test(name) &&
+      !Array.from(name).some((c) => c.charCodeAt(0) < 32) &&
+      !/^(?:\.git|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name),
+    "Enter a valid folder name, not a path or a reserved name",
+  );
+
+/** `POST /api/fs/mkdir`: create exactly one directory, without overwriting anything. */
+export const FsCreateDirectoryRequest = z.object({
+  parent: z.string().min(1),
+  name: FolderName,
+});
+export type FsCreateDirectoryRequest = z.infer<typeof FsCreateDirectoryRequest>;
+
+export const FsCreateDirectoryResponse = z.object({ path: z.string() });
+export type FsCreateDirectoryResponse = z.infer<typeof FsCreateDirectoryResponse>;
+
 /** Roots the config-file API may touch (§12.4): a project checkout or a provider's home. */
 export const FileRoot = z.enum(["project", "claude", "codex"]);
 export type FileRoot = z.infer<typeof FileRoot>;
@@ -992,20 +1053,14 @@ export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 
 // ---------------------------------------------------------------- secrets
 
-/** Secrets CodeDen may keep in the OS keychain (§6). Values are never returned. */
-export const SecretKey = z.enum([
-  "elevenlabs.apiKey",
-  "openai.apiKey",
-  "gemini.apiKey",
-  "anthropic.apiKey",
-  /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
-  "github.token",
-]);
-export type SecretKey = z.infer<typeof SecretKey>;
-
 export const SecretsStatus = z.object({
   backend: z.enum(["keyring", "memory"]),
   keys: z.array(z.object({ key: SecretKey, set: z.boolean() })),
+  /**
+   * The env vars of registered ACP agents, and whether each has a value in the keychain.
+   * Values are never returned, and an agent's env var appears even when it is unset.
+   */
+  acpKeys: z.array(z.object({ key: AcpSecretKey, set: z.boolean() })).default([]),
 });
 export type SecretsStatus = z.infer<typeof SecretsStatus>;
 

@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef } from "react";
 import { useClient } from "@/lib/api";
+import { onTerminalRun } from "@/lib/terminal-run";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
 
@@ -51,6 +52,7 @@ export function TerminalView({
   className,
   slot = "panel",
   ephemeral = false,
+  runTarget = false,
 }: {
   sessionId: string | null;
   command?: string;
@@ -58,6 +60,8 @@ export function TerminalView({
   /** Distinguishes several terminals of one session (panel, drawer). */
   slot?: string;
   ephemeral?: boolean;
+  /** Receives the commands of code blocks' Run buttons (the drawer's active tab). */
+  runTarget?: boolean;
 }) {
   const client = useClient();
   const theme = useResolvedTheme();
@@ -118,6 +122,18 @@ export function TerminalView({
       termRef.current = null;
     };
   }, [client, sessionId, command, slot, ephemeral]);
+
+  useEffect(() => {
+    if (!runTarget) return;
+    return onTerminalRun((text) => {
+      const term = termRef.current;
+      if (!term) return;
+      // Typed as a paste (bracketed when the shell asks), then Enter.
+      term.paste(text);
+      term.input("\r");
+      term.focus();
+    });
+  }, [runTarget]);
 
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = themes[theme];

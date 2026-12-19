@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppTestDefinition } from "./app-test";
 import { ProviderId } from "./common";
+import { GameCheck, gameCheckLabel } from "./game-toolchain";
 
 /** Dev-server definition in `.codeden/project.json` (also frozen on a session for app tests). */
 export const DevServerConfig = z.object({
@@ -35,6 +36,49 @@ export const CommandCheck = z
   })
   .strict();
 export type CommandCheck = z.infer<typeof CommandCheck>;
+
+/** Events a project hook may run on (`.codeden/project.json` `hooks`). */
+export const HOOK_EVENTS = ["pre_tool", "post_tool", "turn_start", "turn_end"] as const;
+export const HookEvent = z.enum(HOOK_EVENTS);
+export type HookEvent = z.infer<typeof HookEvent>;
+
+/** How long a hook may run when it sets no `timeoutSec` (60 s). */
+export const HOOK_DEFAULT_TIMEOUT_SEC = 60;
+/** Longest timeout a hook may set (10 minutes). */
+export const HOOK_MAX_TIMEOUT_SEC = 600;
+/** Most hooks a project may define. */
+export const MAX_PROJECT_HOOKS = 20;
+
+/**
+ * One event-driven project hook (§9.1): a command CodeDen runs in the session's folder when
+ * the event happens. This slice runs `post_tool` and `turn_end` only; `pre_tool` and
+ * `turn_start` are accepted so a config that names them stays valid, but they do not run yet.
+ */
+export const ProjectHook = z
+  .object({
+    event: HookEvent,
+    /** Shell command, run in the session's working directory. */
+    command: z.string().trim().min(1).max(2000),
+    /**
+     * `post_tool` only: run for tool calls whose `toolName` matches exactly
+     * (case-insensitive), e.g. `Edit` or `mcp__codeden__finish`. Absent: every tool call.
+     */
+    matcher: z.string().trim().min(1).max(100).optional(),
+    /** Kill the command after this many seconds. Default `HOOK_DEFAULT_TIMEOUT_SEC`. */
+    timeoutSec: z.int().min(1).max(HOOK_MAX_TIMEOUT_SEC).optional(),
+  })
+  .strict();
+export type ProjectHook = z.infer<typeof ProjectHook>;
+
+/** A hook's timeout in milliseconds. */
+export function hookTimeoutMs(hook: ProjectHook): number {
+  return (hook.timeoutSec ?? HOOK_DEFAULT_TIMEOUT_SEC) * 1000;
+}
+
+/** Whether a `post_tool` hook runs for a tool call named `toolName`. */
+export function hookMatches(hook: ProjectHook, toolName: string): boolean {
+  return !hook.matcher || hook.matcher.toLowerCase() === toolName.toLowerCase();
+}
 
 /** Seconds a Minecraft server may take to stop after the stop command before it is killed. */
 export const MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC = 30;
@@ -188,8 +232,8 @@ export const MinecraftCheck = z
   .strict();
 export type MinecraftCheck = z.infer<typeof MinecraftCheck>;
 
-/** One of a project's checks: a shell command, or a Minecraft smoke check. */
-export const ProjectCheck = z.union([CommandCheck, MinecraftCheck]);
+/** One of a project's checks: a shell command, a Minecraft smoke check, or a game check. */
+export const ProjectCheck = z.union([CommandCheck, MinecraftCheck, GameCheck]);
 export type ProjectCheck = z.infer<typeof ProjectCheck>;
 
 /** Whether a check is a Minecraft smoke check rather than a shell command. */
@@ -198,10 +242,20 @@ export function isMinecraftCheck(check: ProjectCheck): check is MinecraftCheck {
 }
 
 /**
+ * Whether a check is a game check (an engine action run as an argv, no shell): the runner
+ * refuses it, naming the reason, when the engine or build tool is not on this machine.
+ */
+export function isGameCheck(check: ProjectCheck): check is GameCheck {
+  return "game" in check;
+}
+
+/**
  * What a check is called on its card, in Session details and in the message to the agent: the
- * command itself, or the smoke check's launch line under a `minecraft smoke (<preset>):` prefix.
+ * command itself, the smoke check's launch line under a `minecraft smoke (<preset>):` prefix, or
+ * a game check's engine action.
  */
 export function checkLabel(check: ProjectCheck): string {
+  if (isGameCheck(check)) return gameCheckLabel(check.game);
   if (!isMinecraftCheck(check)) return check.command;
   const m = check.minecraft;
   const extra = m.args.length > 0 ? ` ${m.args.join(" ")}` : "";
@@ -243,6 +297,19 @@ export const ProjectConfigFile = z.object({
    * in line, oldest first, and say where they are in it.
    */
   maxConcurrentBuilds: z.int().min(1).max(20).default(1),
+  /**
+   * Event-driven hooks (§9.1): commands run when a session's agent loop reaches an event.
+   * Read by the server from the project's own folder (never a session's worktree), so an agent
+   * can't add a hook to the session it runs in; hooks never run for read-only sessions.
+   */
+  hooks: z.array(ProjectHook).max(MAX_PROJECT_HOOKS).default([]),
+  /**
+   * Opt-in repository map in an agent session's prompt: a bounded outline of the checkout's
+   * source files and their top-level symbols. Off by default: building one costs hundreds of
+   * milliseconds to seconds on a loaded machine (measured; `docs/competitive-gaps.md` §13), so
+   * it is a project's choice, not every session's cost.
+   */
+  repoMap: z.boolean().default(false),
   /**
    * A saved app test (a named step list with an optional starting URL) the browser panel and
    * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
@@ -295,9 +362,11 @@ export function checkTimeoutMs(check: ProjectCheck): number {
 export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repository root is a JSON object; every key is optional:
 - \`setup\`: an array of shell commands run in order in every new worktree, e.g. \`["pnpm install"]\`.
 - \`devServer\`: how to start the app, a command string or \`{ "command": "pnpm dev", "port": 5173, "cwd": "web" }\`.
-- \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\` or \`"antigravity"\`.
-- \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true, "plugins": ["build/libs/MyPlugin.jar"], "expectLog": ["MyPlugin enabled"], "forbidLog": ["failed to enable"] }, "timeoutSec": 600 }\`: CodeDen copies the jar (and plugins/mods) into an isolated run dir under the session folder's \`run/\`, writes offline loopback properties on a free port (or \`port\`) with a heap cap (\`heapMb\`, default ${MINECRAFT_HEAP_DEFAULT_MB}), boots it with no shell, waits for \`readyText\` (default "Done ("), sends any \`commands\` then \`stopCommand\` (default "stop") to its stdin and passes only when its stop line (\`stopText\`, default "Stopping") appears, it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s), every \`expectLog\` text appeared and no \`forbidLog\` text did; otherwise the server's process tree is killed, never left running. \`eula: true\` is required — the owner's acceptance recorded in version control; without it nothing launches. Its redacted log (bounded) goes to \`logFile\` inside the run dir (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`). Sessions that keep going until checks pass run them after each turn.
+- \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\`, \`"antigravity"\`, \`"kiro"\` or \`"pi"\`.
+- \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true, "plugins": ["build/libs/MyPlugin.jar"], "expectLog": ["MyPlugin enabled"], "forbidLog": ["failed to enable"] }, "timeoutSec": 600 }\`: CodeDen copies the jar (and plugins/mods) into an isolated run dir under the session folder's \`run/\`, writes offline loopback properties on a free port (or \`port\`) with a heap cap (\`heapMb\`, default ${MINECRAFT_HEAP_DEFAULT_MB}), boots it with no shell, waits for \`readyText\` (default "Done ("), sends any \`commands\` then \`stopCommand\` (default "stop") to its stdin and passes only when its stop line (\`stopText\`, default "Stopping") appears, it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s), every \`expectLog\` text appeared and no \`forbidLog\` text did; otherwise the server's process tree is killed, never left running. \`eula: true\` is required — the owner's acceptance recorded in version control; without it nothing launches. Its redacted log (bounded) goes to \`logFile\` inside the run dir (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`). A game check \`{ "game": { "engine": "godot", "action": "export-release", "preset": "Windows Desktop", "output": "build/game.exe" }, "timeoutSec": 900 }\` runs the engine headless as an argv, never a shell (Godot import/check/script/export, Unity batchmode build/test, Unreal BuildCookRun, Blender --background --python), and is refused with a named reason when the engine or tool is not on the machine: CodeDen never installs engines or manages their licences (docs/game-toolchain.md). Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line.
+- \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
+- \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`post_tool\` (after a tool call; \`matcher\` filters by tool name), \`turn_end\` (after a root turn), and \`pre_tool\`/\`turn_start\` (accepted, not run yet). At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;

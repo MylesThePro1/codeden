@@ -1,4 +1,5 @@
 import type {
+  AcpAgentSetting,
   ProviderInfo,
   RefreshModelsResponse,
   RunnerBackendId,
@@ -21,12 +22,19 @@ export interface RunnerPort {
   providers(): ProviderInfo[];
   /** Agent-facing MCP proxy URL on the runner (§4.4), once configured. */
   mcpProxyUrl(): string | null;
+  /** Push the current workspaces roots (#172); absent on fakes without a client. */
+  pushWorktreeRoots?(): Promise<void>;
   /** Resolve true once connected, false after `timeoutMs`. */
   waitForConnection(timeoutMs: number): Promise<boolean>;
   request<N extends RunnerCommandName>(
     command: RunnerCommandOf<N>,
     timeoutMs?: number,
   ): Promise<RunnerCommandResult<N>>;
+  /**
+   * Push the user's ACP agents so the runner registers, updates or removes them (Settings →
+   * Providers). Absent on fakes that don't drive provider registration.
+   */
+  configureAcpAgents?(agents: readonly AcpAgentSetting[]): Promise<void>;
   /**
    * Names the runner in errors ("Runner rn-1 (docker)"); absent for the home runner, whose
    * errors keep saying "the runner".
@@ -73,6 +81,11 @@ export interface RunnerRouter {
   forSession(sessionId: string): RunnerPort;
   /** The runner with this journal id; the home runner when no other runner has it. */
   forRunnerId(runnerId: string): RunnerPort;
+  /**
+   * Push the user's ACP agents to every runner (Settings → Providers changed). Absent where
+   * the router can't reach them all.
+   */
+  configureAcpAgents?(agents: readonly AcpAgentSetting[]): Promise<void>;
 }
 
 /** Service deps that reach runners: the home runner, and a router when there are several. */
@@ -84,7 +97,12 @@ export interface RunnerDeps {
 
 /** A router for a single runner: every session uses it (tests, and a server with one runner). */
 export function singleRunner(port: RunnerPort): RunnerRouter {
-  return { home: () => port, forSession: () => port, forRunnerId: () => port };
+  return {
+    home: () => port,
+    forSession: () => port,
+    forRunnerId: () => port,
+    configureAcpAgents: (agents) => port.configureAcpAgents?.(agents) ?? Promise.resolve(),
+  };
 }
 
 /** The runner that hosts this session. */
@@ -208,6 +226,7 @@ export function runnerPort(
     runnerId: () => get()?.status.runnerId ?? null,
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
+    pushWorktreeRoots: () => get()?.pushWorktreeRoots() ?? Promise.resolve(),
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;
@@ -233,5 +252,8 @@ export function runnerPort(
       }
       return client.request(command, timeoutMs);
     },
+    // Always present, and lazy: the client may connect after this port is made.
+    configureAcpAgents: (agents: readonly AcpAgentSetting[]) =>
+      get()?.configureAcpAgents(agents) ?? Promise.resolve(),
   };
 }

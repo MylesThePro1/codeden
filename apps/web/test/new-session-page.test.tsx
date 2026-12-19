@@ -14,6 +14,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ClientProvider } from "@/lib/api";
 import type { CodeDenClient } from "@/lib/api/client";
 import { createMockClient } from "@/lib/api/mock";
+import { I18nProvider } from "@/lib/i18n";
 import { NewSessionPage } from "@/routes/new-session";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useNewSessionStore } from "@/stores/new-session";
@@ -27,7 +28,8 @@ const pastedImage = {
   type: "image",
   mediaType: "image/png",
   name: "image.png",
-  source: { type: "base64", data: PNG_B64 },
+  // Uploaded when pasted (the mock client answers with a new id); the message names the upload.
+  source: { type: "upload", uploadId: expect.any(String) },
 };
 
 function pasteImage(target: HTMLElement) {
@@ -72,6 +74,9 @@ beforeEach(() => {
   localStorage.clear();
   useComposerStore.setState({ drafts: {} });
   useNewSessionStore.setState({ drafts: {}, firstMessages: {} });
+  // jsdom has no object URLs for the composer's local image thumbnails.
+  URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
 });
 
 describe("the New session draft", () => {
@@ -226,7 +231,9 @@ async function openDraftInHistory(client: CodeDenClient) {
     <ClientProvider client={client}>
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
-          <RouterProvider router={router} />
+          <I18nProvider language="en">
+            <RouterProvider router={router} />
+          </I18nProvider>
         </TooltipProvider>
       </QueryClientProvider>
     </ClientProvider>,

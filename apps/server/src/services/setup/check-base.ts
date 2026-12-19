@@ -3,6 +3,7 @@ import {
   antigravityInstallCommand,
   cursorInstallCommand,
   grokInstallCommand,
+  kiroInstallCommand,
 } from "@codeden/providers";
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
@@ -17,7 +18,10 @@ const LABELS: Record<SetupToolId, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
   grok: "Grok Build",
+  kiro: "Kiro CLI",
+  pi: "Pi",
   gh: "GitHub CLI",
+  glab: "GitLab CLI",
   git: "git",
   browser: "Browser",
   node: "Node.js",
@@ -55,6 +59,21 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         command: grokInstallCommand(platform),
         url: "https://docs.x.ai/build/overview",
       };
+    case "kiro":
+      return {
+        kind: "install",
+        command: kiroInstallCommand(platform),
+        url: "https://kiro.dev/docs/getting-started/installation/",
+      };
+    case "pi":
+      return {
+        kind: "install",
+        command:
+          platform === "win32"
+            ? 'powershell -c "irm https://pi.dev/install.ps1 | iex"'
+            : "curl -fsSL https://pi.dev/install.sh | sh",
+        url: "https://pi.dev",
+      };
     case "gh":
       return {
         kind: "install",
@@ -65,6 +84,17 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
               ? "brew install gh"
               : "See https://github.com/cli/cli#installation",
         url: "https://cli.github.com",
+      };
+    case "glab":
+      return {
+        kind: "install",
+        command:
+          platform === "win32"
+            ? "winget install --id GitLab.GLab"
+            : platform === "darwin"
+              ? "brew install glab"
+              : "See https://gitlab.com/gitlab-org/cli#installation",
+        url: "https://gitlab.com/gitlab-org/cli",
       };
     case "git":
       return {

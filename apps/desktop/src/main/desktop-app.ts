@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import {
+  type AddRemoteServerRequest,
+  type AddRemoteServerResult,
   type DesktopInfo,
   type DesktopUpdateCommand,
   deepLinkPath,
@@ -18,6 +20,8 @@ import { armQuitWatchdog, forceExit } from "./exit";
 import { registerBridge } from "./ipc";
 import { appMenuTemplate } from "./menu";
 import { loadAfterReady, waitForServer } from "./recovery";
+import { createServerSecrets, RemoteServers } from "./remote-servers";
+import { RemoteWindows } from "./remote-windows";
 import { homeFiles, mayReconnect, serverHealthy } from "./server-plan";
 import {
   applyLaunchAtLogin,
@@ -63,6 +67,8 @@ export class DesktopApp {
   private readonly keepAwake = new KeepAwake();
   private updates!: UpdateController;
   private browser!: NativeBrowserFeature;
+  private remoteServers!: RemoteServers;
+  private remoteWindows!: RemoteWindows;
   private monitor: ActivityMonitor | undefined;
   private conn: Connection | undefined;
   private status: ServerStatus = { connected: false, activity: null, settings: null };
@@ -124,7 +130,17 @@ export class DesktopApp {
         code: details.exitCode,
       });
     });
-    Menu.setApplicationMenu(Menu.buildFromTemplate(this.menu()));
+    this.remoteServers = new RemoteServers({
+      file: join(homeFiles(this.args.home).desktop, "servers.json"),
+      secrets: await createServerSecrets(this.log),
+      log: this.log,
+    });
+    this.remoteServers.start();
+    this.remoteWindows = new RemoteWindows({
+      log: this.log,
+      isQuitting: () => this.quitting,
+    });
+    this.refreshMenu();
     this.tray = new AppTray(
       this.asset(process.platform === "darwin" ? "trayTemplate.png" : "tray.png"),
       {
@@ -165,6 +181,12 @@ export class DesktopApp {
       icon: this.asset("icon.png"),
       log: this.log,
       browser: this.browser.browsers,
+      servers: {
+        state: () => this.remoteServers.state(),
+        add: (request) => this.addRemoteServer(request),
+        remove: (id) => this.removeRemoteServer(id),
+        open: (id) => this.openRemoteServer(id),
+      },
     });
     this.exposeForTests();
     // The loading screen first, so the window opens at once while the server starts.
@@ -272,6 +294,33 @@ export class DesktopApp {
     app.quit();
   }
 
+  /** Rebuild the application menu: the Servers submenu follows the saved servers (§17). */
+  private refreshMenu(): void {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(this.menu()));
+  }
+
+  private addRemoteServer(request: AddRemoteServerRequest): Promise<AddRemoteServerResult> {
+    return this.remoteServers.add(request).then((result) => {
+      if (result.ok) this.refreshMenu();
+      return result;
+    });
+  }
+
+  private async removeRemoteServer(id: string): Promise<boolean> {
+    const removed = await this.remoteServers.remove(id);
+    if (removed) {
+      this.remoteWindows.remove(id);
+      this.refreshMenu();
+    }
+    return removed;
+  }
+
+  /** Open a saved server's window; its own sign-in happens there (§15.1). */
+  private async openRemoteServer(id: string): Promise<boolean> {
+    const target = await this.remoteServers.target(id);
+    return target ? this.remoteWindows.open(target) : false;
+  }
+
   startupFailed(): void {
     this.log("app: quit initiated by startup failure");
     this.diagnostics.record({ kind: "quit", reason: "startup" });
@@ -327,6 +376,8 @@ export class DesktopApp {
         this.window?.allowClose();
         clearInterval(this.standaloneTimer);
         this.monitor?.stop();
+        this.remoteServers?.stop();
+        this.remoteWindows?.destroyAll();
         this.keepAwake.set(false);
         // Open session browsers move to the runner's Chromium before the views go.
         await this.browser?.quit();
@@ -489,6 +540,13 @@ export class DesktopApp {
         this.window?.zoom(command);
         this.browser?.browsers.layout();
       },
+      servers: this.remoteServers.list(),
+      openServer: (id) =>
+        void this.openRemoteServer(id).catch(() =>
+          this.log("app: could not open the server window"),
+        ),
+      manageServers: () => this.navigate("/settings/desktop"),
+      showLocalServer: () => this.show(),
     });
   }
 

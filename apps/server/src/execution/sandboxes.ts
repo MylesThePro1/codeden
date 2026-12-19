@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Settings } from "@codeden/contracts";
 import {
   type BackendStatus,
+  onGithub,
   type Project,
   type ProjectExecutionBackend,
   type ProviderInfo,
@@ -180,7 +181,7 @@ export class SandboxService {
         fix: null,
       }),
     );
-    if (status.available && project && project.kind !== "github") {
+    if (status.available && project && !onGithub(project)) {
       return { ...status, available: false, code: "unsupported_project", reason: NOT_GITHUB };
     }
     return status;
@@ -262,7 +263,7 @@ export class SandboxService {
   /** Refuse incompatible project and provider configurations before provisioning. */
   assertStartable(role: Role, project: Project | null, provider: ProviderInfo | undefined): void {
     if (!this.sandboxed(role, project)) return;
-    if (project && project.kind !== "github")
+    if (project && !onGithub(project))
       throw new ServiceError(400, "backend_unavailable", NOT_GITHUB);
     if (
       provider &&
@@ -378,7 +379,8 @@ export class SandboxService {
             !saved ||
             !docker.recovery ||
             target !== "upstash-box" ||
-            project?.kind !== "github" ||
+            !project ||
+            !onGithub(project) ||
             session.workspace?.backend !== target
           )
             throw new BackendError("Restore this workspace on its original Upstash Box backend.");
@@ -421,7 +423,7 @@ export class SandboxService {
           if (!providers.includes(session.provider)) {
             throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
           }
-          if (saved && docker.recovery && project?.kind === "github")
+          if (saved && docker.recovery && project?.kind === "github" && onGithub(project))
             await docker.recovery.restore(
               ref,
               session,

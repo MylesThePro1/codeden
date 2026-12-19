@@ -31,6 +31,12 @@ export const shareToChat = defineTool({
     "Show the user a file or image in the chat: a screenshot, a generated image, a chart, a log. Pass `path` (absolute, or relative to your working directory) or `imageBase64` with `mediaType`. Use it for every screenshot or image you want the user to see.",
   roles: ["agent", "pm", "orchestrator"],
   scope: "session",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z
     .object({

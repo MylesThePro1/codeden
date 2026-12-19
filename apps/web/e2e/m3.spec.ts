@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectAccessible } from "./support/a11y";
 
 const env = (name: string) => {
   const value = process.env[name];
@@ -63,6 +64,7 @@ test("a template added on a project runs now on the Fake provider and shows in h
     await page.getByRole("tab", { name: "Automations" }).click();
     const row = page.getByTestId("automation-row").filter({ hasText: "Refactor sweep" });
     await expect(row).toBeVisible();
+    await expectAccessible(page);
     await expect(row.getByRole("switch", { name: "Enable Refactor sweep" })).toBeChecked();
     await expect(row).toContainText("Monthly on the 1st and 15th at 04:00");
     await row.getByRole("link", { name: "Refactor sweep" }).click();

@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RunnerEvent } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { branches, commit, push, status } from "../src/git/ops";
 import { ProcessSupervisor } from "../src/process/supervisor";
 import { assertRemovable, removeWorkspace } from "../src/workspace/removal";
+import { emptyTrash, isManagedWorktreePath } from "../src/workspace/trash";
 import { prepareWorkspace, sessionShort, slugFromPath } from "../src/workspace/worktree";
 import { makeRepo, removeDir, sh, tempDir, write } from "./helpers";
 
@@ -62,6 +63,46 @@ describe("workspace.prepare", () => {
       ctx,
     );
     expect(again).toMatchObject({ cwd: result.cwd, created: false, branch: "codeden/3f2a9c1e" });
+  });
+
+  it("puts new worktrees under a configured root, and removes them there (#172)", async () => {
+    const { repo, home, ctx } = setup();
+    const alt = tempDir("codeden-alt-root-");
+    dirs.push(alt);
+    const roots = [alt];
+    const wt = await prepareWorkspace(prepare("sess-alt", repo, { projectSlug: "demo" }), {
+      ...ctx,
+      roots,
+    });
+    expect(wt.cwd).toBe(resolve(join(alt, "demo", "sessalt")));
+    expect(isManagedWorktreePath(home, wt.cwd, roots)).toBe(true);
+    // The root itself, and a folder one level in, are not session folders.
+    expect(isManagedWorktreePath(home, alt, roots)).toBe(false);
+    expect(isManagedWorktreePath(home, join(alt, "demo"), roots)).toBe(false);
+
+    const removed = await removeWorkspace(
+      { name: "workspace.remove", repoPath: repo, path: wt.cwd },
+      home,
+      undefined,
+      roots,
+    );
+    expect(removed).toEqual({ removed: true });
+    expect(existsSync(wt.cwd)).toBe(false);
+    // Its trash lives under its own root, so the delete is a same-volume rename.
+    expect(existsSync(join(alt, ".trash"))).toBe(true);
+    await emptyTrash(home, { roots });
+    expect(readdirSync(join(alt, ".trash"))).toEqual([]);
+  });
+
+  it("refuses a configured root reached through a folder link (#172)", async () => {
+    const { repo, home, ctx } = setup();
+    const real = tempDir("codeden-real-root-");
+    dirs.push(real);
+    const link = join(home, "linked-wt");
+    symlinkSync(real, link, "junction");
+    await expect(
+      prepareWorkspace(prepare("sess-linked", repo), { ...ctx, roots: [link] }),
+    ).rejects.toMatchObject({ code: "worktrees_linked" });
   });
 
   it("respects a provided branch and base ref, and avoids taken default names", async () => {
@@ -253,6 +294,18 @@ describe("git operations", () => {
     const local = list.branches.find((b) => b.name === ws.branch);
     expect(local).toMatchObject({ remote: false, upstream: `origin/${ws.branch}` });
     expect(list.branches.some((b) => b.remote && b.name === `origin/${ws.branch}`)).toBe(true);
+  });
+
+  it("refuses a dash-leading remote or branch before running git", async () => {
+    // A missing folder fails any git run with cwd_missing: invalid_argument proves none started.
+    const missing = join(tempDir("codeden-gone-"), "missing");
+    dirs.push(missing);
+    await expect(
+      push({ name: "git.push", cwd: missing, remote: "--receive-pack=calc" }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(push({ name: "git.push", cwd: missing, branch: "-x" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
   });
 
   it("derives short session names", () => {

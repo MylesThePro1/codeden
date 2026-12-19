@@ -1,0 +1,52 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Generated and vendored code is context, not debt, and is not deletable by hand:
+  // - packages/providers/src/codex/protocol: generated from the installed Codex app-server
+  //   (`pnpm --filter @codeden/providers codex:protocol`), 828 of the 917 unused types.
+  // - apps/server/drizzle: the generated migration chain and its snapshots (one chain, kept
+  //   by apps/server/test/migration-chain.test.ts).
+  // - apps/web/src/components/ui: shadcn/ui components written by the shadcn CLI.
+  // - dist/release/.stage: build and packaging output.
+  "ignore": [
+    "packages/providers/src/codex/protocol/**",
+    "apps/server/drizzle/**",
+    "apps/web/src/components/ui/**",
+    "**/dist/**",
+    "apps/desktop/.stage/**",
+    "apps/desktop/release/**"
+  ],
+  // Declared on purpose, but resolved at runtime or by path instead of a static import:
+  // - @napi-rs/keyring: native module the server loads for secrets, bundled by the CLI/desktop.
+  // - node-pty: native terminal module, loaded dynamically (apps/cli/src/doctor.ts probes it).
+  // - playwright-core: external runtime dependency of the bundled browser tooling.
+  // - @codeden/web: the built web UI is copied by apps/{cli,desktop}/scripts/copy-assets.mjs.
+  // - @testing-library/dom: required peer of @testing-library/react, declared for pnpm.
+  "ignoreDependencies": [
+    "@napi-rs/keyring",
+    "node-pty",
+    "playwright-core",
+    "@codeden/web",
+    "@testing-library/dom"
+  ],
+  // A Windows system command used by apps/server/scripts/perf-bench.ts to locate a binary.
+  "ignoreBinaries": ["where.exe"],
+  // Path-spawned scripts and fixtures are entry points, not dead files: each is executed directly
+  // or started by path from a test, so nothing imports it.
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/**/*.{mjs,ts}"]
+    },
+    "apps/server": {
+      "entry": ["scripts/**/*.ts", "test/fixtures/**/*.{ts,mjs}"]
+    },
+    "apps/desktop": {
+      "entry": ["test/support/**/*.mjs"]
+    },
+    "apps/web": {
+      "entry": ["e2e/support/**/*.ts"]
+    },
+    "packages/providers": {
+      "entry": ["test/fixtures/**/*.mjs"]
+    }
+  }
+}

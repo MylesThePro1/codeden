@@ -31,14 +31,21 @@ export function earlyPrNote(pr: GitHubPrRef): string {
   return `A pull request was opened before the spec was approved (#${pr.number})`;
 }
 
-/** The builder's open PR: linked to its session, or found on its branch. */
+/**
+ * The builder's open PR: linked to its session, or found on its branch. A session's linked PR
+ * can be an older, already merged one (after its work was reverted and it opened a replacement),
+ * so the branch is searched when that link is no longer open.
+ */
 export function builderOpenPr(
   ctx: FactoryContext,
   projectId: string,
   builder: Session,
 ): GitHubPrRef | null {
-  const pr = builder.pr ?? ctx.github.prForSession(projectId, builder.id, builder.branch);
-  return pr && (pr.state === "open" || pr.state === "draft") ? pr : null;
+  const open = (pr: GitHubPrRef | null): pr is GitHubPrRef =>
+    pr !== null && (pr.state === "open" || pr.state === "draft");
+  if (open(builder.pr)) return builder.pr;
+  const found = ctx.github.prForSession(projectId, builder.id, builder.branch);
+  return open(found) ? found : null;
 }
 
 /**

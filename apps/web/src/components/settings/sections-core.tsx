@@ -1,10 +1,17 @@
-import { ACTIVE_TURNS_MAX, type Role } from "@codeden/contracts";
+import {
+  ACTIVE_TURNS_MAX,
+  MAX_ATTACHMENT_LIMIT_MB,
+  MAX_ATTACHMENT_TOTAL_LIMIT_MB,
+  type Role,
+} from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
-import { AUTONOMY } from "@/components/thread/autonomy";
+import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
+import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { Switch } from "@/components/ui/switch";
+import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
@@ -12,15 +19,19 @@ import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { GroupSharingSettings } from "./group-sharing";
 import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
 import { RoleModelList } from "./role-model-list";
+import { RouterSettings } from "./routers";
 import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
 
 export function GeneralSettings() {
+  const t = useT();
+  const { language, setLanguage } = useI18n();
   const { settings, update } = useSettings();
   const preference = useThemeStore((s) => s.preference);
   const setPreference = useThemeStore((s) => s.setPreference);
@@ -30,8 +41,11 @@ export function GeneralSettings() {
   const setSystemUsage = useLayoutStore((s) => s.setSystemUsageVisible);
   return (
     <>
-      <SettingsSection title="Appearance">
-        <SettingRow label="Theme" help="Dark is the default; light mirrors it.">
+      <SettingsSection title={t("settings.appearance.title")}>
+        <SettingRow
+          label={t("settings.appearance.theme")}
+          help={t("settings.appearance.themeHelp")}
+        >
           <Segmented<ThemePreference>
             value={preference}
             onChange={(v) => {
@@ -39,29 +53,47 @@ export function GeneralSettings() {
               update({ appearance: { theme: v } });
             }}
             options={[
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
-              { value: "system", label: "System" },
-            ]}
-          />
-        </SettingRow>
-        <SettingRow label="Display density" help="Spacing and text size on this device.">
-          <Segmented<typeof density>
-            value={density}
-            onChange={setDensity}
-            options={[
-              { value: "comfortable", label: "Comfortable" },
-              { value: "compact", label: "Compact" },
+              { value: "dark", label: t("settings.appearance.dark") },
+              { value: "light", label: t("settings.appearance.light") },
+              { value: "system", label: t("settings.appearance.system") },
             ]}
           />
         </SettingRow>
         <SettingRow
-          label="System usage"
-          help="CPU, memory and GPU load at the foot of a session's side panel."
+          label={t("settings.appearance.density")}
+          help={t("settings.appearance.densityHelp")}
+        >
+          <Segmented<typeof density>
+            value={density}
+            onChange={setDensity}
+            options={[
+              { value: "comfortable", label: t("settings.appearance.comfortable") },
+              { value: "compact", label: t("settings.appearance.compact") },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t("settings.appearance.language")}
+          help={t("settings.appearance.languageHelp")}
+        >
+          <Segmented<Language>
+            value={language}
+            onChange={(next) => {
+              // A deliberate choice, even English, is no longer the browser's default.
+              markLanguageChosen();
+              setLanguage(next);
+              update({ appearance: { language: next } });
+            }}
+            options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t("settings.appearance.systemUsage")}
+          help={t("settings.appearance.systemUsageHelp")}
         >
           <Switch
             checked={systemUsage}
-            aria-label="Show system usage"
+            aria-label={t("settings.appearance.showSystemUsage")}
             onCheckedChange={setSystemUsage}
           />
         </SettingRow>
@@ -136,6 +168,16 @@ export function GeneralSettings() {
           />
         </SettingRow>
         <SettingRow
+          label="Fix merge conflicts from Merge"
+          help="When a merge is attempted and GitHub reports conflicts, start a fixer session instead of failing."
+          hint="Clicking Merge on a conflicting pull request (or a merge GitHub refuses for conflicts) starts its one fixer agent session, or rejoins the session already on its branch: it merges the base branch, resolves the conflicts, runs the checks and pushes. It never merges the pull request itself. Every dispatch starts an agent session, so it costs provider usage like any other turn. The factory's own conflict repair is part of its merge checks and is unaffected."
+        >
+          <Switch
+            checked={settings.sessions.autoMergeFix}
+            onCheckedChange={(v) => update({ sessions: { autoMergeFix: v } })}
+          />
+        </SettingRow>
+        <SettingRow
           label="Retry after passing failures"
           help="Carry on after an overloaded API, a dropped connection or a usage limit."
           hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
@@ -143,6 +185,34 @@ export function GeneralSettings() {
           <Switch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Attachment size limit"
+          help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}). Files are stored for the agent to open with its tools; a bigger limit doesn't give the model a bigger context.`}
+        >
+          <NumberField
+            min={1}
+            max={MAX_ATTACHMENT_LIMIT_MB}
+            aria-label="Attachment size limit in MB"
+            value={settings.attachments.maxFileMb}
+            onChange={(maxFileMb) => update({ attachments: { maxFileMb } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Attachments per message"
+          help={`Total size of one message's attachments, in MB (up to ${MAX_ATTACHMENT_TOTAL_LIMIT_MB}); zero means no total limit.`}
+        >
+          <NumberField
+            min={0}
+            max={MAX_ATTACHMENT_TOTAL_LIMIT_MB}
+            aria-label="Total attachment limit per message in MB"
+            value={settings.attachments.maxTotalMb}
+            onChange={(maxTotalMb) => update({ attachments: { maxTotalMb } })}
+            wrapperClassName="w-24"
+            className="h-8 text-xs"
           />
         </SettingRow>
         <SettingRow
@@ -251,6 +321,7 @@ export function GeneralSettings() {
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <ModelDataPolicySettings />
+      <GroupSharingSettings />
       <SettingsSection title="Background work">
         <SettingRow
           label="Automations"
@@ -371,6 +442,7 @@ export function ProviderSettings() {
       </SettingsSection>
       <ModelVisibilitySettings />
       <CustomModelSettings />
+      <RouterSettings />
       <ProviderHistorySettings />
     </>
   );
@@ -378,32 +450,46 @@ export function ProviderSettings() {
 
 export function AutonomySettings() {
   const { settings, update } = useSettings();
+  const { choose, dialog } = useUnrestrictedConfirm();
+  const current = settings.autonomy.default;
   return (
     <SettingsSection
       title="Default permissions"
-      description="From Read-only to Full, mapped onto each provider's native enforcement. Override per project, per session and per automation."
+      description="From Read-only to Unrestricted, mapped onto each provider's native enforcement. Override per project, per session and per automation."
     >
       <div className="grid gap-2 p-3">
-        {(Object.keys(AUTONOMY) as (keyof typeof AUTONOMY)[]).map((level) => {
+        {AUTONOMY_LEVELS.map((level) => {
           const a = AUTONOMY[level];
-          const active = settings.autonomy.default === level;
+          const active = current === level;
+          const danger = isUnrestricted(level);
           return (
             <button
               key={level}
               type="button"
-              onClick={() => update({ autonomy: { default: level } })}
+              onClick={() => choose(level, (l) => update({ autonomy: { default: l } }))}
               className={cn(
                 "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors",
-                active ? "border-primary/50 bg-primary/[0.06]" : "border-border hover:bg-accent/40",
+                danger
+                  ? active
+                    ? "border-status-failed/60 bg-status-failed/[0.07]"
+                    : "border-status-failed/30 hover:bg-status-failed/5"
+                  : active
+                    ? "border-primary/50 bg-primary/[0.06]"
+                    : "border-border hover:bg-accent/40",
               )}
             >
               <a.icon className={cn("mt-0.5 size-4", a.tone)} />
-              <span>
+              <span className="min-w-0">
                 <span className="block text-[13.5px] font-medium">
                   {a.label}
                   {level === "auto" && (
                     <span className="ml-2 text-2xs font-normal text-muted-foreground">
                       recommended
+                    </span>
+                  )}
+                  {danger && (
+                    <span className="ml-2 text-2xs font-normal text-status-failed">
+                      danger: never asks
                     </span>
                   )}
                 </span>
@@ -413,9 +499,10 @@ export function AutonomySettings() {
           );
         })}
       </div>
+      {dialog}
       <SettingRow
         label="Risky actions"
-        help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto."
+        help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto. Unrestricted auto-approves them instead, except the refusals it keeps (CodeDen's own credentials, agent logins and allow-lists, secrets), and records each in the audit trail."
       >
         <span className="text-2xs text-muted-foreground">Always ask</span>
       </SettingRow>

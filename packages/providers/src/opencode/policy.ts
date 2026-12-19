@@ -1,7 +1,15 @@
 import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
-import { allowsAtFull, asksAtFull, mostSevere, touchesCodeden } from "../policy/assessment";
+import {
+  allowsAtFull,
+  asksAtFull,
+  mostSevere,
+  refusesAtUnrestricted,
+  touchesCodeden,
+  unrestrictedRefusal,
+} from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
+import { readOnlyAsk } from "../policy/read-only-ask";
 import {
   classifyCommand,
   classifyFetch,
@@ -16,7 +24,11 @@ import type { OcPermissionRequest } from "./protocol";
 
 /** What CodeDen does with one OpenCode permission request. */
 export type PolicyDecision =
-  | { kind: "allow" }
+  | {
+      kind: "allow";
+      /** Set when Unrestricted approved this without asking: what to audit (§11.2). */
+      autoApproved?: { action: ApprovalAction; reason: string };
+    }
   | { kind: "deny"; message: string }
   | { kind: "ask"; action: ApprovalAction; reason: string };
 
@@ -92,11 +104,15 @@ export class OpenCodePolicy {
       case "read":
         return this.gate(this.firstRisk(request.resources, classifyRead), undefined, true);
       default:
-        return {
-          kind: "ask",
-          action: "tool",
-          reason: `OpenCode asks before ${request.action}`,
-        };
+        // Unrestricted never asks: an action CodeDen has no classifier for is approved and
+        // audited (Full would show it to the user).
+        return this.autonomy === "unrestricted"
+          ? this.autoApprove("tool", `OpenCode asked before ${request.action}`)
+          : {
+              kind: "ask",
+              action: "tool",
+              reason: `OpenCode asks before ${request.action}`,
+            };
     }
   }
 
@@ -116,8 +132,9 @@ export class OpenCodePolicy {
     if (this.isReadOnly) {
       if (touchesCodeden(risk)) return this.credentialsDenial();
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
-      return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
+      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
+      if (reason) return { kind: "deny", message: `This session is read-only: ${reason}.` };
+      return readOnlyAsk(risk) ?? ALLOW;
     }
     return this.gate(risk, "command");
   }
@@ -177,10 +194,25 @@ export class OpenCodePolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
+    if (this.autonomy === "unrestricted") {
+      // Never asks: the hard refusals are refused, everything else is approved and audited.
+      if (refusesAtUnrestricted(risk)) {
+        return { kind: "deny", message: unrestrictedRefusal(risk) };
+      }
+      return this.autoApprove(risk.action, risk.reason);
+    }
     // A verdict Full allows (#50) runs even for a read, which otherwise asks when risky.
     const always = (alwaysRisky && !allowsAtFull(risk)) || asksAtFull(risk);
     if (this.autonomy === "full" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };
+  }
+
+  /** An Unrestricted auto-approval, carrying what the caller records for the audit trail. */
+  private autoApprove(action: ApprovalAction, reason: string): PolicyDecision {
+    return {
+      kind: "allow",
+      autoApproved: { action, reason: `No ask at Unrestricted: ${reason}` },
+    };
   }
 
   /**

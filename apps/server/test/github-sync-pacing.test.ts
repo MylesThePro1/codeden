@@ -495,6 +495,7 @@ describe("sync pacing with a counting fake GitHub (#168)", () => {
     // A cold sync over the same database is a restart: only `github_sync_state` survived.
     const fresh = new GithubSync({
       client: env.service.client,
+      forge: { client: env.service.client },
       store: env.service.data,
       events: env.store,
       projects: () => [env.githubProject],

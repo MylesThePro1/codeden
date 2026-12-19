@@ -5,7 +5,9 @@ import { ClaudeAdapter } from "./claude/adapter";
 import { CodexAdapter } from "./codex/adapter";
 import { CursorAdapter } from "./cursor/adapter";
 import { GrokAdapter } from "./grok/adapter";
+import { KiroAdapter } from "./kiro/adapter";
 import { OpenCodeAdapter } from "./opencode/adapter";
+import { PiAdapter } from "./pi/adapter";
 
 /** The set of adapters a runner has loaded, keyed by id. */
 export class ProviderRegistry {
@@ -22,6 +24,19 @@ export class ProviderRegistry {
     }
     this.adapters.set(adapter.id, adapter);
     adapter.onModelsChanged?.(() => this.notify());
+    this.notify();
+  }
+
+  /** Remove a provider (a user's ACP agent that was deleted); true when one was there. */
+  unregister(id: string): boolean {
+    const removed = this.adapters.delete(id);
+    if (removed) this.notify();
+    return removed;
+  }
+
+  /** Announce that a provider's own description changed (an ACP agent was updated in place). */
+  touch(): void {
+    this.notify();
   }
 
   get(id: string): ProviderAdapter | undefined {
@@ -62,7 +77,7 @@ export class ProviderRegistry {
   }
 }
 
-/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, Grok Build). */
+/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, Kiro CLI, Pi, Grok Build). */
 export function builtinProviders(): ProviderAdapter[] {
   return [
     new ClaudeAdapter(),
@@ -70,6 +85,8 @@ export function builtinProviders(): ProviderAdapter[] {
     new OpenCodeAdapter(),
     new CursorAdapter(),
     new AntigravityAdapter(),
+    new KiroAdapter(),
+    new PiAdapter(),
     new GrokAdapter(),
   ];
 }
@@ -82,7 +99,7 @@ export function defaultProviderRegistry(): ProviderRegistry {
   return defaultRegistry;
 }
 
-/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `grok`). */
+/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `kiro`, `pi`, `grok`). */
 export function getProvider(id: string): ProviderAdapter | undefined {
   return defaultProviderRegistry().get(id);
 }

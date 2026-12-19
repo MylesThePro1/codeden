@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectAccessible } from "./support/a11y";
 
 const launchUrl = () => {
   const url = process.env.CODEDEN_E2E_LAUNCH_URL;
@@ -29,9 +30,16 @@ test("an expired cookie shows the open-from-terminal screen", async ({ page, con
   await expect(checklist).toBeVisible();
   await expect(checklist.getByText("Checking…")).toHaveCount(0);
   await context.clearCookies();
-  // Any API call now answers 401, and the app swaps to the friendly screen.
-  await page.getByRole("button", { name: "Re-check" }).click();
-  await expect(page.getByTestId("unauthorized")).toBeVisible();
+  // Any API call now answers 401, and the app swaps to the friendly screen. The setup
+  // page's own polling may get there first and take the Re-check button away: click it
+  // only while the screen has not swapped yet.
+  const unauthorized = page.getByTestId("unauthorized");
+  await expect(async () => {
+    if (!(await unauthorized.isVisible())) {
+      await page.getByRole("button", { name: "Re-check" }).click({ timeout: 2_000 });
+    }
+    await expect(unauthorized).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.getByText("Open CodeDen from the terminal link")).toBeVisible();
 });
 
@@ -45,6 +53,7 @@ test("M1 flow with the Fake provider", async ({ page }) => {
     for (const id of ["claude", "codex", "opencode", "gh", "git", "browser"]) {
       await expect(checklist.locator(`[data-check=${id}]`)).toBeVisible();
     }
+    await expectAccessible(page);
     await page.getByRole("button", { name: "Skip setup" }).click();
     await expect(page.getByText("What should we build?")).toBeVisible();
   });
@@ -83,6 +92,7 @@ test("M1 flow with the Fake provider", async ({ page }) => {
     await draft.getByLabel("Message", { exact: true }).press("Enter");
     await expect(page).toHaveURL(/\/sessions\//);
     await expect(page.getByText("Echo: Say hello [approval]")).toBeVisible();
+    await expectAccessible(page);
   });
 
   await test.step("approve the approval card inline", async () => {

@@ -5,6 +5,7 @@ import {
   PROVIDER_SUSPENDED_MESSAGE,
   PROVIDER_SUSPENDED_NOTICE,
   type ReasoningEffort,
+  type RouterRuntime,
   type RuntimeResponse,
   type SessionOptions,
   type UserInput,
@@ -46,6 +47,10 @@ export interface OpenCodeSessionConfig {
   databaseRetryDelaysMs?: readonly number[];
   /** Timeout of each HTTP request to the server (tests shorten it). */
   requestTimeoutMs?: number;
+  /** Aborting stops a server still starting (the runner's open budget/cancellation, #114). */
+  signal?: AbortSignal;
+  /** The user's routers at boot time (`provider.configure`), as custom providers. */
+  routers?: () => readonly RouterRuntime[];
 }
 
 /**
@@ -123,6 +128,7 @@ export class OpenCodeSession implements ProviderSession {
         cwd: opts.cwd,
         extraRoots: opts.additionalDirectories,
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
+        ...(opts.codedenWorktreeRoots ? { codedenWorktreeRoots: opts.codedenWorktreeRoots } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
         ...(opts.modelMayTrain ? { modelMayTrain: true } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
@@ -332,8 +338,10 @@ export class OpenCodeSession implements ProviderSession {
     if (route.type === "command") {
       return retryOnDatabaseContention(() => runCommand(server.client, path, route, input), delays);
     }
-    const body = toPromptBody(this.withInstructions(input));
-    const moved = body.text.length - input.text.length;
+    const instructed = this.withInstructions(input);
+    const body = toPromptBody(instructed);
+    // Instructions go before the text; notes about large attachments after it.
+    const moved = instructed.text.length - input.text.length;
     // A queued prompt is not repeated: only a request OpenCode refused (the shared database
     // was busy, so nothing ran) is retried, with the same body, in this same session (#16).
     await retryOnDatabaseContention(
@@ -378,12 +386,14 @@ export class OpenCodeSession implements ProviderSession {
       config: openCodeConfig({
         mcpServers: this.opts.mcpServers,
         ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
+        routers: this.config.routers?.() ?? [],
       }),
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
       ...(this.config.requestTimeoutMs !== undefined
         ? { requestTimeoutMs: this.config.requestTimeoutMs }
         : {}),
+      ...(this.config.signal ? { signal: this.config.signal } : {}),
     });
     try {
       if (this.closed) throw new ProviderSessionError("closed", "Session is closed");

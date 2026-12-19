@@ -1,0 +1,23 @@
+{
+  "minTokens": 50,
+  "minLines": 5,
+  "threshold": 1,
+  "reporters": ["console"],
+  "path": [
+    "apps/server/src",
+    "apps/runner/src",
+    "apps/web/src",
+    "apps/cli/src",
+    "apps/desktop/src",
+    "packages/contracts/src",
+    "packages/providers/src"
+  ],
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/release/**",
+    "apps/server/drizzle/**",
+    "apps/web/src/components/ui/**",
+    "packages/providers/src/codex/protocol/**"
+  ]
+}

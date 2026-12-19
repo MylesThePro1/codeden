@@ -1,0 +1,40 @@
+/*
+ * A horizontal scroller fades out the edge that has more content past it, driven by its own
+ * scroll position. Nothing fades when it doesn't overflow, or where scroll timelines are missing.
+ */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes codeden-scroll-fade-x {
+  from {
+    --fade-end: 1.5rem;
+  }
+  15%,
+  85% {
+    --fade-start: 1.5rem;
+    --fade-end: 1.5rem;
+  }
+  to {
+    --fade-start: 1.5rem;
+  }
+}
+@utility scroll-fade-x {
+  @supports (animation-timeline: scroll()) {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--fade-start),
+      #000 calc(100% - var(--fade-end)),
+      transparent
+    );
+    animation: codeden-scroll-fade-x linear both;
+    animation-timeline: scroll(self inline);
+  }
+}

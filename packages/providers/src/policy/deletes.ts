@@ -1,14 +1,8 @@
 import { type RiskAssessment, risky, SAFE, worktreeRisk } from "./assessment";
 import { inWorktrees, looksCredential } from "./codeden-home";
 import { binName, unwrap } from "./command-words";
-import {
-  isSecretPath,
-  isWin,
-  isWritable,
-  type PathContext,
-  providerPath,
-  SHELL_DRIVES,
-} from "./paths";
+import { isSecretPath, isWin, isWritable, type PathContext, providerPath } from "./paths";
+import { SHELL_DRIVES } from "./ps-variables";
 import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
 import { type ShellDialect, type SimpleCommand, wordPaths } from "./shell";
 import { UNRESOLVED, unresolvedTarget } from "./variables";

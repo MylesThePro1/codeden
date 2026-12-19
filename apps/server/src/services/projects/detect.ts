@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@codeden/contracts";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
+import { gitLabRepoFromRemote, gitlabHostsFromEnv } from "../gitlab/detect";
 
 /** Remove credentials embedded in URLs (`https://user:token@host`). */
 export function redactUrls(text: string): string {
@@ -23,6 +24,34 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
   }
   return null;
 }
+
+/**
+ * `workspace/repo` from a Bitbucket Cloud remote URL (https, ssh or scp-style); null for other
+ * hosts. Bitbucket's owner is called a workspace; ssh clones use `git@bitbucket.org:<ws>/<repo>`.
+ */
+export function parseBitbucketRemote(url: string): { workspace: string; repo: string } | null {
+  const trimmed = url.trim();
+  const patterns = [
+    /^https?:\/\/(?:[^@/]+@)?bitbucket\.org\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+    /^git@bitbucket\.org:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i,
+    /^ssh:\/\/git@bitbucket\.org(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i,
+  ];
+  for (const pattern of patterns) {
+    const m = pattern.exec(trimmed);
+    if (m?.[1] && m[2]) return { workspace: m[1], repo: m[2] };
+  }
+  return null;
+}
+
+/**
+ * A Gitea/Forgejo repository suggested for a remote URL (owner, repo and the server's web
+ * root), found by matching it against the user's Gitea CLI logins and configured hosts. Null
+ * when the remote is on none of them. Injected so project detection doesn't depend on the
+ * Gitea services.
+ */
+export type GiteaMatcher = (
+  remoteUrl: string,
+) => Promise<{ owner: string; repo: string; serverUrl: string } | null>;
 
 /**
  * Validate a clone source. Accepts GitHub URLs, `owner/repo` shorthand (expanded to an https
@@ -140,6 +169,8 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
     gitRoot: root ? resolve(root) : null,
     remoteUrl: null,
     github: null,
+    bitbucket: null,
+    gitlab: null,
     defaultBranch: null,
     currentBranch: null,
     packageManager,
@@ -171,7 +202,7 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
 export async function detectProject(
   exec: Exec,
   dir: string,
-  opts: { askOrigin?: boolean } = {},
+  opts: { askOrigin?: boolean; gitlabHosts?: readonly string[]; gitea?: GiteaMatcher } = {},
 ): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
   const base = baseDetection(dir, root);
@@ -186,11 +217,29 @@ export async function detectProject(
   const defaultBranch =
     (rawRemote ? await originDefault(exec, dir, opts.askOrigin === true) : null) ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  const bb = remoteUrl ? parseBitbucketRemote(remoteUrl) : null;
+  const gitlabHosts = opts.gitlabHosts ?? gitlabHostsFromEnv();
+  // A GitHub remote is never suggested as Gitea; the other way round is fine (a Gitea
+  // instance can be any host, so only the configured matcher knows one).
+  const gitea = remoteUrl && !gh ? await opts.gitea?.(remoteUrl) : null;
   return {
     ...base,
     remoteUrl,
     currentBranch: current,
     defaultBranch,
     github: gh && remoteUrl ? { ...gh, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    bitbucket:
+      bb && remoteUrl ? { ...bb, remoteUrl, defaultBranch: defaultBranch ?? "main" } : null,
+    gitlab: remoteUrl ? gitLabRepoFromRemote(remoteUrl, defaultBranch, gitlabHosts) : null,
+    ...(gitea && remoteUrl
+      ? {
+          gitea: {
+            ...gitea,
+            remoteUrl,
+            defaultBranch: defaultBranch ?? "main",
+            forge: "gitea" as const,
+          },
+        }
+      : {}),
   };
 }
