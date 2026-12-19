@@ -120,15 +120,16 @@ export async function inspectWorkspace(
     return result;
   }
   const info = await worktreeState(repo, path);
+  // The managed root this checkout lives under. A missing one (an unmounted drive, a moved
+  // CodeDen home) must never be read as "the checkout is gone, release it".
+  const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (info.state === "missing") {
     if (info.locked) return blocked("Unverified, nested or locked checkout");
-    // An unmounted or moved CodeDen home also looks like a missing checkout: never release then.
-    if (!existsSync(join(home, "wt"))) return blocked("CodeDen storage is unavailable");
+    if (!existsSync(root)) return blocked("CodeDen storage is unavailable");
     return missingCheckout(cmd, result);
   }
   if (info.state !== "registered" || info.containsOther || info.locked)
     return blocked("Unverified, nested or locked checkout");
-  const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (
     (await lstat(path)).isSymbolicLink() ||
     relative(await realpath(root), await realpath(path)) !== relative(resolve(root), resolve(path))
