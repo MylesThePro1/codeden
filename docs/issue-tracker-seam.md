@@ -70,7 +70,7 @@ full projection row, so the event log is the source of truth the projections reb
 | Triage readers | `apps/server/src/services/orchestration/github-port.ts:27`, `orchestration/ports.ts:28`, MCP `apps/server/src/mcp/tools/pm/github.ts:56`, routes `apps/server/src/routes/github.ts:46`, `:56`, `:65` | `GithubPort` / `GithubService` | Phase 2: `IssuesPort` |
 
 Factory eligibility itself still requires a GitHub project
-(`apps/server/src/services/github/github-service.ts:941`, `factory-service.ts:397`); Phase 2
+(`apps/server/src/services/github/github-service.ts:941`, `factory/controls.ts:24`); Phase 2
 turns that into `requiresCodeHost` + `requiresTracker`.
 
 ### 2.3 Pull-request linkage
