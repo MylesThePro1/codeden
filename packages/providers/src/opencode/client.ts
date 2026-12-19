@@ -22,7 +22,7 @@ export class OpenCodeHttpError extends Error {
 }
 
 /**
- * HTTP client for one private `opencode serve` (§7.2). Every request carries Basic auth with
+ * HTTP client for one `opencode serve` (§7.2). Every request carries Basic auth with
  * the per-process password; the password never appears in errors or logs.
  */
 export class OpenCodeClient {
@@ -42,6 +42,10 @@ export class OpenCodeClient {
 
   post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     return this.request<T>("POST", path, body ?? {}, signal);
+  }
+
+  put<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>("PUT", path, body ?? {});
   }
 
   patch<T>(path: string, body: unknown): Promise<T> {
