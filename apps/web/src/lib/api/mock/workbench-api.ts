@@ -97,6 +97,8 @@ type WorkbenchApi = Pick<
   | "listProjectSlashCommands"
   | "listProjectChecks"
   | "applyProjectTypeSnippet"
+  | "getProjectDevServer"
+  | "saveProjectDevServer"
   | "openTerminal"
   | "artifactUrl"
   | "remoteImageUrl"
@@ -639,6 +641,30 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         20,
       ),
     applyProjectTypeSnippet: () => delay({ checks: [], problems: [], suggestion: null }, 20),
+    getProjectDevServer: () =>
+      delay(
+        {
+          devServer: { command: "pnpm dev", port: 5173 },
+          setup: ["pnpm install"],
+          suggestion: { command: "pnpm run dev", setup: ["pnpm install --frozen-lockfile"] },
+          problems: [],
+          valid: true,
+          sha256: "mock-project-config",
+        },
+        20,
+      ),
+    saveProjectDevServer: (_id, request) =>
+      delay(
+        {
+          devServer: request.devServer,
+          setup: request.setup,
+          suggestion: { command: "pnpm run dev", setup: ["pnpm install --frozen-lockfile"] },
+          problems: [],
+          valid: true,
+          sha256: "mock-project-config-saved",
+        },
+        20,
+      ),
     openTerminal: (opts) => mockTerminal(opts),
     artifactUrl: (id) => artifacts[id]?.() ?? generatedIllustration(id.length),
     // No server to fetch through in mock mode (dev only): the image loads directly.
