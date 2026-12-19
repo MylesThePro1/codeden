@@ -295,7 +295,7 @@ like this fork. Fork #217 tracks the comparison. Decisions:
 | `check:tracker-kind` guard script | **Adopt in Phase 2** | Today's remaining `kind === "github"` checks are mostly code-host checks; the allowlist is only honest once the issue half moved. |
 | `TestTracker` in-memory adapter | **Reject for this PR** | The brief for #180 says no second tracker backend in this slice; it returns with the adapter-author docs. |
 | Replay parity test with a recorded event log | **Adopt in Phase 2** | It guards the migration, which is Phase 2. |
-| `docs/trackers.md` for adapter authors | **Adopt in Phase 3** | It documents an adapter that does not exist yet here. |
+| Adapter-author documentation for trackers | **Adopt in Phase 3** | It documents an adapter that does not exist yet here. |
 
 ## 7. Testing
 
