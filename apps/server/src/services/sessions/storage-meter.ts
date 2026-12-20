@@ -3,7 +3,7 @@ import { lstat, readdir, rename, statfs, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
-import type { Settings } from "@codeden/contracts";
+import { INSTALL_CACHE_DIR_NAME, type Settings } from "@codeden/contracts";
 
 export const GiB = 1024 ** 3;
 const REFRESH_MS = 300_000;
@@ -127,7 +127,7 @@ export function children(dir: string) {
 export function inventory(home: string, roots: readonly string[] = [join(home, "wt")]) {
   return roots.flatMap((base) =>
     children(base)
-      .filter((dir) => dir !== join(base, ".trash"))
+      .filter((dir) => dir !== join(base, ".trash") && dir !== join(base, INSTALL_CACHE_DIR_NAME))
       .flatMap(children),
   );
 }

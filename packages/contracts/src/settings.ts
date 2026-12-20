@@ -16,6 +16,7 @@ import { AppearanceSettings } from "./theme";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, KokoroModelId, WhisperModelId } from "./voice-api";
+import { InstallCacheConfig } from "./workspaces";
 
 /** `auto` lets CodeDen pick the first ready provider (Claude, then Codex, then OpenCode). */
 export const ProviderChoice = z.union([z.literal("auto"), ProviderId]);
@@ -462,6 +463,15 @@ export const Settings = z.object({
        * are either way; both folders are managed until the old one is empty.
        */
       directory: z.string().min(1).max(4096).nullable().default(null),
+      /**
+       * Reuse the `node_modules` a previous worktree installed, keyed by the
+       * lockfile, package manifests, pnpm version and platform. A matching
+       * entry is copied (ReFS block clone, then hardlinks, then a plain copy)
+       * and validated with `pnpm install --offline --frozen-lockfile` before
+       * setup continues, so a stale entry never silently passes. Entries live
+       * under each workspaces root and are evicted least-recently-used.
+       */
+      installCache: InstallCacheConfig.prefault({}),
     })
     .prefault({}),
   /** Machine-wide limits shared by every project (§8.4). */

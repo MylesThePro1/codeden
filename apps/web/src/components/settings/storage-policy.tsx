@@ -59,6 +59,37 @@ export function Policy() {
           }}
         />
       </SettingRow>
+      <SettingRow
+        label="Reuse installed node_modules"
+        help="A new worktree with the same lockfile, manifests, pnpm version and platform copies the previous install instead of downloading and linking it again (ReFS block clone, then hardlinks, then a copy), validates it with an offline frozen install, and falls back to a full install on any mismatch. Cached installs live in .install-cache under each workspaces folder."
+      >
+        <Switch
+          checked={p.installCache.enabled}
+          onCheckedChange={(enabled) => patch({ installCache: { ...p.installCache, enabled } })}
+        />
+      </SettingRow>
+      <SettingRow label="Cached installs kept per workspaces folder">
+        <NumberField
+          aria-label="Cached installs kept per workspaces folder"
+          min={1}
+          max={100}
+          value={p.installCache.maxEntries}
+          onChange={(maxEntries) => patch({ installCache: { ...p.installCache, maxEntries } })}
+          wrapperClassName="w-24"
+          className="h-8 text-xs"
+        />
+      </SettingRow>
+      <SettingRow label="Install cache size per workspaces folder (GiB)">
+        <NumberField
+          aria-label="Install cache size per workspaces folder (GiB)"
+          min={1}
+          max={100000}
+          value={p.installCache.maxGiB}
+          onChange={(maxGiB) => patch({ installCache: { ...p.installCache, maxGiB } })}
+          wrapperClassName="w-24"
+          className="h-8 text-xs"
+        />
+      </SettingRow>
       {fields.map(([key, label, min, max]) => (
         <SettingRow key={key} label={label}>
           {key === "hourlyUsd" || key === "monthlyUsd" ? (

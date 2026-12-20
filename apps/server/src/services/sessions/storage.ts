@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  INSTALL_CACHE_DIR_NAME,
   type Session,
   type StorageReport,
   type StorageRow,
@@ -80,7 +81,7 @@ function rootOf(path: string, roots: readonly string[]): string | undefined {
     const rel = relative(resolve(root), resolve(path));
     if (!rel || isAbsolute(rel)) return false;
     const parts = rel.split(/[\\/]+/);
-    return parts.length === 2 && parts[0] !== ".trash";
+    return parts.length === 2 && parts[0] !== ".trash" && parts[0] !== INSTALL_CACHE_DIR_NAME;
   });
 }
 export class StorageService {

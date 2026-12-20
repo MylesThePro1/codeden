@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   firstLinkedComponent,
+  type InstallCacheConfig,
   type RunnerCommandOf,
   type RunnerCommandResult,
   type RunnerEvent,
@@ -17,6 +18,8 @@ import type { ProcessSupervisor } from "../process/supervisor";
 import { endProcessesInside } from "../process/worktree-processes";
 import { buildCacheProcessEnv } from "./build-cache";
 import { prepareClone } from "./clone";
+import { installCacheDirFor } from "./install-cache";
+import type { CopyOps } from "./install-copy";
 import { PROJECT_CONFIG_PATH, readProjectConfig } from "./project-config";
 import { recoverCheckout } from "./recovery";
 import { forgetWorktree, removeWorkspace } from "./removal";
@@ -30,6 +33,14 @@ export interface WorkspaceContext {
   roots?: readonly string[];
   supervisor: ProcessSupervisor;
   emit: (event: RunnerEvent) => void;
+  /** Reuse installed node_modules between worktrees; absent: no cache (tests). */
+  installCache?: {
+    config: InstallCacheConfig;
+    /** Tests replace pnpm's version lookup, the copy primitives and the validation install. */
+    pnpmVersion?: () => Promise<string | null>;
+    copyOps?: CopyOps;
+    validate?: (cwd: string) => Promise<{ ok: boolean; output: string }>;
+  };
 }
 
 /** Refuse a worktree target reached through a folder link (#172). */
@@ -286,6 +297,7 @@ export async function prepareWorkspace(
   const commands = [...(held ? [] : project), ...cmd.setupCommands];
   let setup: SetupStep[] = [];
   if (commands.length > 0) {
+    const cache = ctx.installCache;
     setup = await runSetup({
       sessionId: cmd.sessionId,
       cwd: target.cwd,
@@ -293,6 +305,19 @@ export async function prepareWorkspace(
       supervisor: ctx.supervisor,
       emit: ctx.emit,
       env: buildCacheProcessEnv(cmd.buildCache, ctx.home),
+      ...(cache
+        ? {
+            installCache: {
+              dir: installCacheDirFor(target.cwd, ctx.home, ctx.roots),
+              config: cache.config,
+              pnpmVersion: memo(
+                cache.pnpmVersion ?? (() => pnpmVersionIn(target.cwd, ctx.supervisor)),
+              ),
+              ...(cache.copyOps ? { copyOps: cache.copyOps } : {}),
+              ...(cache.validate ? { validate: cache.validate } : {}),
+            },
+          }
+        : {}),
     });
   }
   if (!held) return { ...target, config, setup };
@@ -302,6 +327,26 @@ export async function prepareWorkspace(
     setup,
     heldSetup: { commands: project, ...(await lastChange(target.cwd)) },
   };
+}
+
+/** pnpm's version in this workspace, for the install cache's key; null when it can't run. */
+async function pnpmVersionIn(cwd: string, supervisor: ProcessSupervisor): Promise<string | null> {
+  let out = "";
+  const result = await supervisor.runShell("pnpm --version", {
+    cwd,
+    timeoutMs: 60_000,
+    onOutput: (chunk) => {
+      out += chunk;
+    },
+  });
+  const version = out.trim().split(/\s+/)[0];
+  return result.exitCode === 0 && version ? version : null;
+}
+
+/** Run `fn` once; every later call shares its result. */
+function memo<T>(fn: () => Promise<T>): () => Promise<T> {
+  let value: Promise<T> | undefined;
+  return () => (value ??= fn());
 }
 
 /** Whether a person has seen this setup (`seenSetups`; none given: no gate). */

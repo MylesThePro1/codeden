@@ -48,6 +48,7 @@ import { CheckRunner } from "./workspace/checks";
 import { type DockerCli, removeComposeLeftovers, systemDocker } from "./workspace/compose";
 import { WorkspaceFsHost } from "./workspace/fs";
 import { HookRunner } from "./workspace/hooks";
+import { DEFAULT_INSTALL_CACHE } from "./workspace/install-cache";
 import { emptyTrash } from "./workspace/trash";
 
 export interface StartRunnerOptions {
@@ -377,6 +378,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     home: opts.home,
     // Env-configured roots stand until the server pushes the setting's (#172).
     worktreeRoots: resolveWorktreesDir({ home: opts.home }).roots,
+    installCache: DEFAULT_INSTALL_CACHE,
     backend: opts.backend ?? "local",
     version,
     journal,

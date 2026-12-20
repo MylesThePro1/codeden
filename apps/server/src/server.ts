@@ -261,6 +261,7 @@ async function startOwnedServer(
     // The user's ACP agents, read afresh at each handshake and pushed again when they change.
     acpAgents: () => settings.get().providers.acpAgents,
     worktreeRoots: () => resolveWorktrees(paths.home, settings.get().worktrees.directory).roots,
+    installCache: () => settings.get().worktrees.installCache,
     // The user's routers, read afresh at each handshake and after each change (their keys
     // come from the keychain into the runner's memory, never a file).
     routers: () => routerRuntime(settings.get().providers.routers, secrets),
