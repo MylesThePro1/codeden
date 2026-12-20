@@ -30,10 +30,6 @@ export const KNOWN_DEAD_MODELS: readonly { id: string; reason: string }[] = [
     reason: "its endpoint is not answering right now; it will be offered again once it returns",
   },
   {
-    id: "muse-ember-1.1-free",
-    reason: "the provider deprecated it; it will be offered again if it returns",
-  },
-  {
     id: "kimi-k3.1-pro-fast",
     reason: "its endpoint is not answering right now; it will be offered again once it returns",
   },

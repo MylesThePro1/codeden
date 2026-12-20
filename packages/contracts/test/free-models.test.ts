@@ -36,8 +36,9 @@ const opencode = provider("opencode", [
 
 describe("free-models policy", () => {
   it("builds the allowlist from the live catalog, only explicitly free models", () => {
-    // muse-ember-1.1-free is free but known dead (deprecated), so it isn't offered.
+    // Both free entries are offered: muse-ember-1.1-free is back in the catalog.
     expect(freeModels([opencode]).map((m) => m.model.id)).toEqual([
+      "opencode-go/muse-ember-1.1-free",
       "opencode-go/subq-savant-1.4-free",
     ]);
     expect(hasFreeModel([opencode], "opencode")).toBe(true);
@@ -61,7 +62,7 @@ describe("free-models policy", () => {
     expect(choice).toMatchObject({
       ok: true,
       provider: "opencode",
-      model: "opencode-go/subq-savant-1.4-free",
+      model: "opencode-go/muse-ember-1.1-free",
       fellBack: true,
     });
     expect(choice.ok && choice.model).not.toBe("opencode-go/muse-ember-1.1");
