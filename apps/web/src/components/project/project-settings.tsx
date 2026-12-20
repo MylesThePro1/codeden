@@ -29,8 +29,8 @@ export function ProjectSettings({ project }: { project: Project }) {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const globalAutonomy = useSnapshotData<AutonomyLevel>((s) => s.settings.autonomy.default, "auto");
   const { setSessionDefaults } = useProjectActions();
-  const { choose, dialog } = useUnrestrictedConfirm();
   const level = project.autonomy ?? globalAutonomy;
+  const { choose, dialog } = useUnrestrictedConfirm();
   const inherits = project.defaultProvider === null;
   const toSettings = (
     <Link

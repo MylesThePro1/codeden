@@ -1,7 +1,5 @@
 {
   "setup": ["python -m venv .venv"],
-  "checks": [
-    { "command": ".venv/Scripts/python tools/validate_pack.py", "timeoutSec": 300 }
-  ],
+  "checks": [{ "command": ".venv/Scripts/python tools/validate_pack.py", "timeoutSec": 300 }],
   "maxConcurrentBuilds": 1
 }

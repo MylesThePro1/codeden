@@ -12,6 +12,8 @@ export function factoryModelWarning(
   custom: readonly string[] = [],
 ): string | null {
   if (!provider || !model) return null;
+  // Nothing listed yet (the runner still loading): nothing to judge.
+  if (provider.models.length === 0) return null;
   const resolved = resolveModel(provider, model);
   if (resolved.missing && provider.models.length > 0 && !custom.includes(model)) {
     return `${provider.displayName} doesn't list "${model}" any more: pick another model, or add it under Settings → Providers → Custom models.`;

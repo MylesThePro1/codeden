@@ -10,7 +10,7 @@ CodeDen applies retention policy 2 to existing homes, including homes that previ
 | 15 idle minutes | Pause unused sandbox compute and keep its disk |
 | 30 minutes after merge or 24 hours of inactivity | Release an eligible local checkout |
 | Archive or Finish and release | Attempt immediate release. Finish keeps the conversation visible |
-| Disk below 10 GiB free or workspaces at 20 GiB logical | Sweep eligible work, queue blocked starts and recheck admission |
+| Disk below 10 GiB free or workspaces at 20 GiB | Sweep eligible work, queue blocked starts and recheck admission |
 | 30 days after a release | Optional retirement of a verified, generated, merged local branch |
 
 Logical sizes include hard-linked files. Deleting them may free fewer bytes. The dashboard shows disk free space, database, artifacts, trash, local task branches, checkpoint counts and a preview. Scans can lag file changes by five minutes. Pinned tasks, offline runners, open terminals or browsers, supervised processes, outstanding work, unrecognised folders, changed branches with unsaved work, hidden Git state and local changes require attention. An open terminal can block cleanup even if its conversation looks idle. Close it before retrying. Ignored build and dependency directories are disposable; a project can declare more under `cleanup` in `.codeden/project.json` (disposable globs for ignored files, teardown commands to run before removal). A branch that moved or detached after the session ended is released when its head is pushed or has no unmerged commits and tracked files are clean, and the removal records why; unpushed commits or tracked changes still stop it, naming them. Keep personal files outside build and disposable folders.

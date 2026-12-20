@@ -142,6 +142,11 @@ const PERMANENT = new Set([
 ]);
 /** Sessions that may be using their worktree right now; never cleaned up. */
 const IN_USE: ReadonlySet<SessionStatus> = new Set(ACTIVE_SESSION_STATUSES);
+/**
+ * Sessions whose provider process has been ended. Any other session may still have one: a
+ * failed turn leaves the process running with its MCP token, so archiving stops it (#760).
+ */
+const ENDED: ReadonlySet<SessionStatus> = new Set(["stopped", "completed"]);
 
 const outcome = (
   status: WorktreeCleanupOutcome["status"],

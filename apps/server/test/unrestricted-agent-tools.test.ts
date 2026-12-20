@@ -9,6 +9,7 @@ describe("the orchestrator's project tools", () => {
     createProject.input.safeParse({ path: "/work/repo", autonomy }).success;
 
   it("refuse the unrestricted level and take every other one", () => {
+    expect(update("unrestricted")).toBe(false);
     expect(create("unrestricted")).toBe(false);
     for (const level of ["read_only", "supervised", "auto", "full"]) {
       expect(update(level), level).toBe(true);
