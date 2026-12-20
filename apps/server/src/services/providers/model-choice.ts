@@ -201,7 +201,13 @@ export interface ModelSuggestion {
 
 export type ModelResolution =
   | { ok: true; provider: string; model: string }
-  | { ok: false; message: string; suggestions: ModelSuggestion[] };
+  | {
+      ok: false;
+      /** `ambiguous`: several models match; `missing`: none does. */
+      kind: "ambiguous" | "missing";
+      message: string;
+      suggestions: ModelSuggestion[];
+    };
 
 /** Lowercase words of an id or a name: `claude-opus-5-5` and `Opus 5.5` → `claude opus 5 5`. */
 const words = (s: string) =>
@@ -315,6 +321,7 @@ export function resolveModel(
     if (found.length > 1) {
       return {
         ok: false,
+        kind: "ambiguous",
         message: `"${raw}" matches ${found.length} models. Name it with its provider: ${found
           .map((c) => `${c.provider}/${c.model}`)
           .join(", ")}.`,
@@ -337,7 +344,12 @@ export function resolveModel(
   const hint = scored.length
     ? ` Did you mean ${scored.map((s) => `"${s.model}" (${s.provider})`).join(", ")}?`
     : "";
-  return { ok: false, message: `Unknown model "${raw}".${hint}`, suggestions: scored };
+  return {
+    ok: false,
+    kind: "missing",
+    message: `Unknown model "${raw}".${hint}`,
+    suggestions: scored,
+  };
 }
 
 function suggestion(c: Candidate): ModelSuggestion {

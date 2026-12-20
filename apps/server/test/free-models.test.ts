@@ -328,29 +328,28 @@ describe("free-models-only enforcement", () => {
   });
 
   it.each([
-    { provider: "opencode", model: "opencode/hy4-flash-free" },
-    { provider: "opencode-go", model: "opencode-go/subq-savant-1.4-free" },
+    {
+      provider: "opencode",
+      short: "hy4-flash-free",
+      full: "opencode/hy4-flash-free",
+      decoy: "opencode-go/subq-savant-1.4-free",
+    },
+    {
+      provider: "opencode-go",
+      short: "subq-savant-1.4-free",
+      full: "opencode-go/subq-savant-1.4-free",
+      decoy: "opencode/hy4-flash-free",
+    },
   ])(
-    "start on $provider keeps the requested model $model while queued and after",
-    async ({ provider, model }) => {
+    "start on $provider with the short id $short records $full, never $decoy, queued or not",
+    async ({ provider, short, full, decoy }) => {
       env = createMemoryEnv();
       env.providers = [
+        // The decoy is the provider's default free model, so an unresolved short id would
+        // silently land on it (the reported bug).
         fakeProviderInfo(provider, [
-          {
-            id: model,
-            label: model,
-            efforts: ["high"],
-            isDefault: true,
-            free: true,
-            dataPolicy: policy,
-          },
-          {
-            id: `${provider}-other-free`,
-            label: "Other free",
-            efforts: [],
-            free: true,
-            dataPolicy: policy,
-          },
+          { id: decoy, label: decoy, efforts: [], isDefault: true, free: true, dataPolicy: policy },
+          { id: full, label: full, efforts: ["high"], free: true, dataPolicy: policy },
         ]),
       ];
       // One agent session already working fills the machine-wide limit of one.
@@ -362,29 +361,92 @@ describe("free-models-only enforcement", () => {
         startedBy: { kind: "user" },
         purpose: "new: requested model kept",
         provider,
-        model,
+        model: short,
         effort: "high",
         workspace: { mode: "repo_root" },
       });
       expect(res.status).toBe("queued");
       if (res.status !== "queued") return;
-      // get_session shows exactly what was asked, never a silently resolved model.
+      // get_session shows the full id the short one means, never another provider's model.
       expect(env.sessions.detail(res.sessionId).session).toMatchObject({
         provider,
-        model,
+        model: full,
         effort: "high",
         status: "queued",
       });
       env.repo.update(blocker, (s) => ({ ...s, status: "idle" }));
       env.sessions.startQueued(env.repo.get(res.sessionId));
-      expect(env.sessions.detail(res.sessionId).session).toMatchObject({ provider, model });
+      expect(env.sessions.detail(res.sessionId).session).toMatchObject({
+        provider,
+        model: full,
+      });
       // And the start runs that same model (it is free), with no fallback recorded.
       await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
       const opened = env.calls.find((c) => c.name === "session.start");
-      expect(opened?.options.model).toBe(model);
+      expect(opened?.options.model).toBe(full);
       expect(env.sessions.detail(res.sessionId).startMeta?.modelFallback).toBeUndefined();
     },
   );
+
+  it("a short id that matches several models is refused, listing the full references", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode/shared-free",
+          label: "Shared",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+        {
+          id: "opencode-go/shared-free",
+          label: "Shared",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    let failure: { code?: string; message?: string } = {};
+    try {
+      await env.sessions.start({
+        projectId: env.env.githubProject.id,
+        role: "agent",
+        startedBy: { kind: "user" },
+        purpose: "new: ambiguous short id",
+        provider: "opencode",
+        model: "shared-free",
+        workspace: { mode: "repo_root" },
+      });
+    } catch (error) {
+      failure = error as { code?: string; message?: string };
+    }
+    expect(failure).toMatchObject({ code: "unknown_model" });
+    expect(failure.message).toContain("opencode/shared-free");
+    expect(failure.message).toContain("opencode-go/shared-free");
+    expect(env.repo.activeWork(env.env.githubProject.id)).toEqual([]);
+  });
+
+  it("a short id that matches nothing is refused, never replaced by a free model", async () => {
+    env = createMemoryEnv();
+    env.providers = [catalog("opencode")];
+    await expect(
+      env.sessions.start({
+        projectId: env.env.githubProject.id,
+        role: "agent",
+        startedBy: { kind: "user" },
+        purpose: "new: unknown short id",
+        provider: "opencode",
+        model: "no-such-model",
+        workspace: { mode: "repo_root" },
+      }),
+    ).rejects.toMatchObject({
+      code: "unknown_model",
+      message: expect.stringContaining("no-such-model"),
+    });
+    expect(env.repo.activeWork(env.env.githubProject.id)).toEqual([]);
+  });
 
   it("a queued session re-resolves at start: a dead requested model moves with a reason", async () => {
     env = createMemoryEnv();

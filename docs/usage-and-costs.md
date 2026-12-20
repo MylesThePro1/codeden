@@ -42,6 +42,7 @@ This fork runs agents only on FREE models of OpenCode and OpenCode Go: a paid mo
 
 - A blocked model falls to the **next free model of the same provider**, then to a free model of **any other configured free provider** (the union of OpenCode and OpenCode Go), keeping the session's history, branch and task; it never moves to a paid model. When no free model is listed anywhere, the session is **queued** with the reason and retried with backoff as the catalog refreshes - it is not failed, and nothing paid runs meanwhile. A queued message waits the same way.
 - A queued session keeps the **provider, model and effort it was asked for** on its record. It is re-resolved against the live catalog when it starts; when it has to move, the session records `modelFallback` (what was asked, where it runs and why), so the change is never silent.
+- A **short model id** is resolved inside the provider you asked for, and saved as its full `<provider>/<model>` id. One that matches several models, or none, is refused with the full references - it is never quietly replaced by another model.
 - Models known to be dead right now (`deepseek-v4.1-flash-fast`, `kimi-k3.1-pro-fast`) are listed with the reason and are not offered until they return.
 - The model picker marks free models with a **Free** badge, and Settings refuses to save a non-free default.
 - How many concurrent free-model turns one machine took, and what it implies for CodeDen's limits, is a dated snapshot in `docs/free-model-limits.md`.

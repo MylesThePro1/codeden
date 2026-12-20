@@ -54,7 +54,7 @@ import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
-import { assertFreeModel } from "../providers/model-choice";
+import { assertFreeModel, resolveModel } from "../providers/model-choice";
 import {
   assertModelAllowed,
   mayTrainAllowedLogLine,
@@ -1927,6 +1927,16 @@ export class SessionService {
     // default (already checked by `resolveProvider`); an explicit model is refused below (#10).
     let model = req.model ?? defaults.model;
     let effort = req.effort ?? defaults.effort;
+    // Resolve the asked model inside its own provider first (a short id like "hy4-flash-free"
+    // is matched there, never globally), and record the full id. Ambiguous or unknown short
+    // ids are refused with the full references, never silently replaced by another model.
+    const providerInfo = this.provider(provider);
+    if (model && providerInfo && providerInfo.models.length > 0) {
+      const resolved = resolveModel([providerInfo], { provider, model });
+      if (resolved.ok) model = resolved.model;
+      else if (resolved.kind === "ambiguous" || !model.includes("/"))
+        throw badRequest(resolved.message, "unknown_model");
+    }
     if (!req.model && model && !modelAllowed(project, this.provider(provider), model)) {
       model = null;
       effort = null;

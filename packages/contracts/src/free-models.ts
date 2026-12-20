@@ -106,17 +106,61 @@ export function freeModels(providers: readonly ProviderInfo[]): FreeModel[] {
   );
 }
 
-/** The first model the provider lists for `wanted` (by id, else the id an alias resolves to). */
+/** How one model reference matched inside one provider's own list. */
+export type ListedModelMatch =
+  | { kind: "matched"; model: ModelInfo }
+  | { kind: "ambiguous"; models: ModelInfo[] }
+  | { kind: "none" };
+
+/** Lowercase words of an id or a label: `hy4-flash-free` and `Hy4 Flash Free` → `hy4 flash free`. */
+function modelWords(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * Match `wanted` inside ONE provider's own model list, never another provider's: the exact id,
+ * the id an alias resolves to, the id case-insensitively, the same words of an id or label,
+ * then a name that ends a model's id or label ("hy4-flash-free" for "opencode/hy4-flash-free").
+ * The first tier with any match decides; more than one there is ambiguous (the caller must
+ * refuse or ask, never pick one).
+ */
+export function matchListedModel(
+  provider: Pick<ProviderInfo, "models"> | undefined,
+  wanted: string,
+): ListedModelMatch {
+  const models = provider?.models ?? [];
+  const raw = wanted.trim();
+  const name = raw.toLowerCase();
+  const words = modelWords(raw);
+  const tiers: ((m: ModelInfo) => boolean)[] = [
+    (m) => m.id === raw,
+    (m) => m.resolvedId === raw,
+    (m) => m.id.toLowerCase() === name,
+    (m) => modelWords(m.id) === words || modelWords(m.label) === words,
+    (m) =>
+      words.length > 0 &&
+      (modelWords(m.id).endsWith(` ${words}`) || modelWords(m.label).endsWith(` ${words}`)),
+  ];
+  for (const tier of tiers) {
+    const found = models.filter(tier);
+    if (found.length === 1) return { kind: "matched", model: found[0] as ModelInfo };
+    if (found.length > 1) return { kind: "ambiguous", models: found };
+  }
+  return { kind: "none" };
+}
+
+/** The one model the provider lists for `wanted` (by id, alias or name); none when ambiguous. */
 export function listedModel(
   provider: Pick<ProviderInfo, "models"> | undefined,
   wanted: string | null,
 ): ModelInfo | undefined {
   if (!provider) return undefined;
   if (!wanted) return provider.models.find((m) => m.isDefault) ?? provider.models[0];
-  return (
-    provider.models.find((m) => m.id === wanted) ??
-    provider.models.find((m) => m.resolvedId === wanted)
-  );
+  const match = matchListedModel(provider, wanted);
+  return match.kind === "matched" ? match.model : undefined;
 }
 
 /** Where a selection landed: the model to run, and why it changed when it did. */
@@ -156,7 +200,14 @@ export function nextFreeModel(
       reason: `no free model is available on ${provider.displayName || provider.id}`,
     };
   const asked = wanted.model ?? null;
-  const exact = asked ? listedModel(provider, asked) : undefined;
+  const match = asked ? matchListedModel(provider, asked) : { kind: "none" as const };
+  if (match.kind === "ambiguous") {
+    return {
+      ok: false,
+      reason: `"${asked}" matches ${match.models.length} models on ${provider.displayName || provider.id}: ${match.models.map((m) => m.id).join(", ")}. Name it with its full id.`,
+    };
+  }
+  const exact = match.kind === "matched" ? match.model : undefined;
   if (
     exact &&
     freeModelBlockReason(exact, provider.id) === null &&
@@ -164,6 +215,15 @@ export function nextFreeModel(
     (!opts.allow || opts.allow(provider, exact))
   )
     return { ok: true, provider: provider.id, model: exact.id, fellBack: false, reason: null };
+  // A short id that names nothing here is never silently replaced by another model: say which
+  // full ids exist instead (a full id that was removed keeps the fallback below).
+  if (asked && !exact && !asked.includes("/")) {
+    const ids = provider.models.slice(0, 5).map((m) => m.id);
+    return {
+      ok: false,
+      reason: `"${asked}" is not a model on ${provider.displayName || provider.id}${ids.length ? `. Its models include ${ids.join(", ")}` : ""}`,
+    };
+  }
   const next = (allowed.find((m) => m.isDefault) ?? allowed[0]) as ModelInfo;
   const reason = asked
     ? (freeModelBlockReason(exact ?? { id: asked }, provider.id) ?? "it is unavailable")

@@ -1068,6 +1068,10 @@ export class SessionLauncher {
           `session ${session.id}: model "${session.model}" is now "${resolved.model}"`,
         );
         current = this.deps.repo.update(session.id, (s) => ({ ...s, model: resolved.model }));
+      } else if (!session.model.includes("/")) {
+        // A short id that matches nothing (or several models) is refused with the full
+        // references: it is never silently resolved to another provider's model.
+        throw new ServiceError(400, "unknown_model", resolved.message);
       }
     }
     if (provider.models.length === 0) return current;
