@@ -60,6 +60,7 @@ function issue(
   labels: string[],
   minutesAgo: number,
   sessionIds: string[] = [],
+  body: string | null = null,
 ): GithubIssue {
   return {
     projectId: "p-storefront",
@@ -69,7 +70,7 @@ function issue(
     url: `${SF}/issues/${number}`,
     labels,
     author: "maya-k",
-    body: null,
+    body,
     comments: 2,
     createdAt: ago(minutesAgo),
     updatedAt: ago(minutesAgo / 2),
@@ -81,7 +82,20 @@ function issue(
 /** Storefront's open issues in the mock. */
 export const mockIssues: GithubIssue[] = [
   issue(151, "Dark mode for the storefront", ["enhancement", "ui"], 300),
-  issue(142, "Checkout e2e test is flaky on CI", ["bug", "tests", "ci"], 900, ["s-checkout"]),
+  issue(
+    142,
+    "Checkout e2e test is flaky on CI",
+    ["bug", "tests", "ci"],
+    900,
+    ["s-checkout"],
+    [
+      "Debt found while stabilising checkout:",
+      "",
+      "- [ ] LOW: apps/web/src/checkout/cart.ts:42 the retry loop never backs off",
+      "- [ ] LOW: apps/web/e2e/checkout.spec.ts:18 waits on a fixed timeout",
+      "- [x] LOW: apps/web/src/checkout/payment.ts:7 double submit guard added",
+    ].join("\n"),
+  ),
   issue(139, "Product search with category and price filters", ["enhancement"], 2000, ["s-search"]),
   issue(131, "Image CDN returns 403 for webp", ["bug"], 4000),
 ];
