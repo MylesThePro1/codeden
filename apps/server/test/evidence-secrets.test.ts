@@ -70,7 +70,7 @@ function nothingPublished() {
   expect(env.gh.issues.get(1)?.comments ?? []).toHaveLength(0);
 }
 
-function saveArtifact(sessionId: string, name: string, bytes = Buffer.from(SECRET)) {
+function saveArtifact(sessionId: string, name: string, bytes = Buffer.from("notes\n")) {
   return env.artifacts.save({
     bytes,
     name,
@@ -532,5 +532,64 @@ describe("when the artifacts folder is an alias (a junction to another folder)",
     ).rejects.toMatchObject(refused);
     expect(env.artifacts.list({ sessionId: session.id }).map((a) => a.id)).toEqual([legacy.id]);
     nothingPublished();
+  });
+});
+
+// #404: a secret copied under an innocent name passes every name check, so the contents
+// themselves must be scanned before they are shared, saved as an artifact or published.
+describe("secret contents under a harmless name", () => {
+  it("attach_evidence refuses a renamed copy of a secret file", async () => {
+    writeFileSync(join(env.dir, "notes.txt"), SECRET);
+    const session = issueSession();
+    await expect(
+      env.service.attachEvidence(session.id, { files: [{ path: "notes.txt" }] }),
+    ).rejects.toMatchObject(refused);
+    nothingPublished();
+  });
+
+  it("share_to_chat refuses a renamed copy of a secret file", async () => {
+    writeFileSync(join(env.dir, "notes.txt"), SECRET);
+    const session = issueSession();
+    const outcome = await share(session.id, { path: "notes.txt" }).catch((error: unknown) => error);
+    expect(env.artifacts.list({ sessionId: session.id }).map((a) => a.name)).toEqual([]);
+    expect(outcome).toMatchObject(refused);
+  });
+
+  it("refuses a text artifact holding a secret, when saved or attached by id", async () => {
+    const session = issueSession();
+    let artifactId: string | undefined;
+    try {
+      artifactId = saveArtifact(session.id, "notes.txt", Buffer.from(SECRET)).id;
+    } catch (error) {
+      expect(error).toMatchObject(refused);
+    }
+    if (artifactId) {
+      await expect(
+        env.service.attachEvidence(session.id, {
+          files: [{ artifactId, name: "notes.txt" }],
+        }),
+      ).rejects.toMatchObject(refused);
+    }
+    nothingPublished();
+  });
+
+  it("scans an artifact's file when attached by id, even if it changed after saving", async () => {
+    const session = issueSession();
+    const artifact = saveArtifact(session.id, "notes.txt");
+    writeFileSync(env.artifacts.filePath(artifact), SECRET);
+    await expect(
+      env.service.attachEvidence(session.id, { files: [{ artifactId: artifact.id }] }),
+    ).rejects.toMatchObject(refused);
+    nothingPublished();
+  });
+
+  it("still attaches an ordinary text file and a binary file", async () => {
+    writeFileSync(join(env.dir, "notes.txt"), "hello, world\n");
+    writeFileSync(join(env.dir, "shot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    const session = issueSession();
+    const result = await env.service.attachEvidence(session.id, {
+      files: [{ path: "notes.txt" }, { path: "shot.png" }],
+    });
+    expect(result.files.map((f) => f.name)).toEqual(["notes.txt", "shot.png"]);
   });
 });

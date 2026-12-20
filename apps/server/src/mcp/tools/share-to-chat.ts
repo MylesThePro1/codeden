@@ -3,7 +3,7 @@ import { basename, extname } from "node:path";
 import { z } from "zod";
 import { MAX_ATTACHMENT_BYTES } from "../../services/artifacts";
 import { localOutgoingFile } from "../../services/outgoing-paths";
-import { assertNotSecret } from "../../services/secret-files";
+import { assertNotSecret, assertNotSecretContent } from "../../services/secret-files";
 import { readOutgoingFile } from "../../services/workspace-fs/outgoing";
 import { remoteWorkspaceFs } from "../../services/workspace-fs/workspace-fs";
 import { defineTool, ToolError } from "../define";
@@ -82,6 +82,7 @@ export const shareToChat = defineTool({
       if (statSync(real).size > MAX_ATTACHMENT_BYTES)
         throw new ToolError("File is larger than 20 MB");
       bytes = readFileSync(real);
+      assertNotSecretContent(bytes, name);
       mediaType =
         input.mediaType ?? MEDIA_TYPES[extname(real).toLowerCase()] ?? "application/octet-stream";
     } else {
@@ -91,6 +92,7 @@ export const shareToChat = defineTool({
       mediaType = input.mediaType ?? "image/png";
       name = input.name ?? `image${extensionFor(mediaType)}`;
       assertNotSecret({ names: [name] }, services.paths.home);
+      assertNotSecretContent(bytes, name);
     }
     const isImage = mediaType.startsWith("image/");
     const artifact = services.artifacts.save({

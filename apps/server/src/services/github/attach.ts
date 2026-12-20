@@ -5,7 +5,7 @@ import type { GitHubRepo, Session } from "@codeden/contracts";
 import { type ArtifactService, MAX_ATTACHMENT_BYTES } from "../artifacts";
 import { badRequest, forbidden, notFound } from "../errors";
 import { realPathOf } from "../files/path-guard";
-import { assertNotSecret } from "../secret-files";
+import { assertNotSecret, assertNotSecretContent } from "../secret-files";
 import { sessionWorkdir } from "../sessions/workdir";
 import { readOutgoingFile } from "../workspace-fs/outgoing";
 import type { WorkspaceFs } from "../workspace-fs/workspace-fs";
@@ -48,10 +48,11 @@ function isInside(root: string, path: string): boolean {
 
 /**
  * Read evidence sources, confined to the session's worktree, the temp folder and its own
- * artifacts (by id, or by the path `browser_screenshot` prints). Secrets files and CodeDen's
- * own credential files (in `home`, its data directory) are refused wherever they are, since
- * evidence is published to GitHub. A session on another runner (`remote`) attaches files by
- * path from its workspace only, read through that runner (`docs/remote-runners.md` §10).
+ * artifacts (by id, or by the path `browser_screenshot` prints). Secrets files, text contents
+ * that look like secrets, and CodeDen's own credential files (in `home`, its data directory) are
+ * refused wherever they are, since evidence is published to GitHub. A session on another runner
+ * (`remote`) attaches files by path from its workspace only, read through that runner
+ * (`docs/remote-runners.md` §10).
  */
 export async function readEvidence(
   session: Session,
@@ -133,7 +134,9 @@ function readLocalEvidence(
     throw badRequest("Each file needs a path or an artifactId");
   }
   if (statSync(file).size > MAX_ATTACHMENT_BYTES) throw badRequest(`${name} is larger than 20 MB`);
-  return { name, bytes: readFileSync(file), caption: source.caption };
+  const bytes = readFileSync(file);
+  assertNotSecretContent(bytes, name);
+  return { name, bytes, caption: source.caption };
 }
 
 /**

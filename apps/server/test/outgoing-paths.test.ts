@@ -59,10 +59,22 @@ describe("localOutgoingFile", () => {
     writeFileSync(join(dir, "wt", ".env.example"), "KEY=\n");
     expect(localOutgoingFile(".env.example", opts)).toBe(join(dir, "wt", ".env.example"));
   });
+
+  it("refuses secret contents under a harmless name, but leaves ordinary and binary files alone", () => {
+    writeFileSync(join(dir, "wt", "notes.txt"), "SECRET=hunter2\n");
+    expect(() => localOutgoingFile("notes.txt", opts)).toThrow(/contains what looks like a secret/);
+    writeFileSync(join(dir, "wt", "plain.txt"), "hello, world\n");
+    writeFileSync(join(dir, "wt", "archive.bin"), Buffer.from([0x50, 0x4b, 0x00, 0x01]));
+    expect(localOutgoingFile("plain.txt", opts)).toBe(join(dir, "wt", "plain.txt"));
+    expect(localOutgoingFile("archive.bin", opts)).toBe(join(dir, "wt", "archive.bin"));
+  });
 });
 
-/** A remote workspace whose `stat` answers from a table, like a runner would. */
-function remoteFs(stats: Record<string, DiskStat | WorkspaceFsError>): WorkspaceFs {
+/** A remote workspace whose `stat` and `read` answer from tables, like a runner would. */
+function remoteFs(
+  stats: Record<string, DiskStat | WorkspaceFsError>,
+  contents: Record<string, string | Buffer> = {},
+): WorkspaceFs {
   return {
     root: "/work/repo",
     remote: true,
@@ -70,6 +82,11 @@ function remoteFs(stats: Record<string, DiskStat | WorkspaceFsError>): Workspace
       const answer = stats[path] ?? { exists: false };
       if (answer instanceof WorkspaceFsError) throw answer;
       return answer;
+    },
+    read: async (path, offset = 0) => {
+      const all = Buffer.from(contents[path] ?? "");
+      const bytes = all.subarray(offset);
+      return { bytes, sizeBytes: all.length, eof: offset + bytes.length >= all.length };
     },
     pathOf: (relative) => `/work/repo/${relative}`,
   } as WorkspaceFs;
@@ -108,5 +125,28 @@ describe("remoteOutgoingFile", () => {
     await expect(remoteOutgoingFile(files, ".env", use)).rejects.toThrow(/secrets file/);
     // A harmless name whose real file is a secret.
     await expect(remoteOutgoingFile(files, "config.txt", use)).rejects.toThrow(/secrets file/);
+  });
+
+  it("refuses secret contents under a harmless name, but leaves ordinary and binary files alone", async () => {
+    const files = remoteFs(
+      {
+        "notes.txt": file("notes.txt"),
+        "plain.txt": file("plain.txt"),
+        "archive.bin": file("archive.bin"),
+      },
+      {
+        "notes.txt": "SECRET=hunter2\n",
+        "plain.txt": "hello, world\n",
+        "archive.bin": Buffer.from([0x50, 0x4b, 0x00, 0x01]),
+      },
+    );
+    await expect(remoteOutgoingFile(files, "notes.txt", use)).rejects.toMatchObject({
+      status: 403,
+      code: "secret_file",
+    });
+    await expect(remoteOutgoingFile(files, "plain.txt", use)).resolves.toBe("/work/repo/plain.txt");
+    await expect(remoteOutgoingFile(files, "archive.bin", use)).resolves.toBe(
+      "/work/repo/archive.bin",
+    );
   });
 });
