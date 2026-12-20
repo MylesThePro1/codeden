@@ -54,7 +54,13 @@ function invalidateWorkbench(queryClient: QueryClient, env: EventEnvelope): void
     void queryClient.invalidateQueries({ queryKey: ["conflicts"] });
   if (env.type === "session.created" || env.type === "session.updated")
     void queryClient.invalidateQueries({ queryKey: ["project-status"] });
-  if (GITHUB_EVENTS.has(env.type)) void queryClient.invalidateQueries({ queryKey: ["github"] });
+  if (GITHUB_EVENTS.has(env.type)) {
+    void queryClient.invalidateQueries({ queryKey: ["github"] });
+    // The tech debt view aggregates the same issue/PR projections (#201).
+    void queryClient.invalidateQueries({ queryKey: ["tech-debt"] });
+  }
+  if (env.type === "tech_debt.imported" || env.type === "tech_debt.finding_updated")
+    void queryClient.invalidateQueries({ queryKey: ["tech-debt"] });
   if (env.type === "message.queued" || env.type === "message.dequeued") {
     const id =
       env.type === "message.queued" ? env.payload.message.sessionId : env.payload.sessionId;
