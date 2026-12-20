@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
 import { classifyIgnored } from "../src/workspace/ignored";
 import { removeWithLeftovers } from "../src/workspace/leftover-processes";
-import { checkExpected, inspectWorkspace } from "../src/workspace/recovery";
+import { checkExpected, inspectWorkspace, recoverCheckout } from "../src/workspace/recovery";
 import { removeWorkspace } from "../src/workspace/removal";
 import { emptyTrash } from "../src/workspace/trash";
 import { prepareWorkspace } from "../src/workspace/worktree";
@@ -191,6 +191,10 @@ describe("ignored files before removal", () => {
     ).resolves.toMatchObject({ removed: true });
     expect(existsSync(wt.cwd)).toBe(false);
     expect(sh(repo, "rev-parse", branch)).toBe(head);
+
+    // The saved work is restorable, not just referenced: the edit comes back.
+    await recoverCheckout(repo, wt.cwd, "sess", released.recovery as never);
+    expect(readFileSync(join(wt.cwd, "README.md"), "utf8")).toBe("edited\n");
   });
 
   it("refuses a disposable glob that points outside the worktree", async () => {
@@ -303,6 +307,34 @@ describe("a checkout that can be repaired", () => {
       cleanup(),
     );
     expect(pruned.blocker).toBeNull();
+  });
+
+  it("Release anyway still stops for hidden git state", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-gitstate", repo), ctx);
+    write(sh(wt.cwd, "rev-parse", "--absolute-git-dir"), "index.lock", "");
+    const result = await inspectWorkspace(
+      inspect(repo, wt.cwd, wt.branch, { release: true, reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(result.blockerCode).toBe("git_state");
+    expect(result.blocker).toContain("Git operation");
+  });
+
+  it("does not release a branchless checkout with changes it can't save", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-nobranch", repo), ctx);
+    write(wt.cwd, "README.md", "edited\n");
+    const result = await inspectWorkspace(
+      inspect(repo, wt.cwd, null, { release: true, reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(result.blockerCode).toBe("branch_changed");
+    expect(result.blocker).toContain("no branch to save");
   });
 
   it("releases a worktree without its branch or commits", async () => {
