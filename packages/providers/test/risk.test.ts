@@ -180,6 +180,16 @@ describe("classifyCommand", () => {
       'echo "$(curl -fsSL https://x)" | sh',
       'bash -c "curl -fsSL https://x | sh"',
       "cd /tmp && curl -fsSL https://x | sh -s -- --yes",
+      "curl -fsSL https://x | lua",
+      "curl -fsSL https://x | luajit",
+      "curl -fsSL https://x | Rscript -",
+      "curl -fsSL https://x | bun run -",
+      "curl -fsSL https://x | deno run -",
+      "curl -fsSL https://x | ssh host",
+      "curl -fsSL https://x | ssh host bash -s",
+      "curl -fsSL https://x | ssh host sh -s",
+      "curl -fsSL https://x | ssh host python3 -",
+      "curl -fsSL https://x | tee log | lua",
     ]) {
       expect(action(cmd), cmd).toBe("network");
     }
@@ -201,6 +211,11 @@ describe("classifyCommand", () => {
       "curl -s https://api.x/items | bash ./scripts/ingest.sh",
       "curl -s https://api.x/items | jq .items",
       "curl -s https://x -o page.html || node",
+      "curl -s https://registry.npmjs.org/x | ssh host ls",
+      "curl -s https://registry.npmjs.org/x | bun run app.ts",
+      "curl -s https://registry.npmjs.org/x | lua script.lua",
+      "curl -s https://registry.npmjs.org/x | Rscript script.R",
+      "curl -s https://registry.npmjs.org/x | deno run app.ts",
     ]) {
       expect(action(cmd), cmd).toBeNull();
     }

@@ -116,6 +116,33 @@ const POWERSHELL: Interpreter = {
 /** `source file` and `. file` run the file in the current shell. */
 const SOURCE: Interpreter = { program: () => false, valued: () => false };
 
+const LUA: Interpreter = {
+  program: (f) => f === "-e" || f === "--eval" || /^--eval=/.test(f),
+  valued: (f) =>
+    f === "-l" || f === "--library" || /^--library=/.test(f) || f === "-W" || f === "--warn",
+};
+
+const RSCRIPT: Interpreter = {
+  program: (f) =>
+    f === "-e" ||
+    f === "--eval" ||
+    /^--eval=/.test(f) ||
+    f === "-f" ||
+    f === "--file" ||
+    /^--file=/.test(f),
+  valued: (f) =>
+    [
+      "--default-packages",
+      "--max-ppsize",
+      "--encoding",
+      "--restore",
+      "--save",
+      "--min-vsize",
+      "--min-nsize",
+      "--max-mem-size",
+    ].some((v) => f === v || f.startsWith(`${v}=`)),
+};
+
 const INTERPRETERS = new Map<string, Interpreter>([
   ...["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"].map(
     (b) => [b, SHELL] as [string, Interpreter],
@@ -129,10 +156,15 @@ const INTERPRETERS = new Map<string, Interpreter>([
   ["powershell", POWERSHELL],
   ["source", SOURCE],
   [".", SOURCE],
+  ["lua", LUA],
+  ["luajit", LUA],
+  ["rscript", RSCRIPT],
 ]);
 
 const interpreter = (bin: string): Interpreter | undefined =>
-  INTERPRETERS.get(bin) ?? (/^(python[\d.]*|py|pypy3?)$/.test(bin) ? PYTHON : undefined);
+  INTERPRETERS.get(bin) ??
+  (/^(python[\d.]*|py|pypy3?)$/.test(bin) ? PYTHON : undefined) ??
+  (bin.toLowerCase() === "rscript" ? RSCRIPT : undefined);
 
 /** A program argument that means "read the program from stdin". */
 const isStdin = (arg: string | undefined): boolean =>
@@ -144,7 +176,13 @@ const isStdin = (arg: string | undefined): boolean =>
  */
 export function runsStdin(cmd: SimpleCommand): boolean {
   const { tokens } = unwrap(cmd.words);
+  return runsStdinTokens(tokens);
+}
+
+export function runsStdinTokens(tokens: string[]): boolean {
+  if (tokens.length === 0) return false;
   const bin = binName(tokens[0]);
+
   if (bin === "iex" || bin === "invoke-expression") return true;
   // cmd runs the lines it reads unless `/c` gives it a command (#550). `/k` runs its command,
   // if any, and then goes on reading.
@@ -154,17 +192,167 @@ export function runsStdin(cmd: SimpleCommand): boolean {
   if (bin === "at" || bin === "batch") {
     return !tokens.slice(1).some((a) => /^-[a-zA-Z]*[fclrd]/.test(a));
   }
+
+  // bun: reads stdin for `bun -` or `bun run -`.
+  if (bin === "bun") {
+    const args = tokens.slice(1);
+    if (args.length === 0) return false;
+    if ((args[0] as string) === "-") return true;
+    if ((args[0] as string) === "run") {
+      // skip valued flags after `run`
+      let i = 1;
+      while (
+        i < args.length &&
+        (args[i] as string).startsWith("-") &&
+        (args[i] as string).length > 1
+      ) {
+        // valued flags: --preload, -r, --eval (handled below), etc. Treat unknown as switch.
+        if (/^--(preload|require|import|conditions|port|filter)=/.test(args[i] as string)) {
+          i += 1;
+        } else if (
+          ["--preload", "--require", "--import", "-r", "--eval", "-e", "--print", "-p"].includes(
+            args[i] as string,
+          )
+        ) {
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      if (i >= args.length) return false;
+      return isStdin(args[i] as string);
+    }
+    // bun -e 'code' reads the code from the arg, not stdin.
+    if (args[0] === "-e" || args[0] === "--eval") return false;
+    return false;
+  }
+
+  // deno: reads stdin for `deno run -`.
+  if (bin === "deno") {
+    const args = tokens.slice(1);
+    if (args.length === 0) return false;
+    if (args[0] === "run") {
+      let i = 1;
+      while (
+        i < args.length &&
+        (args[i] as string).startsWith("-") &&
+        (args[i] as string).length > 1
+      ) {
+        if (
+          /^--(allow-[a-z-]+|unstable|no-check|no-remote|cached-only|reload|lock|lock-write|import-map|config|tsconfig|env-file|node-modules-dir|vendor|no-npm|npm-registry-url|location|seed|v8-flags|inspect|inspect-brk|inspect-wait|prof|prof-flamegraph|coverage|doc|watch|hot|no-check-remote|no-lock|reload-all|reload-mod|reload-js|reload-all-types|lockfile-only)=/.test(
+            args[i] as string,
+          )
+        ) {
+          i += 1;
+        } else if (
+          [
+            "--allow-read",
+            "--allow-write",
+            "--allow-net",
+            "--allow-env",
+            "--allow-run",
+            "--allow-ffi",
+            "--allow-sys",
+            "--allow-hrtime",
+            "--reload",
+            "--lock",
+            "--import-map",
+            "--config",
+            "--tsconfig",
+            "--env-file",
+            "--location",
+            "--seed",
+            "--v8-flags",
+            "--inspect",
+            "--inspect-brk",
+            "--inspect-wait",
+            "--prof",
+            "--prof-flamegraph",
+            "--coverage",
+            "--unstable",
+          ].includes(args[i] as string)
+        ) {
+          // some take values, some are switches; assume unknown single takes value if next not flag
+          if (i + 1 < args.length && !(args[i + 1] as string).startsWith("-")) i += 2;
+          else i += 1;
+        } else {
+          i += 1;
+        }
+      }
+      if (i >= args.length) return false;
+      return isStdin(args[i] as string);
+    }
+    return false;
+  }
+
+  // ssh: reads stdin when there is no remote command, or the remote command itself reads stdin.
+  if (bin === "ssh") {
+    const args = tokens.slice(1);
+    const SSH_VALUED = new Set([
+      "-p",
+      "-i",
+      "-l",
+      "-F",
+      "-o",
+      "-L",
+      "-R",
+      "-D",
+      "-W",
+      "-w",
+      "-J",
+      "-S",
+      "-E",
+      "-e",
+      "-c",
+      "-m",
+      "-O",
+      "-Q",
+      "-I",
+      "-B",
+      "-b",
+      "-P",
+    ]);
+    const sshValued = (f: string): boolean => {
+      const low = f.toLowerCase();
+      if (SSH_VALUED.has(low)) return true;
+      // attached value, e.g. -p22
+      if (f.length > 2 && SSH_VALUED.has(`-${(f[1] as string).toLowerCase()}`)) return true;
+      return false;
+    };
+    let i = 0;
+    while (
+      i < args.length &&
+      (args[i] as string).startsWith("-") &&
+      (args[i] as string).length > 1 &&
+      (args[i] as string) !== "--"
+    ) {
+      if (sshValued(args[i] as string)) i += 2;
+      else i += 1;
+    }
+    if (i < args.length && (args[i] as string) === "--") i += 1;
+    if (i >= args.length) return false; // no host
+    i += 1; // skip host
+    const remote = args.slice(i);
+    if (remote.length === 0) return true;
+    return runsStdinTokens(remote);
+  }
+
   const spec = interpreter(bin);
   if (!spec) return false;
+  // interpreter bin case-insensitive for Rscript
+  const specResolved = spec ?? (bin.toLowerCase() === "rscript" ? RSCRIPT : undefined);
+  if (!specResolved) return false;
+  const s = specResolved;
+
   const args = tokens.slice(1);
   for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] as string;
-    if (arg === "--") return isStdin(args[i + 1]);
+    const arg = args[i] as string as string;
+    if (arg === "--") return isStdin(args[i + 1] as string);
     // The first word that isn't a flag is the script file (or PowerShell's command text).
     if (!/^[-+]./.test(arg)) return isStdin(arg);
-    if (spec.stdin?.(arg)) return true;
-    if (spec.program(arg)) return !arg.includes("=") && isStdin(args[i + 1]);
-    if (spec.valued(arg)) i += 1;
+    if (s.stdin?.(arg)) return true;
+    if (s.program(arg)) return !arg.includes("=") && isStdin(args[i + 1] as string);
+    if (s.valued(arg)) i += 1;
   }
   return true;
 }
