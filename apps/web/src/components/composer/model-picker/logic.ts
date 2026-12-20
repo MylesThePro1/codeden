@@ -6,6 +6,7 @@ import type {
   ReasoningEffort,
   SetupCheck,
 } from "@codeden/contracts";
+import { isFreeModel } from "@codeden/contracts";
 import { aliasFor, DEFAULT_MODEL_ID } from "./alias";
 
 /**
@@ -224,20 +225,31 @@ export function providerAvailability(
 
 /**
  * Whether one model can run now (#61): the provider's own per-model block (its
- * sub-provider is not connected), with the command that connects it. A model with no
- * block is ready — detection lagging must not hide a usable model.
+ * sub-provider is not connected), with the command that connects it, and the owner's
+ * free-models-only directive (a model the provider doesn't report free, or whose free status
+ * is unknown, can't run). A model with no block and a free marker is ready.
  */
 export function modelAvailability(
-  model: Pick<ModelInfo, "unavailable"> | null | undefined,
+  model: Pick<ModelInfo, "unavailable" | "free"> | null | undefined,
 ): Availability {
   const unavailable = model?.unavailable;
-  if (!unavailable) return READY;
-  return {
-    ready: false,
-    reason: unavailable.reason,
-    detail: null,
-    command: unavailable.fixCommand ?? null,
-  };
+  if (unavailable) {
+    return {
+      ready: false,
+      reason: unavailable.reason,
+      detail: null,
+      command: unavailable.fixCommand ?? null,
+    };
+  }
+  if (!isFreeModel(model)) {
+    return {
+      ready: false,
+      reason: "Not a free model: agents may only use free models from OpenCode and OpenCode Go",
+      detail: null,
+      command: null,
+    };
+  }
+  return READY;
 }
 
 /** "Not signed in" → "not signed in", to follow a colon or sit in brackets. */

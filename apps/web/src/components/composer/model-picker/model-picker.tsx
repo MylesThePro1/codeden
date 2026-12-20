@@ -1,5 +1,5 @@
 import type { ProviderInfo, ReasoningEffort } from "@codeden/contracts";
-import { modelEligibleForProject } from "@codeden/contracts";
+import { isFreeModel, modelEligibleForProject } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
@@ -146,7 +146,8 @@ export function ModelPicker({
   const pickerProject =
     projectId != null ? (snapshotProjects?.find((p) => p.id === projectId) ?? null) : null;
   const isBlocked = (row: ModelRow) =>
-    projectId != null && !modelEligibleForProject(pickerProject, row.model);
+    (projectId != null && !modelEligibleForProject(pickerProject, row.model)) ||
+    !isFreeModel(row.model);
   const tabs = providerTabs(providers, checks, lockedProvider, {
     favorites: true,
     ...(handoff ? { handoff: { blocked: handoff.blocked, lasting: handoff.lasting } } : {}),

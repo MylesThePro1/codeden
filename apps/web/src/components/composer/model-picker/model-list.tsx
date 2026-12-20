@@ -211,6 +211,14 @@ function Row({
             unavailable
           </span>
         )}
+        {model.free === true && (
+          <span
+            title="The provider reports this model free: agents may run on it"
+            className="shrink-0 rounded border border-status-done/50 px-1 text-3xs font-medium text-status-done"
+          >
+            Free
+          </span>
+        )}
         {model.isDefault && provider.models.length > 1 && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Default

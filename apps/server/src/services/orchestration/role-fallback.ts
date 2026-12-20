@@ -1,4 +1,5 @@
 import type { ProviderInfo, ProviderSwitchData, ReasoningEffort } from "@codeden/contracts";
+import { freeModelBlockReason } from "@codeden/contracts";
 import { localDateTime } from "../automations/cron";
 import { findModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -164,6 +165,16 @@ export function pickTarget(opts: {
     // A named model the provider doesn't list (it was removed) is skipped; a provider that
     // lists none yet (not detected) lets the name through.
     if (target.model && provider.models.length > 0 && !findModel(provider, target.model))
+      return null;
+    // The owner's free-models-only directive: a fallback target must be a free model of the
+    // live catalog (unknown free status blocks), so a retry never lands on a paid model.
+    const entry =
+      provider.models.length > 0
+        ? (findModel(provider, target.model) ??
+          provider.models.find((m) => m.isDefault) ??
+          provider.models[0])
+        : undefined;
+    if (provider.models.length > 0 && freeModelBlockReason(entry, provider.id) !== null)
       return null;
     return { provider: target.provider, model: target.model, effort: target.effort ?? null };
   };

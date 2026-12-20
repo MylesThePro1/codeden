@@ -536,6 +536,7 @@ export const providers: ProviderInfo[] = [
         label: "Iceman Free",
         description: "OpenCode",
         efforts: [],
+        free: true,
         contextWindow: 262_144,
         dataPolicy: {
           training: "unknown" as const,

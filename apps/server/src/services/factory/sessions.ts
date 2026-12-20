@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type DiscoveryArea,
   type FactoryItem,
+  hasFreeModel,
   isActiveSession,
   modelUnavailable as listedModelUnavailable,
   type ModelInfo,
@@ -206,6 +207,18 @@ export class FactorySessions {
         detail: null,
         fix: null,
         message: `${name} is ${reason}`,
+      };
+    }
+    // The owner's free-models-only directive: a provider with no free model can't take work,
+    // whatever its subscription says. The picker and the start check the exact model again.
+    if (!hasFreeModel(this.deps.runner.providers(), provider)) {
+      return {
+        runnable: false,
+        reason: "no free model available",
+        until: null,
+        detail: "Agents may only use free models from OpenCode and OpenCode Go",
+        fix: null,
+        message: `${name} has no free model available`,
       };
     }
     const remote = this.deps.remoteReady?.(provider);

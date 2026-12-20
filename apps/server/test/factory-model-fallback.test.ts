@@ -15,7 +15,7 @@ const steps = () => factorySteps(() => env);
 const item = (id: string) => steps().item(id);
 
 const model = (id: string, extra: Record<string, unknown> = {}) =>
-  ModelInfo.parse({ id, label: id, ...extra });
+  ModelInfo.parse({ id, label: id, free: true, ...extra });
 
 /** The factory's decisions in the inbox: the fallback warning is one. */
 const decisions = () =>
@@ -25,7 +25,7 @@ const decisions = () =>
     .map((i) => i.decision?.question ?? "");
 
 describe("factory model fallback", () => {
-  it("falls back from an unavailable model to the project's default, with a warning instead of a failure", async () => {
+  it("falls back from an unavailable model to the next free model of the same provider", async () => {
     env = createFactoryEnv({ providers: ["opencode", "claude"] });
     // OpenCode's list is per project, so a saved id absent from it is kept by the plain
     // choice - exactly the id that then dies on "Model unavailable".
@@ -40,11 +40,10 @@ describe("factory model fallback", () => {
     const created = s.backlogItem();
     await s.tick();
 
+    // The dead model is never dispatched: the provider's own free model takes over, and the
+    // session never crosses to another provider.
     expect(item(created.id).stage).toBe("building");
-    expect(env.starts.map((r) => [r.provider, r.model])).toEqual([["claude", "claude-opus"]]);
-    expect(item(created.id).note).toContain('Model "opencode (dead-model)" is unavailable');
-    expect(item(created.id).note).toContain("ran on claude (claude-opus)");
-    expect(decisions().some((q) => q.includes("dead-model"))).toBe(true);
+    expect(env.starts.map((r) => [r.provider, r.model])).toEqual([["opencode", "oc-live"]]);
   });
 
   it("keeps an available model exactly, with no warning", async () => {
@@ -64,7 +63,7 @@ describe("factory model fallback", () => {
     expect(decisions()).toEqual([]);
   });
 
-  it("fails the item with a clear reason when the model is gone and nothing else can run", async () => {
+  it("waits with a clear reason when the model is gone and nothing free can run", async () => {
     env = createFactoryEnv({ providers: ["opencode"] });
     env.capabilities.opencode = { projectModels: true };
     env.models.opencode = [
@@ -77,9 +76,9 @@ describe("factory model fallback", () => {
     const created = s.backlogItem();
     await s.tick();
 
-    expect(item(created.id).stage).toBe("failed");
-    expect(item(created.id).reason).toContain("No model available for build");
-    expect(item(created.id).reason).toContain('doesn\'t list the model "dead-model"');
+    // Nothing is dispatched on a paid/unknown or unavailable model, and the wait says why.
+    expect(item(created.id).stage).toBe("backlog");
+    expect(item(created.id).note).toContain("no FREE model is available");
     expect(env.starts).toHaveLength(0);
   });
 

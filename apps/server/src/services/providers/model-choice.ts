@@ -1,5 +1,8 @@
 import {
+  freeModelBlockReason,
+  hasFreeModel,
   type ModelInfo,
+  nextFreeModel,
   type ProviderInfo,
   type ReasoningEffort,
   UNKNOWN_MODEL_DATA_POLICY,
@@ -61,7 +64,106 @@ export function resolveModelList<T extends { provider: string; model: string }>(
   });
 }
 
-/** The effort levels, lowest to highest (the order `ReasoningEffort` declares). */
+/**
+ * Refuse saving a model the owner's free-models-only directive would never run: a named model
+ * must be a FREE OpenCode/OpenCode Go model (unknown free status is refused, never assumed
+ * free), and a provider left to its default must have at least one free model. A provider the
+ * runner doesn't list (yet) can't be judged and is left as it is, like `resolveModelList`.
+ * Throws an error with `code` `unknown_model` or `model_not_free`, which routes turn into 400s.
+ */
+export function assertFreeModel(
+  providers: readonly ProviderInfo[],
+  input: { provider: string; model: string | null },
+  what = "Model",
+): void {
+  const provider = providers.find((p) => p.id === input.provider);
+  if (!provider) return;
+  const model = input.model;
+  if (!model) {
+    if (!hasFreeModel(providers, input.provider))
+      throw Object.assign(
+        new Error(
+          `${what}: ${provider.displayName} offers no free model. Agents may only use free models from OpenCode and OpenCode Go; pick a provider that lists one, or wait for its free models.`,
+        ),
+        { code: "model_not_free" },
+      );
+    return;
+  }
+  const resolved = resolveModel(providers, { provider: input.provider, model });
+  if (!resolved.ok) throw Object.assign(new Error(resolved.message), { code: "unknown_model" });
+  const choice = nextFreeModel(providers, resolved);
+  if (!choice.ok)
+    throw Object.assign(new Error(`${what} "${resolved.model}": ${choice.reason}.`), {
+      code: "model_not_free",
+    });
+  if (choice.fellBack) {
+    const free = provider.models
+      .filter((m) => !m.unavailable && freeModelBlockReason(m, provider.id) === null)
+      .map((m) => m.id);
+    throw Object.assign(
+      new Error(
+        `${what} "${resolved.model}" is not a free model${choice.reason ? ` (${choice.reason})` : ""}. Agents may only use free models from OpenCode and OpenCode Go. Free models on ${provider.displayName}: ${free.join(", ") || "none"}.`,
+      ),
+      { code: "model_not_free" },
+    );
+  }
+}
+
+/** `resolveModelList`, then every entry must be free (`assertFreeModel`). */
+export function resolveFreeModelList<T extends { provider: string; model: string }>(
+  providers: readonly ProviderInfo[],
+  entries: readonly T[],
+  what = "Model",
+): T[] {
+  const resolved = resolveModelList(providers, entries);
+  for (const entry of resolved) assertFreeModel(providers, entry, what);
+  return resolved;
+}
+
+/** Where a session's model lands under the free-models-only directive. */
+export interface FreeSessionTarget {
+  provider: string;
+  model: string;
+  effort: ReasoningEffort | null;
+  /** True when the stored model was blocked and another free model took over. */
+  fellBack: boolean;
+  /** Why the stored model was blocked; null when it was kept. */
+  reason: string | null;
+}
+
+/**
+ * The model a session runs on under the owner's free-models-only directive: its stored one when
+ * that is free, else the next free model of the same provider (its default first), keeping the
+ * session's history, branch and task. `blocked` with the reason when no free model is left.
+ * One provider's catalog, so the caller decides which runner's list to judge.
+ */
+export function freeSessionTarget(
+  providers: readonly ProviderInfo[],
+  current: { provider: string; model: string | null; effort?: ReasoningEffort | null },
+  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean } = {},
+): FreeSessionTarget | { blocked: string } {
+  const choice = nextFreeModel(
+    providers,
+    { provider: current.provider, model: current.model },
+    opts,
+  );
+  if (!choice.ok) return { blocked: choice.reason };
+  const provider = providers.find((p) => p.id === choice.provider);
+  const info = provider?.models.find((m) => m.id === choice.model);
+  const effort =
+    current.effort && info?.efforts.includes(current.effort) ? current.effort : highestEffort(info);
+  return {
+    provider: choice.provider,
+    model: choice.model,
+    effort,
+    fellBack: choice.fellBack,
+    reason: choice.reason,
+  };
+}
+
+/**
+ * The effort levels, lowest to highest (the order `ReasoningEffort` declares).
+ */
 const EFFORT_ORDER: readonly ReasoningEffort[] = [
   "minimal",
   "low",

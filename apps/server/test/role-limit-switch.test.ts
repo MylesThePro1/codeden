@@ -17,7 +17,12 @@ const provider = (id: string, models: { id: string; efforts?: string[] }[]): Pro
     id,
     displayName: id,
     capabilities: { readOnly: true, reasoningEffort: true },
-    models: models.map((m) => ({ id: m.id, label: m.id, efforts: m.efforts ?? [] })),
+    models: models.map((m) => ({
+      id: m.id,
+      label: m.id,
+      efforts: m.efforts ?? [],
+      free: true,
+    })),
   }) as unknown as ProviderInfo;
 
 const session = (over: Partial<Session> = {}): Session =>

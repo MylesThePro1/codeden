@@ -15,8 +15,13 @@ const steps = () => factorySteps(() => env);
 const item = (id: string) => steps().item(id);
 
 const opencodeModels = [
-  ModelInfo.parse({ id: "9router/Worker", label: "Worker" }),
-  ModelInfo.parse({ id: "anthropic/claude-opus-5-5", label: "Opus", isDefault: true }),
+  ModelInfo.parse({ id: "opencode-go/Worker", label: "Worker", free: true }),
+  ModelInfo.parse({
+    id: "opencode-go/opus",
+    label: "Opus",
+    isDefault: true,
+    free: true,
+  }),
 ];
 
 describe("factory provider waits (#58)", () => {
@@ -24,7 +29,7 @@ describe("factory provider waits (#58)", () => {
     env = createFactoryEnv({ providers: [] });
     const s = steps();
     s.enable("software_factory", {
-      tuning: { builderProvider: "opencode", builderModel: "anthropic/claude-opus-5-5" },
+      tuning: { builderProvider: "opencode", builderModel: "opencode-go/opus" },
     });
     const created = s.backlogItem();
     await s.tick();
@@ -40,7 +45,7 @@ describe("factory provider waits (#58)", () => {
     await s.tick();
     expect(item(created.id).stage).toBe("building");
     expect(env.starts.map((r) => [r.provider, r.model])).toEqual([
-      ["opencode", "anthropic/claude-opus-5-5"],
+      ["opencode", "opencode-go/opus"],
     ]);
   });
 
@@ -48,7 +53,7 @@ describe("factory provider waits (#58)", () => {
     env = createFactoryEnv({ providers: ["claude", "codex"] });
     const s = steps();
     s.enable("software_factory", {
-      tuning: { builderProvider: "opencode", builderModel: "anthropic/claude-opus-5-5" },
+      tuning: { builderProvider: "opencode", builderModel: "opencode-go/opus" },
     });
     const created = s.backlogItem();
     await s.tick();
@@ -62,7 +67,7 @@ describe("factory provider waits (#58)", () => {
     env.detected = { claude: { loggedIn: false }, codex: { loggedIn: false } };
     const s = steps();
     s.enable("software_factory", {
-      tuning: { builderProvider: "opencode", builderModel: "anthropic/claude-opus-5-5" },
+      tuning: { builderProvider: "opencode", builderModel: "opencode-go/opus" },
     });
     const created = s.backlogItem();
     await s.tick();
@@ -70,7 +75,7 @@ describe("factory provider waits (#58)", () => {
     await s.tick();
     expect(item(created.id).stage).toBe("backlog");
     expect(item(created.id).note).toContain("opencode");
-    expect(item(created.id).note).toContain('model "anthropic/claude-opus-5-5"');
+    expect(item(created.id).note).toContain('model "opencode-go/opus"');
     expect(item(created.id).note).toContain("not offered by the runner");
     expect(item(created.id).note).toContain("Loaded providers: claude, codex");
     expect(item(created.id).note).toContain("Settings → Factory → Agents (Builder provider/model)");
@@ -111,7 +116,7 @@ describe("factory provider waits (#58)", () => {
     await s.tick();
     expect(item(created.id).stage).toBe("backlog");
     expect(item(created.id).note).toContain('model "Worker" needs its provider');
-    expect(item(created.id).note).toContain('"9router/Worker"');
+    expect(item(created.id).note).toContain('"opencode-go/Worker"');
     expect(item(created.id).note).toContain("Settings → Factory → Agents (Builder provider/model)");
     expect(env.starts).toHaveLength(0);
   });
@@ -142,7 +147,7 @@ describe("factory provider waits (#58)", () => {
     await s.tick();
     expect(item(id).stage).toBe("verifying");
     expect(item(id).note).toContain('model "Worker" needs its provider');
-    expect(item(id).note).toContain('"9router/Worker"');
+    expect(item(id).note).toContain('"opencode-go/Worker"');
     expect(item(id).reviewerSessionId).toBeNull();
   });
 

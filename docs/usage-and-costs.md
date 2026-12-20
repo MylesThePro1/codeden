@@ -36,6 +36,14 @@ Cursor bills through your Cursor plan and reports no prices, so its turns show t
 
 Antigravity CLI reports token usage over ACP. Add prices under provider `antigravity` for your models to see estimates. Without prices, the turns are **unpriced**.
 
+## Free models only
+
+This fork runs agents only on FREE models of OpenCode and OpenCode Go: a paid model is never selected, for any role, helper, retry, fallback, automation or factory session. The allowlist is read from the live provider catalog on every selection, never from a fixed list, and a model whose free status is unknown is treated as not free (blocked rather than assumed free).
+
+- A blocked model falls to the **next free model of the same provider**, keeping the session's history, branch and task; it never moves to a paid model or another provider. When a provider has no free model left, the start waits or fails with the reason instead of running one.
+- Models known to be dead right now (`deepseek-v4.1-flash-fast`, `muse-ember-1.1-free` while deprecated, `kimi-k3.1-pro-fast`) are listed with the reason and are not offered until they return.
+- The model picker marks free models with a **Free** badge, and Settings refuses to save a non-free default.
+
 ## Reports
 
 - **Range:** today, 7, 30 or 90 days, or a custom range, in your timezone.

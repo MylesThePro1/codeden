@@ -5,6 +5,7 @@ import {
   adaptiveStartBudgetMs,
   type McpServerConfig,
   type Project,
+  projectBlocksTraining,
   remainingStartBudgetMs,
   type Session,
   SessionOptions,
@@ -30,7 +31,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectGroupsService } from "../orchestration/project-groups";
 import { readProjectConfig } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
-import { findModel, resolveModel } from "../providers/model-choice";
+import { findModel, freeSessionTarget, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
 import {
   clonesWorkspaces,
@@ -857,19 +858,53 @@ export class SessionLauncher {
   }
 
   /**
-   * A stored model the provider no longer lists under that name (an alias renamed, a model
-   * moved) is matched to what it lists now, and the session keeps the repaired id. A name that
-   * matches nothing stays: the provider may still take a model it doesn't list.
+   * The session's model as this start may use it. A stored model the provider no longer lists
+   * under that name (an alias renamed, a model moved) is first matched to what it lists now.
+   * Then the owner's free-models-only directive is applied: a model that isn't a free OpenCode
+   * model gives way to the next free model of the same provider (the session keeps its
+   * history, branch and task), and a provider with no free model left refuses the start with a
+   * named reason instead of running a paid one. This is the last gate before `session.start`,
+   * so it covers a new session, a resume, a retry and every fallback alike.
    */
   private repairModel(runner: RunnerPort, session: Session): Session {
-    if (!session.model) return session;
     const provider = runner.providers().find((p) => p.id === session.provider);
-    if (!provider || provider.models.length === 0 || findModel(provider, session.model))
-      return session;
-    const resolved = resolveModel([provider], { provider: session.provider, model: session.model });
-    if (!resolved.ok) return session;
-    this.deps.log?.(`session ${session.id}: model "${session.model}" is now "${resolved.model}"`);
-    return this.deps.repo.update(session.id, (s) => ({ ...s, model: resolved.model }));
+    if (!provider) return session;
+    let current = session;
+    if (session.model && provider.models.length > 0 && !findModel(provider, session.model)) {
+      const resolved = resolveModel([provider], {
+        provider: session.provider,
+        model: session.model,
+      });
+      if (resolved.ok) {
+        this.deps.log?.(
+          `session ${session.id}: model "${session.model}" is now "${resolved.model}"`,
+        );
+        current = this.deps.repo.update(session.id, (s) => ({ ...s, model: resolved.model }));
+      }
+    }
+    if (provider.models.length === 0) return current;
+    const project = this.projectOf(current);
+    const target = freeSessionTarget(
+      runner.providers(),
+      { provider: current.provider, model: current.model, effort: current.effort },
+      {
+        allow: (_p, m) =>
+          !projectBlocksTraining(project) || modelTrainingOf(provider, m.id) !== "may-train",
+      },
+    );
+    if ("blocked" in target) {
+      throw new ServiceError(
+        409,
+        "no_free_model",
+        `No free model can run session ${current.id} on ${provider.displayName}: ${target.blocked}. Agents may only use free models from OpenCode and OpenCode Go; free the provider or pick a free model in Settings → Providers.`,
+      );
+    }
+    if (!target.fellBack) return current;
+    this.deps.log?.(
+      `session ${current.id}: "${current.model ?? "the provider default"}" is not an allowed free model; using "${target.model}"`,
+    );
+    const effort = target.effort;
+    return this.deps.repo.update(current.id, (s) => ({ ...s, model: target.model, effort }));
   }
 
   /**

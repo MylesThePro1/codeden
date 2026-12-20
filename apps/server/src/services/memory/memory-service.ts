@@ -4,6 +4,7 @@ import {
   type MemoryEntry,
   type MemoryEntryKind,
   type ModelDataPolicy,
+  nextFreeModel,
   type Project,
   type ProviderInfo,
   type RateLimitWindow,
@@ -355,12 +356,27 @@ export class MemoryService {
       const provider = listed.get(providerId);
       if (!provider) continue;
       const chosenModel = providerId === chosen ? utilityModel.model : null;
-      const modelId = chosenModel ?? findModel(provider, null)?.id ?? null;
+      const asked = chosenModel ?? findModel(provider, null)?.id ?? null;
       // The data-policy gate first (#10): a blocked model is never called, whatever its limit.
-      if (!modelAllowed(project, provider, modelId)) {
-        blocked.push(modelDisplayName(provider, modelId));
+      if (!modelAllowed(project, provider, asked)) {
+        blocked.push(modelDisplayName(provider, asked));
         continue;
       }
+      // The owner's free-models-only directive: the asked model when the live catalog reports
+      // it free, else the next free one on this provider; a provider with none is skipped
+      // (never a paid model, never another provider).
+      const free = nextFreeModel(
+        [provider],
+        { provider: providerId, model: asked },
+        {
+          allow: (p, m) => modelAllowed(project, p, m.id),
+        },
+      );
+      if (!free.ok) {
+        blocked.push(modelDisplayName(provider, asked));
+        continue;
+      }
+      const modelId = free.model;
       // Then the limit-aware deferral: scarce window budget is for real work, not distillation.
       if (minRemaining > 0) {
         const remaining = lowestRemainingPercent(windows, providerId);

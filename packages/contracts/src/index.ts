@@ -49,6 +49,7 @@ export * from "./factory-spot-checks";
 export * from "./factory-step-times";
 export * from "./forges";
 export * from "./form-answers";
+export * from "./free-models";
 export * from "./game-toolchain";
 export * from "./github";
 export * from "./gitlab";
