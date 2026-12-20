@@ -9,6 +9,7 @@ import {
   CompactSessionResponse,
   CreateProjectResponse,
   DailyControlSummary,
+  DelegateChild,
   DiffResult,
   DisconnectGithubResponse,
   DismissInboxResponse,
@@ -144,6 +145,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/sessions?${new URLSearchParams({ ids: ids.join(",") })}`, (v) =>
         Session.array().parse(v),
       ),
+    getDelegateChildren: (id) =>
+      get(`/sessions/${enc(id)}/delegates`, (v) => DelegateChild.array().parse(v)),
     listArchivedSessions: (projectId, { cursor, limit } = {}) => {
       const params = new URLSearchParams();
       if (cursor) params.set("cursor", cursor);

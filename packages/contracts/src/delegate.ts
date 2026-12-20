@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { Usage } from "./agent-events";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Timestamp } from "./common";
+import { Session } from "./entities/session";
 
 /**
  * Cross-provider delegation from a coding session (#88): an agent session hands a bounded piece
@@ -166,3 +168,32 @@ export function delegateWorkKey(group: string, delegationId: string): string {
 export function isDelegateWorkKey(workKey: string): boolean {
   return workKey.startsWith("delegate:");
 }
+
+/**
+ * One delegate child as a parent session sees it: its session row, its delegate record (goal,
+ * group, state, result) and the accumulated usage the ledger holds for it so far. Read-only view
+ * data; nothing here is a new event.
+ */
+export const DelegateChild = z.object({
+  session: Session,
+  record: DelegateRecord,
+  usage: Usage.nullable(),
+});
+export type DelegateChild = z.infer<typeof DelegateChild>;
+
+/** Alias for {@link DelegateChild}. */
+export const DelegateChildView = DelegateChild;
+export type DelegateChildView = DelegateChild;
+/** Alias for {@link DelegateChild}. */
+export const DelegateChildEntry = DelegateChild;
+export type DelegateChildEntry = DelegateChild;
+
+/** All of a parent session's delegate children, oldest first (as `childrenOf` returns them). */
+export const DelegateChildren = z.array(DelegateChild);
+export type DelegateChildren = z.infer<typeof DelegateChildren>;
+/** Alias for {@link DelegateChildren}. */
+export const DelegateChildrenResponse = DelegateChildren;
+export type DelegateChildrenResponse = DelegateChildren;
+/** Alias for {@link DelegateChildren}. */
+export const DelegateChildrenList = DelegateChildren;
+export type DelegateChildrenList = DelegateChildren;

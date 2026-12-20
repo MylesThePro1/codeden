@@ -279,6 +279,21 @@ export function useSessionLookups(sessionIds: readonly string[]): ReadonlyMap<st
   }, [snapshot, key, fetched]);
 }
 
+export const delegateChildrenKey = (sessionId: string) => ["delegate-children", sessionId] as const;
+
+/** Delegate children of a parent session (read-only), polled while running. */
+export function useDelegateChildren(sessionId: string | undefined) {
+  const client = useClient();
+  return useQuery({
+    queryKey: delegateChildrenKey(sessionId ?? ""),
+    queryFn: () =>
+      bounded(client.getDelegateChildren(sessionId ?? ""), "Loading delegate children"),
+    enabled: Boolean(sessionId),
+    refetchInterval: 3000,
+    staleTime: 1000,
+  });
+}
+
 export function useSession(sessionId: string | undefined): Session | undefined {
   return useSessionLookup(sessionId).session;
 }

@@ -15,6 +15,7 @@ import type {
   CreateProjectRequest,
   CreateProjectResponse,
   DailyControlSummary,
+  DelegateChild,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -190,6 +191,8 @@ export interface CodeDenClient {
    * are left out. For the sessions views need that the snapshot no longer carries (§6).
    */
   getSessions(sessionIds: readonly string[]): Promise<Session[]>;
+  /** Delegate children of a parent session (read-only: session rows + usage + record). */
+  getDelegateChildren(sessionId: string): Promise<DelegateChild[]>;
   /**
    * A page of a project's archived agent sessions, most recently archived first. The snapshot
    * carries only the recent ones (§6).
