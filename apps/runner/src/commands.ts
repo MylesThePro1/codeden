@@ -285,6 +285,8 @@ export async function executeCommand(
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
       return host.start(command);
     case "session.send":
+      // No new turns while draining: each one would hold the drain open until its timeout.
+      if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
       await host.send(command, opts.progress);
       return {};
     case "session.steer":

@@ -54,6 +54,8 @@ function service(opts: {
   hosted?: { sessionId: string; state: "idle" | "running" | "closing" | "suspended" }[];
   /** What recreating a removed worktree does (default: nothing). */
   restore?: () => Promise<void>;
+  /** Whether the runner is draining for a restart (default: never). */
+  draining?: () => boolean;
 }) {
   repo.update("s1", (s) => ({ ...s, status: opts.status }));
   const sent: string[] = [];
@@ -61,6 +63,7 @@ function service(opts: {
   const calls: Array<{ timeoutMs?: number; options?: RunnerRequestOptions }> = [];
   const runner = {
     isConnected: () => true,
+    isDraining: () => opts.draining?.() ?? false,
     runnerId: () => "r1",
     providers: () => [],
     request: vi.fn(
@@ -166,6 +169,44 @@ describe("queued message delivery", () => {
     await sessions.flushOutbox("s1");
     expect(sent).toEqual(["one"]);
     expect(texts()).toEqual([]);
+  });
+
+  it("starts no new turn on a draining runner, so its drain can finish", async () => {
+    let draining = true;
+    const { sessions, launcher, sent, calls } = service({
+      status: "idle",
+      draining: () => draining,
+      send: async () => {},
+    });
+    outbox.push("s1", input("from the PM"));
+    await sessions.flushOutbox("s1");
+    // Nothing reached the old runner; the message waits, and the session is not failed.
+    expect(calls).toEqual([]);
+    expect(texts()).toEqual(["from the PM"]);
+    expect(launcher.fail).not.toHaveBeenCalled();
+    expect(repo.get("s1").status).toBe("idle");
+
+    draining = false;
+    sessions.releaseOutboxes();
+    await sessions.flushOutbox("s1");
+    expect(sent).toEqual(["from the PM"]);
+  });
+
+  it("queues the user's own message during a restart instead of failing it", async () => {
+    let draining = true;
+    const { sessions, sent } = service({
+      status: "idle",
+      draining: () => draining,
+      send: async () => {},
+    });
+    const result = await sessions.send("s1", { input: input("hello"), whenBusy: "queue" }, "user");
+    expect(result).toEqual({ status: "queued" });
+    expect(sent).toEqual([]);
+
+    draining = false;
+    sessions.releaseOutboxes();
+    await sessions.flushOutbox("s1");
+    expect(sent).toEqual(["hello"]);
   });
 
   it("delivers held messages as soon as the runner is ready again", async () => {

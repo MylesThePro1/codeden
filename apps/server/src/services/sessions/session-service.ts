@@ -802,7 +802,13 @@ export class SessionService {
       }
       // CodeDen's own roles never lose a message to a runner restart: it waits in the queue.
       // The user sees the error instead; a wake (`reject`) is retried by its scheduler.
-      if (from === "user" || req.whenBusy === "reject" || !isTransientRunnerError(error)) {
+      // A planned restart keeps the user's message too: it goes once the new runner is ready.
+      const restarting = runnerErrorCode(error) === "draining";
+      if (
+        (from === "user" && !restarting) ||
+        req.whenBusy === "reject" ||
+        !isTransientRunnerError(error)
+      ) {
         throw error;
       }
       this.holds.hold(id, true, `The message could not be sent: ${errorMessage(error)}`);
@@ -1779,6 +1785,15 @@ export class SessionService {
       if (session.worktreeRemovedAt || this.needsSandbox(session)) {
         await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
         return;
+      }
+      // A new turn on a runner draining for a restart keeps it from ever emptying (it waits out
+      // its whole timeout, then interrupts) and runs on the old version: wait for the new one.
+      if (runner.isDraining?.()) {
+        throw new ServiceError(
+          503,
+          "draining",
+          "The runner is restarting. The message is sent when it is ready.",
+        );
       }
       try {
         await this.sendWithBudget(runner, session, input);
