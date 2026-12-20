@@ -64,6 +64,7 @@ export * from "./income-goal";
 export * from "./input";
 export * from "./ios-toolchain";
 export * from "./issue-tracker";
+export * from "./item-delta";
 export * from "./items";
 export * from "./linux-toolchain";
 export * from "./mcp-status";

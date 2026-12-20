@@ -1,5 +1,5 @@
 import {
-  appendToolOutput,
+  applyItemDelta,
   type InboxItem,
   type Item,
   type ItemDelta,
@@ -24,24 +24,9 @@ export function isOpenRequest(item: Item): item is RequestItem {
   return isRequestItem(item) && item.status === "in_progress";
 }
 
-/** Apply an incremental delta to an item (pure). Unknown combinations leave the item unchanged. */
+/** Apply an incremental delta to an item (pure), keeping the server's streamed output cap. */
 export function applyDelta(item: Item, delta: ItemDelta): Item {
-  switch (delta.type) {
-    case "text":
-      if (item.kind === "assistant_message" || item.kind === "reasoning" || item.kind === "plan") {
-        return { ...item, text: item.text + delta.text };
-      }
-      return item;
-    case "reasoning_summary":
-      return item.kind === "reasoning"
-        ? { ...item, summary: (item.summary ?? "") + delta.text }
-        : item;
-    case "tool_output":
-      if (item.kind !== "tool_call") return item;
-      return { ...item, output: appendToolOutput(item.output, delta.text, STREAMED_OUTPUT_CHARS) };
-    case "tool_input":
-      return item;
-  }
+  return applyItemDelta(item, delta, STREAMED_OUTPUT_CHARS);
 }
 
 /** Deterministic inbox id for the request item `itemId`, so log replay is idempotent. */
