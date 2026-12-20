@@ -1,11 +1,17 @@
 import type { ModelInfo, ProviderInfo } from "./provider";
 
 /**
- * The owner's free-models-only directive: agents may run only on FREE models of OpenCode and
- * OpenCode Go, never a paid one and never another provider. This module is the one policy every
- * selection point goes through (a new session, a helper or subagent, a retry or fallback, an
- * automation, a resumed session, a saved default, the factory's builder and reviewer), so the
- * rule is written once and read from the live provider catalog rather than from a hardcoded list.
+ * The owner's free-models-only directive: agents may run only on FREE models of the configured
+ * free providers (OpenCode and OpenCode Go today), never a paid one. This module is the one
+ * policy every selection point goes through (a new session, a helper or subagent, a retry or
+ * fallback, an automation, a resumed session, a saved default, the factory's builder and
+ * reviewer), so the rule is written once and read from the live provider catalog rather than
+ * from a hardcoded list.
+ *
+ * It is provider-agnostic: the allowlist is the UNION of the free models every loaded provider
+ * lists, and each model is judged against its own provider's list (see `freeProvider`,
+ * `freeModels` and `nextFreeModel`). A selection prefers the provider it was asked for and may
+ * take a free model from another configured free provider, but it never lands on a paid one.
  *
  * Free status is the provider's own report (`ModelInfo.free`, set by the OpenCode adapter from
  * its live model list). It is deliberately three-valued: only an explicit `true` passes. A model
@@ -174,4 +180,29 @@ export function hasFreeModel(providers: readonly ProviderInfo[], providerId: str
   return provider.models.some(
     (m) => !m.unavailable && freeModelBlockReason(m, provider.id) === null,
   );
+}
+
+/**
+ * The provider a selection should run on: `wanted` when it lists a free model (or hasn't listed
+ * its models yet, so nothing can be judged), else the first loaded provider that does - the
+ * union of the configured free providers, each read from its own model list. `allow` applies
+ * the caller's extra rule (a project's data policy) per provider and model. Undefined when no
+ * provider lists a free model: the caller keeps `wanted` and waits for one.
+ */
+export function freeProvider(
+  providers: readonly ProviderInfo[],
+  wanted: string,
+  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean } = {},
+): string | undefined {
+  const offersFree = (provider: ProviderInfo) =>
+    provider.models.length > 0 &&
+    provider.models.some(
+      (m) =>
+        !m.unavailable &&
+        freeModelBlockReason(m, provider.id) === null &&
+        (!opts.allow || opts.allow(provider, m)),
+    );
+  const target = providers.find((p) => p.id === wanted);
+  if (target && (target.models.length === 0 || offersFree(target))) return wanted;
+  return providers.find(offersFree)?.id;
 }

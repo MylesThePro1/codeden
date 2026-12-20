@@ -133,9 +133,10 @@ export interface FreeSessionTarget {
 
 /**
  * The model a session runs on under the owner's free-models-only directive: its stored one when
- * that is free, else the next free model of the same provider (its default first), keeping the
- * session's history, branch and task. `blocked` with the reason when no free model is left.
- * One provider's catalog, so the caller decides which runner's list to judge.
+ * that is free, else the next free model of the same provider (its default first), else the
+ * first free model of another configured free provider - the union - keeping the session's
+ * history, branch and task. `blocked` with the reason when no free model is left anywhere.
+ * Each provider is read from its own model list.
  */
 export function freeSessionTarget(
   providers: readonly ProviderInfo[],
@@ -147,18 +148,36 @@ export function freeSessionTarget(
     { provider: current.provider, model: current.model },
     opts,
   );
-  if (!choice.ok) return { blocked: choice.reason };
-  const provider = providers.find((p) => p.id === choice.provider);
-  const info = provider?.models.find((m) => m.id === choice.model);
-  const effort =
-    current.effort && info?.efforts.includes(current.effort) ? current.effort : highestEffort(info);
-  return {
-    provider: choice.provider,
-    model: choice.model,
-    effort,
-    fellBack: choice.fellBack,
-    reason: choice.reason,
-  };
+  if (choice.ok) {
+    const provider = providers.find((p) => p.id === choice.provider);
+    const info = provider?.models.find((m) => m.id === choice.model);
+    const effort =
+      current.effort && info?.efforts.includes(current.effort)
+        ? current.effort
+        : highestEffort(info);
+    return {
+      provider: choice.provider,
+      model: choice.model,
+      effort,
+      fellBack: choice.fellBack,
+      reason: choice.reason,
+    };
+  }
+  // The session's own provider has no free model: any configured free provider may take it.
+  for (const provider of providers) {
+    if (provider.id === current.provider) continue;
+    const other = nextFreeModel([provider], { provider: provider.id, model: null }, opts);
+    if (!other.ok) continue;
+    const info = provider.models.find((m) => m.id === other.model);
+    return {
+      provider: other.provider,
+      model: other.model,
+      effort: highestEffort(info),
+      fellBack: true,
+      reason: choice.reason,
+    };
+  }
+  return { blocked: choice.reason };
 }
 
 /**

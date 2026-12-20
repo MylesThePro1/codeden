@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cheapUtilityModel, freeStatusOf } from "../src/opencode/models";
+import { cheapUtilityModel, freeStatusOf, openCodeModelList } from "../src/opencode/models";
 import type { OcModel } from "../src/opencode/protocol";
 
 const model = (id: string, providerID: string, input?: number, output?: number): OcModel => ({
@@ -55,5 +55,36 @@ describe("freeStatusOf (the live catalog's free markers)", () => {
     expect(freeStatusOf(model("something-free", "opencode", 1, 5))).toBe(false);
     expect(freeStatusOf(model("mystery", "opencode"))).toBeUndefined();
     expect(freeStatusOf(model("zero-cost", "opencode", 0, 0))).toBe(true);
+  });
+
+  it("reads a price stated only in a context tier: zero is free, anything above is paid", () => {
+    const tier = (input: number, output: number): OcModel => ({
+      id: "mystery",
+      providerID: "opencode",
+      cost: [{ tier: { type: "context", size: 1000 }, input, output }],
+    });
+    expect(freeStatusOf(tier(0, 0))).toBe(true);
+    expect(freeStatusOf(tier(1, 5))).toBe(false);
+    // One lone zero says nothing about the rest of the price: unknown, not free.
+    expect(freeStatusOf({ id: "mystery", cost: [{ input: 0 }] })).toBeUndefined();
+  });
+});
+
+describe("openCodeModelList (the union of sub-providers)", () => {
+  it("keeps a free OpenCode Go model offered when one provider read omits opencode-go", () => {
+    const models: OcModel[] = [
+      { id: "subq-savant-1.4-free", providerID: "opencode-go" },
+      { id: "muse-ember-1.1", providerID: "opencode-go", cost: [{ input: 2, output: 8 }] },
+      { id: "mystery", providerID: "opencode-go" },
+    ];
+    const list = openCodeModelList(models, [{ id: "opencode", name: "OpenCode" }]);
+    const byId = new Map(list.map((m) => [m.id, m]));
+    // Its provider entry is missing from this read, but the free model itself is listed.
+    expect(byId.get("opencode-go/subq-savant-1.4-free")?.unavailable).toBeUndefined();
+    // A paid or unknown-free model of the same sub-provider is still not offered as ready.
+    expect(byId.get("opencode-go/muse-ember-1.1")?.unavailable?.reason).toMatch(
+      /not connected in OpenCode/,
+    );
+    expect(byId.get("opencode-go/mystery")?.unavailable?.reason).toMatch(/not connected/);
   });
 });

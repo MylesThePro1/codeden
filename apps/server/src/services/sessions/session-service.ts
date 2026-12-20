@@ -32,10 +32,12 @@ import type {
 } from "@codeden/contracts";
 import {
   adaptiveSessionSendBudgetMs,
+  freeProvider,
   hasFreeModel,
   isActiveSession,
   newSessionGoal,
   nextFreeModel,
+  OPENCODE_PROVIDER_ID,
   type Project,
   projectBlocksTraining,
   StartLatencyWindow,
@@ -178,6 +180,12 @@ const FINISHED = new Set(["completed", "failed", "stopped"]);
  * it waiting forever).
  */
 const QUEUE_STALL_MS = 2 * 60_000;
+
+/**
+ * The first wait of a new start that found no free model anywhere: the queue retries it after
+ * this, then the launcher's bounded backoff takes over.
+ */
+const FREE_MODEL_WAIT_MS = 15_000;
 
 /**
  * Agent sessions: start (with the §8.4 conflict check), messages, steering, interrupts,
@@ -478,8 +486,16 @@ export class SessionService {
     // A new agent session beyond the machine-wide limit waits in the queue like one behind
     // conflicting work; the queue starts it, oldest first, when a slot frees (#603).
     const cap = this.agentSlot(req.role);
-    const queued = queuedBehind.length > 0 || cap !== null;
-    const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    const waiting = queuedBehind.length > 0 || cap !== null;
+    const built = this.buildSession(req, project, {
+      purpose,
+      workKey,
+      scope,
+      queued: waiting,
+    });
+    const session = built.session;
+    // A start with no free model anywhere waits in the same queue, with its own reason.
+    const queued = waiting || built.freeWait !== null;
     const mayTrain = this.mayTrainRecord(session);
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
@@ -515,6 +531,8 @@ export class SessionService {
     };
     repo.create(session, meta);
     if (cap !== null && queuedBehind.length === 0) this.waitForSlot(session.id, cap);
+    else if (built.freeWait && queuedBehind.length === 0)
+      this.waitForFreeModel(session.id, built.freeWait);
     if (session.goal) {
       this.deps.repo.appendGoalEvent({
         type: "goal.set",
@@ -551,6 +569,14 @@ export class SessionService {
           retryAt: new Date(Date.now() + 30_000).toISOString(),
         },
       },
+    }));
+  }
+
+  /** Say that a queued session waits for a free model, and when the queue retries it. */
+  private waitForFreeModel(id: string, wait: { reason: string; retryAt: string }): void {
+    this.deps.repo.workspaceUpdate([id], (s) => ({
+      ...s,
+      workspace: { ...s.workspace, waiting: wait },
     }));
   }
 
@@ -756,6 +782,13 @@ export class SessionService {
         // Say the turn is running, so its end is what delivers the queue (not an immediate retry).
         this.deps.repo.update(id, (s) => (s.status === "idle" ? { ...s, status: "running" } : s));
         return this.enqueue(id, input, from, place);
+      }
+      // No free model right now: the message waits in its place and the hold retries it with
+      // backoff as the catalog is re-read. The session is not failed for it.
+      if (error instanceof ServiceError && error.code === "no_free_model") {
+        const queued = this.enqueue(id, input, from, place);
+        this.holds.hold(id, true, errorMessage(error));
+        return queued;
       }
       // CodeDen's own roles never lose a message to a runner restart: it waits in the queue.
       // The user sees the error instead; a wake (`reject`) is retried by its scheduler.
@@ -1112,6 +1145,8 @@ export class SessionService {
       // The model newly may train (#10): the message waits in its place, undelivered, until the
       // model changes or the project allows it. The session itself has not failed.
       if (error instanceof ServiceError && error.code === "model_may_train") return;
+      // No free model right now: the hold above retries with backoff; never a failed session.
+      if (error instanceof ServiceError && error.code === "no_free_model") return;
       // A sign-in problem needs the user: the hold above retries, and the provider's one
       // sign-in item says what to run. The session stays open for when the login works.
       if (isSigninError(error)) return;
@@ -1749,10 +1784,16 @@ export class SessionService {
    * A new session's provider. One turned off in Settings → Providers is never chosen, and in a
    * project that blocks models that may train neither is a provider whose model may train when
    * the choice was automatic (#10): it is skipped, and when none is left the start waits.
+   *
+   * The free-models-only directive is read over the UNION of the loaded providers
+   * (`freeProvider`): a configured provider with no free model gives way to any that has one.
+   * With no free model anywhere the start keeps a provider that can gain one and waits (the
+   * launcher queues it with backoff); it is never refused for that.
    */
   private resolveProvider(req: StartSessionRequest, project: Project | null): string {
     const projectDefault = project ? projectDefaultProvider(project) : null;
-    const loaded = this.deps.runner.providers().map((p) => p.id);
+    const loadedProviders = this.deps.runner.providers();
+    const loaded = loadedProviders.map((p) => p.id);
     const { disabled } = this.deps.settings.get().providers;
     const connected =
       this.deps.settings.get().worktrees.remoteOnly === "off" && this.deps.runner.isConnected();
@@ -1771,16 +1812,19 @@ export class SessionService {
       }
       return req.provider;
     }
+    const freeOf = (configured: string) =>
+      freeProvider(loadedProviders, configured, {
+        allow: (p, m) => modelAllowed(project, p, m.id),
+      }) ?? configured;
     if (project && projectBlocksTraining(project)) {
       const configured = this.configuredAllowed(req, project, projectDefault, disabled, connected);
-      if (configured) return configured;
+      if (configured) return freeOf(configured);
     } else {
       const configured = this.configuredProvider(req.role, projectDefault);
-      if (configured) return configured;
+      if (configured) return freeOf(configured);
     }
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
-    const loadedProviders = this.deps.runner.providers();
     const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER);
     const auto = order.find(
       (id) =>
@@ -1797,10 +1841,9 @@ export class SessionService {
     if (auto) return auto;
     const enabled = order.filter((id) => !disabled.includes(id));
     if (enabled.length > 0 && loadedProviders.length > 0) {
-      throw conflict(
-        "No provider can take this session: none offers a free model right now. Agents may only use free models from OpenCode and OpenCode Go; connect OpenCode or wait for its free models, or change the model in Settings → Providers.",
-        "no_free_model",
-      );
+      // No free model anywhere right now: wait on the provider that serves the free tier, so
+      // the retry starts there once one is listed.
+      return enabled.includes(OPENCODE_PROVIDER_ID) ? OPENCODE_PROVIDER_ID : (enabled[0] as string);
     }
     if (project && projectBlocksTraining(project) && enabled.length > 0) {
       throw conflict(
@@ -1863,7 +1906,7 @@ export class SessionService {
     req: StartSessionRequest,
     project: ReturnType<ProjectService["get"]> | null,
     work: { purpose: string; workKey: string; scope: Session["scope"]; queued: boolean },
-  ): Session {
+  ): { session: Session; freeWait: { reason: string; retryAt: string } | null } {
     const settings = this.deps.settings.get();
     const now = new Date().toISOString();
     const provider = this.resolveProvider(req, project);
@@ -1892,10 +1935,12 @@ export class SessionService {
     // The owner's free-models-only directive: every new session passes here (a person's, an
     // automation's, a delegate child's, the factory's), so the live-catalog allowlist is
     // applied once. A blocked model falls to the next free model of the same provider, never
-    // to a paid one or another provider, and a provider with no free model left refuses.
+    // to a paid one or another provider. With no free model left the session is created queued
+    // with the reason and retried by the start queue; it never fails for that.
     // Before the runner reports any provider, or before it has listed this one's models,
     // there is no catalog to judge, so the start keeps its old behaviour (it queues or the
     // launcher checks the live catalog again before the session reaches the provider).
+    let freeWait: { reason: string; retryAt: string } | null = null;
     const catalog = this.deps.runner.providers();
     if (catalog.length > 0 && (this.provider(provider)?.models.length ?? 0) > 0) {
       const free = nextFreeModel(
@@ -1906,12 +1951,11 @@ export class SessionService {
         },
       );
       if (!free.ok) {
-        throw conflict(
-          `No free model can run this session on ${this.provider(provider)?.displayName ?? provider}: ${free.reason}. Agents may only use free models from OpenCode and OpenCode Go; connect OpenCode or wait for a free model, or change the model in Settings → Providers.`,
-          "no_free_model",
-        );
-      }
-      if (free.model !== model) {
+        freeWait = {
+          reason: `No free model is available on ${this.provider(provider)?.displayName ?? provider} right now. Agents may only use free models from OpenCode and OpenCode Go; this session starts automatically when one is listed.`,
+          retryAt: new Date(Date.now() + FREE_MODEL_WAIT_MS).toISOString(),
+        };
+      } else if (free.model !== model) {
         this.deps.log?.(
           `session start on ${provider}: "${model ?? "the provider default"}" is not an allowed free model; using "${free.model}" instead`,
         );
@@ -1932,7 +1976,7 @@ export class SessionService {
     if (req.speed) assertSpeed(this.provider(provider), model, req.speed);
     // Either value is refused where plan mode doesn't exist, as for PATCH.
     if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
-    return {
+    const session: Session = {
       id: randomUUID(),
       projectId: req.projectId,
       role: req.role,
@@ -1966,7 +2010,7 @@ export class SessionService {
       // A verified goal from the first turn on (#85).
       ...(req.goal ? { goal: newSessionGoal(req.goal, now) } : {}),
       appTest: freezeAppTest(project?.path, req.role),
-      status: work.queued ? "queued" : "starting",
+      status: work.queued || freeWait ? "queued" : "starting",
       cwd: project?.path ?? ".",
       worktreePath: null,
       branch: null,
@@ -1981,6 +2025,7 @@ export class SessionService {
       updatedAt: now,
       endedAt: null,
     };
+    return { session, freeWait };
   }
 
   private missing(id: string): never {

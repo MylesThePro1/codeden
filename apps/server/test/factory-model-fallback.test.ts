@@ -46,6 +46,28 @@ describe("factory model fallback", () => {
     expect(env.starts.map((r) => [r.provider, r.model])).toEqual([["opencode", "oc-live"]]);
   });
 
+  it("starts on the OpenCode Go free model when OpenCode's own models are paid or unknown", async () => {
+    env = createFactoryEnv({ providers: ["opencode"] });
+    env.capabilities.opencode = { projectModels: true };
+    env.models.opencode = [
+      model("opencode/muse-ember-1.1", { free: false, isDefault: true }),
+      model("opencode/mystery", { free: undefined }),
+      model("opencode-go/subq-savant-1.4-free", { free: true }),
+    ];
+    const s = steps();
+    s.enable("software_factory", {
+      tuning: { builderProvider: "opencode", builderModel: "opencode/muse-ember-1.1" },
+    });
+    const created = s.backlogItem();
+    await s.tick();
+
+    // The union of free providers: OpenCode's own paid/unknown models never zero it out.
+    expect(item(created.id).stage).toBe("building");
+    expect(env.starts.map((r) => [r.provider, r.model])).toEqual([
+      ["opencode", "opencode-go/subq-savant-1.4-free"],
+    ]);
+  });
+
   it("keeps an available model exactly, with no warning", async () => {
     env = createFactoryEnv({ providers: ["opencode"] });
     env.capabilities.opencode = { projectModels: true };

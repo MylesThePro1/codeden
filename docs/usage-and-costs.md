@@ -40,7 +40,7 @@ Antigravity CLI reports token usage over ACP. Add prices under provider `antigra
 
 This fork runs agents only on FREE models of OpenCode and OpenCode Go: a paid model is never selected, for any role, helper, retry, fallback, automation or factory session. The allowlist is read from the live provider catalog on every selection, never from a fixed list, and a model whose free status is unknown is treated as not free (blocked rather than assumed free).
 
-- A blocked model falls to the **next free model of the same provider**, keeping the session's history, branch and task; it never moves to a paid model or another provider. When a provider has no free model left, the start waits or fails with the reason instead of running one.
+- A blocked model falls to the **next free model of the same provider**, then to a free model of **any other configured free provider** (the union of OpenCode and OpenCode Go), keeping the session's history, branch and task; it never moves to a paid model. When no free model is listed anywhere, the session is **queued** with the reason and retried with backoff as the catalog refreshes - it is not failed, and nothing paid runs meanwhile. A queued message waits the same way.
 - Models known to be dead right now (`deepseek-v4.1-flash-fast`, `kimi-k3.1-pro-fast`) are listed with the reason and are not offered until they return.
 - The model picker marks free models with a **Free** badge, and Settings refuses to save a non-free default.
 - How many concurrent free-model turns one machine took, and what it implies for CodeDen's limits, is a dated snapshot in `docs/free-model-limits.md`.

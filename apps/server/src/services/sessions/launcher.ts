@@ -197,6 +197,10 @@ export const START_HARD_CAP_MS = 30 * 60_000;
 /** Before the slot: credentials, a Box placement. Bounded, but not the start's own budget. */
 const SIDE_STEP_MS = 2 * 60_000;
 
+/** A wait for a free model: the first retry, doubling per attempt up to the cap. */
+export const FREE_MODEL_RETRY_FLOOR_MS = 10_000;
+export const FREE_MODEL_RETRY_CAP_MS = 60_000;
+
 /** A start whose session was stopped (or archived) while it waited or prepared: not a failure. */
 class StartCancelled extends Error {
   readonly code = "start_cancelled";
@@ -259,6 +263,11 @@ export class SessionLauncher {
       // instead of failing: the runner comes back and the session starts then (#27).
       const runnerCode =
         runnerErrorCode(error) ?? (error instanceof ServiceError ? error.code : undefined);
+      // No free model to open on: wait in the queue with backoff (never fail, never run paid).
+      if (!opts.fork && runnerCode === "no_free_model") {
+        this.waitForFreeModel(sessionId, opts);
+        return;
+      }
       if (!opts.fork && (runnerCode === "draining" || runnerCode === "runner_unavailable")) {
         this.waitForRunner(sessionId, opts, runnerCode);
         return;
@@ -356,6 +365,36 @@ export class SessionLauncher {
       },
     }));
     this.deps.log?.(`session ${sessionId}: runner ${code}; retrying in ${delayMs} ms`);
+  }
+
+  /**
+   * No free model can run this start now: keep it in the queue and retry with bounded backoff
+   * (10 s doubling to 60 s) as the provider catalog is re-read. The session keeps its work and
+   * is never marked failed for this, and it never falls back to a paid model or another
+   * provider.
+   */
+  private waitForFreeModel(sessionId: string, opts: LaunchOptions): void {
+    const { repo } = this.deps;
+    const current = repo.find(sessionId);
+    if (current?.session.status !== "starting") return;
+    const attempts = opts.attempts ?? current.startMeta?.pending?.attempts ?? 0;
+    const delayMs = Math.min(FREE_MODEL_RETRY_FLOOR_MS * 2 ** attempts, FREE_MODEL_RETRY_CAP_MS);
+    const reason =
+      "No free model is available right now. Agents may only use free models from OpenCode and OpenCode Go; this session starts automatically when one is listed.";
+    repo.setStartMeta(sessionId, (m) => ({
+      ...defaultMeta(opts.workspace),
+      ...m,
+      pending: { workspace: opts.workspace, input: opts.input, attempts: attempts + 1 },
+    }));
+    repo.update(sessionId, (s) => ({
+      ...s,
+      status: "queued",
+      workspace: {
+        ...s.workspace,
+        waiting: { reason, retryAt: new Date(Date.now() + delayMs).toISOString() },
+      },
+    }));
+    this.deps.log?.(`session ${sessionId}: no free model; retrying in ${delayMs} ms`);
   }
 
   /**
@@ -1035,22 +1074,38 @@ export class SessionLauncher {
       runner.providers(),
       { provider: current.provider, model: current.model, effort: current.effort },
       {
-        allow: (_p, m) =>
-          !projectBlocksTraining(project) || modelTrainingOf(provider, m.id) !== "may-train",
+        allow: (p, m) =>
+          (current.role !== "agent" ||
+            current.autonomy !== "read_only" ||
+            p.capabilities.readOnly === true) &&
+          (!projectBlocksTraining(project) || modelTrainingOf(p, m.id) !== "may-train"),
       },
     );
     if ("blocked" in target) {
+      // The start queues and retries this (never fails); the message is its waiting reason.
       throw new ServiceError(
         409,
         "no_free_model",
-        `No free model can run session ${current.id} on ${provider.displayName}: ${target.blocked}. Agents may only use free models from OpenCode and OpenCode Go; free the provider or pick a free model in Settings → Providers.`,
+        `No free model can run session ${current.id} on ${provider.displayName}: ${target.blocked}. Agents may only use free models from OpenCode and OpenCode Go; this session starts automatically when one is listed.`,
       );
     }
     if (!target.fellBack) return current;
     this.deps.log?.(
-      `session ${current.id}: "${current.model ?? "the provider default"}" is not an allowed free model; using "${target.model}"`,
+      `session ${current.id}: "${current.model ?? "the provider default"}" is not an allowed free model; using "${target.provider}/${target.model}"`,
     );
     const effort = target.effort;
+    if (target.provider !== current.provider) {
+      // The resume token belongs to the old provider's conversation; the new one starts fresh
+      // from CodeDen's own transcript, so the session keeps its history, branch and task.
+      return this.deps.repo.update(current.id, (s) => ({
+        ...s,
+        provider: target.provider,
+        model: target.model,
+        effort,
+        speed: null,
+        resumeToken: null,
+      }));
+    }
     return this.deps.repo.update(current.id, (s) => ({ ...s, model: target.model, effort }));
   }
 

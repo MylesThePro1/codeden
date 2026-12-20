@@ -1,5 +1,6 @@
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
 import {
+  FREE_MODEL_SUBPROVIDERS,
   freeModelBlockReason,
   knownDeadReason,
   ReasoningEffort as ReasoningEffortSchema,
@@ -78,6 +79,11 @@ export function freeStatusOf(m: Pick<OcModel, "id" | "cost">): boolean | undefin
   return undefined;
 }
 
+/** Whether `m` is a free model of one of the configured free sub-providers. */
+function configuredFree(m: OcModel): boolean {
+  return freeStatusOf(m) === true && FREE_MODEL_SUBPROVIDERS.includes(m.providerID);
+}
+
 /**
  * Map an OpenCode model to CodeDen's `ModelInfo`. The id is `<providerID>/<modelID>`, the form
  * OpenCode itself uses on its command line; the description names the provider, since one
@@ -129,15 +135,19 @@ export function openCodeModelList(
     if (!isUsableModel(m) && !dead) continue;
     if (seen.has(id)) continue;
     seen.add(id);
+    // A free model of a configured free sub-provider stays offered when that sub-provider is
+    // missing from one provider-list read: OpenCode's list is not stable across server starts,
+    // and the free tier needs no credential. A named router problem still marks it.
+    const unconnected =
+      usable.has(m.providerID) || configuredFree(m)
+        ? undefined
+        : {
+            reason: `${m.providerID} is not connected in OpenCode`,
+            fixCommand: LOGIN_FIX_COMMAND,
+          };
     const blocked = dead
       ? { reason: `Unavailable: ${dead}` }
-      : (unavailable[m.providerID] ??
-        (usable.has(m.providerID)
-          ? undefined
-          : {
-              reason: `${m.providerID} is not connected in OpenCode`,
-              fixCommand: LOGIN_FIX_COMMAND,
-            }));
+      : (unavailable[m.providerID] ?? unconnected);
     out.push(modelInfoFromOpenCode(m, names.get(m.providerID), id === defaultId, blocked));
   }
   const providerOrder = [...new Set(out.map((m) => m.id.split("/")[0]))];
@@ -149,15 +159,24 @@ export function openCodeModelList(
 
 /**
  * A model's base price: input + output USD per million tokens of its entry without a context
- * tier. A model priced only above some context size counts as unpriced.
+ * tier. When no entry states both, every price the catalog does state decides: any positive one
+ * is paid, and only several stated zeros are free (one lone zero stays unknown). Undefined when
+ * the catalog states no price at all.
  */
 function basePrice(m: OcModel): number | undefined {
   const cost = m.cost?.find((c) => !c.tier);
   const input = cost?.input;
   const output = cost?.output;
-  if (typeof input !== "number" || typeof output !== "number") return undefined;
-  const price = input + output;
-  return Number.isFinite(price) && price >= 0 ? price : undefined;
+  if (typeof input === "number" && typeof output === "number") {
+    const price = input + output;
+    return Number.isFinite(price) && price >= 0 ? price : undefined;
+  }
+  const stated = (m.cost ?? [])
+    .flatMap((c) => [c.input, c.output])
+    .filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  if (stated.length === 0) return undefined;
+  const highest = Math.max(...stated);
+  return highest > 0 ? highest : stated.length >= 2 ? 0 : undefined;
 }
 
 /**
