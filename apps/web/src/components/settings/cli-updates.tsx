@@ -212,7 +212,7 @@ export function CliUpdates() {
     <SettingsSection
       title="Installed providers"
       description="Turning a provider off only affects new work. CLI updates need your approval and may unlock new models."
-      hint="CodeDen checks npm for releases every six hours while open. Tools with their own update channels may offer different versions. Turn checks off in General → Updates."
+      hint="CodeDen checks npm for releases every six hours while open, and offers one once it has been public for 48 hours. Tools whose updaters pick their own release are updated from a terminal. Turn checks off in General → Updates."
     >
       {!enabled ? (
         <p className="px-4 py-3 text-xs text-muted-foreground">

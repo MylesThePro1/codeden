@@ -20,6 +20,28 @@ export interface CliCommand {
   display: string;
 }
 
+export interface CliCommandOptions {
+  /** The release declares no install script, so npm can skip lifecycle scripts. */
+  ignoreScripts?: boolean;
+}
+
+/** npm's global install of one exact release, skipping lifecycle scripts when asked. */
+export function npmInstallArgs(
+  prefix: string,
+  pkg: string,
+  version: string,
+  ignoreScripts: boolean,
+): string[] {
+  return [
+    "install",
+    "--global",
+    "--prefix",
+    prefix,
+    ...(ignoreScripts ? ["--ignore-scripts"] : []),
+    `${pkg}@${version}`,
+  ];
+}
+
 /**
  * Recognise a global npm launcher by its actual destination. Pin --prefix to this installation
  * even if npm on PATH now belongs to a different Node installation. Never turn a project-local
@@ -60,6 +82,7 @@ export async function cliCommand(
   latest: string | null,
   exec: Exec,
   home: string,
+  options: CliCommandOptions = {},
 ): Promise<CliCommand | null> {
   const command = (program: string, ...args: string[]): CliCommand => ({
     file: program,
@@ -74,7 +97,9 @@ export async function cliCommand(
   if (!latest || !/^\d+\.\d+\.\d+$/.test(latest)) return null;
   const pkg = CLI_PACKAGES[id];
   const prefix = npmPrefix(file, pkg);
-  if (prefix) return command("npm", "install", "--global", "--prefix", prefix, `${pkg}@${latest}`);
+  if (prefix) {
+    return command("npm", ...npmInstallArgs(prefix, pkg, latest, options.ignoreScripts ?? false));
+  }
 
   // Run the provider's own updater on the copy detected at setup. It knows its release
   // channel and the package managers it supports.
