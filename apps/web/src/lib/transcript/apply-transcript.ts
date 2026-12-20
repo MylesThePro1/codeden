@@ -98,6 +98,9 @@ export function applyTranscriptMessage(
       position: r.position,
       createdAt: existing?.createdAt ?? r.createdAt,
     };
+    // Bump the turn ref so per-turn timeline caches invalidate for this turn.
+    const turn = state.turns[r.turnId];
+    if (turn) state.turns[r.turnId] = { ...turn };
     if (existing) continue;
     const t = thread(r.threadId);
     const at = t.itemIds.findIndex((id) => (state.items[id]?.position ?? -1) > r.position);

@@ -98,12 +98,10 @@ export function ThreadView({
   const running = Boolean(transcript && threadId && activeTurn(transcript, threadId));
   const checking = Boolean(transcript && threadId && checksRunning(transcript, threadId));
   const doneFollowups = useFollowupsStore((s) => s.done[sessionId]);
+  const doneSet = useMemo(() => new Set(doneFollowups ?? []), [doneFollowups]);
   const followups = useMemo(
-    () =>
-      transcript && threadId
-        ? openFollowups(transcript, threadId, new Set(doneFollowups ?? []))
-        : [],
-    [transcript, threadId, doneFollowups],
+    () => (transcript && threadId ? openFollowups(transcript, threadId, doneSet) : []),
+    [transcript, threadId, doneSet],
   );
   const hasItems = Boolean(
     transcript && threadId && (transcript.threads[threadId]?.itemIds.length ?? 0) > 0,
