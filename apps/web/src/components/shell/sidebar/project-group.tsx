@@ -109,8 +109,10 @@ export function ProjectGroup({
   // Counted by the server: the snapshot carries only the recently archived sessions.
   const archived = useSnapshotData((s) => s.archivedSessionCounts[project.id] ?? 0, 0);
   const visible = showAll ? agents : agents.slice(0, LIMIT);
-  const attention = agents.some((s) => s.status === "waiting");
-  const running = agents.filter((s) => statusTone[s.status] === "running").length;
+  // Snoozed sessions stay in these indicators: snoozing hides the row, it doesn't stop the work.
+  const listed = [...agents, ...snoozed];
+  const attention = listed.some((s) => s.status === "waiting");
+  const running = listed.filter((s) => statusTone[s.status] === "running").length;
 
   return (
     <div

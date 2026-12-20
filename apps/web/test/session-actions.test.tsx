@@ -515,6 +515,23 @@ describe("useSessionActions", () => {
     expect(confirm.disabled).toBe(true);
   });
 
+  it("pins and snoozes through PATCH /api/sessions/:id", async () => {
+    const { actions, client } = await actionsFor(session("s-search"));
+    const update = vi.spyOn(client, "updateSession");
+    actions.togglePin();
+    await waitFor(() => expect(update).toHaveBeenCalledWith("s-search", { pinned: true }));
+    actions.snooze("2999-01-01T00:00:00.000Z");
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith("s-search", {
+        snoozedUntil: "2999-01-01T00:00:00.000Z",
+      }),
+    );
+    actions.snooze(null);
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith("s-search", { snoozedUntil: null }),
+    );
+  });
+
   it("stops only sessions that are working or waiting", () => {
     expect(canStop({ status: "running" })).toBe(true);
     expect(canStop({ status: "waiting" })).toBe(true);
