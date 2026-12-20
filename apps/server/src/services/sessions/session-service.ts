@@ -200,8 +200,10 @@ export class SessionService {
   private checkRuns: CheckRuns | undefined;
   private backgrounds: BackgroundRuns | undefined;
   private readonly holds: OutboxHolds;
-  /** Recent session.send round trips, for sizing the next send's deadline (#280). */
+  /** Recent send steps (the provider call), for sizing the next send's deadline (#280). */
   private readonly sendLatency = new StartLatencyWindow(32);
+  /** Recent waits before a send was dequeued (the checkpoint chain), for its wait allowance. */
+  private readonly sendWaitLatency = new StartLatencyWindow(32);
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
    * answer). Another message for one of them waits in the queue instead of racing it into a
@@ -1547,25 +1549,48 @@ export class SessionService {
   }
 
   /**
-   * Hand one turn to the runner with a deadline for the whole command (#280): the runner's
-   * checkpoint wait before the provider sees it is part of the send, so a fixed short deadline
-   * failed turns that were merely waiting. Recent measured round trips size the next one.
+   * Hand one turn to the runner with the wait and the send on separate deadlines (#280): the
+   * runner's checkpoint chain can hold a send for long under load, and that wait is not the
+   * send's time. The wait allowance is armed first; when the runner reports the send begun,
+   * the deadline is re-armed for the send itself. Each phase sizes from its own measured
+   * latency, so a slow checkpoint never eats the send's budget.
    */
   private async sendWithBudget(
     runner: RunnerPort,
     session: Session,
     input: UserInput,
   ): Promise<void> {
-    const budget = adaptiveSessionSendBudgetMs({
+    const activeSends = this.delivering.size + this.launching.size;
+    const cores = availableParallelism();
+    const waitBudget = adaptiveSessionSendBudgetMs({
+      measuredP95Ms: this.sendWaitLatency.p95(),
+      activeSends,
+      cores,
+    });
+    const sendBudget = adaptiveSessionSendBudgetMs({
       measuredP95Ms: this.sendLatency.p95(),
-      activeSends: this.delivering.size + this.launching.size,
-      cores: availableParallelism(),
+      activeSends,
+      cores,
     });
     const startedAt = Date.now();
+    let waitedMs: number | undefined;
+    let dequeuedAt: number | undefined;
     try {
-      await runner.request({ name: "session.send", sessionId: session.id, input }, budget);
+      await runner.request({ name: "session.send", sessionId: session.id, input }, waitBudget, {
+        rearmOnProgressMs: sendBudget,
+        onProgress: (progress) => {
+          waitedMs = progress.waitedMs;
+          dequeuedAt = Date.now();
+        },
+      });
     } finally {
-      this.sendLatency.push(Date.now() - startedAt);
+      // Each phase's own measurement sizes it next time; a send that never dequeued was all wait.
+      if (dequeuedAt !== undefined) {
+        this.sendWaitLatency.push(waitedMs ?? 0);
+        this.sendLatency.push(Date.now() - dequeuedAt);
+      } else {
+        this.sendWaitLatency.push(Date.now() - startedAt);
+      }
     }
   }
 

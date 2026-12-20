@@ -126,7 +126,13 @@ export class ServerConnection implements McpLinkChannel {
         return;
       case "command":
         try {
-          const result = await executeCommand(this.core, msg.command);
+          const result = await executeCommand(this.core, msg.command, {
+            // A command that waited (a checkpoint chain, a turn slot) says when its step
+            // begins, so the server re-arms its deadline from there and never charges the
+            // wait to the step (#280).
+            progress: (step, waitedMs) =>
+              this.send({ type: "progress", id: msg.id, step, waitedMs }),
+          });
           this.send({ type: "result", id: msg.id, ok: true, result });
         } catch (error) {
           const code = error instanceof CommandError ? error.code : "command_failed";

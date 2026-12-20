@@ -9,7 +9,7 @@ import { Timestamp } from "./common";
 export const UpdateMode = z.enum(["off", "notify", "auto"]);
 export type UpdateMode = z.infer<typeof UpdateMode>;
 
-/** Local agent tools with a known update method. Cursor, Antigravity, Kiro, Pi and Grok check inside their own updaters. */
+/** Local agent tools with a known update method. Cursor, Antigravity, Kiro, Pi and Grok update inside their own updaters, which pick a release themselves. */
 export const CliTool = z.enum([
   "claude",
   "codex",

@@ -7,7 +7,7 @@ import type {
   RunnerCommandOf,
   RunnerCommandResult,
 } from "@codeden/contracts";
-import type { RunnerClient } from "../runner/client";
+import type { RunnerClient, RunnerRequestOptions } from "../runner/client";
 import { ServiceError } from "./errors";
 
 /**
@@ -29,6 +29,7 @@ export interface RunnerPort {
   request<N extends RunnerCommandName>(
     command: RunnerCommandOf<N>,
     timeoutMs?: number,
+    options?: RunnerRequestOptions,
   ): Promise<RunnerCommandResult<N>>;
   /**
    * Push the user's ACP agents so the runner registers, updates or removes them (Settings →
@@ -239,7 +240,7 @@ export function runnerPort(
       clearTimeout(timer);
       return result;
     },
-    request: (command, timeoutMs) => {
+    request: (command, timeoutMs, options) => {
       const client = get();
       if (!client) {
         return Promise.reject(
@@ -250,7 +251,7 @@ export function runnerPort(
           ),
         );
       }
-      return client.request(command, timeoutMs);
+      return client.request(command, timeoutMs, options);
     },
     // Always present, and lazy: the client may connect after this port is made.
     configureAcpAgents: (agents: readonly AcpAgentSetting[]) =>

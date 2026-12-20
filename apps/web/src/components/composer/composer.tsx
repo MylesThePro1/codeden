@@ -257,20 +257,23 @@ export const SessionComposer = memo(function SessionComposer({
   const t = useT();
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const archived = useProjectArchived(session.projectId);
-  const { setText, clear } = useComposerStore.getState();
+  const { releaseDraft, restoreDraft, setText, takeDraft } = useComposerStore.getState();
   const provider = providers.find((p) => p.id === session.provider);
 
-  // The input is captured at submit time: `onMutate` clears the draft before `mutationFn` runs.
+  // The draft leaves the composer at submit time, but its attachment previews are only
+  // released once the send succeeds: a failed send puts the whole draft back.
   const send = useMutation({
     mutationFn: ({ sendMode, input }: { sendMode: SendMode; input: UserInputInit }) =>
       sendToSession(client, session, input, sendMode),
-    onMutate: () => clear(session.id),
-    onSuccess: (_d, { sendMode }) => {
+    onMutate: () => ({ draft: takeDraft(session.id) }),
+    onSuccess: (_d, { sendMode }, context) => {
+      releaseDraft(context.draft);
       // Queued messages show in the tray above the composer.
       if (sendMode === "steer") toast("Sent to the running turn");
     },
-    onError: (e, { input }) => {
-      setText(session.id, input.text);
+    onError: (e, { input }, context) => {
+      if (context) restoreDraft(session.id, context.draft);
+      else setText(session.id, input.text);
       toast.error("Message not sent", { description: e.message });
     },
   });

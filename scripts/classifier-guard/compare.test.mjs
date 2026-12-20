@@ -102,13 +102,40 @@ describe("classifier guard comparison", () => {
     ).toHaveLength(1);
   });
 
-  it("fails a stale allowance and one without a reason", () => {
-    const stale = compareVerdicts(
+  it("leaves an allowance alone when the case is unchanged", () => {
+    const result = compareVerdicts(
       [row("a", asksAtFull)],
       [row("a", asksAtFull)],
-      [{ caseId: "a", input: "a", reason: "no longer needed" }],
+      [{ caseId: "a", input: "a", reason: "merged earlier" }],
     );
-    expect(stale.staleAllowances).toHaveLength(1);
+    expect(result.staleAllowances).toEqual([]);
+    expect(result.unallowed).toEqual([]);
+    expect(result.allowed).toEqual([]);
+  });
+
+  it("excuses a changed looser case with a matching allowance", () => {
+    const result = compareVerdicts(
+      [row("a", asksAtFull)],
+      [row("a", allowed)],
+      [{ caseId: "a", input: "a", reason: "kept for a release note" }],
+    );
+    expect(result.unallowed).toEqual([]);
+    expect(result.allowed.map((one) => one.reason)).toEqual(["kept for a release note"]);
+    expect(result.staleAllowances).toEqual([]);
+  });
+
+  it("reports an allowance stale when the case changed but no longer loosens", () => {
+    // Changed (tighter) but the allowance still names it: stale, not silently ignored.
+    const tighter = compareVerdicts(
+      [row("a", autoOnly)],
+      [row("a", asksAtFull)],
+      [{ caseId: "a", input: "a", reason: "was a loosening once" }],
+    );
+    expect(tighter.staleAllowances).toHaveLength(1);
+    expect(tighter.allowed).toEqual([]);
+  });
+
+  it("fails an allowance without a reason", () => {
     const noReason = compareVerdicts(
       [row("a", asksAtFull)],
       [row("a", allowed)],
