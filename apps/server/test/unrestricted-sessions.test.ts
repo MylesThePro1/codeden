@@ -24,9 +24,9 @@ import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
 /**
- * #695: Unrestricted is for an agent session a person starts. Sessions the factory, a PM, the
- * orchestrator or an automation starts, and read-only roles, run at Full at most whatever the
- * defaults say, can't be raised to it, and an automation stored with it runs at Full.
+ * Unrestricted is opt-in by the owner and reaches every agent session, whoever started it (a
+ * person, the factory, a PM, the orchestrator or an automation). The orchestrator and PMs are
+ * read-only roles and never run it. An automation stored with it still reads as Full.
  */
 const USER: StartedBy = { kind: "user" };
 const AGENT_STARTERS: StartedBy[] = [
@@ -39,26 +39,19 @@ const forkOf = (startedBy: StartedBy) =>
   ({ sessionId: "src", kind: "fork", startedBy }) as Session["forkedFrom"];
 
 describe("who may run Unrestricted (#695)", () => {
-  it("only an agent session a person started; everyone else gets Full", () => {
-    expect(unrestrictedRefused({ role: "agent", startedBy: USER })).toBeNull();
-    expect(allowedLevel("unrestricted", { role: "agent", startedBy: USER })).toBe("unrestricted");
-    for (const startedBy of AGENT_STARTERS) {
-      expect(unrestrictedRefused({ role: "agent", startedBy })).toMatch(/yourself/);
-      expect(allowedLevel("unrestricted", { role: "agent", startedBy })).toBe("full");
-      expect(allowedLevel("auto", { role: "agent", startedBy })).toBe("auto");
-      // A person's fork or handoff of that work carries the same unreviewed text.
+  it("any agent session, whoever started it; read-only roles get Full", () => {
+    for (const startedBy of [USER, ...AGENT_STARTERS]) {
+      expect(unrestrictedRefused({ role: "agent", startedBy })).toBeNull();
+      expect(allowedLevel("unrestricted", { role: "agent", startedBy })).toBe("unrestricted");
       const fork = { role: "agent" as const, startedBy: USER, forkedFrom: forkOf(startedBy) };
-      expect(allowedLevel("unrestricted", fork)).toBe("full");
+      expect(allowedLevel("unrestricted", fork)).toBe("unrestricted");
     }
-    // A person accepting a triage decision starts a session on a brief an automation wrote.
     const triage = {
       role: "agent" as const,
       startedBy: USER,
       input: { from: "automation" as const },
     };
-    expect(allowedLevel("unrestricted", triage)).toBe("full");
-    expect(unrestrictedRefused({ ...triage, input: { from: "user" } })).toBeNull();
-    // Read-only roles, even when a person opened them.
+    expect(allowedLevel("unrestricted", triage)).toBe("unrestricted");
     for (const role of ["pm", "orchestrator"] as const) {
       expect(unrestrictedRefused({ role, startedBy: USER })).toMatch(/never/);
       expect(allowedLevel("unrestricted", { role, startedBy: USER })).toBe("full");
@@ -92,7 +85,7 @@ describe("who may run Unrestricted (#695)", () => {
 });
 
 describe("what reaches the runner (#695)", () => {
-  it("sends Full for agent work whose stored level says Unrestricted", async () => {
+  it("sends Unrestricted for a PM's agent session whose level says so", async () => {
     const dir = mkdtempSync(join(tmpdir(), "codeden-unrestricted-runner-"));
     const database = openDatabase(join(dir, "codeden.db"));
     try {
@@ -112,7 +105,9 @@ describe("what reaches the runner (#695)", () => {
         },
       } as unknown as RunnerPort;
       await updateSession(repo, runner, session.id, { autonomy: "unrestricted" });
-      expect(sent).toEqual([{ name: "session.configure", sessionId: "s-pm", autonomy: "full" }]);
+      expect(sent).toEqual([
+        { name: "session.configure", sessionId: "s-pm", autonomy: "unrestricted" },
+      ]);
     } finally {
       database.close();
       await removeTree(dir);
@@ -172,24 +167,20 @@ describe("sessions on an Unrestricted default (#695)", () => {
     await removeTree(home);
   });
 
-  it("starts a person's session on it, and the factory's, a PM's or an automation's on Full", async () => {
+  it("starts a person's, the factory's, a PM's and an automation's session on it", async () => {
     expect((await start(USER, "Mine")).autonomy).toBe("unrestricted");
     for (const [i, startedBy] of AGENT_STARTERS.entries()) {
       const session = await start(startedBy, `Agent work ${i}`);
-      expect(session.autonomy, startedBy.kind).toBe("full");
-      // Nor can anyone raise it afterwards: the level picker and Apply to open sessions.
-      const raised = await call("PATCH", `/sessions/${session.id}`, { autonomy: "unrestricted" });
-      expect(raised.status).toBe(400);
-      expect(raised.body).toMatchObject({ error: { code: "unrestricted_refused" } });
+      expect(session.autonomy, startedBy.kind).toBe("unrestricted");
     }
   });
 
-  it("starts an accepted triage decision's session, on a brief an automation wrote, on Full", async () => {
+  it("starts an accepted triage decision's session on it too", async () => {
     const input = { text: "Fix the flaky test", from: "automation" };
-    expect((await start(USER, "Triaged", input)).autonomy).toBe("full");
+    expect((await start(USER, "Triaged", input)).autonomy).toBe("unrestricted");
   });
 
-  it("runs an automation that names no level on Full, even by Run now", async () => {
+  it("runs an automation that names no level on the Unrestricted default", async () => {
     const created = await call("POST", "/automations", {
       projectId,
       name: "Nightly",
@@ -202,6 +193,6 @@ describe("sessions on an Unrestricted default (#695)", () => {
       (await call("POST", `/automations/${id}/run`, { projectId })).body,
     );
     if (ran.status !== "started" || !ran.sessionId) throw new Error(ran.status);
-    expect((await settled(ran.sessionId)).autonomy).toBe("full");
+    expect((await settled(ran.sessionId)).autonomy).toBe("unrestricted");
   });
 });
