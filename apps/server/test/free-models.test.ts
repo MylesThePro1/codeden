@@ -46,7 +46,7 @@ afterEach(async () => {
 });
 
 describe("free-models-only enforcement", () => {
-  it("new session: a paid model falls to the next free model", async () => {
+  it("new session: a paid ask is kept on the record, then the start runs the next free model", async () => {
     env = createMemoryEnv();
     env.providers = [catalog()];
     const res = await env.sessions.start({
@@ -56,11 +56,18 @@ describe("free-models-only enforcement", () => {
       purpose: "new: free check",
       provider: "fake",
       model: "paid-1",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    // What was asked stays on the record; the launcher resolves it at start, never silently.
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("paid-1");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
+    expect(env.sessions.detail(res.sessionId).startMeta?.modelFallback).toMatchObject({
+      from: { provider: "fake", model: "paid-1" },
+      to: { provider: "fake", model: "free-1" },
+    });
   });
 
   it("automation: the automation's start goes through the same allowlist", async () => {
@@ -74,10 +81,12 @@ describe("free-models-only enforcement", () => {
       workKey: "automation:audit",
       provider: "fake",
       model: "paid-1",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("paid-1");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 
@@ -92,10 +101,12 @@ describe("free-models-only enforcement", () => {
       purpose: "delegate: check",
       provider: "fake",
       model: "paid-1",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("paid-1");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 
@@ -197,5 +208,331 @@ describe("free-models-only enforcement", () => {
       provider: "opencode",
       model: "free-1",
     });
+  });
+
+  it("new session: a configured provider with no free model gives way to one that has (the union)", async () => {
+    env = createMemoryEnv();
+    // OpenCode itself lists nothing free; OpenCode Go does.
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        { id: "opencode/paid", label: "Paid", efforts: [], free: false, dataPolicy: policy },
+      ]),
+      fakeProviderInfo("opencode-go", [
+        { id: "subq-savant-1.4-free", label: "SubQ", efforts: [], free: true, dataPolicy: policy },
+      ]),
+    ];
+    env.settings.update({ providers: { agent: { provider: "opencode" } } });
+    const res = await env.sessions.start({
+      projectId: env.env.githubProject.id,
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "new: union check",
+      workspace: {},
+    });
+    expect(res.status).toBe("started");
+    if (res.status !== "started") return;
+    expect(env.repo.find(res.sessionId)?.session.provider).toBe("opencode-go");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(res.sessionId)?.session).toMatchObject({
+      provider: "opencode-go",
+      model: "subq-savant-1.4-free",
+    });
+  });
+
+  it("new session: no free model anywhere is queued with the reason, not failed, then starts", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("fake", [
+        {
+          id: "paid-1",
+          label: "Paid",
+          efforts: [],
+          isDefault: true,
+          free: false,
+          dataPolicy: policy,
+        },
+        { id: "mystery", label: "Mystery", efforts: [], dataPolicy: policy },
+      ]),
+    ];
+    env.settings.update({ providers: { agent: { provider: "fake" } } });
+    const res = await env.sessions.start({
+      projectId: env.env.githubProject.id,
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "new: wait for a free model",
+      workspace: { mode: "repo_root" },
+    });
+    expect(res.status).toBe("queued");
+    if (res.status !== "queued") return;
+    const waiting = env.repo.find(res.sessionId);
+    expect(waiting?.session.status).toBe("queued");
+    expect(waiting?.session.workspace?.waiting?.reason).toMatch(/free model/i);
+    expect(waiting?.session.workspace?.waiting?.retryAt).toBeTruthy();
+    // A free model appears: the same session starts on it (the queue's retry does this).
+    env.providers = [catalog()];
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+    const opened = env.calls.find((c) => c.name === "session.start");
+    expect(opened?.options.model).toBe("free-1");
+    expect(env.repo.find(res.sessionId)?.session.status).not.toBe("failed");
+  });
+
+  it("launcher: a start with no free model waits with backoff instead of failing", async () => {
+    env = createMemoryEnv();
+    const id = env.newSession({ provider: "fake", model: "paid-1", status: "starting" });
+    env.providers = [
+      fakeProviderInfo("fake", [
+        {
+          id: "paid-1",
+          label: "Paid",
+          efforts: [],
+          isDefault: true,
+          free: false,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    const queued = env.repo.find(id);
+    expect(queued?.session.status).toBe("queued");
+    expect(queued?.session.workspace?.waiting?.reason).toMatch(/free model/i);
+    expect(queued?.startMeta?.pending?.attempts).toBe(1);
+    // It is a wait, not a failure: no run_failed item was raised.
+    expect(env.env.inbox.list({ projectId: env.env.githubProject.id })).toHaveLength(0);
+  });
+
+  it("launcher: a session on a provider with no free model moves to the free one that exists", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode/paid",
+          label: "Paid",
+          efforts: [],
+          isDefault: true,
+          free: false,
+          dataPolicy: policy,
+        },
+      ]),
+      fakeProviderInfo("opencode-go", [
+        { id: "subq-savant-1.4-free", label: "SubQ", efforts: [], free: true, dataPolicy: policy },
+      ]),
+    ];
+    const id = env.newSession({ provider: "opencode", model: "opencode/paid", status: "starting" });
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(id)?.session).toMatchObject({
+      provider: "opencode-go",
+      model: "subq-savant-1.4-free",
+      status: "idle",
+      resumeToken: null,
+    });
+  });
+
+  it.each([
+    {
+      provider: "opencode",
+      short: "hy4-flash-free",
+      full: "opencode/hy4-flash-free",
+      decoy: "opencode-go/subq-savant-1.4-free",
+    },
+    {
+      provider: "opencode-go",
+      short: "subq-savant-1.4-free",
+      full: "opencode-go/subq-savant-1.4-free",
+      decoy: "opencode/hy4-flash-free",
+    },
+  ])(
+    "start on $provider with the short id $short records $full, never $decoy, queued or not",
+    async ({ provider, short, full, decoy }) => {
+      env = createMemoryEnv();
+      env.providers = [
+        // The decoy is the provider's default free model, so an unresolved short id would
+        // silently land on it (the reported bug).
+        fakeProviderInfo(provider, [
+          { id: decoy, label: decoy, efforts: [], isDefault: true, free: true, dataPolicy: policy },
+          { id: full, label: full, efforts: ["high"], free: true, dataPolicy: policy },
+        ]),
+      ];
+      // One agent session already working fills the machine-wide limit of one.
+      const blocker = env.newSession({ status: "running", workKey: "blocker:one" });
+      env.settings.update({ limits: { maxActiveSessions: 1 } });
+      const res = await env.sessions.start({
+        projectId: env.env.githubProject.id,
+        role: "agent",
+        startedBy: { kind: "user" },
+        purpose: "new: requested model kept",
+        provider,
+        model: short,
+        effort: "high",
+        workspace: { mode: "repo_root" },
+      });
+      expect(res.status).toBe("queued");
+      if (res.status !== "queued") return;
+      // get_session shows the full id the short one means, never another provider's model.
+      expect(env.sessions.detail(res.sessionId).session).toMatchObject({
+        provider,
+        model: full,
+        effort: "high",
+        status: "queued",
+      });
+      env.repo.update(blocker, (s) => ({ ...s, status: "idle" }));
+      env.sessions.startQueued(env.repo.get(res.sessionId));
+      expect(env.sessions.detail(res.sessionId).session).toMatchObject({
+        provider,
+        model: full,
+      });
+      // And the start runs that same model (it is free), with no fallback recorded.
+      await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+      const opened = env.calls.find((c) => c.name === "session.start");
+      expect(opened?.options.model).toBe(full);
+      expect(env.sessions.detail(res.sessionId).startMeta?.modelFallback).toBeUndefined();
+    },
+  );
+
+  it("a short id that matches several models is refused, listing the full references", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode/shared-free",
+          label: "Shared",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+        {
+          id: "opencode-go/shared-free",
+          label: "Shared",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    let failure: { code?: string; message?: string } = {};
+    try {
+      await env.sessions.start({
+        projectId: env.env.githubProject.id,
+        role: "agent",
+        startedBy: { kind: "user" },
+        purpose: "new: ambiguous short id",
+        provider: "opencode",
+        model: "shared-free",
+        workspace: { mode: "repo_root" },
+      });
+    } catch (error) {
+      failure = error as { code?: string; message?: string };
+    }
+    expect(failure).toMatchObject({ code: "unknown_model" });
+    expect(failure.message).toContain("opencode/shared-free");
+    expect(failure.message).toContain("opencode-go/shared-free");
+    expect(env.repo.activeWork(env.env.githubProject.id)).toEqual([]);
+  });
+
+  it("a short id that matches nothing is refused, never replaced by a free model", async () => {
+    env = createMemoryEnv();
+    env.providers = [catalog("opencode")];
+    await expect(
+      env.sessions.start({
+        projectId: env.env.githubProject.id,
+        role: "agent",
+        startedBy: { kind: "user" },
+        purpose: "new: unknown short id",
+        provider: "opencode",
+        model: "no-such-model",
+        workspace: { mode: "repo_root" },
+      }),
+    ).rejects.toMatchObject({
+      code: "unknown_model",
+      message: expect.stringContaining("no-such-model"),
+    });
+    expect(env.repo.activeWork(env.env.githubProject.id)).toEqual([]);
+  });
+
+  it("a queued session re-resolves at start: a dead requested model moves with a reason", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode/hy4-flash-free",
+          label: "Hy4",
+          efforts: [],
+          isDefault: true,
+          free: true,
+          dataPolicy: policy,
+        },
+        {
+          id: "opencode-go/subq-savant-1.4-free",
+          label: "SubQ",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    const blocker = env.newSession({ status: "running", workKey: "blocker:one" });
+    env.settings.update({ limits: { maxActiveSessions: 1 } });
+    const res = await env.sessions.start({
+      projectId: env.env.githubProject.id,
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "new: re-resolve at start",
+      provider: "opencode",
+      model: "opencode/hy4-flash-free",
+      workspace: { mode: "repo_root" },
+    });
+    expect(res.status).toBe("queued");
+    if (res.status !== "queued") return;
+    // hy4 is no longer listed when the queued start finally runs.
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode-go/subq-savant-1.4-free",
+          label: "SubQ",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    env.repo.update(blocker, (s) => ({ ...s, status: "idle" }));
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+    const detail = env.sessions.detail(res.sessionId);
+    expect(detail.session.model).toBe("opencode-go/subq-savant-1.4-free");
+    // The move is on the record, with the reason - never a silent override.
+    expect(detail.startMeta?.modelFallback).toMatchObject({
+      from: { provider: "opencode", model: "opencode/hy4-flash-free" },
+      to: { provider: "opencode", model: "opencode-go/subq-savant-1.4-free" },
+    });
+    expect(detail.startMeta?.modelFallback?.reason).toBeTruthy();
+  });
+
+  it("dead and unknown models are skipped for the next free one", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("fake", [
+        {
+          id: "kimi-k3.1-pro-fast",
+          label: "Dead",
+          efforts: [],
+          isDefault: true,
+          free: true,
+          dataPolicy: policy,
+        },
+        { id: "mystery", label: "Mystery", efforts: [], dataPolicy: policy },
+        { id: "free-1", label: "Free", efforts: [], free: true, dataPolicy: policy },
+      ]),
+    ];
+    const res = await env.sessions.start({
+      projectId: env.env.githubProject.id,
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "new: skip dead and unknown",
+      provider: "fake",
+      workspace: { mode: "repo_root" },
+    });
+    expect(res.status).toBe("started");
+    if (res.status !== "started") return;
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 });

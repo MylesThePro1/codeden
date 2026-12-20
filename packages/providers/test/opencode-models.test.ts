@@ -56,4 +56,16 @@ describe("freeStatusOf (the live catalog's free markers)", () => {
     expect(freeStatusOf(model("mystery", "opencode"))).toBeUndefined();
     expect(freeStatusOf(model("zero-cost", "opencode", 0, 0))).toBe(true);
   });
+
+  it("reads a price stated only in a context tier: zero is free, anything above is paid", () => {
+    const tier = (input: number, output: number): OcModel => ({
+      id: "mystery",
+      providerID: "opencode",
+      cost: [{ tier: { type: "context", size: 1000 }, input, output }],
+    });
+    expect(freeStatusOf(tier(0, 0))).toBe(true);
+    expect(freeStatusOf(tier(1, 5))).toBe(false);
+    // One lone zero says nothing about the rest of the price: unknown, not free.
+    expect(freeStatusOf({ id: "mystery", cost: [{ input: 0 }] })).toBeUndefined();
+  });
 });

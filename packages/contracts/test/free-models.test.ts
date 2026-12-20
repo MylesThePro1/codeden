@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   freeModelBlockReason,
   freeModels,
+  freeProvider,
   hasFreeModel,
   knownDeadReason,
   nextFreeModel,
@@ -102,6 +103,17 @@ describe("free-models policy", () => {
     expect(
       nextFreeModel([dead], { provider: "opencode", model: "opencode-go/kimi-k3.1-pro-fast" }),
     ).toMatchObject({ ok: true, model: "opencode-go/other-free", fellBack: true });
+  });
+
+  it("unions the free providers: a configured one with no free model gives way to one that has", () => {
+    const paidOnly = provider("opencode", [{ id: "opencode/paid", free: false }]);
+    const go = provider("opencode-go", [{ id: "subq-savant-1.4-free", free: true }]);
+    expect(freeProvider([paidOnly, go], "opencode")).toBe("opencode-go");
+    // The asked provider wins when it has one, and none listed yet can't be judged.
+    expect(freeProvider([go, paidOnly], "opencode-go")).toBe("opencode-go");
+    expect(freeProvider([paidOnly], "opencode")).toBeUndefined();
+    const unlisted = provider("opencode", []);
+    expect(freeProvider([unlisted, go], "opencode")).toBe("opencode");
   });
 
   it("skips unavailable models", () => {

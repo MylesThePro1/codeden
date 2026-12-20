@@ -149,15 +149,24 @@ export function openCodeModelList(
 
 /**
  * A model's base price: input + output USD per million tokens of its entry without a context
- * tier. A model priced only above some context size counts as unpriced.
+ * tier. When no entry states both, every price the catalog does state decides: any positive one
+ * is paid, and only several stated zeros are free (one lone zero stays unknown). Undefined when
+ * the catalog states no price at all.
  */
 function basePrice(m: OcModel): number | undefined {
   const cost = m.cost?.find((c) => !c.tier);
   const input = cost?.input;
   const output = cost?.output;
-  if (typeof input !== "number" || typeof output !== "number") return undefined;
-  const price = input + output;
-  return Number.isFinite(price) && price >= 0 ? price : undefined;
+  if (typeof input === "number" && typeof output === "number") {
+    const price = input + output;
+    return Number.isFinite(price) && price >= 0 ? price : undefined;
+  }
+  const stated = (m.cost ?? [])
+    .flatMap((c) => [c.input, c.output])
+    .filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  if (stated.length === 0) return undefined;
+  const highest = Math.max(...stated);
+  return highest > 0 ? highest : stated.length >= 2 ? 0 : undefined;
 }
 
 /**
