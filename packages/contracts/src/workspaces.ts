@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id } from "./common";
+import { Id, Timestamp } from "./common";
 import { RunnerBackendId } from "./runners";
 
 const Sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -120,6 +120,12 @@ export const WorkspaceState = z.object({
   dormant: z.boolean().optional(),
   /** Recent changes in release outcome, including recurring blockers only once. */
   attempts: z.array(z.object({ at: z.string(), result: z.string() })).optional(),
+  /**
+   * Why the session's checkout is gone when that was not a removal it recorded: a delivery
+   * found the worktree missing (deleted outside CodeDen, or a removal that crashed before it
+   * was recorded) and marked it with `worktreeRemovedAt`. Cleared once it is recreated.
+   */
+  removedReason: z.object({ at: Timestamp, reason: z.string() }).optional(),
   /**
    * Bounded automatic worktree-removal retries (#128): how many removal runs have failed since
    * the last manual retry, when the next automatic one is due (absent once retries stop), the

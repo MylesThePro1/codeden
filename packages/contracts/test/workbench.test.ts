@@ -105,7 +105,11 @@ describe("workbench contracts", () => {
     });
     roundTrip(QueuedMessageList, {
       messages: [message],
-      hold: { reason: "The runner is away", retryAt: ts, attempts: 2 },
+      hold: { reason: "The runner is away", retryAt: ts, attempts: 2, state: "retrying" },
+    });
+    roundTrip(QueuedMessageList, {
+      messages: [message],
+      hold: { reason: "The worktree is gone", retryAt: ts, attempts: 3, state: "failed" },
     });
     roundTrip(EditQueuedMessageRequest, { text: "hello instead" });
     for (const status of ["steered", "interrupted", "sent", "queued"] as const) {

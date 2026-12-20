@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,6 +25,7 @@ let database: Database;
 let store: EventStore;
 let repo: SessionRepo;
 let outbox: Outbox;
+const worktrees: string[] = [];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "codeden-outbox-"));
@@ -39,6 +40,7 @@ afterEach(async () => {
   vi.useRealTimers();
   database.close();
   await removeTree(dir);
+  for (const path of worktrees.splice(0)) await removeTree(path);
 });
 
 const input = (text: string): UserInput => ({ text, attachments: [] });
@@ -50,6 +52,8 @@ function service(opts: {
   status: Session["status"];
   send: (text: string) => Promise<void>;
   hosted?: { sessionId: string; state: "idle" | "running" | "closing" | "suspended" }[];
+  /** What recreating a removed worktree does (default: nothing). */
+  restore?: () => Promise<void>;
 }) {
   repo.update("s1", (s) => ({ ...s, status: opts.status }));
   const sent: string[] = [];
@@ -85,7 +89,11 @@ function service(opts: {
       },
     ),
   } as unknown as RunnerPort;
-  const launcher = { fail: vi.fn(), resume: vi.fn() };
+  const launcher = {
+    fail: vi.fn(),
+    resume: vi.fn(),
+    restoreWorktree: vi.fn(opts.restore ?? (async () => {})),
+  };
   const sessions = new SessionService({
     repo,
     runner,
@@ -494,5 +502,121 @@ describe("decorated input", () => {
     expect(sent).toEqual(["digest\n\nhello"]);
     expect(delivered).toHaveBeenCalledTimes(1);
     expect(failed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a queued message whose worktree is gone", () => {
+  /** A real worktree folder, cleaned up with the test. */
+  function worktreeDir(): string {
+    const path = mkdtempSync(join(tmpdir(), "codeden-wt-"));
+    worktrees.push(path);
+    return path;
+  }
+
+  function ownWorktree(path: string) {
+    repo.update("s1", (s) => ({ ...s, worktreePath: path, cwd: path, branch: "codeden/x" }));
+  }
+
+  it("recreates the worktree once, then sends the queued message", async () => {
+    const path = worktreeDir();
+    ownWorktree(path);
+    rmSync(path, { recursive: true, force: true });
+    const { sessions, launcher, sent } = service({
+      status: "idle",
+      send: async () => {},
+      restore: async () => {
+        mkdirSync(path, { recursive: true });
+        repo.update("s1", (s) => ({ ...s, worktreeRemovedAt: null }));
+      },
+    });
+    outbox.push("s1", input("one"));
+
+    await sessions.flushOutbox("s1");
+    expect(launcher.restoreWorktree).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual(["one"]);
+    expect(texts()).toEqual([]);
+    expect(sessions.holdInfo("s1")).toBeUndefined();
+  });
+
+  it("stops with a reason after one failed recreate, never retrying forever", async () => {
+    vi.useFakeTimers();
+    const path = worktreeDir();
+    ownWorktree(path);
+    rmSync(path, { recursive: true, force: true });
+    const { sessions, launcher, sent } = service({
+      status: "idle",
+      send: async () => {},
+      restore: async () => {
+        throw new Error(
+          "The original branch is missing. Select a recovery point before continuing.",
+        );
+      },
+    });
+    outbox.push("s1", input("one"));
+
+    await sessions.flushOutbox("s1");
+    const hold = sessions.holdInfo("s1");
+    expect(hold?.state).toBe("failed");
+    expect(hold?.reason).toContain("could not be recreated");
+    expect(hold?.reason).toContain("branch is missing");
+    // The session keeps the reason, so its removed checkout is accounted for.
+    expect(repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(repo.get("s1").workspace?.removedReason?.reason).toContain("no longer exists");
+
+    // Neither another delivery pass nor any timer tries again by itself.
+    await sessions.flushOutbox("s1");
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+    expect(launcher.restoreWorktree).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("recovers from a runner's cwd_missing answer and delivers", async () => {
+    const path = worktreeDir();
+    ownWorktree(path);
+    let first = true;
+    const { sessions, launcher, sent } = service({
+      status: "idle",
+      send: async () => {
+        if (!first) return;
+        first = false;
+        throw new RunnerCommandError("cwd_missing", `${path} does not exist on this runner`);
+      },
+      restore: async () => {
+        repo.update("s1", (s) => ({ ...s, worktreeRemovedAt: null }));
+      },
+    });
+    outbox.push("s1", input("one"));
+
+    await sessions.flushOutbox("s1");
+    expect(launcher.restoreWorktree).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual(["one"]);
+    expect(sessions.holdInfo("s1")).toBeUndefined();
+  });
+
+  it("stops retrying after the hold's attempts run out; only an explicit retry tries again", async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    const { sessions } = service({
+      status: "idle",
+      send: async () => {
+        tries += 1;
+        throw new RunnerCommandError("provider_error", "The provider refused");
+      },
+    });
+    outbox.push("s1", input("one"));
+    await sessions.flushOutbox("s1");
+    for (let i = 0; i < 20 && sessions.holdInfo("s1")?.state !== "failed"; i++) {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    }
+    expect(sessions.holdInfo("s1")).toMatchObject({ state: "failed" });
+    const tried = tries;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(tries).toBe(tried);
+
+    // Send now is the one explicit retry.
+    sessions.releaseQueueHold("s1");
+    await sessions.flushOutbox("s1");
+    expect(tries).toBe(tried + 1);
   });
 });

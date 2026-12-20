@@ -32,6 +32,11 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   settings: () => Settings;
   home?: string;
   hasLease?: (id: string) => boolean;
+  /**
+   * Whether a session still has work waiting for it (a queued message, a launch or a pending
+   * start). Such a session keeps its worktree: its next delivery needs the folder.
+   */
+  hasPendingWork?: (id: string) => boolean;
   restore?: (id: string) => Promise<void>;
   /**
    * Stops a session before it is archived: ends its provider process, drops its queued messages
@@ -247,7 +252,11 @@ export class WorktreeCleanup {
     const users = session.worktreePath ? this.deps.repo.inFolder(session.worktreePath) : [session];
     for (const other of users) {
       if (other.workspace?.pinned) return "Pinned by a session";
-      if (IN_USE.has(other.status) || this.deps.hasLease?.(other.id))
+      if (
+        IN_USE.has(other.status) ||
+        this.deps.hasLease?.(other.id) ||
+        this.deps.hasPendingWork?.(other.id)
+      )
         return "Active work, checks or messages";
       if (
         other.id !== session.id &&
@@ -476,7 +485,8 @@ export class WorktreeCleanup {
         other.id === session.id
           ? other.status === "running" || other.status === "waiting"
           : IN_USE.has(other.status);
-      if (running || this.deps.hasLease?.(other.id)) return "Active work, checks or messages";
+      if (running || this.deps.hasLease?.(other.id) || this.deps.hasPendingWork?.(other.id))
+        return "Active work, checks or messages";
       if (
         other.id !== session.id &&
         !other.archivedAt &&
@@ -769,10 +779,25 @@ export class WorktreeCleanup {
       }
       return { outcome: outcome("failed", message), failure: { session, error } };
     }
+    const removedAt = this.now().toISOString();
     repo.workspaceUpdate(users, (s) => ({
       ...s,
-      worktreeRemovedAt: this.now().toISOString(),
-      workspace: { ...s.workspace, releasing: false, cleanup: undefined },
+      worktreeRemovedAt: removedAt,
+      workspace: {
+        ...s.workspace,
+        releasing: false,
+        cleanup: undefined,
+        // A message queued while the removal ran (the guard checked just before it):
+        // record why the worktree is gone, so its delivery recreates it.
+        ...(this.deps.hasPendingWork?.(s.id)
+          ? {
+              removedReason: {
+                at: removedAt,
+                reason: "Its worktree was removed while a message was queued for it.",
+              },
+            }
+          : {}),
+      },
     }));
     this.storage.meter.invalidate(session.worktreePath);
     this.storage.invalidateReport();
