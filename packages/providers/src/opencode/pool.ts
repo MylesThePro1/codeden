@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import type { ResolvedCommand } from "../util/exec";
 import { OpenCodeServer, type OpenCodeServerOptions } from "./server";
 
@@ -31,8 +32,15 @@ interface Generation {
 }
 
 interface Entry {
-  current?: Generation;
+  /** Live servers for this key, oldest first. More than one only when folders collide. */
+  generations: Generation[];
   starting?: Promise<Generation>;
+}
+
+/** Folder identity for the one-session-per-folder rule: Windows paths ignore case. */
+function folderKey(directory: string): string {
+  const full = resolve(directory);
+  return process.platform === "win32" ? full.toLowerCase() : full;
 }
 
 /** A stable identity for everything that must match before two sessions may share a server. */
@@ -71,55 +79,100 @@ export class OpenCodeServerPool {
   private readonly entries = new Map<string, Entry>();
 
   /**
-   * A lease on the server for `key`, starting one when none is live. Sessions that ask at the
-   * same time share one start (never two servers for one key).
+   * A lease on a server for `key`, starting one when none is live. Sessions that ask at the
+   * same time share one start.
+   *
+   * `folder` is set by a session that registers MCP servers at its folder. OpenCode keys
+   * runtime MCP servers by folder, so two such sessions in one folder on one server would
+   * replace each other's tools and tokens (a delegate child sharing its parent's folder took
+   * over the parent's CodeDen tools). Such a session never joins a server that already holds
+   * a live session in its folder; it gets another one.
    */
   async acquire(
     key: string,
     executable: ResolvedCommand,
     options: OpenCodeServerOptions,
+    folder?: string,
   ): Promise<OpenCodeServerLease> {
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = {};
+      entry = { generations: [] };
       this.entries.set(key, entry);
     }
-    const current = entry.current;
-    if (current && !current.suspect && !current.server.exited) return this.lease(key, current);
-    if (entry.starting) return this.lease(key, await entry.starting);
-    const starting = (async (): Promise<Generation> => {
-      const server = await OpenCodeServer.start(executable, options);
-      const generation: Generation = { server, leases: new Set(), suspect: false };
-      // An exited server is never handed out again; its leases still release on their own.
-      server.onExit(() => {
-        if (entry.current === generation) entry.current = undefined;
-      });
-      entry.current = generation;
-      return generation;
-    })().finally(() => {
-      entry.starting = undefined;
-      if (!entry.current) this.entries.delete(key);
-    });
-    entry.starting = starting;
-    return this.lease(key, await starting);
+    const claim = folder === undefined ? undefined : folderKey(folder);
+    for (;;) {
+      // A failed start may have dropped the entry while this caller waited on it.
+      entry = this.entries.get(key) ?? entry;
+      this.entries.set(key, entry);
+      const free = entry.generations.find(
+        (g) => !g.suspect && !g.server.exited && (claim === undefined || !holdsFolder(g, claim)),
+      );
+      if (free) return this.lease(key, free, claim);
+      if (entry.starting) {
+        let started: Generation;
+        try {
+          started = await entry.starting;
+        } catch {
+          continue;
+        }
+        // Lease in the same tick the start settles, before a cancelled starter can let it go.
+        if (
+          !started.suspect &&
+          !started.server.exited &&
+          (claim === undefined || !holdsFolder(started, claim))
+        ) {
+          return this.lease(key, started, claim);
+        }
+        continue;
+      }
+      const starting = this.start(key, entry, executable, options);
+      entry.starting = starting;
+      try {
+        return this.lease(key, await starting, claim);
+      } finally {
+        if (entry.starting === starting) entry.starting = undefined;
+        if (!entry.generations.length && !entry.starting) this.entries.delete(key);
+      }
+    }
   }
 
-  private lease(key: string, generation: Generation): OpenCodeServerLease {
+  private async start(
+    key: string,
+    entry: Entry,
+    executable: ResolvedCommand,
+    options: OpenCodeServerOptions,
+  ): Promise<Generation> {
+    const server = await OpenCodeServer.start(executable, options);
+    const generation: Generation = { server, leases: new Set(), suspect: false };
+    // An exited server is never handed out again; its leases still release on their own.
+    server.onExit(() => this.retire(key, generation));
+    entry.generations.push(generation);
+    return generation;
+  }
+
+  /** Stop handing out a server; its sessions keep it until they release. */
+  private retire(key: string, generation: Generation): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    entry.generations = entry.generations.filter((g) => g !== generation);
+    if (!entry.generations.length && !entry.starting) this.entries.delete(key);
+  }
+
+  private lease(key: string, generation: Generation, folder?: string): OpenCodeServerLease {
     let released = false;
     const lease: Lease = {
       server: generation.server,
+      ...(folder !== undefined ? { folder } : {}),
       release: async (options = {}) => {
         if (released) return;
         released = true;
         generation.leases.delete(lease);
-        const entry = this.entries.get(key);
         if (options.suspect) {
           generation.suspect = true;
-          if (entry?.current === generation) entry.current = undefined;
+          this.retire(key, generation);
         }
         if (generation.leases.size > 0) return;
-        if (entry?.current === generation) entry.current = undefined;
-        if (entry && !entry.current && !entry.starting) this.entries.delete(key);
+        this.retire(key, generation);
         await generation.server.close();
       },
     };
@@ -128,4 +181,9 @@ export class OpenCodeServerPool {
   }
 }
 
-type Lease = OpenCodeServerLease;
+function holdsFolder(generation: Generation, folder: string): boolean {
+  for (const lease of generation.leases) if (lease.folder === folder) return true;
+  return false;
+}
+
+type Lease = OpenCodeServerLease & { readonly folder?: string };
