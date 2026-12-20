@@ -68,35 +68,35 @@ export function CleanupFailedActions({
   });
   const pending = busy || removeAgain.isPending || cancel.isPending;
   const permanent = cleanup?.permanent === true || item.permanent === true;
+  // Nothing automatic is left to wait for: the only useful action is a release.
+  const exhausted =
+    !cleanup?.cancelled && (permanent || (!!cleanup && !cleanup.nextRetryAt && attempts >= 3));
   const state = cleanup?.cancelled
-    ? "Removal cancelled — CodeDen won't retry automatically."
+    ? "Removal cancelled — CodeDen won't retry automatically. Retry now tries again."
     : permanent
-      ? "This won't clear by retrying: fix what the item names, then Retry now."
+      ? "This won't clear by retrying. Release anyway removes the worktree as it is; the branch and its commits stay."
       : cleanup?.nextRetryAt
         ? `Retrying automatically: attempt ${attempts} failed. Next try ${until(cleanup.nextRetryAt)}.`
         : cleanup
-          ? `Failed after ${attempts} attempt${attempts === 1 ? "" : "s"} — automatic retries have stopped.`
+          ? `Failed after ${attempts} attempt${attempts === 1 ? "" : "s"} — automatic retries have stopped. Release anyway removes the worktree; the branch stays.`
           : null;
+  const release = () => {
+    // The item body names exactly what goes: this deletes the worktree as it is.
+    if (window.confirm("Release the worktree anyway? What the item lists is deleted."))
+      removeAgain.mutate(true);
+  };
   return (
     <>
-      <Button size="sm" onClick={() => removeAgain.mutate(false)} disabled={pending}>
-        <RotateCcw /> {removeAgain.isPending ? "Removing…" : "Retry now"}
-      </Button>
-      {permanent && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            // The item body names exactly what goes: this deletes the worktree as it is.
-            if (window.confirm("Release the worktree anyway? What the item lists is deleted."))
-              removeAgain.mutate(true);
-          }}
-          disabled={pending}
-        >
-          <Trash2 /> Release anyway
+      {exhausted ? (
+        <Button size="sm" variant="outline" onClick={release} disabled={pending}>
+          <Trash2 /> {removeAgain.isPending ? "Releasing…" : "Release anyway"}
+        </Button>
+      ) : (
+        <Button size="sm" onClick={() => removeAgain.mutate(false)} disabled={pending}>
+          <RotateCcw /> {removeAgain.isPending ? "Removing…" : "Retry now"}
         </Button>
       )}
-      {cleanup && !cleanup.cancelled && (
+      {cleanup && !cleanup.cancelled && !exhausted && (
         <Button size="sm" variant="outline" onClick={() => cancel.mutate()} disabled={pending}>
           <X /> {cancel.isPending ? "Cancelling…" : "Cancel"}
         </Button>

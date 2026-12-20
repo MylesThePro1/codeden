@@ -14,6 +14,7 @@ type MockProjectApi = Pick<
   | "cancelStorageMeasure"
   | "workspaceAction"
   | "moveWorkspaces"
+  | "cleanupWorktrees"
   | "boxAccount"
   | "executionBackends"
   | "reorderProjects"
@@ -212,6 +213,9 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
     },
     async moveWorkspaces() {
       return { ok: false, message: "Unavailable in the demo" };
+    },
+    async cleanupWorktrees() {
+      return { results: [] };
     },
     async executionBackends({ projectId } = {}) {
       return later({ backends: mockBackends(projectId ? find(projectId) : undefined) }, 120);

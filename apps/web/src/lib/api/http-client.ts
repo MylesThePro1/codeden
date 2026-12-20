@@ -69,6 +69,7 @@ import {
   TranscriptSearchResponse,
   UpdateStatus,
   WorkspaceResult,
+  WorktreeCleanupReport,
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { CodeDenClient, SendMode } from "./client";
@@ -258,6 +259,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     moveWorkspaces: () =>
       post("/execution/storage/move-workspaces", undefined, (v) => WorkspaceResult.parse(v)),
+    cleanupWorktrees: () =>
+      post("/execution/storage/cleanup", undefined, (v) => WorktreeCleanupReport.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
       const params = new URLSearchParams();
       if (projectId) params.set("projectId", projectId);

@@ -6,6 +6,7 @@ import {
   StorageReport,
   WorkspaceAction,
   WorkspaceResult,
+  WorktreeCleanupReport,
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -43,6 +44,12 @@ export function executionRoutes(s: AppServices) {
     .post("/storage/cancel", (c) =>
       c.json(StorageCancelResult.parse(s.worktreeCleanup.storage.cancelMeasure())),
     )
+    .post("/storage/cleanup", async (c) => {
+      if (isRemoteRequest(c))
+        throw forbidden("Clean up worktrees on the computer running CodeDen.");
+      c.header("Cache-Control", "no-store");
+      return c.json(WorktreeCleanupReport.parse({ results: await s.worktreeCleanup.cleanAll() }));
+    })
     .post("/storage/move-workspaces", async (c) => {
       if (isRemoteRequest(c)) throw forbidden("Move workspaces on the computer running CodeDen.");
       c.header("Cache-Control", "no-store");
