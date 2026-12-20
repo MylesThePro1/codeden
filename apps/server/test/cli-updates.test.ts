@@ -1,3 +1,6 @@
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CliUpdateRequest, SetupCheck, SetupStatus } from "@codeden/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { Exec } from "../src/services/exec";
@@ -5,14 +8,35 @@ import { base } from "../src/services/setup/check-base";
 import { npmInstallPrefix } from "../src/services/updates/cli-commands";
 import { CliUpdateService } from "../src/services/updates/cli-updates";
 
+const LATEST = "2.4.10";
 const request: CliUpdateRequest = {
   id: "opencode",
   executablePath: "/tools/opencode",
   current: "2.4.9",
-  latest: "2.4.10",
+  latest: LATEST,
 };
 
-function fixture() {
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+const hoursAgo = (hours: number) => new Date(NOW - hours * 3600_000).toISOString();
+
+/**
+ * The npm registry: the channel's dist-tag, then the package's publish time and scripts.
+ * `publishedHoursAgo` null serves metadata that doesn't date the release.
+ */
+function registry(version: string, publishedHoursAgo: number | null = 72, scripts?: object) {
+  return vi.fn<typeof fetch>(async (input) => {
+    const url = String(input);
+    if (url.includes("/-/package/")) return Response.json({ latest: version });
+    return Response.json({
+      time: publishedHoursAgo === null ? {} : { [version]: hoursAgo(publishedHoursAgo) },
+      versions: { [version]: { scripts } },
+    });
+  });
+}
+
+function fixture(
+  options: { version?: string; publishedHoursAgo?: number | null; scripts?: object } = {},
+) {
   const check: SetupCheck = {
     ...base("opencode"),
     installed: true,
@@ -31,7 +55,7 @@ function fixture() {
   };
   const setup = { status: vi.fn(async () => status), checkTool: vi.fn(async () => check) };
   const enabled = vi.fn(() => true);
-  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ latest: request.latest }));
+  const fetcher = registry(options.version ?? LATEST, options.publishedHoursAgo, options.scripts);
   const exec = vi.fn<Exec>(async () => ({
     stdout: "",
     stderr: "",
@@ -46,6 +70,7 @@ function fixture() {
     home: "/home/user",
     enabled,
     fetch: fetcher,
+    now: () => NOW,
   });
   return { check, status, setup, enabled, fetcher, exec, service };
 }
@@ -91,24 +116,57 @@ describe("updates to installed provider CLIs", () => {
     enabled.mockReturnValue(true);
     const [result] = await Promise.all([service.status(), service.status()]);
     expect(result.tools).toMatchObject([{ ...request, updateAvailable: true }]);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    // One dist-tag read and one metadata read per tool, shared by both calls.
+    expect(fetcher).toHaveBeenCalledTimes(2);
     expect(fetcher.mock.calls[0]?.[0]).toBe(
       "https://registry.npmjs.org/-/package/@opencode%2fcli/dist-tags",
     );
     await service.status(true);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(4);
     expect(exec).not.toHaveBeenCalled();
   });
 
-  it("runs agy's own updater without looking it up on npm", async () => {
-    const { check, fetcher, service } = fixture();
+  it("offers a release only once npm has shown it public for 48 hours", async () => {
+    const fresh = fixture({ publishedHoursAgo: 47 });
+    expect((await fresh.service.status()).tools[0]).toMatchObject({
+      latest: null,
+      updateAvailable: false,
+      command: null,
+      error: expect.stringMatching(/48 hours.*1 hour to go/),
+    });
+    await expect(fresh.service.install(request)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/48 hours/),
+    });
+    expect(fresh.exec).not.toHaveBeenCalled();
+
+    const aged = fixture({ publishedHoursAgo: 48 });
+    expect((await aged.service.status()).tools[0]).toMatchObject({
+      latest: request.latest,
+      updateAvailable: true,
+      error: null,
+    });
+  });
+
+  it("doesn't offer a release npm can't date", async () => {
+    const { service } = fixture({ publishedHoursAgo: null });
+    expect((await service.status()).tools[0]).toMatchObject({
+      latest: null,
+      updateAvailable: false,
+      command: null,
+      error: expect.stringMatching(/when this release was published/),
+    });
+  });
+
+  it("runs only a command that names the release it installs", async () => {
+    const { check, service } = fixture();
     check.id = "antigravity";
     check.executablePath = "/bin/agy";
     expect((await service.status()).tools[0]).toMatchObject({
       latest: null,
-      command: expect.stringMatching(/agy.*update/),
+      command: null,
+      error: expect.stringMatching(/own updater/),
     });
-    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("isolates invalid registry data and rejects stale targets or changed paths", async () => {
@@ -161,5 +219,102 @@ describe("updates to installed provider CLIs", () => {
     });
     await expect(service.install(request)).rejects.toMatchObject({ status: 409 });
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("installing a release with npm", () => {
+  /** A global npm install of Codex, laid out as npm does on this platform. */
+  function npmCodex(home: string): string {
+    if (process.platform === "win32") {
+      // npm's Windows layout: <prefix>\codex.cmd beside <prefix>\node_modules.
+      const target = join(home, "node_modules", "@openai", "codex", "bin", "codex.js");
+      mkdirSync(join(home, "node_modules", "@openai", "codex", "bin"), { recursive: true });
+      writeFileSync(target, "#!/usr/bin/env node\n");
+      const shim = join(home, "codex.cmd");
+      writeFileSync(shim, '"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
+      return shim;
+    }
+    // npm's Unix layout: <prefix>/bin/codex links into <prefix>/lib/node_modules.
+    const target = join(home, "lib", "node_modules", "@openai", "codex", "bin", "codex.js");
+    mkdirSync(join(home, "lib", "node_modules", "@openai", "codex", "bin"), { recursive: true });
+    writeFileSync(target, "#!/usr/bin/env node\n");
+    chmodSync(target, 0o755);
+    mkdirSync(join(home, "bin"), { recursive: true });
+    const shim = join(home, "bin", "codex");
+    symlinkSync(target, shim);
+    return shim;
+  }
+
+  async function npmFixture(scripts?: object) {
+    const home = mkdtempSync(join(tmpdir(), "codeden-cli-updates-"));
+    const executablePath = npmCodex(home);
+    const check: SetupCheck = {
+      ...base("codex"),
+      installed: true,
+      version: "1.0.0",
+      executablePath,
+      durationMs: 0,
+      state: "ok",
+      message: "Ready",
+    };
+    const setup = {
+      status: vi.fn(async () => ({
+        checks: [check],
+        ready: true,
+        setupCompleted: true,
+        checkedAt: "2026-12-13T00:00:00Z",
+        warnings: [],
+      })),
+      checkTool: vi.fn(async () => check),
+    };
+    const exec = vi.fn<Exec>(async () => {
+      check.version = "1.1.0";
+      return {
+        stdout: "",
+        stderr: "",
+        code: 0,
+        timedOut: false,
+        notFound: false,
+        path: executablePath,
+      };
+    });
+    const service = new CliUpdateService({
+      setup,
+      exec,
+      home,
+      enabled: () => true,
+      fetch: registry("1.1.0", 72, scripts),
+      now: () => NOW,
+    });
+    return { service, exec, home, executablePath };
+  }
+
+  const update = (executablePath: string): CliUpdateRequest => ({
+    id: "codex",
+    executablePath,
+    current: "1.0.0",
+    latest: "1.1.0",
+  });
+
+  it("skips install scripts when the release declares none", async () => {
+    const { service, exec, home, executablePath } = await npmFixture();
+    await service.install(update(executablePath));
+    expect(exec).toHaveBeenCalledWith(
+      "npm",
+      ["install", "--global", "--prefix", home, "--ignore-scripts", "@openai/codex@1.1.0"],
+      expect.objectContaining({ cwd: home }),
+    );
+  });
+
+  it("keeps install scripts when the release declares its own", async () => {
+    const { service, exec, home, executablePath } = await npmFixture({
+      postinstall: "node install.cjs",
+    });
+    await service.install(update(executablePath));
+    expect(exec).toHaveBeenCalledWith(
+      "npm",
+      ["install", "--global", "--prefix", home, "@openai/codex@1.1.0"],
+      expect.objectContaining({ cwd: home }),
+    );
   });
 });
