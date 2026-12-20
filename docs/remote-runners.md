@@ -322,7 +322,7 @@ Running agent processes as a different Unix user from the runner would close the
 - **Server** (`apps/server/src/services/workspace-fs/`). `workspaceFsFor(session)` gives the home runner `LocalWorkspaceFs`, which uses `node:fs`, and every other runner `RunnerWorkspaceFs`. The choice comes from the server's runner record (`RunnerPort.remote`), never from what a runner reports. A sandbox runner that says it is `local`, or sends back a `cwd` that exists on the server, is still read only through the link. `RunnerWorkspaceFs` refuses escaping paths by their text, using the runner's own path rules, before it sends anything.
 - **Modules moved**:
   - The files panel.
-  - `share_to_chat` and `attach_evidence` by path. They read from the workspace only (the server's temp folder and artifacts are no place a sandboxed agent can write), and are refused by every name the file goes by, including the real path the runner reports.
+  - `share_to_chat` and `attach_evidence` by path. They read from the workspace only (the server's temp folder and artifacts are no place a sandboxed agent can write), and are refused by every name the file goes by, including the real path the runner reports, and by text contents that match a secret pattern.
   - `generate_image`: staged on the server, then written into the workspace through the runner; reference images are read from it.
   - Images made with a provider's own tools: read through the runner.
   - `browser_screenshot`: bytes over the link, and no host path in its reply.

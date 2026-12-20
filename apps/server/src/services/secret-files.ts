@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { redactAndCount } from "@codeden/contracts";
 import { isCodedenCredentialFile, isProviderLoginFile, isSecretPath } from "@codeden/providers";
 import { forbidden } from "./errors";
 import { safeFileName } from "./github/evidence";
@@ -16,16 +17,101 @@ export interface OutgoingFile {
    * it is attached by id): checked as given and as evidence publishes them.
    */
   names: ReadonlyArray<string | undefined>;
+  /** Its contents, when known: text is scanned for secret patterns, binary is left alone. */
+  content?: string | Uint8Array;
+}
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** Text content, or undefined for binary (NUL bytes or not valid UTF-8). */
+function asText(content: string | Uint8Array): string | undefined {
+  if (typeof content === "string") return content;
+  if (content.includes(0)) return undefined;
+  try {
+    return UTF8.decode(content);
+  } catch {
+    return undefined;
+  }
+}
+
+function refuseSecretContent(name: string): never {
+  const label = basename(name) || "This file";
+  throw forbidden(
+    `${label} contains what looks like a secret (a token, key, password or credential). CodeDen never attaches or shares those, because they would leak secrets. Leave it out and describe what you checked instead.`,
+    "secret_file",
+  );
+}
+
+/** Refuse text that contains a secret-looking value (token, key, password, credential). */
+export function assertNotSecretContent(content: string | Uint8Array, name: string): void {
+  const text = asText(content);
+  if (text !== undefined && redactAndCount(text).count > 0) refuseSecretContent(name);
+}
+
+/**
+ * Scans a file's bytes in chunks so a large file needn't be held in memory. Binary files (a NUL
+ * byte or invalid UTF-8 anywhere) are left alone; a match spanning chunks is caught by overlap.
+ */
+export class SecretContentScanner {
+  private readonly decoder = new TextDecoder("utf-8", { fatal: true });
+  private tail = "";
+  private binary = false;
+  private matched = false;
+
+  /** True once the file is known to be binary (left alone) or to hold a secret. */
+  get done(): boolean {
+    return this.binary || this.matched;
+  }
+
+  add(bytes: Uint8Array): void {
+    if (this.done) return;
+    if (bytes.includes(0)) {
+      this.binary = true;
+      this.matched = false;
+      this.tail = "";
+      return;
+    }
+    let text: string;
+    try {
+      text = this.decoder.decode(bytes, { stream: true });
+    } catch {
+      this.binary = true;
+      this.matched = false;
+      this.tail = "";
+      return;
+    }
+    if (this.matched) return;
+    const window = this.tail + text;
+    if (redactAndCount(window).count > 0) this.matched = true;
+    else this.tail = window.slice(-65_536);
+  }
+
+  /** Flush the decoder and refuse the file if its text held a secret pattern. */
+  assertClean(name: string): void {
+    if (this.binary) return;
+    let text: string;
+    try {
+      text = this.decoder.decode();
+    } catch {
+      return;
+    }
+    if (!this.matched && text) {
+      this.matched = redactAndCount(this.tail + text).count > 0;
+    }
+    if (this.matched) refuseSecretContent(name);
+  }
 }
 
 /**
  * Refuse secrets on their way out (§9 Evidence, §15). `attach_evidence` publishes files to
- * GitHub, and `share_to_chat` stores artifacts `attach_evidence` can publish by id. Calls to
- * CodeDen's own tools skip the risk classifier, so these tools check here: a file `isSecretPath`
- * matches by any of its names (`.env`, SSH keys, `.npmrc`, `*.pem`, the agent CLIs' login files
- * such as `~/.codex/auth.json`, ...), one of CodeDen's own credential files in `home`, or an agent
- * CLI's login in a home this machine's environment moved (`CODEX_HOME`, ...) is refused with
- * `403 secret_file` at every permission level.
+ * GitHub, `share_to_chat` stores artifacts `attach_evidence` can publish by id, and
+ * `browser_upload` hands files to a web page. Calls to CodeDen's own tools skip the risk
+ * classifier, so these tools check here: a file `isSecretPath` matches by any of its names
+ * (`.env`, SSH keys, `.npmrc`, `*.pem`, the agent CLIs' login files such as
+ * `~/.codex/auth.json`, ...), one of CodeDen's own credential files in `home`, or an agent CLI's
+ * login in a home this machine's environment moved (`CODEX_HOME`, ...) is refused with
+ * `403 secret_file` at every permission level. Text contents are scanned too (`redactAndCount`),
+ * so a secret copied under an innocent name is refused; binary content is left alone.
  * Names are also checked as evidence publishes them (`safeFileName`, which turns anything but
  * `[A-Za-z0-9._-]`, separators included, into `-`), so `-id_rsa`, `notes.p!em` and
  * `service/account.json` can't go out as `id_rsa`, `notes.pem` and `service-account.json`;
@@ -65,5 +151,13 @@ export function assertNotSecret(file: OutgoingFile, home: string | undefined): v
       `${basename(file.realPath)} is an agent CLI's login, which is never attached or shared.`,
       "secret_file",
     );
+  }
+  if (file.content !== undefined) {
+    const name =
+      file.realPath ??
+      file.paths?.find((path): path is string => Boolean(path)) ??
+      file.names.find((alias): alias is string => Boolean(alias)) ??
+      "";
+    assertNotSecretContent(file.content, name);
   }
 }

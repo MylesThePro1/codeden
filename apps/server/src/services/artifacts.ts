@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
   type Artifact,
@@ -20,6 +20,7 @@ import type { EventStore } from "../events/store";
 import { safeFileName } from "./artifact-names";
 import { badRequest, notFound, ServiceError } from "./errors";
 import { realPathOf, resolveInside } from "./files/path-guard";
+import { assertNotSecretContent } from "./secret-files";
 import { type StagedUpload, tooLarge, type UploadStore } from "./uploads";
 
 const EXTENSIONS: Record<string, string> = {
@@ -92,14 +93,20 @@ export class ArtifactService {
         ? `${folder}/${id}/${safeFileName(input.fileName)}`
         : `${folder}/${id}${EXTENSIONS[input.mediaType] ?? ""}`;
     const absolute = resolveInside(this.dir, relative);
-    mkdirSync(dirname(absolute), { recursive: true });
     let sizeBytes: number;
     let sha256: string;
     if (Buffer.isBuffer(input.bytes)) {
+      assertNotSecretContent(input.bytes, input.name);
+      mkdirSync(dirname(absolute), { recursive: true });
       writeFileSync(absolute, input.bytes, { flag: "wx" });
       sizeBytes = input.bytes.length;
       sha256 = createHash("sha256").update(input.bytes).digest("hex");
     } else {
+      // Only files up to 20 MB can later be attached as evidence, so the scan stays bounded.
+      if (input.bytes.sizeBytes <= MAX_ATTACHMENT_BYTES) {
+        assertNotSecretContent(readFileSync(input.bytes.file), input.name);
+      }
+      mkdirSync(dirname(absolute), { recursive: true });
       moveStaged(input.bytes.file, absolute);
       sizeBytes = input.bytes.sizeBytes;
       sha256 = input.bytes.sha256;

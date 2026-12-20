@@ -217,6 +217,18 @@ describe("sharing and attaching from a runner's workspace", () => {
     expect(escaped).toBeInstanceOf(ServiceError);
     expect(escaped).toMatchObject({ status: 403, code: "path_outside_root" });
   });
+
+  it("refuses secret contents under a harmless name, on local and runner workspaces", async () => {
+    write(join(root, "notes.txt"), "SECRET=hunter2\n");
+    const local = new LocalWorkspaceFs(root, home);
+    const remote = new RunnerWorkspaceFs(runnerPort(new WorkspaceFsHost(home)), root);
+    for (const fs of [local, remote]) {
+      await expect(readOutgoingFile(fs, "notes.txt", { home })).rejects.toMatchObject({
+        status: 403,
+        code: "secret_file",
+      });
+    }
+  });
 });
 
 describe("which files a session gets", () => {

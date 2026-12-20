@@ -9,7 +9,8 @@ import { type WorkspaceFs, workspaceHttpError } from "./workspace-fs";
  * workspace on another runner's disk (`docs/remote-runners.md` §10). Only files inside the
  * workspace: the server's temp folder and artifacts are no place a sandboxed agent can write. A
  * secrets file is refused by every name it goes by (`assertNotSecret`, the real path the runner
- * reports included) before any byte is read, and again by the real path of the read itself.
+ * reports included) before any byte is read, and text contents are scanned for secret patterns
+ * once read (binary files are left alone).
  */
 export async function readOutgoingFile(
   files: WorkspaceFs,
@@ -26,7 +27,7 @@ export async function readOutgoingFile(
     assertNotSecret({ paths: [path, info.realPath], names }, opts.home);
     if (info.sizeBytes > MAX_ATTACHMENT_BYTES) throw badRequest(`${name} is larger than 20 MB`);
     const read = await files.readFile(path, MAX_ATTACHMENT_BYTES);
-    assertNotSecret({ paths: [read.realPath], names }, opts.home);
+    assertNotSecret({ paths: [read.realPath], names, content: read.bytes }, opts.home);
     return { bytes: read.bytes, name };
   } catch (error) {
     throw workspaceHttpError(error, {
