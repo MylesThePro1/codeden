@@ -47,7 +47,8 @@ export class OpenCodeEventMapper {
   private readonly compactions = new Map<string, string>();
   private readonly tools = new Map<string, ToolState & { session: string }>();
   private readonly subagents: OpenCodeSubagents;
-  private todos: { id: string; ctx: ThreadCtx; item: ItemOf<"todo_list"> } | undefined;
+  /** The open todo list of each thread. */
+  private readonly todos = new Map<string, { ctx: ThreadCtx; item: ItemOf<"todo_list"> }>();
 
   constructor(private readonly opts: MapperOptions) {
     this.rootThreadId = `${opts.sessionId}:thread-root`;
@@ -225,14 +226,6 @@ export class OpenCodeEventMapper {
     const ok = outcome.type === "completed";
     this.subagents.endTurn(ok);
     this.closeOpen(ok);
-    if (this.todos) {
-      this.opts.emit({
-        type: "item.completed",
-        ...this.todos.ctx,
-        item: { ...this.todos.item, status: ok ? "completed" : "cancelled" },
-      });
-      this.todos = undefined;
-    }
     const ctx = { threadId: this.rootThreadId, turnId };
     this.turnId = undefined;
     this.usage = undefined;
@@ -287,6 +280,15 @@ export class OpenCodeEventMapper {
         item: { ...item, status: ok ? "completed" : "cancelled" } as Item,
       });
       this.open.delete(id);
+    }
+    for (const [thread, { ctx, item }] of this.todos) {
+      if (threadId && thread !== threadId) continue;
+      this.opts.emit({
+        type: "item.completed",
+        ...ctx,
+        item: { ...item, status: ok ? "completed" : "cancelled" },
+      });
+      this.todos.delete(thread);
     }
   }
 
@@ -448,9 +450,10 @@ export class OpenCodeEventMapper {
   private updateTodos(ctx: ThreadCtx, input: Record<string, unknown>): void {
     const todos = todosOf(input);
     if (!todos) return;
-    if (this.todos) {
-      this.todos.item = { ...this.todos.item, todos };
-      this.opts.emit({ type: "item.updated", ...this.todos.ctx, item: this.todos.item });
+    const existing = this.todos.get(ctx.threadId);
+    if (existing) {
+      existing.item = { ...existing.item, todos };
+      this.opts.emit({ type: "item.updated", ...existing.ctx, item: existing.item });
       return;
     }
     const item: ItemOf<"todo_list"> = {
@@ -459,7 +462,7 @@ export class OpenCodeEventMapper {
       status: "in_progress",
       todos,
     };
-    this.todos = { id: item.id, ctx, item };
+    this.todos.set(ctx.threadId, { ctx, item });
     this.opts.emit({ type: "item.started", ...ctx, item });
   }
 
