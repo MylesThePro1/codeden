@@ -1,12 +1,14 @@
 import { adaptiveStartBudgetMs } from "./start-budget";
 
 /**
- * The deadline for one `session.send` (#280). Its clock starts when the server hands the
- * command over, and it covers the runner's checkpoint wait and the provider's own send - not
- * just the provider call - so a fixed 30 s charged a slow checkpoint to the send and failed a
- * turn that was merely waiting. It is sized like a start from the same load signals, with a
- * floor that covers a checkpoint plus the provider's own timeout and a cap at the runner
- * watchdog's stuck threshold, past which the watchdog, not this deadline, is the authority.
+ * The deadlines for one `session.send` (#280). A send can wait a long time on the runner
+ * before the provider sees it: the previous turn's checkpoint chain, or a provider still
+ * finishing its turn. That wait is not the send's time, so it has its own allowance, and the
+ * send's own deadline is armed only when the runner reports it dequeued (`RunnerProgress`).
+ * Both are sized like a start from the same load signals: the recent measured latency of
+ * their own phase, the sends in flight, and the machine's core count, within a floor and a
+ * cap. The cap is the runner watchdog's stuck threshold, past which the watchdog, not these
+ * deadlines, is the authority.
  */
 
 /** Never shorter, however fast recent sends were. */
@@ -15,7 +17,7 @@ export const SESSION_SEND_FLOOR_MS = 120_000;
 export const SESSION_SEND_CAP_MS = 5 * 60_000;
 
 export interface SessionSendBudgetInput {
-  /** Recent measured `session.send` round trips (p95), checkpoint waits included. */
+  /** Recent measured latency of the phase being sized (the wait, or the send itself). */
   measuredP95Ms?: number;
   /** Sends in flight or about to be (shared turn slots busy). */
   activeSends?: number;
@@ -23,7 +25,7 @@ export interface SessionSendBudgetInput {
   cores?: number;
 }
 
-/** The server's deadline for one `session.send`, from measured latency and current load. */
+/** One phase's deadline for a `session.send`, from its measured latency and current load. */
 export function adaptiveSessionSendBudgetMs(input: SessionSendBudgetInput = {}): number {
   return adaptiveStartBudgetMs({
     floorMs: SESSION_SEND_FLOOR_MS,
@@ -39,9 +41,12 @@ export function sendTimeoutDetail(input: {
   step: string;
   elapsedMs: number;
   budgetMs: number;
+  /** Time the command waited before the step, when the runner reported it. */
+  waitedMs?: number;
 }): string {
+  const waited = input.waitedMs !== undefined ? ` waited=${Math.round(input.waitedMs)}ms` : "";
   return (
     `step=${input.step} elapsed=${Math.round(input.elapsedMs)}ms ` +
-    `budget=${Math.round(input.budgetMs)}ms`
+    `budget=${Math.round(input.budgetMs)}ms${waited}`
   );
 }

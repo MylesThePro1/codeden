@@ -242,6 +242,17 @@ describe("runner protocol", () => {
       ok: false,
       error: { code: "unknown_session", message: "nope" },
     });
+    // A command's step began: the server re-arms its deadline from it (#280).
+    roundTrip(RunnerToServerMessage, {
+      type: "progress",
+      id: "req-3",
+      step: "send",
+      waitedMs: 16_000,
+    });
+    expect(
+      RunnerToServerMessage.safeParse({ type: "progress", id: "req-3", step: "", waitedMs: -1 })
+        .success,
+    ).toBe(false);
   });
 
   it("has a result schema for every command", () => {

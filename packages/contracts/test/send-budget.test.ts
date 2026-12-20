@@ -7,9 +7,9 @@ import {
 } from "../src/send-budget";
 
 /**
- * A send's deadline covers the runner's checkpoint wait and the provider's send (#280), so it
- * starts from a floor well past the old fixed 30 s, grows with measured latency and load, and
- * stops at the runner watchdog's threshold.
+ * A send's deadline covers its own step, not the wait before it (#280): the wait and the send
+ * are sized separately from their measured latency, each from a floor well past the old fixed
+ * 30 s, growing with load and stopping at the runner watchdog's threshold.
  */
 describe("session send budgets", () => {
   it("never uses the old fixed 30 s: the floor covers a checkpoint and the provider", () => {
@@ -33,14 +33,19 @@ describe("session send budgets", () => {
     expect(adaptiveSessionSendBudgetMs({ cores: 2 })).toBeGreaterThanOrEqual(SESSION_SEND_FLOOR_MS);
   });
 
-  it("names step, elapsed and budget in a send timeout", () => {
+  it("names step, elapsed and budget in a send timeout, and the wait when known", () => {
     const detail = sendTimeoutDetail({
-      step: "session.send",
+      step: "send",
       elapsedMs: 121_000,
       budgetMs: 120_000,
+      waitedMs: 17_000,
     });
-    expect(detail).toContain("step=session.send");
+    expect(detail).toContain("step=send");
     expect(detail).toContain("elapsed=121000ms");
     expect(detail).toContain("budget=120000ms");
+    expect(detail).toContain("waited=17000ms");
+    expect(sendTimeoutDetail({ step: "waiting", elapsedMs: 1, budgetMs: 2 })).not.toContain(
+      "waited=",
+    );
   });
 });

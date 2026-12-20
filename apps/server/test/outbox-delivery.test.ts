@@ -1,11 +1,16 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentEventToNewEvent, type Session, type UserInput } from "@codeden/contracts";
+import {
+  agentEventToNewEvent,
+  SESSION_SEND_FLOOR_MS,
+  type Session,
+  type UserInput,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
-import { RunnerCommandError } from "../src/runner/client";
+import { RunnerCommandError, type RunnerRequestOptions } from "../src/runner/client";
 import type { RunnerPort } from "../src/services/runner-port";
 import type { SessionLauncher } from "../src/services/sessions/launcher";
 import { Outbox } from "../src/services/sessions/outbox";
@@ -48,28 +53,37 @@ function service(opts: {
 }) {
   repo.update("s1", (s) => ({ ...s, status: opts.status }));
   const sent: string[] = [];
+  /** What each send was given: its deadlines and phase hooks (#280). */
+  const calls: Array<{ timeoutMs?: number; options?: RunnerRequestOptions }> = [];
   const runner = {
     isConnected: () => true,
     runnerId: () => "r1",
     providers: () => [],
-    request: vi.fn(async (command: { name: string; input?: UserInput }) => {
-      if (command.name === "runner.status") {
-        return {
-          sessions: (opts.hosted ?? []).map((s) => ({
-            ...s,
-            providerId: "fake",
-            resumeToken: null,
-          })),
-          ptys: [],
-          journal: { lastSeq: 0, unacked: 0 },
-          draining: false,
-        };
-      }
-      if (command.name !== "session.send") return {};
-      await opts.send(command.input?.text ?? "");
-      sent.push(command.input?.text ?? "");
-      return {};
-    }),
+    request: vi.fn(
+      async (
+        command: { name: string; input?: UserInput },
+        timeoutMs?: number,
+        options?: RunnerRequestOptions,
+      ) => {
+        if (command.name === "runner.status") {
+          return {
+            sessions: (opts.hosted ?? []).map((s) => ({
+              ...s,
+              providerId: "fake",
+              resumeToken: null,
+            })),
+            ptys: [],
+            journal: { lastSeq: 0, unacked: 0 },
+            draining: false,
+          };
+        }
+        if (command.name !== "session.send") return {};
+        calls.push({ timeoutMs, options });
+        await opts.send(command.input?.text ?? "");
+        sent.push(command.input?.text ?? "");
+        return {};
+      },
+    ),
   } as unknown as RunnerPort;
   const launcher = { fail: vi.fn(), resume: vi.fn() };
   const sessions = new SessionService({
@@ -83,7 +97,7 @@ function service(opts: {
     },
     outboxRetryMs: 1_000,
   } as unknown as SessionServiceDeps);
-  return { sessions, launcher, sent };
+  return { sessions, launcher, sent, calls };
 }
 
 describe("queued message delivery", () => {
@@ -111,6 +125,18 @@ describe("queued message delivery", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sent).toEqual(["one"]);
     expect(texts()).toEqual(["two"]);
+  });
+
+  it("splits a send's deadline: a wait allowance, then the send's own after dequeue (#280)", async () => {
+    const { sessions, calls } = service({ status: "idle", send: async () => {} });
+    outbox.push("s1", input("one"));
+    await sessions.flushOutbox("s1");
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    // Both phases get at least the floor; the send's clock is re-armed from the progress.
+    expect(call?.timeoutMs).toBeGreaterThanOrEqual(SESSION_SEND_FLOOR_MS);
+    expect(call?.options?.rearmOnProgressMs).toBeGreaterThanOrEqual(SESSION_SEND_FLOOR_MS);
+    expect(call?.options?.onProgress).toBeTypeOf("function");
   });
 
   it("holds a message while the runner drains, and delivers it once the runner is ready", async () => {

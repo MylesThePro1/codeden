@@ -18,6 +18,7 @@ import {
   RunnerToServerMessage,
   type RunnerWelcome,
   type ServerToRunnerMessage,
+  sendTimeoutDetail,
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -148,7 +149,32 @@ interface Pending {
   name: RunnerCommandName;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timer: NodeJS.Timeout;
+  /** The armed deadline; replaced when the runner reports a step beginning. */
+  timer?: NodeJS.Timeout;
+  /** The last step the runner reported, for the timeout's detail. */
+  progress?: RunnerStepProgress;
+  /** The caller's progress hook. */
+  onProgress?: (progress: RunnerStepProgress) => void;
+  /** Re-arm the deadline for the step the runner just began, when the caller asked. */
+  rearm?: () => void;
+}
+
+/** A step the runner reported beginning, and how long the command waited before it. */
+export interface RunnerStepProgress {
+  step: string;
+  waitedMs: number;
+}
+
+/**
+ * How one command's deadline is split (#280): the initial `timeoutMs` covers the wait for the
+ * runner's step, and once the runner reports it begun (`progress`) the deadline is re-armed for
+ * the step itself. Time spent waiting is never charged to the step.
+ */
+export interface RunnerRequestOptions {
+  /** The deadline from the runner's progress report; without one, the initial deadline stands. */
+  rearmOnProgressMs?: number;
+  /** Called when the runner reports a step beginning (each phase can be measured on its own). */
+  onProgress?: (progress: RunnerStepProgress) => void;
 }
 
 /** Error returned by the runner for a failed command. */
@@ -313,6 +339,7 @@ export class RunnerClient {
   async request<N extends RunnerCommandName>(
     command: RunnerCommandOf<N>,
     timeoutMs = 30_000,
+    options: RunnerRequestOptions = {},
   ): Promise<RunnerCommandResult<N>> {
     const transport = this.transport;
     // A draining runner is still connected (#66): it answers (or refuses new work itself,
@@ -322,21 +349,46 @@ export class RunnerClient {
       throw this.unavailable("is not connected");
     }
     const id = randomUUID();
-    const deadlineMs = Math.max(timeoutMs, this.opts.requestTimeoutFloorMs ?? 0);
-    const sentAt = Date.now();
+    const floor = this.opts.requestTimeoutFloorMs ?? 0;
     const result = new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const elapsed = Date.now() - sentAt;
-        this.pending.delete(id);
-        reject(
-          new RunnerCommandError(
-            "timeout",
-            `Runner command ${command.name} timed out after ${elapsed}ms (budget ${deadlineMs}ms)`,
-          ),
-        );
-        this.timedOut(transport, elapsed - deadlineMs);
-      }, deadlineMs);
-      this.pending.set(id, { name: command.name, resolve, reject, timer });
+      const pending: Pending = {
+        name: command.name,
+        resolve,
+        reject,
+        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+      };
+      // The armed deadline: the wait for the runner's step first, then (once it reports the
+      // step begun) the step itself, never both charged together (#280).
+      const arm = (ms: number) => {
+        clearTimeout(pending.timer);
+        const armedMs = Math.max(ms, floor);
+        const armedAt = Date.now();
+        pending.timer = setTimeout(() => {
+          const elapsed = Date.now() - armedAt;
+          this.pending.delete(id);
+          reject(
+            new RunnerCommandError(
+              "timeout",
+              `Runner command ${command.name} timed out (${sendTimeoutDetail({
+                step: pending.progress?.step ?? "waiting",
+                elapsedMs: elapsed,
+                budgetMs: armedMs,
+                ...(pending.progress ? { waitedMs: pending.progress.waitedMs } : {}),
+              })})`,
+            ),
+          );
+          this.timedOut(transport, elapsed - armedMs);
+        }, armedMs);
+      };
+      arm(timeoutMs);
+      if (options.rearmOnProgressMs !== undefined) {
+        // One step, one re-arm: a runner repeating progress can't keep a command alive.
+        pending.rearm = () => {
+          pending.rearm = undefined;
+          arm(options.rearmOnProgressMs ?? timeoutMs);
+        };
+      }
+      this.pending.set(id, pending);
     });
     this.guard?.sending(command as RunnerCommand);
     try {
@@ -599,6 +651,15 @@ export class RunnerClient {
         clearTimeout(pending.timer);
         if (msg.ok) pending.resolve(msg.result);
         else pending.reject(new RunnerCommandError(msg.error.code, msg.error.message));
+        return;
+      }
+      case "progress": {
+        const pending = this.pending.get(msg.id);
+        if (!pending) return;
+        // The command left its runner-side wait: from here the deadline covers the step (#280).
+        pending.progress = { step: msg.step, waitedMs: msg.waitedMs };
+        pending.onProgress?.(pending.progress);
+        pending.rearm?.();
         return;
       }
       case "event":

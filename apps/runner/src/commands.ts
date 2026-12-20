@@ -98,8 +98,21 @@ export interface RunnerCore {
 
 type AnyResult = RunnerCommandResult<RunnerCommand["name"]>;
 
+/** Extra hooks of one command's execution. */
+export interface CommandExecutionOptions {
+  /**
+   * Report a step beginning before the result: `step` names it and `waitedMs` is how long
+   * the command waited first. The server re-arms its deadline from it (#280).
+   */
+  progress?: (step: string, waitedMs: number) => void;
+}
+
 /** Execute one server command (§4.3). Throws `CommandError` for expected failures. */
-export async function executeCommand(core: RunnerCore, command: RunnerCommand): Promise<AnyResult> {
+export async function executeCommand(
+  core: RunnerCore,
+  command: RunnerCommand,
+  opts: CommandExecutionOptions = {},
+): Promise<AnyResult> {
   const { host, journal, registry, terminals } = core;
   switch (command.name) {
     case "runner.status":
@@ -272,7 +285,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
       return host.start(command);
     case "session.send":
-      await host.send(command);
+      await host.send(command, opts.progress);
       return {};
     case "session.steer":
       await host.steer(command);

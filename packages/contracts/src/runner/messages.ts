@@ -18,9 +18,10 @@ import { McpLinkAck, McpLinkCancel, McpLinkRequest, McpLinkResponse } from "./mc
  *
  * After the handshake the server sends `command`s (answered by `result` with the same `id`)
  * and cumulative `ack`s; the runner sends `event`s (durable, with `seq`), `stream`s
- * (ephemeral) and `providers` (the current provider list, whenever it changes). Either side
- * may `ping`. A runner whose MCP proxy goes over the link sends `mcp.request`s, answered by
- * `mcp.response`s (`./mcp-link.ts`).
+ * (ephemeral), `progress` (a command's step began, before its result) and `providers` (the
+ * current provider list, whenever it changes). Either side may `ping`. A runner whose MCP
+ * proxy goes over the link sends `mcp.request`s, answered by `mcp.response`s
+ * (`./mcp-link.ts`).
  */
 
 /** Request id correlating a `command` with its `result`. */
@@ -126,6 +127,23 @@ export const RunnerEventMessage = z.object({
 });
 export type RunnerEventMessage = z.infer<typeof RunnerEventMessage>;
 
+/**
+ * A command's step began on the runner, before its result: the command left its runner-side
+ * wait (a session's checkpoint chain, a provider's turn slot) and is now in the step the
+ * server's deadline is meant to bound. The server re-arms that command's deadline from this
+ * message, so time spent waiting is never charged to the step (#280). Advisory: a runner
+ * that doesn't send it keeps the server's one deadline for the whole command.
+ */
+export const RunnerProgress = z.object({
+  type: z.literal("progress"),
+  id: RequestId,
+  /** The step that began (e.g. `send`), named in the server's timeout. */
+  step: z.string().min(1).max(100),
+  /** How long the command waited before it; the server never charges this to the step. */
+  waitedMs: z.int().nonnegative(),
+});
+export type RunnerProgress = z.infer<typeof RunnerProgress>;
+
 export const RunnerStreamMessage = z.object({
   type: z.literal("stream"),
   ts: Timestamp,
@@ -147,6 +165,7 @@ export const RunnerToServerMessage = z.discriminatedUnion("type", [
   RunnerWelcome,
   RunnerReject,
   RunnerResult,
+  RunnerProgress,
   RunnerEventMessage,
   RunnerStreamMessage,
   RunnerProvidersMessage,
