@@ -11,8 +11,10 @@ describe("start slots", () => {
     let second: (() => void) | undefined;
     let ahead: number | undefined;
     const waiting = slots
-      .acquire("r1", (n) => {
-        ahead = n;
+      .acquire("r1", {
+        onWait: (n) => {
+          ahead = n;
+        },
       })
       .then((release) => {
         second = release;
@@ -52,5 +54,49 @@ describe("start slots", () => {
     const thirdRelease = await third;
     expect(order).toEqual(["second", "third"]);
     thirdRelease();
+  });
+
+  it("serves one line across projects, and a cancelled waiter leaves it", async () => {
+    const slots = new StartSlots(1);
+    const held = await slots.acquire("r1");
+    const order: string[] = [];
+    const controllers = new Map<string, AbortController>();
+    const wait = (project: string) => {
+      const controller = new AbortController();
+      controllers.set(project, controller);
+      return slots.acquire("r1", { signal: controller.signal }).then((release) => {
+        order.push(project);
+        return release;
+      });
+    };
+    const a = wait("project-a");
+    const b = wait("project-b");
+    const c = wait("project-c");
+    await tick();
+    expect(slots.waitingFor("r1")).toBe(3);
+    controllers.get("project-b")?.abort();
+    await expect(b).rejects.toThrow();
+    expect(slots.waitingFor("r1")).toBe(2);
+    held();
+    const aRelease = await a;
+    expect(order).toEqual(["project-a"]);
+    aRelease();
+    const cRelease = await c;
+    expect(order).toEqual(["project-a", "project-c"]);
+    cRelease();
+    expect(slots.busy("r1")).toBe(false);
+  });
+
+  it("passes on a slot granted in the same instant the wait was cancelled", async () => {
+    const slots = new StartSlots(1);
+    const held = await slots.acquire("r1");
+    const controller = new AbortController();
+    const waiting = slots.acquire("r1", { signal: controller.signal });
+    await tick();
+    // The slot is handed over, and the start is cancelled before it can take it.
+    held();
+    controller.abort();
+    await expect(waiting).rejects.toThrow();
+    expect(slots.busy("r1")).toBe(false);
   });
 });

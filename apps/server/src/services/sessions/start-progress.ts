@@ -64,6 +64,8 @@ export interface StalledStartDeps {
   inbox: Pick<InboxService, "raiseRunFailed">;
   now?: () => number;
   log?: (message: string) => void;
+  /** Ends whatever the stalled start still runs (the launcher's attempt), before it is marked. */
+  cancel?: (sessionId: string) => void;
 }
 
 /**
@@ -86,6 +88,9 @@ export function sweepStalledStarts(deps: StalledStartDeps): string[] {
       attempt: 1,
       maxAttempts: 1,
     });
+    // End the attempt first: a start that hangs in an unbounded await must not keep its
+    // slot (and the whole queue) after it was reported stalled.
+    deps.cancel?.(session.id);
     const message =
       `Starting this session made no progress for ${START_STALL_MS / 60_000} minutes ` +
       `(${startStepText(starting)}; ${detail}; retry when it is free). ` +
