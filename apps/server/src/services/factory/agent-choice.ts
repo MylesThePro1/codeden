@@ -400,8 +400,21 @@ export function chooseAgent(
     chosen && wanted.model
       ? ` (including the configured model "${wanted.model}" on ${ctx.sessions.displayName(wanted.provider)})`
       : "";
+  // Say what actually blocks: a provider whose models are all paid/unknown is not "at its limit".
+  const freeProvider = available.find((id) => {
+    const models = ctx.sessions.models(id);
+    if (models.length === 0) return true;
+    return models.some(
+      (m) =>
+        !ctx.sessions.modelUnavailable(id, m.id) &&
+        freeModelBlockReason(m, id) === null &&
+        modelAllowed(project, ctx.sessions.provider(id), m.id),
+    );
+  });
   return {
-    waiting: `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`,
+    waiting: freeProvider
+      ? `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`
+      : `Waiting: no FREE model is available for ${what}${configured}: agents may only use free models from OpenCode and OpenCode Go. Re-checked every tick; connect OpenCode or change it in ${settingHint(what)}.`,
   };
 }
 
