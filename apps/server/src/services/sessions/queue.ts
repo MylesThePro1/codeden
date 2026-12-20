@@ -55,6 +55,8 @@ export class QueueService {
   delete(sessionId: string, messageId: string): void {
     this.deps.outbox.remove(this.require(sessionId, messageId), "deleted");
     this.deps.sessions.forgetTurnWait(sessionId);
+    // The last message is gone: a hold on its delivery has nothing left to wait for.
+    if (this.deps.outbox.count(sessionId) === 0) this.deps.sessions.releaseQueueHold(sessionId);
   }
 
   /**

@@ -49,13 +49,18 @@ export type QueuedMessage = z.infer<typeof QueuedMessage>;
 
 /**
  * Why a session's queue is not being delivered right now: the last delivery failure, how
- * many times it has failed, and when it is retried. Delivery always retries, with a growing
- * delay; a hold that keeps failing is visible here instead of leaving the queue silent.
+ * many times it has failed, and when it is retried. `retrying` waits for `retryAt` with a
+ * growing delay; `failed` stopped after its attempts ran out (or the failure cannot be
+ * retried by itself, such as a missing worktree): `retryAt` is then when it stopped, and only
+ * an explicit retry (Send now) starts it again. Either way the tray shows it, so a queue is
+ * never silently stuck.
  */
 export const QueuedMessageHold = z.object({
   reason: z.string(),
   retryAt: Timestamp,
   attempts: z.int().positive(),
+  /** Absent from older servers: a hold that waits and retries. */
+  state: z.enum(["retrying", "failed"]).default("retrying"),
 });
 export type QueuedMessageHold = z.infer<typeof QueuedMessageHold>;
 

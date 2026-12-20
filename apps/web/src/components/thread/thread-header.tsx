@@ -241,6 +241,7 @@ export const ThreadHeader = memo(function ThreadHeader({
             className="shrink-0 rounded-full border px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
             to="/settings/$section"
             params={{ section: "storage" }}
+            title={session.workspace?.removedReason?.reason}
           >
             {session.workspace?.backend ?? "local"} · {storageLabel}
           </Link>

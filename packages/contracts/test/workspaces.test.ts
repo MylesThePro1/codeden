@@ -101,6 +101,15 @@ describe("workspace lifecycle", () => {
       cleanup: { attempts: 0, kept: "The worktree has uncommitted changes, so it was kept" },
     };
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    // Why a checkout went missing outside a recorded removal, kept with the session.
+    const gone = {
+      ...state,
+      removedReason: {
+        at: "2026-12-13T12:30:00Z",
+        reason: "The session's worktree no longer exists.",
+      },
+    };
+    expect(WorkspaceState.parse(JSON.parse(JSON.stringify(gone)))).toEqual(gone);
     expect(WorkspaceState.safeParse({ cleanup: { attempts: -1 } }).success).toBe(false);
     const saved = {
       ...state,

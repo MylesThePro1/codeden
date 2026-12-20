@@ -802,4 +802,32 @@ describe("worktree removal (#128)", () => {
     // s1 was not retried early; s2's removal is the only extra runner remove call.
     expect(h.runner.removeCalls).toBe(callsWhileWaiting + 1);
   });
+
+  it("refuses to remove the worktree of a live session with queued messages", async () => {
+    const h = harness({ hasPendingWork: (id) => id === "s1" });
+    h.repo.add(session({ status: "idle", archivedAt: null }));
+    h.runner.handler = script(async () => ({ removed: true }));
+
+    const result = await h.cleanup.removeWorktree("s1", { force: false });
+    expect(result.status).toBe("failed");
+    expect(result.message).toContain("Active work");
+    expect(h.runner.calls).not.toContain("workspace.remove");
+  });
+
+  it("marks a session whose worktree a removal took while a message queued", async () => {
+    let queued = false;
+    const h = harness({ hasPendingWork: () => queued });
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir, archivedAt: null }));
+    // The message arrives while the removal already runs, after its guard.
+    h.runner.handler = script(async () => {
+      queued = true;
+      rmSync(dir, { recursive: true, force: true });
+      return { removed: true };
+    });
+
+    const result = await h.cleanup.removeWorktree("s1", { force: false });
+    expect(result.status).toBe("removed");
+    expect(h.repo.get("s1").workspace?.removedReason?.reason).toContain("queued");
+  });
 });

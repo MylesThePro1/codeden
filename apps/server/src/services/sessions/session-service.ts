@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -66,6 +67,7 @@ import {
 } from "../providers/model-data-policy";
 import { supportedSpeed } from "../providers/model-speed";
 import {
+  isRemoteRunner,
   type RunnerDeps,
   type RunnerPort,
   runnerErrorCode,
@@ -90,6 +92,7 @@ import {
   isSigninError,
   isTransientRunnerError,
   isTurnRunningError,
+  isWorkspaceMissingError,
   OutboxHolds,
 } from "./outbox-holds";
 import {
@@ -130,6 +133,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   memory?: Pick<MemoryService, "flushBeforeCompaction">;
   /** Wait before retrying a queued message the runner could not take (default 30 s). */
   outboxRetryMs?: number;
+  /** Failed deliveries before a queue hold stops retrying by itself (default 6). */
+  outboxMaxAttempts?: number;
   /**
    * The user's own message ended a session's limited state (#89): `SessionLimited` clears the
    * state and says so in the transcript. Without it the service just clears the field.
@@ -215,10 +220,13 @@ export class SessionService {
   private readonly retiring = new Set<string>();
   /** One queue reconciliation at a time (the watchdog, recovery and the turn limit may all ask). */
   private reconciling = false;
+  /** Sessions whose missing worktree is being recreated: one attempt, never two at once. */
+  private readonly recovering = new Set<string>();
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.holds = new OutboxHolds({
       retryMs: deps.outboxRetryMs,
+      maxAttempts: deps.outboxMaxAttempts,
       onRetry: (id) => void this.flushOutbox(id).catch(() => undefined),
     });
   }
@@ -820,6 +828,8 @@ export class SessionService {
 
   async interrupt(id: string): Promise<void> {
     this.deps.outbox.clear(id);
+    // Nothing left to retry: a hold from an earlier failure must not block the next message.
+    this.holds.release(id);
     await this.endTurn(id);
   }
 
@@ -1092,9 +1102,16 @@ export class SessionService {
    * Send the next queued message once no turn is running (idle, or after a failed or
    * interrupted turn). If delivery fails the message goes back in its place and delivery
    * pauses (`OutboxHolds`); only an error that is not a runner restart fails the session. A
-   * turn still running on the runner is no error: the message waits for its end.
+   * turn still running on the runner is no error: the message waits for its end. A workspace
+   * that is gone is recreated once, then the message stops with a reason instead of retrying
+   * forever.
    */
   async flushOutbox(id: string): Promise<void> {
+    await this.flushAttempt(id, false);
+  }
+
+  /** `recovered`: a missing workspace was already recreated once in this attempt. */
+  private async flushAttempt(id: string, recovered: boolean): Promise<void> {
     if (this.holds.isHeld(id) || this.delivering.has(id) || this.retiring.has(id)) return;
     const next = this.deps.outbox.peek(id);
     if (!next) return;
@@ -1116,6 +1133,23 @@ export class SessionService {
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    // The workspace the message needs is gone (a removal behind the session's record, a
+    // path deleted outside CodeDen): mark it and recreate it once. A failure stops the
+    // message with a reason instead of retrying it forever.
+    if (
+      !recovered &&
+      !this.recovering.has(id) &&
+      !this.deps.repo.moving(id) &&
+      !session.workspace?.releasing &&
+      (session.worktreeRemovedAt || this.workspaceMissing(session))
+    ) {
+      const recovery = await this.recoverWorkspace(session);
+      if (!recovery.ok) {
+        this.holds.fail(id, recovery.reason);
+        return;
+      }
+      session = this.deps.repo.get(id);
+    }
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);
@@ -1139,6 +1173,30 @@ export class SessionService {
         this.waitForLogin(id, error);
         return;
       }
+      // The workspace is gone, or restoring it failed: one recovery, then a visible stop.
+      const waits =
+        (error instanceof ServiceError &&
+          ["workspace_busy", "model_may_train", "no_free_model"].includes(error.code)) ||
+        isSigninError(error);
+      const workspaceGone =
+        isWorkspaceMissingError(error) ||
+        (!waits &&
+          !isTransientRunnerError(error) &&
+          Boolean(this.deps.repo.find(id)?.session.worktreeRemovedAt));
+      if (workspaceGone) {
+        this.deps.outbox.restore(next);
+        if (!recovered && !this.recovering.has(id)) {
+          const recovery = await this.recoverWorkspace(this.deps.repo.get(id));
+          if (recovery.ok) {
+            await this.flushAttempt(id, true);
+            return;
+          }
+          this.holds.fail(id, recovery.reason);
+          return;
+        }
+        this.holds.fail(id, `The queued message could not be sent: ${errorMessage(error)}`);
+        return;
+      }
       const reason = `The queued message could not be sent: ${errorMessage(error)}`;
       this.holds.hold(id, isTransientRunnerError(error), reason);
       this.deps.outbox.restore(next);
@@ -1153,6 +1211,94 @@ export class SessionService {
       if (!isTransientRunnerError(error) && session.status !== "failed") {
         this.deps.launcher.fail(id, `send-${Date.now()}`, error);
       }
+    }
+  }
+
+  /**
+   * Whether the session's checkout is known to be gone: recorded as removed, or (on the
+   * machine that shares the runner's disk) no longer on disk. A remote runner's checkout
+   * can't be checked from here; its own `cwd_missing` answer decides.
+   */
+  private workspaceMissing(session: Session): boolean {
+    if (session.worktreeRemovedAt) return true;
+    if (!session.worktreePath) return false;
+    if (isRemoteRunner(this.runnerOf(session.id))) return false;
+    return !existsSync(session.worktreePath);
+  }
+
+  /**
+   * Recreate a session's worktree once, at the same path from its branch (§9), after it was
+   * found gone. Records why first (so the removal is accounted for even when the recreate
+   * fails) and clears it once the worktree is back. Never throws: the caller stops the
+   * message with the reason instead.
+   */
+  private async recoverWorkspace(
+    session: Session,
+  ): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const path = session.worktreePath;
+    const gone = path
+      ? `The session's worktree at ${path} no longer exists.`
+      : `The session's folder ${session.cwd} no longer exists.`;
+    if (!path) {
+      return {
+        ok: false,
+        reason: `${gone} It runs in a folder CodeDen does not manage, so it was not recreated. Restore the folder, then Retry.`,
+      };
+    }
+    this.recovering.add(session.id);
+    // The session that owns the checkout restores it; a dependant shares its record.
+    const ids = [...new Set([session.workspace?.owner ?? session.id, session.id])];
+    try {
+      // Record what was found even when no recreate is possible, so the session says why
+      // its checkout is gone instead of looking healthy.
+      if (!session.worktreeRemovedAt || !session.workspace?.removedReason) {
+        const at = new Date().toISOString();
+        this.deps.repo.workspaceUpdate(ids, (s) => ({
+          ...s,
+          worktreeRemovedAt: s.worktreeRemovedAt ?? at,
+          workspace: {
+            ...s.workspace,
+            removedReason: s.workspace?.removedReason ?? {
+              at,
+              reason: `${gone} Found while a message waited to be sent.`,
+            },
+          },
+        }));
+      }
+      if (session.archivedAt) {
+        return {
+          ok: false,
+          reason: `${gone} The session is archived, so it was not recreated. Unarchive it, then Retry.`,
+        };
+      }
+      if (!session.branch) {
+        return {
+          ok: false,
+          reason: `${gone} The session has no branch to recreate it from. Retry after restoring it, or archive the session.`,
+        };
+      }
+      try {
+        await this.deps.launcher.restoreWorktree(this.deps.repo.get(session.id));
+      } catch (error) {
+        return {
+          ok: false,
+          reason: `${gone} It could not be recreated from its branch: ${errorMessage(error)} Retry after fixing that, or archive the session.`,
+        };
+      }
+      if (!isRemoteRunner(this.runnerOf(session.id)) && !existsSync(path)) {
+        return {
+          ok: false,
+          reason: `${gone} It could not be recreated from its branch. Retry after restoring it, or archive the session.`,
+        };
+      }
+      this.deps.repo.workspaceUpdate(ids, (s) =>
+        s.workspace?.removedReason
+          ? { ...s, workspace: { ...s.workspace, removedReason: undefined } }
+          : s,
+      );
+      return { ok: true };
+    } finally {
+      this.recovering.delete(session.id);
     }
   }
 
@@ -1364,10 +1510,14 @@ export class SessionService {
 
   /** Whether a turn is waiting to be served for this session: a message, a start or a launch. */
   hasPendingTurn(id: string): boolean {
+    const found = this.deps.repo.find(id);
+    // A pending start left on a stopped or archived session serves nothing: only a
+    // session still about to start keeps its place (and its worktree).
+    const mayStart = !found || NOT_STARTED.has(found.session.status);
     return (
       this.deps.outbox.count(id) > 0 ||
       this.launching.has(id) ||
-      !!this.deps.repo.find(id)?.startMeta?.pending
+      (mayStart && !!found?.startMeta?.pending)
     );
   }
 

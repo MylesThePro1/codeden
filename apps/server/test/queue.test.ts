@@ -152,6 +152,7 @@ describe("QueueService", () => {
       reason: "The runner is away",
       retryAt: new Date(Date.now() + 30_000).toISOString(),
       attempts: 2,
+      state: "retrying" as const,
     };
     sessions.holdInfo.mockReturnValue(hold);
     expect(queue.list("s1")).toMatchObject({ messages: [{ input: { text: "a" } }], hold });

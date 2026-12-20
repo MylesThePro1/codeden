@@ -229,6 +229,17 @@ export const QueuedMessages = memo(function QueuedMessages({
   const { data } = useQueuedMessages(session.id);
   const messages = data?.messages ?? [];
   const hold = data?.hold;
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => {
+      const first = messages[0];
+      if (!first) throw new Error("No queued message to retry");
+      return client.queue.sendNow(session.id, first.id);
+    },
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queueKey(session.id) }),
+    onError: (e: Error) => toast.error(e.message || "Couldn't retry the queued message"),
+  });
   const providerCanSteer = useSnapshotData(
     (s) => s.runner.providers.find((p) => p.id === session.provider)?.capabilities.steer ?? false,
     false,
@@ -255,12 +266,29 @@ export const QueuedMessages = memo(function QueuedMessages({
           <span className="font-medium text-foreground/80">{messages.length} queued</span>
           <span>· sent one at a time when the current turn ends</span>
           {hold ? (
-            <span
-              className="ml-auto min-w-0 shrink truncate font-medium text-status-waiting"
-              title={`${hold.reason} (retried ${until(hold.retryAt, now)})`}
-            >
-              retrying {until(hold.retryAt, now)}: {hold.reason}
-            </span>
+            hold.state === "failed" ? (
+              <span
+                className="ml-auto flex min-w-0 items-center gap-1.5 text-status-failed"
+                title={hold.reason}
+              >
+                <span className="truncate font-medium">Couldn't send: {hold.reason}</span>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={retry.isPending}
+                  onClick={() => retry.mutate()}
+                >
+                  Retry
+                </Button>
+              </span>
+            ) : (
+              <span
+                className="ml-auto min-w-0 shrink truncate font-medium text-status-waiting"
+                title={`${hold.reason} (retried ${until(hold.retryAt, now)})`}
+              >
+                retrying {until(hold.retryAt, now)}: {hold.reason}
+              </span>
+            )
           ) : (
             next &&
             waited >= 60_000 && (
