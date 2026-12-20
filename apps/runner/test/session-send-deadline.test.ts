@@ -148,6 +148,7 @@ describe("a send's deadline starts at dequeue (#280)", () => {
       raw: {},
     } as unknown as ConstructorParameters<typeof ServerConnection>[0];
     const core = {
+      isDraining: () => false,
       host: {
         send: async (_cmd: unknown, onDequeued?: (step: string, waitedMs: number) => void) =>
           onDequeued?.("send", 1_234),
@@ -165,9 +166,26 @@ describe("a send's deadline starts at dequeue (#280)", () => {
     ]);
   });
 
+  it("refuses a send while draining, so the drain is not held open by a new turn", async () => {
+    let sends = 0;
+    const core = {
+      isDraining: () => true,
+      host: {
+        send: async () => {
+          sends++;
+        },
+      },
+    } as unknown as RunnerCore;
+    await expect(executeCommand(core, sendCmd("s1"), {})).rejects.toMatchObject({
+      code: "draining",
+    });
+    expect(sends).toBe(0);
+  });
+
   it("runs the send through executeCommand's progress hook", async () => {
     const progress: Array<[string, number]> = [];
     const core = {
+      isDraining: () => false,
       host: {
         send: async (_cmd: unknown, onDequeued?: (step: string, waitedMs: number) => void) =>
           onDequeued?.("send", 42),
