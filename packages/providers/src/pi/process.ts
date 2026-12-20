@@ -19,6 +19,8 @@ export interface PiProcessConfig {
   mcpConfigPath?: () => string | undefined;
   /** The role prompt (text, or a file path Pi reads), appended to Pi's own system prompt. */
   systemPrompt?: () => string | undefined;
+  /** The session file to resume (`--session`), read each time Pi starts. */
+  resumeToken?: () => string | undefined;
   /** Time Pi gets to start and load the gate before the session is refused. */
   startTimeoutMs?: number;
   /** The model the session runs (`<provider>/<model>`); absent leaves Pi's own. */
@@ -193,7 +195,8 @@ export class PiProcess {
       else args.push("--model", chosen);
     }
     if (this.opts.effort) args.push("--thinking", this.opts.effort);
-    if (this.opts.resumeToken) args.push("--session", this.opts.resumeToken);
+    const resumeToken = this.config.resumeToken?.() ?? this.opts.resumeToken;
+    if (resumeToken) args.push("--session", resumeToken);
     return args;
   }
 }

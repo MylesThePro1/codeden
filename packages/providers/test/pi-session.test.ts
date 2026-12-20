@@ -453,6 +453,42 @@ describe("Pi sessions", () => {
     expect(session.resumeToken()).toBe(token);
   });
 
+  it("resumes the live session file and reports its token after Pi exits mid-turn", async () => {
+    const crash = [
+      { event: { type: "message_start", message: { role: "assistant", content: [] } } },
+      { exit: 3 },
+    ];
+    const { session, reader } = await open(crash, {
+      env: { FAKE_PI_SESSION_PER_PROCESS: "1" },
+    });
+    const first = session.resumeToken();
+    expect(first).toMatch(/^\/tmp\/codeden-pi\/fake-session-\d+\.jsonl$/);
+    expect(argv()).not.toContain("--session");
+
+    await session.send({ text: "First", attachments: [] });
+    const firstEnd = await reader.until(isTurnEnd);
+    expect(firstEnd).toMatchObject({ type: "turn.failed", error: { code: "provider_exited" } });
+
+    const from = reader.all.length;
+    await session.send({ text: "Second", attachments: [] });
+    const secondEnd = await reader.until(isTurnEnd);
+    expect(secondEnd).toMatchObject({ type: "turn.failed", error: { code: "provider_exited" } });
+
+    expect(argv()).toContain("--session");
+    expect(argv()[argv().indexOf("--session") + 1]).toBe(first);
+    expect(received("get_state")).toHaveLength(2);
+    const files = logged().flatMap((entry) =>
+      typeof entry.sessionFile === "string" ? [entry.sessionFile] : [],
+    );
+    expect(files).toHaveLength(2);
+    expect(files[0]).toBe(first);
+    expect(files[1]).not.toBe(first);
+    expect(session.resumeToken()).toBe(files[1]);
+    expect(reader.all.slice(from)).toContainEqual(
+      expect.objectContaining({ type: "session.updated", resumeToken: files[1] }),
+    );
+  });
+
   it("refuses a command Pi will not accept, as a failed turn", async () => {
     const { session, reader } = await open(answerTurn(), { env: { FAKE_PI_FAIL_PROMPT: "1" } });
     await session.send({ text: "Hi", attachments: [] });
