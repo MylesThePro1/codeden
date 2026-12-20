@@ -73,17 +73,31 @@ export function isStricter(base, head) {
   return false;
 }
 
+/** True when two normalized verdicts differ in any field that affects what runs. */
+function verdictsChanged(base, head) {
+  return (
+    base.risky !== head.risky ||
+    base.action !== head.action ||
+    base.readOnlyRefuses !== head.readOnlyRefuses ||
+    base.asksEverywhere !== head.asksEverywhere ||
+    base.asksAtFull !== head.asksAtFull ||
+    base.fullAllows !== head.fullAllows
+  );
+}
+
 /**
  * Compare the two runs of the same table. Rows are `{ id, input, risk }` or `{ id, input,
  * error }`. An allowance `{ caseId, input, reason }` excuses one looser case when both the id
- * and the input match; one that excuses nothing is stale and fails too, so an allowance is
- * removed (or updated) with the code that no longer needs it.
+ * and the input match. An allowance is stale only when the case's verdict changed in this diff
+ * but it no longer excuses a loosening, or when it has no reason; an unchanged case leaves its
+ * allowance alone (unused for this diff, not stale) so merged allowances don't go red forever.
  */
 export function compareVerdicts(baseRows, headRows, allowances = []) {
   const headById = new Map(headRows.map((row) => [row.id, row]));
   const looser = [];
   const stricter = [];
   const problems = [];
+  const caseById = new Map();
   for (const baseRow of baseRows) {
     const headRow = headById.get(baseRow.id);
     if (!headRow) {
@@ -98,6 +112,7 @@ export function compareVerdicts(baseRows, headRows, allowances = []) {
     }
     const base = verdictOf(baseRow.risk);
     const head = verdictOf(headRow.risk);
+    caseById.set(baseRow.id, { base, head });
     if (isLooser(base, head)) looser.push({ id: baseRow.id, input: baseRow.input, base, head });
     else if (isStricter(base, head))
       stricter.push({ id: baseRow.id, input: baseRow.input, base, head });
@@ -115,6 +130,8 @@ export function compareVerdicts(baseRows, headRows, allowances = []) {
       (one, at) => !used.has(at) && one.id === entry.caseId && one.input === entry.input,
     );
     if (index === -1) {
+      const info = caseById.get(entry.caseId);
+      if (info && !verdictsChanged(info.base, info.head)) continue;
       staleAllowances.push({ ...entry, why: "it matches no looser case" });
       continue;
     }
