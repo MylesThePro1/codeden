@@ -42,13 +42,16 @@ export function StartComposer({
   const t = useT();
   const key = roleDraftKey(role, projectId);
   const draft = useComposerStore((s) => getDraft(s, key));
-  const { setText, clear } = useComposerStore.getState();
-  // The input is captured at submit time: `onMutate` clears the draft before `mutationFn` runs.
+  const { releaseDraft, restoreDraft, setText, takeDraft } = useComposerStore.getState();
+  // The draft leaves the composer at submit time, but its attachment previews are only
+  // released once the send succeeds: a failed send puts the whole draft back.
   const send = useMutation({
     mutationFn: (input: UserInputInit) => client.orchestration.send(role, projectId, input),
-    onMutate: () => clear(key),
-    onError: (e, input) => {
-      setText(key, input.text);
+    onMutate: () => ({ draft: takeDraft(key) }),
+    onSuccess: (_d, _input, context) => releaseDraft(context.draft),
+    onError: (e, input, context) => {
+      if (context) restoreDraft(key, context.draft);
+      else setText(key, input.text);
       toast.error("Message not sent", { description: e.message });
     },
   });

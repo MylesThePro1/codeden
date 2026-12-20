@@ -50,6 +50,12 @@ interface ComposerState {
   addAttachments: (sessionId: string, items: ComposerAttachment[]) => void;
   removeAttachment: (sessionId: string, id: string) => void;
   clear: (sessionId: string) => void;
+  /** Take the draft out for a send: its previews stay until the send succeeds. */
+  takeDraft: (sessionId: string) => Draft;
+  /** Put a taken draft back after a failed send, above anything typed since. */
+  restoreDraft: (sessionId: string, draft: Draft) => void;
+  /** Let go of a taken draft's previews once its send succeeded. */
+  releaseDraft: (draft: Draft) => void;
   setOptions: (sessionId: string, options: Partial<TurnOptions>, fallback: TurnOptions) => void;
   focus: () => void;
 }
@@ -88,7 +94,7 @@ function releasePreviews(attachments: ComposerAttachment[]): void {
 /** Composer drafts and per-session turn options (provider, model, effort, autonomy). */
 export const useComposerStore = create<ComposerState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       drafts: {},
       options: {},
       focusToken: 0,
@@ -122,6 +128,25 @@ export const useComposerStore = create<ComposerState>()(
           releasePreviews(getDraft(s, sessionId).attachments);
           return { drafts: { ...s.drafts, [sessionId]: empty } };
         }),
+      takeDraft: (sessionId) => {
+        const draft = getDraft(get(), sessionId);
+        set((s) => ({ drafts: { ...s.drafts, [sessionId]: empty } }));
+        return draft;
+      },
+      restoreDraft: (sessionId, draft) =>
+        set((s) => {
+          const current = getDraft(s, sessionId);
+          return {
+            drafts: {
+              ...s.drafts,
+              [sessionId]: {
+                text: [draft.text, current.text].filter(Boolean).join("\n\n"),
+                attachments: [...draft.attachments, ...current.attachments],
+              },
+            },
+          };
+        }),
+      releaseDraft: (draft) => releasePreviews(draft.attachments),
       setOptions: (sessionId, options, fallback) =>
         set((s) => ({
           options: {
