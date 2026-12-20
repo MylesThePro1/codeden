@@ -108,6 +108,7 @@ export * from "./slash-commands";
 export * from "./start-budget";
 export * from "./subagent";
 export * from "./system-usage";
+export * from "./tech-debt";
 export * from "./terminal-run";
 export * from "./theme";
 export * from "./token-saver";

@@ -26,6 +26,7 @@ import {
 } from "../services/github/projection";
 import { applyOrchestrationProjection } from "../services/orchestration/projection";
 import { indexUnfinishedItems } from "../services/search/index-writer";
+import { applyTechDebtProjection, resetTechDebtProjection } from "../services/tech-debt/projection";
 import { applyUsageReport } from "../services/usage/ledger";
 import { applyMutations, DbProjectionReader, derivedEvents, type Tx } from "./projection-db";
 import { reduceAgentEvent } from "./reducer/agent";
@@ -54,7 +55,10 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
         .where(eq(projects.id, project.id))
         .get();
       // Another repository behind the project: its old issues and PRs don't belong to it.
-      if (githubRepoChanged(before, project)) resetGithubProjection(tx, project.id);
+      if (githubRepoChanged(before, project)) {
+        resetGithubProjection(tx, project.id);
+        resetTechDebtProjection(tx, project.id);
+      }
       const row = projectToRow(project);
       tx.insert(projects).values(row).onConflictDoUpdate({ target: projects.id, set: row }).run();
       return [];
@@ -169,6 +173,10 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "merge_fix.updated":
       // No table: the latest merge_fix.updated event per PR is its projection, read back from
       // the log (MergeFixService), so replaying the log needs nothing here either.
+      return [];
+    case "tech_debt.imported":
+    case "tech_debt.finding_updated":
+      applyTechDebtProjection(tx, e);
       return [];
     case "factory.loop.updated":
     case "factory.item.updated":

@@ -3,10 +3,12 @@ import {
   GithubCommentRequest,
   GithubLabelRequest,
   GithubListQuery,
+  ImportTechDebtRequest,
   MergePrRequest,
   SendWorkQueueItemToPmRequest,
   StartWorkQueueFactoryItemRequest,
   TriageIssueRequest,
+  UpdateTechDebtFindingRequest,
   WorkQueueQuery,
 } from "@codeden/contracts";
 import { Hono } from "hono";
@@ -20,9 +22,19 @@ function issueNumber(raw: string): number {
   return n;
 }
 
-/** `/api/projects/:id/github/*`: synced issues and PRs, issue actions, sync now (§9). */
+/**
+ * `/api/projects/:id/github/*`: synced issues and PRs, issue actions, sync now (§9), and the
+ * project's tech debt view with its checklist import and finding states (#201).
+ */
 export function projectGithubRoutes(s: AppServices) {
   return new Hono()
+    .get("/:id/tech-debt", (c) => c.json(s.techDebt.view(c.req.param("id"))))
+    .post("/:id/tech-debt/import", jsonBody(ImportTechDebtRequest), (c) =>
+      c.json(s.techDebt.importFromIssue(c.req.param("id"), c.req.valid("json").issueNumber)),
+    )
+    .patch("/:id/tech-debt/findings", jsonBody(UpdateTechDebtFindingRequest), (c) =>
+      c.json(s.techDebt.setFindingState(c.req.param("id"), c.req.valid("json"))),
+    )
     .get("/:id/github/issues", queryOf(GithubListQuery), async (c) => {
       const q = c.req.valid("query");
       return c.json(await s.github.issuesResponse(c.req.param("id"), q.state, q.limit));

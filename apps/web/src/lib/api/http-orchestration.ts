@@ -15,6 +15,7 @@ import {
   GithubSyncStatus,
   GroupMemoryEntriesResponse,
   GroupMemoryEntry,
+  ImportTechDebtResponse,
   IncomeGoalProgress,
   MergePrResponse,
   Notice,
@@ -35,6 +36,8 @@ import {
   SessionGithubResponse,
   StartFreshRoleResponse,
   StartWorkQueueFactoryItemResponse,
+  TechDebtFinding,
+  TechDebtView,
   TriageIssueResult,
   WorkQueueResponse,
 } from "@codeden/contracts";
@@ -207,6 +210,13 @@ export function httpGithubApi(http: Fetcher): GithubApi {
     session: (id) => get(`/sessions/${enc(id)}/github`, (v) => SessionGithubResponse.parse(v)),
     triage: (id, number, req) =>
       post(`${project(id)}/issues/${number}/triage`, req, (v) => TriageIssueResult.parse(v)),
+    techDebt: (id) => get(`${project(id)}/tech-debt`, (v) => TechDebtView.parse(v)),
+    importTechDebt: (id, issueNumber) =>
+      post(`${project(id)}/tech-debt/import`, { issueNumber }, (v) =>
+        ImportTechDebtResponse.parse(v),
+      ),
+    setTechDebtFindingState: (id, req) =>
+      http.call("PATCH", `${project(id)}/tech-debt/findings`, req, (v) => TechDebtFinding.parse(v)),
   };
 }
 
