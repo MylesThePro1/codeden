@@ -100,9 +100,7 @@ async function hazard(
   if (ignored.unknown.length > 0 && cleanup.teardown.length === 0) {
     return {
       code: "ignored_files",
-      message:
-        `Ignored files outside known build directories: ${names(ignored.unknown)}. ` +
-        "Declare them under cleanup.disposable (or add cleanup.teardown) in .codeden/project.json if they can be deleted with the worktree, or move them out.",
+      message: `Ignored files that may exist only here: ${names(ignored.unknown)}`,
     };
   }
   return null;
@@ -204,6 +202,27 @@ async function drift(
     },
   };
 }
+/**
+ * The checkout's folder is already gone, so nothing in it can be lost and the release only
+ * drops Git's record of it. The branch tip is pinned as for a clean release, so the task can
+ * still be restored from it.
+ */
+async function missingCheckout(cmd: Inspect, empty: Result): Promise<Result> {
+  const { repoPath: repo, branch, sessionId: id } = cmd;
+  const result: Result = { ...empty, missing: true };
+  if (!branch) return result;
+  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+    okCodes: [0, 1],
+  });
+  const head = tip.code === 0 ? tip.stdout.toString().trim() : "";
+  if (!head) return result;
+  Object.assign(result, { head, branch });
+  if (!cmd.reserve) return result;
+  const recovery: RecoveryPoint = { head, branch };
+  await pin(repo, id, head);
+  await verify(repo, id, recovery);
+  return { ...result, recovery };
+}
 export async function inspectWorkspace(
   cmd: Inspect,
   home: string,
@@ -239,10 +258,16 @@ export async function inspectWorkspace(
     return result;
   }
   const info = await worktreeState(repo, path);
-  if (info.state === "missing") return blocked("Checkout is missing", "path");
+  // The managed root this checkout lives under. A missing one (an unmounted drive, a moved
+  // CodeDen home) must never be read as "the checkout is gone, release it".
+  const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
+  if (info.state === "missing") {
+    if (info.locked) return blocked("Unverified, nested or locked checkout", "path");
+    if (!existsSync(root)) return blocked("CodeDen storage is unavailable", "path");
+    return missingCheckout(cmd, result);
+  }
   if (info.state !== "registered" || info.containsOther || info.locked)
     return blocked("Unverified, nested or locked checkout", "path");
-  const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (
     (await lstat(path)).isSymbolicLink() ||
     relative(await realpath(root), await realpath(path)) !== relative(resolve(root), resolve(path))
