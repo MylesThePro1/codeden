@@ -10,7 +10,7 @@ import type { Db } from "../db/client";
 import { runnerState } from "../db/schema";
 import { derivedEvents } from "./projection-db";
 import { reduceProcessEvent } from "./reducer/process";
-import type { ProjectionReader } from "./reducer/types";
+import type { Mutation, ProjectionReader } from "./reducer/types";
 import type { EventStore } from "./store";
 
 /**
@@ -27,8 +27,20 @@ export function runnerEventToNewEvents(
   switch (event.kind) {
     case "agent":
       return [agentEventToNewEvent(event.sessionId, event.event)];
-    case "session.process":
-      return derivedEvents(reduceProcessEvent(reader, event, msg.seq, msg.ts));
+    case "session.process": {
+      const mutations = reduceProcessEvent(reader, event, msg.seq, msg.ts);
+      const itemEvents = mutations
+        .filter((m): m is Extract<Mutation, { type: "item" }> => m.type === "item")
+        .map((m) =>
+          agentEventToNewEvent(event.sessionId, {
+            type: "item.updated",
+            threadId: m.record.threadId,
+            turnId: m.record.turnId,
+            item: m.record.item,
+          }),
+        );
+      return [...itemEvents, ...derivedEvents(mutations)];
+    }
     case "workspace.setup":
       if (!reader.getSession(event.sessionId)) return [];
       return [
