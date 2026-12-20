@@ -290,6 +290,6 @@ export function daySpend(
   limits: FactoryLimits,
 ): { usd: number; tokens: number } {
   if (limits.budgetScope === "project") return ctx.usage.spendSince(day, projectId);
-  const ids = new Set(ctx.sessions.list(projectId).map((s) => s.id));
+  const ids = new Set(ctx.sessions.budgetSessionIds(projectId));
   return ctx.usage.spendSince(day, projectId, ids);
 }
