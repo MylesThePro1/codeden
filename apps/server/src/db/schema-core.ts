@@ -151,6 +151,10 @@ export const sessions = sqliteTable(
     endedAt: text("ended_at"),
     archivedAt: text("archived_at"),
     worktreeRemovedAt: text("worktree_removed_at"),
+    /** Pinned in the sidebar (`Session.pinned`, #266); off unless the user pinned it. */
+    pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
+    /** Hidden from the sidebar until this time (`Session.snoozedUntil`, #266). */
+    snoozedUntil: text("snoozed_until"),
     boxIdentity: text("box_identity", { enum: ["subscription", "delegated"] }),
     workspace: json<WorkspaceState>("workspace"),
     /** The session this one was forked from, and the checkpoint its worktree started at. */

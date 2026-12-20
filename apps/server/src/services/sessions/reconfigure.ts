@@ -50,8 +50,8 @@ function setPending(repo: SessionRepo, id: string, change: Partial<PendingConfig
 }
 
 /**
- * `PATCH /api/sessions/:id`: update model, effort, autonomy, plan mode, the PR watch, the
- * checks loop or title. Every change
+ * `PATCH /api/sessions/:id`: update model, effort, autonomy, plan mode, the PR watch, pin or
+ * snooze, the checks loop or title. Every change
  * is saved on the session (`session.updated`), so it survives a restart and later starts and
  * resumes use it.
  * - Model and effort are remembered as pending and applied right before the next turn
@@ -78,6 +78,8 @@ export async function updateSession(
     ...(req.autonomy !== undefined ? { autonomy: req.autonomy } : {}),
     ...(req.planMode !== undefined ? { planMode: req.planMode } : {}),
     ...(req.prWatch !== undefined ? { prWatch: req.prWatch } : {}),
+    ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+    ...(req.snoozedUntil !== undefined ? { snoozedUntil: req.snoozedUntil } : {}),
     // The loop setting only: the frozen commands never change (§9 Project checks).
     ...((req.untilChecksPass !== undefined || req.checkRounds !== undefined) && s.checks
       ? { checks: withLoopSetting(s.checks, req) }

@@ -73,6 +73,10 @@ export function useHandoffSession(session: Session) {
 export const canMakeAutomation = (session: Pick<Session, "role" | "projectId">) =>
   session.role === "agent" && session.projectId !== null;
 
+/** Whether a session is hidden by a snooze that has not expired yet. */
+export const isSessionSnoozed = (session: Pick<Session, "snoozedUntil">, now = Date.now()) =>
+  typeof session.snoozedUntil === "string" && Date.parse(session.snoozedUntil) > now;
+
 /** A link to the session in this CodeDen (no token: the browser's cookie signs it in). */
 export const sessionLink = (sessionId: string, origin = window.location.origin) =>
   `${origin}/sessions/${encodeURIComponent(sessionId)}`;
@@ -309,6 +313,15 @@ export function useSessionActions(session: Session) {
     },
     onError: (error) => toast.error("Couldn't export the session", { description: message(error) }),
   });
+  const setPinned = useMutation({
+    mutationFn: (pinned: boolean) => client.updateSession(session.id, { pinned }),
+    onError,
+  });
+  const setSnoozed = useMutation({
+    mutationFn: (snoozedUntil: string | null) => client.updateSession(session.id, { snoozedUntil }),
+    onSuccess: (_result, until) => toast.success(until ? "Session snoozed" : "Session unsnoozed"),
+    onError,
+  });
   const fork = useForkSession(session);
   const setHandoff = useUiStore((s) => s.setHandoff);
   const blocked = useHandoffBlocked(session);
@@ -323,6 +336,10 @@ export function useSessionActions(session: Session) {
       const next = title.trim().slice(0, 200);
       if (next && next !== (session.title ?? session.purpose)) rename.mutate(next);
     },
+    pinned: session.pinned ?? false,
+    togglePin: () => setPinned.mutate(!(session.pinned ?? false)),
+    snoozedUntil: session.snoozedUntil ?? null,
+    snooze: (until: string | null) => setSnoozed.mutate(until),
     copyLink: async () => {
       await copyWithFeedback(sessionLink(session.id), "Link copied");
     },

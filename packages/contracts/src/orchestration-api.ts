@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { StartSessionRequest, StartSessionResponse } from "./api";
 import { CheckRounds } from "./checks";
-import { AutonomyLevel, Id, ModelSpeed, ReasoningEffort } from "./common";
+import { AutonomyLevel, Id, ModelSpeed, ReasoningEffort, Timestamp } from "./common";
 import { InboxItemStatus } from "./entities/inbox";
 import { Session } from "./entities/session";
 import { UnpushedWork } from "./execution";
@@ -115,6 +115,10 @@ export const UpdateSessionRequest = z
      * agent then takes still needs its usual approvals.
      */
     prWatch: z.boolean().optional(),
+    /** Pin the session in the sidebar (pinned sessions sort first). */
+    pinned: z.boolean().optional(),
+    /** Hide the session from the sidebar and quiet it until this time. Null clears the snooze. */
+    snoozedUntil: Timestamp.nullable().optional(),
     /**
      * Keep going until checks pass (§9 Project checks), from the next turn's end. Only for a
      * session with frozen checks (`Session.checks`); the commands themselves never change.
@@ -140,6 +144,8 @@ export const UpdateSessionRequest = z
       r.autonomy !== undefined ||
       r.planMode !== undefined ||
       r.prWatch !== undefined ||
+      r.pinned !== undefined ||
+      r.snoozedUntil !== undefined ||
       r.untilChecksPass !== undefined ||
       r.checkRounds !== undefined ||
       r.goal !== undefined ||
