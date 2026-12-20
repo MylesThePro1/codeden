@@ -88,6 +88,24 @@ async function acquireFileLock(dir: string, opts: LockOptions): Promise<LockHand
 /** In-process queues per lock, so two tasks of this runner never wait on each other's file. */
 const tails = new Map<string, Promise<void>>();
 
+/** Wait for `previous`, but not forever: a hung holder must not hang every later session. */
+async function waitFor(previous: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      previous,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("waiting for an install cache lock timed out")),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Run `fn` holding both the in-process and the on-disk lock for `dir`. */
 export async function withLock<T>(
   dir: string,
@@ -102,8 +120,8 @@ export async function withLock<T>(
   });
   const tail = previous.then(() => gate);
   tails.set(key, tail);
-  await previous;
   try {
+    await waitFor(previous, opts.timeoutMs ?? 5 * 60_000);
     const lock = await acquireFileLock(dir, opts);
     try {
       return await fn();
