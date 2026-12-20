@@ -17,6 +17,7 @@ import { browserMouse } from "./browser-mouse";
 import { browserScreenshot } from "./browser-screenshot";
 import { browserSelect } from "./browser-select";
 import { browserUpload } from "./browser-upload";
+import { delegateChildren, getDelegateChildren, listDelegateChildren } from "./delegate-children";
 import { delegateTask } from "./delegate-task";
 import { factoryTools } from "./factory";
 import { finish } from "./finish";
@@ -42,6 +43,9 @@ export const allTools: AnyServerTool[] = [
   backgroundPoll,
   backgroundStop,
   delegateTask,
+  listDelegateChildren,
+  getDelegateChildren,
+  delegateChildren,
   browserNavigate,
   browserSnapshot,
   browserClick,
