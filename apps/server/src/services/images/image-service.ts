@@ -214,7 +214,7 @@ export class ImageService {
     const references =
       remote && staging
         ? await stageReferences(remote, staging, req.referenceImages ?? [], MAX_ATTACHMENT_BYTES)
-        : (req.referenceImages ?? []).map((p) => this.referencePath(cwd as string, p));
+        : (req.referenceImages ?? []).map((p) => this.referencePath(cwd as string, p, session));
     if (references.length > 0 && !engine.capabilities.referenceImages) {
       throw badRequest(`${engine.label} does not accept reference images`);
     }
@@ -344,22 +344,32 @@ export class ImageService {
     }
   }
 
-  private referencePath(cwd: string, path: string): string {
+  private referencePath(cwd: string, path: string, session: Session): string {
     const absolute = resolve(cwd, path);
-    if (!existsSync(absolute) || !statSync(absolute).isFile()) {
-      throw badRequest(`Reference image not found: ${path}`, "reference_not_found");
-    }
-    const real = realpathSync(absolute);
-    const roots = [cwd, tmpdir(), this.deps.artifacts.rootDir]
+    const real =
+      existsSync(absolute) && statSync(absolute).isFile() ? realpathSync(absolute) : null;
+    const roots = [cwd, tmpdir(), this.deps.artifacts.sessionDir(session.id)]
       .filter(existsSync)
       .map((p) => realpathSync(p));
-    if (!roots.some((r) => isInside(r, real))) {
+    // A missing path is judged by its name, so an outside one is still refused as outside:
+    // the reply never says whether another session's file exists.
+    const allowed = real
+      ? roots.some((r) => isInside(r, real)) || this.projectSharedArtifact(real, session)
+      : roots.some((r) => isInside(r, absolute));
+    if (!allowed) {
       throw badRequest(
-        "Reference images must be inside your working directory, the temp folder or CodeDen's artifacts",
+        "Reference images must be inside your working directory, the temp folder or your own CodeDen artifacts",
         "reference_outside",
       );
     }
+    if (!real) throw badRequest(`Reference image not found: ${path}`, "reference_not_found");
     return real;
+  }
+
+  /** A stored artifact of no session, shared by the session's project (`shared/`). */
+  private projectSharedArtifact(file: string, session: Session): boolean {
+    const artifact = this.deps.artifacts.artifactForFile(file);
+    return artifact?.sessionId === null && artifact.projectId === session.projectId;
   }
 }
 
