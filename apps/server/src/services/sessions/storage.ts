@@ -243,6 +243,9 @@ export class StorageService {
       if (check.blocker) {
         row.state = "blocked";
         row.reason = check.blocker;
+      } else if (check.missing) {
+        row.state = "ready";
+        row.reason = "Folder already gone";
       } else if (check.changes) {
         row.state = "changes";
         row.reason = "Local changes need review";
