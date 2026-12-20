@@ -21,6 +21,7 @@ import { errorMessage } from "../errors";
 import type { RunnerPort } from "../runner-port";
 import { duration } from "./checks";
 import type { SessionRepo } from "./repo";
+import { checkTerminalRun } from "./terminal-run-guard.fork";
 
 const RUNNER_TIMEOUT_MS = 30_000;
 /** Session statuses a completion never wakes: the session is over, or being ended. */
@@ -41,6 +42,8 @@ export interface BackgroundCommandsDeps {
   globalLimit: () => number;
   /** Stores the full log of a command whose output outgrew the transcript tail. */
   artifacts: Pick<ArtifactService, "save">;
+  /** CodeDen's home, for the risk classifier (secrets/credential paths). */
+  codedenHome: string;
   log?: (message: string) => void;
 }
 
@@ -130,6 +133,16 @@ export class BackgroundCommands {
     req: { command: string; label?: string; timeoutMs?: number },
   ): Promise<BackgroundCommand> {
     const session = this.deps.repo.get(sessionId);
+    const check = checkTerminalRun(session, req.command, this.deps.codedenHome);
+    if (check.decision === "deny") {
+      throw new Error(check.reason ?? "Background command not allowed in this session");
+    }
+    // Risky but the session never asks (unrestricted): pre-approved, like any other command.
+    if (check.decision === "ask" && session.autonomy !== "unrestricted") {
+      throw new Error(
+        `Background command needs approval and cannot run unattended: ${check.reason ?? "risky command"}`,
+      );
+    }
     const limit = this.limit(sessionId);
     if (this.running(sessionId) >= limit) {
       throw new Error(
