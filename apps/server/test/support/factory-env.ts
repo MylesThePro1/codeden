@@ -244,6 +244,7 @@ export function createFactoryEnv(
         projectId: req.projectId,
         role: "agent",
         startedBy: req.startedBy,
+        parentSessionId: req.parentSessionId ?? null,
         purpose: req.purpose ?? "work",
         workKey: req.workKey ?? "request:work",
         scope: { projectId: req.projectId, ...req.scope },
@@ -380,6 +381,17 @@ export function createFactoryEnv(
       usage: {
         spendSince: (_day: string, _projectId?: string, ids?: ReadonlySet<string>) => {
           env.spendFilters.push(ids ? [...ids] : null);
+          if (env.ledger.length > 0) {
+            const rows = env.ledger.filter((t) => !ids || ids.has(t.sessionId));
+            return {
+              usd: rows.reduce((s, t) => s + t.costUsd, 0),
+              tokens: rows.reduce(
+                (s, t) =>
+                  s + t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
+                0,
+              ),
+            };
+          }
           return env.spend;
         },
         rateLimitWindows: () => env.rateLimits,

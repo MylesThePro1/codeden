@@ -119,6 +119,24 @@ export class FactorySessions {
     return this.deps.repo.list({ projectId, role: "agent" }).filter(isFactorySession);
   }
 
+  /** All agent sessions of a project, including delegate children, newest first. */
+  allAgents(projectId: string): Session[] {
+    return this.deps.repo.list({ projectId, role: "agent" });
+  }
+
+  /**
+   * Factory session ids plus their delegate children (one level): the spend that counts as this
+   * factory's work. Delegate children are started by an agent session (`startedBy: agent`) so
+   * `list()` (factory-started only) misses them (#385).
+   */
+  budgetSessionIds(projectId: string): string[] {
+    const ids = new Set(this.list(projectId).map((s) => s.id));
+    for (const s of this.allAgents(projectId)) {
+      if (s.parentSessionId && ids.has(s.parentSessionId)) ids.add(s.id);
+    }
+    return [...ids];
+  }
+
   /**
    * Factory sessions holding a slot (`maxConcurrentSessions`) right now: working or about to
    * (`isActiveSession`), leaving out `except` (a session's own slot).
