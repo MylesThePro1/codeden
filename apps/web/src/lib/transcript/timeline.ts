@@ -1,5 +1,5 @@
 import type { FollowupSuggestion, Item, ItemOf, ToolCallItem, ToolKind } from "@codeden/contracts";
-import type { TranscriptState, TurnState } from "./reducer";
+import type { ItemEntry, ThreadState, TranscriptState, TurnState } from "./reducer";
 import { threadItems } from "./reducer";
 
 /** One work entry inside a work group: a tool call or a reasoning block. */
@@ -50,20 +50,58 @@ function isWork(item: Item): item is WorkStep {
   return item.kind === "tool_call" || item.kind === "reasoning" || item.kind === "hook_run";
 }
 
-/**
- * Turn an ordered list of items into display rows:
- * - consecutive tool calls and reasoning in the same turn collapse into one work group, with
- *   the hook runs between them (so a hook around every tool call doesn't split the group);
- * - a hook run that failed or blocked gets a row of its own;
- * - plans, todos, approvals, questions, subagents, notices and errors become cards;
- * - follow-ups are not rows (they render as chips above the composer);
- * - a finished turn gets a slim footer, the running turn a "working" row.
- */
-export function buildTimeline(state: TranscriptState, threadId: string): TimelineRow[] {
-  const entries = threadItems(state, threadId);
+interface SegmentRows {
+  turn: TurnState;
+  latest: boolean;
+  rows: TimelineRow[];
+}
+
+const segmentRowsCache = new WeakMap<Segment, SegmentRows>();
+
+interface Segment {
+  turnId: string;
+  itemIds: string[];
+  /** Last segment for this turn (a late item can split a turn into segments). */
+  last: boolean;
+}
+
+interface ThreadCache {
+  segments: Segment[];
+}
+
+const threadCache = new WeakMap<ThreadState, ThreadCache>();
+
+function segmentsFor(state: TranscriptState, thread: ThreadState): Segment[] {
+  const cached = threadCache.get(thread);
+  if (cached) return cached.segments;
+  const entries = threadItems(state, thread.id);
+  const segs: Segment[] = [];
+  for (const entry of entries) {
+    if (entry.item.kind === "followups") continue;
+    const last = segs.at(-1);
+    if (last && last.turnId === entry.turnId) last.itemIds.push(entry.item.id);
+    else segs.push({ turnId: entry.turnId, itemIds: [entry.item.id], last: false });
+  }
+  const seen = new Set<string>();
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const seg = segs[i];
+    if (!seg || seen.has(seg.turnId)) continue;
+    seen.add(seg.turnId);
+    seg.last = true;
+  }
+  threadCache.set(thread, { segments: segs });
+  return segs;
+}
+
+function buildTurnRows(
+  entries: ItemEntry[],
+  turn: TurnState,
+  latest: boolean,
+  emitEnd: boolean,
+): TimelineRow[] {
   const rows: TimelineRow[] = [];
   let group: { turnId: string; entries: WorkStep[]; firstId: string } | null = null;
-  const filesByTurn = new Map<string, Set<string>>();
+  const files = new Set<string>();
 
   const flush = () => {
     if (!group) return;
@@ -78,43 +116,10 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
     group = null;
   };
 
-  const lastTurnRows = (turnId: string | null) => {
-    if (!turnId) return;
-    const turn = state.turns[turnId];
-    if (!turn) return;
-    if (turn.status === "running") {
-      rows.push({ key: `working:${turnId}`, type: "working", turn });
-      return;
-    }
-    const duration =
-      turn.completedAt && turn.startedAt
-        ? Date.parse(turn.completedAt) - Date.parse(turn.startedAt)
-        : null;
-    rows.push({
-      key: `end:${turnId}`,
-      type: "turn-end",
-      turn,
-      filesChanged: filesByTurn.get(turnId)?.size ?? 0,
-      durationMs: duration,
-      latest: state.threads[threadId]?.turnIds.at(-1) === turnId,
-    });
-  };
-
-  let currentTurn: string | null = null;
   for (const entry of entries) {
     const { item, turnId } = entry;
-    // Follow-ups are no rows, and the server's own suggestions for a turn can arrive after the
-    // next turn began, so they must not split that turn in two.
-    if (item.kind === "followups") continue;
-    if (currentTurn !== null && turnId !== currentTurn) {
-      flush();
-      lastTurnRows(currentTurn);
-    }
-    currentTurn = turnId;
     if (item.kind === "tool_call" && item.toolKind === "file_edit") {
-      const set = filesByTurn.get(turnId) ?? new Set<string>();
-      for (const c of item.changes) set.add(c.path);
-      filesByTurn.set(turnId, set);
+      for (const c of item.changes) files.add(c.path);
     }
     if (item.kind === "hook_run" && hookStandsOut(item)) {
       flush();
@@ -142,7 +147,59 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
     else if (CARD_KINDS.has(item.kind)) rows.push({ key: item.id, type: "card", item });
   }
   flush();
-  lastTurnRows(currentTurn);
+  if (emitEnd) {
+    if (turn.status === "running") {
+      rows.push({ key: `working:${turn.id}`, type: "working", turn });
+    } else {
+      const duration =
+        turn.completedAt && turn.startedAt
+          ? Date.parse(turn.completedAt) - Date.parse(turn.startedAt)
+          : null;
+      rows.push({
+        key: `end:${turn.id}`,
+        type: "turn-end",
+        turn,
+        filesChanged: files.size,
+        durationMs: duration,
+        latest,
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Turn an ordered list of items into display rows:
+ * - consecutive tool calls and reasoning in the same turn collapse into one work group, with
+ *   the hook runs between them (so a hook around every tool call doesn't split the group);
+ * - a hook run that failed or blocked gets a row of its own;
+ * - plans, todos, approvals, questions, subagents, notices and errors become cards;
+ * - follow-ups are not rows (they render as chips above the composer);
+ * - a finished turn gets a slim footer, the running turn a "working" row.
+ */
+export function buildTimeline(state: TranscriptState, threadId: string): TimelineRow[] {
+  const thread = state.threads[threadId];
+  if (!thread) return [];
+  const segs = segmentsFor(state, thread);
+  const lastTurnId = thread.turnIds.at(-1);
+  const rows: TimelineRow[] = [];
+  for (const seg of segs) {
+    const turn = state.turns[seg.turnId];
+    if (!turn) continue;
+    const latest = seg.turnId === lastTurnId;
+    const cached = segmentRowsCache.get(seg);
+    if (cached && cached.turn === turn && cached.latest === latest) {
+      rows.push(...cached.rows);
+      continue;
+    }
+    const entries = seg.itemIds.flatMap((id) => {
+      const entry = state.items[id];
+      return entry ? [entry] : [];
+    });
+    const built = buildTurnRows(entries, turn, latest, seg.last);
+    segmentRowsCache.set(seg, { turn, latest, rows: built });
+    rows.push(...built);
+  }
   return rows;
 }
 
