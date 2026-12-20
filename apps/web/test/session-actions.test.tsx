@@ -2,6 +2,7 @@ import type { ArchiveSessionResponse, Session } from "@codeden/contracts";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
+import { splitAgentSessions } from "@/components/shell/sidebar/project-group";
 import type { RowMenuAction, RowMenuEntry } from "@/components/shell/sidebar/row-menu";
 import { sessionMenuEntries } from "@/components/shell/sidebar/session-menu";
 import { forkableTurn } from "@/components/thread/fork-from-here";
@@ -532,6 +533,10 @@ describe("session row menu", () => {
     copyLink: vi.fn(async () => {}),
     copyMarkdown: vi.fn(),
     downloadMarkdown: vi.fn(),
+    pinned: false,
+    togglePin: vi.fn(),
+    snoozedUntil: null,
+    snooze: vi.fn(),
     canMakeAutomation: true,
     makeAutomation: vi.fn(),
     canStop: false,
@@ -551,31 +556,60 @@ describe("session row menu", () => {
     ...patch,
   });
 
-  it("lists Open, Rename, Copy link, the Markdown exports, Stop while working, then Archive", () => {
-    expect(labels(sessionMenuEntries(fake({ canStop: true }), vi.fn()))).toEqual([
+  it("lists Open, Rename, Copy link, the Markdown exports, pin and snooze, then Archive", () => {
+    const noSnooze = [
       "Open",
       "Rename",
       "Copy link",
       "Copy as Markdown",
       "Download as Markdown",
+      "—",
+      "Pin",
+      "Snooze for 1 hour",
+      "Snooze until tomorrow",
+      "Snooze until…",
+    ];
+    expect(labels(sessionMenuEntries(fake({ canStop: true }), vi.fn(), vi.fn()))).toEqual([
+      ...noSnooze,
       "Stop",
       "—",
       "Archive",
     ]);
-    expect(labels(sessionMenuEntries(fake({}), vi.fn()))).toEqual([
-      "Open",
-      "Rename",
-      "Copy link",
-      "Copy as Markdown",
-      "Download as Markdown",
+    expect(labels(sessionMenuEntries(fake({}), vi.fn(), vi.fn()))).toEqual([
+      ...noSnooze,
       "—",
       "Archive",
     ]);
   });
 
+  it("offers Unpin and Unsnooze once pinned or snoozed", () => {
+    const actions = fake({ pinned: true, snoozedUntil: "2999-01-01T00:00:00.000Z" });
+    const entries = sessionMenuEntries(actions, vi.fn(), vi.fn());
+    expect(labels(entries)).toContain("Unpin");
+    expect(labels(entries)).toContain("Unsnooze");
+    expect(labels(entries)).not.toContain("Snooze for 1 hour");
+    action(entries, "Unpin")?.onSelect();
+    expect(actions.togglePin).toHaveBeenCalled();
+    action(entries, "Unsnooze")?.onSelect();
+    expect(actions.snooze).toHaveBeenCalledWith(null);
+  });
+
+  it("snoozes for an hour, until tomorrow, or until a custom time", () => {
+    const snooze = vi.fn();
+    const startSnooze = vi.fn();
+    const entries = sessionMenuEntries(fake({ snooze }), vi.fn(), startSnooze);
+    action(entries, "Snooze for 1 hour")?.onSelect();
+    const hour = Date.parse(snooze.mock.calls[0]?.[0] as string);
+    expect(hour).toBeGreaterThan(Date.now() + 59 * 60 * 1000);
+    action(entries, "Snooze until tomorrow")?.onSelect();
+    expect(Date.parse(snooze.mock.calls[1]?.[0] as string)).toBeGreaterThan(hour);
+    action(entries, "Snooze until…")?.onSelect();
+    expect(startSnooze).toHaveBeenCalled();
+  });
+
   it("copies and downloads the transcript as Markdown, saying secrets are redacted", () => {
     const actions = fake({});
-    const entries = sessionMenuEntries(actions, vi.fn());
+    const entries = sessionMenuEntries(actions, vi.fn(), vi.fn());
     action(entries, "Copy as Markdown")?.onSelect();
     expect(actions.copyMarkdown).toHaveBeenCalled();
     action(entries, "Download as Markdown")?.onSelect();
@@ -587,13 +621,40 @@ describe("session row menu", () => {
   it("offers Unarchive for archived sessions and keeps focus for Rename", () => {
     const actions = fake({ archived: true });
     const rename = vi.fn();
-    const entries = sessionMenuEntries(actions, rename);
+    const entries = sessionMenuEntries(actions, rename, vi.fn());
     action(entries, "Unarchive")?.onSelect();
     expect(actions.unarchive).toHaveBeenCalled();
     expect(action(entries, "Archive")).toBeUndefined();
     expect(action(entries, "Rename")?.keepFocus).toBe(true);
     action(entries, "Rename")?.onSelect();
     expect(rename).toHaveBeenCalled();
+  });
+});
+
+describe("sidebar pin and snooze", () => {
+  const now = Date.parse("2026-12-19T12:00:00.000Z");
+  const at = (id: string, patch: Partial<Session>) => ({ ...session("s-search"), id, ...patch });
+
+  it("sorts pinned sessions first and splits out unexpired snoozes", () => {
+    const pinned = at("pinned", {
+      pinned: true,
+      status: "idle",
+      updatedAt: "2026-12-19T09:00:00.000Z",
+    });
+    const fresh = at("fresh", { status: "idle", updatedAt: "2026-12-19T11:59:00.000Z" });
+    const later = at("later", {
+      status: "idle",
+      updatedAt: "2026-12-19T11:58:00.000Z",
+      snoozedUntil: "2026-12-19T13:00:00.000Z",
+    });
+    const expired = at("expired", {
+      status: "idle",
+      updatedAt: "2026-12-19T11:00:00.000Z",
+      snoozedUntil: "2026-12-19T11:30:00.000Z",
+    });
+    const { agents, snoozed } = splitAgentSessions([fresh, later, expired, pinned], now);
+    expect(agents.map((s) => s.id)).toEqual(["pinned", "fresh", "expired"]);
+    expect(snoozed.map((s) => s.id)).toEqual(["later"]);
   });
 });
 

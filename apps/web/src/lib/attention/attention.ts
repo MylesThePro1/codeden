@@ -1,4 +1,5 @@
 import type { EventEnvelope, InboxItem, Snapshot } from "@codeden/contracts";
+import { isSessionSnoozed } from "@/lib/session-actions";
 import { isOpenBlocking } from "./blocking";
 import { CHIME_DEBOUNCE_MS, createChimeDebouncer } from "./chime";
 import type { TitleState } from "./title";
@@ -77,6 +78,9 @@ export function createAttention(effects: AttentionEffects, opts: AttentionOption
       if (seen.has(item.id)) return;
       seen.add(item.id);
       if (!isOpenBlocking(item)) return;
+      // A snoozed session stays quiet; the item waits in the inbox until it is shown again.
+      const session = snapshot.sessions.find((s) => s.id === item.sessionId);
+      if (session && isSessionSnoozed(session)) return;
       const notifications = snapshot.settings.notifications;
       if (notifications.sound) requestChime();
       if (!notifications.toasts) return;

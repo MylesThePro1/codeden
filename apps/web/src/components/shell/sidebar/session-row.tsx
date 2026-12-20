@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { childRow, NavRow, rowBase } from "./nav-row";
 import { RowMenu, RowMenuButton, useRowMenu } from "./row-menu";
 import { sessionMenuEntries } from "./session-menu";
+import { SnoozeDialog } from "./snooze-dialog";
 
 /**
  * Inline title editor: Enter or leaving the field saves, Escape cancels. `byKey` says whether
@@ -56,11 +57,16 @@ export function SessionRow({ session }: { session: Session }) {
   const actions = useSessionActions(session);
   const menu = useRowMenu();
   const [renaming, setRenaming] = useState(false);
+  const [snoozing, setSnoozing] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const tone = statusTone[session.status];
   const settled = tone === "done" || tone === "idle";
   const title = session.title ?? session.purpose;
-  const entries = sessionMenuEntries(actions, () => setRenaming(true));
+  const entries = sessionMenuEntries(
+    actions,
+    () => setRenaming(true),
+    () => setSnoozing(true),
+  );
 
   return (
     <RowMenu menu={menu} entries={entries}>
@@ -119,6 +125,11 @@ export function SessionRow({ session }: { session: Session }) {
             className="absolute top-1/2 right-1 size-6 -translate-y-1/2 opacity-0 transition-opacity group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 touch:size-9 touch:opacity-100"
           />
         )}
+        <SnoozeDialog
+          open={snoozing}
+          onOpenChange={setSnoozing}
+          onSnooze={(until) => actions.snooze(until)}
+        />
       </div>
     </RowMenu>
   );

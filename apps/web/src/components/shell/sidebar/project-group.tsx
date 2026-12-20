@@ -6,6 +6,7 @@ import { type CSSProperties, useState } from "react";
 import { StatusDot } from "@/components/common/status-dot";
 import { statusTone } from "@/lib/format";
 import { useSnapshotData } from "@/lib/queries";
+import { isSessionSnoozed } from "@/lib/session-actions";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { ArchiveProjectDialog } from "./archive-project-dialog";
@@ -22,9 +23,25 @@ const LIMIT = 5;
 function sortSessions(list: Session[]): Session[] {
   return [...list].sort(
     (a, b) =>
+      Number(b.pinned ?? false) - Number(a.pinned ?? false) ||
       (order[a.status] ?? 4) - (order[b.status] ?? 4) ||
       Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
   );
+}
+
+/**
+ * A project's agent sessions for the sidebar: pinned first, then by status and recency, with
+ * sessions whose snooze has not expired split out to the Snoozed disclosure.
+ */
+export function splitAgentSessions(
+  list: Session[],
+  now = Date.now(),
+): { agents: Session[]; snoozed: Session[] } {
+  const sorted = sortSessions(list.filter((s) => s.role === "agent" && !s.archivedAt));
+  return {
+    agents: sorted.filter((s) => !isSessionSnoozed(s, now)),
+    snoozed: sorted.filter((s) => isSessionSnoozed(s, now)),
+  };
 }
 
 /** Project tile: initial on a tinted square. */
@@ -87,7 +104,8 @@ export function ProjectGroup({
   const pm = sessions
     .filter((s) => s.role === "pm" && !s.archivedAt)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-  const agents = sortSessions(sessions.filter((s) => s.role === "agent" && !s.archivedAt));
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const { agents, snoozed } = splitAgentSessions(sessions);
   // Counted by the server: the snapshot carries only the recently archived sessions.
   const archived = useSnapshotData((s) => s.archivedSessionCounts[project.id] ?? 0, 0);
   const visible = showAll ? agents : agents.slice(0, LIMIT);
@@ -204,6 +222,25 @@ export function ProjectGroup({
             >
               {showAll ? "Show less" : `Show ${agents.length - LIMIT} more`}
             </button>
+          )}
+          {snoozed.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowSnoozed((v) => !v)}
+                aria-expanded={showSnoozed}
+                className={cn(rowBase, childRow, "h-7 text-xs text-muted-foreground/70")}
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3 shrink-0 transition-transform duration-150",
+                    showSnoozed && "rotate-90",
+                  )}
+                />
+                <span className="truncate">{snoozed.length} snoozed</span>
+              </button>
+              {showSnoozed && snoozed.map((s) => <SessionRow key={s.id} session={s} />)}
+            </>
           )}
           <ProjectAutomations projectId={project.id} />
           {archived > 0 && (
