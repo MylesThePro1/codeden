@@ -1927,6 +1927,8 @@ export class SessionService {
     // default (already checked by `resolveProvider`); an explicit model is refused below (#10).
     let model = req.model ?? defaults.model;
     let effort = req.effort ?? defaults.effort;
+    // "default" is the picker's id for the provider's own default, not a model name.
+    if (model === "default") model = null;
     // Resolve the asked model inside its own provider first (a short id like "hy4-flash-free"
     // is matched there, never globally), and record the full id. Ambiguous or unknown short
     // ids are refused with the full references, never silently replaced by another model.
