@@ -64,6 +64,8 @@ export class SessionLifecycle {
   /** Sessions whose title is being generated. */
   private readonly titling = new Set<string>();
   private unsubscribe: (() => void) | undefined;
+  /** Set by `stop()`: a deferred callback still queued must not touch a shutting-down server. */
+  private stopped = false;
 
   constructor(private readonly deps: LifecycleDeps) {}
 
@@ -86,6 +88,7 @@ export class SessionLifecycle {
   }
 
   stop(): void {
+    this.stopped = true;
     clearTimeout(this.admissionTimer);
     this.admissionTimer = undefined;
     clearInterval(this.sweepTimer);
@@ -185,7 +188,14 @@ export class SessionLifecycle {
         // A turn ended (or never started): pass its shared slot on, outside this notification.
         if (session.role === "agent" && !HOLDING_TURN.has(session.status)) {
           const id = session.id;
-          setImmediate(() => this.deps.turnSettled?.(id));
+          setImmediate(() => {
+            if (this.stopped) return;
+            try {
+              this.deps.turnSettled?.(id);
+            } catch (error) {
+              this.deps.log?.(`turn settled: ${id}: ${errorMessage(error)}`);
+            }
+          });
         }
       } else if (
         (e.type === "agent.item.started" || e.type === "agent.item.completed") &&
