@@ -601,6 +601,82 @@ describe("worktree removal (#128)", () => {
     expect(h.repo.get("s1").workspace?.attempts?.[0]?.result).toContain("Released:");
   });
 
+  it("Release anyway removes a worktree the normal inspection refuses, even while busy", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir }));
+    let busy = false;
+    h.runner.handler = script(removeFolder(dir), {
+      "workspace.busy": async () => ({ busy }),
+      "workspace.inspect": async (command) =>
+        (command as { release?: boolean }).release
+          ? {
+              ...inspectOk,
+              releaseReason: "Ignored files that may exist only here: cache/",
+              recovery: { head: "a".repeat(40), branch: "codeden/x" },
+            }
+          : {
+              ...inspectOk,
+              blocker: "Ignored files that may exist only here: cache/",
+              blockerCode: "ignored_files",
+            },
+    });
+
+    const blocked = await h.cleanup.archive("s1");
+    expect(blocked.worktree.status).toBe("failed");
+    // An open terminal doesn't stop the release: the runner closes it before deleting.
+    busy = true;
+    const forced = await h.cleanup.archive("s1", { force: true });
+    expect(forced.worktree.status).toBe("removed");
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("closes a missing checkout as removed, keeping its branch", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.runner.handler = script(async () => ({ removed: true }), {
+      "workspace.inspect": async () => ({
+        ...inspectOk,
+        missing: true,
+        recovery: { head: "a".repeat(40), branch: "codeden/x" },
+      }),
+    });
+
+    const result = await h.cleanup.archive("s1");
+    expect(result.worktree.status).toBe("removed");
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
+  });
+
+  it("retries while a terminal is open instead of failing at once", async () => {
+    const h = harness();
+    h.repo.add(session());
+    let busy = 2;
+    h.runner.handler = script(async () => ({ removed: true }), {
+      "workspace.busy": async () => ({ busy: busy-- > 0 }),
+    });
+
+    const result = await h.cleanup.archive("s1");
+    expect(result.worktree.status).toBe("removed");
+    expect(h.sleeps.length).toBeGreaterThan(0);
+  });
+
+  it("cleans every finished worktree and reports each result", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ id: "done", worktreePath: dir }));
+    h.repo.add(
+      session({ id: "live", status: "running", worktreePath: worktreeDir(), cwd: "/wt/p1/live" }),
+    );
+    h.runner.handler = script(removeFolder(dir));
+
+    const results = await h.cleanup.cleanAll();
+    const byId = new Map(results.map((r) => [r.sessionId, r]));
+    expect(byId.get("done")?.status).toBe("removed");
+    expect(byId.get("live")?.status).toBe("skipped");
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it("records a kept-changes keep and stops the sweep re-inspecting it (#752)", async () => {
     const h = harness();
     const dir = worktreeDir();

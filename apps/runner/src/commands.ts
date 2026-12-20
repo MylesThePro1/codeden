@@ -246,8 +246,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "workspace.move":
       return moveWorkspace(command, core.home, core.worktreeRoots, core.log);
     case "workspace.remove":
+      // A release closes terminals and ends what runs in the worktree itself.
       if (
         command.expected &&
+        !command.release &&
         (host.list().some((s) => s.state === "running" && command.users?.includes(s.sessionId)) ||
           terminals.hasUnder(command.path) ||
           command.users?.some((id) => core.browser.has?.(id)) ||

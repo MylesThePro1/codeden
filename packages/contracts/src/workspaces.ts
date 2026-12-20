@@ -177,6 +177,12 @@ export const WorkspaceBlockerCode = z.enum([
   "path",
   /** The checkout belongs to another repository. */
   "checkout",
+  /** The folder is gone: only Git's record is left (the removal closes it, never the branch). */
+  "missing",
+  /** The worktree is locked (`git worktree lock`); the removal unlocks it. */
+  "locked",
+  /** Another worktree or the repository lies inside this folder. */
+  "nested",
 ]);
 export type WorkspaceBlockerCode = z.infer<typeof WorkspaceBlockerCode>;
 

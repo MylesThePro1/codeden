@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
 import { classifyIgnored } from "../src/workspace/ignored";
 import { removeWithLeftovers } from "../src/workspace/leftover-processes";
-import { checkExpected, inspectWorkspace } from "../src/workspace/recovery";
+import { checkExpected, inspectWorkspace, recoverCheckout } from "../src/workspace/recovery";
 import { removeWorkspace } from "../src/workspace/removal";
 import { emptyTrash } from "../src/workspace/trash";
 import { prepareWorkspace } from "../src/workspace/worktree";
@@ -87,15 +87,22 @@ async function removeWith(command: ReturnType<typeof remove>, home: string, logs
 
 describe("ignored files before removal", () => {
   it("treats known build output as disposable, and blocks on an unknown ignored folder", async () => {
-    const { repo, home, ctx } = setup(undefined, "node_modules/\n.venv/\ncache/\n");
+    const { repo, home, ctx } = setup(
+      undefined,
+      "node_modules/\n.venv/\ncache/\n.wrangler/\n*.log\n",
+    );
     const wt = await prepareWorkspace(prepare("sess-ignored", repo), ctx);
     write(wt.cwd, "node_modules/pkg/index.js", "x");
     write(wt.cwd, ".venv/lib/python/site.py", "x");
+    write(wt.cwd, ".wrangler/state/kv.bin", "x");
+    write(wt.cwd, "debug.log", "x");
     write(wt.cwd, "cache/notes.txt", "the only copy");
 
     const classified = await classifyIgnored(wt.cwd, []);
     expect(classified.known).toContain("node_modules/");
     expect(classified.known).toContain(".venv/");
+    expect(classified.known).toContain(".wrangler/");
+    expect(classified.known).toContain("debug.log");
     expect(classified.unknown).toEqual(["cache/"]);
 
     const result = await inspectWorkspace(inspect(repo, wt.cwd, wt.branch), home, [], cleanup());
@@ -151,6 +158,45 @@ describe("ignored files before removal", () => {
     expect(existsSync(wt.cwd)).toBe(false);
   });
 
+  it("releases anyway when asked: only the worktree goes, the branch and saved work stay", async () => {
+    const { repo, home, ctx } = setup(undefined, "cache/\n");
+    const wt = await prepareWorkspace(prepare("sess-release", repo), ctx);
+    const branch = wt.branch as string;
+    const head = sh(wt.cwd, "rev-parse", "HEAD");
+    write(wt.cwd, "cache/only-copy.bin", "x");
+    write(wt.cwd, "README.md", "edited\n");
+
+    const blocked = await inspectWorkspace(inspect(repo, wt.cwd, branch), home, [], cleanup());
+    expect(blocked.blockerCode).toBe("ignored_files");
+
+    const released = await inspectWorkspace(
+      inspect(repo, wt.cwd, branch, { reserve: "save", release: true }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(released.blocker).toBeNull();
+    expect(released.releaseReason).toContain("Ignored files");
+    // The tracked edit is saved, not just thrown away.
+    expect(released.recovery?.tree).toBeTruthy();
+
+    await expect(
+      removeWorkspace(
+        remove(repo, wt.cwd, { expected: released.recovery, release: true }),
+        home,
+        undefined,
+        [],
+        cleanup(),
+      ),
+    ).resolves.toMatchObject({ removed: true });
+    expect(existsSync(wt.cwd)).toBe(false);
+    expect(sh(repo, "rev-parse", branch)).toBe(head);
+
+    // The saved work is restorable, not just referenced: the edit comes back.
+    await recoverCheckout(repo, wt.cwd, "sess", released.recovery as never);
+    expect(readFileSync(join(wt.cwd, "README.md"), "utf8")).toBe("edited\n");
+  });
+
   it("refuses a disposable glob that points outside the worktree", async () => {
     const { repo, ctx } = setup({ cleanup: { disposable: ["../outside/**"] } });
     const wt = await prepareWorkspace(prepare("sess-outside", repo), ctx);
@@ -188,6 +234,122 @@ describe("ignored files before removal", () => {
     expect(result.removed).toBe(true);
     expect(result.teardown?.[0]?.ok).toBe(false);
     expect(logs.some((line) => line.includes("cleanup:") && line.includes("failed"))).toBe(true);
+  });
+});
+
+describe("a checkout that can be repaired", () => {
+  it("closes a missing checkout by pruning its record, never touching the branch", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-missing", repo), ctx);
+    const branch = wt.branch as string;
+    const head = sh(wt.cwd, "rev-parse", "HEAD");
+    rmSync(wt.cwd, { recursive: true, force: true });
+
+    const inspected = await inspectWorkspace(
+      inspect(repo, wt.cwd, branch, { reserve: "clean" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(inspected.blocker).toBeNull();
+    expect(inspected.missing).toBe(true);
+    expect(inspected.recovery?.head).toBe(head);
+
+    await expect(
+      removeWorkspace(
+        remove(repo, wt.cwd, { expected: inspected.recovery }),
+        home,
+        undefined,
+        [],
+        cleanup(),
+      ),
+    ).resolves.toMatchObject({ removed: true });
+    expect(sh(repo, "worktree", "list", "--porcelain")).not.toContain(wt.cwd);
+    // The branch and its commit stay: only the record was dropped.
+    expect(sh(repo, "branch", "--list", branch)).toContain(branch);
+    expect(sh(repo, "rev-parse", branch)).toBe(head);
+  });
+
+  it("unlocks a locked worktree and removes it", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-locked", repo), ctx);
+    sh(repo, "worktree", "lock", wt.cwd);
+    // A stale lock is a repair, not a stop: inspection passes and the removal unlocks.
+    const inspected = await inspectWorkspace(inspect(repo, wt.cwd, wt.branch), home, [], cleanup());
+    expect(inspected.blocker).toBeNull();
+    await expect(
+      removeWorkspace(remove(repo, wt.cwd), home, undefined, [], cleanup()),
+    ).resolves.toMatchObject({ removed: true });
+    expect(existsSync(wt.cwd)).toBe(false);
+  });
+
+  it("names a nested checkout, then prunes its stale record", async () => {
+    const { repo, home, ctx } = setup();
+    const outer = await prepareWorkspace(prepare("sess-outer", repo), ctx);
+    const inner = join(outer.cwd, "inner");
+    sh(repo, "worktree", "add", "-q", "--no-track", "-b", "inner-branch", inner);
+
+    const blocked = await inspectWorkspace(
+      inspect(repo, outer.cwd, outer.branch),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(blocked.blockerCode).toBe("nested");
+    // Git reports forward slashes; the message keeps what it reported.
+    expect(blocked.blocker?.replace(/\\/g, "/")).toContain(inner.replace(/\\/g, "/"));
+
+    rmSync(inner, { recursive: true, force: true });
+    const pruned = await inspectWorkspace(
+      inspect(repo, outer.cwd, outer.branch),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(pruned.blocker).toBeNull();
+  });
+
+  it("Release anyway still stops for hidden git state", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-gitstate", repo), ctx);
+    write(sh(wt.cwd, "rev-parse", "--absolute-git-dir"), "index.lock", "");
+    const result = await inspectWorkspace(
+      inspect(repo, wt.cwd, wt.branch, { release: true, reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(result.blockerCode).toBe("git_state");
+    expect(result.blocker).toContain("Git operation");
+  });
+
+  it("does not release a branchless checkout with changes it can't save", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-nobranch", repo), ctx);
+    write(wt.cwd, "README.md", "edited\n");
+    const result = await inspectWorkspace(
+      inspect(repo, wt.cwd, null, { release: true, reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(result.blockerCode).toBe("branch_changed");
+    expect(result.blocker).toContain("no branch to save");
+  });
+
+  it("releases a worktree without its branch or commits", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-keep-branch", repo), ctx);
+    const branch = wt.branch as string;
+    write(wt.cwd, "work.txt", "done\n");
+    sh(wt.cwd, "add", "-A");
+    sh(wt.cwd, "commit", "-q", "-m", "work");
+    const head = sh(wt.cwd, "rev-parse", "HEAD");
+
+    await expect(
+      removeWorkspace(remove(repo, wt.cwd, { force: true }), home, undefined, [], cleanup()),
+    ).resolves.toMatchObject({ removed: true });
+    expect(sh(repo, "rev-parse", branch)).toBe(head);
   });
 });
 
@@ -241,12 +403,14 @@ describe("a moved or detached branch", () => {
     sh(wt.cwd, "checkout", "-q", "--detach");
 
     const unpushed = await inspectWorkspace(inspect(repo, wt.cwd, branch), home, [], cleanup());
-    expect(unpushed.blocker).toContain("1 local commit is not on origin");
+    expect(unpushed.blocker).toContain("1 commit is not on origin");
+    expect(unpushed.blocker).toContain("work");
+    expect(unpushed.blocker).toContain("HEAD is detached");
     expect(unpushed.blockerCode).toBe("branch_changed");
 
     write(wt.cwd, "README.md", "edited\n");
     const dirty = await inspectWorkspace(inspect(repo, wt.cwd, branch), home, [], cleanup());
-    expect(dirty.blocker).toContain("tracked files have uncommitted changes (README.md)");
+    expect(dirty.blocker).toContain("tracked files have uncommitted changes: README.md");
     expect(dirty.blockerCode).toBe("branch_changed");
   });
 });

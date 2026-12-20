@@ -56,11 +56,31 @@ export const KNOWN_BUILD_DIRS: ReadonlySet<string> = new Set([
   ".terraform",
   ".serverless",
   ".aws-sam",
+  // Workers, staging and packaged releases
+  ".wrangler",
+  ".codeden-dev",
+  ".stage",
+  "release",
+  // More build tools and caches
+  ".nx",
+  ".angular",
+  ".sass-cache",
+  ".rollup.cache",
+  ".jest",
+  ".nyc_output",
+  ".ipynb_checkpoints",
+  ".pytype",
+  ".pyre",
+  ".godot",
+  "_build",
+  "CMakeFiles",
+  "autom4te.cache",
+  "storybook-static",
 ]);
 
-/** Ignored file names that are always regenerable (a compiled or cached artifact). */
+/** Ignored file names that are always regenerable (a compiled, logged or cached artifact). */
 const KNOWN_CACHE_FILE =
-  /(?:\.(?:pyc|pyo|class|o|obj|tsbuildinfo|eslintcache)|\.egg-info)$|^(?:\.DS_Store|Thumbs\.db|next-env\.d\.ts)$/i;
+  /(?:\.(?:pyc|pyo|class|o|obj|tsbuildinfo|eslintcache|log)|\.egg-info)$|^(?:\.DS_Store|Thumbs\.db|next-env\.d\.ts)$/i;
 
 /** Larger files are never compared, so they count as possibly the only copy. */
 const COPY_LIMIT = 16 * 1024 * 1024;

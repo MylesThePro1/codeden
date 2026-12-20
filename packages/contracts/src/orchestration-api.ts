@@ -184,3 +184,17 @@ export const ArchiveSessionResponse = z.object({
   worktree: WorktreeCleanupOutcome,
 });
 export type ArchiveSessionResponse = z.infer<typeof ArchiveSessionResponse>;
+
+/** One worktree in a batch cleanup report (Settings -> Storage & runners). */
+export const WorktreeCleanupEntry = z.object({
+  sessionId: Id,
+  title: z.string(),
+  /** An archive's outcomes, plus `skipped` for one that isn't safe to touch now. */
+  status: z.enum(["removed", "kept_changes", "none", "failed", "skipped"]),
+  message: z.string().nullable(),
+});
+export type WorktreeCleanupEntry = z.infer<typeof WorktreeCleanupEntry>;
+
+/** `POST /api/storage/cleanup`: every finished worktree looked at, with its own result. */
+export const WorktreeCleanupReport = z.object({ results: z.array(WorktreeCleanupEntry) });
+export type WorktreeCleanupReport = z.infer<typeof WorktreeCleanupReport>;

@@ -136,7 +136,7 @@ async function remoteContaining(cwd: string, head: string): Promise<string | nul
 }
 
 /** Commits of HEAD that no remote holds (no remotes: that the default branch doesn't). */
-async function commitsOutside(cwd: string, repo: string, branch: string | null): Promise<number> {
+async function commitsOutside(cwd: string, repo: string, branch: string | null): Promise<string[]> {
   const remotes = (await gitText(cwd, ["remote"]).catch(() => "")).split(/\r?\n/).filter(Boolean);
   const exclude: string[] = [];
   if (remotes.length > 0) exclude.push("--remotes");
@@ -145,13 +145,13 @@ async function commitsOutside(cwd: string, repo: string, branch: string | null):
     // Never exclude the very branch being released: its own commits would all look merged.
     if (base && base !== branch) exclude.push(base);
   }
-  const count = await gitText(cwd, [
+  const out = await gitText(cwd, [
     "rev-list",
-    "--count",
+    "--oneline",
     "HEAD",
     ...(exclude.length ? ["--not", ...exclude] : []),
   ]);
-  return Number(count) || 0;
+  return out.split(/\r?\n/).filter(Boolean);
 }
 
 interface Drift {
@@ -160,31 +160,37 @@ interface Drift {
   reason?: string;
 }
 
+/** At most `max` entries, one per line, with a count for the rest. */
+function lines(list: readonly string[], max = 6): string {
+  const shown = list.slice(0, max).join("; ");
+  return list.length > max ? `${shown}; and ${list.length - max} more` : shown;
+}
+
 /**
  * The branch recorded for a session is not the one checked out (it moved, was rebased or
  * merged elsewhere, or HEAD detached). Release is safe only when tracked files are clean and
- * the head is pushed or has no unmerged commits; otherwise say exactly what differs.
+ * the head is pushed or has no unmerged commits; otherwise the message says exactly what
+ * differs -- the checked-out branch or detached head, the commits off origin and the dirty
+ * tracked files -- so Keep or Release anyway is an informed choice.
  */
 async function drift(
   cwd: string,
   repo: string,
   branch: string | null,
   head: string,
+  checkedOut: string | null,
 ): Promise<Drift> {
-  if (!branch)
-    return {
-      blocker: {
-        code: "branch_changed",
-        message:
-          "Branch changed or detached: the session recorded no branch. Inspect before release.",
-      },
-    };
+  const subject = (await gitText(cwd, ["log", "-1", "--format=%s"]).catch(() => "")).trim();
+  const where = checkedOut
+    ? `\`${checkedOut}\` is checked out at ${short(head)}${subject ? ` (${subject})` : ""}`
+    : `HEAD is detached at ${short(head)}${subject ? ` (${subject})` : ""}`;
+  const recorded = branch ? `the session's branch \`${branch}\`` : "the session recorded no branch";
   const changed = await trackedChanges(cwd);
   if (changed.length > 0)
     return {
       blocker: {
         code: "branch_changed",
-        message: `Branch changed or detached: tracked files have uncommitted changes (${names(changed)}). Commit or discard them before release.`,
+        message: `Branch changed or detached: ${recorded} is not checked out (${where}), and tracked files have uncommitted changes: ${names(changed)}. Commit or discard them, keep the worktree, or release it anyway (the branch and its commits stay).`,
       },
     };
   const remote = await remoteContaining(cwd, head);
@@ -193,12 +199,12 @@ async function drift(
       reason: `the branch moved or detached, but ${short(head)} is pushed (${remote.replace("refs/remotes/", "")})`,
     };
   const outside = await commitsOutside(cwd, repo, branch);
-  if (outside === 0)
+  if (outside.length === 0)
     return { reason: `the branch moved or detached, but ${short(head)} has no unmerged commits` };
   return {
     blocker: {
       code: "branch_changed",
-      message: `Branch changed or detached: ${outside} local commit${outside === 1 ? " is" : "s are"} not on origin (HEAD ${short(head)}). Push the branch, or release the worktree anyway.`,
+      message: `Branch changed or detached: ${recorded} is not checked out (${where}). ${outside.length} commit${outside.length === 1 ? " is" : "s are"} not on origin: ${lines(outside)}. Push the branch, keep the worktree, or release it anyway (the branch stays).`,
     },
   };
 }
@@ -230,6 +236,7 @@ export async function inspectWorkspace(
   cleanup: ProjectCleanup = EMPTY_CLEANUP,
 ): Promise<Result> {
   const { repoPath: repo, path, branch, sessionId: id } = cmd;
+  const release = cmd.release === true;
   const result: Result = {
     blocker: null,
     head: null,
@@ -257,17 +264,29 @@ export async function inspectWorkspace(
     await git(repo, ["update-ref", "-d", ref, r.head]);
     return result;
   }
-  const info = await worktreeState(repo, path);
+  let info = await worktreeState(repo, path);
   // The managed root this checkout lives under. A missing one (an unmounted drive, a moved
   // CodeDen home) must never be read as "the checkout is gone, release it".
   const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (info.state === "missing") {
-    if (info.locked) return blocked("Unverified, nested or locked checkout", "path");
+    // A lock on a folder that is gone protects nothing: the removal unlocks and prunes it.
     if (!existsSync(root)) return blocked("CodeDen storage is unavailable", "path");
     return missingCheckout(cmd, result);
   }
-  if (info.state !== "registered" || info.containsOther || info.locked)
-    return blocked("Unverified, nested or locked checkout", "path");
+  if (info.containsOther) {
+    // A registration whose folder is gone is stale, not a live checkout inside this one.
+    await git(repo, ["worktree", "prune"]).catch(() => undefined);
+    info = await worktreeState(repo, path);
+    if (info.containsOther)
+      return blocked(
+        `Another checkout lies inside this folder (${info.nestedPath ?? "the repository or another worktree"}); move it out first`,
+        "nested",
+      );
+  }
+  // A lock left behind by an interrupted operation doesn't block: the removal unlocks the
+  // worktree before deleting it (`assertRemovable`).
+  if (info.state !== "registered")
+    return blocked("Unverified checkout: it is not a linked worktree of this repository", "path");
   if (
     (await lstat(path)).isSymbolicLink() ||
     relative(await realpath(root), await realpath(path)) !== relative(resolve(root), resolve(path))
@@ -286,18 +305,38 @@ export async function inspectWorkspace(
   result.changes = await files(path);
   let releaseReason: string | undefined;
   if (!branch || result.branch !== branch) {
-    const verdict = await drift(path, repo, branch, head);
-    if (verdict.blocker) return blocked(verdict.blocker.message, verdict.blocker.code);
-    releaseReason = verdict.reason;
+    const verdict = await drift(path, repo, branch, head, result.branch);
+    // Release anyway (the user chose it): the reason is recorded and the recovery below keeps
+    // the branch, the head and any changes, so only the worktree goes.
+    if (verdict.blocker && !release) return blocked(verdict.blocker.message, verdict.blocker.code);
+    releaseReason = verdict.reason ?? verdict.blocker?.message;
   }
   const hazardFound = await hazard(path, cleanup);
-  if (hazardFound) return blocked(hazardFound.message, hazardFound.code);
+  // A release bypasses only the ignored-files refusal: hidden Git state, submodules and
+  // index flags still need inspection first.
+  if (hazardFound && (!release || hazardFound.code !== "ignored_files"))
+    return blocked(hazardFound.message, hazardFound.code);
+  if (hazardFound)
+    releaseReason = releaseReason
+      ? `${releaseReason}; ${hazardFound.message}`
+      : hazardFound.message;
   const inspected: Result = { ...result, ...(releaseReason ? { releaseReason } : {}) };
   if (!cmd.reserve) return inspected;
   if (inspected.changes && cmd.reserve !== "save") return inspected;
+  // No recorded branch means no recovery point to restore changes from: refuse to save
+  // nothing, and pin the head (its commits stay reachable) when there is nothing to save.
+  if (!branch) {
+    if (inspected.changes)
+      return blocked(
+        "Branch changed or detached: uncommitted changes exist, but the session recorded no branch to save them on. Commit or stash them, or keep the worktree.",
+        "branch_changed",
+      );
+    await pin(repo, id, head);
+    return inspected;
+  }
   const recovery: RecoveryPoint = {
     head,
-    branch: branch ?? "",
+    branch,
     // The branch a drifted checkout actually has, so the final check compares what it found.
     ...(inspected.branch === branch ? {} : { checkedOut: inspected.branch }),
   };
@@ -316,14 +355,18 @@ export async function checkExpected(
   path: string,
   r: RecoveryPoint,
   cleanup: ProjectCleanup = EMPTY_CLEANUP,
+  release = false,
 ) {
   if (
     (await currentBranch(path)) !== (r.checkedOut === undefined ? r.branch : r.checkedOut) ||
     (await gitText(path, ["rev-parse", "HEAD"])) !== r.head
   )
     throw changed("The checkout changed during release");
+  // A release already recorded and pinned the ignored files it deletes; any other hidden
+  // state still refuses, as it does without a release.
   const hazardFound = await hazard(path, cleanup);
-  if (hazardFound) throw refuse(hazardFound.message);
+  if (hazardFound && !(release && hazardFound.code === "ignored_files"))
+    throw refuse(hazardFound.message);
   if (r.tree) {
     if ((await gitText(path, ["write-tree"])) !== r.index || (await snapshotTree(path)) !== r.tree)
       throw changed("Changes were made while saving");

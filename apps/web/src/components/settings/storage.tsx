@@ -153,6 +153,31 @@ export function StorageSettings() {
     setMoveConfirm(false);
     refresh();
   }
+  const [cleaningAll, setCleaningAll] = useState(false);
+  async function cleanAll() {
+    if (
+      !window.confirm(
+        "Remove every finished session's worktree that is safe to remove? Branches and saved changes stay.",
+      )
+    )
+      return;
+    setCleaningAll(true);
+    try {
+      const r = await client.cleanupWorktrees();
+      const removed = r.results.filter((x) => x.status === "removed").length;
+      const lines = r.results.map(
+        (x) => `${x.title} · ${x.status}${x.message ? ` · ${x.message}` : ""}`,
+      );
+      setResult(
+        [`Cleaned ${removed} of ${r.results.length} finished worktrees`, ...lines].join("\n"),
+      );
+      toast.success(`Cleaned ${removed} of ${r.results.length} finished worktrees`);
+    } catch (e) {
+      toast.error(String(e));
+    }
+    setCleaningAll(false);
+    refresh();
+  }
   async function apply({ action, rows }: Plan) {
     setBusy(true);
     const errors: string[] = [];
@@ -318,6 +343,14 @@ export function StorageSettings() {
             onClick={() => setPlan({ rows: freeable, action: "release" })}
           >
             Free verified space ({freeable.length})
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || cleaningAll}
+            onClick={() => void cleanAll()}
+          >
+            {cleaningAll ? "Cleaning…" : "Clean up finished worktrees"}
           </Button>
           {!!movable.length && (
             <Button
