@@ -27,7 +27,7 @@ export async function expectAccessible(page: Page, options: A11yOptions = {}) {
       id: string;
       impact?: string | null;
       help: string;
-      nodes: { target: string[] }[];
+      nodes: { target: string[]; html: string }[];
     }[];
   };
   const blocking = results.violations.filter(
