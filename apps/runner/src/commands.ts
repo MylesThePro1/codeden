@@ -30,6 +30,7 @@ import type { CheckRunner } from "./workspace/checks";
 import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
 import { removeWithLeftovers, stopWithLeftovers } from "./workspace/leftover-processes";
+import { moveWorkspace } from "./workspace/move";
 import { inspectWorkspace } from "./workspace/recovery";
 import { prepareWorkspace } from "./workspace/worktree";
 
@@ -64,6 +65,11 @@ export interface RunnerCore {
   configureMcp: (upstream: { url: string | null; link: boolean }) => string | null;
   /** Set the free-memory reserve for idle suspension (#99); optional for older cores. */
   configureIdleSuspend?: (memoryReserveMiB: number | undefined) => void;
+  /**
+   * Managed workspaces roots (#172): `<home>/wt` plus any configured folder,
+   * from `CODEDEN_WORKTREES` at startup and `runner.configure` pushes.
+   */
+  worktreeRoots?: string[];
   /** An `mcp.response` frame from a server connection, for the proxy's link upstream. */
   mcpResponse: (from: McpLinkChannel, frame: McpLinkResponse) => void;
   /** Exit the process shortly after the current result is sent. */
@@ -88,6 +94,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "runner.configure":
       core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
+      if (command.worktreeRoots) core.worktreeRoots = [...command.worktreeRoots];
       return {
         mcpProxyUrl: core.configureMcp({
           url: command.mcpUpstreamUrl,
@@ -186,6 +193,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
       return prepareWorkspace(command, {
         home: core.home,
+        roots: core.worktreeRoots,
         supervisor: core.supervisor,
         emit: core.emit,
       });
@@ -205,7 +213,9 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
           command.sessionIds.some((id) => core.browser.has?.(id)),
       };
     case "workspace.inspect":
-      return inspectWorkspace(command, core.home);
+      return inspectWorkspace(command, core.home, core.worktreeRoots);
+    case "workspace.move":
+      return moveWorkspace(command, core.home, core.worktreeRoots);
     case "workspace.remove":
       if (
         command.expected &&
@@ -220,6 +230,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
         );
       return removeWithLeftovers(command, {
         home: core.home,
+        roots: core.worktreeRoots,
         supervisor: core.supervisor,
         terminals,
         log: core.log,
@@ -255,7 +266,12 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       // The session's background trees go with it, explicitly (#86): no orphans for the
       // leftover sweep to miss on Windows once the provider tree is gone.
       await core.backgrounds.stopSession(command.sessionId);
-      const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
+      const ctx = {
+        home: core.home,
+        roots: core.worktreeRoots,
+        supervisor: core.supervisor,
+        cwds: () => host.cwds(),
+      };
       await stopWithLeftovers({ ...ctx, log: core.log }, command.sessionId, async () => {
         await host.stop(command.sessionId);
         // The session's browser context (cookies, tabs) ends with the session.

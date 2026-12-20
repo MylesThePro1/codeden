@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import {
   CODEDEN_VERSION,
+  resolveWorktreesDir,
   RUNNER_PROTOCOL_VERSION,
   type RunnerBackendId,
   type RunnerEvent,
@@ -309,6 +310,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
 
   const core: RunnerCore = {
     home: opts.home,
+    // Env-configured roots stand until the server pushes the setting's (#172).
+    worktreeRoots: resolveWorktreesDir({ home: opts.home }).roots,
     backend: opts.backend ?? "local",
     version,
     journal,
@@ -440,10 +443,15 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
   // Finish deleting worktrees a previous run moved to the trash; it never throws.
-  void emptyTrash(opts.home, { log });
+  void emptyTrash(opts.home, { log, roots: core.worktreeRoots });
   // Compose projects agents started in worktrees that are gone by now (#704); never throws.
-  if (core.docker && existsSync(join(opts.home, "wt"))) {
-    void removeComposeLeftovers({ home: resolve(opts.home), docker: core.docker, log });
+  if (core.docker && (core.worktreeRoots ?? []).some((root) => existsSync(root))) {
+    void removeComposeLeftovers({
+      home: resolve(opts.home),
+      roots: core.worktreeRoots,
+      docker: core.docker,
+      log,
+    });
   }
 
   const removeLock = () => removeOwnLock(lockFile);

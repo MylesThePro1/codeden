@@ -4,14 +4,16 @@ import {
   credentialsRisk,
   forReading,
   inCredentialFolder,
+  insideLike,
   inWorktrees,
   looksCredential,
   touchesCodedenCredentials,
   touchesCodedenHome,
+  worktreeRootsOf,
 } from "./codeden-home";
 import { listsCodedenHome, reachesHomeThroughFolder, reachesThroughFolder } from "./codeden-search";
 import { binName, CD, DISCARD, unwrap } from "./command-words";
-import { isSecretPath, type PathContext } from "./paths";
+import { isInWorkspace, isSecretPath, type PathContext, resolveAgainst } from "./paths";
 import { programDenial } from "./read-only";
 import { secretArgument, secretArguments } from "./secrets";
 import { type SimpleCommand, type WordPaths, wordPaths } from "./shell";
@@ -68,6 +70,42 @@ export function codedenCommand(
     }
     return credentialsRisk(reason);
   };
+  // A sibling worktree under a configured root outside the home (#172): the
+  // same verdicts `homeRisk` gives under `<home>/wt/`, without the home around
+  // it. A read from a folder above the root sweeps every sibling there.
+  const siblingRisk = (
+    reason: string,
+    reads: boolean,
+    target: string,
+  ): RiskAssessment | undefined => {
+    const ordinary =
+      !isSecretPath(target) && !looksCredential(target, ctx) && !inCredentialFolder(target, ctx);
+    if (!ordinary) return undefined;
+    const renamed = reason.replace("CodeDen's own home", "another worktree");
+    if (reads) {
+      return {
+        risky: true,
+        action: "outside_worktree",
+        reason: renamed,
+        codeden: true,
+        fullAllows: true,
+      };
+    }
+    return worktreeRisk(renamed);
+  };
+  const siblingOf = (
+    reason: string,
+    reads: boolean,
+    target: string,
+  ): RiskAssessment | undefined => {
+    if (isInWorkspace(target, ctx)) return undefined;
+    if (inWorktrees(target, ctx)) return siblingRisk(reason, reads, target);
+    const abs = resolveAgainst(target, ctx);
+    const root = worktreeRootsOf(ctx).find(
+      (candidate) => insideLike(candidate, abs, ctx) && !insideLike(abs, candidate, ctx),
+    );
+    return root ? siblingRisk(reason, reads, root) : undefined;
+  };
   // Every site is weighed and the most severe wins (#70 review): an early Full-allows read
   // must not hide a credential access later in the same command (`cat settings.json
   // install-token`, `Get-Content ${…db} ${…runner.json}` in either order).
@@ -75,11 +113,21 @@ export function codedenCommand(
   for (const target of cmd.writes) {
     if (DISCARD.test(target)) continue;
     const access = codedenAccess(target, ctx);
-    if (access) found.push(homeRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`, false, target));
+    if (access)
+      found.push(homeRisk(`Writes ${CODEDEN_WHAT[access]}: ${target}`, false, target));
+    else {
+      const sibling = siblingOf(`Writes CodeDen's own home: ${target}`, false, target);
+      if (sibling) found.push(sibling);
+    }
   }
   for (const word of cmd.input ?? []) {
     const access = codedenAccess(word, ctx);
-    if (access) found.push(homeRisk(`Passes ${CODEDEN_WHAT[access]}: ${word}`, false, word));
+    if (access)
+      found.push(homeRisk(`Passes ${CODEDEN_WHAT[access]}: ${word}`, false, word));
+    else {
+      const sibling = siblingOf(`Passes CodeDen's own home: ${word}`, false, word);
+      if (sibling) found.push(sibling);
+    }
   }
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.codeden\codeden.db}`).
   for (const item of cmd.reads ?? []) {
@@ -88,6 +136,9 @@ export function codedenCommand(
       found.push(
         homeRisk(`Reads ${CODEDEN_WHAT[access]}: ${item}`, !feeds && access === "home", item),
       );
+    } else {
+      const sibling = siblingOf(`Reads CodeDen's own home: ${item}`, !feeds, item);
+      if (sibling) found.push(sibling);
     }
   }
   if (CD.has(bin)) return found.length > 0 ? mostSevere(found) : undefined;

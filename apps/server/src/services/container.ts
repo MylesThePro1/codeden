@@ -70,6 +70,7 @@ import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
 import { StartSlots } from "./sessions/start-slots";
+import { resolveWorktrees } from "../paths";
 import { StorageMeter } from "./sessions/storage-meter";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
@@ -313,7 +314,9 @@ export function createServices(opts: ServicesOptions): AppServices {
   const gitBroker =
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
-  const meter = new StorageMeter(opts.paths.home);
+  const meter = new StorageMeter(opts.paths.home, undefined, () =>
+    resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
+  );
   const launcher = new SessionLauncher({
     allocated: (path) => {
       meter.invalidate(path);
@@ -339,7 +342,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     home: opts.paths.home,
     artifacts,
-    worktreesDir: opts.paths.worktrees,
+    worktreesDir: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).dir,
+    worktreeRoots: () =>
+      resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
     orchestratorDir: opts.paths.orchestrator,
     tokens: mcpTokens,
     git: gitBroker,

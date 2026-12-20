@@ -9,7 +9,9 @@ import {
   tokenSaverLevel,
   type UserInput,
   type WorkspaceRequest,
+  worktreeLinkMessage,
 } from "@codeden/contracts";
+import { linkedComponent } from "../../paths";
 import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
@@ -56,8 +58,14 @@ export interface LauncherDeps extends RunnerDeps {
    * own screenshots without asking (`SessionOptions.artifactsDir`, §11.2).
    */
   artifacts?: Pick<ArtifactService, "sessionDir">;
-  /** `<home>/wt`: worktrees live in `wt/<project>/<session>` (§6). */
-  worktreesDir: string;
+  /**
+   * Where new worktrees go (`<home>/wt` by default, #172): `wt/<project>/<session>`
+   * under the resolved folder. A function reads the live setting, so a change
+   * applies to the next allocation without a restart.
+   */
+  worktreesDir: string | (() => string);
+  /** Every managed workspaces root (#172), sent with local sessions' options. */
+  worktreeRoots?: () => readonly string[];
   /** `<home>/orchestrator`: the orchestrator's working directory (§8.1). */
   orchestratorDir: string;
   /** Issues the per-session MCP token handed to the agent (§8.3). */
@@ -709,6 +717,7 @@ export class SessionLauncher {
         ? {}
         : {
             codedenHome: this.deps.home,
+            codedenWorktreeRoots: worktreeRootsOf(this.deps),
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
           }),
       mcpServers,
@@ -847,10 +856,17 @@ export class SessionLauncher {
         throw new ServiceError(400, "workspace_missing", `Folder not found: ${req.path ?? ""}`);
       }
     }
+    const worktreesDir = worktreesDirOf(this.deps);
+    if (req.mode === "worktree") {
+      // A linked configured folder (#172) would put git on another drive while
+      // the stored path names the link; refuse it here with the reason.
+      const linked = linkedComponent(worktreesDir, this.deps.home);
+      if (linked) throw new ServiceError(400, "worktrees_linked", worktreeLinkMessage(linked));
+    }
     const path =
       req.mode === "existing"
         ? (req.path as string)
-        : join(this.deps.worktreesDir, project.slug, session.id.slice(0, 8));
+        : join(worktreesDir, project.slug, session.id.slice(0, 8));
     const branch =
       req.branch ??
       (req.mode === "worktree"
@@ -902,6 +918,14 @@ export class SessionLauncher {
 /** Start slots are per machine: the runner that will host the agent. */
 function slotKey(runner: RunnerPort): string {
   return runner.runnerId() ?? "home";
+}
+
+function worktreesDirOf(deps: LauncherDeps): string {
+  return typeof deps.worktreesDir === "function" ? deps.worktreesDir() : deps.worktreesDir;
+}
+
+function worktreeRootsOf(deps: LauncherDeps): string[] {
+  return deps.worktreeRoots ? [...deps.worktreeRoots()] : [worktreesDirOf(deps)];
 }
 
 function plain(cwd: string): PreparedWorkspace {

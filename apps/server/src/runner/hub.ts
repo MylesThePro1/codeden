@@ -58,6 +58,8 @@ export interface RunnerHubOptions {
   mcpLink?: McpHandler;
   /** Idle-suspension memory reserve (MiB) pushed to each runner on connect (#99). */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /** Managed workspaces roots (#172), pushed to the home runner only. */
+  worktreeRoots?: () => readonly string[] | undefined;
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -163,6 +165,7 @@ export class RunnerHub implements RunnerRouter {
       mcpUpstreamUrl: mcpOverLink ? undefined : this.opts.mcpUpstreamUrl?.(),
       mcpLink: mcpOverLink ? this.opts.mcpLink : undefined,
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
+      worktreeRoots: record.home ? this.opts.worktreeRoots : undefined,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
       requestTimeoutFloorMs: this.opts.requestTimeoutFloorMs,
@@ -196,6 +199,13 @@ export class RunnerHub implements RunnerRouter {
   /** The client of a runner by record id. */
   client(id: string): RunnerClient | undefined {
     return this.entries.get(id)?.client;
+  }
+
+  /** Push the current workspaces roots (#172) to the home runner, if connected. */
+  async pushWorktreeRoots(): Promise<void> {
+    await this.homeClient()?.pushWorktreeRoots().catch((error: unknown) => {
+      this.opts.log?.(`runner: pushing workspaces roots failed: ${String(error)}`);
+    });
   }
 
   /** The home runner's client, if one is configured. */

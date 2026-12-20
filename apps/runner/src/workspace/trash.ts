@@ -5,21 +5,47 @@ import { type EndProcessesOptions, endProcessesInside } from "../process/worktre
 import { deleteFailed, deleteTree, errorCode, retry } from "./delete-tree";
 
 /**
- * True for a session folder CodeDen created and owns: exactly `<home>/wt/<project>/<session>`.
- * Only these may be deleted once they are no longer git worktrees.
+ * Every managed workspaces root (#172): the legacy `<home>/wt` plus any
+ * configured folder the server pushed or `CODEDEN_WORKTREES` names.
  */
-export function isManagedWorktreePath(home: string, path: string): boolean {
-  const rel = relative(resolve(home, "wt"), resolve(path));
-  if (!rel || isAbsolute(rel)) return false;
-  const parts = rel.split(/[\\/]+/);
-  return (
-    parts.length === 2 && !parts.includes("..") && !parts.includes(".") && parts[0] !== ".trash"
-  );
+export function worktreeRootsOf(home: string, roots?: readonly string[]): string[] {
+  const all = [join(resolve(home), "wt"), ...(roots ?? [])];
+  const seen = new Set<string>();
+  return all.filter((root) => {
+    const k = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
-/** Where removed worktrees wait to be deleted. `.trash` can never be a project slug. */
-export function trashDir(home: string): string {
-  return join(resolve(home), "wt", ".trash");
+/** The managed root `path` sits directly under (`<root>/<project>/<session>`), if any. */
+export function managedRootOf(path: string, roots: readonly string[]): string | undefined {
+  return roots.find((root) => {
+    const rel = relative(resolve(root), resolve(path));
+    if (!rel || isAbsolute(rel)) return false;
+    const parts = rel.split(/[\\/]+/);
+    return (
+      parts.length === 2 && !parts.includes("..") && !parts.includes(".") && parts[0] !== ".trash"
+    );
+  });
+}
+
+/**
+ * True for a session folder CodeDen created and owns: exactly
+ * `<root>/<project>/<session>` under a managed root (#172). Only these may be
+ * deleted once they are no longer git worktrees.
+ */
+export function isManagedWorktreePath(home: string, path: string, roots?: readonly string[]): boolean {
+  return managedRootOf(path, worktreeRootsOf(home, roots)) !== undefined;
+}
+
+/**
+ * Where removed worktrees wait to be deleted, under the root the folder came
+ * from (a rename stays on one volume). `.trash` can never be a project slug.
+ */
+export function trashDir(home: string, root?: string): string {
+  return join(root ? resolve(root) : join(resolve(home), "wt"), ".trash");
 }
 
 /** The earliest time a trash entry's stamp may name (older ones are not CodeDen's). */
@@ -34,14 +60,16 @@ const EARLIEST_STAMP = Date.UTC(2025, 0, 1);
 export function trashOrigin(
   home: string,
   name: string,
+  root?: string,
 ): { path: string; trashedAt: number } | null {
   const match = /^(.+)-([a-z0-9]{4,8})-([a-z0-9]{8,})$/.exec(name);
   if (!match) return null;
   const [, project = "", session = "", stamp = ""] = match;
   const trashedAt = Number.parseInt(stamp.slice(0, 8), 36);
   if (!(trashedAt >= EARLIEST_STAMP && trashedAt <= Date.now() + 24 * 60 * 60_000)) return null;
-  const path = join(resolve(home), "wt", project, session);
-  return isManagedWorktreePath(home, path) ? { path, trashedAt } : null;
+  const base = root ? resolve(root) : join(resolve(home), "wt");
+  const path = join(base, project, session);
+  return isManagedWorktreePath(home, path, [base]) ? { path, trashedAt } : null;
 }
 
 /**
@@ -50,8 +78,13 @@ export function trashOrigin(
  * the folder stays exactly as it was (`worktree_in_use`). Returns null when the trash is on
  * another volume.
  */
-async function moveToTrash(home: string, path: string): Promise<string | null> {
-  const trash = trashDir(home);
+async function moveToTrash(
+  home: string,
+  path: string,
+  roots?: readonly string[],
+): Promise<string | null> {
+  const root = managedRootOf(path, worktreeRootsOf(home, roots));
+  const trash = trashDir(home, root);
   await mkdir(trash, { recursive: true });
   const random = Math.random().toString(36).slice(2, 6).padEnd(4, "0");
   const stamp = `${Date.now().toString(36)}${random}`;
@@ -68,6 +101,8 @@ async function moveToTrash(home: string, path: string): Promise<string | null> {
 
 export interface TrashOptions {
   log?: (message: string) => void;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
   /** Reads the process table and ends process trees (tests). */
   processes?: Pick<EndProcessesOptions, "table" | "kill">;
   /** Deletes a trashed folder (tests; default `deleteTree`). */
@@ -83,14 +118,19 @@ export interface TrashOptions {
  * touched, and the removal rules apply: never CodeDen, nor a person's editor, terminal or file
  * manager, nor anything with one of those running under it.
  */
-async function deleteTrashed(home: string, name: string, opts: TrashOptions): Promise<void> {
-  const path = join(trashDir(home), name);
+async function deleteTrashed(
+  home: string,
+  name: string,
+  opts: TrashOptions,
+  root?: string,
+): Promise<void> {
+  const path = join(trashDir(home, root), name);
   const remove = opts.remove ?? deleteTree;
   try {
     return await remove(path);
   } catch (error) {
     const inUse = error instanceof CommandError && error.code === "worktree_in_use";
-    const origin = inUse ? trashOrigin(home, name) : null;
+    const origin = inUse ? trashOrigin(home, name, root) : null;
     if (!origin) throw error;
     const ended = await endProcessesInside([origin.path, path], {
       home,
@@ -114,7 +154,13 @@ const runs = new Map<string, { again: boolean; done: Promise<void> }>();
  * next run. Calls during a run share it and add one more pass.
  */
 export function emptyTrash(home: string, opts: TrashOptions = {}): Promise<void> {
-  const trash = trashDir(home);
+  return Promise.all(
+    worktreeRootsOf(home, opts.roots).map((root) => emptyTrashDir(home, root, opts)),
+  ).then(() => undefined);
+}
+
+function emptyTrashDir(home: string, root: string, opts: TrashOptions): Promise<void> {
+  const trash = trashDir(home, root);
   const current = runs.get(trash);
   if (current) {
     current.again = true;
@@ -127,7 +173,7 @@ export function emptyTrash(home: string, opts: TrashOptions = {}): Promise<void>
         run.again = false;
         const entries = await readdir(trash).catch(() => [] as string[]);
         for (const name of entries) {
-          await deleteTrashed(home, name, opts).catch((error: unknown) =>
+          await deleteTrashed(home, name, opts, root).catch((error: unknown) =>
             opts.log?.(`worktree trash: ${error instanceof Error ? error.message : String(error)}`),
           );
         }
@@ -149,8 +195,11 @@ export async function discardFolder(
   home: string,
   path: string,
   log?: (message: string) => void,
+  roots?: readonly string[],
 ): Promise<void> {
-  const trashed = isManagedWorktreePath(home, path) ? await moveToTrash(home, path) : null;
-  if (trashed) void emptyTrash(home, { log });
+  const trashed = isManagedWorktreePath(home, path, roots)
+    ? await moveToTrash(home, path, roots)
+    : null;
+  if (trashed) void emptyTrash(home, { log, roots });
   else await deleteTree(path);
 }

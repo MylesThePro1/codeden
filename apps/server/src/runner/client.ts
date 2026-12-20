@@ -96,6 +96,11 @@ export interface RunnerClientOptions {
    * handshake and pushed with `runner.configure`. 0 turns the pressure trigger off.
    */
   idleSuspendMemoryReserveMiB?: () => number | undefined;
+  /**
+   * Managed workspaces roots on this runner (#172), pushed with
+   * `runner.configure` after each handshake. Only set for the home runner.
+   */
+  worktreeRoots?: () => readonly string[] | undefined;
   /** How long a version-mismatch drain may wait for running turns. Default 5 minutes. */
   drainTimeoutMs?: number;
   /**
@@ -211,6 +216,22 @@ export class RunnerClient {
   /** Agent-facing MCP proxy URL on the runner, once configured. */
   get mcpProxyUrl(): string | null {
     return this.proxyUrl;
+  }
+
+  /**
+   * Push the current workspaces roots (#172) to this runner, e.g. after the
+   * setting changed. No-op when not connected or no roots are configured.
+   */
+  async pushWorktreeRoots(): Promise<void> {
+    const roots = this.opts.worktreeRoots?.();
+    if (!roots || this.current.state !== "connected") return;
+    const result = await this.request({
+      name: "runner.configure",
+      mcpUpstreamUrl: this.opts.mcpLink ? null : (this.opts.mcpUpstreamUrl ?? null),
+      ...(this.opts.mcpLink ? { mcpLink: true } : {}),
+      worktreeRoots: [...roots],
+    });
+    this.proxyUrl = result.mcpProxyUrl;
   }
 
   /** Where the runner runs, from its last `welcome`; null before one (or from older runners). */
@@ -608,8 +629,12 @@ export class RunnerClient {
     // The proxy tunnels over this connection, or forwards to the server's loopback `/mcp`.
     const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
     const memoryReserveMiB = this.opts.idleSuspendMemoryReserveMiB?.();
+    // Workspaces roots (#172) go only to a runner on this disk: the home
+    // runner (no backend reported, or `local`), never a sandbox's clone host.
+    const worktreeRoots =
+      !msg.backend || msg.backend === "local" ? this.opts.worktreeRoots?.() : undefined;
     const configured =
-      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined
+      mcpUpstreamUrl !== undefined || memoryReserveMiB !== undefined || worktreeRoots !== undefined
         ? this.request({
             name: "runner.configure",
             mcpUpstreamUrl: mcpUpstreamUrl ?? null,
@@ -617,6 +642,7 @@ export class RunnerClient {
             ...(memoryReserveMiB !== undefined
               ? { idleSuspendMemoryReserveMiB: memoryReserveMiB }
               : {}),
+            ...(worktreeRoots !== undefined ? { worktreeRoots: [...worktreeRoots] } : {}),
           })
             .then((r) => {
               this.proxyUrl = r.mcpProxyUrl;

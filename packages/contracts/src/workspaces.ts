@@ -175,6 +175,10 @@ export const StorageReport = z.object({
   checkpoints: z.number(),
   trashBytes: z.number(),
   artifactBytes: z.number(),
+  /** Folder new workspaces are created in (#172); absent from older reports. */
+  worktreesDir: z.string().optional(),
+  /** Every managed workspaces root (#172); absent from older reports. */
+  worktreeRoots: z.array(z.string()).optional(),
   /** Some sizes are still being measured in the background. */
   measuring: z.boolean().optional(),
   usage: z.array(

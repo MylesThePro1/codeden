@@ -11,6 +11,7 @@ type MockProjectApi = Pick<
   | "updateProject"
   | "storage"
   | "workspaceAction"
+  | "moveWorkspaces"
   | "boxAccount"
   | "executionBackends"
   | "reorderProjects"
@@ -131,6 +132,9 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
       throw new Error("Connect to your CodeDen server to manage accounts.");
     },
     async workspaceAction() {
+      return { ok: false, message: "Unavailable in the demo" };
+    },
+    async moveWorkspaces() {
       return { ok: false, message: "Unavailable in the demo" };
     },
     async executionBackends({ projectId } = {}) {

@@ -69,6 +69,7 @@ export function StorageSettings() {
   const [sort, setSort] = useState("size");
   const [scope, setScope] = useState("");
   const [plan, setPlan] = useState<Plan>();
+  const [moveConfirm, setMoveConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(30);
   const [result, setResult] = useState("");
@@ -101,6 +102,35 @@ export function StorageSettings() {
     setPlan(undefined);
     void query.refetch();
   };
+  const targetDir = data?.worktreesDir;
+  const movable =
+    targetDir && data?.worktreeRoots?.length
+      ? all.filter(
+          (r) =>
+            r.backend === "local" &&
+            r.state !== "saved" &&
+            !r.path
+              .replace(/\\/g, "/")
+              .toLowerCase()
+              .startsWith(
+                `${targetDir.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase()}/`,
+              ),
+        )
+      : [];
+  async function moveWorkspaces() {
+    setBusy(true);
+    try {
+      const r = await client.moveWorkspaces();
+      if (r.ok) toast.success(r.message);
+      else toast.error(r.message);
+      setResult(r.message);
+    } catch (e) {
+      toast.error(String(e));
+    }
+    setBusy(false);
+    setMoveConfirm(false);
+    refresh();
+  }
   async function apply({ action, rows }: Plan) {
     setBusy(true);
     const errors: string[] = [];
@@ -169,6 +199,7 @@ export function StorageSettings() {
               <p>
                 {data.branches} local task branches · {data.checkpoints} checkpoint references
               </p>
+              {data.worktreesDir && <p>New workspaces go in {data.worktreesDir}</p>}
               {data.usage.map((u) => (
                 <p key={u.backend}>
                   {u.backend} · {Math.round(u.activeMinutes)} min this month
@@ -250,6 +281,16 @@ export function StorageSettings() {
           >
             Free verified space ({freeable.length})
           </Button>
+          {!!movable.length && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setMoveConfirm(true)}
+            >
+              Move workspaces ({movable.length})
+            </Button>
+          )}
         </div>
         {result && (
           <p role="status" className="whitespace-pre-wrap p-4 text-xs">
@@ -313,6 +354,41 @@ export function StorageSettings() {
           close={() => setPlan(undefined)}
           apply={() => void apply(plan)}
         />
+      )}
+      {moveConfirm && data?.worktreesDir && (
+        <dialog
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => {
+            e.preventDefault();
+            if (!busy) setMoveConfirm(false);
+          }}
+          className="m-auto max-h-[80vh] w-[min(90vw,32rem)] space-y-4 rounded-2xl border bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/45"
+        >
+          <h2 className="text-base font-semibold">Move workspaces · {movable.length}</h2>
+          <p className="text-sm text-muted-foreground">
+            Move each workspace to {data.worktreesDir}, repair its git worktree registration and
+            verify it there. This runs only while nothing is using a workspace; if a move cannot
+            be verified, moved workspaces are put back and nothing is changed.
+          </p>
+          <ul className="max-h-[34vh] space-y-2 overflow-y-auto text-xs">
+            {movable.map((r) => (
+              <li key={r.sessionId}>
+                <strong>{r.title}</strong>
+                <p className="break-all text-muted-foreground">{r.path}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setMoveConfirm(false)}>
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={() => void moveWorkspaces()}>
+              {busy ? "Moving…" : "Move workspaces"}
+            </Button>
+          </div>
+        </dialog>
       )}
     </>
   );

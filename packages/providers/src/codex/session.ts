@@ -452,6 +452,9 @@ export class CodexSession implements ProviderSession {
               extraRoots: this.opts.additionalDirectories,
               ...(this.opts.ownBranch ? { ownBranch: this.opts.ownBranch } : {}),
               ...(this.opts.codedenHome ? { codedenHome: this.opts.codedenHome } : {}),
+              ...(this.opts.codedenWorktreeRoots
+                ? { codedenWorktreeRoots: this.opts.codedenWorktreeRoots }
+                : {}),
               ...(this.opts.artifactsDir ? { artifactsDir: this.opts.artifactsDir } : {}),
               ...(this.opts.modelMayTrain ? { modelMayTrain: true } : {}),
               ...(this.opts.env ? { env: { ...process.env, ...this.opts.env } } : {}),

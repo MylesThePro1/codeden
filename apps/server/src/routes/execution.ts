@@ -35,6 +35,12 @@ export function executionRoutes(s: AppServices) {
     .post("/storage", jsonBody(WorkspaceAction), async (c) =>
       c.json(WorkspaceResult.parse(await s.worktreeCleanup.storage.act(c.req.valid("json")))),
     )
+    .post("/storage/move-workspaces", async (c) => {
+      if (isRemoteRequest(c))
+        throw forbidden("Move workspaces on the computer running CodeDen.");
+      c.header("Cache-Control", "no-store");
+      return c.json(WorkspaceResult.parse(await s.worktreeCleanup.storage.moveWorkspaces()));
+    })
     .get(
       "/backends",
       queryOf(

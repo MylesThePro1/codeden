@@ -138,6 +138,7 @@ export function createApi(ctx: ApiContext) {
             "factoryBoxProjects",
             "poolSize",
             "boxDeviceLogin",
+            "directory",
           ] as const) {
             if (
               key in patch.worktrees &&
@@ -212,6 +213,10 @@ export function createApi(ctx: ApiContext) {
         }
         s.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
         if (patch.imageGeneration) s.images.invalidate();
+        // A new workspaces folder (#172) reaches the home runner at once, so
+        // its managed-path checks accept the new root without a restart.
+        if (patch.worktrees && "directory" in patch.worktrees)
+          void s.runner.pushWorktreeRoots?.().catch(() => undefined);
         // A role moved to another provider gets a fresh session there (§8.1). Stopping the old
         // one can take the runner a while, so the response doesn't wait for it; failures are
         // logged by the role sessions.
