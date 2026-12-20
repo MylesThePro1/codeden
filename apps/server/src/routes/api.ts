@@ -193,6 +193,11 @@ export function createApi(ctx: ApiContext) {
             "poolSize",
             "boxDeviceLogin",
             "directory",
+            "remoteOnly",
+            "factoryBoxBackups",
+            "cleanup",
+            "afterDays",
+            "retireBranches",
           ] as const) {
             if (
               key in patch.worktrees &&

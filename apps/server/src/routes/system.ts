@@ -22,8 +22,9 @@ import {
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
+import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
-import { badRequest } from "../services/errors";
+import { badRequest, forbidden } from "../services/errors";
 import { createDirectory, listDirectories } from "../services/files/fs-browser";
 import { projectProviderModels } from "../services/providers/project-models";
 import { refreshProviderModels } from "../services/runner-port";
@@ -38,9 +39,10 @@ export function setupRoutes(s: AppServices) {
       queryOf(z.object({ refresh: z.enum(["1", "true"]).optional() })),
       async (c) => c.json(await s.cliUpdates.status(c.req.valid("query").refresh !== undefined)),
     )
-    .post("/cli-updates", jsonBody(CliUpdateRequest), async (c) =>
-      c.json(await s.cliUpdates.install(c.req.valid("json"))),
-    )
+    .post("/cli-updates", jsonBody(CliUpdateRequest), async (c) => {
+      if (isRemoteRequest(c)) throw forbidden("Update agent CLIs on the computer running CodeDen.");
+      return c.json(await s.cliUpdates.install(c.req.valid("json")));
+    })
     .get("/status", queryOf(z.object({ refresh: z.enum(["1", "true"]).optional() })), async (c) =>
       c.json(await s.setup.status({ refresh: c.req.valid("query").refresh !== undefined })),
     )
