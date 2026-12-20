@@ -17,14 +17,30 @@ export function startSlotsFromEnv(env: NodeJS.ProcessEnv = process.env): number 
   return Number.isInteger(value) && value > 0 ? value : defaultStartSlots();
 }
 
+export interface AcquireStartSlot {
+  /** Told how many starts are ahead, once, when this one ends up waiting. */
+  onWait?: (ahead: number) => void;
+  /**
+   * Ends the wait: a start whose session was stopped, or that ran out of its deadline, must
+   * leave the line instead of taking a slot later and opening then. A slot granted in the
+   * same instant is passed on, never leaked.
+   */
+  signal?: AbortSignal;
+}
+
+interface Waiter {
+  grant: () => void;
+}
+
 /**
  * The start slots of each runner (keyed by its id): a start holds one from the moment it
- * begins preparing its workspace until its agent is open. Waiters are served in order, and a
- * released slot passes straight to the next one, so a new start can't slip ahead.
+ * begins preparing its workspace until its agent is open. Waiters are served in order
+ * (across projects: one line per runner), and a released slot passes straight to the next
+ * one, so a new start can't slip ahead.
  */
 export class StartSlots {
   private readonly active = new Map<string, number>();
-  private readonly waiting = new Map<string, Array<() => void>>();
+  private readonly waiting = new Map<string, Waiter[]>();
 
   constructor(private readonly limitValue = startSlotsFromEnv()) {}
 
@@ -51,20 +67,43 @@ export class StartSlots {
   /**
    * Take a slot, waiting in line for one when they are all held. `onWait` is told how many
    * starts are ahead, once, when this one ends up waiting. The returned release is idempotent.
+   * An aborted wait rejects with the signal's reason and leaves the line.
    */
-  async acquire(key: string, onWait?: (ahead: number) => void): Promise<() => void> {
+  async acquire(key: string, opts: AcquireStartSlot = {}): Promise<() => void> {
+    const { signal } = opts;
+    if (signal?.aborted) throw abortReason(signal);
     const active = this.active.get(key) ?? 0;
     const ahead = this.waiting.get(key)?.length ?? 0;
     if (active < this.limit && ahead === 0) {
       this.active.set(key, active + 1);
       return this.releaser(key);
     }
-    onWait?.(ahead);
-    await new Promise<void>((resolve) => {
+    opts.onWait?.(ahead);
+    await new Promise<void>((resolve, reject) => {
       const line = this.waiting.get(key) ?? [];
-      line.push(resolve);
+      const waiter: Waiter = {
+        grant: () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        const index = line.indexOf(waiter);
+        // Still in line: leave it, so the next release does not hand this slot to a start
+        // that will never open. Granted already: the check after the await passes it on.
+        if (index >= 0) line.splice(index, 1);
+        if (line.length === 0) this.waiting.delete(key);
+        reject(abortReason(signal as AbortSignal));
+      };
+      line.push(waiter);
       this.waiting.set(key, line);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
+    // Aborted in the same instant the slot was granted: hand it to the next start.
+    if (signal?.aborted) {
+      this.releaser(key)();
+      throw abortReason(signal);
+    }
     return this.releaser(key);
   }
 
@@ -76,10 +115,17 @@ export class StartSlots {
       // The slot passes to the next start in line; only a free one lowers the count.
       const next = this.waiting.get(key)?.shift();
       if (next) {
-        next();
+        if ((this.waiting.get(key)?.length ?? 0) === 0) this.waiting.delete(key);
+        next.grant();
         return;
       }
+      this.waiting.delete(key);
       this.active.set(key, Math.max(0, (this.active.get(key) ?? 1) - 1));
     };
   }
+}
+
+/** The reason a wait was aborted (a start's own error when it gave one). */
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error("Start slot wait cancelled");
 }

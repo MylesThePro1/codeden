@@ -1,0 +1,6 @@
+# Velocity proxy: 1G allocation on the same 6-core host.
+# APC=2 leaves the rest of the cores to the backends and CodeDen.
+java -Xms768M -Xmx768M -XX:ActiveProcessorCount=2 -XX:+UseG1GC \
+  -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions \
+  -XX:+ParallelRefProcEnabled -XX:+AlwaysPreTouch -XX:MaxInlineLevel=15 \
+  -jar velocity.jar

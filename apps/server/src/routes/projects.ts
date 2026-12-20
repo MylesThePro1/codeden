@@ -16,6 +16,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
+import { badRequest, errorMessage } from "../services/errors";
 import { listFolderFiles } from "../services/files/session-files";
 import {
   prepareDevServerSave,
@@ -23,6 +24,7 @@ import {
 } from "../services/projects/dev-server-settings";
 import { inspectProjectConfig } from "../services/projects/project-config";
 import { applyStarterSnippet, projectTypeSuggestion } from "../services/projects/project-type";
+import { assertFreeModel } from "../services/providers/model-choice";
 import { archivedSessionsPage } from "../services/sessions/archived";
 import { jsonBody, queryOf } from "./validate";
 
@@ -52,6 +54,22 @@ export function projectRoutes(s: AppServices) {
       // Docker must be there to switch a project to it (checked now, not cached).
       if (patch.execution) {
         await s.sandboxes.assertUsable(s.projects.get(c.req.param("id")), patch.execution.backend);
+      }
+      // A saved default is what its new sessions run: refuse one that isn't a free model (the
+      // owner's free-models-only directive), naming the free ones instead.
+      if (patch.defaultProvider !== undefined || patch.defaultModel !== undefined) {
+        const current = s.projects.get(c.req.param("id"));
+        const provider =
+          patch.defaultProvider !== undefined ? patch.defaultProvider : current.defaultProvider;
+        const model = patch.defaultModel !== undefined ? patch.defaultModel : current.defaultModel;
+        const providers = s.runner.providers();
+        if (provider && providers.length > 0) {
+          try {
+            assertFreeModel(providers, { provider, model: model ?? null }, "Project default model");
+          } catch (error) {
+            throw badRequest(errorMessage(error), "model_not_free");
+          }
+        }
       }
       return c.json(s.projects.update(c.req.param("id"), patch));
     })

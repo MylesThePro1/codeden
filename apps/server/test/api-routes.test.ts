@@ -208,23 +208,33 @@ describe("api routes", () => {
         id: "opencode",
         displayName: "OpenCode",
         capabilities: {},
-        models: [{ id: "opencode-go/muse-ember-1.1-free", label: "Muse Ember 1.1", efforts: [] }],
+        models: [
+          {
+            id: "opencode-go/subq-savant-1.4-free",
+            label: "SubQ Savant",
+            efforts: [],
+            free: true,
+          },
+          { id: "opencode-go/muse-ember-1.1", label: "Muse Ember 1.1", efforts: [] },
+        ],
       },
     ];
     const spy = vi.spyOn(server.services.runner, "providers").mockReturnValue(providers as never);
     try {
       const bare = await call("PATCH", "/settings", {
-        providers: { agent: { models: [{ provider: "opencode", model: "muse-ember-1.1-free" }] } },
+        providers: { agent: { models: [{ provider: "opencode", model: "subq-savant-1.4-free" }] } },
       });
       expect(bare.status).toBe(200);
       expect(
         (bare.json() as { providers: { agent: { models: unknown[] } } }).providers.agent.models,
-      ).toEqual([{ provider: "opencode", model: "opencode-go/muse-ember-1.1-free", effort: null }]);
+      ).toEqual([
+        { provider: "opencode", model: "opencode-go/subq-savant-1.4-free", effort: null },
+      ]);
       // A project's own list goes through the same check.
       const project = await call("PATCH", "/settings", {
         providers: {
           projectModels: {
-            p1: { pm: [{ provider: "opencode", model: "muse-ember-1.1-free" }] },
+            p1: { pm: [{ provider: "opencode", model: "subq-savant-1.4-free" }] },
           },
         },
       });
@@ -232,12 +242,18 @@ describe("api routes", () => {
       expect(
         (project.json() as { providers: { projectModels: Record<string, unknown> } }).providers
           .projectModels.p1,
-      ).toMatchObject({ pm: [{ model: "opencode-go/muse-ember-1.1-free" }] });
+      ).toMatchObject({ pm: [{ model: "opencode-go/subq-savant-1.4-free" }] });
       const unknown = await call("PATCH", "/settings", {
         providers: { agent: { models: [{ provider: "opencode", model: "no-such-model" }] } },
       });
       expect(unknown.status).toBe(400);
       expect(unknown.json()).toMatchObject({ error: { code: "unknown_model" } });
+      // A model the catalog lists but doesn't report free (or a known-dead one) is refused.
+      const paid = await call("PATCH", "/settings", {
+        providers: { agent: { models: [{ provider: "opencode", model: "muse-ember-1.1" }] } },
+      });
+      expect(paid.status).toBe(400);
+      expect(paid.json()).toMatchObject({ error: { code: "model_not_free" } });
       // A malformed custom-models value is the settings schema's 400, not a 500 here.
       const malformed = await call("PATCH", "/settings", { models: { custom: { opencode: {} } } });
       expect(malformed.status).toBe(400);
@@ -267,7 +283,9 @@ describe("api routes", () => {
       vi.spyOn(server.services.runner, "providers").mockReturnValue(providers as never),
       vi.spyOn(server.services.runner, "isConnected").mockReturnValue(true),
       vi.spyOn(server.services.runner, "request").mockResolvedValue({
-        models: [{ id: "9router/Worker", label: "Worker", efforts: [], dataPolicy: {} }],
+        models: [
+          { id: "opencode-go/Worker", label: "Worker", efforts: [], free: true, dataPolicy: {} },
+        ],
         warnings: [],
       } as never),
     ];
@@ -283,7 +301,7 @@ describe("api routes", () => {
       expect(
         (res.json() as { providers: { projectModels: Record<string, { pm: unknown[] }> } })
           .providers.projectModels[project.id]?.pm,
-      ).toEqual([{ provider: "opencode", model: "9router/Worker", effort: null }]);
+      ).toEqual([{ provider: "opencode", model: "opencode-go/Worker", effort: null }]);
     } finally {
       for (const spy of spies) spy.mockRestore();
     }

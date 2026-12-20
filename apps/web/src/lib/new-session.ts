@@ -2,6 +2,7 @@ import {
   type AutonomyLevel,
   type ConflictRecord,
   DEFAULT_CHECK_ROUNDS,
+  isFreeModel,
   type ModelSpeed,
   type ProviderInfo,
   type ReasoningEffort,
@@ -139,7 +140,16 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
       (d.model !== null || d.effort !== null || d.speed != null),
   );
   const fallback = provider?.models.find((m) => m.isDefault) ?? provider?.models[0];
-  const model = (mine ? choice.model : null) ?? preset?.model ?? fallback?.id ?? null;
+  const rawModel = (mine ? choice.model : null) ?? preset?.model ?? fallback?.id ?? null;
+  // The owner's free-models-only directive: a draft never starts on a paid model (or one whose
+  // free status is unknown) when the provider has a free one; the server enforces it again.
+  const rawEntry =
+    provider?.models.find((m) => m.id === rawModel || m.resolvedId === rawModel) ??
+    (rawModel === null || rawModel === "default" ? fallback : undefined);
+  const freeEntry =
+    provider?.models.find((m) => m.isDefault && isFreeModel(m)) ??
+    provider?.models.find((m) => isFreeModel(m));
+  const model = (!rawEntry || !isFreeModel(rawEntry)) && freeEntry ? freeEntry.id : rawModel;
   const selected =
     provider?.models.find((m) => m.id === model || m.resolvedId === model) ??
     (model === "default" ? fallback : undefined);

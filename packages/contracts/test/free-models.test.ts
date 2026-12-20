@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+import {
+  freeModelBlockReason,
+  freeModels,
+  hasFreeModel,
+  knownDeadReason,
+  nextFreeModel,
+  type ProviderInfo,
+} from "../src";
+
+const provider = (
+  id: string,
+  models: { id: string; free?: boolean; isDefault?: boolean; unavailable?: boolean }[],
+): ProviderInfo =>
+  ({
+    id,
+    displayName: id,
+    capabilities: {},
+    models: models.map((m) => ({
+      label: m.id,
+      efforts: [],
+      dataPolicy: { training: "unknown", retention: "unknown", source: null, checkedAt: null },
+      ...(m.free === undefined ? {} : { free: m.free }),
+      ...(m.isDefault ? { isDefault: true } : {}),
+      ...(m.unavailable ? { unavailable: { reason: "endpoint down" } } : {}),
+      id: m.id,
+    })),
+  }) as unknown as ProviderInfo;
+
+const opencode = provider("opencode", [
+  { id: "opencode-go/muse-ember-1.1", free: false, isDefault: true },
+  { id: "opencode-go/muse-ember-1.1-free", free: true },
+  { id: "opencode/unknown-model" },
+  { id: "opencode-go/subq-savant-1.4-free", free: true },
+]);
+
+describe("free-models policy", () => {
+  it("builds the allowlist from the live catalog, only explicitly free models", () => {
+    // Both free entries are offered: muse-ember-1.1-free is back in the catalog.
+    expect(freeModels([opencode]).map((m) => m.model.id)).toEqual([
+      "opencode-go/muse-ember-1.1-free",
+      "opencode-go/subq-savant-1.4-free",
+    ]);
+    expect(hasFreeModel([opencode], "opencode")).toBe(true);
+  });
+
+  it("blocks unknown free status and paid models", () => {
+    expect(freeModelBlockReason({ id: "opencode/x" }, "opencode")).toMatch(
+      /unknown or it is a paid/,
+    );
+    expect(freeModelBlockReason({ id: "opencode/x", free: false }, "opencode")).toMatch(
+      /unknown or it is a paid/,
+    );
+    expect(freeModelBlockReason({ id: "opencode/x", free: true }, "opencode")).toBeNull();
+  });
+
+  it("regression: the non-free muse-ember-1.1 can never be selected", () => {
+    const choice = nextFreeModel([opencode], {
+      provider: "opencode",
+      model: "opencode-go/muse-ember-1.1",
+    });
+    expect(choice).toMatchObject({
+      ok: true,
+      provider: "opencode",
+      model: "opencode-go/muse-ember-1.1-free",
+      fellBack: true,
+    });
+    expect(choice.ok && choice.model).not.toBe("opencode-go/muse-ember-1.1");
+  });
+
+  it("falls to the next free model of the same provider, never another provider", () => {
+    const claude = provider("claude", [{ id: "opus", free: false, isDefault: true }]);
+    const choice = nextFreeModel([opencode, claude], {
+      provider: "opencode",
+      model: "opencode/unknown-model",
+    });
+    expect(choice).toMatchObject({ ok: true, provider: "opencode" });
+    const blocked = nextFreeModel([claude], { provider: "claude", model: "opus" });
+    expect(blocked.ok).toBe(false);
+  });
+
+  it("keeps a free model as asked, and refuses when nothing free is left", () => {
+    expect(
+      nextFreeModel([opencode], {
+        provider: "opencode",
+        model: "opencode-go/subq-savant-1.4-free",
+      }),
+    ).toMatchObject({ ok: true, model: "opencode-go/subq-savant-1.4-free", fellBack: false });
+    const paidOnly = provider("opencode", [{ id: "opencode-go/paid", free: false }]);
+    expect(nextFreeModel([paidOnly], { provider: "opencode", model: "opencode-go/paid" }).ok).toBe(
+      false,
+    );
+  });
+
+  it("never offers a known-dead model", () => {
+    expect(knownDeadReason("opencode-go/deepseek-v4.1-flash-fast")).toMatch(/endpoint/);
+    const dead = provider("opencode", [
+      { id: "opencode-go/kimi-k3.1-pro-fast", free: true, isDefault: true },
+      { id: "opencode-go/other-free", free: true },
+    ]);
+    expect(freeModels([dead]).map((m) => m.model.id)).toEqual(["opencode-go/other-free"]);
+    expect(
+      nextFreeModel([dead], { provider: "opencode", model: "opencode-go/kimi-k3.1-pro-fast" }),
+    ).toMatchObject({ ok: true, model: "opencode-go/other-free", fellBack: true });
+  });
+
+  it("skips unavailable models", () => {
+    const down = provider("opencode", [
+      { id: "opencode-go/a-free", free: true, isDefault: true, unavailable: true },
+      { id: "opencode-go/b-free", free: true },
+    ]);
+    expect(nextFreeModel([down], { provider: "opencode", model: null })).toMatchObject({
+      ok: true,
+      model: "opencode-go/b-free",
+    });
+  });
+});

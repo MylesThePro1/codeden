@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { Usage } from "./agent-events";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Timestamp } from "./common";
+import { Session } from "./entities/session";
 
 /**
  * Cross-provider delegation from a coding session (#88): an agent session hands a bounded piece
@@ -32,6 +34,15 @@ export type DelegateWorktree = z.infer<typeof DelegateWorktree>;
 export const DELEGATE_SCHEMA_MAX_CHARS = 16_000;
 
 /**
+ * A caller-supplied JSON Schema for a delegate child's result. Its nested parts stay
+ * unconstrained here on purpose: a full JSON value schema is recursive, and some providers
+ * refuse a tool whose schema references itself (the model never sees this tool's schema
+ * otherwise). The value is kept whole and checked with Ajv where it is used
+ * (`compileDelegateSchema`), so the child still gets the exact schema the parent wrote.
+ */
+export const DelegateOutputSchema = z.union([z.boolean(), z.record(z.string(), z.unknown())]);
+
+/**
  * `delegate_task` input: the goal and context for one child session. `group` batches results:
  * children in one group come back as a single message to the parent, held until `groupSize`
  * children of the group have reported (or, without a size, until the group's completions go
@@ -62,7 +73,7 @@ export const DelegateTaskRequest = z.object({
    * A JSON Schema the child's result must match. One bounded correction turn tries to fix a
    * mismatch; after that the raw result is kept and flagged `schema_valid: false`.
    */
-  outputSchema: z.json().optional(),
+  outputSchema: DelegateOutputSchema.optional(),
   /** Batch name for grouped results (per parent). */
   group: z.string().trim().min(1).max(100).optional(),
   /** How many children this group waits for before its one message is sent. */
@@ -104,7 +115,7 @@ export const DelegateLink = z.object({
   groupSize: z.int().min(1).max(20).optional(),
   preset: DelegatePreset.optional(),
   goal: z.string().min(1),
-  outputSchema: z.json().optional(),
+  outputSchema: DelegateOutputSchema.optional(),
 });
 export type DelegateLink = z.infer<typeof DelegateLink>;
 
@@ -157,3 +168,32 @@ export function delegateWorkKey(group: string, delegationId: string): string {
 export function isDelegateWorkKey(workKey: string): boolean {
   return workKey.startsWith("delegate:");
 }
+
+/**
+ * One delegate child as a parent session sees it: its session row, its delegate record (goal,
+ * group, state, result) and the accumulated usage the ledger holds for it so far. Read-only view
+ * data; nothing here is a new event.
+ */
+export const DelegateChild = z.object({
+  session: Session,
+  record: DelegateRecord,
+  usage: Usage.nullable(),
+});
+export type DelegateChild = z.infer<typeof DelegateChild>;
+
+/** Alias for {@link DelegateChild}. */
+export const DelegateChildView = DelegateChild;
+export type DelegateChildView = DelegateChild;
+/** Alias for {@link DelegateChild}. */
+export const DelegateChildEntry = DelegateChild;
+export type DelegateChildEntry = DelegateChild;
+
+/** All of a parent session's delegate children, oldest first (as `childrenOf` returns them). */
+export const DelegateChildren = z.array(DelegateChild);
+export type DelegateChildren = z.infer<typeof DelegateChildren>;
+/** Alias for {@link DelegateChildren}. */
+export const DelegateChildrenResponse = DelegateChildren;
+export type DelegateChildrenResponse = DelegateChildren;
+/** Alias for {@link DelegateChildren}. */
+export const DelegateChildrenList = DelegateChildren;
+export type DelegateChildrenList = DelegateChildren;

@@ -12,6 +12,7 @@
 //   FAKE_PI_ARGV       the file that gets this process's argv, one JSON array
 //   FAKE_PI_FAIL_PROMPT=1  `prompt` answers success:false (a refused command)
 //   FAKE_PI_SESSION_FILE  what get_state reports (default: the --session value, else a path)
+//   FAKE_PI_SESSION_PER_PROCESS=1  get_state reports a fresh session file for this process
 // Steps:
 //   { "event": {...} }                       one session event on stdout
 //   { "gate": { toolCallId, toolName, input, cwd } }
@@ -20,6 +21,7 @@
 //   { "settle": true }                       agent_settled (the run is over)
 //   { "hang": true }                         wait for `abort` (then agent_settled, aborted)
 //   { "command": "compact", "events": [...] } a compaction's own events, for the `compact` command
+//   { "exit": <code> }                       exit the process mid-turn (a crash)
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -63,8 +65,13 @@ const option = (name) => {
 const gateLoaded = args.includes("--extension") || args.includes("-e");
 const sessionFileArg = option("--session");
 const sessionFile =
-  env.FAKE_PI_SESSION_FILE ?? sessionFileArg ?? "/tmp/codeden-pi/fake-session-1.jsonl";
+  env.FAKE_PI_SESSION_FILE ??
+  (env.FAKE_PI_SESSION_PER_PROCESS === "1"
+    ? `/tmp/codeden-pi/fake-session-${process.pid}.jsonl`
+    : sessionFileArg) ??
+  "/tmp/codeden-pi/fake-session-1.jsonl";
 const sessionId = "fake-session-1";
+record({ sessionFile });
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
@@ -175,6 +182,9 @@ async function runScript() {
       while (!stopped) await sleep(10);
       send({ type: "agent_settled", aborted: true });
       return;
+    }
+    if (step.exit !== undefined) {
+      process.exit(step.exit);
     }
   }
   if (!script.some((step) => step.settle || step.hang)) {

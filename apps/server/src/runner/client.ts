@@ -326,9 +326,15 @@ export class RunnerClient {
     const sentAt = Date.now();
     const result = new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const elapsed = Date.now() - sentAt;
         this.pending.delete(id);
-        reject(new RunnerCommandError("timeout", `Runner command ${command.name} timed out`));
-        this.timedOut(transport, Date.now() - sentAt - deadlineMs);
+        reject(
+          new RunnerCommandError(
+            "timeout",
+            `Runner command ${command.name} timed out after ${elapsed}ms (budget ${deadlineMs}ms)`,
+          ),
+        );
+        this.timedOut(transport, elapsed - deadlineMs);
       }, deadlineMs);
       this.pending.set(id, { name: command.name, resolve, reject, timer });
     });
@@ -353,6 +359,7 @@ export class RunnerClient {
   async stop(): Promise<void> {
     this.intake.flush();
     this.stopped = true;
+    this.intake.flush();
     this.stopWatchdog();
     this.abort.abort();
     const transport = this.transport;
@@ -756,8 +763,8 @@ export class RunnerClient {
   /**
    * Persist durable events that arrived together and their ack position in one transaction,
    * then ack the highest. If the batch can't be stored, its events are stored one at a time
-   * (`onEvent`), in order, up to the first that fails: an ack covers every seq up to it, so
-   * nothing after an event that wasn't stored may be acked (`replayUnstored`).
+   * (`onEvent`), in order, up to the first that fails: the runner's ack covers every seq up to
+   * it, so nothing after an event that wasn't stored may be acked (`replayUnstored`).
    */
   private onEvents(batch: RunnerEventMessage[]): void {
     const runnerId = this.runnerId;
@@ -794,8 +801,8 @@ export class RunnerClient {
   /**
    * An event could not be stored. The runner's ack covers every seq up to the one acked, so no
    * later event may be acked before it is stored: what is queued is dropped, unacked, and the
-   * connection let go. On reconnect the runner replays its journal from the last stored event,
-   * after a pause that grows while storing keeps failing.
+   * connection let go. On reconnect the runner replays its journal from the last stored event
+   * (`resume`), after a pause that grows while storing keeps failing.
    */
   private replayUnstored(): void {
     this.intake.clear();

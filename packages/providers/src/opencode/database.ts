@@ -7,6 +7,8 @@
  * finishes and the statement runs again, so these are retried instead of failed (#16).
  */
 
+import { databaseFailure } from "../util/database-error";
+
 /**
  * SQLite contention messages, as OpenCode reports them (see above). The bare "Failed to
  * execute statement" prefix alone is not enough - it must carry the contention cause.
@@ -16,6 +18,10 @@ const CONTENTION =
 
 /** Whether a failure is the shared database being busy, which clears on its own. */
 export function isDatabaseContention(error: unknown): boolean {
+  // The structured code and cause chain first: a message may only say "Failed to execute
+  // statement" while the driver's SQLITE_BUSY sits in a wrapped field or a cause.
+  const failure = databaseFailure(error);
+  if (failure) return failure.kind === "busy";
   const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   return CONTENTION.test(text);
 }

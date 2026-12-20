@@ -16,6 +16,7 @@ export const CliTool = z.enum([
   "opencode",
   "antigravity",
   "cursor",
+  "fx",
   "kiro",
   "pi",
   "grok",

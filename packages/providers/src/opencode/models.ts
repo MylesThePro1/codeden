@@ -1,5 +1,7 @@
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
 import {
+  freeModelBlockReason,
+  knownDeadReason,
   ReasoningEffort as ReasoningEffortSchema,
   UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
@@ -62,6 +64,21 @@ export function isUsableModel(m: OcModel): boolean {
 }
 
 /**
+ * Whether OpenCode's live catalog reports a model free: `true`/`false` when it says (a zero or
+ * positive price, or the `-free` id marker OpenCode and OpenCode Go use), absent when it says
+ * nothing. A listed price wins over the name, so a model priced above zero is never taken as
+ * free just because its id looks free; only a model with no price at all is trusted by its
+ * `-free` marker. Only `true` may run under the owner's free-models-only directive; the policy
+ * itself (`freeModelBlockReason`) decides, this just reads the catalog.
+ */
+export function freeStatusOf(m: Pick<OcModel, "id" | "cost">): boolean | undefined {
+  const price = basePrice(m as OcModel);
+  if (price !== undefined) return price === 0;
+  if (/(^|[-_])free($|[-_.])/i.test(m.id)) return true;
+  return undefined;
+}
+
+/**
  * Map an OpenCode model to CodeDen's `ModelInfo`. The id is `<providerID>/<modelID>`, the form
  * OpenCode itself uses on its command line; the description names the provider, since one
  * OpenCode install can serve the same model through several providers.
@@ -73,6 +90,7 @@ export function modelInfoFromOpenCode(
   unavailable?: ModelInfo["unavailable"],
 ): ModelInfo {
   const context = m.limit?.context;
+  const free = freeStatusOf(m);
   return {
     id: modelId(m),
     label: m.name || m.id,
@@ -80,6 +98,7 @@ export function modelInfoFromOpenCode(
     efforts: effortsOf(m),
     ...(isDefault ? { isDefault: true } : {}),
     ...(context && Number.isInteger(context) && context > 0 ? { contextWindow: context } : {}),
+    ...(free !== undefined ? { free } : {}),
     dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     ...(unavailable ? { unavailable } : {}),
   };
@@ -103,18 +122,22 @@ export function openCodeModelList(
   const seen = new Set<string>();
   const out: ModelInfo[] = [];
   for (const m of models) {
-    if (!isUsableModel(m)) continue;
     const id = modelId(m);
+    const dead = knownDeadReason(id);
+    // A known-dead model stays listed (with its reason) even when deprecated, so the picker
+    // can say why it is not offered; every other unusable one is left out.
+    if (!isUsableModel(m) && !dead) continue;
     if (seen.has(id)) continue;
     seen.add(id);
-    const blocked =
-      unavailable[m.providerID] ??
-      (usable.has(m.providerID)
-        ? undefined
-        : {
-            reason: `${m.providerID} is not connected in OpenCode`,
-            fixCommand: LOGIN_FIX_COMMAND,
-          });
+    const blocked = dead
+      ? { reason: `Unavailable: ${dead}` }
+      : (unavailable[m.providerID] ??
+        (usable.has(m.providerID)
+          ? undefined
+          : {
+              reason: `${m.providerID} is not connected in OpenCode`,
+              fixCommand: LOGIN_FIX_COMMAND,
+            }));
     out.push(modelInfoFromOpenCode(m, names.get(m.providerID), id === defaultId, blocked));
   }
   const providerOrder = [...new Set(out.map((m) => m.id.split("/")[0]))];
@@ -138,35 +161,43 @@ function basePrice(m: OcModel): number | undefined {
 }
 
 /**
- * The utility model on OpenCode when Settings name none (§7.4): the cheapest model from the
- * provider of OpenCode's default model, by listed input + output price per million tokens
- * (base price). Staying on that provider keeps side jobs on the account the user already chose,
- * never another provider's free tier. Disabled, deprecated and unpriced models are skipped (the
- * default too), and the default wins ties.
+ * The utility model on OpenCode when Settings name none (§7.4): a FREE model, preferring the
+ * sub-provider of OpenCode's default model, then the cheapest by listed input + output price per
+ * million tokens (base price), then OpenCode's list order; the default model wins when it is
+ * itself a free candidate.
  *
- * Only a free model (price 0) is picked: a paid one is never chosen for the owner, who did not
- * choose it. Undefined then: OpenCode uses its own default, which the owner configured.
+ * The owner's free-models-only directive is applied here through the shared policy: only a model
+ * the catalog reports free, on OpenCode or OpenCode Go, and not known dead. A paid model is never
+ * picked, not even OpenCode's own default. Undefined when no free model is listed: the caller
+ * must not fall back to a paid default.
  */
 export function cheapUtilityModel(
   models: readonly OcModel[],
   defaultModel: OcModel | null | undefined,
 ): OcModelRef | undefined {
-  if (!defaultModel?.providerID || !defaultModel.id) return undefined;
-  const candidates = [defaultModel, ...models].filter(
+  const candidates = models.filter(
     (m) =>
-      m.providerID === defaultModel.providerID &&
       !!m.id &&
       m.enabled !== false &&
-      m.status !== "deprecated",
+      m.status !== "deprecated" &&
+      freeModelBlockReason({ id: modelId(m), free: freeStatusOf(m) }, "opencode") === null,
   );
-  let best: { model: OcModel; price: number } | undefined;
-  for (const model of candidates) {
-    const price = basePrice(model);
-    if (price === undefined) continue;
-    if (!best || price < best.price) best = { model, price };
-  }
-  if (best?.price !== 0) return undefined;
-  return { providerID: best.model.providerID, id: best.model.id };
+  const sameProvider = (m: OcModel) =>
+    !!defaultModel?.providerID && m.providerID === defaultModel.providerID;
+  const ranked = candidates
+    .map((m, order) => ({
+      m,
+      order,
+      same: sameProvider(m) ? 0 : 1,
+      isDefault: m.providerID === defaultModel?.providerID && m.id === defaultModel?.id ? 0 : 1,
+      price: basePrice(m) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        a.same - b.same || a.isDefault - b.isDefault || a.price - b.price || a.order - b.order,
+    );
+  const best = ranked[0]?.m;
+  return best ? { providerID: best.providerID, id: best.id } : undefined;
 }
 
 /** Efforts of a model in a list, by CodeDen id. */
@@ -175,4 +206,14 @@ export function modelEfforts(
   id: string | undefined,
 ): readonly ReasoningEffort[] | undefined {
   return id ? list.find((m) => m.id === id)?.efforts : undefined;
+}
+
+/** Whether a catalog reference may run under the free-models-only directive. */
+export function isFreeModelRef(models: readonly OcModel[], ref: OcModelRef): boolean {
+  const m = models.find((x) => x.providerID === ref.providerID && x.id === ref.id);
+  return (
+    !!m &&
+    isUsableModel(m) &&
+    freeModelBlockReason({ id: modelId(m), free: freeStatusOf(m) }, "opencode") === null
+  );
 }

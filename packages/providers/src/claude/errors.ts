@@ -1,5 +1,6 @@
 import type { ErrorInfo, ErrorKind } from "@codeden/contracts";
 import { isAccessDenied } from "../util/access-denied";
+import { databaseFailure } from "../util/database-error";
 import { str, unixToIso } from "../util/text";
 
 type Raw = Record<string, unknown>;
@@ -74,14 +75,11 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (subtype === "error_max_turns" || subtype === "error_max_budget_usd") return "fatal";
   if (reason && FATAL_REASONS.has(reason)) return "fatal";
   if (error && TRANSIENT_ERRORS.has(error)) return "transient";
-  // Its own store held by another process clears on its own (#16). The bare "Failed to
-  // execute statement" prefix alone is not enough - it needs the contention cause.
-  if (
-    /failed to execute statement.*(locked|busy|in use|already exists)|database (table )?is (locked|busy)|sqlite_busy|storage is in use/i.test(
-      text,
-    )
-  ) {
-    return "transient";
+  // Its own store held by another process clears on its own (#16); a full disk or an
+  // oversized value does not. The code and statement are read from the text when present.
+  const database = databaseFailure({ message: text });
+  if (database) {
+    return database.kind === "full" || database.kind === "too_large" ? "fatal" : "transient";
   }
   if (status !== undefined && status >= 500) return "transient";
   if (reason === "api_error" || reason === "aborted_streaming") return "transient";

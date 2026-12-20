@@ -1,8 +1,8 @@
 import {
   type FactoryItem,
   type FactoryLoop,
+  freeModelBlockReason,
   type Project,
-  projectBlocksTraining,
   type Session,
 } from "@codeden/contracts";
 import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
@@ -78,15 +78,20 @@ function chooseReviewer(
   } catch {
     project = null;
   }
-  const blocks = project !== null && projectBlocksTraining(project);
-  // A provider with no allowed model left cannot review in a blocking project (#10): the
-  // review waits instead of starting on a model that may train.
-  const hasAllowedModel = (provider: string) =>
-    !blocks ||
-    modelAllowed(project, ctx.sessions.provider(provider), null) ||
-    ctx.sessions
-      .models(provider)
-      .some((m) => modelAllowed(project, ctx.sessions.provider(provider), m.id));
+  // A provider with no allowed model left cannot review in a blocking project (#10), and one
+  // with no free model cannot review at all (the owner's free-models-only directive): the
+  // review waits instead of starting on a model that may train or is paid.
+  const hasAllowedModel = (provider: string) => {
+    const models = ctx.sessions.models(provider);
+    // Nothing listed yet: can't judge free status here; the launcher checks it again.
+    if (models.length === 0) return !ctx.sessions.modelUnavailable(provider, null);
+    return models.some(
+      (m) =>
+        !ctx.sessions.modelUnavailable(provider, m.id) &&
+        freeModelBlockReason(m, provider) === null &&
+        modelAllowed(project, ctx.sessions.provider(provider), m.id),
+    );
+  };
   const available = ctx.sessions
     .providers(item.projectId)
     .filter((p) => !skipped.some((s) => s.provider === p))
@@ -121,12 +126,14 @@ function chooseReviewer(
     effortOf: (provider, model) => highestEffort(findModel(ctx.sessions.provider(provider), model)),
     usableModels: (provider) => {
       const models = ctx.sessions.models(provider);
+      // Nothing listed yet: can't judge free status here; the launcher checks it again.
       if (models.length === 0) return ctx.sessions.modelUnavailable(provider, null) ? [] : [null];
       return models
         .map((m) => m.id)
         .filter(
           (id) =>
             !ctx.sessions.modelUnavailable(provider, id) &&
+            freeModelBlockReason(findModel({ models }, id) ?? { id }, provider) === null &&
             modelAllowed(project, ctx.sessions.provider(provider), id),
         );
     },

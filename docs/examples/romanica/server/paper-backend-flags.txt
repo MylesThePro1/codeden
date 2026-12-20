@@ -1,0 +1,18 @@
+# Paper/Purpur backend: 5.5G allocation on a 6-core host, owner profile.
+# ActiveProcessorCount=6 (the box's logical cores), ParallelGCThreads=3 and
+# ConcGCThreads=1 are pinned to half the JVM's ergonomic GC threads so Netty,
+# async chunk work and plugins keep CPU during young collections.
+# No UseLargePages: huge pages are host-level and often fail in a container.
+# Java 25 is required by Paper 26.1+ / Purpur 26.x. Name the jar you run
+# (paper.jar or purpur.jar).
+java -Xms4900M -Xmx4900M \
+  -XX:ActiveProcessorCount=6 -XX:ParallelGCThreads=3 -XX:ConcGCThreads=1 \
+  -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem \
+  -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=8M \
+  -XX:G1MaxNewSizePercent=40 -XX:G1MixedGCCountTarget=4 \
+  -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1NewSizePercent=30 \
+  -XX:G1RSetUpdatingPauseTimePercent=5 -XX:G1ReservePercent=20 \
+  -XX:InitiatingHeapOccupancyPercent=15 -XX:MaxTenuringThreshold=1 \
+  -XX:SurvivorRatio=32 -XX:+UseCompactObjectHeaders \
+  -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true \
+  -jar paper.jar --nogui

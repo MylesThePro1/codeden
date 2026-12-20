@@ -37,7 +37,8 @@ import type {
 } from "./protocol";
 import type { PiRpc } from "./rpc";
 
-export interface PiSessionConfig extends Omit<PiProcessConfig, "model" | "mcpConfigPath"> {
+export interface PiSessionConfig
+  extends Omit<PiProcessConfig, "model" | "mcpConfigPath" | "resumeToken"> {
   /** How long a Stop waits for Pi to settle before the turn is ended anyway. */
   interruptTimeoutMs?: number;
   /** The context window of a model (CodeDen id), for usage and the context figure. */
@@ -63,6 +64,8 @@ export class PiSession implements ProviderSession {
   private turnPending = false;
   private interrupted = false;
   private started = false;
+  /** The process whose state (`get_state`) was last read. */
+  private stateRpc: PiRpc | undefined;
   private sessionFile: string | undefined;
   private model: string | undefined;
   /** The model Pi runs, as Pi defines it (for the adapter's model list). */
@@ -111,6 +114,7 @@ export class PiSession implements ProviderSession {
         mcpConfigPath: () => this.mcpConfigPath(),
         systemPrompt: () => this.systemPromptPath(),
         model: () => this.model,
+        resumeToken: () => this.sessionFile ?? this.opts.resumeToken,
       },
       {
         onRecord: (record) => this.onRecord(record),
@@ -126,7 +130,7 @@ export class PiSession implements ProviderSession {
   }
 
   resumeToken(): string | undefined {
-    return this.sessionFile;
+    return this.sessionFile ?? this.opts.resumeToken;
   }
 
   /** The models Pi listed for this session's process, for the adapter's catalog. */
@@ -336,10 +340,13 @@ export class PiSession implements ProviderSession {
   private async ensureStarted(): Promise<PiRpc> {
     if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
     const rpc = await this.process.ensure();
-    if (!this.started) {
-      this.started = true;
+    if (this.stateRpc !== rpc) {
+      this.stateRpc = rpc;
       const state = await rpc.request<PiState>({ type: "get_state" }).catch(() => undefined);
       this.onState(state);
+    }
+    if (!this.started) {
+      this.started = true;
       // Awaited: the adapter's model list and the composer's commands are ready with the session.
       await this.loadModels(rpc);
       await this.loadCommands(rpc);

@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import {
   INSTALL_CACHE_DIR_NAME,
   type Session,
+  type StorageCancelResult,
   type StorageReport,
   type StorageRow,
   type WorkspaceAction,
@@ -16,17 +17,23 @@ import { BackendError } from "../../execution/backend";
 import { BOX_BACKUP_LIMIT } from "../../execution/box-backups";
 import { linkedComponent, resolveWorktrees } from "../../paths";
 import { runnerForSession } from "../runner-port";
-import { free, inventory, type StorageMeter } from "./storage-meter";
-import type { WorktreeCleanup } from "./worktree-cleanup";
+import { eachLimit, free, inventory, isAborted, type StorageMeter } from "./storage-meter";
+import type { WorktreeCleanup, WorktreeCleanupDeps } from "./worktree-cleanup";
 
 /**
- * How long a finished storage report is reused. The storage page polls every 2 s while the
- * meter says it is still measuring, and every scan re-runs a git inspect per workspace on
- * the runner (seconds each on a loaded machine) — repeats inside this window answer from
- * the last finished scan instead. `act` clears the cache, so a refresh after a workspace
- * action always rescans.
+ * How long a finished storage measurement is reused before a poll starts another one. The
+ * page polls every 2 s while a scan runs, and every scan re-runs a git inspect per workspace
+ * on the runner (seconds each on a loaded machine) - repeats inside this window answer from
+ * the last finished scan instead. `act` clears it, so a refresh after a workspace action
+ * always rescans. A request never waits for a scan: it answers from the last snapshot.
  */
 const REPORT_CACHE_MS = 10_000;
+/** Rows inspected on the runner at once: each inspect runs several git calls. */
+const INSPECT_CONCURRENCY = 2;
+/** Worktree walks at once; each walk is itself bounded by the meter's fs limiter. */
+const SIZE_CONCURRENCY = 4;
+/** At most one snapshot publish per this interval, so a long scan doesn't copy rows per file. */
+const PUBLISH_MS = 200;
 /**
  * How long the server waits for one workspace inspect on the runner (the row's, or a branch
  * retirement's). It covers a read-only git call that had to retry with its longer budget
@@ -84,11 +91,34 @@ function rootOf(path: string, roots: readonly string[]): string | undefined {
     return parts.length === 2 && parts[0] !== ".trash" && parts[0] !== INSTALL_CACHE_DIR_NAME;
   });
 }
+/** The report a background scan fills in; published after progress so pollers see rows land. */
+interface LiveReport {
+  rows: Map<string, StorageRow>;
+  accounts?: StorageReport["accounts"];
+  recentReleases: StorageReport["recentReleases"];
+  freeBytes: number;
+  backupBytes: number;
+  boxes?: StorageReport["boxes"];
+  databaseBytes: number;
+  unknown: string[];
+  branches: number;
+  checkpoints: number;
+  trashBytes: number;
+  artifactBytes: number;
+  worktreesDir?: string;
+  worktreeRoots?: string[];
+  usage: StorageReport["usage"];
+  measuredAt?: string;
+}
 export class StorageService {
-  private pending?: Promise<StorageReport>;
-  private cachedReport: { at: number; report: StorageReport } | undefined;
-  /** Bumped by every `invalidateReport`; a scan caches its result only if unchanged since it started. */
-  private reportGeneration = 0;
+  /** The last snapshot: served at once while a scan fills in the next one. */
+  private snapshot?: StorageReport;
+  /** When the last full scan finished; 0 after an invalidation. */
+  private completedAt = 0;
+  private scan?: { controller: AbortController; promise: Promise<void>; generation: number };
+  /** Bumped by every scan and invalidation; a superseded scan's late rows are dropped. */
+  private generation = 0;
+  private lastPublish = 0;
   constructor(
     private readonly cleanup: WorktreeCleanup,
     readonly meter: StorageMeter,
@@ -103,8 +133,20 @@ export class StorageService {
   private roots(): string[] {
     return this.resolvedWorktrees().roots;
   }
-  async row(s: Session, measure = true): Promise<StorageRow> {
-    const { repo, projects } = this.deps;
+  /** The row filters the page and the scan share. */
+  private listed(s: Session): boolean {
+    if (s.workspace?.dormant) return false;
+    if (s.workspace?.owner && s.workspace.owner !== s.id) return false;
+    if (!s.worktreePath && (!s.workspace?.backend || s.workspace.backend === "local")) return false;
+    if (s.worktreeRemovedAt && !s.workspace?.recovery) return false;
+    return true;
+  }
+  /**
+   * The row from stored facts alone, with no runner round-trip and no filesystem walk, so a
+   * request can answer at once. `inspect` is true when the background scan should still ask
+   * the runner about the checkout.
+   */
+  private baseRow(s: Session, roots = this.roots()): { row: StorageRow; inspect: boolean } {
     const policy = this.deps.settings().worktrees;
     const due =
       s.pr?.state === "merged" ? policy.mergedMinutes * 60000 : policy.afterDays * 86400000;
@@ -134,7 +176,10 @@ export class StorageService {
       recovery: s.workspace?.recovery,
       dueAt: policy.cleanup ? new Date(Date.parse(s.updatedAt) + due).toISOString() : null,
     };
-    const state = (state: StorageRow["state"], reason: string) => ({ ...row, state, reason });
+    const state = (state: StorageRow["state"], reason: string) => ({
+      row: { ...row, state, reason },
+      inspect: false,
+    });
     if (s.status === "queued" && s.workspace?.paused && s.workspace.waiting)
       return state("paused", s.workspace.waiting.reason);
     if (s.status === "queued" && s.workspace?.waiting && s.runnerId)
@@ -151,19 +196,39 @@ export class StorageService {
         ? state("paused", "Disk retained")
         : state(held ? "active" : "retained", held ?? "Runner connected");
     if (!s.projectId || !s.worktreePath) return state("blocked", "External checkout");
+    if (!inventoryPath(this.meter.home, path, roots))
+      return state("blocked", "Outside CodeDen storage");
+    if (held) return state("active", held);
+    return { row: { ...row, reason: "Measuring workspace…" }, inspect: true };
+  }
+  /** Last known size for the row, without waiting for a walk. */
+  private cachedSize(row: StorageRow): void {
+    const size = this.meter.peek(row.path);
+    if (size) {
+      row.bytes = size.bytes;
+      row.singleLinkBytes = size.singleLinkBytes;
+    }
+    row.pending = this.meter.pendingSize(row.path) || undefined;
+  }
+  /** The slow part of a row: what the runner says about the checkout. */
+  private async inspectRow(s: Session, row: StorageRow, signal: AbortSignal): Promise<void> {
+    const { repo, projects } = this.deps;
+    if (signal.aborted || !s.projectId || !s.worktreePath) return;
+    const path = s.worktreePath;
     try {
-      if (!inventoryPath(this.meter.home, path, this.roots()))
-        return state("blocked", "Outside CodeDen storage");
-      if (measure) {
-        Object.assign(row, await this.meter.size(path));
-        row.pending = this.meter.unknownSize(path) || undefined;
-      }
-      if (held) return state("active", held);
       const users = repo.inFolder(path).map((a) => a.id);
       const runner = runnerForSession(this.deps, s.id);
-      if (!runner.isConnected()) return state("blocked", "Runner offline");
-      if ((await runner.request({ name: "workspace.busy", path, sessionIds: users })).busy)
-        return state("active", "Open terminal or browser");
+      if (!runner.isConnected()) {
+        row.state = "blocked";
+        row.reason = "Runner offline";
+        return;
+      }
+      if ((await runner.request({ name: "workspace.busy", path, sessionIds: users })).busy) {
+        row.state = "active";
+        row.reason = "Open terminal or browser";
+        return;
+      }
+      if (signal.aborted) return;
       const check = await runner.request(
         {
           name: "workspace.inspect",
@@ -175,55 +240,328 @@ export class StorageService {
         },
         INSPECT_TIMEOUT_MS,
       );
-      if (check.blocker) return state("blocked", check.blocker);
-      if (check.changes) return state("changes", "Local changes need review");
-      return state("ready", s.pr?.state === "merged" ? "Merged and clean" : "Clean checkout");
+      if (signal.aborted) return;
+      if (check.blocker) {
+        row.state = "blocked";
+        row.reason = check.blocker;
+      } else if (check.missing) {
+        row.state = "ready";
+        row.reason = "Folder already gone";
+      } else if (check.changes) {
+        row.state = "changes";
+        row.reason = "Local changes need review";
+      } else {
+        row.state = "ready";
+        row.reason = s.pr?.state === "merged" ? "Merged and clean" : "Clean checkout";
+      }
     } catch {
-      return state("blocked", "Could not inspect this checkout");
+      if (!signal.aborted) {
+        row.state = "blocked";
+        row.reason = "Could not inspect this checkout";
+      }
     }
   }
   /**
-   * Drop the cached report: the workspace set changed outside `act` (an allocation or a
-   * worktree removal invalidates the meter at the same moment), so the next report rescans.
+   * Drop the cached measurement: the workspace set changed outside `act` (an allocation or a
+   * worktree removal invalidates the meter at the same moment). A scan running on the old
+   * state is cancelled, and the next request starts a fresh one.
    */
   invalidateReport(): void {
-    this.reportGeneration++;
-    this.cachedReport = undefined;
+    this.completedAt = 0;
+    this.cancelMeasure();
   }
 
-  report() {
-    if (this.pending) return this.pending;
-    const cached = this.cachedReport;
-    if (cached && Date.now() - cached.at < REPORT_CACHE_MS) return Promise.resolve(cached.report);
-    // Captured before the scan: an act/invalidation landing mid-scan bumps the generation,
-    // and this scan's (pre-change) result must not be cached for the next 10 s.
-    const generation = this.reportGeneration;
-    this.pending = this.scan()
-      .then((report) => {
-        if (this.reportGeneration === generation) this.cachedReport = { at: Date.now(), report };
-        return report;
-      })
-      .finally(() => {
-        this.pending = undefined;
-      });
-    return this.pending;
+  /**
+   * The storage page's snapshot. Answers at once from the last measurement (or a cheap
+   * skeleton on the first ever call) and starts or joins one background scan; rows are
+   * filled in as it goes, so the page polls instead of waiting for the whole workspace set.
+   */
+  async report(): Promise<StorageReport> {
+    if (!this.snapshot || Date.now() - this.completedAt >= REPORT_CACHE_MS) void this.startScan();
+    return this.quick();
   }
-  private async scan(): Promise<StorageReport> {
+  /** "Measure now": start a scan even when the last one is fresh, or join the running one. */
+  async measureNow(): Promise<StorageReport> {
+    void this.startScan(true);
+    return this.quick();
+  }
+  /** Stop a running scan (the page does this when it is left). */
+  cancelMeasure(): StorageCancelResult {
+    const running = this.scan;
+    if (!running) return { cancelled: false };
+    this.generation++;
+    this.scan = undefined;
+    running.controller.abort();
+    if (this.snapshot) this.snapshot = { ...this.snapshot, scanning: false };
+    return { cancelled: true };
+  }
+  /** One scan at a time: a request while one runs joins it instead of starting another. */
+  private startScan(force = false): Promise<void> {
+    if (this.scan) return this.scan.promise;
+    if (!force && this.snapshot && Date.now() - this.completedAt < REPORT_CACHE_MS)
+      return Promise.resolve();
+    const controller = new AbortController();
+    const generation = ++this.generation;
+    const promise = this.scanReport(controller.signal, generation)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.scan?.generation !== generation) return;
+        this.scan = undefined;
+        if (this.snapshot && generation === this.generation)
+          this.snapshot = { ...this.snapshot, scanning: false };
+      });
+    this.scan = { controller, promise, generation };
+    return promise;
+  }
+  /** The last snapshot, without any slow call: stored row facts plus cached sizes. */
+  private async quick(): Promise<StorageReport> {
     const home = this.meter.home;
-    const { repo, projects } = this.deps;
-    const rows: StorageRow[] = [];
-    const all = repo.workspaceSessions();
-    const paths = new Set(
+    const all = this.deps.repo.workspaceSessions();
+    const resolved = this.resolvedWorktrees();
+    const previous = new Map((this.snapshot?.rows ?? []).map((row) => [row.sessionId, row]));
+    const rows = all
+      .filter((s) => this.listed(s))
+      .map((s) => {
+        const { row, inspect } = this.baseRow(s, resolved.roots);
+        this.cachedSize(row);
+        const last = previous.get(s.id);
+        // A revisit shows what the last scan knew until the new one says otherwise.
+        if (inspect && last && last.path === row.path) {
+          row.state = last.state;
+          row.reason = last.reason;
+        }
+        return row;
+      });
+    const last = this.snapshot;
+    const measuredAt = last?.measuredAt ?? this.meterTime();
+    const known = new Set(
       all
         .filter((s) => s.worktreePath && !s.worktreeRemovedAt)
         .map((s) => key(s.worktreePath as string)),
     );
+    const unknown = inventory(home, resolved.roots).filter((dir) => !known.has(key(dir)));
+    // Sandbox resources aren't paths under a root; keep their last known lines.
+    for (const path of last?.unknown ?? [])
+      if (!resolved.roots.some((root) => worktreePathInside(path, root))) unknown.push(path);
+    const trashes = resolved.roots.map((root) => join(root, ".trash"));
+    const trashSizes = trashes.map((path) => this.meter.peek(path)?.bytes);
+    const trashBytes = trashSizes.every((n) => n === undefined)
+      ? (last?.trashBytes ?? 0)
+      : trashSizes.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+    return {
+      rows,
+      accounts: last?.accounts,
+      recentReleases: this.recentReleases(all),
+      freeBytes: await free(home).catch(() => last?.freeBytes ?? 0),
+      backupBytes: this.meter.peek(join(home, "box-backups"))?.bytes ?? last?.backupBytes ?? 0,
+      boxes: last?.boxes,
+      databaseBytes: await stat(join(home, "codeden.db")).then(
+        (s) => s.size,
+        () => last?.databaseBytes ?? 0,
+      ),
+      unknown,
+      branches: last?.branches ?? 0,
+      checkpoints: last?.checkpoints ?? 0,
+      trashBytes,
+      artifactBytes: this.meter.peek(join(home, "artifacts"))?.bytes ?? last?.artifactBytes ?? 0,
+      worktreesDir: resolved.dir,
+      worktreeRoots: resolved.roots,
+      measuring:
+        rows.some((row) => row.pending) ||
+        this.extraPaths(resolved).some((path) => this.meter.pendingSize(path)),
+      scanning: !!this.scan,
+      measuredAt,
+      usage: last?.usage ?? [],
+    };
+  }
+  private meterTime(): string | undefined {
+    const at = this.meter.lastMeasuredAt();
+    return at ? new Date(at).toISOString() : undefined;
+  }
+  /** The folders outside the per-session workspaces that the page also counts. */
+  private extraPaths(resolved = this.resolvedWorktrees()): string[] {
+    return [
+      ...resolved.roots.map((root) => join(root, ".trash")),
+      join(this.meter.home, "artifacts"),
+      join(this.meter.home, "box-backups"),
+    ];
+  }
+  private recentReleases(all: Session[]): NonNullable<StorageReport["recentReleases"]> {
+    return all
+      .flatMap((s) =>
+        s.worktreeRemovedAt && !s.workspace?.owner
+          ? [
+              {
+                sessionId: s.id,
+                at: s.worktreeRemovedAt,
+                title: s.title ?? s.purpose,
+                backedUp: !!s.workspace?.backup,
+              },
+            ]
+          : [],
+      )
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, 10);
+  }
+  private publish(live: LiveReport, generation: number, scanning: boolean, force = false): void {
+    if (generation !== this.generation) return;
+    const now = Date.now();
+    if (!force && now - this.lastPublish < PUBLISH_MS) return;
+    this.lastPublish = now;
+    const rows = [...live.rows.values()];
+    this.snapshot = {
+      rows: rows.map((row) => ({ ...row })),
+      accounts: live.accounts,
+      recentReleases: live.recentReleases,
+      freeBytes: live.freeBytes,
+      backupBytes: live.backupBytes,
+      boxes: live.boxes,
+      databaseBytes: live.databaseBytes,
+      unknown: [...live.unknown],
+      branches: live.branches,
+      checkpoints: live.checkpoints,
+      trashBytes: live.trashBytes,
+      artifactBytes: live.artifactBytes,
+      worktreesDir: live.worktreesDir,
+      worktreeRoots: live.worktreeRoots,
+      measuring: scanning
+        ? rows.some((row) => row.pending) ||
+          this.extraPaths().some((path) => this.meter.pendingSize(path))
+        : rows.some((row) => row.pending),
+      scanning,
+      measuredAt: live.measuredAt,
+      usage: live.usage,
+    };
+  }
+  /**
+   * The background measurement: publish the rows at once, then fill sizes (incremental per
+   * worktree through the meter's mtime cache) and runner inspections, a bounded few at a
+   * time, publishing after each so the page sees rows land. Stops at the next boundary when
+   * its signal aborts.
+   */
+  private async scanReport(signal: AbortSignal, generation: number): Promise<void> {
+    const home = this.meter.home;
+    const { repo, projects } = this.deps;
     const resolved = this.resolvedWorktrees();
-    const unknown = inventory(home, resolved.roots).filter((dir) => !paths.has(key(dir)));
-    let branches = 0,
-      checkpoints = 0;
+    const all = repo.workspaceSessions();
+    const last = this.snapshot;
+    const live: LiveReport = {
+      rows: new Map(),
+      accounts: last?.accounts,
+      recentReleases: this.recentReleases(all),
+      freeBytes: last?.freeBytes ?? 0,
+      backupBytes: last?.backupBytes ?? 0,
+      boxes: last?.boxes,
+      databaseBytes: last?.databaseBytes ?? 0,
+      unknown: [],
+      branches: last?.branches ?? 0,
+      checkpoints: last?.checkpoints ?? 0,
+      trashBytes: 0,
+      artifactBytes: 0,
+      worktreesDir: resolved.dir,
+      worktreeRoots: resolved.roots,
+      usage: last?.usage ?? [],
+      measuredAt: last?.measuredAt,
+    };
+    if (signal.aborted || generation !== this.generation) return;
+    const targets = all.filter((s) => this.listed(s));
+    const inspect: Session[] = [];
+    for (const s of targets) {
+      const { row, inspect: needs } = this.baseRow(s, resolved.roots);
+      this.cachedSize(row);
+      live.rows.set(s.id, row);
+      if (needs) inspect.push(s);
+    }
+    const known = new Set(
+      all
+        .filter((s) => s.worktreePath && !s.worktreeRemovedAt)
+        .map((s) => key(s.worktreePath as string)),
+    );
+    live.unknown = inventory(home, resolved.roots).filter((dir) => !known.has(key(dir)));
+    this.publish(live, generation, true, true);
+    [live.freeBytes, live.databaseBytes] = await Promise.all([
+      free(home).catch(() => live.freeBytes),
+      stat(join(home, "codeden.db")).then(
+        (s) => s.size,
+        () => live.databaseBytes,
+      ),
+    ]);
+    if (signal.aborted || generation !== this.generation) return;
+    this.publish(live, generation, true);
+
+    type SizeJob = { path: string; row?: StorageRow; apply?: (bytes: number) => void };
+    const jobs: SizeJob[] = targets.flatMap((s) => {
+      const row = live.rows.get(s.id);
+      if (row?.backend !== "local" || row.state === "saved") return [];
+      if (!inventoryPath(home, row.path, resolved.roots)) return [];
+      return [{ path: row.path, row }];
+    });
+    for (const root of resolved.roots)
+      jobs.push({
+        path: join(root, ".trash"),
+        apply: (bytes) => {
+          live.trashBytes += bytes;
+        },
+      });
+    jobs.push(
+      { path: join(home, "artifacts"), apply: (bytes) => (live.artifactBytes = bytes) },
+      { path: join(home, "box-backups"), apply: (bytes) => (live.backupBytes = bytes) },
+    );
+    await eachLimit(jobs, SIZE_CONCURRENCY, async (job) => {
+      if (signal.aborted) return;
+      try {
+        const size = await this.meter.ensure(job.path, signal);
+        if (signal.aborted || generation !== this.generation) return;
+        if (job.row) {
+          job.row.bytes = size.bytes;
+          job.row.singleLinkBytes = size.singleLinkBytes;
+          job.row.pending = undefined;
+        } else job.apply?.(size.bytes);
+        this.publish(live, generation, true);
+      } catch (error) {
+        if (isAborted(error) || signal.aborted) return;
+        if (job.row) job.row.pending = undefined;
+      }
+    });
+
+    await eachLimit(inspect, INSPECT_CONCURRENCY, async (s) => {
+      if (signal.aborted) return;
+      const row = live.rows.get(s.id);
+      if (!row) return;
+      await this.inspectRow(s, row, signal);
+      if (!signal.aborted) this.publish(live, generation, true);
+    });
+
+    const refs = this.countRefs(projects, signal).then((counts) => {
+      if (!counts || signal.aborted) return;
+      live.branches = counts.branches;
+      live.checkpoints = counts.checkpoints;
+      this.publish(live, generation, true);
+    });
+    const sandbox = this.deps.sandboxes?.inventory?.().catch(() => null) ?? Promise.resolve(null);
+    await refs;
+    const extra = await sandbox;
+    if (signal.aborted || generation !== this.generation) return;
+    if (extra) {
+      live.unknown.push(...extra.unknown);
+      live.boxes = extra.boxes;
+      live.accounts = this.deps.sandboxes?.accounts?.list(this.deps.repo, extra.live);
+      live.usage = extra.usage ?? live.usage;
+    }
+    live.measuredAt = new Date().toISOString();
+    this.completedAt = Date.now();
+    this.publish(live, generation, false, true);
+  }
+  /** Local task branches and checkpoint refs, per git common dir (a clone counts once). */
+  private async countRefs(
+    projects: WorktreeCleanupDeps["projects"],
+    signal: AbortSignal,
+  ): Promise<{ branches: number; checkpoints: number } | null> {
+    let branches = 0;
+    let checkpoints = 0;
     const common = new Set<string>();
     for (const p of projects.list({ includeArchived: true })) {
+      if (signal.aborted) return null;
       if (!p.isGitRepo) continue;
       try {
         const { stdout } = await readGit(p.path, [
@@ -247,72 +585,7 @@ export class StorageService {
         /* An offline project is never a deletion candidate. */
       }
     }
-    for (const s of all) {
-      if (s.workspace?.dormant) continue;
-      if (s.workspace?.owner && s.workspace.owner !== s.id) continue;
-      if (!s.worktreePath && (!s.workspace?.backend || s.workspace.backend === "local")) continue;
-      if (s.worktreeRemovedAt && !s.workspace?.recovery) continue;
-      rows.push(await this.row(s));
-    }
-    const extra = await this.deps.sandboxes?.inventory?.().catch(() => null);
-    unknown.push(...(extra?.unknown ?? []));
-    const trashes = resolved.roots.map((root) => join(root, ".trash"));
-    const artifacts = join(home, "artifacts");
-    const backups = join(home, "box-backups");
-    const [trashSizes, artifactSize, backupSize] = await Promise.all([
-      Promise.all(trashes.map((trash) => this.meter.size(trash))),
-      this.meter.size(artifacts),
-      this.meter.size(backups),
-    ]);
-    const trashSize = trashSizes.reduce(
-      (sum, s) => ({
-        bytes: sum.bytes + s.bytes,
-        singleLinkBytes: sum.singleLinkBytes + s.singleLinkBytes,
-      }),
-      { bytes: 0, singleLinkBytes: 0 },
-    );
-    const measuredPaths = [
-      ...rows.filter((r) => r.backend === "local" && r.state !== "saved").map((r) => r.path),
-      ...trashes,
-      artifacts,
-      backups,
-    ];
-    const measuring = measuredPaths.some((p) => this.meter.pendingSize(p));
-    return {
-      rows,
-      recentReleases: all
-        .flatMap((s) =>
-          s.worktreeRemovedAt && !s.workspace?.owner
-            ? [
-                {
-                  sessionId: s.id,
-                  at: s.worktreeRemovedAt,
-                  title: s.title ?? s.purpose,
-                  backedUp: !!s.workspace?.backup,
-                },
-              ]
-            : [],
-        )
-        .sort((a, b) => b.at.localeCompare(a.at))
-        .slice(0, 10),
-      branches,
-      checkpoints,
-      freeBytes: await free(home),
-      unknown,
-      databaseBytes: await stat(join(home, "codeden.db")).then(
-        (s) => s.size,
-        () => 0,
-      ),
-      trashBytes: trashSize.bytes,
-      artifactBytes: artifactSize.bytes,
-      worktreesDir: resolved.dir,
-      worktreeRoots: resolved.roots,
-      backupBytes: backupSize.bytes,
-      measuring,
-      boxes: extra?.boxes,
-      accounts: this.deps.sandboxes?.accounts?.list(this.deps.repo, extra?.live),
-      usage: extra?.usage ?? [],
-    };
+    return { branches, checkpoints };
   }
   /**
    * Move every local workspace not already in the configured folder there

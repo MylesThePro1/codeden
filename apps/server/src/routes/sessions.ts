@@ -55,6 +55,27 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         return c.json({ ...result, conflictId: record.id }, 409);
       })
       .get("/:id", (c) => c.json(s.sessions.detail(c.req.param("id"))))
+      // Delegate children of a parent session (read-only: session rows + usage ledger + record).
+      .get("/:id/delegates", (c) => {
+        const children = s.delegate.childrenOf(c.req.param("id"));
+        return c.json(
+          children.map(({ session, record }) => ({
+            session,
+            record,
+            usage: s.sessionRepo.find(session.id)?.usage ?? null,
+          })),
+        );
+      })
+      .get("/:id/delegate-children", (c) => {
+        const children = s.delegate.childrenOf(c.req.param("id"));
+        return c.json(
+          children.map(({ session, record }) => ({
+            session,
+            record,
+            usage: s.sessionRepo.find(session.id)?.usage ?? null,
+          })),
+        );
+      })
       .patch("/:id", jsonBody(UpdateSessionRequest), async (c) =>
         c.json(await s.sessions.update(c.req.param("id"), c.req.valid("json"))),
       )

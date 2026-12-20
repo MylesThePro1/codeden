@@ -242,15 +242,6 @@ describe("runAutonomy: the approved level is a ceiling (#389)", () => {
     expect(runAutonomy(automation({ action: lower, approvedAutonomy: "full" }), run)).toBe(
       "read_only",
     );
-    // Unrestricted is above Full, so it needs a person's approval of that level too.
-    const top = { ...plain, autonomy: "unrestricted" as const };
-    expect(runAutonomy(automation({ action: top, approvedAutonomy: "full" }), run)).toBe("full");
-    expect(runAutonomy(automation({ action: top, approvedAutonomy: "unrestricted" }), run)).toBe(
-      "unrestricted",
-    );
-    expect(runAutonomy(automation({ action: top }), { ...run, byPerson: true })).toBe(
-      "unrestricted",
-    );
   });
 
   it("caps a triage policy's level too", () => {

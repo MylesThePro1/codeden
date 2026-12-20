@@ -87,6 +87,8 @@ function PreviewRow({
   const a = item.automation;
   const action = a?.action;
   const level = action?.type === "start_session" ? (action.autonomy ?? "auto") : null;
+  // A file may still name a level the contract no longer allows; show its warning too.
+  const levelName: string | null = level;
   const text =
     action?.type === "start_session"
       ? action.prompt
@@ -138,11 +140,11 @@ function PreviewRow({
               <span
                 className={cn(
                   "flex items-start gap-1.5 text-2xs",
-                  level === "unrestricted" ? "text-status-failed" : "text-status-waiting",
+                  levelName === "unrestricted" ? "text-status-failed" : "text-status-waiting",
                 )}
               >
                 <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                {level === "unrestricted"
+                {levelName === "unrestricted"
                   ? "Unrestricted permissions: it never asks, subagents included, and acts anywhere on this machine. Check the prompt before you switch it on."
                   : "Full permissions: it runs routine repo work without asking and still asks for the dangerous set. Check the prompt before you switch it on."}
               </span>

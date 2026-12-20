@@ -147,7 +147,7 @@ export function AutonomyPicker({
           <Button
             variant="ghost"
             size="sm"
-            className={TRIGGER_CLASS}
+            className={cn(TRIGGER_CLASS, isUnrestricted(value) && "text-status-failed")}
             aria-label="Permissions"
             disabled={disabled}
           >

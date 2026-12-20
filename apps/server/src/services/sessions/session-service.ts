@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AutonomyLevel,
@@ -30,10 +31,14 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import {
+  adaptiveSessionSendBudgetMs,
+  hasFreeModel,
   isActiveSession,
   newSessionGoal,
+  nextFreeModel,
   type Project,
   projectBlocksTraining,
+  StartLatencyWindow,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
@@ -47,6 +52,7 @@ import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
+import { assertFreeModel, findModel, highestEffort } from "../providers/model-choice";
 import {
   assertModelAllowed,
   mayTrainAllowedLogLine,
@@ -78,8 +84,18 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import { isSnoozed } from "./limited";
 import type { Outbox } from "./outbox";
-import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
-import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
+import {
+  isSigninError,
+  isTransientRunnerError,
+  isTurnRunningError,
+  OutboxHolds,
+} from "./outbox-holds";
+import {
+  allowedLevel,
+  planModeUnsupported,
+  readOnlyUnsupported,
+  unrestrictedRefused,
+} from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
@@ -176,6 +192,8 @@ export class SessionService {
   private checkRuns: CheckRuns | undefined;
   private backgrounds: BackgroundRuns | undefined;
   private readonly holds: OutboxHolds;
+  /** Recent session.send round trips, for sizing the next send's deadline (#280). */
+  private readonly sendLatency = new StartLatencyWindow(32);
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
    * answer). Another message for one of them waits in the queue instead of racing it into a
@@ -247,11 +265,17 @@ export class SessionService {
         );
       }
     }
-    if (req.autonomy === "read_only" || req.planMode !== undefined) {
+    if (
+      req.autonomy === "read_only" ||
+      req.autonomy === "unrestricted" ||
+      req.planMode !== undefined
+    ) {
       const session = this.deps.repo.get(id);
       if (req.autonomy === "read_only") {
         this.assertReadOnlySupported(session.role, session.provider, req.autonomy, id);
       }
+      const refused = req.autonomy === "unrestricted" && unrestrictedRefused(session);
+      if (refused) throw badRequest(refused, "unrestricted_refused");
       if (req.planMode !== undefined) {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
@@ -265,6 +289,17 @@ export class SessionService {
       // Switching to a model that may train is refused in a blocking project (#10).
       if (req.model !== undefined) {
         assertModelAllowed(this.projectOf(session), this.provider(session.provider, id), req.model);
+        // The owner's free-models-only directive: a session never switches onto a paid model
+        // (or one whose free status is unknown); the picker only offers free ones anyway.
+        try {
+          assertFreeModel(
+            this.runnerOf(id).providers(),
+            { provider: session.provider, model: req.model ?? null },
+            "Session model",
+          );
+        } catch (error) {
+          throw badRequest(errorMessage(error), "model_not_free");
+        }
       }
     }
     const updated = await updateSession(this.deps.repo, this.runnerOf(id), id, req);
@@ -598,7 +633,11 @@ export class SessionService {
    * item (#5); Retry continues the same session, never a second one.
    */
   sweepStalledStarts(): void {
-    sweepStarts({ repo: this.deps.repo, inbox: this.deps.inbox });
+    sweepStarts({
+      repo: this.deps.repo,
+      inbox: this.deps.inbox,
+      cancel: (id) => void this.deps.launcher.cancel?.(id, "superseded"),
+    });
   }
 
   /** Start a queued session whose blockers finished (called by the queue). */
@@ -942,6 +981,8 @@ export class SessionService {
     const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
     this.holds.release(id);
+    // A start still waiting for a slot or preparing must not open later: end it now.
+    this.deps.launcher.cancel?.(id, "stopped");
     if (session.status !== "queued" && session.status !== "created") {
       try {
         await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);
@@ -1071,6 +1112,9 @@ export class SessionService {
       // The model newly may train (#10): the message waits in its place, undelivered, until the
       // model changes or the project allows it. The session itself has not failed.
       if (error instanceof ServiceError && error.code === "model_may_train") return;
+      // A sign-in problem needs the user: the hold above retries, and the provider's one
+      // sign-in item says what to run. The session stays open for when the login works.
+      if (isSigninError(error)) return;
       if (!isTransientRunnerError(error) && session.status !== "failed") {
         this.deps.launcher.fail(id, `send-${Date.now()}`, error);
       }
@@ -1247,6 +1291,8 @@ export class SessionService {
 
   /** Drop a turn wait with nothing left to start (its last queued message was deleted). */
   forgetTurnWait(id: string): void {
+    // A lifecycle notification can arrive without a usable id after a restart or teardown.
+    if (typeof id !== "string" || id === "") return;
     const found = this.deps.repo.find(id);
     if (!found || found.startMeta?.pending) return;
     if (this.deps.outbox.count(id) > 0) return;
@@ -1465,6 +1511,29 @@ export class SessionService {
     setImmediate(() => void this.flushOutbox(id).catch(() => undefined));
   }
 
+  /**
+   * Hand one turn to the runner with a deadline for the whole command (#280): the runner's
+   * checkpoint wait before the provider sees it is part of the send, so a fixed short deadline
+   * failed turns that were merely waiting. Recent measured round trips size the next one.
+   */
+  private async sendWithBudget(
+    runner: RunnerPort,
+    session: Session,
+    input: UserInput,
+  ): Promise<void> {
+    const budget = adaptiveSessionSendBudgetMs({
+      measuredP95Ms: this.sendLatency.p95(),
+      activeSends: this.delivering.size + this.launching.size,
+      cores: availableParallelism(),
+    });
+    const startedAt = Date.now();
+    try {
+      await runner.request({ name: "session.send", sessionId: session.id, input }, budget);
+    } finally {
+      this.sendLatency.push(Date.now() - startedAt);
+    }
+  }
+
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
     const sandboxes = this.deps.sandboxes;
@@ -1502,7 +1571,7 @@ export class SessionService {
         return;
       }
       try {
-        await runner.request({ name: "session.send", sessionId: session.id, input });
+        await this.sendWithBudget(runner, session, input);
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;
@@ -1711,18 +1780,28 @@ export class SessionService {
     }
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
+    const loadedProviders = this.deps.runner.providers();
     const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER);
     const auto = order.find(
       (id) =>
         !disabled.includes(id) &&
+        // The owner's free-models-only directive: Auto skips a provider with no free model
+        // (once the catalog is known), so it lands on one that can actually run.
+        (loadedProviders.length === 0 || hasFreeModel(loadedProviders, id)) &&
         modelAllowed(
           project,
-          this.deps.runner.providers().find((p) => p.id === id),
+          loadedProviders.find((p) => p.id === id),
           null,
         ),
     );
     if (auto) return auto;
     const enabled = order.filter((id) => !disabled.includes(id));
+    if (enabled.length > 0 && loadedProviders.length > 0) {
+      throw conflict(
+        "No provider can take this session: none offers a free model right now. Agents may only use free models from OpenCode and OpenCode Go; connect OpenCode or wait for its free models, or change the model in Settings → Providers.",
+        "no_free_model",
+      );
+    }
     if (project && projectBlocksTraining(project) && enabled.length > 0) {
       throw conflict(
         `No provider can take ${project.name} yet: every available provider's default model may train on what it is sent, and the project blocks models that may train. Wait for a provider whose default model does not may train, sign in to one, or allow open/free models for this project in Settings → General → Model data use (“Allow open/free models on private projects”).`,
@@ -1810,7 +1889,42 @@ export class SessionService {
       effort = null;
     }
     assertModelAllowed(project, this.provider(provider), model);
-    const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
+    // The owner's free-models-only directive: every new session passes here (a person's, an
+    // automation's, a delegate child's, the factory's), so the live-catalog allowlist is
+    // applied once. A blocked model falls to the next free model of the same provider, never
+    // to a paid one or another provider, and a provider with no free model left refuses.
+    // Before the runner reports any provider, or before it has listed this one's models,
+    // there is no catalog to judge, so the start keeps its old behaviour (it queues or the
+    // launcher checks the live catalog again before the session reaches the provider).
+    const catalog = this.deps.runner.providers();
+    if (catalog.length > 0 && (this.provider(provider)?.models.length ?? 0) > 0) {
+      const free = nextFreeModel(
+        catalog,
+        { provider, model },
+        {
+          allow: (p, m) => modelAllowed(project, p, m.id),
+        },
+      );
+      if (!free.ok) {
+        throw conflict(
+          `No free model can run this session on ${this.provider(provider)?.displayName ?? provider}: ${free.reason}. Agents may only use free models from OpenCode and OpenCode Go; connect OpenCode or wait for a free model, or change the model in Settings → Providers.`,
+          "no_free_model",
+        );
+      }
+      if (free.model !== model) {
+        this.deps.log?.(
+          `session start on ${provider}: "${model ?? "the provider default"}" is not an allowed free model; using "${free.model}" instead`,
+        );
+        model = free.model;
+        const info = findModel(this.provider(provider), model);
+        effort =
+          req.effort && info?.efforts.includes(req.effort) ? req.effort : highestEffort(info);
+      }
+    }
+    const autonomy = allowedLevel(
+      req.autonomy ?? project?.autonomy ?? settings.autonomy.default,
+      req,
+    );
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));

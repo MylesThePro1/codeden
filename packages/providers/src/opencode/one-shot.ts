@@ -6,7 +6,7 @@ import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utilit
 import { isOpenCodeTransportFailure } from "./client";
 import { modelRef } from "./config";
 import { retryOnDatabaseContention } from "./database";
-import { cheapUtilityModel } from "./models";
+import { cheapUtilityModel, isFreeModelRef } from "./models";
 import { type CatalogPolling, type OcCatalog, readProviderCatalog } from "./ready";
 import { routerProviderConfig } from "./routers";
 import { OpenCodeServer } from "./server";
@@ -66,11 +66,20 @@ export class OpenCodeUtilityModel implements UtilityModel {
       const server = await this.acquire();
       used = server;
       const catalog = await this.readCatalog(server, signal);
-      const model = explicitModel(request.model)
-        ? modelRef(request.model)
-        : catalog
-          ? cheapUtilityModel(catalog.models, catalog.defaultModel)
-          : undefined;
+      const wanted = explicitModel(request.model) ? modelRef(request.model) : undefined;
+      // The owner's free-models-only directive: a chosen model runs only when the live catalog
+      // reports it free; otherwise the next free model takes over. Never OpenCode's own default
+      // (it can be paid), and never a paid model when no free one is listed.
+      const model = catalog
+        ? wanted && isFreeModelRef(catalog.models, wanted)
+          ? wanted
+          : cheapUtilityModel(catalog.models, catalog.defaultModel)
+        : undefined;
+      if (!model) {
+        throw new Error(
+          "No free OpenCode model is available right now; refusing to run on a paid one. Pick a free model in Settings → Providers, or wait for the free tier to return.",
+        );
+      }
       const prompt = request.system
         ? `${request.system.trim()}\n\n---\n\n${request.prompt}`
         : request.prompt;

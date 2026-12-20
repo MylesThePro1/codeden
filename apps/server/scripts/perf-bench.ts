@@ -261,10 +261,10 @@ function treePids(rootPid: number, table: Map<number, ProcSample>): number[] {
   while (queue.length) {
     const pid = queue.shift() as number;
     for (const child of children.get(pid) ?? []) {
-      if (seen.has(child.pid)) continue;
-      seen.add(child.pid);
-      out.push(child.pid);
-      queue.push(child.pid);
+      if (seen.has(child)) continue;
+      seen.add(child);
+      out.push(child);
+      queue.push(child);
     }
   }
   return out.filter((pid) => table.has(pid));
@@ -391,7 +391,7 @@ async function waitIdle(h: Harness, id: string, timeoutMs = ACTIVE_TURN_TIMEOUT_
   for (;;) {
     const status = (await h.detail(id)).session.status;
     if (status === "idle") return;
-    if (status === "error" || status === "cancelled") throw new Error(`session ${id} ${status}`);
+    if (status === "failed" || status === "interrupted") throw new Error(`session ${id} ${status}`);
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${id} after ${timeoutMs}ms`);
     await new Promise((r) => setTimeout(r, 200));
   }

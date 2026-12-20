@@ -73,8 +73,15 @@ const unknownPolicy = {
 /** The default Fake provider: `fake-1` (default) and `fake-2`, both policy unknown (#10). */
 export const fakeInfo = (): ProviderInfo =>
   fakeProviderInfo("fake", [
-    { id: "fake-1", label: "Fake 1", efforts: [], isDefault: true, dataPolicy: unknownPolicy },
-    { id: "fake-2", label: "Fake 2", efforts: [], dataPolicy: unknownPolicy },
+    {
+      id: "fake-1",
+      label: "Fake 1",
+      efforts: [],
+      isDefault: true,
+      free: true,
+      dataPolicy: unknownPolicy,
+    },
+    { id: "fake-2", label: "Fake 2", efforts: [], free: true, dataPolicy: unknownPolicy },
   ]);
 
 /**

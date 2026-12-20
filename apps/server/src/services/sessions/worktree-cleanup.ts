@@ -32,8 +32,13 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   home?: string;
   hasLease?: (id: string) => boolean;
   restore?: (id: string) => Promise<void>;
-  /** Stops a session (provider turn, queued messages, open approvals) before it is archived. */
+  /**
+   * Stops a session before it is archived: ends its provider process, drops its queued messages
+   * and open approvals, and revokes its MCP tokens.
+   */
   stopSession: (id: string) => Promise<unknown>;
+  /** Sessions that still hold a live MCP token (`McpTokenStore.liveSessionIds`). */
+  liveTokenSessions?: () => ReadonlySet<string>;
   /** Removes the container of a session that ran in one (`docs/remote-runners.md` §16). */
   sandboxes?: Pick<SandboxService, "release"> &
     Partial<Pick<SandboxService, "inventory" | "power" | "transfer" | "accounts" | "recordFor">>;
@@ -704,7 +709,7 @@ export class WorktreeCleanup {
           },
         };
       }
-      if (!opts.force && !check.recovery)
+      if (!opts.force && !check.recovery && !check.missing)
         return done(
           outcome("kept_changes", "The worktree has uncommitted changes, so it was kept"),
         );
@@ -892,6 +897,23 @@ export class WorktreeCleanup {
         workspace: { ...o.workspace, releasing: false },
       }));
   }
+  /**
+   * Stop archived sessions that still hold a live MCP token. Archiving stops a session, and
+   * messaging one brings it back first, so such a session was archived without being stopped
+   * (versions before the fix for #760 left failed ones running): its agent may still run.
+   */
+  private async stopArchivedLeftovers(): Promise<void> {
+    for (const id of this.deps.liveTokenSessions?.() ?? []) {
+      const s = this.deps.repo.find(id)?.session;
+      if (!s?.archivedAt || IN_USE.has(s.status)) continue;
+      try {
+        await this.deps.stopSession(id);
+      } catch (error) {
+        this.deps.log?.(`Stopping archived session ${id}: ${errorMessage(error)}`);
+      }
+    }
+  }
+
   async sweep(): Promise<string[]> {
     if (this.sweeping) return [];
     this.sweeping = true;
@@ -932,6 +954,7 @@ export class WorktreeCleanup {
         }
       }
       if (!this.deps.runner.isConnected()) return removed;
+      await this.stopArchivedLeftovers();
       for (const session of this.deps.repo.withWorktrees()) {
         if (!cleanupDue(session, now, settings)) continue;
         if (this.deps.saturated?.(session.id)) {

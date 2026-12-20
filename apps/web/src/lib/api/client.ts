@@ -15,6 +15,7 @@ import type {
   CreateProjectRequest,
   CreateProjectResponse,
   DailyControlSummary,
+  DelegateChild,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -80,6 +81,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  StorageCancelResult,
   StorageReport,
   SystemUsage,
   TerminalRunCheckResponse,
@@ -190,6 +192,8 @@ export interface CodeDenClient {
    * are left out. For the sessions views need that the snapshot no longer carries (§6).
    */
   getSessions(sessionIds: readonly string[]): Promise<Session[]>;
+  /** Delegate children of a parent session (read-only: session rows + usage + record). */
+  getDelegateChildren(sessionId: string): Promise<DelegateChild[]>;
   /**
    * A page of a project's archived agent sessions, most recently archived first. The snapshot
    * carries only the recent ones (§6).
@@ -309,6 +313,10 @@ export interface CodeDenClient {
    * can't be used; with `projectId`, also whether that project may use it.
    */
   storage(): Promise<StorageReport>;
+  /** Start a storage measurement now, or join the running one. */
+  measureStorage(): Promise<StorageReport>;
+  /** Stop a running measurement (the storage page does this when it is left). */
+  cancelStorageMeasure(): Promise<StorageCancelResult>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   /** Move every local workspace into the configured folder (#172). */

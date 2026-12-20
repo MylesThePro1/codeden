@@ -288,13 +288,20 @@ export function applyAgentEvent(
     }
     case "item.started":
     case "item.updated":
-    case "item.completed":
+    case "item.completed": {
       upsertItem(event.threadId, event.turnId, event.item);
+      // Bump the turn ref so per-turn timeline caches invalidate for this turn.
+      const turn = state.turns[event.turnId];
+      if (turn) state.turns[event.turnId] = { ...turn };
       break;
+    }
     case "item.delta": {
       const entry = state.items[event.itemId];
-      if (entry)
+      if (entry) {
         state.items[event.itemId] = { ...entry, item: applyDelta(entry.item, event.delta) };
+        const turn = state.turns[entry.turnId];
+        if (turn) state.turns[entry.turnId] = { ...turn };
+      }
       break;
     }
     case "usage.updated":

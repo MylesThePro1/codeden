@@ -104,10 +104,25 @@ export class OpenCodeClient {
     signal: AbortSignal,
     onEnd: (error?: Error) => void = () => {},
   ): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/event`, {
-      headers: { authorization: this.auth, accept: "text/event-stream" },
-      signal,
-    });
+    // The stream itself has no deadline (it lives as long as the session), but its opening
+    // does: a server that never answers the handshake must not hold a start forever.
+    const handshake = new AbortController();
+    const timer = setTimeout(() => handshake.abort(), this.timeoutMs);
+    timer.unref?.();
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/api/event`, {
+        headers: { authorization: this.auth, accept: "text/event-stream" },
+        signal: AbortSignal.any([signal, handshake.signal]),
+      });
+    } catch (error) {
+      if (handshake.signal.aborted && !signal.aborted) {
+        throw new OpenCodeHttpError(0, `GET /api/event did not answer within ${this.timeoutMs}ms`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok || !res.body) {
       throw new OpenCodeHttpError(res.status, `GET /api/event: HTTP ${res.status}`);
     }

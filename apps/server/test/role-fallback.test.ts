@@ -19,6 +19,8 @@ const model = (id: string, over: Partial<ModelInfo> = {}): ModelInfo => ({
   id,
   label: id,
   efforts: [],
+  // The free marker is not what these tests exercise: a model is free unless a test says not.
+  free: true,
   dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
   ...over,
 });
@@ -160,6 +162,22 @@ describe("pickTarget", () => {
         exclude: { provider: "opencode", model: "a" },
       }),
     ).toBeNull();
+  });
+
+  it("never picks a paid or unknown-free model", () => {
+    expect(
+      pickTarget({
+        ...base,
+        preferred: [{ provider: "opencode", model: "paid" }],
+        providers: [
+          provider("opencode", [
+            model("paid", { free: false, isDefault: true }),
+            model("unknown", { free: undefined }),
+            model("free"),
+          ]),
+        ],
+      }),
+    ).toEqual({ provider: "opencode", model: "free", effort: null });
   });
 });
 

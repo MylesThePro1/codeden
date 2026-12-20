@@ -31,7 +31,7 @@ Key entry points:
 
 ## Commands
 
-Node 24+ and pnpm 10 (`corepack enable`).
+Node 24.5+ and pnpm 10 (`corepack enable`).
 
 | Command | What it does |
 |---|---|

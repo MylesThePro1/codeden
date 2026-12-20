@@ -77,6 +77,7 @@ const RUNNER_WORKTREE_TESTS = [
   "test/workspace-fork.test.ts",
   "test/workspace-remove.test.ts",
   "test/workspace-clone.test.ts",
+  "test/workspace-reuse.test.ts",
   "test/workspace-setup-change.test.ts",
   "test/checkpoints.test.ts",
   "test/background.test.ts",

@@ -8,6 +8,8 @@
  * so the event log and its projections stay in one transaction.
  */
 
+import { databaseFailure } from "@codeden/providers";
+
 const BUSY = /database (table )?is (locked|busy)|sqlite_busy/i;
 const LOCK = new Int32Array(new SharedArrayBuffer(4));
 
@@ -16,20 +18,13 @@ export const DATABASE_BUSY_DELAYS_MS: readonly number[] = [50, 150, 400, 1_000];
 
 /**
  * Whether a failure is the database being held by another process (SQLITE_BUSY/SQLITE_LOCKED).
- * Drizzle wraps the driver error, so the cause chain carries the code and the message.
+ * Drizzle wraps the driver error, so the code and the message are read from the cause chain.
  */
 export function isDatabaseBusy(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current !== null && typeof current === "object"; depth++) {
-    const e = current as { errcode?: unknown; message?: unknown; cause?: unknown };
-    // Extended codes keep the primary code in the low byte (SQLITE_BUSY_SNAPSHOT and friends).
-    if (typeof e.errcode === "number" && ((e.errcode & 0xff) === 5 || (e.errcode & 0xff) === 6)) {
-      return true;
-    }
-    if (typeof e.message === "string" && BUSY.test(e.message)) return true;
-    current = e.cause;
-  }
-  return false;
+  const failure = databaseFailure(error);
+  if (failure) return failure.kind === "busy";
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return BUSY.test(text);
 }
 
 /**

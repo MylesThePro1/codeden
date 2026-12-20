@@ -1,0 +1,9 @@
+{
+  "setup": ["./gradlew --version"],
+  "checks": [
+    { "command": "./gradlew build --no-daemon", "timeoutSec": 1800 },
+    { "command": "./gradlew runGametest --no-daemon", "timeoutSec": 1200 }
+  ],
+  "maxConcurrentBuilds": 1,
+  "gradleBuildCache": true
+}

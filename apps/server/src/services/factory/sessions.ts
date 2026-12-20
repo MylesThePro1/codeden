@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
-  ACTIVE_SESSION_STATUSES,
   type DiscoveryArea,
   type FactoryItem,
+  hasFreeModel,
   isActiveSession,
   modelUnavailable as listedModelUnavailable,
   type ModelInfo,
@@ -58,8 +58,12 @@ type StartOn = {
   speed?: AgentChoice["speed"];
 };
 
-/** Statuses of sessions the kill switch stops: working ones, and those between turns. */
-const LIVE_STATUSES = new Set([...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]);
+/**
+ * Statuses of sessions the kill switch stops: any that may still have an agent process. A
+ * failed turn leaves its process running with its MCP token (#760), so only a session that
+ * ended is skipped.
+ */
+const ENDED_STATUSES: ReadonlySet<string> = new Set(["stopped", "completed"]);
 
 /** Work key of the dark factory's scout (one long-lived session per project). */
 export const SCOUT_WORK_KEY = "factory:scout";
@@ -117,6 +121,24 @@ export class FactorySessions {
   /** Factory sessions of a project, newest first. */
   list(projectId: string): Session[] {
     return this.deps.repo.list({ projectId, role: "agent" }).filter(isFactorySession);
+  }
+
+  /** All agent sessions of a project, including delegate children, newest first. */
+  allAgents(projectId: string): Session[] {
+    return this.deps.repo.list({ projectId, role: "agent" });
+  }
+
+  /**
+   * Factory session ids plus their delegate children (one level): the spend that counts as this
+   * factory's work. Delegate children are started by an agent session (`startedBy: agent`) so
+   * `list()` (factory-started only) misses them (#385).
+   */
+  budgetSessionIds(projectId: string): string[] {
+    const ids = new Set(this.list(projectId).map((s) => s.id));
+    for (const s of this.allAgents(projectId)) {
+      if (s.parentSessionId && ids.has(s.parentSessionId)) ids.add(s.id);
+    }
+    return [...ids];
   }
 
   /**
@@ -203,6 +225,18 @@ export class FactorySessions {
         detail: null,
         fix: null,
         message: `${name} is ${reason}`,
+      };
+    }
+    // The owner's free-models-only directive: a provider with no free model can't take work,
+    // whatever its subscription says. The picker and the start check the exact model again.
+    if (!hasFreeModel(this.deps.runner.providers(), provider)) {
+      return {
+        runnable: false,
+        reason: "no free model available",
+        until: null,
+        detail: "Agents may only use free models from OpenCode and OpenCode Go",
+        fix: null,
+        message: `${name} has no free model available`,
       };
     }
     const remote = this.deps.remoteReady?.(provider);
@@ -614,7 +648,7 @@ export class FactorySessions {
   private async stopWhere(projectId: string, which: (s: Session) => boolean): Promise<string[]> {
     const stopped: string[] = [];
     for (const s of this.list(projectId)) {
-      if (!LIVE_STATUSES.has(s.status) || !which(s)) continue;
+      if (ENDED_STATUSES.has(s.status) || !which(s)) continue;
       try {
         await this.deps.sessions.stop(s.id);
         stopped.push(s.id);

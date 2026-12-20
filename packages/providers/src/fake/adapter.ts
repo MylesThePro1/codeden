@@ -86,18 +86,22 @@ export class FakeProvider implements ProviderAdapter {
 
   models(): ModelInfo[] {
     if (this.options.models) return this.options.models;
+    // A test double stands in for a free model source: its models carry the explicit free
+    // marker every selection point requires, so suites exercise the real policy unchanged.
     return [
       {
         id: "fake-1",
         label: "Fake 1",
         efforts: [],
         isDefault: true,
+        free: true,
         dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
       },
       {
         id: "fake-2",
         label: "Fake 2",
         efforts: [],
+        free: true,
         dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
       },
     ];

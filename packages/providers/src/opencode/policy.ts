@@ -52,8 +52,11 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  * - supervised -> every edit and command goes to the user, plus anything risky
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
+ * - unrestricted -> only what every level asks about goes to the user (CodeDen's credentials,
+ *                   CLI logins, allow-lists); read-only refusals remain
  * Asks that come from the user's own OpenCode rules (subagents, skills, MCP tools, `.env`
- * reads) go to the user unless the classifier clears them.
+ * reads) go to the user unless the classifier clears them. Child sessions (subagents) share
+ * the parent's policy: their asks arrive on the same event stream and are decided here.
  */
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();

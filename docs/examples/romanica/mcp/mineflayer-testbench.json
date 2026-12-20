@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "mineflayer-testbench": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/mcp/mineflayer-testbench/dist/index.js"],
+      "env": {
+        "MINEFLAYER_TESTBENCH_URL": "${env:MINEFLAYER_TESTBENCH_URL}",
+        "MC_HOST": "${env:MC_HOST}",
+        "MC_PORT": "${env:MC_PORT}",
+        "MC_USER": "${env:MC_USER}",
+        "MC_VERSION": "${env:MC_VERSION}"
+      }
+    }
+  }
+}

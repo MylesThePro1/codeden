@@ -9,6 +9,7 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
+import { freeModelBlockReason } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import {
   findModel,
@@ -399,8 +400,21 @@ export function chooseAgent(
     chosen && wanted.model
       ? ` (including the configured model "${wanted.model}" on ${ctx.sessions.displayName(wanted.provider)})`
       : "";
+  // Say what actually blocks: a provider whose models are all paid/unknown is not "at its limit".
+  const freeProvider = available.find((id) => {
+    const models = ctx.sessions.models(id);
+    if (models.length === 0) return true;
+    return models.some(
+      (m) =>
+        !ctx.sessions.modelUnavailable(id, m.id) &&
+        freeModelBlockReason(m, id) === null &&
+        modelAllowed(project, ctx.sessions.provider(id), m.id),
+    );
+  });
   return {
-    waiting: `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`,
+    waiting: freeProvider
+      ? `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`
+      : `Waiting: no FREE model is available for ${what}${configured}: agents may only use free models from OpenCode and OpenCode Go. Re-checked every tick; connect OpenCode or change it in ${settingHint(what)}.`,
   };
 }
 
@@ -560,9 +574,10 @@ export function resolveAgentChoice(
 
 /**
  * The first model of `provider` that can take work now: the preferred one, then the provider's
- * default, then the rest. `none` when it lists models and every one is backed off (or may train
- * in a project that blocks it, #10); without a list (not detected yet) only the provider-level
- * back-off is known.
+ * default, then the rest, and only a FREE one (the owner's free-models-only directive, applied
+ * from the live catalog). `none` when it lists models and every one is backed off, may train in
+ * a project that blocks it (#10), or is paid/unknown; with no list yet nothing can be judged, so
+ * it waits (`none`) rather than starting on an unknown model.
  */
 function pickModel(
   ctx: FactoryContext,
@@ -592,11 +607,17 @@ function pickModel(
   ];
   for (const id of new Set(order)) {
     if (!modelAllowed(project, info, id)) continue;
-    if (!ctx.sessions.modelUnavailable(provider, id)) return id;
+    if (ctx.sessions.modelUnavailable(provider, id)) continue;
+    const entry = findModel({ models }, id);
+    // Unknown free status blocks: only a model the catalog explicitly reports free may run.
+    if (freeModelBlockReason(entry ?? { id }, provider) !== null) continue;
+    return id;
   }
+  // Nothing listed yet (the provider still loading): free status can't be judged here; the
+  // launcher checks the live catalog again before a session reaches the provider.
   if (models.length === 0) {
     if (ctx.sessions.modelUnavailable(provider, null)) return "none";
-    return modelAllowed(project, info, preferred) ? preferred : "none";
+    return preferred ?? null;
   }
   return "none";
 }

@@ -130,8 +130,8 @@ const UploadQuery = z.object({
 
 /**
  * `/api/artifacts`: list and serve stored files safely, and receive the files attached in the
- * app (`POST /uploads`: the raw bytes as the body, streamed to disk up to the configured
- * limits, answered with the id a message names them by).
+ * app (`POST /uploads`: the raw bytes as the body, streamed to disk up to the
+ * `attachments.maxFileMb` limit, answered with the id a message names them by).
  */
 export function artifactRoutes(s: AppServices) {
   return new Hono()
@@ -140,7 +140,7 @@ export function artifactRoutes(s: AppServices) {
       const body = c.req.raw.body;
       if (!body) throw badRequest("The upload has no body", "upload_failed");
       const length = Number(c.req.header("content-length"));
-      const limitMb = s.settings.get().attachments.maxFileMb;
+      const mb = s.settings.get().attachments.maxFileMb;
       const upload = await s.uploads.receive(
         Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]),
         {
@@ -151,7 +151,7 @@ export function artifactRoutes(s: AppServices) {
             "application/octet-stream",
           ...(Number.isFinite(length) && length >= 0 ? { declaredBytes: length } : {}),
         },
-        { bytes: attachmentLimitBytes(limitMb), mb: limitMb },
+        { bytes: attachmentLimitBytes(mb), mb },
       );
       return c.json(upload);
     })

@@ -498,3 +498,15 @@ describe("Settings.sessions", () => {
     }
   });
 });
+
+describe("Settings.attachments", () => {
+  it("defaults to 20 MB per file and no total cap, takes up to 500 MB, and still parses settings saved before it", () => {
+    expect(defaultSettings().attachments).toEqual({ maxFileMb: 20, maxTotalMb: 0 });
+    const raised = Settings.parse({ attachments: { maxFileMb: 500 } });
+    expect(raised.attachments.maxFileMb).toBe(500);
+    expect(Settings.parse(JSON.parse(JSON.stringify(raised)))).toEqual(raised);
+    for (const maxFileMb of [0, 501, 1.5]) {
+      expect(Settings.safeParse({ attachments: { maxFileMb } }).success).toBe(false);
+    }
+  });
+});

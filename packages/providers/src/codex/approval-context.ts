@@ -24,6 +24,11 @@ export interface ApprovalContext {
 
 export type ApprovalItem = ItemOf<"approval_request">;
 
+const LEVEL_NAMES: Partial<Record<AutonomyLevel, string>> = {
+  full: "Full",
+  unrestricted: "Unrestricted",
+};
+
 export const decisionOf = (r: RuntimeResponse) => (r.kind === "approval" ? r.decision : "cancel");
 
 /** What CodeDen does with a request before it can reach the user. */
@@ -68,7 +73,7 @@ export function policyOutcome(
   ac.broker.record(ac.ctx(p.threadId, p.turnId), {
     ...item,
     status: "completed",
-    reason: `Allowed by the ${autonomy === "full" ? "Full" : "Auto"} permission level`,
+    reason: `Allowed by the ${LEVEL_NAMES[autonomy] ?? "Auto"} permission level`,
     decision: "allow_once",
     decidedBy: "policy",
   });

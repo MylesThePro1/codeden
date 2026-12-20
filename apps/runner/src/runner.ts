@@ -191,12 +191,14 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
             label: "Fake Alt 1",
             efforts: [],
             isDefault: true,
+            free: true,
             dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
           },
           {
             id: "fake-alt-train",
             label: "Fake Alt Train",
             efforts: [],
+            free: true,
             dataPolicy: {
               training: "may-train",
               retention: "unknown",

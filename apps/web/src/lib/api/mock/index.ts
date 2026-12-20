@@ -132,6 +132,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
         world.snapshot.sessions.filter((s) => ids.includes(s.id)),
         60,
       ),
+    getDelegateChildren: (_id: string) => delay([], 60),
     listArchivedSessions: (projectId, query) =>
       delay(mockArchivedPage(world.snapshot.sessions, projectId, query), 80),
     getToolOutput(sessionId, itemId) {

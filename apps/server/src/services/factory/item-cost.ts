@@ -6,6 +6,7 @@ import {
   type FactoryItemCost,
   type FactoryLimits,
   hasItemBudget,
+  isFactorySession,
   type Session,
 } from "@codeden/contracts";
 import type { FactoryContext } from "./context";
@@ -59,14 +60,22 @@ export function sessionsByWorkKey(sessions: Session[]): Map<string, string[]> {
 
 /**
  * Every session that worked on an item: the ones it recorded (`sessionIds`), its current ones,
- * and factory sessions found by its work keys.
+ * and factory sessions found by its work keys. Delegate children of those sessions count too
+ * (one level, #385): a builder or reviewer may hand work to a delegate child.
  */
-export function itemSessionIds(item: FactoryItem, byKey: Map<string, string[]>): Set<string> {
+export function itemSessionIds(
+  item: FactoryItem,
+  byKey: Map<string, string[]>,
+  childrenByParent: Map<string, string[]> = new Map(),
+): Set<string> {
   const ids = new Set<string>(item.sessionIds);
   for (const id of [item.builderSessionId, item.reviewerSessionId, ...item.earlierSessionIds]) {
     if (id) ids.add(id);
   }
   for (const key of itemWorkKeys(item)) for (const id of byKey.get(key) ?? []) ids.add(id);
+  for (const id of [...ids]) {
+    for (const child of childrenByParent.get(id) ?? []) ids.add(child);
+  }
   return ids;
 }
 
@@ -76,8 +85,14 @@ export function sessionsOfItems(
   projectId: string,
   items: FactoryItem[],
 ): Map<string, Set<string>> {
-  const byKey = sessionsByWorkKey(ctx.sessions.list(projectId));
-  return new Map(items.map((i) => [i.id, itemSessionIds(i, byKey)]));
+  const all = ctx.sessions.allAgents(projectId);
+  const byKey = sessionsByWorkKey(all.filter(isFactorySession));
+  const childrenByParent = new Map<string, string[]>();
+  for (const s of all) {
+    const parent = s.parentSessionId;
+    if (parent) childrenByParent.set(parent, [...(childrenByParent.get(parent) ?? []), s.id]);
+  }
+  return new Map(items.map((i) => [i.id, itemSessionIds(i, byKey, childrenByParent)]));
 }
 
 /** Ledger turns of these sessions, grouped by session (one ledger read). */

@@ -9,12 +9,13 @@ Provider adapters behind one normalized interface (`ProviderAdapter` / `Provider
 | `opencode` | Shared `opencode serve --stdio` servers (one per matching start settings, #170), v2 HTTP API + SSE events | Tested with OpenCode 2.2.7 (minimum 2.2.0); route types in `src/opencode/protocol.ts` |
 | `cursor` | The Cursor CLI's ACP server (`agent acp`), one per session, through the generic ACP client in `src/acp/` | Agent Client Protocol version 1, typed by hand in `src/acp/protocol.ts`; Cursor's extensions in `src/cursor/extensions.ts` |
 | `antigravity` | Antigravity CLI through `agy acp --process-per-session` | 1.5.30+ for MCP token and permission fixes |
+| `fx` | fx through `fx acp` | Agent Client Protocol version 1; modes are fx's permission modes (`ask` is the one CodeDen sets) |
 | `kiro` | Kiro CLI through its ACP server (`kiro-cli acp --agent-engine=v3`) | 3.0.0+ (the V3 harness); needs a signed-in Kiro CLI |
 | `pi` | Pi's RPC mode (`pi --mode rpc`), JSONL over stdio | Approvals and MCP servers through the gate extension CodeDen loads (`src/pi/extension.ts`) |
 | `fake` | Scripted, deterministic | Demos and tests |
 | `replay` | Plays back recorded fixtures | Contract tests; never spawns a CLI |
 
-`getProvider(id)` / `listProviders()` return the built-in real adapters. Each adapter except Cursor, Antigravity CLI, Kiro CLI and Pi also exposes `utilityModel()` for tool-less one-shots (§7.4). `ApprovalBroker` and the risky-action classifier (`src/policy/`) are provider-neutral.
+`getProvider(id)` / `listProviders()` return the built-in real adapters. Each adapter except Cursor, Antigravity CLI, fx, Kiro CLI and Pi also exposes `utilityModel()` for tool-less one-shots (§7.4). `ApprovalBroker` and the risky-action classifier (`src/policy/`) are provider-neutral.
 
 ## Scripts
 

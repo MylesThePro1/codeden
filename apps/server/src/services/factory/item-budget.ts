@@ -111,10 +111,17 @@ function putBackByItself(item: FactoryItem): boolean {
   );
 }
 
-/** Stop the item's builder and reviewer sessions that are at work. */
+/** Stop the item's builder, reviewer and their delegate children that are at work. */
 async function stopBusySessions(ctx: FactoryContext, item: FactoryItem, over: string) {
-  for (const id of new Set([item.builderSessionId, item.reviewerSessionId])) {
-    const session = id ? ctx.repo.find(id)?.session : undefined;
+  const roots = new Set(
+    [item.builderSessionId, item.reviewerSessionId].filter((id): id is string => id !== null),
+  );
+  const ids = new Set(roots);
+  for (const s of ctx.sessions.allAgents(item.projectId)) {
+    if (s.parentSessionId && roots.has(s.parentSessionId)) ids.add(s.id);
+  }
+  for (const id of ids) {
+    const session = ctx.repo.find(id)?.session;
     if (!session || !isBusy(session)) continue;
     ctx.log?.(`factory: ${item.id}: ${session.id} stopped at the item's spend cap (${over})`);
     await ctx.sessions.stop(session.id);

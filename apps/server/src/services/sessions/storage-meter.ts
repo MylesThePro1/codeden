@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { lstat, readdir, rename, statfs, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,8 @@ const REST_FACTOR = 10;
 const SNAPSHOT_VERSION = 2;
 /** Most entries a snapshot may hold: a corrupt file can't make a start allocate forever. */
 const SNAPSHOT_LIMIT = 2_000_000;
+/** A walk stops at this depth: a pathological tree can't recurse forever. */
+const MAX_DEPTH = 128;
 const gzipAsync = promisify(gzip);
 type Size = { bytes: number; singleLinkBytes: number };
 type DirEntry = { mtimeMs: number; bytes: number; singleLinkBytes: number; children: string[] };
@@ -28,6 +30,12 @@ interface SnapshotFile {
 }
 
 const zero: Size = { bytes: 0, singleLinkBytes: 0 };
+/** A cancelled walk rejects with an AbortError (a DOMException from `throwIfAborted`). */
+export const isAborted = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "name" in error &&
+  (error as { name: unknown }).name === "AbortError";
 const count = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const pathEntry = (path: unknown): path is string => typeof path === "string" && path.length > 0;
 
@@ -63,17 +71,26 @@ function limiter(max: number) {
 
 const limit = limiter(16);
 
-/** Bound each slice of directory work. Never follow links, including pnpm junctions. */
-async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size> {
+/**
+ * Bound each slice of directory work. Never follow links, including pnpm junctions: a
+ * junction is a symbolic link to `lstat` (checked by `dirMtime`), so it is skipped even when
+ * `readdir` reports it as a directory. The explicit stack keeps the walk iterative.
+ */
+async function measure(
+  root: string,
+  dirs: Map<string, DirEntry>,
+  signal?: AbortSignal,
+): Promise<Size> {
   const rootMtime = await dirMtime(root);
   if (rootMtime < 0) return zero;
   const seen = new Set<string>();
   let bytes = 0;
   let singleLinkBytes = 0;
-  const stack = [root];
+  const stack: Array<[string, number]> = [[root, 0]];
   while (stack.length) {
-    const dir = stack.pop() as string;
-    if (seen.has(dir)) continue;
+    signal?.throwIfAborted();
+    const [dir, depth] = stack.pop() as [string, number];
+    if (seen.has(dir) || depth > MAX_DEPTH) continue;
     seen.add(dir);
     const mtimeMs = dir === root ? rootMtime : await limit(() => dirMtime(dir));
     if (mtimeMs < 0) continue;
@@ -81,7 +98,7 @@ async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size>
     if (cached && cached.mtimeMs === mtimeMs) {
       bytes += cached.bytes;
       singleLinkBytes += cached.singleLinkBytes;
-      for (const child of cached.children) if (!seen.has(child)) stack.push(child);
+      for (const child of cached.children) if (!seen.has(child)) stack.push([child, depth + 1]);
       continue;
     }
     let entries: import("node:fs").Dirent[];
@@ -99,7 +116,7 @@ async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size>
       if (entry.isDirectory()) {
         if (entry.isSymbolicLink()) continue;
         children.push(file);
-        if (!seen.has(file)) stack.push(file);
+        if (!seen.has(file)) stack.push([file, depth + 1]);
       } else if (entry.isFile()) {
         if (entry.isSymbolicLink()) continue;
         const s = await limit(() => lstat(file).catch(() => null));
@@ -115,11 +132,38 @@ async function measure(root: string, dirs: Map<string, DirEntry>): Promise<Size>
   return { bytes, singleLinkBytes };
 }
 
+/** Run `fn` over `items` with at most `max` in flight, in order. */
+export async function eachLimit<T>(
+  items: readonly T[],
+  max: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let index = 0;
+  const worker = async () => {
+    while (index < items.length) {
+      const item = items[index++];
+      if (item === undefined) continue;
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(max, items.length) }, worker));
+}
+
 export function children(dir: string) {
   try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && !e.isSymbolicLink())
-      .map((e) => join(dir, e.name));
+    return (
+      readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.isSymbolicLink())
+        .map((e) => join(dir, e.name))
+        // A junction can look like a plain directory to readdir; lstat knows better.
+        .filter((path) => {
+          try {
+            return !lstatSync(path).isSymbolicLink();
+          } catch {
+            return false;
+          }
+        })
+    );
   } catch {
     return [];
   }
@@ -138,16 +182,18 @@ export class StorageMeter {
   private total = 0;
   private nextRefresh = 0;
   private refreshing?: Promise<number>;
-  private readonly walk: (path: string) => Promise<Size>;
+  private readonly walk: (path: string, signal?: AbortSignal) => Promise<Size>;
   private readonly snapshotPath: string;
   private dirty = false;
   private saving?: Promise<void>;
+  /** When the newest size in the cache was measured (also restored from the snapshot). */
+  private lastAt = 0;
   constructor(
     readonly home: string,
-    sizeOf?: (path: string) => Promise<Size>,
+    sizeOf?: (path: string, signal?: AbortSignal) => Promise<Size>,
     private readonly rootsOf?: string[] | (() => readonly string[]),
   ) {
-    this.walk = sizeOf ?? ((path) => measure(path, this.dirs));
+    this.walk = sizeOf ?? ((path, signal) => measure(path, this.dirs, signal));
     this.snapshotPath = join(home, "storage-meter.json.gz");
     this.restore();
   }
@@ -176,9 +222,26 @@ export class StorageMeter {
     void this.enqueue(path).catch(() => undefined);
     return Promise.resolve(zero);
   }
+  /**
+   * Cached size when it is fresh, otherwise a walk (joined with one already running).
+   * Used by the storage report's background scan, so it can update one row when it ends.
+   */
+  ensure(path: string, signal?: AbortSignal): Promise<Size> {
+    const cached = this.cache.get(path);
+    if (cached && Date.now() - cached.at < REFRESH_MS) return Promise.resolve(cached.size);
+    return this.enqueue(path, signal);
+  }
   /** Await a fresh measurement of `path`. */
-  measurePath(path: string) {
-    return this.enqueue(path);
+  measurePath(path: string, signal?: AbortSignal) {
+    return this.enqueue(path, signal);
+  }
+  /** Last known size, without scheduling anything. */
+  peek(path: string): Size | undefined {
+    return this.cache.get(path)?.size;
+  }
+  /** When the newest cached size was measured. */
+  lastMeasuredAt(): number {
+    return this.lastAt;
   }
   /** No measured size is known yet. */
   unknownSize(path: string) {
@@ -190,10 +253,10 @@ export class StorageMeter {
     const cached = this.cache.get(path);
     return !cached || Date.now() - cached.at >= REFRESH_MS;
   }
-  refresh(): Promise<number> {
+  refresh(signal?: AbortSignal): Promise<number> {
     if (!this.refreshing) {
       const started = Date.now();
-      this.refreshing = this.scan().finally(() => {
+      this.refreshing = this.scan(signal).finally(() => {
         const took = Date.now() - started;
         this.nextRefresh = Date.now() + Math.max(REFRESH_MS, took * REST_FACTOR);
         this.refreshing = undefined;
@@ -201,22 +264,29 @@ export class StorageMeter {
     }
     return this.refreshing;
   }
-  private async scan() {
+  private async scan(signal?: AbortSignal) {
     const dirs = [...inventory(this.home, this.roots()), join(this.home, "box-backups")];
-    this.total = (await Promise.all(dirs.map((dir) => this.measurePath(dir)))).reduce(
-      (n, s) => n + s.bytes,
-      0,
-    );
+    let total = 0;
+    await eachLimit(dirs, 4, async (dir) => {
+      try {
+        total += (await this.measurePath(dir, signal)).bytes;
+      } catch (error) {
+        if (!isAborted(error)) throw error;
+      }
+    });
+    if (signal?.aborted) return total;
+    this.total = total;
     for (const path of this.cache.keys()) if (!dirs.includes(path)) this.cache.delete(path);
     await this.persist();
     return this.total;
   }
-  private enqueue(path: string) {
+  private enqueue(path: string, signal?: AbortSignal) {
     const running = this.pending.get(path);
     if (running) return running;
-    const job = this.walk(path)
+    const job = this.walk(path, signal)
       .then((size) => {
         this.cache.set(path, { size, at: Date.now() });
+        this.lastAt = Date.now();
         return size;
       })
       .finally(() => {
@@ -239,6 +309,7 @@ export class StorageMeter {
       return;
     }
     if (saved?.version !== SNAPSHOT_VERSION || !count(saved.at)) return;
+    this.lastAt = saved.at;
     if (Array.isArray(saved.cache))
       for (const entry of saved.cache.slice(0, SNAPSHOT_LIMIT)) {
         const [path, bytes, singleLinkBytes, at] = Array.isArray(entry) ? entry : [];

@@ -463,7 +463,7 @@ export class OpenCodeSession implements ProviderSession {
         this.stream = stream;
         await server.client.subscribe(
           (event) => this.onEvent(event),
-          stream.signal,
+          this.config.signal ? AbortSignal.any([stream.signal, this.config.signal]) : stream.signal,
           () => {
             // The event stream ended while the server runs: without events nothing can be
             // followed. Mark the server suspect (others on it keep their own streams) and
