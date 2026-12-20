@@ -1,8 +1,8 @@
 import type { SessionSnapshot, SessionSnapshotQuery, Thread } from "@codeden/contracts";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { rowToItemRecord, rowToSession, rowToThread, rowToTurn } from "../../db/rows";
 import { items, sessions, threads, turns } from "../../db/schema";
-import { turnsOldestFirst } from "../../db/turn-order";
+import { turnsNewestFirst, turnsOldestFirst } from "../../db/turn-order";
 import type { AppServices } from "../container";
 import { notFound } from "../errors";
 import { clientItemRecord } from "./client-items";
@@ -69,27 +69,30 @@ export function sessionSnapshot(
   }
 
   const rootId = session.rootThreadId ?? allThreads.find((t) => !t.parentThreadId)?.id ?? null;
-  const rootTurns = rootId
-    ? s.db
-        .select()
-        .from(turns)
-        .where(and(eq(turns.sessionId, sessionId), eq(turns.threadId, rootId)))
-        .orderBy(...turnsOldestFirst)
-        .all()
-        .map(rowToTurn)
-    : [];
-  let end = rootTurns.length;
-  if (q.before !== undefined) {
-    end = rootTurns.findIndex((t) => t.id === q.before);
-    if (end === -1) throw notFound("No such turn in this session's thread", "turn_not_found");
+  let end = 0;
+  let endKey: { startedAt: string; rowid: number } | null = null;
+  if (rootId) {
+    if (q.before !== undefined) {
+      const key = rootTurnKey(s, sessionId, rootId, q.before);
+      if (!key) throw notFound("No such turn in this session's thread", "turn_not_found");
+      endKey = key;
+      end = countBefore(s, sessionId, rootId, key.startedAt, key.rowid);
+    } else {
+      end = rootTurnCount(s, sessionId, rootId);
+    }
   }
   let start = Math.max(0, end - q.turns);
-  if (q.item !== undefined) {
+  if (q.item !== undefined && rootId) {
     const turnId = rootTurnOf(s, sessionId, q.item, allThreads, rootId);
-    const at = turnId ? rootTurns.findIndex((t) => t.id === turnId) : -1;
-    if (at !== -1 && at < start) start = Math.max(at, end - MAX_REACH_TURNS);
+    if (turnId) {
+      const key = rootTurnKey(s, sessionId, rootId, turnId);
+      if (key) {
+        const at = countBefore(s, sessionId, rootId, key.startedAt, key.rowid);
+        if (at < start) start = Math.max(at, end - MAX_REACH_TURNS);
+      }
+    }
   }
-  const page = rootTurns.slice(start, end);
+  const page = rootId ? rootTurnWindow(s, sessionId, rootId, end - start, endKey) : [];
   const pageTurnIds = page.map((t) => t.id);
   const rootItems = rootId
     ? inChunks(pageTurnIds, (ids) =>
@@ -165,6 +168,87 @@ const byStart = (a: { startedAt: string }, b: { startedAt: string }) =>
 
 const byThreadPosition = (a: ItemRow, b: ItemRow) =>
   a.threadId === b.threadId ? a.position - b.position : a.threadId < b.threadId ? -1 : 1;
+
+function rootTurnCount(s: Deps, sessionId: string, rootId: string): number {
+  return (
+    s.db
+      .select({ n: count() })
+      .from(turns)
+      .where(and(eq(turns.sessionId, sessionId), eq(turns.threadId, rootId)))
+      .get()?.n ?? 0
+  );
+}
+
+/** A root turn's ordering key, or null when it is not in this root thread. */
+function rootTurnKey(
+  s: Deps,
+  sessionId: string,
+  rootId: string,
+  turnId: string,
+): { startedAt: string; rowid: number } | null {
+  const row = s.db
+    .select({ startedAt: turns.startedAt, rowid: sql<number>`rowid` })
+    .from(turns)
+    .where(and(eq(turns.sessionId, sessionId), eq(turns.threadId, rootId), eq(turns.id, turnId)))
+    .get();
+  return row ?? null;
+}
+
+/** How many root turns come before this ordering key (its oldest-first index). */
+function countBefore(
+  s: Deps,
+  sessionId: string,
+  rootId: string,
+  startedAt: string,
+  rowid: number,
+): number {
+  return (
+    s.db
+      .select({ n: count() })
+      .from(turns)
+      .where(
+        and(
+          eq(turns.sessionId, sessionId),
+          eq(turns.threadId, rootId),
+          or(
+            lt(turns.startedAt, startedAt),
+            and(eq(turns.startedAt, startedAt), sql`rowid < ${rowid}`),
+          ),
+        ),
+      )
+      .get()?.n ?? 0
+  );
+}
+
+/** The last `limit` root turns before `before` (or the whole thread), oldest first. */
+function rootTurnWindow(
+  s: Deps,
+  sessionId: string,
+  rootId: string,
+  limit: number,
+  before: { startedAt: string; rowid: number } | null,
+) {
+  if (limit <= 0) return [];
+  const where = before
+    ? and(
+        eq(turns.sessionId, sessionId),
+        eq(turns.threadId, rootId),
+        or(
+          lt(turns.startedAt, before.startedAt),
+          and(eq(turns.startedAt, before.startedAt), sql`rowid < ${before.rowid}`),
+        ),
+      )
+    : and(eq(turns.sessionId, sessionId), eq(turns.threadId, rootId));
+  const rows = s.db
+    .select()
+    .from(turns)
+    .where(where)
+    .orderBy(...turnsNewestFirst)
+    .limit(limit)
+    .all();
+  rows.reverse();
+  return rows.map(rowToTurn);
+}
 
 /**
  * The root turn an item belongs to: its own turn in the root thread, or the turn of the subagent
