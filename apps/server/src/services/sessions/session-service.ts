@@ -32,8 +32,10 @@ import type {
 } from "@codeden/contracts";
 import {
   adaptiveSessionSendBudgetMs,
+  hasFreeModel,
   isActiveSession,
   newSessionGoal,
+  nextFreeModel,
   type Project,
   projectBlocksTraining,
   StartLatencyWindow,
@@ -50,6 +52,7 @@ import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
+import { assertFreeModel, findModel, highestEffort } from "../providers/model-choice";
 import {
   assertModelAllowed,
   mayTrainAllowedLogLine,
@@ -275,6 +278,17 @@ export class SessionService {
       // Switching to a model that may train is refused in a blocking project (#10).
       if (req.model !== undefined) {
         assertModelAllowed(this.projectOf(session), this.provider(session.provider, id), req.model);
+        // The owner's free-models-only directive: a session never switches onto a paid model
+        // (or one whose free status is unknown); the picker only offers free ones anyway.
+        try {
+          assertFreeModel(
+            this.runnerOf(id).providers(),
+            { provider: session.provider, model: req.model ?? null },
+            "Session model",
+          );
+        } catch (error) {
+          throw badRequest(errorMessage(error), "model_not_free");
+        }
       }
     }
     const updated = await updateSession(this.deps.repo, this.runnerOf(id), id, req);
@@ -1747,18 +1761,28 @@ export class SessionService {
     }
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
+    const loadedProviders = this.deps.runner.providers();
     const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER);
     const auto = order.find(
       (id) =>
         !disabled.includes(id) &&
+        // The owner's free-models-only directive: Auto skips a provider with no free model
+        // (once the catalog is known), so it lands on one that can actually run.
+        (loadedProviders.length === 0 || hasFreeModel(loadedProviders, id)) &&
         modelAllowed(
           project,
-          this.deps.runner.providers().find((p) => p.id === id),
+          loadedProviders.find((p) => p.id === id),
           null,
         ),
     );
     if (auto) return auto;
     const enabled = order.filter((id) => !disabled.includes(id));
+    if (enabled.length > 0 && loadedProviders.length > 0) {
+      throw conflict(
+        "No provider can take this session: none offers a free model right now. Agents may only use free models from OpenCode and OpenCode Go; connect OpenCode or wait for its free models, or change the model in Settings → Providers.",
+        "no_free_model",
+      );
+    }
     if (project && projectBlocksTraining(project) && enabled.length > 0) {
       throw conflict(
         `No provider can take ${project.name} yet: every available provider's default model may train on what it is sent, and the project blocks models that may train. Wait for a provider whose default model does not may train, sign in to one, or allow open/free models for this project in Settings → General → Model data use (“Allow open/free models on private projects”).`,
@@ -1846,6 +1870,38 @@ export class SessionService {
       effort = null;
     }
     assertModelAllowed(project, this.provider(provider), model);
+    // The owner's free-models-only directive: every new session passes here (a person's, an
+    // automation's, a delegate child's, the factory's), so the live-catalog allowlist is
+    // applied once. A blocked model falls to the next free model of the same provider, never
+    // to a paid one or another provider, and a provider with no free model left refuses.
+    // Before the runner reports any provider, or before it has listed this one's models,
+    // there is no catalog to judge, so the start keeps its old behaviour (it queues or the
+    // launcher checks the live catalog again before the session reaches the provider).
+    const catalog = this.deps.runner.providers();
+    if (catalog.length > 0 && (this.provider(provider)?.models.length ?? 0) > 0) {
+      const free = nextFreeModel(
+        catalog,
+        { provider, model },
+        {
+          allow: (p, m) => modelAllowed(project, p, m.id),
+        },
+      );
+      if (!free.ok) {
+        throw conflict(
+          `No free model can run this session on ${this.provider(provider)?.displayName ?? provider}: ${free.reason}. Agents may only use free models from OpenCode and OpenCode Go; connect OpenCode or wait for a free model, or change the model in Settings → Providers.`,
+          "no_free_model",
+        );
+      }
+      if (free.model !== model) {
+        this.deps.log?.(
+          `session start on ${provider}: "${model ?? "the provider default"}" is not an allowed free model; using "${free.model}" instead`,
+        );
+        model = free.model;
+        const info = findModel(this.provider(provider), model);
+        effort =
+          req.effort && info?.efforts.includes(req.effort) ? req.effort : highestEffort(info);
+      }
+    }
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));

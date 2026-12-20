@@ -31,7 +31,11 @@ import { Hono } from "hono";
 import type { AppServices } from "../services/container";
 import { badRequest, errorMessage } from "../services/errors";
 import { resolveLabelRules } from "../services/factory/agent-choice";
-import { resolveModelList, withCustomModels } from "../services/providers/model-choice";
+import {
+  assertFreeModel,
+  resolveFreeModelList,
+  withCustomModels,
+} from "../services/providers/model-choice";
 import { projectEffectiveProviders } from "../services/providers/project-models";
 import { jsonBody, queryOf } from "./validate";
 
@@ -78,7 +82,20 @@ export function projectFactoryRoutes(s: AppServices) {
       // bare name matched or refused with suggestions); a provider the runner doesn't have
       // (yet) can't be judged and is left as it is.
       const tuning = req.tuning;
-      if (tuning && (tuning.builderModels || tuning.reviewerModels || tuning.builderLabelRules)) {
+      if (
+        tuning &&
+        (tuning.builderModels ||
+          tuning.reviewerModels ||
+          tuning.builderLabelRules ||
+          tuning.builderModel ||
+          tuning.docsBuilderModel ||
+          tuning.scoutModel ||
+          tuning.reviewerModel ||
+          tuning.builderProvider ||
+          tuning.docsBuilderProvider ||
+          tuning.scoutProvider ||
+          tuning.reviewerProvider)
+      ) {
         let loaded = withCustomModels(s.runner.providers(), s.settings.get().models.custom);
         try {
           loaded = withCustomModels(
@@ -95,18 +112,46 @@ export function projectFactoryRoutes(s: AppServices) {
         if (loaded.length > 0) {
           try {
             if (tuning.builderModels)
-              tuning.builderModels = resolveModelList(loaded, tuning.builderModels);
+              tuning.builderModels = resolveFreeModelList(
+                loaded,
+                tuning.builderModels,
+                "Builder model",
+              );
             if (tuning.reviewerModels)
-              tuning.reviewerModels = resolveModelList(loaded, tuning.reviewerModels);
+              tuning.reviewerModels = resolveFreeModelList(
+                loaded,
+                tuning.reviewerModels,
+                "Reviewer model",
+              );
             // Builder label rules are named in their refusals ("Builder label rule “ui”: …"):
             // an unknown provider or model must not save and only surface as a fallback later.
             if (tuning.builderLabelRules)
               tuning.builderLabelRules = resolveLabelRules(loaded, tuning.builderLabelRules);
+            const singles: [string, string | null | undefined, string | null | undefined][] = [
+              ["Builder", tuning.builderProvider, tuning.builderModel],
+              ["Docs builder", tuning.docsBuilderProvider, tuning.docsBuilderModel],
+              ["Scout", tuning.scoutProvider, tuning.scoutModel],
+              ["Reviewer", tuning.reviewerProvider, tuning.reviewerModel],
+            ];
+            for (const [what, provider, model] of singles) {
+              if (!provider || provider === "auto") continue;
+              assertFreeModel(loaded, { provider, model: model ?? null }, `${what} model`);
+            }
+            for (const rule of tuning.builderLabelRules ?? [])
+              assertFreeModel(
+                loaded,
+                { provider: rule.provider, model: rule.model ?? null },
+                `Builder label rule “${rule.label}”`,
+              );
           } catch (error) {
             const code = (error as { code?: string }).code;
             throw badRequest(
               errorMessage(error),
-              code === "unknown_provider" ? "unknown_provider" : "unknown_model",
+              code === "unknown_provider"
+                ? "unknown_provider"
+                : code === "unknown_model"
+                  ? "unknown_model"
+                  : "model_not_free",
             );
           }
         }

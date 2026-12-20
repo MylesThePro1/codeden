@@ -23,6 +23,7 @@ function setup(
         return "answer";
       },
       available: () => ["opencode"],
+      freeModel: (_providerId, wanted) => wanted ?? "opencode/free-1",
     },
     busy,
     warn: (message) => warnings.push(message),
@@ -68,6 +69,8 @@ describe("ProviderUtilityService", () => {
           return "answer";
         },
         available: () => ["claude", "opencode"],
+        freeModel: (providerId, wanted) =>
+          providerId === "opencode" ? (wanted ?? "opencode/free-1") : null,
       },
       warn: () => undefined,
     });

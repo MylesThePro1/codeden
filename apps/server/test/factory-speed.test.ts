@@ -11,6 +11,7 @@ it("routes speed by role and drops a tier no longer offered by the reviewer", as
       ModelInfo.parse({
         id: "quick",
         label: "Quick",
+        free: true,
         speeds: [{ id: "standard" }, { id: "fast" }],
       }),
     ];

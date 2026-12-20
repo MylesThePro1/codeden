@@ -221,8 +221,10 @@ describe("factory policy (§10.1)", () => {
     });
   });
 
-  it("keeps a custom or project-defined builder model the global catalog doesn't list", () => {
-    const global = [{ id: "global-1", label: "Global 1", efforts: [], isDefault: true }];
+  it("never starts on a custom or removed model with unknown free status", () => {
+    const global = [
+      { id: "global-1", label: "Global 1", efforts: [], isDefault: true, free: true },
+    ];
     const ctx = {
       sessions: {
         providers: () => ["opencode"],
@@ -232,6 +234,7 @@ describe("factory policy (§10.1)", () => {
         models: () => global,
         modelUnavailable: () => null,
         provider: () => ({ id: "opencode", models: global, capabilities: {} }),
+        displayName: (id: string) => id,
       },
       settings: {
         get: () => ({
@@ -241,11 +244,11 @@ describe("factory policy (§10.1)", () => {
       },
     } as never;
     const project = { id: "p1" } as never;
-    // A custom id the user added is tried, not silently replaced by the default.
+    // A custom id has no free marker (unknown), so the listed free default runs instead.
     expect(
       chooseAgent(ctx, project, { provider: "opencode", model: "vendor/custom" }, "builder"),
-    ).toMatchObject({ provider: "opencode", model: "vendor/custom" });
-    // A truly removed model of a global-catalog provider is still skipped.
+    ).toMatchObject({ provider: "opencode", model: "global-1" });
+    // A truly removed model is skipped too.
     expect(
       chooseAgent(ctx, project, { provider: "opencode", model: "gone" }, "builder"),
     ).toMatchObject({ provider: "opencode", model: "global-1" });

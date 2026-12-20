@@ -271,6 +271,12 @@ export const ModelInfo = z.object({
   isDefault: z.boolean().optional(),
   contextWindow: z.int().positive().optional(),
   /**
+   * Whether the provider reports this model free (`true`), paid (`false`), or says nothing
+   * (absent: unknown). Only `true` may run under the owner's free-models-only directive
+   * (`free-models.ts`); unknown is blocked, never assumed free.
+   */
+  free: z.boolean().optional(),
+  /**
    * The model's data-use label (#10), prefaulted to unknown so every model carries one and
    * payloads from before it existed still parse.
    */

@@ -73,18 +73,19 @@ describe("model availability in the picker (#61)", () => {
     expect(providerAvailability("opencode", [signedOut], { serving: true }).ready).toBe(false);
   });
 
-  it("leaves a model with no unavailable block ready", () => {
-    expect(modelAvailability({})).toEqual({
+  it("leaves a free model with no unavailable block ready, and blocks paid or unknown ones", () => {
+    expect(modelAvailability({ free: true })).toEqual({
       ready: true,
       reason: null,
       detail: null,
       command: null,
     });
-    expect(modelAvailability(undefined)).toEqual({
-      ready: true,
-      reason: null,
-      detail: null,
-      command: null,
+    // Unknown free status is blocked, never assumed free (the owner's free-models-only rule).
+    expect(modelAvailability(undefined)).toMatchObject({ ready: false });
+    expect(modelAvailability({})).toMatchObject({ ready: false });
+    expect(modelAvailability({ free: false })).toMatchObject({
+      ready: false,
+      reason: expect.stringContaining("free"),
     });
   });
 });
