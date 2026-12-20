@@ -98,6 +98,7 @@ import type {
   UserInputInit,
   WorkspaceAction,
   WorkspaceResult,
+  WorktreeCleanupReport,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
 import type { FactoryApi } from "./factory-api";
@@ -321,6 +322,11 @@ export interface CodeDenClient {
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   /** Move every local workspace into the configured folder (#172). */
   moveWorkspaces(): Promise<WorkspaceResult>;
+  /**
+   * Process every finished session's worktree that is safe to remove, one result each
+   * (Settings -> Storage & runners). Nothing is forced: unsaved work is kept.
+   */
+  cleanupWorktrees(): Promise<WorktreeCleanupReport>;
   executionBackends(query?: {
     projectId?: string;
     refresh?: boolean;

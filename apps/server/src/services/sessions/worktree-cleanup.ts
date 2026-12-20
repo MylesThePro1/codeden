@@ -9,6 +9,7 @@ import {
   type Session,
   type SessionStatus,
   type Settings,
+  type WorktreeCleanupEntry,
   type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
 import { retryOnDatabaseBusy } from "../../db/busy";
@@ -142,12 +143,6 @@ const PERMANENT = new Set([
 ]);
 /** Sessions that may be using their worktree right now; never cleaned up. */
 const IN_USE: ReadonlySet<SessionStatus> = new Set(ACTIVE_SESSION_STATUSES);
-/**
- * Sessions whose provider process has been ended. Any other session may still have one: a
- * failed turn leaves the process running with its MCP token, so archiving stops it (#760).
- */
-const ENDED: ReadonlySet<SessionStatus> = new Set(["stopped", "completed"]);
-
 const outcome = (
   status: WorktreeCleanupOutcome["status"],
   message: string | null = null,
@@ -680,13 +675,26 @@ export class WorktreeCleanup {
     const users = occupants.map((s) => s.id);
     try {
       const path = session.worktreePath;
-      if ((await runner.request({ name: "workspace.busy", path, sessionIds: users })).busy) {
-        const message = "A terminal or browser is open";
+      // Release anyway (force) goes on: the runner closes the worktree's terminals and ends
+      // what runs in it before deleting. A plain removal waits for them to close instead.
+      if (
+        !opts.force &&
+        (await runner.request({ name: "workspace.busy", path, sessionIds: users })).busy
+      ) {
+        // Transient: the terminal or browser can close, and a later run finds it free.
+        const message =
+          "A terminal or browser is open in the worktree. Close it, or use Release anyway";
         return {
           outcome: outcome("failed", message),
-          failure: { session, error: new Error(message) },
+          failure: {
+            session,
+            error: Object.assign(new Error(message), { code: "worktree_in_use" }),
+          },
         };
       }
+      // Release anyway (force) still saves the head and any changes before deleting: the
+      // branch is never deleted, and even a detached head stays recoverable.
+      const release = opts.force;
       const check = await runner.request(
         {
           name: "workspace.inspect",
@@ -695,7 +703,8 @@ export class WorktreeCleanup {
           path,
           branch: session.branch,
           users,
-          reserve: opts.save ? "save" : "clean",
+          reserve: release || opts.save ? "save" : "clean",
+          ...(release ? { release: true } : {}),
         },
         REMOVE_TIMEOUT_MS,
       );
@@ -743,6 +752,7 @@ export class WorktreeCleanup {
           force: opts.force,
           expected: check.recovery,
           users,
+          ...(release ? { release: true } : {}),
         },
         REMOVE_TIMEOUT_MS,
       );
@@ -1023,6 +1033,50 @@ export class WorktreeCleanup {
       if (result.status === "removed") removed.push(session.id);
     }
     return { removed, kept };
+  }
+
+  /**
+   * "Clean up all finished worktrees" (Settings -> Storage & runners): one pass over every
+   * worktree whose session is finished -- archived, or completed, stopped, failed or
+   * interrupted -- and not in use, pinned or protected by another live session. Each gets its
+   * own result; nothing is forced, so unsaved work is kept and reported, never discarded.
+   */
+  async cleanAll(): Promise<WorktreeCleanupEntry[]> {
+    const results: WorktreeCleanupEntry[] = [];
+    for (const session of this.deps.repo.withWorktrees()) {
+      const title = session.title ?? session.purpose;
+      const entry = (status: WorktreeCleanupEntry["status"], message: string | null) =>
+        results.push({ sessionId: session.id, title, status, message });
+      if (session.workspace?.backend && session.workspace.backend !== "local") {
+        entry("skipped", "Runs in a sandbox: release it from its own row");
+        continue;
+      }
+      if (session.workspace?.pinned) {
+        entry("skipped", "Pinned by a session");
+        continue;
+      }
+      const protectedBy = this.protectedBy(session);
+      if (protectedBy) {
+        entry("skipped", protectedBy);
+        continue;
+      }
+      const finished =
+        Boolean(session.archivedAt) ||
+        ["completed", "stopped", "failed", "interrupted"].includes(session.status);
+      if (!finished || IN_USE.has(session.status)) {
+        entry("skipped", "Still open");
+        continue;
+      }
+      if (this.deps.repo.moving(session.id)) {
+        entry("skipped", "Workspace is busy");
+        continue;
+      }
+      // The click is a manual retry: a failure that was parked as permanent gets one fresh
+      // attempt with the current rules (a missing folder closes, a pushed branch releases).
+      const outcome = await this.removeWorktree(session.id, { force: false, manual: true });
+      entry(outcome.status, outcome.message);
+    }
+    return results;
   }
 
   /** A project archive kept a session's container: say why in the inbox (`cleanup_failed`). */

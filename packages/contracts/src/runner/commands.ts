@@ -260,6 +260,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     users: z.array(Id),
     measure: z.boolean().optional(),
     reserve: z.enum(["clean", "save"]).optional(),
+    /**
+     * The user chose Release anyway: ignored files and a moved branch no longer block, but the
+     * head and any changes are still pinned and saved first, so the branch and its commits stay
+     * recoverable. Unsafe paths (outside storage, nested, another repository) still refuse.
+     */
+    release: z.boolean().optional(),
     retire: RecoveryPoint.optional(),
   }),
   /** Create an empty non-repository working directory on the target runner. */
@@ -289,6 +295,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     deleteBranch: z.string().optional(),
     /** Remove even with uncommitted changes. */
     force: z.boolean().optional(),
+    /** Matches the release inspection: the final check doesn't refuse declared/disposable files. */
+    release: z.boolean().optional(),
   }),
   /** Open a provider session; optionally start the first turn. */
   z.object({

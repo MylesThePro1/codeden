@@ -21,6 +21,8 @@ export interface WorktreeInfo {
   locked: boolean;
   /** The repository or another worktree lies inside the path. */
   containsOther: boolean;
+  /** What lies inside (`containsOther`): the repository or the nested worktree's path. */
+  nestedPath?: string;
 }
 
 /** One checkout from `git worktree list --porcelain` (the repository itself is listed too). */
@@ -61,19 +63,25 @@ export async function worktreeState(repo: string, path: string): Promise<Worktre
   const target = await canonical(path);
   let registered = false;
   let locked = false;
-  let containsOther = false;
+  let nestedPath: string | undefined;
   for (const wt of await listWorktrees(repo)) {
     const other = await canonical(wt.path);
     if (other === target) {
       registered = true;
       locked = wt.locked;
     } else if (isInside(target, other)) {
-      containsOther = true;
+      nestedPath ??= wt.path;
     }
   }
-  if (isInside(target, await canonical(repo))) containsOther = true;
+  const repoInside = isInside(target, await canonical(repo));
+  if (repoInside) nestedPath ??= repo;
 
-  const info = { registered, locked, containsOther };
+  const info = {
+    registered,
+    locked,
+    containsOther: nestedPath !== undefined,
+    ...(nestedPath ? { nestedPath } : {}),
+  };
   const stat = await lstat(path).catch(() => undefined);
   if (!stat) return { state: "missing", ...info };
   if (stat.isSymbolicLink() || !stat.isDirectory()) return { state: "orphan", ...info };

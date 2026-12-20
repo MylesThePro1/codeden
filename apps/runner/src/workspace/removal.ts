@@ -27,7 +27,7 @@ export async function assertRemovable(
   cleanup?: ProjectCleanup,
 ): Promise<WorktreeInfo> {
   const path = resolve(cmd.path);
-  const info = await worktreeState(cmd.repoPath, path);
+  let info = await worktreeState(cmd.repoPath, path);
   const leftAlone = (why: string) =>
     new CommandError("not_a_worktree", `${path} ${why}, so it was left alone`);
   // A folder gone since inspection holds nothing to protect; only its record is dropped.
@@ -38,20 +38,27 @@ export async function assertRemovable(
   )
     throw leftAlone("changed since inspection");
   if (info.state === "missing") return info;
-  if (info.containsOther) throw leftAlone("contains the repository or another worktree");
+  if (info.containsOther) {
+    // A registration whose folder is gone is stale, not a live worktree inside this one:
+    // prune drops it and the folder can go. A real one still blocks.
+    await git(cmd.repoPath, ["worktree", "prune"]).catch(() => undefined);
+    info = await worktreeState(cmd.repoPath, path);
+    if (info.containsOther)
+      throw leftAlone(`contains ${info.nestedPath ?? "the repository or another worktree"}`);
+  }
   if (info.state === "foreign") throw leftAlone("is not a worktree of this repository");
   if (info.state === "orphan" && !isManagedWorktreePath(home, path, roots)) {
-    throw leftAlone("is no longer a git worktree and is outside CodeDen's worktree folder");
+    throw leftAlone("is no longer a git worktree and is outside CodeDen worktree folder");
   }
   if (info.state !== "registered" || cmd.force) return info;
   if (info.locked) {
-    throw new CommandError(
-      "worktree_locked",
-      `${path} is locked; unlock it or remove it with force`,
-    );
+    // A lock left behind by an interrupted operation must not keep a finished session's
+    // folder forever: the caller asked for this removal, so unlock it and go on.
+    await git(cmd.repoPath, ["worktree", "unlock", path]);
+    info = { ...info, locked: false };
   }
   if (cmd.expected) {
-    await checkExpected(path, cmd.expected, cleanup);
+    await checkExpected(path, cmd.expected, cleanup, cmd.release === true);
     return info;
   }
   if (await isDirty(path)) {
@@ -63,11 +70,20 @@ export async function assertRemovable(
   return info;
 }
 
-/** Drop only the registration of the directory we just removed. Never prune another checkout. */
+/**
+ * Drop the registration of a checkout whose folder is gone. `git worktree prune` only drops
+ * records whose working tree is missing, so no other checkout is touched, and the branch is
+ * never deleted (the task can still be restored from it).
+ */
 export async function forgetWorktree(repo: string, path: string): Promise<void> {
   const info = await worktreeState(repo, path);
-  if (info.registered && info.state === "missing" && !info.locked)
-    await git(repo, ["worktree", "remove", "--", path]);
+  if (!info.registered || info.state !== "missing" || info.locked) return;
+  await git(repo, ["worktree", "prune", "--expire", "now"]);
+  if ((await worktreeState(repo, path)).registered)
+    throw new CommandError(
+      "remove_failed",
+      `${path} could not be dropped from Git's worktree list`,
+    );
 }
 
 /**
