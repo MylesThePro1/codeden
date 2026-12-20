@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "pterodactyl": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/mcp/pterodactyl/dist/index.js"],
+      "env": {
+        "PTERO_URL": "${env:PTERO_URL}",
+        "PTERO_CLIENT_KEY": "${env:PTERO_CLIENT_KEY}",
+        "PTERO_SERVER": "${env:PTERO_SERVER}"
+      }
+    }
+  }
+}

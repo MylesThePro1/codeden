@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "paynow": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/mcp/paynow/dist/index.js"],
+      "env": {
+        "PAYNOW_API_KEY": "${env:PAYNOW_API_KEY}",
+        "PAYNOW_STORE_ID": "${env:PAYNOW_STORE_ID}"
+      }
+    }
+  }
+}

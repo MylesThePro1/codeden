@@ -1,0 +1,14 @@
+{
+  "setup": ["pnpm install --frozen-lockfile"],
+  "devServer": { "command": "pnpm dev", "port": 8787 },
+  "checks": [
+    "pnpm typecheck",
+    "pnpm lint",
+    { "command": "pnpm test", "timeoutSec": 900 },
+    {
+      "command": "pnpm exec wrangler deploy --dry-run --outdir .wrangler/dry-run",
+      "timeoutSec": 600
+    }
+  ],
+  "maxConcurrentBuilds": 2
+}
