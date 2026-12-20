@@ -1,6 +1,5 @@
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
 import {
-  FREE_MODEL_SUBPROVIDERS,
   freeModelBlockReason,
   knownDeadReason,
   ReasoningEffort as ReasoningEffortSchema,
@@ -79,11 +78,6 @@ export function freeStatusOf(m: Pick<OcModel, "id" | "cost">): boolean | undefin
   return undefined;
 }
 
-/** Whether `m` is a free model of one of the configured free sub-providers. */
-function configuredFree(m: OcModel): boolean {
-  return freeStatusOf(m) === true && FREE_MODEL_SUBPROVIDERS.includes(m.providerID);
-}
-
 /**
  * Map an OpenCode model to CodeDen's `ModelInfo`. The id is `<providerID>/<modelID>`, the form
  * OpenCode itself uses on its command line; the description names the provider, since one
@@ -135,19 +129,15 @@ export function openCodeModelList(
     if (!isUsableModel(m) && !dead) continue;
     if (seen.has(id)) continue;
     seen.add(id);
-    // A free model of a configured free sub-provider stays offered when that sub-provider is
-    // missing from one provider-list read: OpenCode's list is not stable across server starts,
-    // and the free tier needs no credential. A named router problem still marks it.
-    const unconnected =
-      usable.has(m.providerID) || configuredFree(m)
-        ? undefined
-        : {
-            reason: `${m.providerID} is not connected in OpenCode`,
-            fixCommand: LOGIN_FIX_COMMAND,
-          };
     const blocked = dead
       ? { reason: `Unavailable: ${dead}` }
-      : (unavailable[m.providerID] ?? unconnected);
+      : (unavailable[m.providerID] ??
+        (usable.has(m.providerID)
+          ? undefined
+          : {
+              reason: `${m.providerID} is not connected in OpenCode`,
+              fixCommand: LOGIN_FIX_COMMAND,
+            }));
     out.push(modelInfoFromOpenCode(m, names.get(m.providerID), id === defaultId, blocked));
   }
   const providerOrder = [...new Set(out.map((m) => m.id.split("/")[0]))];

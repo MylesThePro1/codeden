@@ -46,7 +46,7 @@ afterEach(async () => {
 });
 
 describe("free-models-only enforcement", () => {
-  it("new session: a paid model falls to the next free model", async () => {
+  it("new session: a paid ask is kept on the record, then the start runs the next free model", async () => {
     env = createMemoryEnv();
     env.providers = [catalog()];
     const res = await env.sessions.start({
@@ -56,11 +56,18 @@ describe("free-models-only enforcement", () => {
       purpose: "new: free check",
       provider: "fake",
       model: "paid-1",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    // What was asked stays on the record; the launcher resolves it at start, never silently.
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("paid-1");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
+    expect(env.sessions.detail(res.sessionId).startMeta?.modelFallback).toMatchObject({
+      from: { provider: "fake", model: "paid-1" },
+      to: { provider: "fake", model: "free-1" },
+    });
   });
 
   it("automation: the automation's start goes through the same allowlist", async () => {
@@ -74,10 +81,12 @@ describe("free-models-only enforcement", () => {
       workKey: "automation:audit",
       provider: "fake",
       model: "paid-1",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("paid-1");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 
@@ -92,10 +101,12 @@ describe("free-models-only enforcement", () => {
       purpose: "delegate: check",
       provider: "fake",
       model: "paid-1",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("paid-1");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 
@@ -220,6 +231,8 @@ describe("free-models-only enforcement", () => {
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    expect(env.repo.find(res.sessionId)?.session.provider).toBe("opencode-go");
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session).toMatchObject({
       provider: "opencode-go",
       model: "subq-savant-1.4-free",
@@ -314,6 +327,123 @@ describe("free-models-only enforcement", () => {
     });
   });
 
+  it.each([
+    { provider: "opencode", model: "opencode/hy4-flash-free" },
+    { provider: "opencode-go", model: "opencode-go/subq-savant-1.4-free" },
+  ])(
+    "start on $provider keeps the requested model $model while queued and after",
+    async ({ provider, model }) => {
+      env = createMemoryEnv();
+      env.providers = [
+        fakeProviderInfo(provider, [
+          {
+            id: model,
+            label: model,
+            efforts: ["high"],
+            isDefault: true,
+            free: true,
+            dataPolicy: policy,
+          },
+          {
+            id: `${provider}-other-free`,
+            label: "Other free",
+            efforts: [],
+            free: true,
+            dataPolicy: policy,
+          },
+        ]),
+      ];
+      // One agent session already working fills the machine-wide limit of one.
+      const blocker = env.newSession({ status: "running", workKey: "blocker:one" });
+      env.settings.update({ limits: { maxActiveSessions: 1 } });
+      const res = await env.sessions.start({
+        projectId: env.env.githubProject.id,
+        role: "agent",
+        startedBy: { kind: "user" },
+        purpose: "new: requested model kept",
+        provider,
+        model,
+        effort: "high",
+        workspace: { mode: "repo_root" },
+      });
+      expect(res.status).toBe("queued");
+      if (res.status !== "queued") return;
+      // get_session shows exactly what was asked, never a silently resolved model.
+      expect(env.sessions.detail(res.sessionId).session).toMatchObject({
+        provider,
+        model,
+        effort: "high",
+        status: "queued",
+      });
+      env.repo.update(blocker, (s) => ({ ...s, status: "idle" }));
+      env.sessions.startQueued(env.repo.get(res.sessionId));
+      expect(env.sessions.detail(res.sessionId).session).toMatchObject({ provider, model });
+      // And the start runs that same model (it is free), with no fallback recorded.
+      await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+      const opened = env.calls.find((c) => c.name === "session.start");
+      expect(opened?.options.model).toBe(model);
+      expect(env.sessions.detail(res.sessionId).startMeta?.modelFallback).toBeUndefined();
+    },
+  );
+
+  it("a queued session re-resolves at start: a dead requested model moves with a reason", async () => {
+    env = createMemoryEnv();
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode/hy4-flash-free",
+          label: "Hy4",
+          efforts: [],
+          isDefault: true,
+          free: true,
+          dataPolicy: policy,
+        },
+        {
+          id: "opencode-go/subq-savant-1.4-free",
+          label: "SubQ",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    const blocker = env.newSession({ status: "running", workKey: "blocker:one" });
+    env.settings.update({ limits: { maxActiveSessions: 1 } });
+    const res = await env.sessions.start({
+      projectId: env.env.githubProject.id,
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "new: re-resolve at start",
+      provider: "opencode",
+      model: "opencode/hy4-flash-free",
+      workspace: { mode: "repo_root" },
+    });
+    expect(res.status).toBe("queued");
+    if (res.status !== "queued") return;
+    // hy4 is no longer listed when the queued start finally runs.
+    env.providers = [
+      fakeProviderInfo("opencode", [
+        {
+          id: "opencode-go/subq-savant-1.4-free",
+          label: "SubQ",
+          efforts: [],
+          free: true,
+          dataPolicy: policy,
+        },
+      ]),
+    ];
+    env.repo.update(blocker, (s) => ({ ...s, status: "idle" }));
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+    const detail = env.sessions.detail(res.sessionId);
+    expect(detail.session.model).toBe("opencode-go/subq-savant-1.4-free");
+    // The move is on the record, with the reason - never a silent override.
+    expect(detail.startMeta?.modelFallback).toMatchObject({
+      from: { provider: "opencode", model: "opencode/hy4-flash-free" },
+      to: { provider: "opencode", model: "opencode-go/subq-savant-1.4-free" },
+    });
+    expect(detail.startMeta?.modelFallback?.reason).toBeTruthy();
+  });
+
   it("dead and unknown models are skipped for the next free one", async () => {
     env = createMemoryEnv();
     env.providers = [
@@ -336,10 +466,11 @@ describe("free-models-only enforcement", () => {
       startedBy: { kind: "user" },
       purpose: "new: skip dead and unknown",
       provider: "fake",
-      workspace: {},
+      workspace: { mode: "repo_root" },
     });
     expect(res.status).toBe("started");
     if (res.status !== "started") return;
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 });

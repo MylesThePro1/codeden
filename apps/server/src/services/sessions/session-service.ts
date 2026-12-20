@@ -54,7 +54,7 @@ import type { MemoryService } from "../memory/memory-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
-import { assertFreeModel, findModel, highestEffort } from "../providers/model-choice";
+import { assertFreeModel } from "../providers/model-choice";
 import {
   assertModelAllowed,
   mayTrainAllowedLogLine,
@@ -1950,19 +1950,14 @@ export class SessionService {
           allow: (p, m) => modelAllowed(project, p, m.id),
         },
       );
+      // The requested model stays on the record (a queued session shows exactly what was
+      // asked). The launcher re-resolves it against the live catalog at start, free-only,
+      // and records why when it has to move (startMeta.modelFallback).
       if (!free.ok) {
         freeWait = {
           reason: `No free model is available on ${this.provider(provider)?.displayName ?? provider} right now. Agents may only use free models from OpenCode and OpenCode Go; this session starts automatically when one is listed.`,
           retryAt: new Date(Date.now() + FREE_MODEL_WAIT_MS).toISOString(),
         };
-      } else if (free.model !== model) {
-        this.deps.log?.(
-          `session start on ${provider}: "${model ?? "the provider default"}" is not an allowed free model; using "${free.model}" instead`,
-        );
-        model = free.model;
-        const info = findModel(this.provider(provider), model);
-        effort =
-          req.effort && info?.efforts.includes(req.effort) ? req.effort : highestEffort(info);
       }
     }
     const autonomy = allowedLevel(

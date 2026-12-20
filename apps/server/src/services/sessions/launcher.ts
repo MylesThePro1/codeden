@@ -1046,11 +1046,13 @@ export class SessionLauncher {
   /**
    * The session's model as this start may use it. A stored model the provider no longer lists
    * under that name (an alias renamed, a model moved) is first matched to what it lists now.
-   * Then the owner's free-models-only directive is applied: a model that isn't a free OpenCode
-   * model gives way to the next free model of the same provider (the session keeps its
-   * history, branch and task), and a provider with no free model left refuses the start with a
-   * named reason instead of running a paid one. This is the last gate before `session.start`,
-   * so it covers a new session, a resume, a retry and every fallback alike.
+   * Then the owner's free-models-only directive is applied: a model that isn't free gives way
+   * to the next free model of the same provider, else of another configured free provider
+   * (the session keeps its history, branch and task), and a start with no free model anywhere
+   * refuses with a named reason so the launcher queues it instead of running a paid one. A
+   * move is recorded in `startMeta.modelFallback` (what was asked, where it runs, why), so it
+   * is never silent. This is the last gate before `session.start`, so it covers a new session,
+   * a resume, a retry and every fallback alike.
    */
   private repairModel(runner: RunnerPort, session: Session): Session {
     const provider = runner.providers().find((p) => p.id === session.provider);
@@ -1093,6 +1095,18 @@ export class SessionLauncher {
     this.deps.log?.(
       `session ${current.id}: "${current.model ?? "the provider default"}" is not an allowed free model; using "${target.provider}/${target.model}"`,
     );
+    if (target.provider !== current.provider || target.model !== current.model) {
+      // The move is on the record (get_session shows it), with the reason the policy gave.
+      this.deps.repo.setStartMeta(current.id, (m) => ({
+        ...(m ?? defaultMeta({ mode: "worktree" })),
+        modelFallback: {
+          from: { provider: current.provider, model: current.model },
+          to: { provider: target.provider, model: target.model },
+          reason: target.reason,
+          at: new Date().toISOString(),
+        },
+      }));
+    }
     const effort = target.effort;
     if (target.provider !== current.provider) {
       // The resume token belongs to the old provider's conversation; the new one starts fresh

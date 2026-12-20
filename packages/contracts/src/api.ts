@@ -424,6 +424,20 @@ export const SessionStartMeta = z.object({
       at: Timestamp,
     })
     .optional(),
+  /**
+   * The free-models-only gate moved this start off the model it was created with: what was
+   * asked, where it runs now, and why (paid, unknown-free, dead or no longer listed). Recorded
+   * when the launcher resolves the model at start, so the move is never silent. Absent: the
+   * start kept its model.
+   */
+  modelFallback: z
+    .object({
+      from: z.object({ provider: ProviderId, model: z.string().nullable() }),
+      to: z.object({ provider: ProviderId, model: z.string() }),
+      reason: z.string().nullable(),
+      at: Timestamp,
+    })
+    .optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
 });
