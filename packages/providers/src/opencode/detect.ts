@@ -119,11 +119,26 @@ export async function detectOpenCode(opts: OpenCodeDetectOptions = {}): Promise<
 }
 
 /** Login state from a probe. */
-export function authFromProbe(probe: Pick<OpenCodeProbe, "providers" | "connected">): {
+export function authFromProbe(
+  probe: Pick<OpenCodeProbe, "providers" | "connected"> & {
+    credentials?: OpenCodeProbe["credentials"];
+  },
+): {
   loggedIn: boolean;
   authMethod: string | null;
   account: string | null;
 } {
+  // Prefer the saved credentials' own identity over the integration id alone: re-running
+  // `opencode auth login` for the same integration can reuse the integration id, so a plain
+  // list of integration ids looks unchanged and the factory's sign-in back-off never clears.
+  const creds = probe.credentials?.filter((c) => c.active !== false) ?? [];
+  if (creds.length) {
+    return {
+      loggedIn: true,
+      authMethod: "credentials",
+      account: creds.map((c) => `${c.integrationID}:${c.id}`).join(", "),
+    };
+  }
   if (probe.connected.length) {
     return {
       loggedIn: true,

@@ -16,6 +16,8 @@ export interface OpenCodeProbe {
   providers: OcProvider[];
   /** Integrations with a saved, active credential (`opencode auth login`). */
   connected: string[];
+  /** The saved credentials behind `connected`, with their identity and active state. */
+  credentials?: OcCredential[];
   models: ModelInfo[];
 }
 
@@ -84,15 +86,15 @@ async function run(
         deadlineMs: Math.min(opts.catalog?.deadlineMs ?? CATALOG_DEADLINE_MS, left),
       }),
     ]);
+    const allCredentials = credentials.data ?? [];
     const connected = [
-      ...new Set(
-        (credentials.data ?? []).filter((x) => x.active !== false).map((x) => x.integrationID),
-      ),
+      ...new Set(allCredentials.filter((x) => x.active !== false).map((x) => x.integrationID)),
     ];
     return {
       version: typeof info?.version === "string" ? info.version : null,
       providers: catalog.providers,
       connected,
+      credentials: allCredentials,
       models: openCodeModelList(catalog.models, catalog.providers, catalog.defaultModel),
     };
   } finally {
