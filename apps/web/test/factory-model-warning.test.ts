@@ -6,7 +6,7 @@ import { factoryModelWarning } from "../src/components/factory/model-warning";
 const provider = (models: ProviderInfo["models"]) =>
   ({ id: "opencode", displayName: "OpenCode", models }) as unknown as ProviderInfo;
 
-const live = ModelInfo.parse({ id: "live", label: "Live" });
+const live = ModelInfo.parse({ id: "live", label: "Live", free: true });
 
 describe("Settings → Factory model warning", () => {
   it("flags a saved model the provider no longer lists", () => {
@@ -15,8 +15,11 @@ describe("Settings → Factory model warning", () => {
     );
   });
 
-  it("does not flag a custom model the user added, or an available one", () => {
-    expect(factoryModelWarning(provider([live]), "dead-model", ["dead-model"])).toBeNull();
+  it("does not flag an available one, and still flags a custom model that can't run for free", () => {
+    // A custom model isn't called "missing", but the free-models-only rule still says it can't run.
+    expect(factoryModelWarning(provider([live]), "dead-model", ["dead-model"])).toContain(
+      "can't run now",
+    );
     expect(factoryModelWarning(provider([live]), "live")).toBeNull();
     // Nothing listed yet (the runner still loading): nothing to judge.
     expect(factoryModelWarning(provider([]), "dead-model")).toBeNull();

@@ -129,7 +129,7 @@ async function measure(
     bytes += dirBytes;
     singleLinkBytes += dirSingle;
   }
-  return { bytes, singleLinkBytes };
+  return { bytes: Math.round(bytes), singleLinkBytes };
 }
 
 /** Run `fn` over `items` with at most `max` in flight, in order. */

@@ -188,6 +188,8 @@ describe("MCP from a sandbox runner, over its link", () => {
       acpAgents: [],
       // The idle-suspension memory reserve rides along (#99).
       idleSuspendMemoryReserveMiB: 4096,
+      // So does the node_modules install cache between worktrees (#402).
+      installCache: { enabled: true, maxEntries: 8, maxGiB: 20 },
     });
     expect(client.mcpProxyUrl).toBe(runner.mcpUrl);
 
