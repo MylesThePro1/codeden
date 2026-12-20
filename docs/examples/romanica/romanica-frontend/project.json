@@ -1,0 +1,11 @@
+{
+  "setup": ["pnpm install --frozen-lockfile"],
+  "devServer": { "command": "pnpm dev", "port": 5173 },
+  "checks": [
+    "pnpm typecheck",
+    "pnpm lint",
+    { "command": "pnpm test", "timeoutSec": 900 },
+    { "command": "pnpm build", "timeoutSec": 900 }
+  ],
+  "maxConcurrentBuilds": 2
+}

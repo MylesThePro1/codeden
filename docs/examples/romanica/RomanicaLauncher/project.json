@@ -1,0 +1,11 @@
+{
+  "setup": ["npm ci"],
+  "devServer": { "command": "npm run dev", "port": 5173 },
+  "checks": [
+    "npm run lint",
+    "npm run typecheck",
+    { "command": "npm test -- --run", "timeoutSec": 900 },
+    { "command": "npm run build", "timeoutSec": 900 }
+  ],
+  "maxConcurrentBuilds": 2
+}

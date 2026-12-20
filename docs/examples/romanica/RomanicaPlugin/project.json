@@ -1,0 +1,29 @@
+{
+  "setup": ["./gradlew --version"],
+  "checks": [
+    { "command": "./gradlew build --no-daemon", "timeoutSec": 1800 },
+    { "command": "./gradlew test --no-daemon", "timeoutSec": 1200 },
+    {
+      "minecraft": {
+        "preset": "paper",
+        "jar": "server/paper.jar",
+        "eula": true,
+        "heapMb": 2048,
+        "plugins": ["build/libs/RomanicaPlugin-1.0.0.jar"],
+        "expectLog": ["Enabling RomanicaPlugin"],
+        "forbidLog": [
+          "Error occurred while enabling RomanicaPlugin",
+          "Could not load 'plugins\\RomanicaPlugin"
+        ],
+        "commands": ["plugins"],
+        "stopTimeoutSec": 60
+      },
+      "timeoutSec": 900
+    }
+  ],
+  "maxConcurrentBuilds": 1,
+  "gradleBuildCache": true,
+  "cleanup": {
+    "disposable": ["run/**"]
+  }
+}

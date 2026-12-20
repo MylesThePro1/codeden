@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ashlar": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/mcp/ashlar/dist/index.js"],
+      "env": {
+        "MC_PLUGIN_URL": "${env:MC_PLUGIN_URL}",
+        "MC_PLUGIN_TOKEN": "${env:MC_PLUGIN_TOKEN}"
+      }
+    }
+  }
+}
