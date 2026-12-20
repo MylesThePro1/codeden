@@ -30,7 +30,7 @@ import {
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
 import { RouterRuntime } from "../routers";
-import { RecoveryPoint, WorkspaceInspection } from "../workspaces";
+import { InstallCacheConfig, RecoveryPoint, WorkspaceInspection } from "../workspaces";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
@@ -100,6 +100,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
      * `<home>/wt`. Absent: the runner's own roots (env or default) stand.
      */
     worktreeRoots: z.array(z.string().min(1)).optional(),
+    /**
+     * Reuse installed `node_modules` between worktrees. Absent: the runner's
+     * own setting stands (on by default), so an older server never changes it.
+     */
+    installCache: InstallCacheConfig.optional(),
   }),
   /** Exit the runner process after closing sessions and terminals. */
   z.object({ name: z.literal("runner.shutdown") }),

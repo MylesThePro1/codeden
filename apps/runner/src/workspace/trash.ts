@@ -1,5 +1,6 @@
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { INSTALL_CACHE_DIR_NAME } from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { type EndProcessesOptions, endProcessesInside } from "../process/worktree-processes";
 import { deleteFailed, deleteTree, errorCode, retry } from "./delete-tree";
@@ -26,7 +27,11 @@ export function managedRootOf(path: string, roots: readonly string[]): string | 
     if (!rel || isAbsolute(rel)) return false;
     const parts = rel.split(/[\\/]+/);
     return (
-      parts.length === 2 && !parts.includes("..") && !parts.includes(".") && parts[0] !== ".trash"
+      parts.length === 2 &&
+      !parts.includes("..") &&
+      !parts.includes(".") &&
+      parts[0] !== ".trash" &&
+      parts[0] !== INSTALL_CACHE_DIR_NAME
     );
   });
 }

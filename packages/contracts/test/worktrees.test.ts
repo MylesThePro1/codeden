@@ -63,6 +63,19 @@ describe("resolveWorktreesDir (#172)", () => {
     expect(Settings.parse({ worktrees: { directory: null } }).worktrees.directory).toBeNull();
   });
 
+  it("Settings.worktrees.installCache is on by default and round-trips", () => {
+    expect(Settings.parse({}).worktrees.installCache).toEqual({
+      enabled: true,
+      maxEntries: 8,
+      maxGiB: 20,
+    });
+    const parsed = Settings.parse({
+      worktrees: { installCache: { enabled: false, maxEntries: 2, maxGiB: 5 } },
+    });
+    expect(parsed.worktrees.installCache).toEqual({ enabled: false, maxEntries: 2, maxGiB: 5 });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+
   it("SessionOptions.codedenWorktreeRoots round-trips and is omitted by default", () => {
     const base = { sessionId: "s1", role: "agent", cwd: "D:\\wt\\p\\s1", autonomy: "full" };
     expect(SessionOptions.parse(base).codedenWorktreeRoots).toBeUndefined();
@@ -80,10 +93,12 @@ describe("resolveWorktreesDir (#172)", () => {
       name: "runner.configure",
       mcpUpstreamUrl: null,
       worktreeRoots: ["C:\\.codeden\\wt", "D:\\wt"],
+      installCache: { enabled: false, maxEntries: 3, maxGiB: 10 },
     });
     expect(configure).toMatchObject({
       name: "runner.configure",
       worktreeRoots: ["C:\\.codeden\\wt", "D:\\wt"],
+      installCache: { enabled: false, maxEntries: 3, maxGiB: 10 },
     });
     expect(
       RunnerCommand.parse({

@@ -3,6 +3,7 @@ import type { Dirent } from "node:fs";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { INSTALL_CACHE_DIR_NAME } from "@codeden/contracts";
 import { pathIsInside } from "../process/inside";
 
 /**
@@ -86,7 +87,8 @@ export function worktreeFolderOf(
     const wt = slashed(root);
     if (!pathIsInside(wt, dir, windows)) continue;
     const [project, session] = slashed(dir).slice(wt.length).split("/").filter(Boolean);
-    if (!project || !session || project === ".trash") return null;
+    if (!project || !session || project === ".trash" || project === INSTALL_CACHE_DIR_NAME)
+      return null;
     const folder = `${slashed(dir).slice(0, wt.length)}/${project}/${session}`;
     return windows ? folder.replace(/\//g, "\\") : folder;
   }

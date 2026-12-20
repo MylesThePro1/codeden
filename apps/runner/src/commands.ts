@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   AcpAgentSetting,
+  InstallCacheConfig,
   McpLinkResponse,
   RouterRuntime,
   RunnerBackendId,
@@ -87,6 +88,8 @@ export interface RunnerCore {
    * from `CODEDEN_WORKTREES` at startup and `runner.configure` pushes.
    */
   worktreeRoots?: string[];
+  /** Reuse installed node_modules between worktrees; `runner.configure` updates it. */
+  installCache?: InstallCacheConfig;
   /** An `mcp.response` frame from a server connection, for the proxy's link upstream. */
   mcpResponse: (from: McpLinkChannel, frame: McpLinkResponse) => void;
   /** Exit the process shortly after the current result is sent. */
@@ -113,6 +116,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       core.configureIdleSuspend?.(command.idleSuspendMemoryReserveMiB);
       if (command.acpAgents) core.configureAcpAgents?.(command.acpAgents);
       if (command.worktreeRoots) core.worktreeRoots = [...command.worktreeRoots];
+      if (command.installCache) core.installCache = command.installCache;
       return {
         mcpProxyUrl: core.configureMcp({
           url: command.mcpUpstreamUrl,
@@ -217,6 +221,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
         roots: core.worktreeRoots,
         supervisor: core.supervisor,
         emit: core.emit,
+        ...(core.installCache ? { installCache: { config: core.installCache } } : {}),
       });
     case "workspace.role": {
       const cwd = join(core.home, "orchestrator");

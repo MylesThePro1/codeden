@@ -1,5 +1,6 @@
 import type {
   AcpAgentSetting,
+  InstallCacheConfig,
   RouterRuntime,
   RunnerBackendId,
   RunnerConnectionStatus,
@@ -66,6 +67,8 @@ export interface RunnerHubOptions {
   acpAgents?: () => readonly AcpAgentSetting[];
   /** Managed workspaces roots (#172), pushed to the home runner only. */
   worktreeRoots?: () => readonly string[] | undefined;
+  /** Install-cache settings, pushed to every runner and when the worktree settings change. */
+  installCache?: () => InstallCacheConfig | undefined;
   /** The user's routers (with their keys), pushed to each runner and after each change. */
   routers?: () => Promise<readonly RouterRuntime[]>;
   /** Any runner's connection changed. */
@@ -176,6 +179,7 @@ export class RunnerHub implements RunnerRouter {
       idleSuspendMemoryReserveMiB: this.opts.idleSuspendMemoryReserveMiB,
       acpAgents: this.opts.acpAgents,
       worktreeRoots: record.home ? this.opts.worktreeRoots : undefined,
+      installCache: this.opts.installCache,
       routers: this.opts.routers,
       startTimeouts: spec.startTimeouts,
       drainTimeoutMs: this.opts.drainTimeoutMs,
@@ -212,13 +216,18 @@ export class RunnerHub implements RunnerRouter {
     return this.entries.get(id)?.client;
   }
 
-  /** Push the current workspaces roots (#172) to the home runner, if connected. */
+  /**
+   * Push the current workspaces roots (#172) to the home runner and the install cache's
+   * settings to every connected runner, after a change.
+   */
   async pushWorktreeRoots(): Promise<void> {
-    await this.homeClient()
-      ?.pushWorktreeRoots()
-      .catch((error: unknown) => {
-        this.opts.log?.(`runner: pushing workspaces roots failed: ${String(error)}`);
-      });
+    await Promise.all(
+      [...this.entries.values()].map(({ client }) =>
+        client.pushWorktreeRoots().catch((error: unknown) => {
+          this.opts.log?.(`runner: pushing workspace settings failed: ${String(error)}`);
+        }),
+      ),
+    );
   }
 
   /** The home runner's client, if one is configured. */

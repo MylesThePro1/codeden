@@ -3,6 +3,28 @@ import { Id } from "./common";
 import { RunnerBackendId } from "./runners";
 
 const Sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+
+/**
+ * Folder of cached installs under a workspaces root. Like `.trash` it is CodeDen's own
+ * bookkeeping, never a project slug: worktree management skips it.
+ */
+export const INSTALL_CACHE_DIR_NAME = ".install-cache";
+
+/**
+ * Reuse of an installed `node_modules` between worktrees of one project. The runner keys an
+ * entry by the lockfile, package manifests, pnpm version and platform, copies it into a new
+ * worktree (ReFS block clone, then hardlinks, then a plain copy) and validates it with an
+ * offline frozen install before setup continues. Entries live under each workspaces root and
+ * are bounded and evicted least-recently-used.
+ */
+export const InstallCacheConfig = z.object({
+  enabled: z.boolean().default(true),
+  /** Cached installs kept per workspaces root. */
+  maxEntries: z.int().min(1).max(100).default(8),
+  /** Total size of those installs per workspaces root, in GiB. */
+  maxGiB: z.number().min(1).max(100000).default(20),
+});
+export type InstallCacheConfig = z.infer<typeof InstallCacheConfig>;
 /** Exact recovery objects. Preserve both the index and working tree for explicit saves. */
 export const RecoveryPoint = z.object({
   head: Sha,

@@ -4,6 +4,7 @@ import {
   type AcpAgentSetting,
   CODEDEN_VERSION,
   HOME_RUNNER_ID,
+  type InstallCacheConfig,
   type RouterRuntime,
   RUNNER_PROTOCOL_VERSION,
   type RunnerCommand,
@@ -111,6 +112,11 @@ export interface RunnerClientOptions {
    * `runner.configure` after each handshake. Only set for the home runner.
    */
   worktreeRoots?: () => readonly string[] | undefined;
+  /**
+   * The install cache's settings (Settings → Storage & runners), pushed with
+   * `runner.configure` after each handshake and when the worktree settings change.
+   */
+  installCache?: () => InstallCacheConfig | undefined;
   /**
    * The user's routers with their API keys (kept in memory on the runner), read at every
    * handshake and after each router change, pushed with `provider.configure`.
@@ -241,12 +247,15 @@ export class RunnerClient {
    */
   async pushWorktreeRoots(): Promise<void> {
     const roots = this.opts.worktreeRoots?.();
-    if (!roots || this.current.state !== "connected") return;
+    const installCache = this.opts.installCache?.();
+    if ((roots === undefined && installCache === undefined) || this.current.state !== "connected")
+      return;
     const result = await this.request({
       name: "runner.configure",
       mcpUpstreamUrl: this.opts.mcpLink ? null : (this.opts.mcpUpstreamUrl ?? null),
       ...(this.opts.mcpLink ? { mcpLink: true } : {}),
-      worktreeRoots: [...roots],
+      ...(roots !== undefined ? { worktreeRoots: [...roots] } : {}),
+      ...(installCache !== undefined ? { installCache } : {}),
     });
     this.proxyUrl = result.mcpProxyUrl;
   }
@@ -683,11 +692,14 @@ export class RunnerClient {
     // runner (no backend reported, or `local`), never a sandbox's clone host.
     const worktreeRoots =
       !msg.backend || msg.backend === "local" ? this.opts.worktreeRoots?.() : undefined;
+    // Every runner can reuse installed node_modules (a sandbox's clone installs too).
+    const installCache = this.opts.installCache?.();
     const configured =
       mcpUpstreamUrl !== undefined ||
       memoryReserveMiB !== undefined ||
       acpAgents !== undefined ||
-      worktreeRoots !== undefined
+      worktreeRoots !== undefined ||
+      installCache !== undefined
         ? this.request({
             name: "runner.configure",
             mcpUpstreamUrl: mcpUpstreamUrl ?? null,
@@ -697,6 +709,7 @@ export class RunnerClient {
               : {}),
             ...(acpAgents !== undefined ? { acpAgents: [...acpAgents] } : {}),
             ...(worktreeRoots !== undefined ? { worktreeRoots: [...worktreeRoots] } : {}),
+            ...(installCache !== undefined ? { installCache } : {}),
           })
             .then((r) => {
               this.proxyUrl = r.mcpProxyUrl;
