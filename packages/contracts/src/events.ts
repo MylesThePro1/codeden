@@ -33,6 +33,7 @@ import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { SendOnceBatch } from "./send-once";
 import { Settings } from "./settings";
+import { TECH_DEBT_EVENT_PAYLOADS } from "./tech-debt";
 import { Checkpoint, QueuedMessage, SetupStep } from "./workbench";
 
 /**
@@ -253,6 +254,12 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("review.submitted", GITHUB_EVENT_PAYLOADS["review.submitted"]),
   /** A merge-fix run changed state (#130); the latest one per PR is its projection. */
   globalEvent("merge_fix.updated", GITHUB_EVENT_PAYLOADS["merge_fix.updated"]),
+  /**
+   * The tech-debt ledger (#201): findings imported from an issue checklist, and a finding's
+   * local state. Each carries the whole finding, so `tech_debt_findings` rebuilds from the log.
+   */
+  globalEvent("tech_debt.imported", TECH_DEBT_EVENT_PAYLOADS["tech_debt.imported"]),
+  globalEvent("tech_debt.finding_updated", TECH_DEBT_EVENT_PAYLOADS["tech_debt.finding_updated"]),
   // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests and the
   // lessons its reviewers recorded.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),

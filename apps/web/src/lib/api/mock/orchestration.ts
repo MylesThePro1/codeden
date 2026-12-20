@@ -5,6 +5,7 @@ import {
   type DeleteGroupMemoryEntryResponse,
   type DeleteProjectGroupResponse,
   type GithubConnection,
+  type GithubIssue,
   type GithubPr,
   type GithubPrDetails,
   type GroupMemoryEntriesResponse,
@@ -25,6 +26,9 @@ import {
   type SendOnceResult,
   type Session,
   type StartSessionResponse,
+  TECH_DEBT_STALE_PR_DAYS,
+  type TechDebtFinding,
+  type TechDebtSignals,
   type WorkQueueEntry,
   type WorkSummary,
 } from "@codeden/contracts";
@@ -78,6 +82,8 @@ function summary(s: Session): WorkSummary {
 export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationParts {
   /** Work-queue entries sent to a PM and still pending in the mock (never delivered). */
   const sentToPm = new Set<string>();
+  /** Imported tech-debt findings, keyed `source:externalId` (#201). */
+  const techDebt = new Map<string, TechDebtFinding>();
   const roleSession = (role: "orchestrator" | "pm", projectId: string | null) =>
     world.snapshot.sessions.find(
       (s) =>
@@ -930,6 +936,178 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         if (!issue) throw new Error("Issue not found");
         return delay({ issue, decision: req.decision, commentUrl: null, closed: false });
       },
+      techDebt: (projectId) => {
+        const project = world.snapshot.projects.find((p) => p.id === projectId);
+        const openIssues = mockIssues.filter(
+          (i) => i.projectId === projectId && i.state === "open",
+        );
+        const openPrs = prsFor(projectId).filter((p) => p.state === "open" || p.state === "draft");
+        const labels = new Map<string, number>();
+        for (const issue of openIssues)
+          for (const label of issue.labels) labels.set(label, (labels.get(label) ?? 0) + 1);
+        const findings = [...techDebt.values()]
+          .filter((f) => f.projectId === projectId)
+          .sort((a, b) => a.state.localeCompare(b.state) || b.updatedAt.localeCompare(a.updatedAt));
+        const counts = { open: 0, fixed: 0, dismissed: 0 };
+        for (const f of findings) counts[f.state]++;
+        const oldest = (rows: Array<{ updatedAt: string }>) =>
+          rows.map((r) => r.updatedAt).sort()[0] ?? null;
+        return delay({
+          projectId,
+          repo:
+            project?.kind === "github" ? `${project.github.owner}/${project.github.repo}` : null,
+          signals: {
+            issues: {
+              open: openIssues.length,
+              unlabeled: openIssues.filter((i) => i.labels.length === 0).length,
+              byLabel: [...labels]
+                .map(([label, count]) => ({ label, count }))
+                .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+              aging: techDebtAging(openIssues),
+              oldestUpdatedAt: oldest(openIssues),
+            },
+            prs: {
+              open: openPrs.length,
+              stale: openPrs.filter(
+                (p) => Date.now() - Date.parse(p.updatedAt) > TECH_DEBT_STALE_PR_DAYS * 86_400_000,
+              ).length,
+              failingChecks: openPrs.filter((p) => p.checks.state === "failure").length,
+              oldestUpdatedAt: oldest(openPrs),
+              attention: openPrs
+                .filter(
+                  (p) =>
+                    p.checks.state === "failure" ||
+                    Date.now() - Date.parse(p.updatedAt) > TECH_DEBT_STALE_PR_DAYS * 86_400_000,
+                )
+                .map((p) => ({
+                  number: p.number,
+                  title: p.title,
+                  url: p.url,
+                  updatedAt: p.updatedAt,
+                  checks: p.checks.state,
+                  stale:
+                    Date.now() - Date.parse(p.updatedAt) > TECH_DEBT_STALE_PR_DAYS * 86_400_000,
+                  failingChecks: p.checks.state === "failure",
+                }))
+                .slice(0, 20),
+            },
+            staleAfterDays: TECH_DEBT_STALE_PR_DAYS,
+          },
+          findings,
+          counts,
+        });
+      },
+      async importTechDebt(projectId, issueNumber) {
+        const issue = mockIssues.find((i) => i.projectId === projectId && i.number === issueNumber);
+        if (!issue) throw new Error(`Issue #${issueNumber} is not synced`);
+        const parsed = parseMockChecklist(issue.body ?? "");
+        const findings: TechDebtFinding[] = [];
+        let created = 0;
+        for (const line of parsed) {
+          const key = `github:${line.externalId}`;
+          const known = techDebt.get(key);
+          if (known) {
+            findings.push(known);
+            continue;
+          }
+          const at = new Date().toISOString();
+          const { checked, ...rest } = line;
+          const finding: TechDebtFinding = {
+            projectId,
+            source: "github",
+            ...rest,
+            issueNumber,
+            url: issue.url,
+            state: checked ? "fixed" : "open",
+            createdAt: at,
+            updatedAt: at,
+          };
+          techDebt.set(key, finding);
+          findings.push(finding);
+          created++;
+        }
+        return delay({
+          issueNumber,
+          created,
+          existing: findings.length - created,
+          ignored: 0,
+          findings,
+        });
+      },
+      setTechDebtFindingState: (projectId, req) => {
+        const key = `${req.source}:${req.externalId}`;
+        const found = techDebt.get(key);
+        if (!found || found.projectId !== projectId)
+          return Promise.reject(new Error("Finding not found"));
+        const updated = { ...found, state: req.state, updatedAt: new Date().toISOString() };
+        techDebt.set(key, updated);
+        return delay(updated);
+      },
     },
   };
+}
+
+/** Open issues per age bucket, the mock's version of the server's aggregation (#201). */
+function techDebtAging(issues: GithubIssue[]): TechDebtSignals["issues"]["aging"] {
+  const day = 86_400_000;
+  const counts = { week: 0, month: 0, quarter: 0, older: 0 };
+  for (const issue of issues) {
+    const ms = Date.now() - Date.parse(issue.createdAt ?? issue.updatedAt);
+    const bucket =
+      ms < 7 * day ? "week" : ms < 30 * day ? "month" : ms < 90 * day ? "quarter" : "older";
+    counts[bucket]++;
+  }
+  return (["week", "month", "quarter", "older"] as const).map((bucket) => ({
+    bucket,
+    count: counts[bucket],
+  }));
+}
+
+interface MockParsedFinding {
+  externalId: string;
+  severity: TechDebtFinding["severity"];
+  title: string;
+  detail: string;
+  path: string | null;
+  line: number | null;
+  checked: boolean;
+}
+
+/** The mock's small stand-in for the server's checklist parser (#201), same line shape. */
+function parseMockChecklist(body: string): MockParsedFinding[] {
+  const checkbox = /^\s*[-*+]\s*\[([ xX])\]\s*(LOW|MEDIUM|HIGH)\s*:\s*(.+)$/i;
+  const findings: MockParsedFinding[] = [];
+  const seen = new Set<string>();
+  for (const raw of body.split(/\r?\n/)) {
+    const m = checkbox.exec(raw);
+    if (!m) continue;
+    const severity = (m[2] ?? "low").toLowerCase() as TechDebtFinding["severity"];
+    const subject = (m[3] ?? "").trim();
+    const sm = /^(\S+?)(?::(\d+))?(?:\s+([\s\S]*))?$/.exec(subject);
+    const token = sm?.[1] ?? "";
+    const isPath = token.includes("/") || /\.[A-Za-z0-9]{1,10}$/.test(token);
+    const path = isPath ? token : null;
+    const line = isPath && sm?.[2] ? Number(sm[2]) : null;
+    const title = (isPath ? (sm?.[3] ?? subject) : subject).trim();
+    const externalId = `checklist-${hashText(`${severity}|${path ?? ""}|${line ?? ""}|${title}`)}`;
+    if (seen.has(externalId)) continue;
+    seen.add(externalId);
+    findings.push({
+      externalId,
+      severity,
+      title,
+      detail: `${m[2]}: ${subject}`,
+      path,
+      line,
+      checked: (m[1] ?? " ").toLowerCase() === "x",
+    });
+  }
+  return findings;
+}
+
+/** A short stable string hash for the mock's finding ids (no node:crypto in the web app). */
+function hashText(text: string): string {
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  return hash.toString(16).padStart(8, "0");
 }

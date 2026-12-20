@@ -97,6 +97,7 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
+import { TechDebtService } from "./tech-debt/tech-debt-service";
 import { AndroidToolchain } from "./toolchains/android";
 import { GameToolchain } from "./toolchains/game";
 import { IosToolchain } from "./toolchains/ios";
@@ -284,6 +285,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Per-project tech debt: aggregated GitHub signals and the imported finding ledger (#201). */
+  techDebt: TechDebtService;
   /** Azure DevOps, read-only: remote detection, repositories, PRs + builds, work items. */
   azure: AzureDevOpsService;
   /** Bitbucket Cloud connection and read-only issue/PR/checks sync (§9). */
@@ -687,6 +690,14 @@ export function createServices(opts: ServicesOptions): AppServices {
     gitea,
     ...opts.github,
     log: opts.log,
+  });
+  // The tech-debt view reads the same GitHub projections the work queue does; the ledger
+  // lives in its own projection, written with its events (#201).
+  const techDebt = new TechDebtService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    github: github.data,
   });
   const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
@@ -1148,6 +1159,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    techDebt,
     azure,
     bitbucket,
     gitlab,

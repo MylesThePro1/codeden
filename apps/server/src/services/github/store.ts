@@ -1,5 +1,5 @@
-import type { GithubIssue, GithubPr, Session } from "@codeden/contracts";
-import { and, count, desc, eq, inArray, lt, or, type SQLWrapper, sql } from "drizzle-orm";
+import type { GithubIssue, GithubPr, Session, TechDebtSignals } from "@codeden/contracts";
+import { and, count, desc, eq, inArray, lt, min, or, type SQLWrapper, sql } from "drizzle-orm";
 import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
@@ -199,6 +199,112 @@ export class GithubStore {
       .from(sessions)
       .where(or(...conditions))
       .all();
+  }
+
+  /**
+   * The tech-debt signals (#201) of one project, from the same projections the work queue
+   * reads: open issues with their labels and age buckets, and open PRs that are stale or red.
+   * `cutoffs` are ISO times computed by the caller, so the clock stays in the service.
+   */
+  techDebtSignals(
+    projectId: string,
+    cutoffs: { staleBefore: string; week: string; month: string; quarter: string },
+  ): Omit<TechDebtSignals, "staleAfterDays"> {
+    const n = (rows: Array<{ n: number }>) => rows[0]?.n ?? 0;
+    const openIssue = and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"));
+    const issues = n(this.db.select({ n: count() }).from(githubIssues).where(openIssue).all());
+    const unlabeled = n(
+      this.db
+        .select({ n: count() })
+        .from(githubIssues)
+        .where(and(openIssue, sql`json_array_length(${githubIssues.labels}) = 0`))
+        .all(),
+    );
+    const byLabel = this.db
+      .select({ label: sql<string>`je.value`, n: count() })
+      .from(githubIssues)
+      .innerJoin(sql`json_each(${githubIssues.labels}) AS je`, sql`1`)
+      .where(openIssue)
+      .groupBy(sql`je.value`)
+      .orderBy(sql`COUNT(*) DESC`, sql`je.value`)
+      .all()
+      .map((r) => ({ label: r.label, count: r.n }));
+    const ageOf = sql<string>`CASE
+      WHEN COALESCE(${githubIssues.createdAt}, ${githubIssues.updatedAt}) >= ${cutoffs.week} THEN 'week'
+      WHEN COALESCE(${githubIssues.createdAt}, ${githubIssues.updatedAt}) >= ${cutoffs.month} THEN 'month'
+      WHEN COALESCE(${githubIssues.createdAt}, ${githubIssues.updatedAt}) >= ${cutoffs.quarter} THEN 'quarter'
+      ELSE 'older' END`;
+    const ageRows = this.db
+      .select({ bucket: ageOf, n: count() })
+      .from(githubIssues)
+      .where(openIssue)
+      .groupBy(ageOf)
+      .all();
+    const aging = (["week", "month", "quarter", "older"] as const).map((bucket) => ({
+      bucket,
+      count: ageRows.find((r) => r.bucket === bucket)?.n ?? 0,
+    }));
+    const oldestIssue =
+      this.db
+        .select({ at: min(githubIssues.updatedAt) })
+        .from(githubIssues)
+        .where(openIssue)
+        .get()?.at ?? null;
+
+    const openPr = and(
+      eq(githubPrs.projectId, projectId),
+      inArray(githubPrs.state, ["open", "draft"]),
+    );
+    const prs = n(this.db.select({ n: count() }).from(githubPrs).where(openPr).all());
+    const stale = n(
+      this.db
+        .select({ n: count() })
+        .from(githubPrs)
+        .where(and(openPr, lt(githubPrs.updatedAt, cutoffs.staleBefore)))
+        .all(),
+    );
+    const failingChecks = n(
+      this.db.select({ n: count() }).from(githubPrs).where(and(openPr, checksFailed())).all(),
+    );
+    const oldestPr =
+      this.db
+        .select({ at: min(githubPrs.updatedAt) })
+        .from(githubPrs)
+        .where(openPr)
+        .get()?.at ?? null;
+    const attention = this.db
+      .select({
+        number: githubPrs.number,
+        title: githubPrs.title,
+        url: githubPrs.url,
+        updatedAt: githubPrs.updatedAt,
+        checks: githubPrs.checks,
+      })
+      .from(githubPrs)
+      .where(and(openPr, or(lt(githubPrs.updatedAt, cutoffs.staleBefore), checksFailed())))
+      .orderBy(desc(githubPrs.updatedAt))
+      .limit(20)
+      .all()
+      .map((r) => ({
+        number: r.number,
+        title: r.title,
+        url: r.url,
+        updatedAt: r.updatedAt,
+        checks: r.checks?.state ?? ("none" as const),
+        stale: r.updatedAt < cutoffs.staleBefore,
+        failingChecks: r.checks?.state === "failure",
+      }));
+
+    return {
+      issues: { open: issues, unlabeled, byLabel, aging, oldestUpdatedAt: oldestIssue },
+      prs: {
+        open: prs,
+        stale,
+        failingChecks,
+        oldestUpdatedAt: oldestPr,
+        attention,
+      },
+    };
   }
 
   pr(projectId: string, number: number): GithubPr | undefined {

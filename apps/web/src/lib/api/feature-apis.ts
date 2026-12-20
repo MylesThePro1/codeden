@@ -46,6 +46,7 @@ import type {
   ImageEnginesResponse,
   ImageTestRequest,
   ImageTestResponse,
+  ImportTechDebtResponse,
   IncomeGoalProgress,
   KokoroModelId,
   LoadedAgentConfig,
@@ -94,11 +95,14 @@ import type {
   StartWorkQueueFactoryItemResponse,
   SttQuery,
   SttResponse,
+  TechDebtFinding,
+  TechDebtView,
   TriageIssueRequest,
   TriageIssueResult,
   TtsRequest,
   UpdateIncomeFigureRequest,
   UpdateProjectGroupRequest,
+  UpdateTechDebtFindingRequest,
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
@@ -387,4 +391,13 @@ export interface GithubApi {
     number: number,
     req: Pick<TriageIssueRequest, "decision"> & Partial<TriageIssueRequest>,
   ): Promise<TriageIssueResult>;
+  /** The project's tech debt view: GitHub signals plus the imported finding ledger (#201). */
+  techDebt(projectId: string): Promise<TechDebtView>;
+  /** Import one synced issue's checklist; a second import adds nothing. */
+  importTechDebt(projectId: string, issueNumber: number): Promise<ImportTechDebtResponse>;
+  /** Mark a finding fixed, dismissed or open again. */
+  setTechDebtFindingState(
+    projectId: string,
+    req: UpdateTechDebtFindingRequest,
+  ): Promise<TechDebtFinding>;
 }
