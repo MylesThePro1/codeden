@@ -90,7 +90,12 @@ import {
   isTurnRunningError,
   OutboxHolds,
 } from "./outbox-holds";
-import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
+import {
+  allowedLevel,
+  planModeUnsupported,
+  readOnlyUnsupported,
+  unrestrictedRefused,
+} from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
@@ -260,11 +265,17 @@ export class SessionService {
         );
       }
     }
-    if (req.autonomy === "read_only" || req.planMode !== undefined) {
+    if (
+      req.autonomy === "read_only" ||
+      req.autonomy === "unrestricted" ||
+      req.planMode !== undefined
+    ) {
       const session = this.deps.repo.get(id);
       if (req.autonomy === "read_only") {
         this.assertReadOnlySupported(session.role, session.provider, req.autonomy, id);
       }
+      const refused = req.autonomy === "unrestricted" && unrestrictedRefused(session);
+      if (refused) throw badRequest(refused, "unrestricted_refused");
       if (req.planMode !== undefined) {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
@@ -1274,6 +1285,8 @@ export class SessionService {
 
   /** Drop a turn wait with nothing left to start (its last queued message was deleted). */
   forgetTurnWait(id: string): void {
+    // A lifecycle notification can arrive without a usable id after a restart or teardown.
+    if (typeof id !== "string" || id === "") return;
     const found = this.deps.repo.find(id);
     if (!found || found.startMeta?.pending) return;
     if (this.deps.outbox.count(id) > 0) return;
@@ -1902,7 +1915,10 @@ export class SessionService {
           req.effort && info?.efforts.includes(req.effort) ? req.effort : highestEffort(info);
       }
     }
-    const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
+    const autonomy = allowedLevel(
+      req.autonomy ?? project?.autonomy ?? settings.autonomy.default,
+      req,
+    );
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));

@@ -1,14 +1,17 @@
-import type { AutonomyLevel } from "@codeden/contracts";
+import type { AutomationLevel } from "@codeden/contracts";
 import { AlertTriangle } from "lucide-react";
 import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { cn } from "@/lib/utils";
 
+/** Unrestricted is a person's choice for a session they start: automations never offer it. */
+const LEVELS = AUTONOMY_LEVELS.filter((l): l is AutomationLevel => l !== "unrestricted");
+
 /**
  * Permissions of the sessions an automation starts (§11.2), as the ladder Read-only ->
- * Supervised -> Auto -> Full -> Unrestricted with one plain line each. Read-only is disabled
- * when the chosen provider cannot enforce it; Unrestricted needs the explicit confirmation
- * every picker of it does.
+ * Supervised -> Auto -> Full with one plain line each. Read-only is disabled when the chosen
+ * provider cannot enforce it. Unrestricted is a person's choice for a session they start, so
+ * automations never offer it.
  */
 export function PermissionsField({
   value,
@@ -16,8 +19,8 @@ export function PermissionsField({
   disabled,
   readOnlySupported = true,
 }: {
-  value: AutonomyLevel;
-  onChange: (v: AutonomyLevel) => void;
+  value: AutomationLevel;
+  onChange: (v: AutomationLevel) => void;
   disabled?: boolean;
   readOnlySupported?: boolean;
 }) {
@@ -29,7 +32,7 @@ export function PermissionsField({
         className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5"
         data-testid="permissions-field"
       >
-        {AUTONOMY_LEVELS.map((level) => {
+        {LEVELS.map((level) => {
           const o = AUTONOMY[level];
           const unavailable = level === "read_only" && !readOnlySupported;
           const selected = level === value;
@@ -40,7 +43,7 @@ export function PermissionsField({
               type="button"
               aria-pressed={selected}
               disabled={disabled || unavailable}
-              onClick={() => choose(level, onChange)}
+              onClick={() => choose(level, (l) => onChange(l as AutomationLevel))}
               className={cn(
                 "flex flex-col items-start gap-1 rounded-lg border border-border bg-surface px-3 py-2.5 text-left transition-colors hover:border-primary/40 disabled:pointer-events-none disabled:opacity-55",
                 selected && "border-primary/60 bg-primary/[0.06] ring-1 ring-primary/30",
@@ -66,14 +69,6 @@ export function PermissionsField({
           Full runs routine repo work without asking, even unattended, and still asks for the
           dangerous set (secrets, writes outside the workspace, protected branches, publishing). Use
           it only for work you trust.
-        </p>
-      )}
-      {value === "unrestricted" && (
-        <p className="flex items-start gap-1.5 text-2xs text-status-failed">
-          <AlertTriangle className="mt-px size-3.5 shrink-0" />
-          Unrestricted never asks at all, subagents included, and acts anywhere on this machine.
-          CodeDen's own credentials, agent logins and allow-lists, and secrets files are still
-          refused. Use it only on a machine or sandbox you can afford to lose.
         </p>
       )}
       {dialog}

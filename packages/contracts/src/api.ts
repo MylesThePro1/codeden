@@ -998,7 +998,7 @@ export const FsListResponse = z.object({
 });
 export type FsListResponse = z.infer<typeof FsListResponse>;
 
-/** A single new directory name, portable across the supported platforms. */
+/** A single new directory in an existing parent, portable across supported platforms. */
 export const FolderName = z
   .string()
   .min(1)

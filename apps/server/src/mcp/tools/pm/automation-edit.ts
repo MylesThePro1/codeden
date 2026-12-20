@@ -27,7 +27,10 @@ const fields = {
  * automation to it. (An automation a person set to it runs capped at what that person approved.)
  */
 function refuseUnrestricted(action: AutomationAction | undefined): void {
-  if (action && askedAutonomy({ action }) === "unrestricted") {
+  // The contract no longer allows the level; widen to string for the runtime check a file
+  // or an old API client may still hit.
+  const autonomy: string | undefined = action ? askedAutonomy({ action }) : undefined;
+  if (autonomy === "unrestricted") {
     throw new ToolError(
       "Unrestricted permissions are the user's choice: use 'full' or lower, and the user can raise it in Automations",
     );

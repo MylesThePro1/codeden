@@ -126,11 +126,13 @@ export function previewFile(file: AutomationImportFile): AutomationImportPreview
         : automation.action.type === "triage"
           ? automation.action.policy?.autonomy
           : undefined;
+    // A file may still name the level the contract no longer allows: flag it for its warning.
+    const level: string | undefined = autonomy;
     return {
       fileName: file.name,
       automation,
       error: null,
-      fullPermissions: autonomy === "full" || autonomy === "unrestricted",
+      fullPermissions: level === "full" || level === "unrestricted",
     };
   } catch (error) {
     return fail(errorMessage(error));

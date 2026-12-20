@@ -1,4 +1,9 @@
-import type { SetupCheck, SetupCommand, SetupToolId } from "@codeden/contracts";
+import {
+  MIN_NODE_VERSION,
+  type SetupCheck,
+  type SetupCommand,
+  type SetupToolId,
+} from "@codeden/contracts";
 import {
   antigravityInstallCommand,
   cursorInstallCommand,
@@ -9,8 +14,6 @@ import {
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
 import type { Locate } from "./tool-lookup";
-
-export const MIN_NODE_MAJOR = 24;
 
 const LABELS: Record<SetupToolId, string> = {
   claude: "Claude Code",
@@ -124,7 +127,7 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
     case "node":
       return {
         kind: "upgrade",
-        command: `Install Node.js ${MIN_NODE_MAJOR} or newer`,
+        command: `Install Node.js ${MIN_NODE_VERSION} or newer`,
         url: "https://nodejs.org",
       };
     case "processes":

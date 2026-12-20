@@ -1,11 +1,11 @@
 import { type RiskAssessment, risky, SAFE, worktreeRisk } from "./assessment";
-import { inWorktrees, looksCredential } from "./codeden-home";
+import { inWorktrees, looksCredential, outsideGuards } from "./codeden-home";
 import { binName, unwrap } from "./command-words";
 import { isSecretPath, isWin, isWritable, type PathContext, providerPath } from "./paths";
 import { SHELL_DRIVES } from "./ps-variables";
 import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
 import { type ShellDialect, type SimpleCommand, wordPaths } from "./shell";
-import { UNRESOLVED, unresolvedTarget } from "./variables";
+import { UNRESOLVED, unresolvedRisk, unresolvedTarget } from "./variables";
 
 /**
  * Deletes outside the worktree (§11.2). `rm`, `del`, `Remove-Item` and their kin ask when they
@@ -100,6 +100,20 @@ export function classifyDelete(
 }
 
 /**
+ * A delete outside the worktree (`where`, from `outside`); every level asks when it reaches what
+ * they guard or is only known when the command runs (#695).
+ */
+function deletesIn(
+  target: string,
+  where: string,
+  reason: string,
+  ctx: PathContext,
+): RiskAssessment {
+  if (where === `, ${UNRESOLVED}`) return unresolvedRisk(reason);
+  return { ...risky("outside_worktree", reason), ...outsideGuards(target, ctx) };
+}
+
+/**
  * Why deleting `target` asks: `""` for the filesystem root, `", outside the worktree"` for a path
  * the agent may not write, a registry key or a certificate, or one a variable of `cmd` only names
  * when it runs (`./variables`). Undefined when it may delete it. `*` empties the current
@@ -118,12 +132,15 @@ function deleteRisk(
   ctx: PathContext,
 ): RiskAssessment {
   const pointed = target === "*" ? "." : target;
-  return where === ", outside the worktree" &&
+  if (
+    where === ", outside the worktree" &&
     inWorktrees(pointed, ctx) &&
     !isSecretPath(pointed) &&
     !looksCredential(pointed, ctx)
-    ? worktreeRisk(`${phrase}, in another worktree`)
-    : risky("outside_worktree", `${phrase}${where}`);
+  ) {
+    return worktreeRisk(`${phrase}, in another worktree`);
+  }
+  return deletesIn(target, where, `${phrase}${where}`, ctx);
 }
 
 function outside(target: string, ctx: PathContext, cmd?: SimpleCommand): string | undefined {

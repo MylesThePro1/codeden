@@ -1,6 +1,8 @@
+import { readFile, realpath, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { matchesGlob, type ProjectCleanup } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { git, splitNul } from "../git/exec";
+import { git, gitText, splitNul } from "../git/exec";
 
 /**
  * Directory names whose contents are regenerable build or cache output, at any depth: a whole
@@ -58,13 +60,34 @@ export const KNOWN_BUILD_DIRS: ReadonlySet<string> = new Set([
 
 /** Ignored file names that are always regenerable (a compiled or cached artifact). */
 const KNOWN_CACHE_FILE =
-  /(?:\.(?:pyc|pyo|class|o|obj|tsbuildinfo|eslintcache)|\.egg-info)$|^(?:\.DS_Store|Thumbs\.db)$/i;
+  /(?:\.(?:pyc|pyo|class|o|obj|tsbuildinfo|eslintcache)|\.egg-info)$|^(?:\.DS_Store|Thumbs\.db|next-env\.d\.ts)$/i;
+
+/** Larger files are never compared, so they count as possibly the only copy. */
+const COPY_LIMIT = 16 * 1024 * 1024;
 
 /** One git-ignored entry, a file or a whole directory (trailing `/`). */
 function known(entry: string): boolean {
   const parts = entry.replace(/\/$/, "").split("/");
   if (parts.some((part) => KNOWN_BUILD_DIRS.has(part))) return true;
   return KNOWN_CACHE_FILE.test(parts.at(-1) ?? "");
+}
+
+/** The main checkout of the repository `cwd` belongs to; null for a bare repository. */
+async function mainCheckout(cwd: string): Promise<string | null> {
+  const first = (await gitText(cwd, ["worktree", "list", "--porcelain"]))
+    .split(/\r?\n\r?\n/)[0]
+    ?.split(/\r?\n/);
+  if (!first?.[0]?.startsWith("worktree ") || first.includes("bare")) return null;
+  const main = first[0].slice("worktree ".length);
+  const [a, b] = await Promise.all([realpath(main), realpath(cwd)]).catch(() => [null, null]);
+  return a && b && a !== b ? main : null;
+}
+
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([stat(a), stat(b)]).catch(() => [null, null]);
+  if (!x?.isFile() || !y?.isFile() || x.size !== y.size || x.size > COPY_LIMIT) return false;
+  const [p, q] = await Promise.all([readFile(a), readFile(b)]);
+  return p.equals(q);
 }
 
 /**
@@ -100,7 +123,10 @@ export function disposable(entry: string, patterns: readonly string[]): boolean 
 export interface IgnoredFiles {
   /** Regenerable build or cache output (dependencies, compiled files, caches). */
   known: string[];
-  /** Matched by a project `cleanup.disposable` glob. */
+  /**
+   * Matched by a project `cleanup.disposable` glob, or byte-identical to the file at the same
+   * path in the main checkout (such as an `.env` a setup command copied in).
+   */
   disposable: string[];
   /** Neither: the removal keeps the worktree (unless teardown is declared), naming them. */
   unknown: string[];
@@ -110,7 +136,8 @@ export interface IgnoredFiles {
  * Classify the ignored files of a checkout (`git ls-files --others --ignored`), never a tracked
  * file: git does not list tracked files as other, whatever `.gitignore` says, and a path git
  * tracks is dropped even if it somehow appears. Disposable globs are matched only against
- * entries inside `cwd`, so they can name nothing outside the worktree.
+ * entries inside `cwd`, so they can name nothing outside the worktree. An ignored file
+ * byte-identical to the main checkout's is a copy, not the only one.
  */
 export async function classifyIgnored(
   cwd: string,
@@ -132,11 +159,14 @@ export async function classifyIgnored(
   const entries = splitNul(out).filter(Boolean);
   if (entries.length === 0) return { known: [], disposable: [], unknown: [] };
   const tracked = new Set(splitNul((await git(cwd, ["ls-files", "-z"])).stdout));
+  const main = await mainCheckout(cwd);
   const result: IgnoredFiles = { known: [], disposable: [], unknown: [] };
   for (const entry of entries) {
     if (tracked.has(entry)) continue;
     if (known(entry)) result.known.push(entry);
     else if (disposable(entry, patterns)) result.disposable.push(entry);
+    else if (main && !entry.endsWith("/") && (await sameFile(join(cwd, entry), join(main, entry))))
+      result.disposable.push(entry);
     else result.unknown.push(entry);
   }
   return result;
