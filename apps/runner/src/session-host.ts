@@ -586,12 +586,22 @@ export class SessionHost {
     await Promise.all(openings.map((o) => o.done));
   }
 
-  async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
+  /**
+   * Start a turn. The checkpoint chain ahead of it can be long under load, and that wait is
+   * not the send's time: `onDequeued` reports the step beginning once the chain is done, so
+   * the server's deadline for the send starts there (#280).
+   */
+  async send(
+    cmd: RunnerCommandOf<"session.send">,
+    onDequeued?: (step: string, waitedMs: number) => void,
+  ): Promise<void> {
     const hosted = this.get(cmd.sessionId);
     // A send reopens a suspended process through the provider's resume path (#99).
     hosted.suspended = false;
     this.touch(hosted);
+    const waitBegan = this.now();
     await hosted.checkpointChain;
+    onDequeued?.("send", this.now() - waitBegan);
     // A message's turn is work, never a compaction; a goal continue turn is a goal turn.
     const compactPending = hosted.compactPending;
     const goalPending = hosted.goalPending;
