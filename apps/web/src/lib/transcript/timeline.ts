@@ -50,16 +50,19 @@ function isWork(item: Item): item is WorkStep {
   return item.kind === "tool_call" || item.kind === "reasoning" || item.kind === "hook_run";
 }
 
-interface TurnRows {
+interface SegmentRows {
+  turn: TurnState;
   latest: boolean;
   rows: TimelineRow[];
 }
 
-const turnRowsCache = new WeakMap<TurnState, TurnRows>();
+const segmentRowsCache = new WeakMap<Segment, SegmentRows>();
 
 interface Segment {
   turnId: string;
   itemIds: string[];
+  /** Last segment for this turn (a late item can split a turn into segments). */
+  last: boolean;
 }
 
 interface ThreadCache {
@@ -77,13 +80,25 @@ function segmentsFor(state: TranscriptState, thread: ThreadState): Segment[] {
     if (entry.item.kind === "followups") continue;
     const last = segs.at(-1);
     if (last && last.turnId === entry.turnId) last.itemIds.push(entry.item.id);
-    else segs.push({ turnId: entry.turnId, itemIds: [entry.item.id] });
+    else segs.push({ turnId: entry.turnId, itemIds: [entry.item.id], last: false });
+  }
+  const seen = new Set<string>();
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const seg = segs[i];
+    if (!seg || seen.has(seg.turnId)) continue;
+    seen.add(seg.turnId);
+    seg.last = true;
   }
   threadCache.set(thread, { segments: segs });
   return segs;
 }
 
-function buildTurnRows(entries: ItemEntry[], turn: TurnState, latest: boolean): TimelineRow[] {
+function buildTurnRows(
+  entries: ItemEntry[],
+  turn: TurnState,
+  latest: boolean,
+  emitEnd: boolean,
+): TimelineRow[] {
   const rows: TimelineRow[] = [];
   let group: { turnId: string; entries: WorkStep[]; firstId: string } | null = null;
   const files = new Set<string>();
@@ -132,21 +147,23 @@ function buildTurnRows(entries: ItemEntry[], turn: TurnState, latest: boolean): 
     else if (CARD_KINDS.has(item.kind)) rows.push({ key: item.id, type: "card", item });
   }
   flush();
-  if (turn.status === "running") {
-    rows.push({ key: `working:${turn.id}`, type: "working", turn });
-  } else {
-    const duration =
-      turn.completedAt && turn.startedAt
-        ? Date.parse(turn.completedAt) - Date.parse(turn.startedAt)
-        : null;
-    rows.push({
-      key: `end:${turn.id}`,
-      type: "turn-end",
-      turn,
-      filesChanged: files.size,
-      durationMs: duration,
-      latest,
-    });
+  if (emitEnd) {
+    if (turn.status === "running") {
+      rows.push({ key: `working:${turn.id}`, type: "working", turn });
+    } else {
+      const duration =
+        turn.completedAt && turn.startedAt
+          ? Date.parse(turn.completedAt) - Date.parse(turn.startedAt)
+          : null;
+      rows.push({
+        key: `end:${turn.id}`,
+        type: "turn-end",
+        turn,
+        filesChanged: files.size,
+        durationMs: duration,
+        latest,
+      });
+    }
   }
   return rows;
 }
@@ -170,8 +187,8 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
     const turn = state.turns[seg.turnId];
     if (!turn) continue;
     const latest = seg.turnId === lastTurnId;
-    const cached = turnRowsCache.get(turn);
-    if (cached && cached.latest === latest) {
+    const cached = segmentRowsCache.get(seg);
+    if (cached && cached.turn === turn && cached.latest === latest) {
       rows.push(...cached.rows);
       continue;
     }
@@ -179,8 +196,8 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
       const entry = state.items[id];
       return entry ? [entry] : [];
     });
-    const built = buildTurnRows(entries, turn, latest);
-    turnRowsCache.set(turn, { latest, rows: built });
+    const built = buildTurnRows(entries, turn, latest, seg.last);
+    segmentRowsCache.set(seg, { turn, latest, rows: built });
     rows.push(...built);
   }
   return rows;
