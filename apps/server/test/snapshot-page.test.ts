@@ -45,6 +45,39 @@ afterEach(async () => {
 });
 
 describe("a transcript page is bounded (#27)", () => {
+  it("reads only the requested root-turn window for the default page", () => {
+    const orig = env.db.client.prepare.bind(env.db.client);
+    let rootTurnRowsRead = 0;
+    env.db.client.prepare = ((sql: string) => {
+      const stmt = orig(sql);
+      if (
+        sql.includes('"turns"') &&
+        sql.includes('"thread_id"') &&
+        sql.toLowerCase().includes("select")
+      ) {
+        const realAll = stmt.all.bind(stmt);
+        (stmt as unknown as { all: (...a: never[]) => unknown[] }).all = (...a: never[]) => {
+          const rows = realAll(...a) as unknown[];
+          rootTurnRowsRead += rows.length;
+          return rows;
+        };
+        const realGet = stmt.get.bind(stmt);
+        (stmt as unknown as { get: (...a: never[]) => unknown }).get = (...a: never[]) => {
+          const row = realGet(...a) as unknown;
+          if (row !== undefined) rootTurnRowsRead += 1;
+          return row;
+        };
+      }
+      return stmt;
+    }) as typeof env.db.client.prepare;
+
+    const latest = snapshot({ turns: 20 });
+    expect(latest.turns).toHaveLength(20);
+    expect(latest.earlierTurns).toBe(130);
+    // The default page must not read the whole root-turn history (#392).
+    expect(rootTurnRowsRead).toBeLessThanOrEqual(21);
+  });
+
   it("opens the latest turns, then pages back with `before`", () => {
     const latest = snapshot({ turns: 20 });
     expect(latest.turns).toHaveLength(20);
