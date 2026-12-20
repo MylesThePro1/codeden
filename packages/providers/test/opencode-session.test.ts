@@ -994,6 +994,40 @@ describe("OpenCode shared servers (#170)", () => {
     expect(byDirectory.get(other)).toBe("Bearer token-two");
   });
 
+  it("never puts two sessions with MCP servers in one folder on one server", async () => {
+    const a = adapter();
+    const mcp = (token: string) => ({
+      transport: "http" as const,
+      name: "codeden",
+      url: "http://127.0.0.1:9/mcp",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    // A parent and a delegate child that shares its folder (worktree "none").
+    const parent = await open({ mcpServers: [mcp("parent-token")] }, a);
+    const child = await open({ mcpServers: [mcp("child-token")] }, a);
+    expect(starts()).toHaveLength(2);
+    const tokenByPid = new Map(
+      logged()
+        .filter((r) => r.kind === "request" && r.path === "/api/experimental/mcp/codeden")
+        .map((r) => [
+          r.pid,
+          (r.body?.config as { headers?: { Authorization?: string } })?.headers?.Authorization,
+        ]),
+    );
+    // Each server holds only its own session's token, so neither replaced the other's.
+    expect([...tokenByPid.values()].sort()).toEqual(["Bearer child-token", "Bearer parent-token"]);
+    for (const { reader } of [parent, child]) {
+      expect((await reader.turn("hello")).at(-1)).toMatchObject({ type: "turn.completed" });
+    }
+    // A session without MCP servers in the same folder still shares.
+    await open({}, a);
+    expect(starts()).toHaveLength(2);
+    // Once the parent closes, its folder is free again on the server it used.
+    await parent.session.close();
+    await open({ mcpServers: [mcp("next-token")] }, a);
+    expect(starts()).toHaveLength(2);
+  });
+
   it("routes each session's approval to its own policy on a shared server", async () => {
     const a = adapter();
     const first = await open({ autonomy: "supervised" }, a);

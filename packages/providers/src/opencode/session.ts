@@ -434,16 +434,23 @@ export class OpenCodeSession implements ProviderSession {
           : {}),
       });
       const lease = await abortable(
-        this.config.servers.acquire(key, this.config.executable, {
-          cwd: tmpdir(),
-          ...(this.opts.env ? { env: this.opts.env } : {}),
-          config,
-          ...(project?.config ? { projectConfig: project.config } : {}),
-          ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
-          ...(this.config.requestTimeoutMs !== undefined
-            ? { requestTimeoutMs: this.config.requestTimeoutMs }
-            : {}),
-        }),
+        this.config.servers.acquire(
+          key,
+          this.config.executable,
+          {
+            cwd: tmpdir(),
+            ...(this.opts.env ? { env: this.opts.env } : {}),
+            config,
+            ...(project?.config ? { projectConfig: project.config } : {}),
+            ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
+            ...(this.config.requestTimeoutMs !== undefined
+              ? { requestTimeoutMs: this.config.requestTimeoutMs }
+              : {}),
+          },
+          // Runtime MCP servers are keyed by folder on a shared server; keep same-folder
+          // sessions with their own servers apart so neither takes the other's tools.
+          !mcpInConfig && this.opts.mcpServers.length ? this.opts.cwd : undefined,
+        ),
         this.config.signal,
         // A cancelled session's server keeps serving the others; its late lease is let go.
         (late) => void late.release(),
