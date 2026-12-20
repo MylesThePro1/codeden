@@ -605,6 +605,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The box-wide lane (#86 review): cores−1 unless CODEDEN_BACKGROUND_GLOBAL sizes it.
     globalLimit: () => defaultBackgroundGlobalLimit(),
     artifacts,
+    codedenHome: opts.paths.home,
     log: opts.log,
   });
   sessions.setBackgrounds(backgrounds);

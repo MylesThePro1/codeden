@@ -366,6 +366,7 @@ describe("the concurrent cap (#86, performance mode #8)", () => {
       busy: () => busy,
       globalLimit: () => 99,
       artifacts: { save: () => undefined } as never,
+      codedenHome: "/home/.codeden",
     });
 
   it("is 2 a session, and 1 while the machine is busy", () => {
@@ -391,6 +392,9 @@ describe("restart reconcile: kill-or-adopt (#86 review)", () => {
     status: "idle",
     cwd: "/wt/s1",
     provider: "fake",
+    role: "agent" as const,
+    autonomy: "auto" as const,
+    planMode: false,
   };
   const runningCommand: BackgroundCommand = {
     id: "bg-1",
@@ -437,6 +441,7 @@ describe("restart reconcile: kill-or-adopt (#86 review)", () => {
       busy: () => false,
       globalLimit: () => 99,
       artifacts: { save: () => ({ id: "art-1" }) } as never,
+      codedenHome: "/home/.codeden",
     });
     service.start();
     return { service, sent, appended, emit: (events: RawEventEnvelope[]) => listener?.(events) };
