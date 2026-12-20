@@ -1,9 +1,8 @@
 import {
   type AgentEvent,
-  appendToolOutput,
+  applyItemDelta,
   type ErrorInfo,
   type Item,
-  type ItemDelta,
   OUTPUT_PREVIEW_CHARS,
   type ReasoningEffort,
   type SessionSnapshot,
@@ -157,28 +156,6 @@ function ensureThread(state: TranscriptState, id: string): ThreadState {
   return thread;
 }
 
-function applyDelta(item: Item, delta: ItemDelta): Item {
-  switch (delta.type) {
-    case "text":
-      if (item.kind === "assistant_message" || item.kind === "reasoning" || item.kind === "plan") {
-        return { ...item, text: item.text + delta.text };
-      }
-      return item;
-    case "reasoning_summary":
-      if (item.kind === "reasoning") return { ...item, summary: (item.summary ?? "") + delta.text };
-      return item;
-    case "tool_output":
-      // Live output keeps the same bounded tail the server previews, so a long command never
-      // grows the tab; the rest is fetched on demand ("Show full output").
-      if (item.kind === "tool_call") {
-        return { ...item, output: appendToolOutput(item.output, delta.text, OUTPUT_PREVIEW_CHARS) };
-      }
-      return item;
-    case "tool_input":
-      return item;
-  }
-}
-
 /**
  * Apply one normalized agent event. Returns a new state object (shallow-copied where it
  * changed) so React selectors re-render; never mutates `prev`.
@@ -298,7 +275,12 @@ export function applyAgentEvent(
     case "item.delta": {
       const entry = state.items[event.itemId];
       if (entry) {
-        state.items[event.itemId] = { ...entry, item: applyDelta(entry.item, event.delta) };
+        // Live output keeps the same bounded tail the server previews, so a long command never
+        // grows the tab; the rest is fetched on demand ("Show full output").
+        state.items[event.itemId] = {
+          ...entry,
+          item: applyItemDelta(entry.item, event.delta, OUTPUT_PREVIEW_CHARS),
+        };
         const turn = state.turns[entry.turnId];
         if (turn) state.turns[entry.turnId] = { ...turn };
       }
