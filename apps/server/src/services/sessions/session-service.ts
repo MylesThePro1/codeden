@@ -633,7 +633,11 @@ export class SessionService {
    * item (#5); Retry continues the same session, never a second one.
    */
   sweepStalledStarts(): void {
-    sweepStarts({ repo: this.deps.repo, inbox: this.deps.inbox });
+    sweepStarts({
+      repo: this.deps.repo,
+      inbox: this.deps.inbox,
+      cancel: (id) => void this.deps.launcher.cancel?.(id, "superseded"),
+    });
   }
 
   /** Start a queued session whose blockers finished (called by the queue). */
@@ -977,6 +981,8 @@ export class SessionService {
     const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
     this.holds.release(id);
+    // A start still waiting for a slot or preparing must not open later: end it now.
+    this.deps.launcher.cancel?.(id, "stopped");
     if (session.status !== "queued" && session.status !== "created") {
       try {
         await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);

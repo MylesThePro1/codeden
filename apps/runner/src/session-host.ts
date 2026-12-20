@@ -140,6 +140,16 @@ const DEFAULT_SUSPEND_EXEMPT_ROLES: readonly Role[] = ["orchestrator", "pm"];
 const IDLE_SWEEP_MS = 30_000;
 /** Provider events one session's pump handles before yielding to the rest of the event loop. */
 const PUMP_YIELD_EVERY = 64;
+/**
+ * Bounds of the start steps around the open (#5): the open has its own watchdog, but shared
+ * skills, closing a late session, the baseline checkpoint and the first message had none, so
+ * a hung one could hold a start forever. Each stops being waited on; the work keeps running.
+ */
+const SHARED_SKILLS_BUDGET_MS = 30_000;
+const CLOSE_BUDGET_MS = 10_000;
+const CHECKPOINT_WAIT_MS = 60_000;
+const SEND_BUDGET_MS = 120_000;
+const TIMED_OUT = Symbol("timed-out");
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -256,14 +266,31 @@ export class SessionHost {
             cores: availableParallelism(),
           });
     const began = Date.now();
+    const deadline = began + budgetMs;
+    const remaining = () => Math.max(0, deadline - Date.now());
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
-      await this.deliverSharedSkills(cmd, adapter.capabilities());
+      await this.bounded(
+        this.deliverSharedSkills(cmd, adapter.capabilities()),
+        Math.min(remaining(), SHARED_SKILLS_BUDGET_MS),
+        "shared skills",
+      );
       let opened: ProviderSession;
       try {
-        const options = await this.sessionOptions(adapter, cmd);
-        opened = await this.openWithBudget(adapter, options, opening, budgetMs, began);
+        const options = await this.bounded(
+          this.sessionOptions(adapter, cmd),
+          remaining(),
+          "agent options",
+        );
+        if (!options) throw this.openingTimeout(began, budgetMs);
+        opened = await this.openWithBudget(
+          adapter,
+          options,
+          opening,
+          Math.max(1_000, remaining()),
+          began,
+        );
       } catch (error) {
         if (error instanceof OpeningEnded && error.kind === "cancelled") {
           this.emit({
@@ -290,7 +317,11 @@ export class SessionHost {
       if (opening.controller.signal.aborted) {
         // Cancelled in the instant the open answered: close it instead of hosting a
         // session its caller already stopped.
-        await opened.close().catch(() => undefined);
+        await this.bounded(
+          opened.close().catch(() => undefined),
+          CLOSE_BUDGET_MS,
+          "closing",
+        );
         this.emit({
           kind: "session.process",
           sessionId: cmd.sessionId,
@@ -325,7 +356,11 @@ export class SessionHost {
         resolveDone,
       };
       if (opening.controller.signal.aborted) {
-        await opened.close().catch(() => undefined);
+        await this.bounded(
+          opened.close().catch(() => undefined),
+          CLOSE_BUDGET_MS,
+          "closing",
+        );
         this.emit({
           kind: "session.process",
           sessionId: cmd.sessionId,
@@ -348,11 +383,46 @@ export class SessionHost {
     this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "ready" });
     void this.pump(cmd.sessionId, hosted);
     if (cmd.input) {
-      // The baseline must capture the tree before the first turn touches it.
-      await hosted.checkpointChain;
-      await session.send(cmd.input);
+      // The baseline must capture the tree before the first turn touches it. A slow git
+      // never holds the start: the turn goes without it after its budget (the checkpoint
+      // keeps running and is written when it can).
+      await this.bounded(hosted.checkpointChain, CHECKPOINT_WAIT_MS, "the baseline checkpoint");
+      await this.bounded(session.send(cmd.input), SEND_BUDGET_MS, "the first message");
     }
     return { resumeToken: session.resumeToken() ?? null };
+  }
+
+  /**
+   * `work`, but the start stops waiting after `ms`: the work itself keeps running. Used for
+   * the steps around the open, which have no deadline of their own, so a hung one can never
+   * hold the start forever (#5).
+   */
+  private async bounded<T>(work: Promise<T>, ms: number, what: string): Promise<T | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+      timer = setTimeout(() => resolve(TIMED_OUT), Math.max(1, ms));
+      timer.unref?.();
+    });
+    try {
+      const result = await Promise.race([work, timeout]);
+      if (result === TIMED_OUT) {
+        this.opts.log?.(
+          `session start: ${what} did not answer within ${Math.max(1, ms)} ms; continuing`,
+        );
+        return undefined;
+      }
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** A start that ran out of its budget before the provider was opened. */
+  private openingTimeout(began: number, budgetMs: number): OpeningEnded {
+    return new OpeningEnded(
+      "timeout",
+      `${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })}; retry the start — it resumes the same session`,
+    );
   }
 
   /**
