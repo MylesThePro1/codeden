@@ -26,6 +26,8 @@ export { locateOpenCode, nativeBehindShim } from "./locate";
 export { OpenCodeEventMapper } from "./mapper";
 export {
   fallbackOpenCodeModels,
+  freeStatusOf,
+  isUsableModel,
   modelInfoFromOpenCode,
   openCodeModelList,
   usableSubProviders,
@@ -34,6 +36,7 @@ export { OPENCODE_UTILITY_MODEL, OpenCodeUtilityModel } from "./one-shot";
 export { guardPluginSource, HIDDEN_ENV_VARS } from "./plugin";
 export { OpenCodePolicy } from "./policy";
 export { type OpenCodeProbe, probeOpenCode } from "./probe";
+export { type OcCatalog, readProviderCatalog } from "./ready";
 export {
   OPENAI_COMPATIBLE_PACKAGE,
   ROUTER_PROVIDER_KEY,
