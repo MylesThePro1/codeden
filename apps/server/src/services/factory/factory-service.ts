@@ -131,7 +131,7 @@ export interface FactoryServiceDeps {
   settings: SettingsStore;
   exec: Exec;
   placement?: import("./sessions").FactorySessionsDeps["placement"];
-  runnerAudit?: import("./runner-audit").RunnerAudit;
+  runnerChecks?: import("./runner-checks").RunnerChecks;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
@@ -215,7 +215,7 @@ export class FactoryService {
       notify: deps.notify,
       settings: deps.settings,
       exec: deps.exec,
-      runnerAudit: deps.runnerAudit,
+      runnerChecks: deps.runnerChecks,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),

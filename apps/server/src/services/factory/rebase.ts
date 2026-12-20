@@ -70,7 +70,7 @@ export function lastRebaseAsk(item: FactoryItem): string | null {
   return n > 0 ? (item.nudges[`${REBASE}${n}`] ?? null) : null;
 }
 
-/** Whether the audit can run in the builder's worktree: it exists and the builder is between turns. */
+/** Whether the project's checks can run in the builder's worktree: it exists and the builder is between turns. */
 export function worktreeSettled(builder: Session): boolean {
   return !builder.worktreeRemovedAt && !isBusy(builder);
 }
@@ -326,12 +326,12 @@ export async function advanceConflicting(
 }
 
 /**
- * The audit is required but cleanup removed the builder's worktree (its sessions were archived
- * while the item waited): a message brings the builder and its worktree back, asking it to
- * bring the branch up to date. Once per head; when its turn ends and the worktree is still
- * gone, the item fails, saying so. The audit never runs in a missing directory.
+ * The project's checks are required but cleanup removed the builder's worktree (its sessions
+ * were archived while the item waited): a message brings the builder and its worktree back,
+ * asking it to bring the branch up to date. Once per head; when its turn ends and the worktree
+ * is still gone, the item fails, saying so. The checks never run in a missing directory.
  */
-export async function restoreForAudit(
+export async function restoreForChecks(
   ctx: FactoryContext,
   project: Project,
   loop: FactoryLoop,
@@ -344,11 +344,12 @@ export async function restoreForAudit(
   if (!asked) {
     if (!repairSlot(ctx, project, item, builder)) {
       const waiting =
-        "The builder's worktree was cleaned up: waiting for a free agent to bring it back for the audit";
+        "The builder's worktree was cleaned up: waiting for a free agent to bring it back to run the project's checks";
       ctx.store.updateItem(item.id, (i) => ({ ...i, note: waiting }), { touch: false });
       return loop;
     }
-    const note = "The builder's worktree was cleaned up: bringing it back for the audit";
+    const note =
+      "The builder's worktree was cleaned up: bringing it back to run the project's checks";
     await askToRebase(ctx, project, item, builder, REBASE_WHY.worktree, note, [key]);
     return loop;
   }
@@ -357,6 +358,6 @@ export async function restoreForAudit(
     ctx,
     loop,
     item,
-    "The builder's worktree was cleaned up and could not be brought back for the audit: message the builder session to restore it, then retry",
+    "The builder's worktree was cleaned up and could not be brought back to run the project's checks: message the builder session to restore it, then retry",
   );
 }

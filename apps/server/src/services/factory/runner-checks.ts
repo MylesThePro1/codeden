@@ -2,33 +2,35 @@ import { isActiveSession, type Session } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { RunnerRouter } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
+import { checkFailureDetail, type ProjectChecksResult } from "./project-checks";
 
-export type RunnerAudit = (
+/**
+ * Run one of the project's checks in a remote builder's checkout (on its runner, under the
+ * session's normal process supervisor). Null when the run couldn't be made or trusted (the
+ * caller leaves the gate pending, never passes it).
+ */
+export type RunnerChecks = (
   builder: Session,
   command: string,
   head: string,
-) => Promise<{ ok: boolean; detail: string } | null>;
+  timeoutMs: number,
+) => Promise<ProjectChecksResult | null>;
 
-/** Remote checks run under the session's normal process supervisor. Quote each argument
- * like the local exec path, and refuse stale results even if HEAD moved during the scan. */
-export function auditCommand(command: string, head: string): string {
+/** Remote checks run under the session's normal process supervisor. Refuse stale results even
+ * if HEAD moved during the run. */
+export function checksCommand(command: string, head: string): string {
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || !command.trim())
-    throw new Error("A specific revision and audit command are required");
-  const argv = command
-    .trim()
-    .split(/\s+/)
-    .map((arg) => `'${arg.replaceAll("'", "'\\''")}'`)
-    .join(" ");
+    throw new Error("A specific revision and check command are required");
   const check = `actual=$(git rev-parse --verify HEAD) && [ "$actual" = "${head}" ] && changes=$(git status --porcelain --untracked-files=normal) && [ -z "$changes" ] || exit 86`;
-  return [check, `${argv} || exit 1`, check].join("\n");
+  return [check, `( ${command} ) || exit 1`, check].join("\n");
 }
 
-export function runnerAudit(
+export function runnerChecks(
   repo: SessionRepo,
   runners: RunnerRouter,
   sandboxes: Pick<SandboxService, "power" | "assertPlacement" | "recordFor">,
-): RunnerAudit {
-  return async (builder, command, head) => {
+): RunnerChecks {
+  return async (builder, command, head, timeoutMs) => {
     const id = builder.id;
     if (!head || repo.moving(id)) return null;
     return repo.exclusive([id], async () => {
@@ -56,30 +58,33 @@ export function runnerAudit(
         runner.remote?.().backend !== record.backend
       )
         return null;
-      const timeoutMs = 300000;
       const result = await runner.request(
         {
           name: "check.run",
           sessionId: id,
           cwd: session.cwd,
-          command: auditCommand(command, head),
+          command: checksCommand(command, head),
           timeoutMs,
         },
         timeoutMs + 15000,
       );
       if (result.cancelled || repo.get(id).runnerId !== session.runnerId) return null;
+      const check = { command, timeoutSec: timeoutMs / 1000 };
       if (result.exitCode === 86)
         return {
           ok: false,
-          detail: "The remote checkout must be clean at the PR head before and after the audit.",
+          detail: "The remote checkout must be clean at the PR head before and after the checks.",
         };
-      return result.exitCode === 0 && !result.timedOut
-        ? { ok: true, detail: "Remote audit passed" }
+      if (result.timedOut) return { ok: false, detail: checkFailureDetail(check, { kind: "timeout" }) };
+      return result.exitCode === 0
+        ? { ok: true, detail: "" }
         : {
             ok: false,
-            detail: result.timedOut
-              ? "Remote audit timed out"
-              : "Remote audit failed. Check the builder environment.",
+            detail: checkFailureDetail(check, {
+              kind: "exit",
+              code: result.exitCode,
+              output: result.output,
+            }),
           };
     });
   };

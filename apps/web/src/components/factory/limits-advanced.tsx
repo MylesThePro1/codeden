@@ -1,7 +1,6 @@
 import type { MergePolicy } from "@codeden/contracts";
 import { useId } from "react";
 import { NumberField } from "@/components/common/number-field";
-import { Input } from "@/components/ui/input";
 import { AgentsTuning } from "./agents-tuning";
 import { SpendingGroup } from "./budget-fields";
 import type { LimitsProps } from "./limits-editor";
@@ -145,22 +144,6 @@ export function AdvancedSettings({
               checked={tuning.learnFromReviews}
               onChange={(learnFromReviews) => onTuningChange({ ...tuning, learnFromReviews })}
             />
-            <FactoryRow
-              label="Audit command"
-              htmlFor={`${id}-audit`}
-              help="Optional security or dependency scan."
-              hint="Runs in the builder's worktree; a finding fails the security check."
-            >
-              <Input
-                id={`${id}-audit`}
-                value={tuning.auditCommand ?? ""}
-                placeholder="pnpm audit --prod"
-                onChange={(e) =>
-                  onTuningChange({ ...tuning, auditCommand: e.target.value.trim() || null })
-                }
-                className="h-8 font-mono text-[12.5px]"
-              />
-            </FactoryRow>
           </FactoryGroup>
 
           <AgentsTuning

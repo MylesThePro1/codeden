@@ -1,9 +1,12 @@
 import {
+  checkTimeoutMs,
   type FactoryItem,
   type FactoryLoop,
   isFactoryMode,
   type Project,
+  type ProjectCheck,
   type ReviewVerdict,
+  type Session,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import { decideReview } from "./agent-review";
@@ -17,14 +20,20 @@ import type { FactoryPr, PrEvidence } from "./github-port";
 import { inheritedCi } from "./inherited-ci";
 import { stopBeforeAgentTurn } from "./item-budget";
 import { prDecidedOutside, readyForYou } from "./merge";
-import { escalate, failItem, markStuck, runAudit } from "./outcomes";
+import { escalate, failItem, markStuck } from "./outcomes";
 import { changedPaths, clearFailures, isUiFile, withVisionFile } from "./policy";
 import { decidedPr } from "./pr-gone";
+import {
+  checksPassedDetail,
+  projectChecksGate,
+  runProjectChecks,
+  type ProjectChecksResult,
+} from "./project-checks";
 import { joinQueue, leaveQueue } from "./queue";
 import {
   advanceConflicting,
   baseBranchOf,
-  restoreForAudit,
+  restoreForChecks,
   settleConflict,
   trackedHead,
   trackHead,
@@ -38,8 +47,8 @@ import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
 import { mayAutoMerge } from "./trust";
 
-/** Audit results per item and head commit (re-run after a restart is fine). */
-const auditCache = new Map<string, { ok: boolean; detail: string }>();
+/** Project-check results per item, head commit, builder and declared checks (a restart re-runs them). */
+const checksCache = new Map<string, ProjectChecksResult>();
 /** Evidence found per item and head commit (only what was found; misses are looked up again). */
 const evidenceCache = new Map<string, PrEvidence>();
 
@@ -133,32 +142,32 @@ export async function advanceVerifying(
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   const worktree = builder?.worktreePath ?? null;
   const remote = !!builder?.workspace?.backend && builder.workspace.backend !== "local";
-  const auditConfigured = Boolean(loop.tuning.auditCommand);
+  // The project's checks (`.codeden/project.json`, read from the project's own folder) are the
+  // commands the factory runs itself: no factory-only command to keep in step with them. A file
+  // that won't parse fails the gate with why, instead of silently skipping the checks.
+  const gate = projectChecksGate(project.path);
+  const checksConfigured = gate.checks.length > 0 || gate.unreadable !== null;
   const headKey = `${item.id}:${pr.headSha ?? ""}`;
-  const auditKey = JSON.stringify([
-    headKey,
-    builder?.id,
-    builder?.runnerId,
-    loop.tuning.auditCommand,
-  ]);
+  const checksKey = JSON.stringify([headKey, builder?.id, builder?.runnerId, gate.checks]);
   if (!remote)
-    carryAuditOver(item, pr, auditKey, builder?.id, builder?.runnerId, loop.tuning.auditCommand);
-  // The audit runs in the builder's settled worktree: not once cleanup removed it, not while
-  // the builder is mid-turn, and not on a head a rebase is about to replace. Until then it is
-  // pending (still required before a merge), never skipped.
-  const auditable = builder !== undefined && worktreeSettled(builder) && !conflicting;
-  if (auditable && builder && loop.tuning.auditCommand && !auditCache.has(auditKey)) {
-    const command = loop.tuning.auditCommand;
+    carryChecksOver(item, pr, checksKey, builder?.id, builder?.runnerId, gate.checks);
+  // The checks run in the builder's settled worktree: not once cleanup removed it, not while
+  // the builder is mid-turn, and not on a head a rebase is about to replace. Until then they
+  // are pending (still required before a merge), never skipped.
+  const checkable = builder !== undefined && worktreeSettled(builder) && !conflicting;
+  if (checkable && builder && gate.checks.length > 0 && !checksCache.has(checksKey)) {
     if (remote) {
-      const result = await ctx.runnerAudit?.(builder, command, pr.headSha ?? "").catch(() => {
-        ctx.log?.(
-          `Factory audit pending for ${builder.id}. Check the assigned runner and capacity.`,
-        );
-        return null;
-      });
-      if (result) auditCache.set(auditKey, result);
+      const result = await runRemoteChecks(ctx, builder, gate.checks, pr.headSha ?? "").catch(
+        () => {
+          ctx.log?.(
+            `Factory project checks pending for ${builder.id}. Check the assigned runner and capacity.`,
+          );
+          return null;
+        },
+      );
+      if (result) checksCache.set(checksKey, result);
     } else if (worktree) {
-      auditCache.set(auditKey, await runAudit(ctx, command, worktree));
+      checksCache.set(checksKey, await runProjectChecks(ctx.exec, gate.checks, worktree));
     }
   }
   const evidence = await gatherEvidence(ctx, project, item, pr, headKey);
@@ -202,8 +211,13 @@ export async function advanceVerifying(
     reviewOff: item.agentReview === false,
     evidence: evidence.screenshots,
     testOutput: evidence.testOutput,
-    audit: auditConfigured ? (auditCache.get(auditKey) ?? null) : null,
-    auditConfigured,
+    projectChecks: gate.unreadable
+      ? {
+          ok: false,
+          detail: `\`.codeden/project.json\` couldn't be read, so the project's checks can't run: ${gate.unreadable}`,
+        }
+      : (checksCache.get(checksKey) ?? null),
+    projectChecksConfigured: checksConfigured,
     ciTimedOut: !kicking && age >= ctx.ciGraceMs,
     ciAbsent: ci.absent,
     ciWait: ci.wait,
@@ -238,11 +252,11 @@ export async function advanceVerifying(
         (await beforeAgentTurn(current)) ?? advanceConflicting(ctx, project, loop, current, pr)
       );
     }
-    // The audit is due but cleanup removed the builder's worktree: bring it back first.
-    if (auditConfigured && builder?.worktreeRemovedAt && !auditCache.has(auditKey)) {
+    // The project's checks are due but cleanup removed the builder's worktree: bring it back first.
+    if (checksConfigured && builder?.worktreeRemovedAt && !checksCache.has(checksKey)) {
       return (
         (await beforeAgentTurn(current)) ??
-        restoreForAudit(ctx, project, loop, current, builder, pr.headSha)
+        restoreForChecks(ctx, project, loop, current, builder, pr.headSha)
       );
     }
     const review = checks.find((c) => c.name === "review")?.state;
@@ -270,20 +284,35 @@ export async function advanceVerifying(
 
 /**
  * A head the merge queue made with GitHub's update-branch only merged the default branch in:
- * the audit result of the head before it still holds (it ran in the builder's worktree).
+ * the project-checks result of the head before it still holds (it ran in the builder's worktree).
  */
-function carryAuditOver(
+function carryChecksOver(
   item: FactoryItem,
   pr: FactoryPr,
   headKey: string,
   id: string | undefined,
   runnerId: string | null | undefined,
-  command: string | null,
+  checks: readonly ProjectCheck[],
 ): void {
   const prev = trackedHead(item);
   if (!prev || prev === pr.headSha || !item.nudges[`${UPDATE}${prev}`]) return;
-  const was = auditCache.get(JSON.stringify([`${item.id}:${prev}`, id, runnerId, command]));
-  if (was && !auditCache.has(headKey)) auditCache.set(headKey, was);
+  const was = checksCache.get(JSON.stringify([`${item.id}:${prev}`, id, runnerId, checks]));
+  if (was && !checksCache.has(headKey)) checksCache.set(headKey, was);
+}
+
+/** Run the project's checks in a remote builder's checkout, in order, stopping at a failure. */
+async function runRemoteChecks(
+  ctx: FactoryContext,
+  builder: Session,
+  checks: readonly ProjectCheck[],
+  head: string,
+): Promise<ProjectChecksResult | null> {
+  for (const check of checks) {
+    const result = await ctx.runnerChecks?.(builder, check.command, head, checkTimeoutMs(check));
+    if (!result) return null;
+    if (!result.ok) return result;
+  }
+  return { ok: true, detail: checksPassedDetail(checks) };
 }
 
 /** Screenshots (UI changes) and test output (code changes), cached once found. */

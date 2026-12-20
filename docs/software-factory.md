@@ -321,7 +321,7 @@ Strongly recommended as well:
 
 - **CI on pull requests.** CodeDen detects repositories without CI automatically. Add checks when you have a test suite to run on each pull request.
 - **Branch protection** on your default branch that requires those checks.
-- **An audit command** (for example `pnpm audit --prod`) for the security check.
+- **Project checks** in `.codeden/project.json` (for example `["pnpm typecheck", "pnpm test"]`). The factory runs them itself before a merge; add a scan such as `pnpm audit --prod` there when it must gate one.
 - **Protected areas** for anything you never want changed without you.
 - **Auto-merge off** until you trust what the factory ships.
 
@@ -399,8 +399,8 @@ Every check must pass before a pull request is ready to merge. Results are recor
 | **Review** | The independent reviewer approves against the issue, the spec and the vision. Skipped for docs-only changes in the docs pipeline, and for work that reached review while [reviews were off](#turning-reviews-off) ("Review disabled in settings") |
 | **Owner comment** | The repository owner's newest conversation comment on the issue or pull request (CodeDen's own excluded) is not newer than the head commit. A newer one fails the check and escalates the PR to you: a person is still talking about it, so the factory waits for them instead of merging. Unreadable GitHub leaves it pending for the next pass |
 | **Tests** | Test files changed (or the change is only docs or config), and the reviewer agrees the tests the change needs exist. Without a review, a code change must come with test changes |
-| **Test results** | The PR description has a `## Test results` section, or test output was attached with `attach_evidence`. Skipped when no code changed |
-| **Security** | Your `auditCommand`, run in the builder's worktree, passes, and the reviewer raised no security concerns. A concern always blocks, so an approval can't list one; the reviewer's non-blocking **follow-ups** never fail this or any other check (see below). Without a review, only the audit command applies |
+| **Test results** | When the project declares checks in `.codeden/project.json`, CodeDen runs them in the builder's worktree and they are the evidence (a failure names the command and the end of its output, and reaches the builder in its revise round). Otherwise the PR description has a `## Test results` section, or test output was attached with `attach_evidence`. Skipped when no code changed |
+| **Security** | The reviewer raised no security concerns. A concern always blocks, so an approval can't list one; the reviewer's non-blocking **follow-ups** never fail this or any other check (see below). Without a review (docs-only changes, or reviews off), there is no security pass to wait for |
 | **Screenshots** | If UI files changed, screenshots were attached with `attach_evidence` |
 
 **A moved file counts under both paths.** A renamed or copied file counts as changed at its old path as well as its new one, because moving it removes it from the old path. So moving code into `docs/` is a code change, not a docs-only one: it is reviewed, even in the docs pipeline, and needs tests and test results. Moving a UI file elsewhere needs screenshots, and moving code into a vendored or generated folder still counts towards the size.

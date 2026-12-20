@@ -51,9 +51,13 @@ export interface CheckInputs {
   evidence: boolean | null;
   /** Test output attached with `attach_evidence`; null when not looked up. */
   testOutput: boolean | null;
-  /** Result of the configured audit command; null while not run (or not configured). */
-  audit: { ok: boolean; detail: string } | null;
-  auditConfigured: boolean;
+  /**
+   * Result of running the project's checks (`.codeden/project.json` `checks`) in the builder's
+   * worktree; null while not run. Only set when `projectChecksConfigured`.
+   */
+  projectChecks: { ok: boolean; detail: string } | null;
+  /** The project declares checks, so CodeDen runs them itself instead of trusting reported results. */
+  projectChecksConfigured: boolean;
   /**
    * True once CI had its time to start on this head commit (measured from when the factory
    * first saw the head); before that "no checks" counts as not reported yet.
@@ -152,10 +156,6 @@ export function docsOnly(pr: Pick<FactoryPr, "files" | "renamedFrom" | "changedF
   const all = changedPaths(pr);
   if (all.length === 0 || (pr.changedFiles ?? 0) > pr.files.length) return false;
   return all.every(isDocFile);
-}
-
-function lowerFirst(text: string): string {
-  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 /** A comment's first line, short, for a check's detail. */
@@ -339,6 +339,13 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     else if (ci === "fail") set("test_results", "fail", `${evidence}, and it failed`);
     else if (ci === "skipped") set("test_results", "skipped", "A revert, and no CI is configured");
     else set("test_results", "pending", `${evidence}: waiting for it`);
+  } else if (i.projectChecksConfigured) {
+    // The project's checks are the single source of truth: CodeDen ran them itself in the
+    // builder's worktree, so reported results neither pass nor are needed. No code: nothing to run.
+    if (code.length === 0) set("test_results", "skipped", "No code changed");
+    else if (!i.projectChecks) set("test_results", "pending", "Waiting to run the project's checks");
+    else if (i.projectChecks.ok) set("test_results", "pass", i.projectChecks.detail);
+    else set("test_results", "fail", i.projectChecks.detail);
   } else if (hasTestResults(i.pr.body))
     set("test_results", "pass", "Test results in the PR description");
   else if (i.testOutput === true) set("test_results", "pass", "Test output attached");
@@ -352,30 +359,14 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     );
 
   const concerns = i.review?.security.concerns ?? [];
-  if (i.auditConfigured && i.audit && !i.audit.ok)
-    set("security", "fail", `Audit failed: ${i.audit.detail}`);
-  else if (concerns.length > 0) set("security", "fail", `Reviewer: ${concerns.join("; ")}`);
-  else if (!reviewed && !(i.auditConfigured && !i.audit)) {
+  if (concerns.length > 0) set("security", "fail", `Reviewer: ${concerns.join("; ")}`);
+  else if (!reviewed) {
     const why = i.reviewOff
       ? `${REVIEW_OFF_DETAIL}: no reviewer security pass`
       : "Docs-only change";
-    set("security", "pass", i.auditConfigured ? `Audit clean; ${lowerFirst(why)}` : why);
-  } else if ((i.auditConfigured && !i.audit) || !i.review)
-    set(
-      "security",
-      "pending",
-      i.auditConfigured && !i.audit
-        ? "Audit not run yet"
-        : "Waiting for the reviewer's security pass",
-    );
-  else
-    set(
-      "security",
-      "pass",
-      i.auditConfigured
-        ? `Audit clean; ${i.audit?.detail ?? ""}`.trim()
-        : "Reviewer found no security concerns",
-    );
+    set("security", "pass", why);
+  } else if (!i.review) set("security", "pending", "Waiting for the reviewer's security pass");
+  else set("security", "pass", "Reviewer found no security concerns");
 
   const ui = paths.filter(isUiFile);
   if (ui.length === 0) set("ui_evidence", "skipped", "No UI files changed");

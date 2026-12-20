@@ -20,7 +20,7 @@ import { vi } from "vitest";
 import { type Database, openDatabase } from "../../src/db/client";
 import { EventStore } from "../../src/events/store";
 import { ServiceError } from "../../src/services/errors";
-import type { Exec, ExecResult } from "../../src/services/exec";
+import type { Exec, ExecOptions, ExecResult } from "../../src/services/exec";
 import type { RateLimitReading } from "../../src/services/factory/availability";
 import { FactoryService } from "../../src/services/factory/factory-service";
 import type { LedgerTurn } from "../../src/services/factory/item-cost";
@@ -73,8 +73,13 @@ export interface FactoryEnv {
   stopped: string[];
   /** Sessions the factory archived (through `archiveSession`), in order. */
   archived: string[];
-  /** Commands the factory ran (the audit), with their working directory. */
+  /** Commands the factory ran (the project's checks), with their working directory. */
   execs: Array<{ command: string; args: string[]; cwd: string | undefined }>;
+  /**
+   * Scripted exec results, consulted before the default success: a test sets this to make a
+   * project check fail (or pass) by command. Null (the default): every command succeeds.
+   */
+  execImpl: ((command: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>) | null;
   notices: NoticeDraft[];
   spend: { usd: number; tokens: number };
   /** Session filters the budget asked spend for (null: the whole project). */
@@ -144,10 +149,12 @@ export function createFactoryEnv(
   const inbox = new InboxService(db.db, store, () => async () => {});
   const settings = new SettingsStore(join(dir, "settings.json"));
   const execs: FactoryEnv["execs"] = [];
+  let execImpl: FactoryEnv["execImpl"] = null;
   const exec: Exec = async (command, args, opts): Promise<ExecResult> => {
     execs.push({ command, args, cwd: opts?.cwd });
     // Like spawning a real process: a working directory that doesn't exist can't start.
     if (opts?.cwd && !existsSync(opts.cwd)) throw new Error(`spawn ${command} ENOENT`);
+    if (execImpl) return execImpl(command, args, opts);
     return { code: 0, stdout: "", stderr: "", notFound: false, timedOut: false, path: null };
   };
   const projects = new ProjectService({ db: db.db, store, exec, projectsDir: dir });
@@ -201,6 +208,12 @@ export function createFactoryEnv(
     stopped: [],
     archived: [],
     execs,
+    get execImpl() {
+      return execImpl;
+    },
+    set execImpl(impl) {
+      execImpl = impl;
+    },
     notices: [],
     spend: { usd: 0, tokens: 0 },
     spendFilters: [],

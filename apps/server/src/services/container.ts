@@ -19,7 +19,7 @@ import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
-import { runnerAudit } from "./factory/runner-audit";
+import { runnerChecks } from "./factory/runner-checks";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -490,7 +490,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     exec,
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
-    runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
+    runnerChecks: runnerChecks(sessionRepo, runners, sandboxes),
     archiveSession: (id) => worktreeCleanup.archiveFactory(id),
     options: opts.factory,
     log: opts.log,

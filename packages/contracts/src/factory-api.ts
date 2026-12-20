@@ -392,8 +392,11 @@ const FactoryTuningFields = z.object({
   maxChangedFiles: z.int().positive().nullable().default(null),
   /** Wait for CI to report when configured. Reported checks always gate the merge. */
   requireCi: z.boolean().default(true),
-  /** Security/dependency scan run in the builder's worktree (e.g. `pnpm audit --prod`). */
-  auditCommand: z.string().min(1).nullable().default(null),
+  /**
+   * The commands the factory itself runs before a merge are the project's checks
+   * (`.codeden/project.json` `checks`, §9): there is no factory-only command to keep in step
+   * with them. A scan the factory must gate on (e.g. `pnpm audit --prod`) belongs there.
+   */
   /**
    * "Review pull requests" (`factory-reviews.ts`): an independent reviewer agent reviews each pull
    * request, and its approval is a merge check. Off, or with `maxReviewRounds` at 0 (the same,

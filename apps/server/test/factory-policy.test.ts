@@ -68,8 +68,8 @@ function checks(patch: Partial<Parameters<typeof evaluateChecks>[0]> = {}) {
     type: "feature",
     evidence: null,
     testOutput: null,
-    audit: null,
-    auditConfigured: false,
+    projectChecks: null,
+    projectChecksConfigured: false,
     ciTimedOut: true,
     limits,
     tuning: FactoryTuning.parse({}),
@@ -445,9 +445,12 @@ describe("merge checks (§10.1 step 4)", () => {
     ).toEqual(["security"]);
     expect(
       failed(
-        checks({ auditConfigured: true, audit: { ok: false, detail: "1 high vulnerability" } }),
+        checks({
+          projectChecksConfigured: true,
+          projectChecks: { ok: false, detail: "`pnpm test` failed (exit 1): 3 tests failed" },
+        }),
       ),
-    ).toEqual(["security"]);
+    ).toEqual(["test_results"]);
   });
 
   it("escalate changes to protected areas instead of merging", () => {
@@ -462,6 +465,46 @@ describe("merge checks (§10.1 step 4)", () => {
 
   it("accept docs-only changes without tests", () => {
     expect(checks({ pr: pr({ files: ["README.md"] }) }).outcome).toBe("pass");
+  });
+
+  it("run the project's checks as the test evidence when the project declares them", () => {
+    const bare = pr({ body: "Fixes #3" });
+    const state = (r: ReturnType<typeof checks>) =>
+      r.checks.find((c) => c.name === "test_results");
+    // CodeDen ran them and they passed: no reported results needed.
+    expect(
+      state(
+        checks({
+          pr: bare,
+          projectChecksConfigured: true,
+          projectChecks: { ok: true, detail: "Project checks passed: `pnpm test`" },
+        }),
+      ),
+    ).toMatchObject({ state: "pass" });
+    // Not run yet: pending, never a pass.
+    expect(state(checks({ pr: bare, projectChecksConfigured: true }))).toMatchObject({
+      state: "pending",
+      detail: "Waiting to run the project's checks",
+    });
+    // Failed: the reason (which command, its output) is the detail, and security is unaffected.
+    const failedRun = checks({
+      pr: bare,
+      projectChecksConfigured: true,
+      projectChecks: { ok: false, detail: "`pnpm test` failed (exit 1): 3 tests failed" },
+    });
+    expect(state(failedRun)).toMatchObject({ state: "fail" });
+    expect(state(failedRun)?.detail).toContain("3 tests failed");
+    expect(failedRun.checks.find((c) => c.name === "security")?.state).toBe("pass");
+    // No code changed: the checks don't run.
+    expect(
+      state(
+        checks({
+          pr: pr({ files: ["README.md"] }),
+          projectChecksConfigured: true,
+          projectChecks: { ok: false, detail: "would fail" },
+        }),
+      ),
+    ).toMatchObject({ state: "skipped" });
   });
 
   it("need test results for code changes: in the PR description or attached", () => {

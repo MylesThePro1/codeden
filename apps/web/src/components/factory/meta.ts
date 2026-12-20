@@ -336,12 +336,13 @@ export const CHECK_LABEL: Record<MergeCheckName, string> = {
 export const CHECK_HELP: Record<MergeCheckName, string> = {
   ci: "The PR's checks passed on GitHub.",
   tests: "Tests changed with the code, or the change needs none.",
-  test_results: "The PR reports its test results (a Test results section or attached output).",
+  test_results:
+    "CodeDen ran the project's checks from .codeden/project.json, or the PR reports its test results (a Test results section or attached output).",
   review:
     "An independent reviewer session approved it (docs-only changes skip it, and so does work that reached review while reviews were off in the settings).",
   owner_comment:
     "The repository owner's newest comment on the issue or pull request is not newer than the head commit. A newer one waits for them.",
-  security: "The audit command and the reviewer found no concerns.",
+  security: "The reviewer found no security concerns.",
   ui_evidence: "UI changes have screenshots attached.",
   size: "Small enough for the factory.",
   protected_paths: "Touches no protected area from the vision or the limits.",

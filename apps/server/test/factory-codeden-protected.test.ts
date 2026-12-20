@@ -57,8 +57,8 @@ function checksFor(files: string[]) {
     type: "feature",
     evidence: true,
     testOutput: true,
-    audit: null,
-    auditConfigured: false,
+    projectChecks: null,
+    projectChecksConfigured: false,
     ciTimedOut: true,
     limits: FactoryLimits.parse({
       maxConcurrentSessions: 2,
