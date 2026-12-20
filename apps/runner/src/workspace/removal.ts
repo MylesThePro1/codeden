@@ -1,7 +1,8 @@
-import { resolve } from "node:path";
+import { readdir, readFile, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import type { ProjectCleanup, RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { git } from "../git/exec";
+import { git, gitText } from "../git/exec";
 import { checkExpected } from "./recovery";
 import { discardFolder, isManagedWorktreePath } from "./trash";
 import { type WorktreeInfo, worktreeState } from "./worktree-state";
@@ -70,20 +71,31 @@ export async function assertRemovable(
   return info;
 }
 
+/** A path as Git compares it on this platform (case-insensitive on Windows). */
+function comparable(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 /**
- * Drop the registration of a checkout whose folder is gone. `git worktree prune` only drops
- * records whose working tree is missing, so no other checkout is touched, and the branch is
+ * Drop the registration of a checkout whose folder is gone, and only that one: `git worktree
+ * prune` would also drop every other registration whose folder is temporarily missing (an
+ * unmounted drive), so the matching admin entry is removed by name instead. The branch is
  * never deleted (the task can still be restored from it).
  */
 export async function forgetWorktree(repo: string, path: string): Promise<void> {
   const info = await worktreeState(repo, path);
   if (!info.registered || info.state !== "missing" || info.locked) return;
-  await git(repo, ["worktree", "prune", "--expire", "now"]);
-  if ((await worktreeState(repo, path)).registered)
-    throw new CommandError(
-      "remove_failed",
-      `${path} could not be dropped from Git's worktree list`,
-    );
+  const common = await gitText(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const dir = join(common, "worktrees");
+  const target = comparable(path);
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const link = await readFile(join(dir, name, "gitdir"), "utf8").catch(() => null);
+    // The admin entry's gitdir file points at <worktree>/.git.
+    if (!link || comparable(dirname(resolve(link.trim()))) !== target) continue;
+    await rm(join(dir, name), { recursive: true, force: true });
+    return;
+  }
 }
 
 /**
@@ -102,11 +114,12 @@ export async function removeWorkspace(
   const path = resolve(cmd.path);
   const info = await assertRemovable(cmd, home, roots, cleanup);
   const registered = info.state === "registered";
-  const discardedChanges = registered && cmd.force === true && (await isDirty(path));
+  // Changes a release saved into its recovery point are recoverable, not discarded.
+  const saved = cmd.expected?.tree !== undefined;
+  const discardedChanges = registered && cmd.force === true && !saved && (await isDirty(path));
   try {
-    if (registered && info.locked) {
-      await git(cmd.repoPath, ["worktree", "unlock", path]).catch(() => undefined);
-    }
+    // A lock left on a removed or half-removed folder would keep its record forever.
+    if (info.locked) await git(cmd.repoPath, ["worktree", "unlock", path]).catch(() => undefined);
     if (info.state !== "missing") await discardFolder(home, path, log, roots);
   } finally {
     // Also after a failure: if an in-place delete got past `.git`, the record is stale and the

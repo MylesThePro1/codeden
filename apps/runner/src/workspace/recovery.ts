@@ -269,11 +269,7 @@ export async function inspectWorkspace(
   // CodeDen home) must never be read as "the checkout is gone, release it".
   const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
   if (info.state === "missing") {
-    if (info.locked)
-      return blocked(
-        "The checkout is missing but locked. Unlock it with `git worktree unlock` first",
-        "locked",
-      );
+    // A lock on a folder that is gone protects nothing: the removal unlocks and prunes it.
     if (!existsSync(root)) return blocked("CodeDen storage is unavailable", "path");
     return missingCheckout(cmd, result);
   }
@@ -316,7 +312,10 @@ export async function inspectWorkspace(
     releaseReason = verdict.reason ?? verdict.blocker?.message;
   }
   const hazardFound = await hazard(path, cleanup);
-  if (hazardFound && !release) return blocked(hazardFound.message, hazardFound.code);
+  // A release bypasses only the ignored-files refusal: hidden Git state, submodules and
+  // index flags still need inspection first.
+  if (hazardFound && (!release || hazardFound.code !== "ignored_files"))
+    return blocked(hazardFound.message, hazardFound.code);
   if (hazardFound)
     releaseReason = releaseReason
       ? `${releaseReason}; ${hazardFound.message}`
@@ -324,8 +323,14 @@ export async function inspectWorkspace(
   const inspected: Result = { ...result, ...(releaseReason ? { releaseReason } : {}) };
   if (!cmd.reserve) return inspected;
   if (inspected.changes && cmd.reserve !== "save") return inspected;
-  // A release with no recorded branch still pins the head: its commits stay reachable.
+  // No recorded branch means no recovery point to restore changes from: refuse to save
+  // nothing, and pin the head (its commits stay reachable) when there is nothing to save.
   if (!branch) {
+    if (inspected.changes)
+      return blocked(
+        "Branch changed or detached: uncommitted changes exist, but the session recorded no branch to save them on. Commit or stash them, or keep the worktree.",
+        "branch_changed",
+      );
     await pin(repo, id, head);
     return inspected;
   }
@@ -357,10 +362,11 @@ export async function checkExpected(
     (await gitText(path, ["rev-parse", "HEAD"])) !== r.head
   )
     throw changed("The checkout changed during release");
-  // A release already recorded and pinned what it deletes; other removals still refuse
-  // ignored files they can't account for.
-  const hazardFound = release ? null : await hazard(path, cleanup);
-  if (hazardFound) throw refuse(hazardFound.message);
+  // A release already recorded and pinned the ignored files it deletes; any other hidden
+  // state still refuses, as it does without a release.
+  const hazardFound = await hazard(path, cleanup);
+  if (hazardFound && !(release && hazardFound.code === "ignored_files"))
+    throw refuse(hazardFound.message);
   if (r.tree) {
     if ((await gitText(path, ["write-tree"])) !== r.index || (await snapshotTree(path)) !== r.tree)
       throw changed("Changes were made while saving");
