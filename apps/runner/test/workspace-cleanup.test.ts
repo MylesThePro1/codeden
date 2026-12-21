@@ -202,6 +202,27 @@ describe("ignored files before removal", () => {
     expect(result.blockerCode).toBe("ignored_files");
   });
 
+  it("only treats a whole ignored build folder as disposable, never a file inside a tracked one", async () => {
+    const { repo, home, ctx } = setup(undefined, "build/\ndist/\n");
+    // build/ holds a tracked file, so git lists its ignored files one by one instead of the folder.
+    write(repo, "build/tracked.txt", "committed\n");
+    sh(repo, "add", "-f", "build/tracked.txt");
+    sh(repo, "commit", "-q", "-m", "tracked build file");
+
+    const wt = await prepareWorkspace(prepare("sess-build", repo), ctx);
+    write(wt.cwd, "build/local.json", "the only copy");
+    write(wt.cwd, "dist/bundle.js", "x");
+
+    const classified = await classifyIgnored(wt.cwd, []);
+    expect(classified.known).toContain("dist/");
+    expect(classified.unknown).toContain("build/local.json");
+
+    const result = await inspectWorkspace(inspect(repo, wt.cwd, wt.branch), home, [], cleanup());
+    expect(result.blockerCode).toBe("ignored_files");
+    expect(result.blocker).toContain("build/local.json");
+    expect(result.blocker).not.toContain("dist/");
+  });
+
   it("deletes only ignored entries a disposable glob matches, never a tracked file", async () => {
     const { repo, home, ctx } = setup(
       { cleanup: { disposable: ["cache/**", "tracked.txt"] } },

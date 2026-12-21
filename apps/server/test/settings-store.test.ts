@@ -153,6 +153,36 @@ describe("SettingsStore with a broken settings.json", () => {
   });
 });
 
+describe("worktree cleanup policy v2", () => {
+  it("keeps the person's cleanup settings and only stamps the policy", () => {
+    writeFileSync(file, JSON.stringify({ worktrees: { cleanup: false, afterDays: 30 } }));
+    const store = new SettingsStore(file);
+    expect(store.get().worktrees).toMatchObject({ policy: 2, cleanup: false, afterDays: 30 });
+    expect(onDisk().worktrees).toMatchObject({ policy: 2, cleanup: false, afterDays: 30 });
+    // And the next start keeps them too: the policy is now in the file.
+    expect(new SettingsStore(file).get().worktrees).toMatchObject({
+      cleanup: false,
+      afterDays: 30,
+    });
+  });
+
+  it("fills a file from before the policy with what was in effect (on, 7 days)", () => {
+    writeFileSync(file, JSON.stringify({ worktrees: {} }));
+    expect(new SettingsStore(file).get().worktrees).toMatchObject({ cleanup: true, afterDays: 7 });
+    writeFileSync(file, JSON.stringify({ worktrees: { cleanup: false } }));
+    expect(new SettingsStore(file).get().worktrees).toMatchObject({ cleanup: false, afterDays: 7 });
+    writeFileSync(file, JSON.stringify({ worktrees: { afterDays: 3 } }));
+    expect(new SettingsStore(file).get().worktrees).toMatchObject({ cleanup: true, afterDays: 3 });
+  });
+
+  it("leaves a file the policy already wrote as it is", () => {
+    writeFileSync(file, JSON.stringify(Settings.parse({ worktrees: { afterDays: 1 } })));
+    const before = readFileSync(file, "utf8");
+    new SettingsStore(file);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+});
+
 describe("telling the user about a reset", () => {
   it("raises one inbox item that says where the old file is, and warns on stderr", () => {
     writeFileSync(file, SYNTAX_ERROR);
