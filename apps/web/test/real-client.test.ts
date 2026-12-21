@@ -119,6 +119,41 @@ describe("RealtimeSocket", () => {
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
+  it("heartbeats after hello and closes a half-open socket that stops answering", () => {
+    const socket = new RealtimeSocket("ws://x/ws");
+    const states: string[] = [];
+    socket.onState((s) => states.push(s));
+    socket.subscribe(0, () => {});
+    const ws = FakeSocket.instances[0];
+    if (!ws) throw new Error("no socket");
+    ws.open();
+    ws.push({ type: "hello", protocolVersion: 1, serverVersion: "test", seq: 0 });
+    expect(states).toContain("open");
+    ws.sent = [];
+
+    // A healthy idle socket is pinged (the server answers `pong`), so silence is detectable.
+    vi.advanceTimersByTime(31_000);
+    const ping = ws.sent.find(
+      (m): m is { type: string; id: string } =>
+        typeof m === "object" && m !== null && (m as { type?: unknown }).type === "ping",
+    );
+    expect(ping).toBeDefined();
+    if (!ping) throw new Error("no ping");
+    ws.push({ type: "pong", id: ping.id });
+    vi.advanceTimersByTime(31_000);
+    expect(ws.readyState).toBe(1);
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    // Half-open (no FIN/RST, no messages): unanswered pings must close the socket so the
+    // existing backoff reconnect + resubscribe runs instead of showing stale "open" state.
+    vi.advanceTimersByTime(60_000);
+    expect(ws.readyState).toBe(3);
+    ws.drop();
+    vi.advanceTimersByTime(600);
+    expect(FakeSocket.instances[1]).toBeDefined();
+    expect(states).toContain("closed");
+  });
+
   it("keeps a successor socket's greeting timer when the old socket finally closes", () => {
     const socket = new RealtimeSocket("ws://x/ws");
     const unsubscribe = socket.subscribe(0, () => {});
