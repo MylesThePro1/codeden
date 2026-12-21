@@ -4,7 +4,7 @@ import { CommandError } from "../errors";
 import { git } from "../git/exec";
 import { currentBranch } from "../git/ops";
 import { isManagedWorktreePath } from "./trash";
-import { listWorktrees, worktreeState } from "./worktree-state";
+import { forgetWorktree, listWorktrees, worktreeState } from "./worktree-state";
 
 export interface ReusedWorktree {
   cwd: string;
@@ -43,14 +43,9 @@ export async function reuseBranchWorktree(
   if (sameWorktreePath(existing, target)) return { cwd: target, branch, created: false };
   const info = await worktreeState(repo, existing);
   if (info.state === "missing") {
-    // A stale record (its folder is gone) reserves the branch for nothing: prune it, then
-    // the caller creates the worktree. Git keeps locked records, so say why it stays.
-    if (info.locked)
-      throw new CommandError(
-        "worktree_locked",
-        `The branch ${branch} is held by a stale, locked worktree record at ${existing}. Unlock it (git worktree unlock "${existing}") or choose another branch.`,
-      );
-    await git(repo, ["worktree", "prune", "--expire=now"]);
+    // A stale record (its folder is gone) reserves the branch for nothing: drop only that
+    // record (a lock on a missing folder goes with it), then the caller creates the worktree.
+    await forgetWorktree(repo, existing);
     return null;
   }
   if (!isManagedWorktreePath(ctx.home, existing, ctx.roots)) {

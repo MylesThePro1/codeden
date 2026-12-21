@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
+import type { BrowserCommandHandlers } from "../browser/handlers";
 import { CommandError } from "../errors";
 import { type StopBuildDaemonsOptions, stopBuildDaemons } from "../process/build-daemons";
 import { cutOffByStop } from "../process/cut-off";
@@ -136,11 +137,38 @@ export interface RemoveContext {
   roots?: readonly string[];
   supervisor: Pick<ProcessSupervisor, "killUnder" | "runShell">;
   terminals: Pick<TerminalHost, "closeUnder">;
+  /** The sessions' browser contexts, closed with a release (they hold the folder too). */
+  browser?: Pick<BrowserCommandHandlers, "has" | "closeSession">;
   log?: (message: string) => void;
   /** Reads the process table and ends process trees (tests). */
   processes?: Pick<EndProcessesOptions, "table" | "kill">;
   /** Takes down Compose projects started in the worktree (#704); null: never (sandboxes, tests). */
   docker?: DockerCli | null;
+}
+
+/**
+ * Close what holds a worktree without removing it: its terminals, the sessions' browser
+ * contexts, and the processes the runner supervises under it. Counts what was closed, so the
+ * owner is told exactly that instead of a bare "in use".
+ */
+export async function freeWorkspace(
+  path: string,
+  sessionIds: readonly string[],
+  ctx: {
+    terminals: Pick<TerminalHost, "closeUnder">;
+    browser?: Pick<BrowserCommandHandlers, "has" | "closeSession">;
+    supervisor: Pick<ProcessSupervisor, "killUnder">;
+  },
+): Promise<{ terminals: number; browsers: number }> {
+  const terminals = await ctx.terminals.closeUnder(path);
+  let browsers = 0;
+  for (const id of sessionIds) {
+    if (!ctx.browser?.has?.(id)) continue;
+    await ctx.browser.closeSession(id);
+    browsers++;
+  }
+  await ctx.supervisor.killUnder(path);
+  return { terminals, browsers };
 }
 
 /**
@@ -161,8 +189,7 @@ export async function removeWithLeftovers(
   if (error) ctx.log?.(`cleanup: ${error}`);
   const cleanup = cleanupOf(config);
   const info = await assertRemovable(cmd, ctx.home, ctx.roots, cleanup);
-  await ctx.terminals.closeUnder(cmd.path);
-  await ctx.supervisor.killUnder(cmd.path);
+  await freeWorkspace(cmd.path, cmd.users ?? [], ctx);
   if (info.state !== "missing") {
     if (ctx.docker !== null && (await hasComposeFile(cmd.path))) {
       const { docker, log } = ctx;

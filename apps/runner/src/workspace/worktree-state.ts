@@ -1,6 +1,6 @@
-import { lstat, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
-import { gitText } from "../git/exec";
+import { lstat, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { git, gitText } from "../git/exec";
 import { isInside } from "../util/paths";
 
 /**
@@ -33,9 +33,32 @@ export interface ListedWorktree {
   locked: boolean;
 }
 
+/**
+ * A path as Git compares it: the real path of its longest existing prefix, with the rest
+ * appended. A checkout gone from under a linked home still matches the resolved path Git
+ * wrote into its admin entry (#437), where a plain `realpath` of the whole path would fail and
+ * fall back to the caller's spelling.
+ */
 async function canonical(path: string): Promise<string> {
-  const real = await realpath(path).catch(() => resolve(path));
-  return process.platform === "win32" ? real.toLowerCase() : real;
+  const resolved = resolve(path);
+  const tail: string[] = [];
+  let current = resolved;
+  for (;;) {
+    const real = await realpath(current).catch(() => null);
+    if (real) {
+      const full = tail.length ? join(real, ...tail.reverse()) : real;
+      return process.platform === "win32" ? full.toLowerCase() : full;
+    }
+    const parent = dirname(current);
+    if (parent === current) return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    tail.push(basename(current));
+    current = parent;
+  }
+}
+
+/** Whether two spellings name the same path (links and case resolved). */
+async function samePath(a: string, b: string): Promise<boolean> {
+  return (await canonical(a)) === (await canonical(b));
 }
 
 /**
@@ -88,4 +111,67 @@ export async function worktreeState(repo: string, path: string): Promise<Worktre
   const dotGit = await lstat(resolve(path, ".git")).catch(() => undefined);
   if (!dotGit) return { state: "orphan", ...info };
   return { state: dotGit.isFile() && registered ? "registered" : "foreign", ...info };
+}
+
+/**
+ * The admin directory Git keeps for `path`, matched by the resolved spelling Git wrote into
+ * its `gitdir` file: the only record this path owns, never another worktree's.
+ */
+export async function adminEntryOf(repo: string, path: string): Promise<string | null> {
+  const common = await gitText(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const dir = join(common, "worktrees");
+  const target = await canonical(path);
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const link = await readFile(join(dir, name, "gitdir"), "utf8").catch(() => null);
+    // The admin entry's gitdir file points at <worktree>/.git.
+    if (!link || (await canonical(dirname(resolve(link.trim())))) !== target) continue;
+    return join(dir, name);
+  }
+  return null;
+}
+
+/**
+ * Drop the registration of a checkout that is no longer usable (its folder is gone, or what
+ * is left is not a worktree), and only that one: `git worktree prune` would also drop every
+ * other registration whose folder is temporarily missing (an unmounted drive), so the
+ * matching admin entry is removed by name instead. A lock on a missing folder protects
+ * nothing, so it goes with it; a lock on a folder that still exists is the owner's and stays.
+ * The branch is never deleted.
+ */
+export async function forgetWorktree(repo: string, path: string): Promise<void> {
+  const info = await worktreeState(repo, path);
+  if (!info.registered || (info.state !== "missing" && info.state !== "orphan")) return;
+  if (info.locked) {
+    if (info.state !== "missing") return;
+    await git(repo, ["worktree", "unlock", path]).catch(() => undefined);
+  }
+  const entry = await adminEntryOf(repo, path);
+  if (entry) await rm(entry, { recursive: true, force: true });
+}
+
+/**
+ * Verify a checkout before anything is removed: prune only this path's own stale nested
+ * registration (never another worktree's, which may just be on an unmounted drive), and let
+ * Git repair a linked checkout whose administrative link broke (a moved repository or
+ * folder). A live nested worktree still blocks; nothing outside this path is touched.
+ */
+export async function repairWorktree(repo: string, path: string): Promise<WorktreeInfo> {
+  let info = await worktreeState(repo, path);
+  // Several stale registrations can lie inside one folder: forget each, one at a time, and
+  // stop as soon as the next one is live (or is the repository itself).
+  while (info.containsOther && info.nestedPath && !(await samePath(info.nestedPath, repo))) {
+    const nested = info.nestedPath;
+    await forgetWorktree(repo, nested);
+    info = await worktreeState(repo, path);
+    if (info.nestedPath === nested) break;
+  }
+  if (info.state === "foreign" && !info.containsOther) {
+    const dotGit = await lstat(resolve(path, ".git")).catch(() => undefined);
+    // Only a linked checkout (.git file): a main checkout is another repository, never ours.
+    if (dotGit?.isFile()) {
+      await git(repo, ["worktree", "repair", path], { timeoutMs: 120_000 }).catch(() => undefined);
+      info = await worktreeState(repo, path);
+    }
+  }
+  return info;
 }

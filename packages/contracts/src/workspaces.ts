@@ -101,6 +101,28 @@ export const WorkspaceStarting = z.object({
   stalled: z.boolean().optional(),
 });
 export type WorkspaceStarting = z.infer<typeof WorkspaceStarting>;
+/**
+ * Why a worktree removal failed, so the owner gets one safe action for it:
+ * - `ignored_files`: only known build output is in the way; Release anyway deletes it.
+ * - `uncommitted_changes`: tracked changes; Save & release keeps them in a recovery point.
+ * - `unpushed_commits`: local commits not on origin; Push & release pushes the branch first.
+ * - `in_use`: a terminal, browser or process holds it; close them and retry.
+ * - `checkout`: nested, locked or unverified; repair and retry (a live lock needs a release).
+ * - `missing`: only Git's record is left; prune it and keep the branch.
+ * - `timeout`: the runner didn't answer in time; retry now or cancel.
+ * - `git_state`: hidden Git state or submodules need inspection before anything else.
+ */
+export const WorktreeRemovalBlocker = z.enum([
+  "ignored_files",
+  "uncommitted_changes",
+  "unpushed_commits",
+  "in_use",
+  "checkout",
+  "missing",
+  "timeout",
+  "git_state",
+]);
+export type WorktreeRemovalBlocker = z.infer<typeof WorktreeRemovalBlocker>;
 /** Durable ownership, release intent and recovery data on the session event. */
 export const WorkspaceState = z.object({
   /** Timeout is per sign-in attempt, independent of runner age. */
@@ -143,6 +165,8 @@ export const WorkspaceState = z.object({
       kept: z.string().optional(),
       /** A retry can't clear this (a branch with unpushed work, unknown ignored files): act. */
       permanent: z.boolean().optional(),
+      /** The failure class, for the one action the owner is offered. */
+      blocker: WorktreeRemovalBlocker.optional(),
     })
     .optional(),
   /** Admission refused before a provider received the request. */
@@ -203,6 +227,11 @@ export const WorkspaceInspection = z.object({
    */
   releaseReason: z.string().optional(),
   changes: z.boolean(),
+  /**
+   * Tracked files have uncommitted changes (untracked files alone don't count). A drift
+   * refusal then offers saving the changes, not pushing the branch. Absent from older runners.
+   */
+  trackedChanges: z.boolean().optional(),
   bytes: z.number().nonnegative(),
   head: Sha.nullable(),
   branch: z.string().nullable(),
@@ -308,6 +337,10 @@ export const WorkspaceAction = z.object({
     "retire",
     "pause",
     "wake",
+    /** Push the session's branch, then release the worktree (safe: the branch stays). */
+    "push",
+    /** Close the worktree's terminals and browser and end its processes, then retry. */
+    "close-tools",
   ]),
 });
 export type WorkspaceAction = z.infer<typeof WorkspaceAction>;

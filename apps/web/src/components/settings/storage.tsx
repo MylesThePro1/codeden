@@ -29,6 +29,8 @@ const titles = {
   wake: "Resume",
   pause: "Pause",
   restore: "Restore",
+  push: "Push and release",
+  "close-tools": "Close tools and retry",
 };
 const reasons = {
   "return-box":
@@ -46,6 +48,9 @@ const reasons = {
   finish: "Stop the session and release its clean checkout. The conversation stays available.",
   pin: "Keep this workspace until unpinned.",
   unpin: "Apply the retention policy to this workspace.",
+  push: "Push the session's branch to origin, then release the worktree. The branch stays.",
+  "close-tools":
+    "Close the worktree's terminals and browser and end its processes, then retry the removal.",
 };
 type Action = WorkspaceAction["action"];
 type Plan = { action: Action; rows: StorageRow[] };

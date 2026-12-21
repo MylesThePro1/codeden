@@ -37,9 +37,8 @@ const opencode = provider("opencode", [
 
 describe("free-models policy", () => {
   it("builds the allowlist from the live catalog, only explicitly free models", () => {
-    // Both free entries are offered: muse-ember-1.1-free is back in the catalog.
+    // muse-ember-1.1-free is listed free but retired (known dead), so it is left out.
     expect(freeModels([opencode]).map((m) => m.model.id)).toEqual([
-      "opencode-go/muse-ember-1.1-free",
       "opencode-go/subq-savant-1.4-free",
     ]);
     expect(hasFreeModel([opencode], "opencode")).toBe(true);
@@ -63,7 +62,7 @@ describe("free-models policy", () => {
     expect(choice).toMatchObject({
       ok: true,
       provider: "opencode",
-      model: "opencode-go/muse-ember-1.1-free",
+      model: "opencode-go/subq-savant-1.4-free",
       fellBack: true,
     });
     expect(choice.ok && choice.model).not.toBe("opencode-go/muse-ember-1.1");
@@ -125,5 +124,48 @@ describe("free-models policy", () => {
       ok: true,
       model: "opencode-go/b-free",
     });
+  });
+});
+
+describe("free-models fallback while OpenCode Go is active", () => {
+  const goActive = provider("opencode", [
+    { id: "opencode/deepseek-v4.1-flash-free", free: true, isDefault: true, unavailable: true },
+    { id: "opencode/subq-savant-1.4-free", free: true, unavailable: true },
+    { id: "opencode-go/iceman-contributor-free", free: true },
+    { id: "opencode-go/subq-savant-1.4-free", free: true },
+  ]);
+
+  it("moves a refused Zen model to its OpenCode Go twin", () => {
+    expect(
+      nextFreeModel([goActive], { provider: "opencode", model: "opencode/subq-savant-1.4-free" }),
+    ).toMatchObject({ ok: true, model: "opencode-go/subq-savant-1.4-free", fellBack: true });
+  });
+
+  it("never falls back to an unavailable Zen default", () => {
+    expect(
+      nextFreeModel([goActive], {
+        provider: "opencode",
+        model: "opencode/deepseek-v4.1-flash-free",
+      }),
+    ).toMatchObject({ ok: true, model: "opencode-go/iceman-contributor-free", fellBack: true });
+    expect(nextFreeModel([goActive], { provider: "opencode" })).toMatchObject({
+      ok: true,
+      model: "opencode-go/iceman-contributor-free",
+    });
+  });
+
+  it("lets only OpenCode Go's free models run on Pi", () => {
+    const free = (id: string) => ({ id, free: true });
+    expect(freeModelBlockReason(free("opencode-go/subq-savant-1.4-free"), "pi")).toBeNull();
+    expect(freeModelBlockReason(free("opencode/deepseek-v4.1-flash-free"), "pi")).toMatch(
+      /only OpenCode Go/,
+    );
+    expect(freeModelBlockReason(free("openrouter/some-free-model"), "pi")).toMatch(
+      /only OpenCode Go/,
+    );
+    expect(freeModelBlockReason(free("no-provider"), "pi")).toMatch(/only OpenCode Go/);
+    expect(
+      freeModelBlockReason({ id: "opencode-go/muse-spark-1.3-contributor", free: false }, "pi"),
+    ).toMatch(/paid/);
   });
 });

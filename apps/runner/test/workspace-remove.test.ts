@@ -1,5 +1,14 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
@@ -146,6 +155,32 @@ describe("workspace.remove", () => {
     await expect(removeWorkspace(remove(repo, wt.cwd), home)).resolves.toEqual({ removed: true });
     expect(existsSync(wt.cwd)).toBe(false);
     expect(sh(repo, "branch", "--list", wt.branch ?? "")).toContain(wt.branch);
+  });
+
+  it("drops the registration Git resolved through a folder link (#437)", async () => {
+    const { repo, home, ctx } = setup();
+    // A link at/above the home is deliberately allowed; Git writes the resolved path into
+    // its admin gitdir file while CodeDen keeps the spelling it was given.
+    const linkedHome = `${home}-link`;
+    symlinkSync(home, linkedHome, process.platform === "win32" ? "junction" : "dir");
+    try {
+      const wt = await prepareWorkspace(prepare("sess-linked-home", repo), {
+        ...ctx,
+        home: linkedHome,
+      });
+      expect(wt.cwd.startsWith(linkedHome)).toBe(true);
+
+      await expect(removeWorkspace(remove(repo, wt.cwd), linkedHome)).resolves.toEqual({
+        removed: true,
+      });
+      expect(existsSync(wt.cwd)).toBe(false);
+      // Git's own record went too: it is neither listed nor left as a prunable entry.
+      expect(listed(repo).replace(/\\/g, "/").toLowerCase()).not.toContain("sess-linked-home");
+      expect(sh(repo, "branch", "--list", wt.branch ?? "")).toContain(wt.branch);
+    } finally {
+      if (process.platform === "win32") rmdirSync(linkedHome);
+      else unlinkSync(linkedHome);
+    }
   });
 
   it("never deletes a folder outside <home>/wt/<project>/<session> that isn't a worktree", async () => {

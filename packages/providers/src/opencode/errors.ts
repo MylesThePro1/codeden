@@ -14,6 +14,17 @@ const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
 const ENDPOINT_DOWN = /endpoint (?:is )?unavailable/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
+/**
+ * OpenCode's error when a Zen (`opencode/`) model is asked for while the account's OpenCode Go
+ * subscription is active: no Zen model runs until Go ends, so retrying the same model never
+ * works. It is an unavailable endpoint for that model, and the session moves to another.
+ */
+export const GO_ACTIVE_CODE = "opencode_provider_go_active";
+
+/** The CodeDen error code of an OpenCode error type (`provider.go_active` → `opencode_provider_go_active`). */
+export function openCodeErrorCode(type: string): string {
+  return `opencode_${type.replace(/[^a-z0-9]+/gi, "_")}`;
+}
 /** OpenCode's error type when it has no usable model for the session. */
 const NO_ROUTE = "provider.no-route";
 /** OpenCode's plain "the session's folder doesn't list this model" message. */
@@ -33,6 +44,9 @@ export function classifyOpenCodeError(
   if (!error) return { kind: "fatal" };
   // A model, variant or provider OpenCode can't use ("Model unavailable: x/y"): config, not load.
   if (error.type === NO_ROUTE) return { kind: "fatal" };
+  if (error.type && openCodeErrorCode(error.type) === GO_ACTIVE_CODE) {
+    return { kind: "endpoint_unavailable" };
+  }
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
   // A 403 denying this key access to the model is not a missing sign-in (#62): signing
@@ -93,7 +107,7 @@ export function failure(error: OcError | undefined): TurnOutcome {
   const accessDenied = error !== undefined && isAccessDenied(status, `${error.type} ${raw}`);
   return {
     type: "failed",
-    code: error?.type ? `opencode_${error.type.replace(/[^a-z0-9]+/gi, "_")}` : "turn_failed",
+    code: error?.type ? openCodeErrorCode(error.type) : "turn_failed",
     message:
       error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(raw)
         ? `${message}. OpenCode doesn't list it for this session: set its provider in your global OpenCode config or in the project's opencode.json (a file that isn't valid JSON is left out), then use Refresh models in the model picker`

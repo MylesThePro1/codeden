@@ -16,6 +16,7 @@ import {
 import { BackendError } from "../../execution/backend";
 import { BOX_BACKUP_LIMIT } from "../../execution/box-backups";
 import { linkedComponent, resolveWorktrees } from "../../paths";
+import { errorMessage } from "../errors";
 import { runnerForSession } from "../runner-port";
 import { eachLimit, free, inventory, isAborted, type StorageMeter } from "./storage-meter";
 import type { WorktreeCleanup, WorktreeCleanupDeps } from "./worktree-cleanup";
@@ -798,6 +799,50 @@ export class StorageService {
       return ok("Restored saved revision");
     }
     if (this.cleanup.protectedBy(s)) return fail("Pinned or in use");
+    if (action === "push") {
+      // The branch may be detached at its tip: push HEAD to the recorded branch, then release.
+      if (!s.branch) return fail("The session has no branch to push");
+      const runner = runnerForSession(this.deps, id);
+      if (!runner.isConnected()) return fail("Runner offline");
+      try {
+        await runner.request(
+          { name: "git.push", cwd: s.worktreePath, branch: s.branch },
+          5 * 60_000,
+        );
+      } catch (error) {
+        return fail(`Could not push ${s.branch}: ${errorMessage(error)}`);
+      }
+      const result = await this.cleanup.removeWorktree(id, { force: false, manual: true });
+      return result.status === "removed"
+        ? ok(`Pushed ${s.branch}. Workspace released; the branch stays.`)
+        : fail(result.message ?? `Pushed ${s.branch}, but the workspace was kept`);
+    }
+    if (action === "close-tools") {
+      const runner = runnerForSession(this.deps, id);
+      if (!runner.isConnected()) return fail("Runner offline");
+      let closed: { terminals: number; browsers: number };
+      try {
+        closed = await runner.request({
+          name: "workspace.tools",
+          path: s.worktreePath,
+          sessionIds: repo.inFolder(s.worktreePath).map((u) => u.id),
+        });
+      } catch (error) {
+        return fail(`Could not close the worktree's tools: ${errorMessage(error)}`);
+      }
+      const result = await this.cleanup.removeWorktree(id, { force: false, manual: true });
+      const what = [
+        closed.terminals > 0
+          ? `${closed.terminals} terminal${closed.terminals === 1 ? "" : "s"}`
+          : "",
+        closed.browsers > 0 ? "the browser" : "",
+      ]
+        .filter(Boolean)
+        .join(" and ");
+      if (result.status === "removed")
+        return ok(`${what ? `Closed ${what}. ` : ""}Workspace released.`);
+      return fail(result.message ?? "Tools closed, but the workspace could not be released");
+    }
     if (action === "retire") {
       const r = s.workspace?.recovery;
       const project = projects.get(s.projectId);
