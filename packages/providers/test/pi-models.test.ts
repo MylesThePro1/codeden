@@ -3,6 +3,7 @@ import { mcpTarget } from "../src/pi/items";
 import {
   effortsOf,
   fallbackPiModels,
+  freeStatusOf,
   modelId,
   modelInfoFromPi,
   piModelList,
@@ -83,5 +84,16 @@ describe("Pi models", () => {
       tool: "create_issue",
     });
     expect(mcpTarget("bash", ["codeden"])).toBeUndefined();
+  });
+
+  it("reads free status from Pi's price, and leaves it unknown without one", () => {
+    const go = { id: "subq-savant-1.4-free", provider: "opencode-go" };
+    expect(freeStatusOf({ cost: { input: 0, output: 0, cacheRead: 0 } })).toBe(true);
+    expect(freeStatusOf({ cost: { input: 0.1, output: 0.2 } })).toBe(false);
+    expect(freeStatusOf({ cost: { output: 0.2 } })).toBe(false);
+    expect(freeStatusOf({})).toBeUndefined();
+    expect(freeStatusOf({ cost: { cacheRead: 0 } })).toBeUndefined();
+    expect(modelInfoFromPi({ ...go, cost: { input: 0, output: 0 } }).free).toBe(true);
+    expect(modelInfoFromPi(go)).not.toHaveProperty("free");
   });
 });

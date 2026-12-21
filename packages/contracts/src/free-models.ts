@@ -24,6 +24,15 @@ export const FREE_MODEL_SUBPROVIDERS: readonly string[] = ["opencode", "opencode
 /** The provider id that serves OpenCode and OpenCode Go models. */
 export const OPENCODE_PROVIDER_ID = "opencode";
 
+/** The Pi provider id: it reaches OpenCode Go over its API with the user's Go key. */
+export const PI_PROVIDER_ID = "pi";
+
+/**
+ * Pi's sub-providers whose free models may run. OpenCode Go only: Zen's free tier refuses every
+ * client but OpenCode itself, and Pi's other providers are outside the free-models directive.
+ */
+export const PI_FREE_MODEL_SUBPROVIDERS: readonly string[] = ["opencode-go"];
+
 /**
  * Models known to be dead right now, hidden from selection with this reason until they return.
  * Kept as the model id's tail (the part after a provider prefix) so both `muse-ember-1.1-free`
@@ -31,6 +40,10 @@ export const OPENCODE_PROVIDER_ID = "opencode";
  * removed from here (or its entry stops matching), so this is a temporary list, not a ban.
  */
 export const KNOWN_DEAD_MODELS: readonly { id: string; reason: string }[] = [
+  {
+    id: "muse-ember-1.1-free",
+    reason: "OpenCode Go retired its free tier (410 ModelDeprecated); muse-ember-1.1 is paid",
+  },
   {
     id: "deepseek-v4.1-flash-fast",
     reason: "its endpoint is not answering right now; it will be offered again once it returns",
@@ -67,8 +80,8 @@ export function isFreeModel(model: Pick<ModelInfo, "free"> | null | undefined): 
 
 /**
  * Why `model` may not run under the free-models-only directive, or null when it may. Never
- * guesses: an unstated free status blocks, and so does a known-dead model. The OpenCode
- * sub-provider check applies to OpenCode models only, since only it has sub-providers.
+ * guesses: an unstated free status blocks, and so does a known-dead model. The sub-provider
+ * checks apply to the providers that serve several (OpenCode, and Pi).
  */
 export function freeModelBlockReason(
   model: Pick<ModelInfo, "id" | "free"> | null | undefined,
@@ -83,6 +96,11 @@ export function freeModelBlockReason(
     const sub = subProviderOf(model.id);
     if (sub && !FREE_MODEL_SUBPROVIDERS.includes(sub))
       return `only OpenCode and OpenCode Go free models may run, not ${sub}`;
+  }
+  if (providerId === PI_PROVIDER_ID) {
+    const sub = subProviderOf(model.id);
+    if (!sub || !PI_FREE_MODEL_SUBPROVIDERS.includes(sub))
+      return `only OpenCode Go free models may run on Pi, not ${sub ?? model.id}`;
   }
   return null;
 }
