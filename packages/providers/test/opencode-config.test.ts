@@ -195,6 +195,54 @@ describe("OpenCode config", () => {
     expect(HIDDEN_ENV_VARS).toContain("OPENCODE_SERVER_PASSWORD");
   });
 
+  it("the guard plugin refuses OpenCode's own session and worktree tools, direct or in Code Mode", async () => {
+    const mod = await import(
+      `data:text/javascript;base64,${Buffer.from(guardPluginSource()).toString("base64")}`
+    );
+    type ToolEvent = {
+      tool: string;
+      input?: { code?: string };
+      info?: { name?: string; options?: { namespace?: string } };
+    };
+    let hook: ((e: ToolEvent) => void) | undefined;
+    await mod.default.setup({
+      shell: { hook: async () => {} },
+      tool: {
+        hook: async (name: string, fn: typeof hook) => {
+          if (name === "execute.before") hook = fn;
+        },
+      },
+    });
+    const run = (e: ToolEvent) => () => hook?.(e);
+    // Code Mode's nested call, as OpenCode 2.6.6 reports it.
+    const nested = (name: string) => ({
+      tool: `opencode_${name}`,
+      info: { name, options: { namespace: "opencode" } },
+    });
+    expect(run(nested("worktree_create"))).toThrow(/codeden_start_session/);
+    expect(run(nested("worktree_remove"))).toThrow();
+    expect(run({ tool: "opencode_session_create" })).toThrow();
+    expect(
+      run({ tool: "create", info: { name: "create", options: { namespace: "opencode.session" } } }),
+    ).toThrow();
+    expect(
+      run({
+        tool: "execute",
+        input: { code: 'return await tools.opencode.session.create({ title: "x" });' },
+      }),
+    ).toThrow();
+    expect(
+      run({ tool: "execute", input: { code: "await tools.opencode.worktree_create({})" } }),
+    ).toThrow();
+    // Reading stays allowed, and so are CodeDen's own tools and everything else.
+    expect(run(nested("worktree_list"))).not.toThrow();
+    expect(
+      run({ tool: "execute", input: { code: "return await tools.opencode.models({})" } }),
+    ).not.toThrow();
+    expect(run({ tool: "codeden_start_session" })).not.toThrow();
+    expect(run({ tool: "shell" })).not.toThrow();
+  });
+
   it("finds the native binary behind npm's .cmd shim and the installer folders", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "codeden-oc-shim-"));
     const shim = path.join(dir, "opencode.cmd");

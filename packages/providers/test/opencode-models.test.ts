@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { cheapUtilityModel, freeStatusOf } from "../src/opencode/models";
+import {
+  cheapUtilityModel,
+  freeStatusOf,
+  withGoActive,
+  ZEN_WHILE_GO_ACTIVE,
+} from "../src/opencode/models";
 import type { OcModel } from "../src/opencode/protocol";
 
 const model = (id: string, providerID: string, input?: number, output?: number): OcModel => ({
@@ -67,5 +72,23 @@ describe("freeStatusOf (the live catalog's free markers)", () => {
     expect(freeStatusOf(tier(1, 5))).toBe(false);
     // One lone zero says nothing about the rest of the price: unknown, not free.
     expect(freeStatusOf({ id: "mystery", cost: [{ input: 0 }] })).toBeUndefined();
+  });
+});
+
+describe("withGoActive", () => {
+  const info = (id: string, unavailable?: { reason: string }) =>
+    ({ id, label: id, efforts: [], ...(unavailable ? { unavailable } : {}) }) as never;
+
+  it("marks every Zen model unavailable once Go is active, and leaves Go models alone", () => {
+    const list = [
+      info("opencode/deepseek-v4.1-flash-free"),
+      info("opencode-go/subq-savant-1.4-free"),
+      info("opencode/iceman-free", { reason: "endpoint down" }),
+    ];
+    expect(withGoActive(list, false)).toEqual(list);
+    const marked = withGoActive(list, true) as { id: string; unavailable?: { reason: string } }[];
+    expect(marked[0]?.unavailable?.reason).toBe(ZEN_WHILE_GO_ACTIVE);
+    expect(marked[1]?.unavailable).toBeUndefined();
+    expect(marked[2]?.unavailable?.reason).toBe("endpoint down");
   });
 });

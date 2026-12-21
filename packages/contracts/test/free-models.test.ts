@@ -127,3 +127,31 @@ describe("free-models policy", () => {
     });
   });
 });
+
+describe("free-models fallback while OpenCode Go is active", () => {
+  const goActive = provider("opencode", [
+    { id: "opencode/deepseek-v4.1-flash-free", free: true, isDefault: true, unavailable: true },
+    { id: "opencode/subq-savant-1.4-free", free: true, unavailable: true },
+    { id: "opencode-go/iceman-contributor-free", free: true },
+    { id: "opencode-go/subq-savant-1.4-free", free: true },
+  ]);
+
+  it("moves a refused Zen model to its OpenCode Go twin", () => {
+    expect(
+      nextFreeModel([goActive], { provider: "opencode", model: "opencode/subq-savant-1.4-free" }),
+    ).toMatchObject({ ok: true, model: "opencode-go/subq-savant-1.4-free", fellBack: true });
+  });
+
+  it("never falls back to an unavailable Zen default", () => {
+    expect(
+      nextFreeModel([goActive], {
+        provider: "opencode",
+        model: "opencode/deepseek-v4.1-flash-free",
+      }),
+    ).toMatchObject({ ok: true, model: "opencode-go/iceman-contributor-free", fellBack: true });
+    expect(nextFreeModel([goActive], { provider: "opencode" })).toMatchObject({
+      ok: true,
+      model: "opencode-go/iceman-contributor-free",
+    });
+  });
+});

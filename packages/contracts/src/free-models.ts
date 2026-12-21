@@ -224,9 +224,16 @@ export function nextFreeModel(
       reason: `"${asked}" is not a model on ${provider.displayName || provider.id}${ids.length ? `. Its models include ${ids.join(", ")}` : ""}`,
     };
   }
-  const next = (allowed.find((m) => m.isDefault) ?? allowed[0]) as ModelInfo;
+  // The same model on another sub-provider first (a Zen model refused while OpenCode Go is
+  // active runs as its `opencode-go/` twin), then the provider's default.
+  const twin = asked
+    ? allowed.find((m) => m.id !== asked && modelIdTail(m.id) === modelIdTail(asked))
+    : undefined;
+  const next = (twin ?? allowed.find((m) => m.isDefault) ?? allowed[0]) as ModelInfo;
   const reason = asked
-    ? (freeModelBlockReason(exact ?? { id: asked }, provider.id) ?? "it is unavailable")
+    ? (freeModelBlockReason(exact ?? { id: asked }, provider.id) ??
+      exact?.unavailable?.reason ??
+      "it is unavailable")
     : null;
   return { ok: true, provider: provider.id, model: next.id, fellBack: true, reason };
 }

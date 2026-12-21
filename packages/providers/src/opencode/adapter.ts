@@ -14,7 +14,7 @@ import { ensureLocated } from "../util/locate";
 import type { UtilityModel } from "../utility";
 import { detectOpenCode, OPENCODE_MIN_VERSION } from "./detect";
 import { locateOpenCode } from "./locate";
-import { fallbackOpenCodeModels, modelEfforts } from "./models";
+import { fallbackOpenCodeModels, modelEfforts, withGoActive } from "./models";
 import { OpenCodeUtilityModel } from "./one-shot";
 import { guardPluginDir } from "./plugin";
 import { OpenCodeServerPool } from "./pool";
@@ -104,6 +104,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
   readonly displayName = "OpenCode";
   private readonly catalog = new ModelCatalog(fallbackOpenCodeModels());
   private listed = false;
+  /** The last list OpenCode reported, before the OpenCode Go rule is applied. */
+  private reported: ModelInfo[] = fallbackOpenCodeModels();
+  /** Set once OpenCode refused a Zen model because the account's OpenCode Go is active. */
+  private goActive = false;
   private readonly freshness = new ModelFreshness();
   private probing: Promise<OpenCodeProbe> | undefined;
   /** One utility model per adapter, so its shared server serves every small job. */
@@ -196,7 +200,21 @@ export class OpenCodeAdapter implements ProviderAdapter {
     await this.located();
     const listed = await this.projectLists.list(this.executable(), projectDir, opts);
     // Per-project lists bypass `providerInfo`, so they carry the data-use label (#10) here.
-    return { ...listed, models: withDataPolicy(OPENCODE_PROVIDER_ID, listed.models) };
+    return {
+      ...listed,
+      models: withDataPolicy(OPENCODE_PROVIDER_ID, withGoActive(listed.models, this.goActive)),
+    };
+  }
+
+  /**
+   * OpenCode refused a Zen model because the account's OpenCode Go is active: from now on every
+   * Zen model is listed unavailable, so new sessions, fallbacks and switches pick a Go model.
+   */
+  private noteGoActive(): void {
+    if (this.goActive) return;
+    this.goActive = true;
+    this.catalog.set(withGoActive(this.reported, true));
+    this.projectLists.clear();
   }
 
   async openSession(
@@ -207,7 +225,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const executable = this.executable();
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
     // The project's own list when one was made: it holds the models its config adds.
-    const listFor = () => this.projectLists.cached(opts.projectDir) ?? this.catalog.list();
+    const listFor = () =>
+      withGoActive(this.projectLists.cached(opts.projectDir) ?? this.catalog.list(), this.goActive);
     const session = new OpenCodeSession(opts, {
       executable,
       servers: this.servers,
@@ -223,6 +242,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         return list.find((m) => m.id === id)?.contextWindow;
       },
       routers: () => this.routers,
+      onGoActive: () => this.noteGoActive(),
       ...(this.options.databaseRetryDelaysMs
         ? { databaseRetryDelaysMs: this.options.databaseRetryDelaysMs }
         : {}),
@@ -287,13 +307,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private setModels(models: ModelInfo[], from: ResolvedCommand): void {
     this.listed = true;
     this.freshness.confirm(executableFingerprint(from));
-    this.catalog.set(models);
+    this.reported = models;
+    this.catalog.set(withGoActive(models, this.goActive));
     // A sign-in or a new provider changes every project's list too.
     this.projectLists.clear();
   }
 
   /** Keep the last real list; without one, say why only the configured default is offered. */
   private discoveryFailed(note: string): void {
-    if (!this.listed) this.catalog.set(fallbackOpenCodeModels(note));
+    if (!this.listed) {
+      this.reported = fallbackOpenCodeModels(note);
+      this.catalog.set(this.reported);
+    }
   }
 }
