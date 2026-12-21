@@ -187,11 +187,13 @@ export class TerminalHost {
   hasUnder(dir: string) {
     return [...this.terminals.values()].some((t) => isInside(dir, t.cwd));
   }
-  async closeUnder(dir: string): Promise<void> {
+  /** Close terminals whose cwd is inside `dir`; returns how many were closed. */
+  async closeUnder(dir: string): Promise<number> {
     const ids = [...this.terminals.entries()]
       .filter(([, t]) => isInside(dir, t.cwd))
       .map(([id]) => id);
     await Promise.all(ids.map((id) => this.close(id)));
+    return ids.length;
   }
 
   async closeAll(): Promise<void> {

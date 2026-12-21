@@ -175,6 +175,11 @@ export interface RunnerRequestOptions {
   rearmOnProgressMs?: number;
   /** Called when the runner reports a step beginning (each phase can be measured on its own). */
   onProgress?: (progress: RunnerStepProgress) => void;
+  /**
+   * Stop waiting for the answer when this aborts (the user cancelled the removal): the runner
+   * may still be finishing the command, but its result is ignored and the caller moves on.
+   */
+  signal?: AbortSignal;
 }
 
 /** Error returned by the runner for a failed command. */
@@ -348,6 +353,8 @@ export class RunnerClient {
     if (!transport || (this.current.state !== "connected" && this.current.state !== "draining")) {
       throw this.unavailable("is not connected");
     }
+    if (options.signal?.aborted)
+      throw new RunnerCommandError("cancelled", `Runner command ${command.name} cancelled`);
     const id = randomUUID();
     const floor = this.opts.requestTimeoutFloorMs ?? 0;
     const result = new Promise<unknown>((resolve, reject) => {
@@ -390,17 +397,31 @@ export class RunnerClient {
       }
       this.pending.set(id, pending);
     });
-    this.guard?.sending(command as RunnerCommand);
-    try {
-      transport.send({ type: "command", id, command: command as RunnerCommand });
-    } catch (error) {
-      // Too large for the link: fail now rather than at the timeout.
+    const onAbort = () => {
       const pending = this.pending.get(id);
+      if (!pending) return;
       this.pending.delete(id);
-      if (pending) clearTimeout(pending.timer);
-      pending?.reject(new RunnerCommandError("too_large", (error as Error).message));
+      clearTimeout(pending.timer);
+      pending.reject(
+        new RunnerCommandError("cancelled", `Runner command ${command.name} cancelled`),
+      );
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      this.guard?.sending(command as RunnerCommand);
+      try {
+        transport.send({ type: "command", id, command: command as RunnerCommand });
+      } catch (error) {
+        // Too large for the link: fail now rather than at the timeout.
+        const pending = this.pending.get(id);
+        this.pending.delete(id);
+        if (pending) clearTimeout(pending.timer);
+        pending?.reject(new RunnerCommandError("too_large", (error as Error).message));
+      }
+      return commandResult(command.name as N, await result);
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
     }
-    return commandResult(command.name as N, await result);
   }
 
   /**

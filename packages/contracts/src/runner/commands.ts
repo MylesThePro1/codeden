@@ -285,6 +285,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Runtime leases, including terminals and browser contexts. */
   z.object({ name: z.literal("workspace.busy"), sessionIds: z.array(Id), path: z.string() }),
+  /**
+   * Close what holds a worktree before retrying its removal: its terminals, the sessions'
+   * browser contexts, and the processes the runner supervises under it. Counts what closed.
+   */
+  z.object({ name: z.literal("workspace.tools"), sessionIds: z.array(Id), path: z.string() }),
   z.object({
     name: z.literal("workspace.remove"),
     /** Compare against the reserved state again immediately before deletion. */
@@ -737,6 +742,10 @@ export const RunnerCommandResults = {
   "workspace.inspect": WorkspaceInspection.extend({ recovery: RecoveryPoint.optional() }),
   "workspace.role": z.object({ cwd: z.string().min(1) }),
   "workspace.busy": z.object({ busy: z.boolean() }),
+  "workspace.tools": z.object({
+    terminals: z.int().nonnegative(),
+    browsers: z.int().nonnegative(),
+  }),
   "workspace.move": z.object({ cwd: z.string().min(1) }),
   "workspace.remove": z.object({
     removed: z.boolean(),

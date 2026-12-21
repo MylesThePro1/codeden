@@ -65,6 +65,14 @@ describe("workspace lifecycle", () => {
       cwd: "/role",
     });
   });
+  it("round-trips closing a worktree's tools", () => {
+    const command = { name: "workspace.tools", path: "/wt/p/s1", sessionIds: ["s1"] };
+    expect(RunnerCommand.parse(command)).toEqual(command);
+    expect(RunnerCommandResults["workspace.tools"].parse({ terminals: 1, browsers: 0 })).toEqual({
+      terminals: 1,
+      browsers: 0,
+    });
+  });
   it("requires content identities and applies retention to clean PR workspaces", () => {
     const state = {
       owner: "task",
@@ -91,6 +99,7 @@ describe("workspace lifecycle", () => {
         attempts: 2,
         nextRetryAt: "2026-12-13T12:15:00.000Z",
         lastError: "Runner command workspace.remove timed out",
+        blocker: "timeout",
       },
     };
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(failing)))).toEqual(failing);

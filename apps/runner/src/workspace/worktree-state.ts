@@ -1,6 +1,6 @@
-import { lstat, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
-import { gitText } from "../git/exec";
+import { lstat, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { git, gitText } from "../git/exec";
 import { isInside } from "../util/paths";
 
 /**
@@ -88,4 +88,60 @@ export async function worktreeState(repo: string, path: string): Promise<Worktre
   const dotGit = await lstat(resolve(path, ".git")).catch(() => undefined);
   if (!dotGit) return { state: "orphan", ...info };
   return { state: dotGit.isFile() && registered ? "registered" : "foreign", ...info };
+}
+
+/** A path as Git compares it on this platform (case-insensitive on Windows). */
+function comparable(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Drop the registration of a checkout that is no longer usable (its folder is gone, or what
+ * is left is not a worktree), and only that one: `git worktree prune` would also drop every
+ * other registration whose folder is temporarily missing (an unmounted drive), so the
+ * matching admin entry is removed by name instead. A lock on a missing folder protects
+ * nothing, so it goes with it; a lock on a folder that still exists is the owner's and stays.
+ * The branch is never deleted.
+ */
+export async function forgetWorktree(repo: string, path: string): Promise<void> {
+  const info = await worktreeState(repo, path);
+  if (!info.registered || (info.state !== "missing" && info.state !== "orphan")) return;
+  if (info.locked) {
+    if (info.state !== "missing") return;
+    await git(repo, ["worktree", "unlock", path]).catch(() => undefined);
+  }
+  const common = await gitText(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const dir = join(common, "worktrees");
+  const target = comparable(path);
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const link = await readFile(join(dir, name, "gitdir"), "utf8").catch(() => null);
+    // The admin entry's gitdir file points at <worktree>/.git.
+    if (!link || comparable(dirname(resolve(link.trim()))) !== target) continue;
+    await rm(join(dir, name), { recursive: true, force: true });
+    return;
+  }
+}
+
+/**
+ * Verify a checkout before anything is removed: prune only this path's own stale nested
+ * registration (never another worktree's, which may just be on an unmounted drive), and let
+ * Git repair a linked checkout whose administrative link broke (a moved repository or
+ * folder). A live nested worktree still blocks; nothing outside this path is touched.
+ */
+export async function repairWorktree(repo: string, path: string): Promise<WorktreeInfo> {
+  let info = await worktreeState(repo, path);
+  if (info.containsOther && info.nestedPath && comparable(info.nestedPath) !== comparable(repo)) {
+    await forgetWorktree(repo, info.nestedPath);
+    info = await worktreeState(repo, path);
+  }
+  if (info.state === "foreign" && !info.containsOther) {
+    const dotGit = await lstat(resolve(path, ".git")).catch(() => undefined);
+    // Only a linked checkout (.git file): a main checkout is another repository, never ours.
+    if (dotGit?.isFile()) {
+      await git(repo, ["worktree", "repair", path], { timeoutMs: 120_000 }).catch(() => undefined);
+      info = await worktreeState(repo, path);
+    }
+  }
+  return info;
 }

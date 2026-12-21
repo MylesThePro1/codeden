@@ -166,6 +166,18 @@ describe("a runner command's deadline (#280)", () => {
     await outcome;
   });
 
+  it("stops waiting at once when the caller aborts, instead of holding the deadline", async () => {
+    await connect();
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const request = client?.request(send, 300_000, { signal: controller.signal });
+    if (!request) throw new Error("no request");
+    const outcome = expect(request).rejects.toThrow(/session\.send cancelled/);
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    await outcome;
+  });
+
   it("times out on the send's own budget after dequeue, naming step, elapsed and wait", async () => {
     const link = await connect();
     vi.useFakeTimers();

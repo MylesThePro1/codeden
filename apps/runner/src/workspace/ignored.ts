@@ -61,6 +61,10 @@ export const KNOWN_BUILD_DIRS: ReadonlySet<string> = new Set([
   ".codeden-dev",
   ".stage",
   "release",
+  "dist-worker",
+  // Test reports and output
+  "playwright-report",
+  "test-results",
   // More build tools and caches
   ".nx",
   ".angular",
