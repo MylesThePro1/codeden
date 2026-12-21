@@ -57,11 +57,23 @@ export function effortsOf(m: Pick<PiModel, "reasoning" | "thinkingLevelMap">): R
 }
 
 /**
+ * Whether Pi's catalog prices a model at zero: `true`/`false` when it lists an input or output
+ * price, absent when it lists none (unknown, which the free-models directive blocks). Whether a
+ * free model may actually run is `freeModelBlockReason`'s call (OpenCode Go only on Pi).
+ */
+export function freeStatusOf(m: Pick<PiModel, "cost">): boolean | undefined {
+  const { input, output } = m.cost ?? {};
+  if (typeof input !== "number" && typeof output !== "number") return undefined;
+  return (input ?? 0) === 0 && (output ?? 0) === 0;
+}
+
+/**
  * Map a Pi model to CodeDen's `ModelInfo`. The description names Pi's provider, since one Pi
  * install can list the same model through several providers.
  */
 export function modelInfoFromPi(m: PiModel, isDefault = false): ModelInfo {
   const context = m.contextWindow;
+  const free = freeStatusOf(m);
   return {
     id: modelId(m),
     label: m.name || m.id,
@@ -69,6 +81,7 @@ export function modelInfoFromPi(m: PiModel, isDefault = false): ModelInfo {
     efforts: effortsOf(m),
     ...(isDefault ? { isDefault: true } : {}),
     ...(context && Number.isInteger(context) && context > 0 ? { contextWindow: context } : {}),
+    ...(free !== undefined ? { free } : {}),
     dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
   };
 }
