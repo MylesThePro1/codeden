@@ -534,9 +534,46 @@ export class GithubService {
   }
 
   /**
+   * One project's tech-debt signals (#201): open issues and PRs from the projections, with
+   * real counts and sync freshness. Local-only projects have no signals (never an error).
+   */
+  techDebtSignals(
+    projectId: string,
+    opts: { issueStaleBefore: string; prStaleBefore: string; limit: number },
+  ): {
+    issues: GithubIssue[];
+    prs: GithubPr[];
+    counts: {
+      openIssues: number;
+      staleIssues: number;
+      openPrs: number;
+      stalePrs: number;
+      failingPrs: number;
+    };
+    labels: Array<{ label: string; count: number }>;
+    sync: { lastSyncAt: string | null; lastError: string | null };
+  } {
+    const project = this.deps.projects.get(projectId);
+    if (project.kind !== "github") {
+      return {
+        issues: [],
+        prs: [],
+        counts: { openIssues: 0, staleIssues: 0, openPrs: 0, stalePrs: 0, failingPrs: 0 },
+        labels: [],
+        sync: { lastSyncAt: null, lastError: null },
+      };
+    }
+    const sync = this.sync.status(projectId);
+    return {
+      ...this.data.techDebtSignals(projectId, opts),
+      sync: { lastSyncAt: sync.lastSyncAt, lastError: sync.lastError },
+    };
+  }
+
+  /**
    * The all-projects work queue: open issues and PRs (red CI included, filterable) from every
-   * project in one list, newest updated first (the recorded ranking decision — see the
-   * contracts), a page at a time. Reads only the projections — each table is asked for at most
+   * project in one list, newest updated first (the recorded ranking decision - see the
+   * contracts), a page at a time. Reads only the projections - each table is asked for at most
    * `limit + 1` rows after the cursor and the two streams merge in memory, so the cost of a
    * page is a page, however many projects there are. Local-only projects contribute no
    * entries but are always listed in `projects`, labelled, never silently absent.

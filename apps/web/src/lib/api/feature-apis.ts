@@ -82,6 +82,10 @@ import type {
   StartWorkQueueFactoryItemResponse,
   SttQuery,
   SttResponse,
+  TechDebtAction,
+  TechDebtImportRequest,
+  TechDebtImportResponse,
+  TechDebtView,
   TriageIssueRequest,
   TriageIssueResult,
   TtsRequest,
@@ -337,4 +341,13 @@ export interface GithubApi {
     number: number,
     req: Pick<TriageIssueRequest, "decision"> & Partial<TriageIssueRequest>,
   ): Promise<TriageIssueResult>;
+  /** Per-project tech debt: existing GitHub signals plus the imported finding ledger. */
+  techDebt(projectId: string): Promise<TechDebtView>;
+  /** Import an issue's LOW checklist into the ledger; idempotent, the result counts what was new. */
+  importTechDebt(
+    projectId: string,
+    req: TechDebtImportRequest,
+  ): Promise<TechDebtImportResponse>;
+  /** Fix, dismiss or reopen one ledger finding (local status; the source is not written back). */
+  techDebtAction(projectId: string, action: TechDebtAction): Promise<TechDebtView>;
 }

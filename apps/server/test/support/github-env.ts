@@ -32,6 +32,7 @@ export interface GithubEnv {
   db: Database;
   store: EventStore;
   service: GithubService;
+  projects: ProjectService;
   repo: SessionRepo;
   artifacts: ArtifactService;
   inbox: InboxService;
@@ -252,6 +253,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     db,
     store,
     service,
+    projects,
     repo,
     artifacts,
     inbox,

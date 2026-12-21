@@ -82,6 +82,7 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SystemUsageSampler } from "./system-usage";
+import { TechDebtService } from "./tech-debt/tech-debt-service";
 import { CliUpdateService } from "./updates/cli-updates";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -231,6 +232,8 @@ export interface AppServices {
   incomeGoal: IncomeGoalService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Per-project tech debt (#201): existing GitHub signals plus the imported finding ledger. */
+  techDebt: TechDebtService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
@@ -517,6 +520,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     ...opts.github,
     log: opts.log,
+  });
+  const techDebt = new TechDebtService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    github,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
   const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
@@ -920,6 +929,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
     }),
     github,
+    techDebt,
     orchestration,
     incomeGoal,
     automations,

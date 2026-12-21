@@ -1,5 +1,16 @@
 import type { GithubIssue, GithubPr, Session } from "@codeden/contracts";
-import { and, count, desc, eq, inArray, lt, or, type SQLWrapper, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  lt,
+  or,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
@@ -159,6 +170,89 @@ export class GithubStore {
       this.db.select({ n: count() }).from(githubPrs).where(and(prScope, checksFailed())).all(),
     );
     return { issues, prs, failingChecks: failing };
+  }
+
+  /**
+   * One project's tech-debt signals (#201): open issues and open/draft PRs, oldest first (the
+   * ones waiting longest are the debt), real counts over everything, and label counts for open
+   * issues. Read-only over the projections; no GitHub calls.
+   */
+  techDebtSignals(
+    projectId: string,
+    opts: { issueStaleBefore: string; prStaleBefore: string; limit: number },
+  ): {
+    issues: GithubIssue[];
+    prs: GithubPr[];
+    counts: {
+      openIssues: number;
+      staleIssues: number;
+      openPrs: number;
+      stalePrs: number;
+      failingPrs: number;
+    };
+    labels: Array<{ label: string; count: number }>;
+  } {
+    const issueRows = this.db
+      .select()
+      .from(githubIssues)
+      .where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open")))
+      .orderBy(asc(githubIssues.updatedAt), asc(githubIssues.number))
+      .limit(opts.limit)
+      .all();
+    const prRows = this.db
+      .select()
+      .from(githubPrs)
+      .where(
+        and(eq(githubPrs.projectId, projectId), inArray(githubPrs.state, ["open", "draft"])),
+      )
+      .orderBy(asc(githubPrs.updatedAt), asc(githubPrs.number))
+      .limit(opts.limit)
+      .all();
+    const sessions = this.sessionsByIssue(projectId);
+    const n = (rows: Array<{ n: number }>) => rows[0]?.n ?? 0;
+    const issueScope = and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"));
+    const prScope = and(
+      eq(githubPrs.projectId, projectId),
+      inArray(githubPrs.state, ["open", "draft"]),
+    );
+    const labels = this.db
+      .all(
+        sql<{ label: string; n: number }>`SELECT je.value AS label, COUNT(*) AS n
+          FROM github_issues, json_each(github_issues.labels) AS je
+          WHERE github_issues.project_id = ${projectId} AND github_issues.state = 'open'
+          GROUP BY je.value ORDER BY n DESC, label ASC LIMIT 12`,
+      )
+      .map((row) => ({ label: String(row.label), count: Number(row.n) }));
+    return {
+      issues: issueRows.map((row) => rowToIssue(row, sessions.get(row.number) ?? [])),
+      prs: prRows.map(rowToPr),
+      counts: {
+        openIssues: n(this.db.select({ n: count() }).from(githubIssues).where(issueScope).all()),
+        staleIssues: n(
+          this.db
+            .select({ n: count() })
+            .from(githubIssues)
+            .where(and(issueScope, lt(githubIssues.updatedAt, opts.issueStaleBefore)))
+            .all(),
+        ),
+        openPrs: n(this.db.select({ n: count() }).from(githubPrs).where(prScope).all()),
+        stalePrs: n(
+          this.db
+            .select({ n: count() })
+            .from(githubPrs)
+            .where(and(prScope, lt(githubPrs.updatedAt, opts.prStaleBefore)))
+            .all(),
+        ),
+        failingPrs: n(
+          this.db
+            .select({ n: count() })
+            .from(githubPrs)
+            .where(and(prScope, checksFailed()))
+            .all(),
+        ),
+      },
+      labels,
+    };
   }
 
   /**

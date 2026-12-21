@@ -9,6 +9,7 @@ import {
   inboxItems,
   projects,
   sessions,
+  techDebtFindings,
 } from "../db/schema";
 import { applyFactoryProjection } from "../services/factory/projection";
 import {
@@ -113,6 +114,31 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
       tx.insert(appTestRuns)
         .values(row)
         .onConflictDoUpdate({ target: appTestRuns.id, set: row })
+        .run();
+      return [];
+    }
+    case "tech_debt.finding_updated": {
+      const { finding } = e.payload;
+      const row = {
+        projectId: finding.projectId,
+        source: finding.source,
+        sourceRef: finding.sourceRef,
+        externalId: finding.externalId,
+        finding,
+        importedAt: finding.importedAt,
+        updatedAt: finding.updatedAt,
+      };
+      tx.insert(techDebtFindings)
+        .values(row)
+        .onConflictDoUpdate({
+          target: [
+            techDebtFindings.projectId,
+            techDebtFindings.source,
+            techDebtFindings.sourceRef,
+            techDebtFindings.externalId,
+          ],
+          set: row,
+        })
         .run();
       return [];
     }

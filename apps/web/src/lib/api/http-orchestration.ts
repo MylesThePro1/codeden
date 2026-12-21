@@ -32,6 +32,8 @@ import {
   SessionGithubResponse,
   StartFreshRoleResponse,
   StartWorkQueueFactoryItemResponse,
+  TechDebtImportResponse,
+  TechDebtView,
   TriageIssueResult,
   WorkQueueResponse,
 } from "@codeden/contracts";
@@ -176,6 +178,11 @@ export function httpGithubApi(http: Fetcher): GithubApi {
     session: (id) => get(`/sessions/${enc(id)}/github`, (v) => SessionGithubResponse.parse(v)),
     triage: (id, number, req) =>
       post(`${project(id)}/issues/${number}/triage`, req, (v) => TriageIssueResult.parse(v)),
+    techDebt: (id) => get(`/projects/${enc(id)}/tech-debt`, (v) => TechDebtView.parse(v)),
+    importTechDebt: (id, req) =>
+      post(`/projects/${enc(id)}/tech-debt/import`, req, (v) => TechDebtImportResponse.parse(v)),
+    techDebtAction: (id, action) =>
+      post(`/projects/${enc(id)}/tech-debt/action`, action, (v) => TechDebtView.parse(v)),
   };
 }
 

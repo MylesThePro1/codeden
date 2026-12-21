@@ -30,6 +30,7 @@ import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { SendOnceBatch } from "./send-once";
 import { Settings } from "./settings";
+import { TechDebtFinding } from "./tech-debt";
 import { Checkpoint, QueuedMessage, SetupStep } from "./workbench";
 
 /**
@@ -108,6 +109,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("artifact.created", z.object({ artifact: Artifact })),
   /** One recorded app test run (projected into `app_test_runs`). */
   globalEvent("app_test.run", z.object({ run: AppTestRun })),
+  /** One tech-debt ledger entry was imported or changed status (projected into `tech_debt_findings`). */
+  globalEvent("tech_debt.finding_updated", z.object({ finding: TechDebtFinding })),
   globalEvent("settings.updated", z.object({ settings: Settings })),
   /**
    * The server added a runner, or re-registered one with new details (projected into

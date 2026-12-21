@@ -22,6 +22,8 @@ import {
   type SendOnceResult,
   type Session,
   type StartSessionResponse,
+  type TechDebtFinding,
+  type TechDebtView,
   type WorkQueueEntry,
   type WorkSummary,
 } from "@codeden/contracts";
@@ -75,6 +77,77 @@ function summary(s: Session): WorkSummary {
 export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationParts {
   /** Work-queue entries sent to a PM and still pending in the mock (never delivered). */
   const sentToPm = new Set<string>();
+  /** Imported tech-debt findings, deduped by source identity + external id. */
+  const debt: TechDebtFinding[] = [];
+  const debtView = (projectId: string): TechDebtView => {
+    const project = world.snapshot.projects.find((p) => p.id === projectId);
+    const repo =
+      project?.kind === "github" ? `${project.github.owner}/${project.github.repo}` : null;
+    const day = 86_400_000;
+    const ageDays = (iso: string) => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / day));
+    const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const issues = mockIssues
+      .filter((i) => i.projectId === projectId && i.state === "open")
+      .sort((a, b) => cmp(a.updatedAt, b.updatedAt));
+    const prs = mockPrs
+      .filter((p) => p.projectId === projectId && (p.state === "open" || p.state === "draft"))
+      .sort((a, b) => cmp(a.updatedAt, b.updatedAt));
+    const findings = debt.filter((f) => f.projectId === projectId);
+    const labels = new Map<string, number>();
+    for (const issue of issues)
+      for (const label of issue.labels) labels.set(label, (labels.get(label) ?? 0) + 1);
+    const staleIssue = Date.now() - 30 * day;
+    const stalePr = Date.now() - 7 * day;
+    return {
+      projectId,
+      repo,
+      sync: { lastSyncAt: null, lastError: null },
+      counts: {
+        openIssues: issues.length,
+        staleIssues: issues.filter((i) => Date.parse(i.updatedAt) < staleIssue).length,
+        openPrs: prs.length,
+        stalePrs: prs.filter((p) => Date.parse(p.updatedAt) < stalePr).length,
+        failingPrs: prs.filter((p) => p.checks.state === "failure").length,
+        findingsOpen: findings.filter((f) => f.status === "open").length,
+        findingsFixed: findings.filter((f) => f.status === "fixed").length,
+        findingsDismissed: findings.filter((f) => f.status === "dismissed").length,
+      },
+      labelCounts: [...labels]
+        .map(([label, count]) => ({ label, count }))
+        .sort((a, b) => b.count - a.count || cmp(a.label, b.label))
+        .slice(0, 12),
+      issues: issues.map((issue) => ({
+        number: issue.number,
+        title: issue.title,
+        url: issue.url,
+        author: issue.author,
+        labels: issue.labels,
+        createdAt: issue.createdAt,
+        updatedAt: issue.updatedAt,
+        ageDays: ageDays(issue.updatedAt),
+        stale: Date.parse(issue.updatedAt) < staleIssue,
+        comments: issue.comments,
+        sessionIds: issue.sessionIds,
+      })),
+      prs: prs.map((pr) => ({
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        state: pr.state === "draft" ? ("draft" as const) : ("open" as const),
+        checks: pr.checks.state,
+        failingChecks: pr.checks.checks
+          .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
+          .map((c) => c.name),
+        reviewDecision: pr.reviewDecision,
+        updatedAt: pr.updatedAt,
+        ageDays: ageDays(pr.updatedAt),
+        stale: Date.parse(pr.updatedAt) < stalePr,
+        sessionId: pr.sessionId,
+      })),
+      findings,
+      generatedAt: now(),
+    };
+  };
   const roleSession = (role: "orchestrator" | "pm", projectId: string | null) =>
     world.snapshot.sessions.find(
       (s) =>
@@ -844,6 +917,69 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);
         if (!issue) throw new Error("Issue not found");
         return delay({ issue, decision: req.decision, commentUrl: null, closed: false });
+      },
+      techDebt: (projectId) => delay(debtView(projectId)),
+      importTechDebt: (projectId, req) => {
+        const project = world.snapshot.projects.find((p) => p.id === projectId);
+        if (!project || project.kind !== "github") {
+          return Promise.reject(new Error("A local-only project has no issue list"));
+        }
+        const number = Number(req.issue.replace(/^.*#/, "").replace(/\D/g, ""));
+        const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);
+        if (!issue) return Promise.reject(new Error(`Issue ${req.issue} is not synced yet`));
+        const sourceRef = `${project.github.owner}/${project.github.repo}#${number}`;
+        let added = 0;
+        let alreadyKnown = 0;
+        for (const line of (issue.body ?? "").split(/\r?\n/)) {
+          const match =
+            /^\s*[-*+]\s+\[([ xX])\]\s+(?:\*\*LOW\*\*|\[LOW\]|LOW)\s*[:.\-–—]?\s*`?([^\s`]+:\d+)`?\s*[:.\-–—]?\s*(.+)$/i.exec(
+              line,
+            );
+          const location = match?.[2];
+          const text = match?.[3];
+          if (!location || !text) continue;
+          const externalId = `mock:${location}:${text}`;
+          if (debt.some((f) => f.sourceRef === sourceRef && f.externalId === externalId)) {
+            alreadyKnown++;
+            continue;
+          }
+          debt.push({
+            projectId,
+            source: "github_issue",
+            sourceRef,
+            externalId,
+            location,
+            text,
+            receipt: null,
+            pr: null,
+            date: null,
+            status: match[1] === " " ? "open" : "fixed",
+            reason: null,
+            importedAt: now(),
+            updatedAt: now(),
+          });
+          added++;
+        }
+        return delay({ result: { added, alreadyKnown, ignored: 0 }, view: debtView(projectId) });
+      },
+      techDebtAction: (projectId, action) => {
+        const index = debt.findIndex(
+          (f) =>
+            f.projectId === projectId &&
+            f.source === action.finding.source &&
+            f.sourceRef === action.finding.sourceRef &&
+            f.externalId === action.finding.externalId,
+        );
+        if (index < 0) return Promise.reject(new Error("Tech debt finding not found"));
+        const status =
+          action.action === "fixed" ? "fixed" : action.action === "dismiss" ? "dismissed" : "open";
+        debt[index] = {
+          ...debt[index]!,
+          status,
+          reason: action.action === "dismiss" ? action.reason : null,
+          updatedAt: now(),
+        };
+        return delay(debtView(projectId));
       },
     },
   };
