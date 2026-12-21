@@ -104,6 +104,7 @@ describe("ignored files before removal", () => {
       "release/",
       "playwright-report/",
       "test-results/",
+      ".open-next/",
       "*.log",
     ];
     const { repo, home, ctx } = setup(undefined, `${ignored.join("\n")}\n`);
@@ -120,6 +121,7 @@ describe("ignored files before removal", () => {
       "release/CodeDen.exe",
       "playwright-report/index.html",
       "test-results/run.json",
+      ".open-next/worker.js",
       "debug.log",
     ])
       write(wt.cwd, path, "x");

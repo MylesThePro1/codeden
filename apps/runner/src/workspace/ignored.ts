@@ -22,6 +22,7 @@ export const KNOWN_BUILD_DIRS: ReadonlySet<string> = new Set([
   "coverage",
   ".cache",
   ".next",
+  ".open-next",
   ".nuxt",
   ".svelte-kit",
   ".astro",
