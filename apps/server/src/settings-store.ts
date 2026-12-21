@@ -24,7 +24,7 @@ export class SettingsStore {
     const { value, reset } = loadUserJsonFile(file, Settings);
     const previous = existed
       ? (readJsonFile(file) as {
-          worktrees?: { policy?: unknown };
+          worktrees?: { policy?: unknown; cleanup?: unknown; afterDays?: unknown };
           providers?: { repositoryAgentConfig?: unknown };
         } | null)
       : null;
@@ -36,9 +36,16 @@ export class SettingsStore {
     if (beforeAntigravityOff && !value.providers.disabled.includes("antigravity")) {
       value.providers.disabled.push("antigravity");
     }
-    if (previous?.worktrees && previous.worktrees.policy !== 2) {
-      value.worktrees.cleanup = true;
-      value.worktrees.afterDays = 1;
+    const previousWorktrees = previous?.worktrees;
+    if (previousWorktrees && previousWorktrees.policy !== 2) {
+      // Policy v2 applies to an existing install without changing what it had: cleanup stays
+      // as the person set it (in effect before the policy: on, 7 days) and the file is only
+      // marked with the policy. Rewriting it to the defaults would silently turn cleanup on
+      // or shorten its wait.
+      value.worktrees.cleanup =
+        typeof previousWorktrees.cleanup === "boolean" ? previousWorktrees.cleanup : true;
+      value.worktrees.afterDays =
+        typeof previousWorktrees.afterDays === "number" ? previousWorktrees.afterDays : 7;
       writeJsonFile(file, value);
     } else if (!existed || beforeAntigravityOff) writeJsonFile(file, value);
     this.current = value;

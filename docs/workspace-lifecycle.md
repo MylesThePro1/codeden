@@ -2,7 +2,7 @@
 
 ## Upgrading
 
-CodeDen applies retention policy 2 to existing homes, including homes that previously disabled inactivity cleanup. Back up the CodeDen home and the repositories before upgrading. Open **Settings → Storage & runners** to change limits or pin a task. Clean tasks with an open PR may be released. The PR and remote branch stay intact.
+CodeDen applies retention policy 2 to existing homes, keeping the cleanup and inactivity values they already had (on and 7 days when a settings file left them out). Back up the CodeDen home and the repositories before upgrading. Open **Settings → Storage & runners** to change limits or pin a task. A clean task with an open or draft PR keeps its worktree until the session is archived. The PR and remote branch stay intact.
 
 | Event | Default action |
 | --- | --- |

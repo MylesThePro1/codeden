@@ -174,6 +174,9 @@ export function cleanupDue(session: Session, now: Date, settings: Settings["work
     return false;
   if (failing?.nextRetryAt && now.getTime() < Date.parse(failing.nextRetryAt)) return false;
   if (session.archivedAt) return true;
+  // An open or draft PR keeps its worktree: the work isn't finished, and the branch still
+  // needs the checkout for review fixes. Archiving the session is the explicit override.
+  if (session.pr?.state === "open" || session.pr?.state === "draft") return false;
   if (!settings.cleanup || session.status === "failed" || session.status === "interrupted")
     return false;
   const wait =
