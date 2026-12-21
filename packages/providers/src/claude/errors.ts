@@ -1,4 +1,5 @@
 import type { ErrorInfo, ErrorKind } from "@codeden/contracts";
+import { accessFailure } from "../util/http-error";
 import { str, unixToIso } from "../util/text";
 
 type Raw = Record<string, unknown>;
@@ -61,7 +62,11 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (reason === "prompt_too_long" || /prompt is too long|context (window|length)/i.test(text)) {
     return "context_full";
   }
-  if ((error && AUTH_ERRORS.has(error)) || status === 401 || status === 403) return "auth";
+  if (error && AUTH_ERRORS.has(error)) return "auth";
+  const access = accessFailure(status, text);
+  if (access === "auth") return "auth";
+  // A 403 that names the model or a permission is access, not a login (#62).
+  if (access === "model_access") return "fatal";
   if (reason && LIMIT_REASONS.has(reason)) return "usage_limit";
   if (error === "rate_limit" || status === 429) {
     // A rejected usage window is a usage limit; otherwise it is short-lived throttling.
