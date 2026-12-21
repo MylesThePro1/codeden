@@ -106,7 +106,13 @@ const runnerLogPath = (home: string) => join(home, "logs", "runner.log");
 function spawnRunnerChild(config: RunnerLaunchConfig, home: string): ChildProcess {
   mkdirSync(join(home, "logs"), { recursive: true });
   const log = openSync(runnerLogPath(home), "a");
-  const env = { ...process.env, ...config.env, CODEDEN_HOME: home };
+  // A test (`--fake`) runner watches this pid and exits with it; see the runner's main.
+  const env = {
+    ...process.env,
+    ...config.env,
+    CODEDEN_HOME: home,
+    CODEDEN_PARENT_PID: String(process.pid),
+  };
   try {
     const child = spawn(config.command, [...config.args, "--home", home], {
       detached: true,

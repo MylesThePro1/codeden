@@ -434,7 +434,13 @@ describe("Settings.sessions", () => {
       providerIdleSuspendMinutes: 15,
       providerIdleSuspendExemptRoles: ["orchestrator", "pm"],
       providerIdleSuspendMemoryReserveMiB: 4096,
-      autoCompact: { thresholdPercent: null, idleMinutes: null },
+      autoCompact: {
+        thresholdPercent: null,
+        idleMinutes: null,
+        roleMaxTokens: { orchestrator: null, pm: null, agent: null },
+        largeContextMaxTokens: null,
+        idleMinTokens: null,
+      },
     });
     expect(Settings.parse({ worktrees: { cleanup: false } }).sessions.prFeedback).toBe(true);
     // Saved before automatic retries existed.
@@ -443,6 +449,9 @@ describe("Settings.sessions", () => {
     expect(Settings.parse({ sessions: {} }).sessions.autoCompact).toEqual({
       thresholdPercent: null,
       idleMinutes: null,
+      roleMaxTokens: { orchestrator: null, pm: null, agent: null },
+      largeContextMaxTokens: null,
+      idleMinTokens: null,
     });
   });
 
@@ -450,13 +459,27 @@ describe("Settings.sessions", () => {
     const parsed = Settings.parse({
       sessions: { autoCompact: { thresholdPercent: 70, idleMinutes: 60 } },
     });
-    expect(parsed.sessions.autoCompact).toEqual({ thresholdPercent: 70, idleMinutes: 60 });
+    expect(parsed.sessions.autoCompact).toMatchObject({ thresholdPercent: 70, idleMinutes: 60 });
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
     // Turning one part back off leaves the other as it was.
     expect(
       Settings.parse({ sessions: { autoCompact: { thresholdPercent: null, idleMinutes: 15 } } })
         .sessions.autoCompact,
-    ).toEqual({ thresholdPercent: null, idleMinutes: 15 });
+    ).toMatchObject({ thresholdPercent: null, idleMinutes: 15 });
+  });
+
+  it("round-trips the role caps, large-context cap and idle floor", () => {
+    const autoCompact = {
+      roleMaxTokens: { orchestrator: 200_000, pm: 120_000, agent: 160_000 },
+      largeContextMaxTokens: 3_000_000,
+      idleMinTokens: 60_000,
+    };
+    const parsed = Settings.parse({ sessions: { autoCompact } });
+    expect(parsed.sessions.autoCompact).toMatchObject(autoCompact);
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(
+      Settings.safeParse({ sessions: { autoCompact: { roleMaxTokens: { pm: 100 } } } }).success,
+    ).toBe(false);
   });
 
   it("rejects a threshold or idle wait outside its range", () => {

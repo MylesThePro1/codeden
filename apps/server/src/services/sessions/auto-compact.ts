@@ -34,6 +34,37 @@ export function overThreshold(
   return used * 100 >= thresholdPercent * window;
 }
 
+/**
+ * Whether the session's reported context has reached its compaction limit. A session in
+ * large-context mode answers to `largeContextMaxTokens` alone (the share when that is unset);
+ * any other session compacts at its share of the window or its role's token cap, whichever
+ * comes first.
+ */
+export function overLimit(
+  session: Pick<Session, "role" | "largeContext">,
+  usage: Usage | null | undefined,
+  autoCompact: Settings["sessions"]["autoCompact"],
+): boolean {
+  const used = usage?.contextTokens;
+  if (session.largeContext) {
+    const cap = autoCompact.largeContextMaxTokens;
+    if (cap == null) return overThreshold(usage, autoCompact.thresholdPercent);
+    return used !== undefined && used >= cap;
+  }
+  if (overThreshold(usage, autoCompact.thresholdPercent)) return true;
+  const cap = autoCompact.roleMaxTokens?.[session.role];
+  return cap != null && used !== undefined && used >= cap;
+}
+
+/** Whether any limit is configured for the session, so an idle compaction has one to respect. */
+function hasLimit(
+  session: Pick<Session, "role" | "largeContext">,
+  autoCompact: Settings["sessions"]["autoCompact"],
+): boolean {
+  if (session.largeContext && autoCompact.largeContextMaxTokens != null) return true;
+  return autoCompact.thresholdPercent != null || autoCompact.roleMaxTokens?.[session.role] != null;
+}
+
 /** The session's latest root turn, or null when it has none. */
 export function lastRootTurn(repo: SessionRepo, session: Session): Turn | null {
   const last = repo.rootTurnIds(session).at(-1);
@@ -63,10 +94,14 @@ export function planAutoCompact(args: {
   if (lastTurn?.status !== "completed" || lastTurn.kind === "compact") return { action: "none" };
   if (usage?.contextTokens === undefined) return { action: "none" };
   if (trigger === "threshold") {
-    if (!overThreshold(usage, autoCompact.thresholdPercent)) return { action: "none" };
+    if (!overLimit(session, usage, autoCompact)) return { action: "none" };
   } else {
     if (autoCompact.idleMinutes == null) return { action: "none" };
-    if (autoCompact.thresholdPercent != null && !overThreshold(usage, autoCompact.thresholdPercent))
+    // An idle floor, when set, replaces the limits for this trigger: a settled session is
+    // worth summarizing well before it would hit its cap mid-work.
+    if (autoCompact.idleMinTokens != null) {
+      if (usage.contextTokens < autoCompact.idleMinTokens) return { action: "none" };
+    } else if (hasLimit(session, autoCompact) && !overLimit(session, usage, autoCompact))
       return { action: "none" };
   }
   return { action: "compact", turnId: lastTurn.id };

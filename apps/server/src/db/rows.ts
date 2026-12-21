@@ -108,6 +108,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
     speed: s.speed ?? null,
     planMode: s.planMode ?? false,
     prWatch: s.prWatch ?? false,
+    largeContext: s.largeContext ?? false,
     pinned: s.pinned ?? false,
     snoozedUntil: s.snoozedUntil ?? null,
     checks: s.checks ?? null,

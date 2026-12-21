@@ -1,6 +1,6 @@
 import type { Session, Usage } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { overThreshold } from "../sessions/auto-compact";
+import { overLimit, overThreshold } from "../sessions/auto-compact";
 import type { FactoryContext } from "./context";
 import { isBusy } from "./sessions";
 
@@ -51,8 +51,12 @@ export async function wakeForRound(
   who: string,
 ): Promise<void> {
   const usage = ctx.repo.find(session.id)?.usage;
-  const thresholdPercent = ctx.settings.get().sessions.autoCompact.thresholdPercent;
-  if (!isBusy(session) && compactBeforeRound(usage, thresholdPercent)) {
+  const autoCompact = ctx.settings.get().sessions.autoCompact;
+  // The role's token cap still applies: a share of a multi-million window alone never fires.
+  const due =
+    compactBeforeRound(usage, autoCompact.thresholdPercent) ||
+    overLimit(session, usage, autoCompact);
+  if (!isBusy(session) && due) {
     if (await ctx.sessions.compact(session.id)) {
       ctx.log?.(`factory: ${who}: compacting its context (${usage?.contextTokens} tokens) first`);
     }

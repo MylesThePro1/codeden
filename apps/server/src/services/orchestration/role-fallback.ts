@@ -150,6 +150,11 @@ export function pickTarget(opts: {
   benched?: (target: ModelTarget) => boolean;
   /** Only `preferred`, no fall-through to every loaded provider's models (a switch back up). */
   strictPreferred?: boolean;
+  /**
+   * The session's current context, in tokens: a target whose model lists a smaller window is
+   * skipped, so a large conversation never moves to a model it can't fit in.
+   */
+  minContext?: number;
 }): ModelTarget | null {
   const loaded = new Map(opts.providers.map((p) => [p.id, p]));
   const usable = (target: ModelTarget): ModelTarget | null => {
@@ -175,6 +180,9 @@ export function pickTarget(opts: {
           provider.models[0])
         : undefined;
     if (provider.models.length > 0 && freeModelBlockReason(entry, provider.id) !== null)
+      return null;
+    const window = entry?.contextWindow;
+    if (opts.minContext !== undefined && window !== undefined && window < opts.minContext)
       return null;
     return { provider: target.provider, model: target.model, effort: target.effort ?? null };
   };

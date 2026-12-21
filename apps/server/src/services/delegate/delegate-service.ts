@@ -234,6 +234,7 @@ export class DelegateService {
       provider,
       model: model ?? undefined,
       effort: input.effort,
+      largeContext: input.largeContext,
       autonomy,
       purpose,
       title: `Delegate: ${firstLine(input.goal, 180)}`.slice(0, 200),

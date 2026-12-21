@@ -126,6 +126,7 @@ export interface ContinuationSessionInput {
   autonomy: Session["autonomy"];
   planMode: boolean;
   prWatch: boolean;
+  largeContext?: boolean;
   checks: Session["checks"];
 }
 
@@ -166,6 +167,7 @@ export function continuationSession(input: ContinuationSessionInput): Session {
     autonomy: input.autonomy,
     planMode: input.planMode,
     prWatch: input.prWatch,
+    ...(input.largeContext ? { largeContext: true } : {}),
     checks: input.checks,
     appTest: freezeAppTest(project.path, "agent"),
     status: "starting",

@@ -60,6 +60,13 @@ export const DelegateTaskRequest = z.object({
    */
   model: z.string().trim().min(1).optional(),
   effort: ReasoningEffort.optional(),
+  /** Large-context mode (`Session.largeContext`); the description says when to use it. */
+  largeContext: z
+    .boolean()
+    .optional()
+    .describe(
+      "Large-context mode. Leave it off for almost all work: the session then compacts at its role's token cap, which keeps turns fast and focused. Turn it on only when the work genuinely has to hold a very large amount at once that summaries would lose: a whole-repository audit or security sweep, a migration or refactor that must see most of a codebase together, or analysis of huge logs or transcripts. Say why in the purpose.",
+    ),
   /**
    * The child's permission level. The effective level is the lower of this, the parent's and
    * any preset's cap: a delegate child never holds more permission than its parent.

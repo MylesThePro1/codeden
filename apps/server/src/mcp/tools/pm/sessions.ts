@@ -86,6 +86,12 @@ export const startSession = defineTool({
     provider: ProviderId.optional(),
     model: z.string().min(1).optional(),
     effort: ReasoningEffort.optional(),
+    largeContext: z
+      .boolean()
+      .optional()
+      .describe(
+        "Large-context mode. Leave it off for almost all work: the session then compacts at its role's token cap, which keeps turns fast and focused. Turn it on only when the work genuinely has to hold a very large amount at once that summaries would lose: a whole-repository audit or security sweep, a migration or refactor that must see most of a codebase together, or analysis of huge logs or transcripts. Say why in the purpose.",
+      ),
     conflict: ConflictDecision.optional(),
     reportTo: z
       .enum(["orchestrator"])
@@ -117,6 +123,7 @@ export const startSession = defineTool({
       provider,
       model: input.model,
       effort: input.effort,
+      largeContext: input.largeContext,
       purpose: input.purpose,
       workKey: input.workKey ?? (input.issueNumber ? `issue:${input.issueNumber}` : undefined),
       scope: input.scope,
