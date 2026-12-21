@@ -27,7 +27,7 @@ import {
   toPromptBody,
 } from "./config";
 import { retryOnDatabaseContention } from "./database";
-import type { TurnOutcome } from "./errors";
+import { GO_ACTIVE_CODE, type TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
 import { OpenCodePolicy } from "./policy";
@@ -68,6 +68,8 @@ export interface OpenCodeSessionConfig {
   signal?: AbortSignal;
   /** The user's routers at boot time (`provider.configure`), as custom providers. */
   routers?: () => readonly RouterRuntime[];
+  /** Called when OpenCode refuses a Zen model because the account's OpenCode Go is active. */
+  onGoActive?: () => void;
 }
 
 /**
@@ -123,6 +125,9 @@ export class OpenCodeSession implements ProviderSession {
       ) {
         this.turnPending = false;
         this.armIdleClose();
+      }
+      if (event.type === "turn.failed" && event.error.code === GO_ACTIVE_CODE) {
+        this.config.onGoActive?.();
       }
       this.events.push(event);
       // The turn opens (on OpenCode's execution event or once the prompt is queued, whichever

@@ -23,6 +23,18 @@ describe("OpenCode endpoint-unavailable errors", () => {
     });
   }
 
+  it("moves a Zen model refused while OpenCode Go is active off that model", () => {
+    const error = {
+      type: "provider.go_active",
+      message: "OpenCode Go is active. Switch to an OpenCode Go model to keep going.",
+    };
+    expect(classifyOpenCodeError(error)).toEqual({ kind: "endpoint_unavailable" });
+    expect(failure(error)).toMatchObject({
+      kind: "endpoint_unavailable",
+      code: "opencode_provider_go_active",
+    });
+  });
+
   it("still classifies auth, quota and ordinary overload failures distinctly", () => {
     expect(classifyOpenCodeError({ type: "server_error", message: "Request failed: 401" })).toEqual(
       {
