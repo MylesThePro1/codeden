@@ -17,6 +17,7 @@ import {
   readLiveRunnerLock,
   readPointer,
 } from "@codeden/server";
+import { windowsSetupAdvice, windowsSetupFacts } from "./doctor-advice";
 import type { LaunchInfo } from "./launcher";
 import { findRunningServer } from "./running";
 
@@ -130,6 +131,8 @@ export async function doctor(
     }
   }
   for (const warning of status.warnings) console.log(`\nWarning: ${warning.message}`);
+  for (const line of windowsSetupAdvice(await windowsSetupFacts([paths.worktrees])))
+    console.log(line);
   if (!status.ready) {
     console.log(
       "\nInstall and sign in to Claude Code, Codex or OpenCode: at least one agent provider is required.",
