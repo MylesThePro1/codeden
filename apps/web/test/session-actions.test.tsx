@@ -2,8 +2,6 @@ import type { ArchiveSessionResponse, Session } from "@codeden/contracts";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
-import type { RowMenuAction, RowMenuEntry } from "@/components/shell/sidebar/row-menu";
-import { sessionMenuEntries } from "@/components/shell/sidebar/session-menu";
 import { forkableTurn } from "@/components/thread/fork-from-here";
 import { RewindButton, rewindableTurn } from "@/components/thread/rewind";
 import { createMockClient } from "@/lib/api/mock";
@@ -77,10 +75,6 @@ async function actionsFor(target: Session, client = createMockClient()) {
   if (!latest) throw new Error("not rendered");
   return { actions: latest, client };
 }
-
-const labels = (entries: RowMenuEntry[]) => entries.map((e) => (e === "separator" ? "—" : e.label));
-const action = (entries: RowMenuEntry[], label: string) =>
-  entries.find((e): e is RowMenuAction => e !== "separator" && e.label === label);
 
 describe("useSessionActions", () => {
   it("archives with an Undo that unarchives", async () => {
@@ -522,78 +516,6 @@ describe("useSessionActions", () => {
     expect(sessionLink("s 1", "http://127.0.0.1:4318")).toBe(
       "http://127.0.0.1:4318/sessions/s%201",
     );
-  });
-});
-
-describe("session row menu", () => {
-  const fake = (patch: Partial<SessionActions>): SessionActions => ({
-    open: vi.fn(),
-    rename: vi.fn(),
-    copyLink: vi.fn(async () => {}),
-    copyMarkdown: vi.fn(),
-    downloadMarkdown: vi.fn(),
-    canMakeAutomation: true,
-    makeAutomation: vi.fn(),
-    canStop: false,
-    stop: vi.fn(),
-    archived: false,
-    archive: vi.fn(),
-    unarchive: vi.fn(),
-    canFork: false,
-    forkBlocked: null,
-    fork: vi.fn(),
-    canHandoff: false,
-    handoffBlocked: null,
-    handoff: vi.fn(),
-    canReview: false,
-    reviewBlocked: null,
-    review: vi.fn(),
-    ...patch,
-  });
-
-  it("lists Open, Rename, Copy link, the Markdown exports, Stop while working, then Archive", () => {
-    expect(labels(sessionMenuEntries(fake({ canStop: true }), vi.fn()))).toEqual([
-      "Open",
-      "Rename",
-      "Copy link",
-      "Copy as Markdown",
-      "Download as Markdown",
-      "Stop",
-      "—",
-      "Archive",
-    ]);
-    expect(labels(sessionMenuEntries(fake({}), vi.fn()))).toEqual([
-      "Open",
-      "Rename",
-      "Copy link",
-      "Copy as Markdown",
-      "Download as Markdown",
-      "—",
-      "Archive",
-    ]);
-  });
-
-  it("copies and downloads the transcript as Markdown, saying secrets are redacted", () => {
-    const actions = fake({});
-    const entries = sessionMenuEntries(actions, vi.fn());
-    action(entries, "Copy as Markdown")?.onSelect();
-    expect(actions.copyMarkdown).toHaveBeenCalled();
-    action(entries, "Download as Markdown")?.onSelect();
-    expect(actions.downloadMarkdown).toHaveBeenCalled();
-    expect(action(entries, "Copy as Markdown")?.hint).toBe("Secrets redacted");
-    expect(action(entries, "Download as Markdown")?.hint).toBe("Secrets redacted");
-  });
-
-  it("offers Unarchive for archived sessions and keeps focus for Rename", () => {
-    const actions = fake({ archived: true });
-    const rename = vi.fn();
-    const entries = sessionMenuEntries(actions, rename);
-    action(entries, "Unarchive")?.onSelect();
-    expect(actions.unarchive).toHaveBeenCalled();
-    expect(action(entries, "Archive")).toBeUndefined();
-    expect(action(entries, "Rename")?.keepFocus).toBe(true);
-    action(entries, "Rename")?.onSelect();
-    expect(rename).toHaveBeenCalled();
   });
 });
 

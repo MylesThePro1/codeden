@@ -77,6 +77,8 @@ export async function updateSession(
     ...(req.autonomy !== undefined ? { autonomy: req.autonomy } : {}),
     ...(req.planMode !== undefined ? { planMode: req.planMode } : {}),
     ...(req.prWatch !== undefined ? { prWatch: req.prWatch } : {}),
+    ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+    ...(req.snoozedUntil !== undefined ? { snoozedUntil: req.snoozedUntil } : {}),
     // The loop setting only: the frozen commands never change (§9 Project checks).
     ...((req.untilChecksPass !== undefined || req.checkRounds !== undefined) && s.checks
       ? { checks: withLoopSetting(s.checks, req) }

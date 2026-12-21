@@ -6,6 +6,7 @@ import { type CSSProperties, useState } from "react";
 import { StatusDot } from "@/components/common/status-dot";
 import { statusTone } from "@/lib/format";
 import { useSnapshotData } from "@/lib/queries";
+import { isSessionSnoozed } from "@/lib/session-actions";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { ArchiveProjectDialog } from "./archive-project-dialog";
@@ -20,11 +21,15 @@ const order: Record<string, number> = { waiting: 0, running: 1, starting: 1, fai
 const LIMIT = 5;
 
 function sortSessions(list: Session[]): Session[] {
-  return [...list].sort(
-    (a, b) =>
+  return [...list].sort((a, b) => {
+    const ap = a.pinned ? 1 : 0;
+    const bp = b.pinned ? 1 : 0;
+    return (
+      bp - ap ||
       (order[a.status] ?? 4) - (order[b.status] ?? 4) ||
-      Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-  );
+      Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+    );
+  });
 }
 
 /** Project tile: initial on a tinted square. */
@@ -84,15 +89,18 @@ export function ProjectGroup({
     () => setArchiving(true),
     project.kind === "local" ? () => setDeleting(true) : null,
   );
+  const [showSnoozed, setShowSnoozed] = useState(false);
   const pm = sessions
     .filter((s) => s.role === "pm" && !s.archivedAt)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-  const agents = sortSessions(sessions.filter((s) => s.role === "agent" && !s.archivedAt));
+  const allAgents = sortSessions(sessions.filter((s) => s.role === "agent" && !s.archivedAt));
+  const agents = allAgents.filter((s) => !isSessionSnoozed(s));
+  const snoozed = sortSessions(allAgents.filter((s) => isSessionSnoozed(s)));
   // Counted by the server: the snapshot carries only the recently archived sessions.
   const archived = useSnapshotData((s) => s.archivedSessionCounts[project.id] ?? 0, 0);
   const visible = showAll ? agents : agents.slice(0, LIMIT);
-  const attention = agents.some((s) => s.status === "waiting");
-  const running = agents.filter((s) => statusTone[s.status] === "running").length;
+  const attention = allAgents.some((s) => s.status === "waiting");
+  const running = allAgents.filter((s) => statusTone[s.status] === "running").length;
 
   return (
     <div
@@ -204,6 +212,24 @@ export function ProjectGroup({
             >
               {showAll ? "Show less" : `Show ${agents.length - LIMIT} more`}
             </button>
+          )}
+          {snoozed.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowSnoozed((v) => !v)}
+                className={cn(rowBase, childRow, "h-7 text-xs text-muted-foreground/70")}
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3 shrink-0 transition-transform duration-150",
+                    showSnoozed && "rotate-90",
+                  )}
+                />
+                <span className="truncate">{snoozed.length} snoozed</span>
+              </button>
+              {showSnoozed && snoozed.map((s) => <SessionRow key={s.id} session={s} />)}
+            </>
           )}
           <ProjectAutomations projectId={project.id} />
           {archived > 0 && (

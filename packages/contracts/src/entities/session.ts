@@ -212,6 +212,10 @@ export const Session = z.object({
    * checkpoints stay; the worktree is recreated from the branch on the next message.
    */
   worktreeRemovedAt: Timestamp.nullable().optional(),
+  /** Pinned sessions sort first in the sidebar. Absent means false. */
+  pinned: z.boolean().optional(),
+  /** Hidden from the sidebar until this moment (snooze). Absent/null: not snoozed. */
+  snoozedUntil: Timestamp.nullable().optional(),
   /** Recovery, ownership and pin state retained across restarts. */
   /** Billing identity selected at creation. A missing credential never changes it. */
   boxIdentity: z.enum(["subscription", "delegated"]).optional(),

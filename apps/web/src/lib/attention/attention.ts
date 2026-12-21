@@ -3,6 +3,12 @@ import { isOpenBlocking } from "./blocking";
 import { CHIME_DEBOUNCE_MS, createChimeDebouncer } from "./chime";
 import type { TitleState } from "./title";
 
+function isSnoozedSession(sessionId: string | null, snapshot: Snapshot): boolean {
+  if (!sessionId) return false;
+  const session = snapshot.sessions.find((s) => s.id === sessionId);
+  return typeof session?.snoozedUntil === "string" && Date.parse(session.snoozedUntil) > Date.now();
+}
+
 /** What the attention logic does to the outside world; the app passes the real ones. */
 export interface AttentionEffects {
   chime(): void;
@@ -77,6 +83,7 @@ export function createAttention(effects: AttentionEffects, opts: AttentionOption
       if (seen.has(item.id)) return;
       seen.add(item.id);
       if (!isOpenBlocking(item)) return;
+      if (isSnoozedSession(item.sessionId, snapshot)) return;
       const notifications = snapshot.settings.notifications;
       if (notifications.sound) requestChime();
       if (!notifications.toasts) return;
