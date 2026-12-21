@@ -888,6 +888,41 @@ describe("worktree removal (#128)", () => {
     expect(existsSync(dir)).toBe(false);
   });
 
+  it("keeps a saved recovery point when a retry finds the checkout missing (#439)", async () => {
+    const saved = {
+      head: "a".repeat(40),
+      branch: "codeden/x",
+      tree: "b".repeat(40),
+      index: "c".repeat(40),
+    };
+    // The missing checkout reports only the branch tip, a different tip, or nothing.
+    for (const next of [
+      { head: saved.head, branch: saved.branch },
+      { head: "d".repeat(40), branch: saved.branch },
+      undefined,
+    ]) {
+      const h = harness();
+      h.repo.add(session({ workspace: { recovery: saved } }));
+      h.runner.handler = script(async () => ({ removed: true }), {
+        "workspace.inspect": async () => ({
+          ...inspectOk,
+          missing: true,
+          changes: false,
+          recovery: next,
+        }),
+      });
+
+      const result = await h.cleanup.removeWorktree("s1", { force: false, manual: true });
+      expect(result.status).toBe("removed");
+      // The pinned tree/index stay reachable from the session's recovery point.
+      expect(h.repo.get("s1").workspace?.recovery).toMatchObject({
+        head: saved.head,
+        tree: saved.tree,
+        index: saved.index,
+      });
+    }
+  });
+
   it("pushes the branch first when the owner asks, then releases", async () => {
     const h = harness();
     const dir = worktreeDir();

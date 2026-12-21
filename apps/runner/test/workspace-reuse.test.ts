@@ -94,6 +94,24 @@ describe("workspace.prepare when a branch already has a worktree", () => {
     expect(checkoutsOf(repo, "shared")).toEqual([key(second.cwd)]);
   });
 
+  it("drops only the stale record it looked up, never another missing worktree (#436)", async () => {
+    const { repo, ctx } = setup();
+    const held = await prepareWorkspace(prepare("session-held", repo, { branch: "held" }), ctx);
+    // A staged change that exists only in the held worktree's index.
+    write(held.cwd, "staged.txt", "staged only\n");
+    sh(held.cwd, "add", "staged.txt");
+    const admin = sh(held.cwd, "rev-parse", "--absolute-git-dir");
+    const stale = await prepareWorkspace(prepare("session-stale", repo, { branch: "shared" }), ctx);
+    removeDir(held.cwd);
+    removeDir(stale.cwd);
+
+    const second = await prepareWorkspace(prepare("session-b", repo, { branch: "shared" }), ctx);
+    expect(second.created).toBe(true);
+    // The unrelated missing registration and its index are untouched.
+    expect(sh(repo, "worktree", "list", "--porcelain")).toContain(held.cwd.replaceAll("\\", "/"));
+    expect(existsSync(join(admin, "index"))).toBe(true);
+  });
+
   it("never makes a second worktree for one branch", async () => {
     const { repo, ctx } = setup();
     const first = await prepareWorkspace(prepare("session-a", repo, { branch: "shared" }), ctx);

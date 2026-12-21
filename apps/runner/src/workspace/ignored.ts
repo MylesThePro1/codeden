@@ -134,13 +134,19 @@ export function disposablePattern(pattern: string): string {
   return path;
 }
 
-/** Whether an ignored entry matches a disposable glob (a directory also as `<dir>/.`). */
+/**
+ * Whether an ignored entry matches a disposable glob. Git lists a wholly ignored directory as
+ * one entry with a trailing slash (`cache/`), so a pattern for its contents (`cache/**`) also
+ * matches the directory itself: everything in it is what the pattern declares disposable.
+ */
 export function disposable(entry: string, patterns: readonly string[]): boolean {
   const path = entry.replace(/\/$/, "");
-  const names = entry.endsWith("/") ? [path, `${path}/.`] : [path];
+  const directory = entry.endsWith("/");
   return patterns.some((pattern) => {
-    const glob = disposablePattern(pattern);
-    return names.some((name) => matchesGlob(name, glob));
+    const raw = disposablePattern(pattern);
+    const glob = raw.endsWith("/") ? `${raw}**` : raw;
+    if (matchesGlob(path, glob)) return true;
+    return directory && glob.endsWith("/**") && matchesGlob(path, glob.slice(0, -3));
   });
 }
 

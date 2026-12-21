@@ -72,6 +72,17 @@ describe("workspace lifecycle", () => {
       terminals: 1,
       browsers: 0,
     });
+    expect(
+      RunnerCommandResults["workspace.inspect"].parse({
+        blocker: null,
+        changes: true,
+        trackedChanges: true,
+        bytes: 0,
+        head: "a".repeat(40),
+        branch: "b",
+        singleLinkBytes: 0,
+      }).trackedChanges,
+    ).toBe(true);
   });
   it("requires content identities and applies retention to clean PR workspaces", () => {
     const state = {

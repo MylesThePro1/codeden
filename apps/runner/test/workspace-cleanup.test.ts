@@ -75,6 +75,13 @@ const cleanup = (over: Partial<ProjectCleanup> = {}): ProjectCleanup => ({
 
 const listed = (repo: string) => sh(repo, "worktree", "list", "--porcelain");
 
+/** What an interrupted in-place delete leaves: no `.git`, some files gone, the rest kept. */
+function halfDelete(cwd: string): void {
+  write(cwd, "node_modules/pkg/index.js", "left over\n");
+  rmSync(join(cwd, ".git"));
+  rmSync(join(cwd, ".gitignore"));
+}
+
 /** A removal as the runner command runs it, with nothing real to stop in the folder. */
 async function removeWith(command: ReturnType<typeof remove>, home: string, logs: string[]) {
   return removeWithLeftovers(command, {
@@ -133,6 +140,36 @@ describe("ignored files before removal", () => {
         undefined,
         [],
         cleanup(),
+      ),
+    ).resolves.toMatchObject({ removed: true });
+    expect(existsSync(wt.cwd)).toBe(false);
+  });
+
+  it("matches a whole ignored directory with a contents glob (#438)", async () => {
+    const disposable = ["cache/**", "logs/**"];
+    const { repo, home, ctx } = setup({ cleanup: { disposable } }, "cache/\nlogs/\n");
+    const wt = await prepareWorkspace(prepare("sess-dir-glob", repo), ctx);
+    write(wt.cwd, "cache/generated.bin", "x");
+    write(wt.cwd, "logs/debug.txt", "x");
+
+    const classified = await classifyIgnored(wt.cwd, disposable);
+    expect(classified.disposable).toEqual(expect.arrayContaining(["cache/", "logs/"]));
+    expect(classified.unknown).toEqual([]);
+
+    const inspected = await inspectWorkspace(
+      inspect(repo, wt.cwd, wt.branch, { reserve: "clean" }),
+      home,
+      [],
+      cleanup({ disposable }),
+    );
+    expect(inspected.blocker).toBeNull();
+    await expect(
+      removeWorkspace(
+        remove(repo, wt.cwd, { expected: inspected.recovery }),
+        home,
+        undefined,
+        [],
+        cleanup({ disposable }),
       ),
     ).resolves.toMatchObject({ removed: true });
     expect(existsSync(wt.cwd)).toBe(false);
@@ -354,6 +391,57 @@ describe("a checkout that can be repaired", () => {
     expect(sh(repo, "rev-parse", branch)).toBe(head);
   });
 
+  it("ends a managed half-removed orphan as removed, not a permanent refusal (#440)", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-half-orphan", repo), ctx);
+    halfDelete(wt.cwd);
+
+    const inspected = await inspectWorkspace(
+      inspect(repo, wt.cwd, wt.branch, { reserve: "clean" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(inspected.blocker).toBeNull();
+    expect(inspected.missing).toBe(true);
+
+    await expect(
+      removeWorkspace(
+        remove(repo, wt.cwd, { expected: inspected.recovery }),
+        home,
+        undefined,
+        [],
+        cleanup(),
+      ),
+    ).resolves.toMatchObject({ removed: true });
+    expect(existsSync(wt.cwd)).toBe(false);
+  });
+
+  it("pins the admin HEAD and index of a missing checkout before dropping it (#439)", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-missing-index", repo), ctx);
+    const branch = wt.branch as string;
+    // A staged change that exists only in this checkout's index.
+    write(wt.cwd, "staged.txt", "staged only\n");
+    sh(wt.cwd, "add", "staged.txt");
+    const indexTree = sh(wt.cwd, "write-tree");
+    rmSync(wt.cwd, { recursive: true, force: true });
+
+    const inspected = await inspectWorkspace(
+      inspect(repo, wt.cwd, branch, { reserve: "clean" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(inspected.missing).toBe(true);
+    expect(inspected.recovery?.index).toBe(indexTree);
+    expect(inspected.recovery?.tree).toBe(indexTree);
+
+    // The tree is pinned under the session's recovery refs, so gc can't take it.
+    sh(repo, "gc", "--prune=now");
+    expect(sh(repo, "cat-file", "-t", indexTree)).toBe("tree");
+  });
+
   it("keeps a lock on a live checkout, and unlocks it only for an explicit release", async () => {
     const { repo, home, ctx } = setup();
     const wt = await prepareWorkspace(prepare("sess-locked", repo), ctx);
@@ -373,13 +461,16 @@ describe("a checkout that can be repaired", () => {
     expect(existsSync(wt.cwd)).toBe(false);
   });
 
-  it("names a nested checkout, then prunes only its own stale record", async () => {
+  it("names a nested checkout, then prunes only its own stale record (#436)", async () => {
     const { repo, home, ctx } = setup();
     const outer = await prepareWorkspace(prepare("sess-outer", repo), ctx);
     const inner = join(outer.cwd, "inner");
     sh(repo, "worktree", "add", "-q", "--no-track", "-b", "inner-branch", inner);
-    // Another worktree whose folder is gone too: its record must survive this repair.
+    // Another worktree whose folder is gone too: its record (and its index) must survive.
     const other = await prepareWorkspace(prepare("sess-other", repo), ctx);
+    write(other.cwd, "staged.txt", "staged only\n");
+    sh(other.cwd, "add", "staged.txt");
+    const otherAdmin = sh(other.cwd, "rev-parse", "--absolute-git-dir");
 
     const blocked = await inspectWorkspace(
       inspect(repo, outer.cwd, outer.branch),
@@ -401,8 +492,9 @@ describe("a checkout that can be repaired", () => {
     );
     expect(pruned.blocker).toBeNull();
     expect(listed(repo).replace(/\\/g, "/")).not.toContain(inner.replace(/\\/g, "/"));
-    // Never a repo-wide prune: the other missing registration is still there.
+    // Never a repo-wide prune: the other missing registration and its index are still there.
     expect(listed(repo).replace(/\\/g, "/")).toContain(other.cwd.replace(/\\/g, "/"));
+    expect(existsSync(join(otherAdmin, "index"))).toBe(true);
   });
 
   it("Release anyway still stops for hidden git state", async () => {
@@ -446,6 +538,35 @@ describe("a checkout that can be repaired", () => {
       removeWorkspace(remove(repo, wt.cwd, { force: true }), home, undefined, [], cleanup()),
     ).resolves.toMatchObject({ removed: true });
     expect(sh(repo, "rev-parse", branch)).toBe(head);
+  });
+});
+
+describe("a forced release", () => {
+  it("re-checks the saved snapshot, so late changes are never deleted unreported (#435)", async () => {
+    const { repo, home, ctx } = setup();
+    const wt = await prepareWorkspace(prepare("sess-late", repo), ctx);
+    write(wt.cwd, "README.md", "saved edit\n");
+    const inspected = await inspectWorkspace(
+      inspect(repo, wt.cwd, wt.branch, { reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(inspected.recovery?.tree).toBeTruthy();
+
+    // Written after the snapshot: the forced release must not delete it silently.
+    write(wt.cwd, "late.txt", "late\n");
+    await expect(
+      removeWorkspace(
+        remove(repo, wt.cwd, { expected: inspected.recovery, force: true, release: true }),
+        home,
+        undefined,
+        [],
+        cleanup(),
+      ),
+    ).rejects.toMatchObject({ code: "workspace_changed" });
+    expect(readFileSync(join(wt.cwd, "late.txt"), "utf8")).toBe("late\n");
+    expect(readFileSync(join(wt.cwd, "README.md"), "utf8")).toBe("saved edit\n");
   });
 });
 

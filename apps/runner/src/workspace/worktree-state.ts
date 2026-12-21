@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { git, gitText } from "../git/exec";
 import { isInside } from "../util/paths";
 
@@ -33,9 +33,32 @@ export interface ListedWorktree {
   locked: boolean;
 }
 
+/**
+ * A path as Git compares it: the real path of its longest existing prefix, with the rest
+ * appended. A checkout gone from under a linked home still matches the resolved path Git
+ * wrote into its admin entry (#437), where a plain `realpath` of the whole path would fail and
+ * fall back to the caller's spelling.
+ */
 async function canonical(path: string): Promise<string> {
-  const real = await realpath(path).catch(() => resolve(path));
-  return process.platform === "win32" ? real.toLowerCase() : real;
+  const resolved = resolve(path);
+  const tail: string[] = [];
+  let current = resolved;
+  for (;;) {
+    const real = await realpath(current).catch(() => null);
+    if (real) {
+      const full = tail.length ? join(real, ...tail.reverse()) : real;
+      return process.platform === "win32" ? full.toLowerCase() : full;
+    }
+    const parent = dirname(current);
+    if (parent === current) return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    tail.push(basename(current));
+    current = parent;
+  }
+}
+
+/** Whether two spellings name the same path (links and case resolved). */
+async function samePath(a: string, b: string): Promise<boolean> {
+  return (await canonical(a)) === (await canonical(b));
 }
 
 /**
@@ -90,10 +113,21 @@ export async function worktreeState(repo: string, path: string): Promise<Worktre
   return { state: dotGit.isFile() && registered ? "registered" : "foreign", ...info };
 }
 
-/** A path as Git compares it on this platform (case-insensitive on Windows). */
-function comparable(path: string): string {
-  const resolved = resolve(path);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+/**
+ * The admin directory Git keeps for `path`, matched by the resolved spelling Git wrote into
+ * its `gitdir` file: the only record this path owns, never another worktree's.
+ */
+export async function adminEntryOf(repo: string, path: string): Promise<string | null> {
+  const common = await gitText(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const dir = join(common, "worktrees");
+  const target = await canonical(path);
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const link = await readFile(join(dir, name, "gitdir"), "utf8").catch(() => null);
+    // The admin entry's gitdir file points at <worktree>/.git.
+    if (!link || (await canonical(dirname(resolve(link.trim())))) !== target) continue;
+    return join(dir, name);
+  }
+  return null;
 }
 
 /**
@@ -111,16 +145,8 @@ export async function forgetWorktree(repo: string, path: string): Promise<void> 
     if (info.state !== "missing") return;
     await git(repo, ["worktree", "unlock", path]).catch(() => undefined);
   }
-  const common = await gitText(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  const dir = join(common, "worktrees");
-  const target = comparable(path);
-  for (const name of await readdir(dir).catch(() => [] as string[])) {
-    const link = await readFile(join(dir, name, "gitdir"), "utf8").catch(() => null);
-    // The admin entry's gitdir file points at <worktree>/.git.
-    if (!link || comparable(dirname(resolve(link.trim()))) !== target) continue;
-    await rm(join(dir, name), { recursive: true, force: true });
-    return;
-  }
+  const entry = await adminEntryOf(repo, path);
+  if (entry) await rm(entry, { recursive: true, force: true });
 }
 
 /**
@@ -131,9 +157,13 @@ export async function forgetWorktree(repo: string, path: string): Promise<void> 
  */
 export async function repairWorktree(repo: string, path: string): Promise<WorktreeInfo> {
   let info = await worktreeState(repo, path);
-  if (info.containsOther && info.nestedPath && comparable(info.nestedPath) !== comparable(repo)) {
-    await forgetWorktree(repo, info.nestedPath);
+  // Several stale registrations can lie inside one folder: forget each, one at a time, and
+  // stop as soon as the next one is live (or is the repository itself).
+  while (info.containsOther && info.nestedPath && !(await samePath(info.nestedPath, repo))) {
+    const nested = info.nestedPath;
+    await forgetWorktree(repo, nested);
     info = await worktreeState(repo, path);
+    if (info.nestedPath === nested) break;
   }
   if (info.state === "foreign" && !info.containsOther) {
     const dotGit = await lstat(resolve(path, ".git")).catch(() => undefined);

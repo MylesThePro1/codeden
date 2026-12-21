@@ -59,11 +59,13 @@ export async function assertRemovable(
       );
     await git(cmd.repoPath, ["worktree", "unlock", path]);
   }
-  if (cmd.force) return info;
+  // The final check runs for a forced release too: the snapshot saved at inspection is
+  // compared with the tree as it is now, so work written after it is never deleted unreported.
   if (cmd.expected) {
     await checkExpected(path, cmd.expected, cleanup, cmd.release === true);
     return info;
   }
+  if (cmd.force) return info;
   if (await isDirty(path)) {
     throw new CommandError(
       "worktree_dirty",

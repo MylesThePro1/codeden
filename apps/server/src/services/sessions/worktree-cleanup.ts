@@ -5,6 +5,7 @@ import {
   type InboxItem,
   isFactorySession,
   type RawEventEnvelope,
+  type RecoveryPoint,
   type RunnerCommandResult,
   type Session,
   type SessionStatus,
@@ -132,6 +133,23 @@ const TRANSIENT = new Set([
   // find it settled, unlike a refusal of what it found.
   "workspace_changed",
 ]);
+
+/**
+ * Keep a saved recovery point when a later inspection can't report it (a checkout that went
+ * missing returns only the branch tip, or nothing when the branch is gone): its tree and index
+ * objects are still pinned, and overwriting the point would make them unreachable from Storage.
+ */
+function mergeRecovery(previous?: RecoveryPoint, next?: RecoveryPoint): RecoveryPoint | undefined {
+  if (!next) return previous;
+  if (next.tree === undefined && previous?.tree !== undefined) {
+    // Same tip: the saved tree is this checkout's. A different tip: keep the saved point
+    // whole, since its objects are the only copy of that work (the branch keeps its tip).
+    if (next.head === previous.head && next.branch === previous.branch)
+      return { ...next, tree: previous.tree, index: previous.index };
+    return previous;
+  }
+  return next;
+}
 
 /** The failure class of one removal error, for the one action the owner is offered. */
 function blockerOf(error: unknown): WorktreeRemovalBlocker | undefined {
@@ -806,7 +824,12 @@ export class WorktreeCleanup {
       }
       repo.workspaceUpdate(users, (s) => ({
         ...s,
-        workspace: { ...s.workspace, owner: id, releasing: true, recovery: check.recovery },
+        workspace: {
+          ...s.workspace,
+          owner: id,
+          releasing: true,
+          recovery: mergeRecovery(s.workspace?.recovery, check.recovery),
+        },
       }));
       for (const sessionId of users)
         await runner.request({ name: "session.stop", sessionId }, 15000).catch(() => undefined);

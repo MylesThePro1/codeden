@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import type {
   ProjectCleanup,
@@ -15,7 +15,7 @@ import { git, gitText, splitNul } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import { classifyIgnored } from "./ignored";
 import { isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
-import { forgetWorktree, repairWorktree } from "./worktree-state";
+import { adminEntryOf, forgetWorktree, repairWorktree } from "./worktree-state";
 
 type Inspect = RunnerCommandOf<"workspace.inspect">;
 type Result = RunnerCommandResult<"workspace.inspect">;
@@ -218,18 +218,41 @@ async function drift(
  * still be restored from it.
  */
 async function missingCheckout(cmd: Inspect, empty: Result): Promise<Result> {
-  const { repoPath: repo, branch, sessionId: id } = cmd;
+  const { repoPath: repo, path, branch, sessionId: id } = cmd;
   const result: Result = { ...empty, missing: true };
-  if (!branch) return result;
-  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
-    okCodes: [0, 1],
-  });
-  const head = tip.code === 0 ? tip.stdout.toString().trim() : "";
-  if (!head) return result;
-  Object.assign(result, { head, branch });
+  const tip = branch
+    ? await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+        okCodes: [0, 1],
+      })
+    : undefined;
+  const head = tip?.code === 0 ? tip.stdout.toString().trim() : "";
+  if (head) Object.assign(result, { head, branch });
   if (!cmd.reserve) return result;
-  const recovery: RecoveryPoint = { head, branch };
-  await pin(repo, id, head);
+  // The branch is the normal way back. The admin record can also hold the only name of a
+  // detached HEAD and of staged changes (the index): before it is dropped, pin them too.
+  const admin = await adminEntryOf(repo, path);
+  const rawHead = admin ? (await readFile(join(admin, "HEAD"), "utf8").catch(() => "")).trim() : "";
+  const adminHead = rawHead.startsWith("ref: ")
+    ? await gitText(repo, ["rev-parse", "--verify", rawHead.slice(5)]).catch(() => "")
+    : rawHead;
+  if (!head && !adminHead) return result;
+  const pinned = new Set<string>([adminHead, head].filter(Boolean));
+  let indexTree = "";
+  const indexFile = admin ? join(admin, "index") : "";
+  if (indexFile && existsSync(indexFile)) {
+    indexTree = await gitText(repo, ["write-tree"], {
+      env: { GIT_INDEX_FILE: indexFile },
+    }).catch(() => "");
+    if (indexTree) pinned.add(indexTree);
+  }
+  for (const sha of pinned) await pin(repo, id, sha);
+  if (!head) return result;
+  const recovery: RecoveryPoint = {
+    head,
+    branch: branch as string,
+    // The index's own tree is restorable when it belongs to the checked-out tip.
+    ...(indexTree && adminHead === head ? { index: indexTree, tree: indexTree } : {}),
+  };
   await verify(repo, id, recovery);
   return { ...result, recovery };
 }
