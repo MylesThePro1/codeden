@@ -234,6 +234,8 @@ export const StartSessionRequest = z.object({
    * never merges, comments or pushes. Agent sessions the user started only.
    */
   prWatch: z.boolean().optional(),
+  /** Large-context mode (`Session.largeContext`): compact at the large-context cap, not the role's. */
+  largeContext: z.boolean().optional(),
   /**
    * Keep going until checks pass (§9 Project checks): after each turn CodeDen runs the project's
    * checks and sends failures back to the agent. Agent sessions in a project with checks only;

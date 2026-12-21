@@ -522,6 +522,7 @@ export class RoleLimitSwitch {
     const providers = this.deps.runner.providers();
     const role = session.role !== "agent";
     const next = pickTarget({
+      minContext: this.deps.repo.find(session.id)?.usage?.contextTokens,
       preferred: this.preferred(session),
       providers,
       ready: await this.readyProviders(),
@@ -631,6 +632,7 @@ export class RoleLimitSwitch {
     const providers = this.deps.runner.providers();
     const role = session.role !== "agent";
     const next = pickTarget({
+      minContext: this.deps.repo.find(session.id)?.usage?.contextTokens,
       preferred: higher,
       providers,
       ready: await this.readyProviders(),
@@ -870,6 +872,7 @@ export class RoleLimitSwitch {
     const providers = this.deps.runner.providers();
     const role = session.role !== "agent";
     const next = pickTarget({
+      minContext: this.deps.repo.find(session.id)?.usage?.contextTokens,
       preferred: this.preferred(session),
       providers,
       ready: await this.readyProviders(),

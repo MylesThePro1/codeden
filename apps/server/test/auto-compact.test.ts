@@ -1,7 +1,7 @@
 import { defaultSettings, type Settings, type Usage } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { compactBeforeRound } from "../src/services/factory/scout-compact";
-import { overThreshold, planAutoCompact } from "../src/services/sessions/auto-compact";
+import { overLimit, overThreshold, planAutoCompact } from "../src/services/sessions/auto-compact";
 import { sampleSession } from "./helpers";
 import { type ChecksEnv, createChecksEnv, until, user, wait } from "./support/checks-env";
 
@@ -15,11 +15,18 @@ afterEach(async () => {
   env = undefined;
 });
 
-function start(autoCompact: Settings["sessions"]["autoCompact"]): ChecksEnv {
+type AutoCompactSettings = Settings["sessions"]["autoCompact"];
+/** The auto-compact settings with `over` on top of the defaults. */
+const ac = (over: Partial<AutoCompactSettings>): AutoCompactSettings => ({
+  ...defaultSettings().sessions.autoCompact,
+  ...over,
+});
+
+function start(over: Partial<AutoCompactSettings>): ChecksEnv {
   const base = defaultSettings();
   const settings: Settings = {
     ...base,
-    sessions: { ...base.sessions, autoCompact },
+    sessions: { ...base.sessions, autoCompact: ac(over) },
   };
   env = createChecksEnv({
     settings: () => settings,
@@ -146,7 +153,7 @@ describe("planAutoCompact", () => {
           session: idle,
           usage: over,
           lastTurn,
-          autoCompact: { thresholdPercent: null, idleMinutes: null },
+          autoCompact: ac({ thresholdPercent: null, idleMinutes: null }),
           trigger,
         }).action,
       ).toBe("none");
@@ -159,7 +166,7 @@ describe("planAutoCompact", () => {
         session: idle,
         usage: over,
         lastTurn,
-        autoCompact: { thresholdPercent: 70, idleMinutes: null },
+        autoCompact: ac({ thresholdPercent: 70, idleMinutes: null }),
         trigger: "threshold",
       }),
     ).toEqual({ action: "compact", turnId: "u1" });
@@ -168,14 +175,14 @@ describe("planAutoCompact", () => {
         session: idle,
         usage: usageAt(10, 1000),
         lastTurn,
-        autoCompact: { thresholdPercent: null, idleMinutes: 60 },
+        autoCompact: ac({ thresholdPercent: null, idleMinutes: 60 }),
         trigger: "idle",
       }),
     ).toEqual({ action: "compact", turnId: "u1" });
   });
 
   it("never re-compacts after a compaction, a running session, or an unreported context", () => {
-    const off = { thresholdPercent: 70, idleMinutes: 60 };
+    const off = ac({ thresholdPercent: 70, idleMinutes: 60 });
     expect(
       planAutoCompact({
         session: idle,
@@ -222,5 +229,60 @@ describe("compactBeforeRound with a user threshold", () => {
     expect(compactBeforeRound(usageAt(160_000, 200_000), 80)).toBe(true);
     // No window reported: no share to judge, so no compaction before the round.
     expect(compactBeforeRound(usageAt(999_999), 80)).toBe(false);
+  });
+});
+
+describe("auto-compact token caps", () => {
+  const big = 4_194_304;
+  const agent = { ...sampleSession, role: "agent" as const };
+  const caps = ac({
+    thresholdPercent: 50,
+    roleMaxTokens: { orchestrator: 200_000, pm: 120_000, agent: 160_000 },
+    largeContextMaxTokens: 3_000_000,
+  });
+
+  it("compacts at the role's cap long before half a multi-million window", () => {
+    expect(overLimit(agent, usageAt(159_999, big), caps)).toBe(false);
+    expect(overLimit(agent, usageAt(160_000, big), caps)).toBe(true);
+    expect(overLimit({ ...agent, role: "pm" }, usageAt(120_000, big), caps)).toBe(true);
+    // The share still applies on a small window.
+    expect(overLimit(agent, usageAt(131_072, 262_144), caps)).toBe(true);
+  });
+
+  it("lets a large-context session grow to its own cap, ignoring the role's and the share", () => {
+    const large = { ...agent, largeContext: true };
+    expect(overLimit(large, usageAt(2_500_000, big), caps)).toBe(false);
+    expect(overLimit(large, usageAt(3_000_000, big), caps)).toBe(true);
+  });
+
+  it("idle-compacts above the idle floor only, whatever the caps", () => {
+    const lastTurn = {
+      id: "u1",
+      threadId: "t1",
+      sessionId: "s1",
+      kind: "work" as const,
+      status: "completed" as const,
+      startedAt: "2026-11-07T10:00:00.000Z",
+      completedAt: "2026-11-07T10:01:00.000Z",
+      error: null,
+    };
+    const idle = {
+      ...sampleSession,
+      role: "pm" as const,
+      status: "idle" as const,
+      rootThreadId: "t1",
+      resumeToken: "tok",
+    };
+    const settings = { ...caps, idleMinutes: 20, idleMinTokens: 60_000 };
+    const plan = (tokens: number) =>
+      planAutoCompact({
+        session: idle,
+        usage: usageAt(tokens, big),
+        lastTurn,
+        autoCompact: settings,
+        trigger: "idle",
+      }).action;
+    expect(plan(59_999)).toBe("none");
+    expect(plan(60_000)).toBe("compact");
   });
 });

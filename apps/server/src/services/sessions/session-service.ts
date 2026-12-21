@@ -2199,6 +2199,7 @@ export class SessionService {
       // The opt-in PR watch (#93) applies to agent sessions in a GitHub project; the watch
       // service's own gate decides the rest (user-started work, archived, ...).
       ...(req.role === "agent" && req.prWatch !== undefined ? { prWatch: req.prWatch } : {}),
+      ...(req.largeContext ? { largeContext: true } : {}),
       // Frozen now, from the project's own folder (§9 Project checks).
       checks: freezeChecks(project?.path, req.role, {
         untilPass: req.untilChecksPass,

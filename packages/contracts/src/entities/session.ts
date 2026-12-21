@@ -170,6 +170,12 @@ export const Session = z.object({
    */
   prWatch: z.boolean().optional(),
   /**
+   * Large-context mode: the work must hold a very large amount at once (a whole-repo audit, a
+   * migration across many modules, huge logs), so auto-compaction uses
+   * `autoCompact.largeContextMaxTokens` instead of the role's cap. Absent means off.
+   */
+  largeContext: z.boolean().optional(),
+  /**
    * The project's checks, frozen when the session was created, and whether it keeps going
    * until they pass (§9 Project checks). Absent or null: the project had no checks then (or the
    * session predates them), so there is nothing to run.

@@ -88,6 +88,35 @@ describe("pickTarget", () => {
   ];
   const base = { providers, ready: null, limited: {}, now, readOnly: true };
 
+  it("skips a model whose window can't hold the session's current context", () => {
+    const pi = [
+      provider("pi", [
+        model("opencode-go/iceman", { contextWindow: 262_144 }),
+        model("opencode-go/beam", { contextWindow: 1_048_576 }),
+        model("opencode-go/unknown-window"),
+      ]),
+    ];
+    const preferred = [
+      { provider: "pi", model: "opencode-go/iceman" },
+      { provider: "pi", model: "opencode-go/beam" },
+    ];
+    const pick = (minContext?: number) =>
+      pickTarget({ ...base, providers: pi, preferred, strictPreferred: true, minContext })?.model;
+    expect(pick(120_000)).toBe("opencode-go/iceman");
+    expect(pick(500_000)).toBe("opencode-go/beam");
+    expect(pick(2_000_000)).toBeUndefined();
+    expect(pick(undefined)).toBe("opencode-go/iceman");
+    // A model with no listed window is not judged.
+    expect(
+      pickTarget({
+        ...base,
+        providers: pi,
+        preferred: [{ provider: "pi", model: "opencode-go/unknown-window" }],
+        minContext: 2_000_000,
+      })?.model,
+    ).toBe("opencode-go/unknown-window");
+  });
+
   it("takes the ordered list first", () => {
     expect(pickTarget({ ...base, preferred: [{ provider: "codex", model: "gpt" }] })).toEqual({
       provider: "codex",

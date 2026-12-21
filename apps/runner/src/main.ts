@@ -60,6 +60,23 @@ try {
     onShutdown: (exitCode) => process.exit(exitCode),
   });
   let stopping = false;
+  // A test runner is detached like a real one, so a test worker that is killed (a timeout, a
+  // crash) would leave it listening forever. Only `--fake` runners watch their launcher; a real
+  // runner outlives the server by design (§4.2).
+  const parentPid = Number(process.env.CODEDEN_PARENT_PID);
+  if (values.fake && Number.isInteger(parentPid) && parentPid > 0) {
+    setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch {
+        if (stopping) return;
+        stopping = true;
+        log(`runner: launcher ${parentPid} is gone; a test runner exits with it`);
+        setTimeout(() => process.exit(1), 10_000).unref();
+        void runner.close().finally(() => process.exit(0));
+      }
+    }, 5_000).unref();
+  }
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
     process.on(signal, () => {
       if (stopping) return;

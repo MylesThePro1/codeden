@@ -569,6 +569,28 @@ export const Settings = z.object({
            * never compact an idle session by itself; an unused summary still costs tokens.
            */
           idleMinutes: z.int().min(1).max(1440).nullable().default(null),
+          /**
+           * A token cap per role, beside the share above: compact once the reported context
+           * reaches whichever comes first. A share alone barely acts on a multi-million window,
+           * where every turn would resend the whole conversation. Null for a role: the share only.
+           */
+          roleMaxTokens: z
+            .object({
+              orchestrator: z.int().min(8_000).nullable().default(null),
+              pm: z.int().min(8_000).nullable().default(null),
+              agent: z.int().min(8_000).nullable().default(null),
+            })
+            .prefault({}),
+          /**
+           * The cap for sessions in large-context mode (`Session.largeContext`), which replaces
+           * both the share and the role's cap for them. Null: the share only.
+           */
+          largeContextMaxTokens: z.int().min(8_000).nullable().default(null),
+          /**
+           * The smallest context an idle compaction acts on, so a short conversation isn't
+           * summarized for nothing. Null: idle compaction follows the limits above as before.
+           */
+          idleMinTokens: z.int().min(1_000).nullable().default(null),
         })
         .prefault({}),
     })
