@@ -83,6 +83,8 @@ export type StoredStartMeta = SessionStartMeta & {
    * keeps it. Absent: never recorded, treated as not the user's.
    */
   turnFromUser?: boolean;
+  /** `Session.largeContext`, stored here rather than in a column of its own. */
+  largeContext?: boolean;
   /**
    * On an orchestrator or PM session: the role's provider setting (`settings.providers.<role>
    * .provider`, `auto` included) the session was started under, or the latest value it was
@@ -179,7 +181,8 @@ export class SessionRepo {
   }
 
   /** Insert a new session (and its start metadata) in one transaction. */
-  create(session: Session, startMeta: StoredStartMeta): void {
+  create(session: Session, meta: StoredStartMeta): void {
+    const startMeta = session.largeContext ? { ...meta, largeContext: true } : meta;
     this.store.append(
       [{ type: "session.created", sessionId: session.id, payload: { session } }],
       (tx) => {

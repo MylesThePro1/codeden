@@ -1,1 +1,0 @@
-ALTER TABLE `sessions` ADD `large_context` integer DEFAULT false NOT NULL;

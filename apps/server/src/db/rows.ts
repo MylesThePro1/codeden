@@ -103,12 +103,13 @@ export function rowToGroupMemoryEntry(r: GroupMemoryEntryRow): GroupMemoryEntry 
 
 /** Session columns only; `usage` and `startMeta` are written separately. */
 export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"> {
+  // Kept in `startMeta` (set once at creation), so the fork adds no column of its own.
+  const { largeContext: _largeContext, ...columns } = s;
   return {
-    ...s,
+    ...columns,
     speed: s.speed ?? null,
     planMode: s.planMode ?? false,
     prWatch: s.prWatch ?? false,
-    largeContext: s.largeContext ?? false,
     pinned: s.pinned ?? false,
     snoozedUntil: s.snoozedUntil ?? null,
     checks: s.checks ?? null,
@@ -127,7 +128,11 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
 }
 
 export function rowToSession(r: SessionRow): Session {
-  return Session.parse({ ...r, boxIdentity: r.boxIdentity ?? undefined });
+  return Session.parse({
+    ...r,
+    boxIdentity: r.boxIdentity ?? undefined,
+    ...(r.startMeta?.largeContext ? { largeContext: true } : {}),
+  });
 }
 
 export function inboxToRow(i: InboxItem): InboxRow {
