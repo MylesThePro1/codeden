@@ -350,6 +350,15 @@ export interface CodeDenClient {
    * what is wrong with its `.codeden/project.json`.
    */
   listProjectChecks(projectId: string): Promise<ProjectChecksResponse>;
+  /**
+   * Apply an owner-edited starter snippet (§9, #103) to the project's `.codeden/project.json`.
+   * Existing checks are replaced only when `replaceChecks` is set.
+   */
+  applyProjectTypeSnippet(
+    projectId: string,
+    snippet: string,
+    replaceChecks?: boolean,
+  ): Promise<ProjectChecksResponse>;
   openTerminal(opts: OpenTerminalOptions): TerminalChannel;
   /** The session browser: live viewer socket, tabs, navigation, dev servers (§12.2). */
   readonly browser: BrowserApi;

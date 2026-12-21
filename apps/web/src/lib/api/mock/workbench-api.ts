@@ -82,6 +82,7 @@ type WorkbenchApi = Pick<
   | "searchProjectMentions"
   | "listProjectSlashCommands"
   | "listProjectChecks"
+  | "applyProjectTypeSnippet"
   | "openTerminal"
   | "artifactUrl"
   | "remoteImageUrl"
@@ -330,9 +331,11 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         {
           checks: [{ command: "pnpm typecheck" }, { command: "pnpm test", timeoutSec: 900 }],
           problems: [],
+          suggestion: null,
         },
         20,
       ),
+    applyProjectTypeSnippet: () => delay({ checks: [], problems: [], suggestion: null }, 20),
     openTerminal: (opts) => mockTerminal(opts),
     artifactUrl: (id) => artifacts[id]?.() ?? generatedIllustration(id.length),
     // No server to fetch through in mock mode (dev only): the image loads directly.

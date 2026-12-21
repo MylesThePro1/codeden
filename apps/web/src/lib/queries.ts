@@ -155,7 +155,7 @@ export function useProjectArchived(projectId: string | null | undefined): boolea
   );
 }
 
-const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [] };
+const NO_CHECKS: ProjectChecksResponse = { checks: [], problems: [], suggestion: null };
 
 /**
  * The project's checks a new session would freeze (§9 Project checks), read from its

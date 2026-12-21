@@ -285,6 +285,12 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       ),
     listProjectChecks: (id) =>
       get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v)),
+    applyProjectTypeSnippet: (id, snippet, replaceChecks) =>
+      post(
+        `/projects/${enc(id)}/project-type/apply`,
+        { snippet, replaceChecks: replaceChecks ?? false },
+        (v) => ProjectChecksResponse.parse(v),
+      ),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,
     remoteImageUrl: async (url) => {
