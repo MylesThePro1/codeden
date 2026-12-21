@@ -85,11 +85,17 @@ const KNOWN_CACHE_FILE =
 /** Larger files are never compared, so they count as possibly the only copy. */
 const COPY_LIMIT = 16 * 1024 * 1024;
 
-/** One git-ignored entry, a file or a whole directory (trailing `/`). */
+/**
+ * One git-ignored entry, a file or a whole directory (trailing `/`). Only a whole ignored
+ * folder named like build output is regenerable output: an ignored file inside a folder git
+ * also tracks (`build/local.json` next to tracked build scripts) may be the only copy, however
+ * its parent is named.
+ */
 function known(entry: string): boolean {
-  const parts = entry.replace(/\/$/, "").split("/");
-  if (parts.some((part) => KNOWN_BUILD_DIRS.has(part))) return true;
-  return KNOWN_CACHE_FILE.test(parts.at(-1) ?? "");
+  const path = entry.replace(/\/$/, "");
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  if (entry.endsWith("/") && KNOWN_BUILD_DIRS.has(name)) return true;
+  return KNOWN_CACHE_FILE.test(name);
 }
 
 /** The main checkout of the repository `cwd` belongs to; null for a bare repository. */
