@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import type {
   ProjectCleanup,
@@ -15,7 +15,7 @@ import { git, gitText, splitNul } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import { classifyIgnored } from "./ignored";
 import { isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
-import { worktreeState } from "./worktree-state";
+import { adminEntryOf, forgetWorktree, repairWorktree } from "./worktree-state";
 
 type Inspect = RunnerCommandOf<"workspace.inspect">;
 type Result = RunnerCommandResult<"workspace.inspect">;
@@ -158,6 +158,8 @@ interface Drift {
   blocker?: { code: WorkspaceBlockerCode; message: string };
   /** Why the checkout may be released despite the branch it records not being checked out. */
   reason?: string;
+  /** Tracked files have uncommitted changes (the blocker is about them, not commits). */
+  trackedChanges?: boolean;
 }
 
 /** At most `max` entries, one per line, with a count for the rest. */
@@ -188,6 +190,7 @@ async function drift(
   const changed = await trackedChanges(cwd);
   if (changed.length > 0)
     return {
+      trackedChanges: true,
       blocker: {
         code: "branch_changed",
         message: `Branch changed or detached: ${recorded} is not checked out (${where}), and tracked files have uncommitted changes: ${names(changed)}. Commit or discard them, keep the worktree, or release it anyway (the branch and its commits stay).`,
@@ -202,6 +205,7 @@ async function drift(
   if (outside.length === 0)
     return { reason: `the branch moved or detached, but ${short(head)} has no unmerged commits` };
   return {
+    trackedChanges: false,
     blocker: {
       code: "branch_changed",
       message: `Branch changed or detached: ${recorded} is not checked out (${where}). ${outside.length} commit${outside.length === 1 ? " is" : "s are"} not on origin: ${lines(outside)}. Push the branch, keep the worktree, or release it anyway (the branch stays).`,
@@ -214,18 +218,41 @@ async function drift(
  * still be restored from it.
  */
 async function missingCheckout(cmd: Inspect, empty: Result): Promise<Result> {
-  const { repoPath: repo, branch, sessionId: id } = cmd;
+  const { repoPath: repo, path, branch, sessionId: id } = cmd;
   const result: Result = { ...empty, missing: true };
-  if (!branch) return result;
-  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
-    okCodes: [0, 1],
-  });
-  const head = tip.code === 0 ? tip.stdout.toString().trim() : "";
-  if (!head) return result;
-  Object.assign(result, { head, branch });
+  const tip = branch
+    ? await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+        okCodes: [0, 1],
+      })
+    : undefined;
+  const head = tip?.code === 0 ? tip.stdout.toString().trim() : "";
+  if (head) Object.assign(result, { head, branch });
   if (!cmd.reserve) return result;
-  const recovery: RecoveryPoint = { head, branch };
-  await pin(repo, id, head);
+  // The branch is the normal way back. The admin record can also hold the only name of a
+  // detached HEAD and of staged changes (the index): before it is dropped, pin them too.
+  const admin = await adminEntryOf(repo, path);
+  const rawHead = admin ? (await readFile(join(admin, "HEAD"), "utf8").catch(() => "")).trim() : "";
+  const adminHead = rawHead.startsWith("ref: ")
+    ? await gitText(repo, ["rev-parse", "--verify", rawHead.slice(5)]).catch(() => "")
+    : rawHead;
+  if (!head && !adminHead) return result;
+  const pinned = new Set<string>([adminHead, head].filter(Boolean));
+  let indexTree = "";
+  const indexFile = admin ? join(admin, "index") : "";
+  if (indexFile && existsSync(indexFile)) {
+    indexTree = await gitText(repo, ["write-tree"], {
+      env: { GIT_INDEX_FILE: indexFile },
+    }).catch(() => "");
+    if (indexTree) pinned.add(indexTree);
+  }
+  for (const sha of pinned) await pin(repo, id, sha);
+  if (!head) return result;
+  const recovery: RecoveryPoint = {
+    head,
+    branch: branch as string,
+    // The index's own tree is restorable when it belongs to the checked-out tip.
+    ...(indexTree && adminHead === head ? { index: indexTree, tree: indexTree } : {}),
+  };
   await verify(repo, id, recovery);
   return { ...result, recovery };
 }
@@ -264,7 +291,7 @@ export async function inspectWorkspace(
     await git(repo, ["update-ref", "-d", ref, r.head]);
     return result;
   }
-  let info = await worktreeState(repo, path);
+  const info = await repairWorktree(repo, path);
   // The managed root this checkout lives under. A missing one (an unmounted drive, a moved
   // CodeDen home) must never be read as "the checkout is gone, release it".
   const root = managedRootOf(path, worktreeRootsOf(home, roots)) ?? join(home, "wt");
@@ -273,20 +300,26 @@ export async function inspectWorkspace(
     if (!existsSync(root)) return blocked("CodeDen storage is unavailable", "path");
     return missingCheckout(cmd, result);
   }
-  if (info.containsOther) {
-    // A registration whose folder is gone is stale, not a live checkout inside this one.
-    await git(repo, ["worktree", "prune"]).catch(() => undefined);
-    info = await worktreeState(repo, path);
-    if (info.containsOther)
-      return blocked(
-        `Another checkout lies inside this folder (${info.nestedPath ?? "the repository or another worktree"}); move it out first`,
-        "nested",
-      );
+  if (info.containsOther)
+    return blocked(
+      `Another checkout lies inside this folder (${info.nestedPath ?? "the repository or another worktree"}); move it out first`,
+      "nested",
+    );
+  // A half-deleted folder inside CodeDen's storage is an interrupted removal, not a live
+  // checkout: its own stale record is dropped and the removal deletes what is left.
+  if (info.state === "orphan" && isManagedWorktreePath(home, path, roots)) {
+    await forgetWorktree(repo, path);
+    if (!existsSync(root)) return blocked("CodeDen storage is unavailable", "path");
+    return missingCheckout(cmd, result);
   }
-  // A lock left behind by an interrupted operation doesn't block: the removal unlocks the
-  // worktree before deleting it (`assertRemovable`).
   if (info.state !== "registered")
     return blocked("Unverified checkout: it is not a linked worktree of this repository", "path");
+  // A lock on a live checkout is the owner's: only an explicit release unlocks it.
+  if (info.locked && !release)
+    return blocked(
+      "The checkout is locked. Release anyway unlocks it and removes the worktree; the branch stays.",
+      "locked",
+    );
   if (
     (await lstat(path)).isSymbolicLink() ||
     relative(await realpath(root), await realpath(path)) !== relative(resolve(root), resolve(path))
@@ -308,7 +341,11 @@ export async function inspectWorkspace(
     const verdict = await drift(path, repo, branch, head, result.branch);
     // Release anyway (the user chose it): the reason is recorded and the recovery below keeps
     // the branch, the head and any changes, so only the worktree goes.
-    if (verdict.blocker && !release) return blocked(verdict.blocker.message, verdict.blocker.code);
+    if (verdict.blocker && !release)
+      return {
+        ...blocked(verdict.blocker.message, verdict.blocker.code),
+        ...(verdict.trackedChanges !== undefined ? { trackedChanges: verdict.trackedChanges } : {}),
+      };
     releaseReason = verdict.reason ?? verdict.blocker?.message;
   }
   const hazardFound = await hazard(path, cleanup);

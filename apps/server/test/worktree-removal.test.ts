@@ -110,10 +110,20 @@ class FakeRunner {
       waitForConnection: async () => true,
       // A runner other than the home one: it may not share the server's disk.
       ...(remote ? { remote: () => ({}) } : {}),
-      request: async (command) => {
+      request: async (command, _timeoutMs, options) => {
         this.calls.push(command.name);
         if (command.name === "workspace.remove") this.removeCalls++;
-        return (await this.handler(command as { name: string })) as never;
+        const answer = this.handler(command as { name: string });
+        const signal = options?.signal;
+        if (!signal) return (await answer) as never;
+        // The real client stops waiting when the signal aborts; the fake runner's command
+        // keeps running, as the runner's would.
+        return (await new Promise<unknown>((resolve, reject) => {
+          const abort = () => reject(new RunnerError("cancelled", "cancelled"));
+          if (signal.aborted) abort();
+          else signal.addEventListener("abort", abort, { once: true });
+          answer.then(resolve, reject);
+        })) as never;
       },
     };
   }
@@ -269,9 +279,9 @@ describe("worktree removal (#128)", () => {
     const first = await h.cleanup.removeWorktree("s1", { force: false });
     expect(first.status).toBe("failed");
     expect(first.message).toContain("timed out");
+    // A command timeout is not retried in-call: one five-minute deadline per run, at most.
     const afterFirst = h.runner.removeCalls;
-    expect(afterFirst).toBeGreaterThan(1); // in-call transient retries happened
-    expect(afterFirst).toBeLessThanOrEqual(3);
+    expect(afterFirst).toBe(1);
     expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeTruthy();
 
     // The sweep does not retry before the scheduled time...
@@ -289,7 +299,7 @@ describe("worktree removal (#128)", () => {
     await h.cleanup.sweep();
     await h.cleanup.sweep();
     expect(h.runner.removeCalls).toBe(exhaustedCalls);
-    expect(exhaustedCalls).toBeLessThanOrEqual(9);
+    expect(exhaustedCalls).toBe(3);
 
     const persisted = h.repo.get("s1").workspace?.cleanup;
     expect(persisted?.attempts).toBe(3);
@@ -480,7 +490,7 @@ describe("worktree removal (#128)", () => {
     });
     h.repo.add(session());
     h.runner.handler = script(async () => {
-      throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+      throw new RunnerError("remove_failed", "could not delete");
     });
 
     const run = h.cleanup.removeWorktree("s1", { force: false, manual: true });
@@ -829,5 +839,145 @@ describe("worktree removal (#128)", () => {
     const result = await h.cleanup.removeWorktree("s1", { force: false });
     expect(result.status).toBe("removed");
     expect(h.repo.get("s1").workspace?.removedReason?.reason).toContain("queued");
+  });
+
+  it("cancels an in-flight removal at once instead of waiting out its deadline", async () => {
+    const h = harness();
+    h.repo.add(session());
+    h.runner.handler = script(() => new Promise(() => undefined));
+
+    const run = h.cleanup.removeWorktree("s1", { force: false, manual: true });
+    for (let i = 0; i < 5_000 && !h.runner.calls.includes("workspace.remove"); i++)
+      await new Promise((r) => setImmediate(r));
+    expect(h.runner.calls).toContain("workspace.remove");
+
+    h.cleanup.cancelRemoval("s1");
+    await expect(run).resolves.toEqual({ status: "failed", message: "Removal cancelled" });
+    expect(h.runner.removeCalls).toBe(1);
+  });
+
+  it("saves tracked changes to a recovery point when the owner asks, then releases", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir }));
+    const recovery = {
+      head: "a".repeat(40),
+      branch: "codeden/x",
+      tree: "b".repeat(40),
+      index: "c".repeat(40),
+    };
+    h.runner.handler = script(removeFolder(dir), {
+      "workspace.inspect": async (command) =>
+        (command as { reserve?: string }).reserve === "save"
+          ? { ...inspectOk, changes: true, recovery }
+          : { ...inspectOk, changes: true, recovery: undefined },
+    });
+
+    const kept = await h.cleanup.archive("s1");
+    expect(kept.worktree.status).toBe("kept_changes");
+    expect(h.repo.get("s1").workspace?.cleanup?.blocker).toBe("uncommitted_changes");
+    const item = [...h.inbox.items.values()][0];
+    expect(item?.kind).toBe("cleanup_failed");
+    expect(item?.body).toContain("Save & release");
+    expect(existsSync(dir)).toBe(true);
+
+    // Save & release: the inspection saves the tree first, so nothing is discarded.
+    const saved = await h.cleanup.storage.act({ sessionId: "s1", action: "save" });
+    expect(saved.ok).toBe(true);
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("keeps a saved recovery point when a retry finds the checkout missing (#439)", async () => {
+    const saved = {
+      head: "a".repeat(40),
+      branch: "codeden/x",
+      tree: "b".repeat(40),
+      index: "c".repeat(40),
+    };
+    // The missing checkout reports only the branch tip, a different tip, or nothing.
+    for (const next of [
+      { head: saved.head, branch: saved.branch },
+      { head: "d".repeat(40), branch: saved.branch },
+      undefined,
+    ]) {
+      const h = harness();
+      h.repo.add(session({ workspace: { recovery: saved } }));
+      h.runner.handler = script(async () => ({ removed: true }), {
+        "workspace.inspect": async () => ({
+          ...inspectOk,
+          missing: true,
+          changes: false,
+          recovery: next,
+        }),
+      });
+
+      const result = await h.cleanup.removeWorktree("s1", { force: false, manual: true });
+      expect(result.status).toBe("removed");
+      // The pinned tree/index stay reachable from the session's recovery point.
+      expect(h.repo.get("s1").workspace?.recovery).toMatchObject({
+        head: saved.head,
+        tree: saved.tree,
+        index: saved.index,
+      });
+    }
+  });
+
+  it("pushes the branch first when the owner asks, then releases", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir, branch: "codeden/x" }));
+    let pushed = false;
+    h.runner.handler = script(removeFolder(dir), {
+      "git.push": async () => {
+        pushed = true;
+        return { remote: "origin", branch: "codeden/x" };
+      },
+      "workspace.inspect": async () =>
+        pushed
+          ? inspectOk
+          : {
+              ...inspectOk,
+              recovery: undefined,
+              blocker: "Branch changed: 2 commits are not on origin. Push the branch.",
+              blockerCode: "branch_changed",
+            },
+    });
+
+    const kept = await h.cleanup.archive("s1");
+    expect(kept.worktree.status).toBe("failed");
+    expect(h.repo.get("s1").workspace?.cleanup?.blocker).toBe("unpushed_commits");
+    expect(h.runner.calls).not.toContain("git.push");
+
+    const resolved = await h.cleanup.storage.act({ sessionId: "s1", action: "push" });
+    expect(resolved.ok).toBe(true);
+    expect(h.runner.calls).toContain("git.push");
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("closes a worktree's tools on request, then removes it", async () => {
+    const h = harness();
+    const dir = worktreeDir();
+    h.repo.add(session({ worktreePath: dir }));
+    let busy = true;
+    h.runner.handler = script(removeFolder(dir), {
+      "workspace.busy": async () => ({ busy }),
+      "workspace.tools": async () => {
+        busy = false;
+        return { terminals: 1, browsers: 1 };
+      },
+    });
+
+    const kept = await h.cleanup.archive("s1");
+    expect(kept.worktree.status).toBe("failed");
+    expect(kept.worktree.message).toContain("terminal or browser");
+    expect(h.repo.get("s1").workspace?.cleanup?.blocker).toBe("in_use");
+
+    const resolved = await h.cleanup.storage.act({ sessionId: "s1", action: "close-tools" });
+    expect(resolved.ok).toBe(true);
+    expect(resolved.message).toContain("Closed 1 terminal and the browser");
+    expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(existsSync(dir)).toBe(false);
   });
 });
