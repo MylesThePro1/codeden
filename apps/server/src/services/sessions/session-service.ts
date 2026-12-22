@@ -1878,10 +1878,13 @@ export class SessionService {
     if (this.launching.has(id)) return;
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
-    const promise = this.launchAdmitted(id, prepared, workspace, fork, attempts).finally(() =>
-      this.launching.delete(id),
-    );
-    this.launching.set(id, promise);
+    // Recorded before the launch runs: its admission (synchronous) must already see a launch
+    // pending, or the turn limit drops the start it is admitting (#459).
+    const launch = Promise.withResolvers<void>();
+    this.launching.set(id, launch.promise);
+    this.launchAdmitted(id, prepared, workspace, fork, attempts)
+      .finally(() => this.launching.delete(id))
+      .then(launch.resolve, launch.reject);
   }
 
   /**
