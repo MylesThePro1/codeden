@@ -33,13 +33,15 @@ export interface AzureDevOpsServiceDeps {
 }
 
 /**
- * Azure DevOps, read-only: the project folder's remote is detected with git, and repositories,
- * pull requests (with builds as checks) and work items are fetched through the REST API and
- * returned in the shapes the GitHub projection already uses.
+ * Azure DevOps: the project folder's remote is detected with git, and repositories, pull
+ * requests (with builds as checks) and work items are fetched through the REST API and
+ * returned in the shapes the GitHub projection already uses. Work-item writes live in the
+ * `IssueTracker` adapter (`services/tracker/azure-issue-tracker.ts`), which shares this
+ * service's remote detection and PAT-bearing client.
  *
  * Not here yet (named in `docs/competitive-gaps.md`): a background sync and database
- * projection, the web views, write paths (PRs, comments, merges), and the project-kind seam
- * that would make an Azure project first-class (upstream #720, fork #180).
+ * projection, the web views, pull-request write paths, and the project-kind seam that would
+ * make an Azure project first-class (upstream #720, fork #180).
  */
 export class AzureDevOpsService {
   readonly auth: AzureDevOpsAuth;
@@ -62,7 +64,7 @@ export class AzureDevOpsService {
       backend: this.deps.secrets.backend,
       message: configured
         ? null
-        : "No Azure DevOps personal access token is saved. Add one with Code, Build and Work Items (read) scopes in Settings.",
+        : "No Azure DevOps personal access token is saved. Add one with Code, Build and Work Items (read and write) scopes in Settings.",
     };
   }
 

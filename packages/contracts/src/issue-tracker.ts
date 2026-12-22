@@ -5,7 +5,7 @@ import { GithubAuthorAssociation } from "./github";
 /**
  * The issue-tracker seam (#180, mirroring upstream leonvanzyl/codeden#720): a project's
  * issues can live outside GitHub. Callers read a tracker's capability flags instead of
- * branching on the tracker kind; the GitHub adapter is the only backend for now.
+ * branching on the tracker kind; GitHub and Azure DevOps have adapters.
  *
  * Phase 1 keeps the numeric issue id the GitHub projection and factory store already use.
  * `key` is carried beside it so call sites can start reading it; Phase 2 (the
@@ -194,6 +194,10 @@ export interface IssueTracker {
  * work for that project; nothing throws.
  */
 export interface TrackerRegistry {
-  forProject(project: { id: string }): IssueTracker | null;
-  forProjectId(projectId: string): IssueTracker | null;
+  /**
+   * The project's tracker, or null when it has none. Async because a forge is found from the
+   * folder's git remote, which is a process call (the registry caches what it resolved).
+   */
+  forProject(project: { id: string }): Promise<IssueTracker | null>;
+  forProjectId(projectId: string): Promise<IssueTracker | null>;
 }
