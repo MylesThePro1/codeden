@@ -10,9 +10,7 @@ import { REMOTE_IMAGE_PATH } from "@codeden/contracts";
  * - `blocked`: everything else (other schemes, other CodeDen URLs), never loaded.
  */
 export type ImageSource =
-  | { kind: "local" }
-  | { kind: "remote"; url: string; host: string }
-  | { kind: "blocked" };
+  { kind: "local" } | { kind: "remote"; url: string; host: string } | { kind: "blocked" };
 
 const ARTIFACT_PATH = /^\/api\/artifacts\/[^/]+$/;
 

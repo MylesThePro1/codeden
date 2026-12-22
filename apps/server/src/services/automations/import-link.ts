@@ -39,8 +39,7 @@ function refusePrivate(url: URL, lead: string): void {
 
 /** What a link downloads: one file (Markdown or a zip), or a gist through GitHub's API. */
 export type ImportLinkPlan =
-  | { kind: "file"; url: URL }
-  | { kind: "gist"; id: string; revision?: string };
+  { kind: "file"; url: URL } | { kind: "gist"; id: string; revision?: string };
 
 /** Plan a link's download. Throws 400 `invalid_link` for anything but an https file or gist. */
 export function planImportLink(link: string): ImportLinkPlan {

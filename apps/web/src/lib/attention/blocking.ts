@@ -18,8 +18,7 @@ export function isOpenBlocking(item: Pick<InboxItem, "kind" | "status">): boolea
 
 /** Where "Open" goes for an item: its session when it has one, else the inbox. */
 export type AttentionTarget =
-  | { to: "/sessions/$sessionId"; params: { sessionId: string } }
-  | { to: "/inbox" };
+  { to: "/sessions/$sessionId"; params: { sessionId: string } } | { to: "/inbox" };
 
 export function attentionTarget(item: Pick<InboxItem, "sessionId">): AttentionTarget {
   return item.sessionId

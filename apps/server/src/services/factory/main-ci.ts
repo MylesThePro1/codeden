@@ -8,9 +8,7 @@ import type { FactoryGithub, MainHead } from "./github-port";
  * - `green`: CI passed on the head.
  */
 export type MainCiView =
-  | { state: "red"; head: MainHead }
-  | { state: "running" }
-  | { state: "green" };
+  { state: "red"; head: MainHead } | { state: "running" } | { state: "green" };
 
 /**
  * Reads of CI on each project's default branch (§10.1), in memory. The head is read from GitHub

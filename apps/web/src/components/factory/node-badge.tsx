@@ -4,14 +4,7 @@ import { cn } from "@/lib/utils";
 
 /** The small label on a pipeline diagram node: who does the step (§10.1). */
 export type Kind =
-  | "human"
-  | "humanOrScout"
-  | "llm"
-  | "agent"
-  | "workspace"
-  | "auto"
-  | "scout"
-  | "checks";
+  "human" | "humanOrScout" | "llm" | "agent" | "workspace" | "auto" | "scout" | "checks";
 
 const KIND_LABEL: Record<Kind, string> = {
   human: "Human",

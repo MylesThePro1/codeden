@@ -46,13 +46,7 @@ const DOCS_URL = "https://github.com/leonvanzyl/codeden/blob/main/docs/desktop.m
 const QUIT_LIMIT_MS = 45_000;
 
 type QuitInitiator =
-  | "menu"
-  | "tray"
-  | "window"
-  | "server-stop"
-  | "server-crash"
-  | "startup"
-  | "system";
+  "menu" | "tray" | "window" | "server-stop" | "server-crash" | "startup" | "system";
 
 /**
  * The desktop app (§17): one window on the server's UI, a tray with live counts, the app

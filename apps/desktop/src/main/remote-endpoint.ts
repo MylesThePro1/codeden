@@ -20,8 +20,7 @@ export interface ServerEndpoint {
 }
 
 export type EndpointResult =
-  | { ok: true; endpoint: ServerEndpoint }
-  | { ok: false; problem: string };
+  { ok: true; endpoint: ServerEndpoint } | { ok: false; problem: string };
 
 /** Names that only resolve on a local network (mDNS and the usual private suffixes). */
 const LOCAL_SUFFIXES = [".local", ".lan", ".internal", ".home.arpa"];
