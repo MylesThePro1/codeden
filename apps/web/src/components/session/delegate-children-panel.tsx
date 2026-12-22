@@ -36,7 +36,7 @@ export function DelegateChildrenPanel({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="border-t border-border bg-muted/20 px-4 py-3">
-      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-3">
+      <div className="mx-auto flex w-full max-w-(--thread-width) flex-col gap-3">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Bot className="size-3.5" />
           Delegate children

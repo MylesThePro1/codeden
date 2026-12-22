@@ -55,7 +55,7 @@ function LoadError({
 
 function TranscriptSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-[46rem] space-y-5 px-6 pt-8">
+    <div className="mx-auto w-full max-w-(--thread-width) space-y-5 px-6 pt-8">
       <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
       <Skeleton className="h-4 w-1/2" />
       <Skeleton className="h-4 w-5/6" />

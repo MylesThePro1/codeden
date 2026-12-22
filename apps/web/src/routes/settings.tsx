@@ -257,7 +257,7 @@ export function SettingsPage({ section }: { section: string }) {
         </select>
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav className="hidden w-56 shrink-0 space-y-0.5 border-r border-border p-3 md:block">
+        <nav className="hidden min-h-0 w-56 shrink-0 space-y-0.5 overflow-y-auto scroll-thin border-r border-border p-3 md:block">
           {SECTIONS.map((s) => (
             <Link
               key={s.id}
