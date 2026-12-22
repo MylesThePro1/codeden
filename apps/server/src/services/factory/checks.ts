@@ -234,7 +234,10 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
         set("ci", "pending", "CI is running");
         break;
       case "none":
-        if (i.ciAbsent && !i.revert) set("ci", "skipped", "No CI configured for this pull request");
+        // Absent CI is only a skip when CI isn't required: with Require CI on, the watch
+        // waits and then stops for the person, and this can never authorize a merge.
+        if (i.ciAbsent && !i.revert && !i.tuning.requireCi)
+          set("ci", "skipped", "No CI configured for this pull request");
         else if (i.ciWait) set("ci", "pending", i.ciWait);
         else if (!i.tuning.requireCi && !i.revert) set("ci", "skipped", "No checks reported");
         else if (!i.ciTimedOut)

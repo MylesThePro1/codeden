@@ -8,30 +8,40 @@ let env: FactoryEnv;
 afterEach(() => env?.close());
 const { item, tick, later, enable, verifying, review } = factorySteps(() => env);
 
-async function ready() {
+async function ready(opts: { requireCi?: boolean } = {}) {
   env = createFactoryEnv();
-  await enable("dark_factory");
+  await enable("dark_factory", { tuning: { requireCi: opts.requireCi ?? true } });
   env.gh.actions = false;
   const { id, pr } = await verifying("none");
   review(id);
   return { id, pr };
 }
 
-it("merges on the first ready pass when no CI applies", async () => {
-  const { id } = await ready();
+it("merges on the first ready pass when no CI applies and Require CI is off", async () => {
+  const { id } = await ready({ requireCi: false });
   await tick();
   expect(item(id).checks.find((c) => c.name === "ci")?.state).toBe("skipped");
   expect(env.gh.merges).toHaveLength(1);
 });
-it("rechecks branch rules immediately before merging on a repository without checks", async () => {
-  await ready();
-  vi.spyOn(env.gh, "ciExpectation").mockResolvedValueOnce("absent").mockResolvedValue("required");
+
+it("waits, then stops for the person when no CI applies and Require CI is on", async () => {
+  const { id } = await ready();
   await tick();
+  expect(item(id).checks.find((c) => c.name === "ci")).toMatchObject({
+    state: "pending",
+    detail: "No CI applies to this pull request.",
+  });
   expect(env.gh.merges).toHaveLength(0);
+  later(61_000);
+  await tick();
+  expect(item(id)).toMatchObject({ stage: "failed", failureKind: "stuck" });
+  expect(item(id).reason).toContain("No CI applies to this pull request.");
+  expect(env.gh.merges).toHaveLength(0);
+  expect(env.inbox.find(stuckDecisionId(id))?.status).toBe("open");
 });
 
-async function legacyWait() {
-  const { id, pr } = await ready();
+async function legacyWait(opts: { requireCi?: boolean } = {}) {
+  const { id, pr } = await ready(opts);
   later(3 * 60 * 60_000);
   const at = env.now().toISOString();
   const failed = env.factory.data.updateItem(id, (i) => ({
@@ -67,8 +77,17 @@ async function legacyWait() {
   return { id, pr };
 }
 
-it("rechecks a legacy no-workflow failure on the first tick and retires its decision", async () => {
+it("keeps a legacy no-workflow failure with the person while Require CI is on", async () => {
   const { id } = await legacyWait();
+  expect((await env.factory.status(env.project.id)).stallReason).toContain("CI can never run");
+  await tick();
+  expect(item(id)).toMatchObject({ stage: "failed", failureKind: "stuck" });
+  expect(env.gh.merges).toHaveLength(0);
+  expect(env.inbox.find(stuckDecisionId(id))?.status).toBe("open");
+});
+
+it("rechecks a legacy no-workflow failure on the first tick and retires its decision", async () => {
+  const { id } = await legacyWait({ requireCi: false });
   expect((await env.factory.status(env.project.id)).stallReason).toBeUndefined();
   await tick();
   expect(item(id).checks.find((c) => c.name === "ci")?.state).toBe("skipped");
@@ -77,7 +96,7 @@ it("rechecks a legacy no-workflow failure on the first tick and retires its deci
 });
 
 it("settles a legacy alert left open by an earlier automatic merge on restart", async () => {
-  const { id } = await legacyWait();
+  const { id } = await legacyWait({ requireCi: false });
   const alert = env.inbox.get(stuckDecisionId(id));
   await tick();
   expect(item(id).pr?.state).toBe("merged");
@@ -88,7 +107,7 @@ it("settles a legacy alert left open by an earlier automatic merge on restart", 
 });
 
 it("respects checks that appeared while a legacy PR was stuck", async () => {
-  const { id, pr } = await legacyWait();
+  const { id, pr } = await legacyWait({ requireCi: false });
   pr.checks = "pending";
   await tick();
   expect(env.gh.merges).toHaveLength(0);
@@ -96,19 +115,6 @@ it("respects checks that appeared while a legacy PR was stuck", async () => {
   pr.checks = "success";
   await tick();
   expect(env.gh.merges).toHaveLength(1);
-});
-
-it("replaces the obsolete decision if GitHub now requires a missing check", async () => {
-  const { id } = await legacyWait();
-  env.gh.requiredCi = true;
-  await tick();
-  expect(item(id).stage).toBe("verifying");
-  later(61_000);
-  await tick();
-  await tick();
-  expect(item(id).failureKind).toBe("stuck");
-  expect(env.inbox.find(stuckDecisionId(id))?.status).toBe("open");
-  expect(env.gh.merges).toHaveLength(0);
 });
 
 it.each(["required", "unknown", "unreadable"] as const)(
@@ -127,7 +133,7 @@ it.each(["required", "unknown", "unreadable"] as const)(
   },
 );
 it("holds a checked head when a late check appears in the queue", async () => {
-  const { pr } = await ready();
+  const { pr } = await ready({ requireCi: false });
   const details = env.gh.prDetails.bind(env.gh);
   let reads = 0;
   vi.spyOn(env.gh, "prDetails").mockImplementation(async (project, n) => {

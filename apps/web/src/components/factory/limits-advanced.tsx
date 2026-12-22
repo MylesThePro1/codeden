@@ -79,7 +79,7 @@ export function AdvancedSettings({
             </FactoryRow>
             <SwitchRow
               label="Wait for configured CI"
-              help="CodeDen skips CI automatically when no checks apply. Failed checks always block merging."
+              help="When no checks apply, the pull request waits and then comes to you instead of merging. Turn this off to merge without CI. Failed checks always block merging."
               checked={tuning.requireCi}
               onChange={(requireCi) => onTuningChange({ ...tuning, requireCi })}
             />

@@ -323,7 +323,7 @@ CodeDen refuses to switch until all three are in place:
 
 Strongly recommended as well:
 
-- **CI on pull requests.** CodeDen detects repositories without CI automatically. Add checks when you have a test suite to run on each pull request.
+- **CI on pull requests.** CodeDen detects repositories without CI automatically; with **Wait for configured CI** on, a pull request no CI applies to comes to you instead of merging. Add checks when you have a test suite to run on each pull request.
 - **Branch protection** on your default branch that requires those checks.
 - **An audit command** (for example `pnpm audit --prod`) for the security check.
 - **Protected areas** for anything you never want changed without you.
@@ -399,7 +399,7 @@ Every check must pass before a pull request is ready to merge. Results are recor
 |---|---|
 | **Protected areas** | No changed path is under `.codeden/`, is a license file, or matches a protected glob, the vision file or a deploy file, and no protected topic is mentioned. Paths match whatever their case (`.CODEDEN/` counts as `.codeden/`), and a renamed or copied file counts under its old path as well as its new one. A failure escalates the PR to you |
 | **Size** | The change is within **Largest change** (`maxChangedLines`, default 5,000 added + deleted lines) and **Most files changed** (`maxChangedFiles`, no limit by default). Lockfiles and generated or vendored files (such as drizzle-kit's migration snapshots) don't count. The PM can allow a bigger change that can't be split |
-| **CI** | The PR's checks are green. While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). When no checks appear, CodeDen checks branch rules and active workflows immediately. If the PR reported checks before, it gives them a minute to start on a new commit. It skips CI only when no check is expected. Required checks and unreadable status go to the inbox after ten minutes. Running checks get the watch timeout (at least an hour). Changing the head restarts the clock |
+| **CI** | The PR's checks are green. While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). When no checks appear, CodeDen checks branch rules and active workflows immediately. If the PR reported checks before, it gives them a minute to start on a new commit. With **Wait for configured CI** on, a PR no workflow applies to waits and then comes to you instead of merging; it skips CI only with the setting off. Required checks and unreadable status go to the inbox after ten minutes. Running checks get the watch timeout (at least an hour). Changing the head restarts the clock |
 | **Review** | The independent reviewer approves against the issue, the spec and the vision. Skipped for docs-only changes in the docs pipeline, and for work that reached review while [reviews were off](#turning-reviews-off) ("Review disabled in settings") |
 | **Owner comment** | The repository owner's newest conversation comment on the issue or pull request (CodeDen's own excluded) is not newer than the head commit. A newer one fails the check and escalates the PR to you: a person is still talking about it, so the factory waits for them instead of merging. Unreadable GitHub leaves it pending for the next pass |
 | **Tests** | Test files changed (or the change is only docs or config), and the reviewer agrees the tests the change needs exist. Without a review, a code change must come with test changes |
@@ -482,7 +482,7 @@ An item that failed for a reason outside its code goes back by itself on the nex
 
 What the item still owes comes back with it. If the reviewer hadn't re-checked a conflict resolution yet, a fresh reviewer does, and the earlier approval doesn't count until that re-check approves.
 
-If an older version stopped a pull request because the repository had no CI, the factory rechecks it automatically on its next active cycle. Leave **Wait for configured CI** on. CodeDen skips CI when no checks apply and still enforces the other merge requirements.
+If an older version stopped a pull request because the repository had no CI, the factory rechecks it automatically on its next active cycle when **Wait for configured CI** is off, and merges it if no checks apply. With the setting on, the pull request stays with you: add or enable CI and retry it, merge it yourself, or turn the setting off.
 
 ### Closed issues settle their work
 

@@ -16,9 +16,15 @@ export function legacyCiWait(item: FactoryItem): boolean {
   );
 }
 
+/** Whether an old no-CI failure is rechecked and resumed automatically: only when Require CI
+ * is off. With it on, the item stays with the person, as any CI it can't verify would. */
+export function legacyCiResume(item: FactoryItem, requireCi: boolean): boolean {
+  return !requireCi && legacyCiWait(item);
+}
+
 /** Before the first active tick, show the pending recovery without changing saved history. */
-export function pendingCiRecheck(item: FactoryItem): FactoryItem {
-  if (!legacyCiWait(item)) return item;
+export function pendingCiRecheck(item: FactoryItem, requireCi: boolean): FactoryItem {
+  if (!legacyCiResume(item, requireCi)) return item;
   const note = "CodeDen will recheck this pull request when the factory runs.";
   return {
     ...item,

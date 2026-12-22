@@ -724,8 +724,12 @@ export class FactoryService {
   /** An item with what it cost so far (`FactoryItemResponse`; `item-cost.ts`). */
   async itemResponse(projectId: string, item: FactoryItem): Promise<FactoryItemResponse> {
     const limits = this.deps.projects.get(projectId).factoryLimits;
+    const loop = this.data.loopOrNew(projectId, this.ctx.now());
     const costs = await itemCosts(this.ctx, projectId, limits, [item]);
-    return { item: pendingCiRecheck(item), cost: costs.get(item.id) ?? null };
+    return {
+      item: pendingCiRecheck(item, loop.tuning.requireCi),
+      cost: costs.get(item.id) ?? null,
+    };
   }
 
   /**
