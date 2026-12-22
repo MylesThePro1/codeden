@@ -6,6 +6,9 @@ import { defineConfig, type ProxyOptions } from "vite";
 
 const serverUrl = process.env.CODEDEN_SERVER_URL ?? "http://127.0.0.1:4318";
 const devHome = process.env.CODEDEN_HOME ?? resolve(import.meta.dirname, "../../.codeden-dev");
+// pnpm passes a literal `--` through to vite, which then ignores `--port`; parallel worktrees
+// pick their own port with CODEDEN_WEB_PORT instead of all landing on 5173.
+const devPort = Number(process.env.CODEDEN_WEB_PORT) || 5173;
 
 /** Dev token written by the dev server; read per request so a fresh install just works. */
 function devToken(): string {
@@ -27,7 +30,7 @@ export default defineConfig({
     alias: { "@": resolve(import.meta.dirname, "src") },
   },
   server: {
-    port: 5173,
+    port: devPort,
     strictPort: true,
     proxy: {
       "/api": { target: serverUrl, changeOrigin: true, configure: withToken },
