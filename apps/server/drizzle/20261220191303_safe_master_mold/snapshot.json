@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "c66a3e51-a813-4363-8667-f2d5de550c4b",
   "prevIds": [
-    "d4e2e89b-4ae0-41eb-844f-78f69c4f975e"
+    "b334ab09-8f9e-49ec-b630-15746e69ff27"
   ],
   "ddl": [
     {
@@ -5406,6 +5406,26 @@
       ],
       "nameExplicit": false,
       "entityType": "pks"
+    },
+    {
+      "table": "sessions",
+      "name": "pinned",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
+      "name": "snoozed_until",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     }
   ],
   "renames": []
