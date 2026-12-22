@@ -186,6 +186,38 @@ describe("SharedTurnLimit", () => {
     expect(repo.find("rejected")?.session.workspace?.waiting).toBeUndefined();
   });
 
+  it("admits a queued start whose pending plan was taken out just before it asked (#459)", async () => {
+    const repo = new FakeRepo(session("busy", { status: "running" }));
+    // Starting a queued session clears its pending plan before it asks for a slot, so for a
+    // moment it has no work on record: only the other waiter still has some.
+    const starting = new Set<string>();
+    const admitted: string[] = [];
+    const settings = Settings.parse({ sessions: { maxActiveTurns: 1 } });
+    const limit: SharedTurnLimit = new SharedTurnLimit({
+      repo,
+      settings: { get: () => settings },
+      machine: async () => ({ freeBytes: 8 * GiB, cores: 8 }),
+      hasWork: (id) => !starting.has(id),
+      onSlot: (id) => {
+        starting.add(id);
+        if (limit.admit(get(repo, id))) admitted.push(id);
+        starting.delete(id);
+      },
+    });
+    await limit.sample();
+    repo.sessions.set("q1", session("q1"));
+    repo.sessions.set("q2", session("q2"));
+    expect(limit.admit(get(repo, "q1"))).toBe(false);
+    expect(limit.admit(get(repo, "q2"))).toBe(false);
+
+    repo.sessions.set("busy", { ...get(repo, "busy"), status: "idle" });
+    limit.release("busy");
+    // The first in line gets the free slot instead of being dropped and sent to the back.
+    expect(admitted).toEqual(["q1"]);
+    expect(get(repo, "q1").workspace?.waiting).toBeUndefined();
+    expect(get(repo, "q2").workspace?.waiting?.kind).toBe("turn");
+  });
+
   it("leaves a slot for another project instead of giving one project every slot", async () => {
     const repo = new FakeRepo(
       session("a1", { status: "running" }),

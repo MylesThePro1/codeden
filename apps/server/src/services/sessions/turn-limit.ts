@@ -155,8 +155,9 @@ export class SharedTurnLimit {
   admit(session: Session): boolean {
     if (session.role !== "agent") return true;
     if (this.reserved.has(session.id)) return true;
-    // A waiter whose work is gone (a rejected turn, a deleted message) never blocks a send.
-    this.prune();
+    // A waiter whose work is gone (a rejected turn, a deleted message) never blocks a send. The
+    // session asking has work by asking: a queued start clears its plan just before (#459).
+    this.prune(session.id);
     // A sign-in is the real reason it waits: leave that wait alone.
     if (session.workspace?.waiting?.login && !this.waiting.has(session.id)) return false;
     const holders = this.holders();
@@ -203,10 +204,11 @@ export class SharedTurnLimit {
   }
 
   /** Drop waiters with nothing left to serve: a rejected turn or a deleted message. */
-  private prune(): void {
+  private prune(asking?: string): void {
     const hasWork = this.deps.hasWork;
     if (!hasWork) return;
-    for (const id of [...this.waiting.keys()]) if (hasWork(id) === false) this.forget(id);
+    for (const id of [...this.waiting.keys()])
+      if (id !== asking && hasWork(id) === false) this.forget(id);
   }
 
   /** Serve waiting turns, oldest first, while slots are free. */
