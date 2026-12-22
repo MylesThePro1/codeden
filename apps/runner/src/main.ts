@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { RunnerBackendId } from "@codeden/contracts";
 import { refreshProcessPath } from "@codeden/providers";
 import { startRunner } from "./runner";
+import { applyRunnerPriority } from "./util/priority";
 
 const { values } = parseArgs({
   options: {
@@ -42,6 +43,9 @@ const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 
 // A service or shortcut can start the runner without the user's PATH: pick the registry's up
 // once, before any terminal, check or agent starts with it (§14).
+const priority = applyRunnerPriority();
+if (priority) log(priority);
+
 const pickedUp = await refreshProcessPath();
 if (pickedUp.length > 0) log(`PATH: picked up ${pickedUp.join(", ")}`);
 
