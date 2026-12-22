@@ -244,21 +244,12 @@ async function mergeOrUpdate(
   sha: string,
   pass: Pass,
 ): Promise<Step> {
+  // The last gate: with Require CI on, a pull request that reports no checks never merges,
+  // whatever an earlier pass inferred. Only a person (or a check that appears) decides.
+  if (pr.checks === "none" && loop.tuning.requireCi) return { did: "nothing", loop };
   let main: MainSince;
   try {
-    // The default branch can change after every merge. Never reuse the
-    // verification batch's CI policy at this final gate.
-    const [comparison, allowed] = await Promise.all([
-      ctx.github.mainSince(project.id, pr.ref.number, sha),
-      pr.checks === "none" && loop.tuning.requireCi
-        ? ctx.github.ciExpectation(project.id, pr).then(
-            (state) => state === "absent",
-            () => false,
-          )
-        : true,
-    ]);
-    if (!allowed) return { did: "nothing", loop };
-    main = comparison;
+    main = await ctx.github.mainSince(project.id, pr.ref.number, sha);
   } catch (error) {
     note(ctx, item, `Could not compare it with ${baseBranchOf(project)}: ${errorMessage(error)}`);
     return { did: "nothing", loop };

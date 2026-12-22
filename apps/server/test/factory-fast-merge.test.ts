@@ -196,7 +196,7 @@ describe("the fast merge policy", () => {
   it("streams 100 ready heads in bounded batches, without one stalled PR blocking the queue", async () => {
     env = createFactoryEnv({ limits: { maxConcurrentSessions: 100, maxMergesPerDay: 100 } });
     env.gh.actions = false;
-    await enable("dark_factory", { tuning: { reviews: false } });
+    await enable("dark_factory", { tuning: { reviews: false, requireCi: false } });
     const prs = Array.from({ length: 100 }, (_, index) => {
       const title = `Feature ${index}`;
       const work = backlogItem(title, index + 1);

@@ -11,7 +11,7 @@ import { isTurnLimitError } from "../sessions/turn-limit";
 import { CI_KICK_NUDGE } from "./ci-kick";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
-import { legacyCiWait } from "./legacy-ci";
+import { legacyCiResume, legacyCiWait } from "./legacy-ci";
 import { closeInboxFor } from "./merge";
 import { continuePrompt } from "./prompts-integration";
 import { awaitedProvider, noteProviderWaits, type ProviderWait } from "./provider-wait";
@@ -135,7 +135,13 @@ export async function recoverInfraFailures(
     // every gate on the existing PR before the merge queue runs, even if the
     // ownership poll just read it. No new build, empty commit or retry charge.
     if (legacyCiWait(item)) {
-      if (!opts.resume && !loop.drain && openPr(ctx, project, item)?.state === "open")
+      // With Require CI on these stay with the person (see `legacy-ci.ts`).
+      if (
+        legacyCiResume(item, loop.tuning.requireCi) &&
+        !opts.resume &&
+        !loop.drain &&
+        openPr(ctx, project, item)?.state === "open"
+      )
         recheckLegacyCi(ctx, item);
       continue;
     }

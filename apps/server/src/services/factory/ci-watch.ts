@@ -75,6 +75,20 @@ export function inspectCi(
       : { wait };
   }
   if (!missing) return {};
+  // "Require CI" means CI is required. An absent policy is an inference (no workflow that can
+  // run here), not a green run, so it waits out the grace period and then comes to the person.
+  // With the setting off, absent CI merges as before.
+  if (expected === "absent" && loop.tuning.requireCi) {
+    const wait = "No CI applies to this pull request.";
+    return timeout
+      ? {
+          wait,
+          stuck: wait,
+          action:
+            'Add or enable a workflow for this pull request and retry the item, merge it yourself, or turn off "Require CI" in the factory settings.',
+        }
+      : { wait };
+  }
   if (expected === "absent" && pr.mergeState !== "blocked" && pr.mergeState !== "unstable")
     return { absent: true };
   if (expected !== "configured") {

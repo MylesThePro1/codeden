@@ -400,6 +400,27 @@ describe("merge checks (§10.1 step 4)", () => {
     expect(checks({ pr: pr({ checks: "none" }), ciTimedOut: false }).outcome).toBe("pending");
   });
 
+  it("never takes absent CI as a pass while Require CI is on", () => {
+    const ci = (r: ReturnType<typeof checks>) => r.checks.find((c) => c.name === "ci");
+    expect(
+      ci(checks({ pr: pr({ checks: "none" }), ciAbsent: true, ciTimedOut: false })),
+    ).toMatchObject({ state: "pending" });
+    // Even once the grace period is over, it is a failure for a person, never a pass.
+    expect(ci(checks({ pr: pr({ checks: "none" }), ciAbsent: true }))).toMatchObject({
+      state: "fail",
+    });
+    expect(
+      ci(
+        checks({
+          pr: pr({ checks: "none" }),
+          ciAbsent: true,
+          ciTimedOut: false,
+          tuning: FactoryTuning.parse({ requireCi: false }),
+        }),
+      ),
+    ).toMatchObject({ state: "skipped", detail: "No CI configured for this pull request" });
+  });
+
   it("wait for a rebase while the PR has merge conflicts, and say when CI never started", () => {
     const ci = (r: ReturnType<typeof checks>) => r.checks.find((c) => c.name === "ci");
     // Conflicts: GitHub runs no CI, so "no checks" (even long after) waits for the rebase.
