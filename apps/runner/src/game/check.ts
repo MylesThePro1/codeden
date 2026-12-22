@@ -31,8 +31,7 @@ export interface ResolvedGameCheck {
 }
 
 export type GameCheckResolution =
-  | { run: ResolvedGameCheck }
-  | { unavailable: string[]; reason: string };
+  { run: ResolvedGameCheck } | { unavailable: string[]; reason: string };
 
 const hostPlatform = () =>
   process.platform === "win32" ? "Win64" : process.platform === "darwin" ? "Mac" : "Linux";

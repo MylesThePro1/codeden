@@ -7,8 +7,7 @@ import type { ImageEngine, ImageEngineAvailability, ImageEngineId } from "./type
 export type ImageEngineChoice = Settings["imageGeneration"]["engine"];
 
 export type ImageEnginePick =
-  | { engine: ImageEngine; availability: ImageEngineAvailability }
-  | { engine: null; reason: string };
+  { engine: ImageEngine; availability: ImageEngineAvailability } | { engine: null; reason: string };
 
 /**
  * Pure selection rule (§12.5): `none` hides the tool; an explicit engine is used only when

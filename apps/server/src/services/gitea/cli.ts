@@ -5,8 +5,7 @@ export type GiteaCliName = "tea";
 
 /** What a Gitea CLI says about its logins. Never carries a token. */
 export type GiteaLogins =
-  | { installed: false }
-  | { installed: true; logins: GiteaLogin[]; error?: string };
+  { installed: false } | { installed: true; logins: GiteaLogin[]; error?: string };
 
 /**
  * One Gitea CLI: CodeDen stores no Gitea token of its own (the keychain fallback aside): it

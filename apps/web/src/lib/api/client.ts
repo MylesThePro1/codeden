@@ -122,8 +122,7 @@ export type SendMode = "send" | "queue" | "steer";
 
 /** Messages for one watched session transcript. */
 export type TranscriptWatchMessage =
-  | TranscriptMessage
-  | { type: "transcript_resync"; sessionId: string; seq: number };
+  TranscriptMessage | { type: "transcript_resync"; sessionId: string; seq: number };
 
 /** A transcript search (`GET /api/search/transcripts`): one page, newest matches first. */
 export interface TranscriptSearchRequest {

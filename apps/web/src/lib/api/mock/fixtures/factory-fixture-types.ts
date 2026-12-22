@@ -56,13 +56,7 @@ export interface FixtureWorkItem {
 }
 
 type FixtureCheckName =
-  | "ci"
-  | "tests"
-  | "test_results"
-  | "review"
-  | "security"
-  | "ui_evidence"
-  | "size";
+  "ci" | "tests" | "test_results" | "review" | "security" | "ui_evidence" | "size";
 
 interface FixtureChecks {
   prNumber: number;

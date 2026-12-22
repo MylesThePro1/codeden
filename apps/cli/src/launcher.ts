@@ -34,8 +34,7 @@ export const LAUNCHED_BY_ENV = "CODEDEN_LAUNCHED_BY";
 export const VERSION_KEY = "__CODEDEN_PACKAGE_VERSION__";
 
 export type LaunchDecision =
-  | { kind: "self"; warning: string | null }
-  | { kind: "switch"; version: string; entry: string };
+  { kind: "self"; warning: string | null } | { kind: "switch"; version: string; entry: string };
 
 /** The data directory, resolved like `resolveHome` in the server (`--home`, CODEDEN_HOME, ~). */
 export function homeFromArgs(args: string[], env: NodeJS.ProcessEnv = process.env): string {

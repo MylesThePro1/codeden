@@ -102,10 +102,7 @@ export interface PiBashExecutionMessage {
 }
 
 export type PiMessage =
-  | PiUserMessage
-  | PiAssistantMessage
-  | PiToolResultMessage
-  | PiBashExecutionMessage;
+  PiUserMessage | PiAssistantMessage | PiToolResultMessage | PiBashExecutionMessage;
 
 /** What a tool execution returned: its content blocks and tool-specific `details`. */
 export interface PiToolResult {

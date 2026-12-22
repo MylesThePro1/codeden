@@ -157,8 +157,7 @@ export type OcFormValue = string | number | boolean | string[];
 
 /** Tool result content. */
 export type OcToolContent =
-  | { type: "text"; text: string }
-  | { type: string; [key: string]: unknown };
+  { type: "text"; text: string } | { type: string; [key: string]: unknown };
 
 type SessionScoped<T> = { sessionID: string } & T;
 type StepScoped<T> = SessionScoped<{ assistantMessageID: string } & T>;

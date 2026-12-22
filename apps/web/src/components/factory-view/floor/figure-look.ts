@@ -10,13 +10,7 @@ import type { BlockedOn, SceneAgent } from "../scene/agents";
 
 /** The figure's status: the scene's six plus `failed` (its session or item failed). */
 export type FigureStatus =
-  | "working"
-  | "thinking"
-  | "approval"
-  | "blocked"
-  | "failed"
-  | "done"
-  | "idle";
+  "working" | "thinking" | "approval" | "blocked" | "failed" | "done" | "idle";
 
 export const FIGURE_STATUSES: readonly FigureStatus[] = [
   "working",

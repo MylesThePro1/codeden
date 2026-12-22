@@ -4,9 +4,7 @@ import { cn } from "@/lib/utils";
 
 /** What the text in a number field holds. */
 export type ParsedNumber =
-  | { kind: "empty" }
-  | { kind: "invalid" }
-  | { kind: "number"; value: number };
+  { kind: "empty" } | { kind: "invalid" } | { kind: "number"; value: number };
 
 /**
  * Reads the text of a number field: digits with an optional minus sign and, when `decimal`, one

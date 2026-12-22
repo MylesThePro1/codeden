@@ -380,8 +380,7 @@ export function hooksRan(n: number): string {
 
 /** What a work group shows, in order: a step, or a run of hooks that succeeded one after another. */
 export type WorkSegment =
-  | { type: "step"; step: WorkStep }
-  | { type: "hooks"; key: string; runs: HookRun[] };
+  { type: "step"; step: WorkStep } | { type: "hooks"; key: string; runs: HookRun[] };
 
 /**
  * The rows of an open work group: consecutive succeeded hook runs collapse into one "3 hooks ran"

@@ -14,8 +14,7 @@ export const MAX_REFERENCE_BYTES = 20 * 1024 * 1024;
 export const MAX_REFERENCE_IMAGES = 8;
 
 export type ParsedSize =
-  | { kind: "pixels"; width: number; height: number }
-  | { kind: "class"; value: "1K" | "2K" | "4K" };
+  { kind: "pixels"; width: number; height: number } | { kind: "class"; value: "1K" | "2K" | "4K" };
 
 /** `1024x1536` -> pixels, `2K` -> class, anything else -> `undefined`. */
 export function parseSize(size: string): ParsedSize | undefined {

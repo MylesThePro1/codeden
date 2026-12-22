@@ -17,9 +17,7 @@ import type { ExecutionBackend } from "./backend";
  * - `unknown`: it couldn't be checked; `reason` says why.
  */
 export type CloneCheck =
-  | { kind: "clean" }
-  | { kind: "work"; work: UnpushedWork }
-  | { kind: "unknown"; reason: string };
+  { kind: "clean" } | { kind: "work"; work: UnpushedWork } | { kind: "unknown"; reason: string };
 
 export interface CloneCheckInput {
   /** The sandbox's runner. */
