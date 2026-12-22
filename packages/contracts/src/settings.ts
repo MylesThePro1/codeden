@@ -422,6 +422,21 @@ export const Settings = z.object({
     .object({
       /** Stops every project's factory loop and all factory sessions. */
       killSwitch: z.boolean().default(false),
+      /**
+       * Run the factory's app preview on this computer: after a factory merge the merged
+       * default branch is fetched into a separate preview copy, and once a person reviews and
+       * starts its launch commands the app runs locally. Off by default: a merge fetches
+       * nothing for the preview and it can't be started or refreshed (stopping is always
+       * allowed). Only the computer running CodeDen can change it.
+       */
+      appPreview: z.boolean().default(false),
+      /**
+       * Whether the factory's app preview also fast-forwards this computer's own checkout of
+       * the default branch to the merged commit, when it is clean and on that branch. Off by
+       * default: only the preview's own copy follows the merges. Only the computer running
+       * CodeDen can change it.
+       */
+      checkoutFollows: z.boolean().default(false),
     })
     .prefault({}),
   /** Policy v2 applies to existing installations as well as new work. */
