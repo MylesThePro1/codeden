@@ -18,6 +18,7 @@ import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BitbucketService } from "./bitbucket/service";
 import { BrowserService } from "./browser/browser-service";
+import { type ChatBridgeOptions, ChatBridgeService } from "./chat-bridge/chat-bridge-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
 import { ServiceError } from "./errors";
@@ -200,6 +201,8 @@ export interface ServicesOptions {
   >;
   /** Routers (Settings → Providers → Routers): HTTP for discovery and the runner notice. */
   routers?: { fetch?: typeof fetch; onChanged?: () => void };
+  /** Chat bridge (#272): HTTP for deliveries, timings and clock for tests. */
+  chatBridge?: Pick<ChatBridgeOptions, "fetch" | "intervalMs" | "now">;
   log?: (message: string) => void;
 }
 
@@ -251,6 +254,8 @@ export interface AppServices {
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
+  /** Posts inbox items that wait on a person to the owner's chat webhook or bot (#272). */
+  chatBridge: ChatBridgeService;
   /** Staged/durable project memory and its pre-compaction flush (#84). */
   memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
@@ -411,6 +416,17 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
+  // Chat notices (#272): one-way posts of what waits on a person, from the inbox projection.
+  const chatBridge = new ChatBridgeService({
+    file: opts.paths.chatBridge,
+    secrets: opts.secrets,
+    inbox,
+    projects,
+    ...opts.chatBridge,
+    onReset: (reset) =>
+      reportFileReset(reset, FILE_RESET_NOTICES.chatBridge, { store: opts.store, log: opts.log }),
+    log: opts.log,
+  });
   // The memory flush (#84): utility one-shots through the home runner (the shared OpenCode
   // server included), its model gated at flush time; settings/providers read fresh per flush.
   const memory = new MemoryService({
@@ -1010,6 +1026,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     inbox,
+    chatBridge,
     memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,

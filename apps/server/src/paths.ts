@@ -69,6 +69,8 @@ export function homePaths(home: string) {
     remoteAccess: join(home, "remote-access.json"),
     /** Remote agent tokens (handed to external agents, #176): their hashes only. */
     remoteAgents: join(home, "remote-agents.json"),
+    /** Chat bridge (#272): provider, chat id and what it posted; its secret is in the keychain. */
+    chatBridge: join(home, "chat-bridge.json"),
     /** Failed remote sign-ins (address and time, never the password). */
     remoteAccessLog: join(home, "logs", "remote-access.log"),
     serverLock: join(home, "server.json"),

@@ -16,6 +16,7 @@ import {
   type SystemUsage,
   speechExcerpt,
 } from "@codeden/contracts";
+import { mockChatBridgeApi } from "../chat-bridge-api";
 import type { CodeDenClient } from "../client";
 import { mockAuthApi, mockNetworkApi } from "../network-api";
 import { mockUpdatesApi } from "../updates-api";
@@ -78,6 +79,7 @@ type WorkbenchApi = Pick<
   | "getGpu"
   | "updates"
   | "network"
+  | "chatBridge"
   | "auth"
   | "loginCommand"
   | "refreshModels"
@@ -784,6 +786,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     },
     updates: mockUpdatesApi(),
     network: mockNetworkApi(),
+    chatBridge: mockChatBridgeApi(),
     auth: mockAuthApi(),
     loginCommand: (tool) => {
       if (tool === "codex") codexFixed = true;

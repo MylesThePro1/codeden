@@ -29,6 +29,7 @@ import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
 import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
+import { chatBridgeRoutes } from "./chat-bridge";
 import { controlRoutes } from "./control";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
@@ -147,6 +148,7 @@ export function createApi(ctx: ApiContext) {
       .route("/sessions", sessionFileRoutes(s))
       .route("/utility", utilityRoutes(s))
       .route("/inbox", inboxRoutes(s))
+      .route("/chat-bridge", chatBridgeRoutes(s.chatBridge))
       .route("/control", controlRoutes(s))
       .route("/memory", memoryRoutes(s))
       .route("/orchestration", orchestrationRoutes(s))

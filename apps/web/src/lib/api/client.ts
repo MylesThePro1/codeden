@@ -101,6 +101,7 @@ import type {
   WorktreeCleanupReport,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
+import type { ChatBridgeApi } from "./chat-bridge-api";
 import type { FactoryApi } from "./factory-api";
 import type {
   AgentConfigApi,
@@ -376,6 +377,8 @@ export interface CodeDenClient {
   readonly routers: RoutersApi;
   /** Network access (§15.1): on/off, the password, signed-in devices. */
   readonly network: NetworkApi;
+  /** Chat bridge (#272): inbox notices to Discord, Slack or Telegram. */
+  readonly chatBridge: ChatBridgeApi;
   /** Sign-in for remote devices (§15.1). */
   readonly auth: AuthApi;
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AcpSecretKey } from "./acp-agents";
+import type { ChatBridgeSecretKey } from "./chat-bridge";
 
 /**
  * Secrets CodeDen may keep in the OS keychain (§6). Values are never returned, written to
@@ -29,5 +30,5 @@ export function routerSecretKey(routerId: string): RouterSecretKey {
   return `router.${routerId}.apiKey`;
 }
 
-/** Every keychain entry CodeDen reads or writes: the fixed keys, one per router, and one per ACP agent env var. */
-export type AnySecretKey = SecretKey | RouterSecretKey | AcpSecretKey;
+/** Every keychain entry CodeDen reads or writes: the fixed keys, one per router, one per ACP agent env var, and one per chat bridge provider. */
+export type AnySecretKey = SecretKey | RouterSecretKey | AcpSecretKey | ChatBridgeSecretKey;

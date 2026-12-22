@@ -17,6 +17,7 @@ export * from "./automations-sharing";
 export * from "./background";
 export * from "./bitbucket";
 export * from "./browser-api";
+export * from "./chat-bridge";
 export * from "./checks";
 export * from "./common";
 export * from "./content-security";

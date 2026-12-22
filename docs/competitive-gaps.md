@@ -874,12 +874,17 @@ no hosted endpoint, no cloud account.
 
 #### 5.3 Messaging integrations
 
-Discord/Slack/Telegram for notices and approvals is **planned and blocked on #176**, tracked in
-[#272](https://github.com/MylesThePro1/codeden/issues/272). A bot must hold a scoped token
-(not the install token), and the owner creates the bot in their own workspace: this fork creates
-no accounts and ships no bot. The smallest read-only slice (one outbound webhook posting existing
-notice text) needs no token and is one-way; the buttons are where the value is, so it waits for
-#176 unless the owner asks for the webhook first.
+Discord/Slack/Telegram for notices and approvals, tracked in
+[#272](https://github.com/MylesThePro1/codeden/issues/272). The scoped tokens it needed are in
+(#176, PR #317): a bot acts with its own labelled token, never the install token, and the owner
+creates the bot in their own workspace (this fork creates no accounts and ships no bot).
+
+**Shipped:** outbound notices. Settings › Notifications › Chat bridge posts each inbox item that
+waits on a person to the owner's Discord or Slack webhook or Telegram bot; the secret is in the
+OS keychain and the bridge is managed on the computer only ([chat-bridge.md](chat-bridge.md)).
+**Still open:** buttons and inbound commands inside the chat, which belong to the owner's bot,
+built on the `control` token's `resolve_approval` / `answer_question` tools; and other services
+(Teams, email, push).
 
 #### 5.4 Diagnostics
 
@@ -894,7 +899,7 @@ adding a second diagnostics surface.
 |---|---|---|
 | Azure DevOps projection, UI, writes, PR files/reviews | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker seam (#180/#217) for a first-class project |
 | Session pin/snooze | [#266](https://github.com/MylesThePro1/codeden/issues/266) | none |
-| Messaging bridge | [#272](https://github.com/MylesThePro1/codeden/issues/272) | #176 scoped tokens |
+| Messaging bridge | [#272](https://github.com/MylesThePro1/codeden/issues/272) | #176 done; notices shipped, chat-side buttons and inbound in the owner's bot |
 | SSH runner transport | [#276](https://github.com/MylesThePro1/codeden/issues/276) | none |
 | GitLab, Gitea | #187, #191 | their sessions and the seam |
 | Native mobile shell | this document §5.1 | #176, owner's app-store decision |
