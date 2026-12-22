@@ -23,6 +23,7 @@ import { collectImportFiles, previewFile, previewImport } from "./import";
 import { resolveImportLink } from "./import-link";
 import type { ScheduleStore } from "./schedule-store";
 import { type AutomationSources, templateFits } from "./sources";
+import { staggeredStarterTrigger } from "./starter-stagger";
 import { validateAutomation } from "./validate";
 
 export interface DefinitionsDeps {
@@ -197,7 +198,16 @@ export class AutomationDefinitions {
         out.push(enable ? this.setEnabled(id, true) : existing);
         continue;
       }
-      out.push(this.create({ templateId: template.id, projectId, enabled: enable }, { id }));
+      // A scheduled starter starts where no other active project's copy already runs.
+      const trigger = staggeredStarterTrigger(
+        template,
+        project,
+        this.deps.projects.list(),
+        (otherId) => this.find(starterId(otherId, template.id)),
+      );
+      out.push(
+        this.create({ templateId: template.id, projectId, enabled: enable, trigger }, { id }),
+      );
     }
     return out;
   }
