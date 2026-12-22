@@ -19,6 +19,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { FactoryPreviewSettingsSection } from "./factory-preview";
 import { GroupSharingSettings } from "./group-sharing";
 import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
@@ -400,6 +401,7 @@ export function GeneralSettings() {
         </SettingRow>
         <UpdateModeSetting />
       </SettingsSection>
+      <FactoryPreviewSettingsSection />
     </>
   );
 }
