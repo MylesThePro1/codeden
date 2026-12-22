@@ -17,30 +17,40 @@ on:
 permissions:
   contents: write
   id-token: write
+  # To read the release environment's protection rules before a real release.
+  actions: read
 
 jobs:
+  # Both paths (dry run and real release): checks, build and the packed tarball.
   release:
+    name: Build and check
     runs-on: ubuntu-latest
     outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      dry_run: ${{ steps.version.outputs.dry_run }}
     env:
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.release == 'dry-run' }}
       # patch, minor or major on a manual run; empty for a pushed tag and for a dry run.
       BUMP: ${{ github.event_name == 'workflow_dispatch' && inputs.release != 'dry-run' && inputs.release || '' }}
     steps:
       - uses: actions/checkout@v7
+      - name: Remember the commit
+        id: source
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
-          registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
 
-      # Bumped before the checks and the build, so they run against the version being
-      # released. Nothing is pushed until they pass (see "Commit and tag the version").
+      # Bumped in the working tree only, before the checks and the build, so they run against
+      # the version being released. Nothing is pushed: the approved `publish` job commits and
+      # tags it (see "Commit and tag the version" there).
       - name: Bump the version
-        id: bump
         if: env.BUMP != ''
         shell: bash
         run: |
@@ -51,7 +61,6 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
             echo "::error::Tag v$version already exists"; exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Bumping to $version ($BUMP)"
       - run: pnpm typecheck
       - run: pnpm lint
@@ -64,6 +73,7 @@ jobs:
         run: |
           version=$(node -p "require('./apps/cli/package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
           if [ -n "$BUMP" ]; then
             echo "tag=v$version" >> "$GITHUB_OUTPUT"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
@@ -78,22 +88,6 @@ jobs:
           fi
           echo "Releasing codeden $version (dry run: $DRY_RUN)"
 
-      # One atomic push of the bump commit and its tag, only after the checks passed. Pushes
-      # made with the workflow token don't start other workflows, so this run carries on with
-      # the release itself instead of a second run starting from the tag.
-      - name: Commit and tag the version
-        if: env.BUMP != ''
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/cli/package.json apps/desktop/package.json packages/contracts/src/version.ts CHANGELOG.md
-          git commit -m "chore(release): $VERSION"
-          git tag "v$VERSION"
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
-
       - name: Pack
         id: pack
         shell: bash
@@ -102,26 +96,145 @@ jobs:
           npm pack --pack-destination "$RUNNER_TEMP"
           echo "tarball=$RUNNER_TEMP/codeden-${{ steps.version.outputs.version }}.tgz" >> "$GITHUB_OUTPUT"
 
+      # What `publish` puts on npm: exactly the tarball these checks and the build made.
+      - name: Upload the packed tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: codeden-tarball
+          path: ${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # Real runs only, and the only job in the `release` environment: GitHub holds it (and
+  # everything that needs it) until a required reviewer approves the run. A dry run skips it,
+  # so it never names the environment and can run from a feature branch.
+  publish:
+    name: Publish (npm and the draft release)
+    needs: release
+    if: needs.release.outputs.dry_run != 'true'
+    environment: release
+    runs-on: ubuntu-latest
+    env:
+      BUMP: ${{ github.event_name == 'workflow_dispatch' && inputs.release != 'dry-run' && inputs.release || '' }}
+      VERSION: ${{ needs.release.outputs.version }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      # The approval itself is GitHub's doing: this job does not start until a required
+      # reviewer of the environment approved it. This step refuses to go on when that
+      # protection is not there, because GitHub creates an environment a workflow names and
+      # that does not exist, with no rules at all.
+      - name: Check the approval gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          docs="Settings > Environments > release (AGENTS.md, Releasing)"
+          ref_type="${GITHUB_REF_TYPE:-branch}"
+          ref_name="${GITHUB_REF_NAME:-$DEFAULT_BRANCH}"
+          if [ "$ref_type" = branch ] && [ "$ref_name" != "$DEFAULT_BRANCH" ]; then
+            echo "::error::A real release must be started on ${DEFAULT_BRANCH} (this run was ${ref_name})."
+            exit 1
+          fi
+          if ! gate=$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" --jq \
+            '"\([.protection_rules[]? | (.reviewers // []) | length] | add // 0) \(.deployment_branch_policy | if . == null then "any" elif .custom_branch_policies == true then "selected" elif .protected_branches == true then "protected" else "any" end) \(.can_admins_bypass == true)"' 2>&1); then
+            echo "::error::The environment \"release\" does not exist, or can't be read: ${gate}"
+            echo "::error::Create it with required reviewers and only the ${DEFAULT_BRANCH} branch allowed (${docs})."
+            exit 1
+          fi
+          read -r reviewers policy bypass <<< "$gate"
+          if [ "$reviewers" -eq 0 ]; then
+            echo "::error::The environment \"release\" has no required reviewers, so nothing would wait for an approval. Add them (${docs})."
+            exit 1
+          fi
+          if [ "$policy" != selected ]; then
+            echo "::error::The environment \"release\" is not restricted to ${DEFAULT_BRANCH} (it allows ${policy} branches). Under \"Deployment branches and tags\" choose \"Selected branches and tags\" with a rule for ${DEFAULT_BRANCH} (${docs})."
+            exit 1
+          fi
+          # Every branch rule must be the default branch, and this run's ref must be admitted:
+          # the default branch, or (for a v*.*.* tag push) the tag it builds.
+          allowed=false
+          while IFS= read -r rule; do
+            type="${rule%% *}"
+            name="${rule#* }"
+            if [ "$type" = branch ]; then
+              if [ "$name" != "$DEFAULT_BRANCH" ]; then
+                echo "::error::The environment \"release\" may be used by the branch ${name}, not only ${DEFAULT_BRANCH} (${docs})."
+                exit 1
+              fi
+              [ "$ref_type" = branch ] && allowed=true
+            elif [ "$type" = tag ] && [ "$ref_type" = tag ]; then
+              # shellcheck disable=SC2254
+              case "$ref_name" in $name) allowed=true ;; esac
+            fi
+          done < <(gh api "repos/${GITHUB_REPOSITORY}/environments/release/deployment-branch-policies?per_page=100" \
+            --jq '.branch_policies[] | "\(.type // "branch") \(.name)"')
+          if [ "$allowed" != true ]; then
+            echo "::error::The environment \"release\" does not admit ${GITHUB_REF}, so this release can't be approved (${docs})."
+            exit 1
+          fi
+          if [ "$bypass" = true ]; then
+            echo "::warning::Administrators can bypass the environment's required reviewers; turn that off for a real gate."
+          fi
+          echo "The release environment has required reviewers and admits ${DEFAULT_BRANCH} (and this run's tag, if any)."
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # The bump the `release` job built with, now made for real: one atomic push of the
+      # commit and its tag, after the approval. Pushes made with the workflow token don't
+      # start other workflows, so this run carries on with the release itself.
+      - name: Commit and tag the version
+        if: env.BUMP != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bumped=$(node scripts/release/bump-version.mjs "$BUMP")
+          if [ "$bumped" != "$VERSION" ]; then
+            echo "::error::Bumping here made $bumped, but the release built $VERSION"; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::Tag v$VERSION appeared while waiting for approval"; exit 1
+          fi
+          git add apps/cli/package.json apps/desktop/package.json packages/contracts/src/version.ts CHANGELOG.md
+          git commit -m "chore(release): $VERSION"
+          git tag "v$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: codeden-tarball
+          path: ${{ runner.temp }}
+
       # Authenticates with npm Trusted Publishing (OIDC): the package's npm settings trust
       # leonvanzyl/codeden + release.yml, so no token secret is needed. Requires npm >= 11.5.1.
       - name: Publish to npm (trusted publishing)
-        if: env.DRY_RUN != 'true'
         shell: bash
+        env:
+          TARBALL: ${{ runner.temp }}/codeden-${{ needs.release.outputs.version }}.tgz
         run: |
           npm install -g npm@latest
           npm --version
-          npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
+          npm publish "$TARBALL" --provenance --access public
 
       # The publish is the point of no return: check the version is really on the registry
       # (it can lag a publish) and that the packed tarball still installs, starts and stops in
       # a clean folder, as CI checks it before publishing. A failure here says so: the
       # version was already published, so it is never retried as if the publish had failed.
       - name: Check the published package
-        if: env.DRY_RUN != 'true'
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TARBALL: ${{ steps.pack.outputs.tarball }}
+          VERSION: ${{ needs.release.outputs.version }}
+          TARBALL: ${{ runner.temp }}/codeden-${{ needs.release.outputs.version }}.tgz
         run: |
           for attempt in $(seq 1 20); do
             if npm view "codeden@$VERSION" version 2>/dev/null | grep -qx "$VERSION"; then break; fi
@@ -152,33 +265,25 @@ jobs:
           grep -q '"ok":true' health.json
 
       # Created as a draft: the desktop jobs attach their installers and update files
-      # (latest*.yml) to it, and `publish` makes it public only once all of them are there.
-      # Desktop apps read the latest *published* release, so they never see a release
+      # (latest*.yml) to it, and `publish-release` makes it public only once all of them are
+      # there. Desktop apps read the latest *published* release, so they never see a release
       # without its update files (which they used to report as a 404).
       - name: Create the GitHub Release (draft)
-        if: env.DRY_RUN != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TARBALL: ${{ runner.temp }}/codeden-${{ needs.release.outputs.version }}.tgz
         run: |
-          gh release create "${{ steps.version.outputs.tag }}" "${{ steps.pack.outputs.tarball }}" \
-            --title "codeden ${{ steps.version.outputs.version }}" \
+          gh release create "$TAG" "$TARBALL" \
+            --title "codeden $VERSION" \
             --generate-notes --verify-tag --draft
 
-      - name: Upload the packed tarball (dry run)
-        if: env.DRY_RUN == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: codeden-${{ steps.version.outputs.version }}
-          path: ${{ steps.pack.outputs.tarball }}
-
-  # The desktop app (docs/desktop.md): installers plus the update metadata the app reads
-  # (latest.yml, latest-mac.yml, latest-linux.yml, blockmaps), attached to the same GitHub
-  # Release. Signing is optional: without the secrets Windows builds are unsigned and macOS
-  # builds are signed ad hoc.
+  # A dry run runs it right after `release`; a real run only after `publish` succeeded, so
+  # nothing is signed or attached before the approval.
   desktop:
     name: desktop (${{ matrix.os }})
-    needs: release
+    needs: [release, publish]
+    if: always() && needs.release.result == 'success' && (needs.release.outputs.dry_run == 'true' || needs.publish.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -187,7 +292,7 @@ jobs:
     # A hung step (a launch check that never ends) fails the job instead of running for hours.
     timeout-minutes: 60
     env:
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.release == 'dry-run' }}
+      DRY_RUN: ${{ needs.release.outputs.dry_run }}
       TAG: ${{ needs.release.outputs.tag }}
     steps:
       # The release's tag (the bump commit on a manual run); the run's own ref on a dry run.
@@ -263,6 +368,22 @@ jobs:
         shell: bash
         run: bash apps/desktop/scripts/check-mac-signature.sh apps/desktop/release
 
+      # The Linux and Windows apps as a person starts them, after packaging and before
+      # anything is attached: each must start its server and runner (Fake provider, a new
+      # temporary home, no window) and quit within a limit. Linux: the unpacked app and every
+      # .AppImage (the .deb needs a system-wide install); Windows: the unpacked app and the
+      # app the installer puts in a temporary folder. A dry run does the same, and neither
+      # step reads a secret.
+      - name: Check the Linux app starts and quits
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash apps/desktop/scripts/check-linux-launch.sh apps/desktop/release
+
+      - name: Check the Windows app starts and quits
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File apps/desktop/scripts/check-windows-launch.ps1 apps/desktop/release -Install
+
       - name: Collect the release files
         id: files
         shell: bash
@@ -292,10 +413,10 @@ jobs:
   # Publish the release once every desktop build is attached. If a desktop job fails, the
   # release stays a draft (npm is already published); re-run the failed job, and this job
   # publishes it once everything has succeeded.
-  publish:
+  publish-release:
     name: Publish the GitHub Release
     needs: [release, desktop]
-    if: github.event_name != 'workflow_dispatch' || inputs.release != 'dry-run'
+    if: needs.release.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Publish the release and mark it latest
