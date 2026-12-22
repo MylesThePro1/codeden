@@ -69,6 +69,18 @@ describe("Identify type (§10.1)", () => {
     expect(heuristicType("Add CSV export", "It would be nice").type).toBe("feature");
   });
 
+  it("never guesses docs for a feature that only mentions them", () => {
+    for (const title of [
+      "Changelog: a /changelog command",
+      "Post a changelog for every update",
+      "Show a guide panel on first launch",
+    ]) {
+      expect(heuristicType(title, "").type).toBe("feature");
+    }
+    expect(heuristicType("Reward returning users", "Then update the docs.").type).toBe("feature");
+    expect(heuristicType("Update the player guide", "").type).toBe("docs");
+  });
+
   it("parses the model's answer and refuses anything else", () => {
     expect(
       parseClassification('Sure: {"type":"bug","confidence":"high","rationale":"It throws"}'),

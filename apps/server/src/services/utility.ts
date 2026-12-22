@@ -143,7 +143,7 @@ export function runnerOneShot(runner: RunnerPort): OneShotPort {
 }
 
 /** Utility providers in preference order (`auto`): the one list every utility caller shares. */
-export const UTILITY_PREFERENCE = ["claude", "codex", "opencode"];
+export const UTILITY_PREFERENCE = ["claude", "codex", "opencode", "pi"];
 const TIMEOUT_MS = 60_000;
 /** Read-aloud waits on the summary, so it gets less time than the other jobs. */
 const SPEECH_TIMEOUT_MS = 30_000;
@@ -175,7 +175,7 @@ function defaultWarn(message: string): void {
 
 /**
  * The real `UtilityService`: a one-shot, tool-less call on a small model (§7.4). The provider
- * comes from settings (`auto` = Claude, then Codex, then OpenCode); when the chosen provider
+ * comes from settings (`auto` = Claude, then Codex, OpenCode and Pi); when the chosen provider
  * fails, the others are tried. Each job can be switched off in settings.
  */
 export class ProviderUtilityService implements UtilityService {

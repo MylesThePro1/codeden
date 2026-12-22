@@ -12,10 +12,12 @@ import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
+import type { UtilityModel } from "../utility";
 import { detectPi, PI_PROVIDER_ID } from "./detect";
 import { piEnv } from "./env";
 import { writeGateExtension } from "./extension";
 import { fallbackPiModels, piModelList } from "./models";
+import { PiUtilityModel } from "./one-shot";
 import type { PiModel, PiState } from "./protocol";
 import { PiRpc } from "./rpc";
 import { PiSession } from "./session";
@@ -71,6 +73,7 @@ export class PiAdapter implements ProviderAdapter {
   private readonly freshness = new ModelFreshness();
   private found: { command: ResolvedCommand; version: string | null } | undefined;
   private probing: Promise<void> | undefined;
+  private utility: PiUtilityModel | undefined;
 
   constructor(private readonly options: PiAdapterOptions = {}) {}
 
@@ -160,6 +163,11 @@ export class PiAdapter implements ProviderAdapter {
       clearTimeout(timer);
       await rpc.close();
     }
+  }
+
+  utilityModel(): UtilityModel {
+    this.utility ??= new PiUtilityModel(async () => (await this.executable()).command);
+    return this.utility;
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
