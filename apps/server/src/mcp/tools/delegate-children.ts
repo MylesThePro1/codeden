@@ -1,13 +1,11 @@
 import { DelegateChildren } from "@codeden/contracts";
 import { z } from "zod";
+import type { AppServices } from "../../services/container";
 import { defineTool, ToolError } from "../define";
 
 /** Build the read-only view of a parent session's delegate children. */
-function readChildren(services: any, parentId: string) {
-  const children = services.delegate.childrenOf(parentId) as Array<{
-    session: any;
-    record: any;
-  }>;
+function readChildren(services: AppServices, parentId: string) {
+  const children = services.delegate.childrenOf(parentId);
   return children.map(({ session, record }) => ({
     session,
     record,
