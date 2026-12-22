@@ -69,7 +69,7 @@ export const FollowupChips = memo(function FollowupChips({
 
   if (followups.length === 0) return null;
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] items-center gap-1.5 px-6 pb-2">
+    <div className="mx-auto flex w-full max-w-(--thread-width) items-center gap-1.5 px-6 pb-2">
       <Sparkles className="mr-0.5 size-3.5 shrink-0 text-primary/70" />
       {/* One row at any width: it scrolls sideways (the padding keeps focus outlines unclipped). */}
       <div

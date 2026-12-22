@@ -282,7 +282,7 @@ export const SessionComposer = memo(function SessionComposer({
   // The server refuses input to an archived project's sessions: say so instead of a composer.
   if (archived) {
     return (
-      <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
+      <div className="mx-auto w-full max-w-(--thread-width) px-3 pb-3 sm:px-6 sm:pb-5">
         <div
           role="status"
           className="flex items-center gap-2 rounded-2xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"

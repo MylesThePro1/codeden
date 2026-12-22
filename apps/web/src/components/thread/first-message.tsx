@@ -44,7 +44,7 @@ export function FirstMessage({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin [scrollbar-gutter:stable]">
       <div
-        className="mx-auto w-full max-w-[46rem] space-y-4 px-6 pt-6 pb-4 wrap-break-word"
+        className="mx-auto w-full max-w-(--thread-width) space-y-4 px-6 pt-6 pb-4 wrap-break-word"
         data-testid="first-message"
       >
         <UserMessage item={item} />

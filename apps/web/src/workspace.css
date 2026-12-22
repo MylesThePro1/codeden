@@ -4,6 +4,8 @@
   --reading-size: 15px;
   --thread-space: 1.25rem;
   --page-bar: 3.5rem;
+  /* The chat column grows with the window; on narrow panes w-full still shrinks it. */
+  --thread-width: clamp(46rem, 62vw, 80rem);
 }
 [data-density="compact"] {
   --nav-row: 2rem;

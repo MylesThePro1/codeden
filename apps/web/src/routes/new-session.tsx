@@ -130,7 +130,7 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
             </div>
           </div>
           {start.conflict && (
-            <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
+            <div className="mx-auto w-full max-w-(--thread-width) px-3 pb-2 sm:px-6">
               <ConflictCard
                 conflict={start.conflict}
                 decideWith={start.decide}
@@ -141,12 +141,12 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
             </div>
           )}
           {problems.length > 0 && (
-            <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
+            <div className="mx-auto w-full max-w-(--thread-width) px-3 pb-2 sm:px-6">
               <ProjectConfigProblems problems={problems} />
             </div>
           )}
           {suggestion && (
-            <div className="mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6">
+            <div className="mx-auto w-full max-w-(--thread-width) px-3 pb-2 sm:px-6">
               <ProjectTypeSuggestionCard
                 key={projectId}
                 projectId={projectId}
@@ -155,7 +155,7 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
             </div>
           )}
           {canSubscribe && (
-            <label className="mx-auto flex w-full max-w-[46rem] items-start gap-2 px-3 pb-2 text-xs sm:px-6">
+            <label className="mx-auto flex w-full max-w-(--thread-width) items-start gap-2 px-3 pb-2 text-xs sm:px-6">
               <input
                 type="checkbox"
                 className="mt-0.5"
