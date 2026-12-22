@@ -77,9 +77,7 @@ describe("Identify type (§10.1)", () => {
     ]) {
       expect(heuristicType(title, "").type).toBe("feature");
     }
-    expect(heuristicType("Reward returning users", "Then update the docs.").type).toBe(
-      "feature",
-    );
+    expect(heuristicType("Reward returning users", "Then update the docs.").type).toBe("feature");
     expect(heuristicType("Update the player guide", "").type).toBe("docs");
   });
 
