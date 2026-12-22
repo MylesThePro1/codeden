@@ -31,6 +31,11 @@ export const FILE_RESET_NOTICES = {
     after:
       "Until then remote agent access is off and the agents' tokens no longer work; create new tokens on the computer running CodeDen.",
   },
+  chatBridge: {
+    what: "Chat bridge settings",
+    after:
+      "Until then the bridge is off; set its webhook or bot token again in Settings › Notifications.",
+  },
 } satisfies Record<string, FileResetNotice>;
 
 /** One line for logs and the terminal. Holds paths and the reason only, never file contents. */

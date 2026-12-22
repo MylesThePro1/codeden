@@ -161,6 +161,8 @@ export interface StartServerOptions {
   turnLimit?: ServicesOptions["turnLimit"];
   /** Auto-compact waits (tests). */
   autoCompact?: ServicesOptions["autoCompact"];
+  /** Chat bridge deliveries (tests): HTTP, interval and clock. */
+  chatBridge?: ServicesOptions["chatBridge"];
   /** Clone URLs and brokered git credentials for sandbox runners (tests inject one). */
   gitBroker?: ServicesOptions["gitBroker"];
   /**
@@ -338,6 +340,7 @@ async function startOwnedServer(
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,
     delegate: opts.delegate,
+    chatBridge: opts.chatBridge,
     routers: {
       onChanged: () => {
         // Every runner applies the routers to the servers it starts from now on, and the home
@@ -388,6 +391,8 @@ async function startOwnedServer(
   services.delegate.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
+  // Posts what waits on a person to the owner's chat bridge, when one is on (#272).
+  services.chatBridge.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
   // Every window hears when an agent starts using a session's browser, to show the panel.
   const stopBrowserEvents = services.browser.agentActivity.onChange((sessionId, acting) =>
@@ -587,6 +592,7 @@ async function startOwnedServer(
       services.backgrounds.stop();
       services.delegate.stop();
       services.inboxSettler.stop();
+      services.chatBridge.stop();
       services.updates.stop();
       await searchBackfill.stop();
       await services.localStt.stop();

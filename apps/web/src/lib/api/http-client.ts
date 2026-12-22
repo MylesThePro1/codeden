@@ -72,6 +72,7 @@ import {
   WorktreeCleanupReport,
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
+import { httpChatBridgeApi } from "./chat-bridge-api";
 import type { CodeDenClient, SendMode } from "./client";
 import { httpFactoryApi } from "./factory-api";
 import { createFetcher } from "./http";
@@ -298,6 +299,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     secrets: httpSecretsApi(http),
     routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
+    chatBridge: httpChatBridgeApi(http),
     auth: httpAuthApi(origin),
 
     getSetupStatus: (o) =>
