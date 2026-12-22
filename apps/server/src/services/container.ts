@@ -861,7 +861,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
-  const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
+  const previews = new FactoryPreviews(
+    projects,
+    new Checkout(opts.paths.home, exec),
+    () => opts.settings.get().factory,
+  );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
     placement: (project, id, trusted) =>

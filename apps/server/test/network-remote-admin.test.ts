@@ -135,6 +135,22 @@ describe("machine-only settings and actions from a paired device", () => {
     expect(mixed.status).toBe(403);
   });
 
+  it("can't change the factory app preview settings", async () => {
+    const factorySettings = { appPreview: true, checkoutFollows: true };
+    for (const [key, value] of Object.entries(factorySettings)) {
+      const res = await remote("PATCH", "/settings", { factory: { [key]: value } });
+      expect(res.status, key).toBe(403);
+      expect(JSON.parse(res.body)).toMatchObject({ error: { code: "forbidden" } });
+    }
+    expect((await local("PATCH", "/settings", { factory: factorySettings })).status).toBe(200);
+    // A form that carries the current values saves as before.
+    expect((await remote("PATCH", "/settings", { factory: factorySettings })).status).toBe(200);
+    expect(
+      (await remote("PATCH", "/settings", { factory: { ...factorySettings, appPreview: false } }))
+        .status,
+    ).toBe(403);
+  });
+
   it("can't run workspace storage actions", async () => {
     const act = vi
       .spyOn(server.services.worktreeCleanup.storage, "act")
