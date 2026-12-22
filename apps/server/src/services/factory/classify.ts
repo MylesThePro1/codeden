@@ -34,23 +34,24 @@ export function typeFromLabels(labels: readonly string[]): WorkType | null {
   return found.size === 1 ? ([...found][0] ?? null) : null;
 }
 
-const DOCS_WORDS =
-  /\b(docs?|documentation|readme|typo|spelling|grammar|changelog|guide|tutorial|jsdoc|docstring)\b/i;
+const DOCS_WORDS = /\b(docs?|documentation|readme|typo|spelling|grammar|jsdoc|docstring)\b/i;
+/** Words that also name product features ("/changelog command"): docs only when being written. */
+const WRITING_TITLE =
+  /^(?:write|rewrite|reword|update|edit|proofread)\b.*\b(changelog|guide|tutorial)\b/i;
 const BUG_WORDS =
   /\b(bug|broken|breaks?|crash(es|ed)?|error|exception|fails?|failing|failure|regression|wrong|incorrect|doesn'?t work|does not work|not working|unexpected|stack ?trace|throws?|panic|hang|freez)/i;
 
 /** The keyword fallback when no model answers. Always low confidence. */
 export function heuristicType(title: string, body: string): { type: WorkType; rationale: string } {
-  if (DOCS_WORDS.test(title))
+  if (DOCS_WORDS.test(title) || WRITING_TITLE.test(title))
     return { type: "docs", rationale: "The title is about documentation." };
   if (BUG_WORDS.test(title))
     return { type: "bug", rationale: "The title describes something broken." };
   const text = `${title}\n${body.slice(0, 2_000)}`;
   if (BUG_WORDS.test(text))
     return { type: "bug", rationale: "The issue describes something broken." };
-  if (DOCS_WORDS.test(text) && !/\b(add|support|implement|allow)\b/i.test(title)) {
-    return { type: "docs", rationale: "The issue is about documentation." };
-  }
+  // Docs named only in the body ("update the docs too") say nothing about the work itself, and a
+  // feature run as docs yields a document and closes the issue with nothing built.
   return { type: "feature", rationale: "The issue asks for new or changed behaviour." };
 }
 

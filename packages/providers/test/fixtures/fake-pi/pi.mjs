@@ -4,6 +4,7 @@
 //   pi.mjs --version                    prints FAKE_PI_VERSION (default 1.10.0)
 //   pi.mjs --help                       prints the flags CodeDen checks for
 //   pi.mjs auth check ...               exit FAKE_PI_AUTH_EXIT (default 0), JSON with a reason
+//   pi.mjs --print [...]                echoes stdin, or fails or hangs (FAKE_PI_PRINT=fail|hang)
 //   pi.mjs --mode rpc [...]             serves the RPC protocol on stdio
 // Environment:
 //   FAKE_PI_LOG        every record the client sends, every gate answer and every argv, JSONL
@@ -52,6 +53,15 @@ if (args[0] === "auth" && args[1] === "check") {
   const reason = exit === 1 ? "credentials_not_configured" : exit === 2 ? "invalid" : "ready";
   console.log(JSON.stringify({ status: exit === 0 ? "ready" : "not_ready", reason }));
   process.exit(exit);
+}
+if (args[0] === "--print") {
+  if (env.FAKE_PI_PRINT === "hang") await new Promise((resolve) => setTimeout(resolve, 60_000));
+  if (env.FAKE_PI_PRINT === "fail") {
+    console.error("400: no such model");
+    process.exit(1);
+  }
+  console.log(`echo: ${readFileSync(0, "utf8")}`);
+  process.exit(0);
 }
 if (args[0] !== "--mode" || args[1] !== "rpc") {
   console.error(`Unknown arguments: ${args.join(" ")}`);
