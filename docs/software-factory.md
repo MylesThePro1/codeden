@@ -248,7 +248,9 @@ CodeDen reads `devServer` and `setup` from `.codeden/project.json` on the GitHub
 
 Start only projects you trust. The commands and subsequent merged code run on your computer. CodeDen checks GitHub every 30 seconds while running and after factory merges. A new revision restarts the app, which can reset unsaved in-app state. Reopen or reload the browser tab if the app doesn't reconnect. Changed launch commands require another confirmation.
 
-After a merge CodeDen also fetches the default branch in the project folder. It only fast-forwards a clean checkout of that branch tracking the matching origin, without switching branches, stashing work or discarding local commits. The preview can follow GitHub even when local changes prevent that fast-forward.
+The app preview is off by default. Turn it on with **App preview** in **Settings → General → Factory app preview**; while it is off a merge fetches nothing for the preview and it can't be prepared or started. Only the computer running CodeDen can change that setting.
+
+With **Move my checkout with each merge** on, CodeDen also fast-forwards your own checkout after a merge. It only moves a clean checkout of the default branch tracking the matching origin, without switching branches, stashing work or discarding local commits, and says why when it leaves the checkout alone. That setting is off by default too: only the preview's copy follows merges, and the preview can follow GitHub even when local changes would prevent the fast-forward.
 
 ## Who the factory works for
 
