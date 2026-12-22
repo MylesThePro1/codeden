@@ -13,6 +13,8 @@ const server = await startServer({
   token,
   enableFakeProvider: true,
   waitForRunner: true,
+  // Never the machine's real keychain (see the comment in runner-lifecycle.test.ts).
+  secrets: "memory",
   // Tool detection spawns claude/codex/gh; not needed here and it slows a loaded machine.
   checkSetupOnStart: false,
 });
