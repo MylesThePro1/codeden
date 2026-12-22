@@ -85,7 +85,7 @@ describe("worktree cleanup (§9)", () => {
     expect(existsSync(worktree)).toBe(true);
   });
 
-  it("keeps a worktree with uncommitted changes unless forced, and says when it discarded them", async () => {
+  it("keeps a worktree with uncommitted changes unless forced, then saves them before releasing it", async () => {
     const archived = await h.startFakeSession();
     const idle = await h.startFakeSession();
     const archivedTree = (await h.detail(archived)).session.worktreePath as string;
@@ -102,11 +102,10 @@ describe("worktree cleanup (§9)", () => {
     expect(await services().worktreeCleanup.sweep()).not.toContain(archived);
     expect(existsSync(join(archivedTree, "notes.txt"))).toBe(true);
 
+    // A forced release saves the changes in the session's recovery point first (#442), so
+    // nothing is reported as discarded.
     const forced = await archive(archived, { force: true });
-    expect(forced.worktree).toEqual({
-      status: "removed",
-      message: "Its uncommitted changes were discarded",
-    });
+    expect(forced.worktree).toEqual({ status: "removed", message: null });
     expect(forced.session.worktreeRemovedAt).toBeTruthy();
     expect(existsSync(archivedTree)).toBe(false);
     expect(branches()).toContain(forced.session.branch as string);
@@ -117,7 +116,7 @@ describe("worktree cleanup (§9)", () => {
     clock = Date.now();
   });
 
-  it("protects a directory whose Git ownership can no longer be verified", async () => {
+  it("releases a half-deleted leftover in CodeDen's folder and keeps its branch (#442)", async () => {
     const id = await h.startFakeSession();
     const before = (await h.detail(id)).session;
     const worktree = before.worktreePath as string;
@@ -129,9 +128,11 @@ describe("worktree cleanup (§9)", () => {
     rmSync(join(worktree, ".git"));
     execFileSync("git", ["-C", h.repo, "worktree", "prune"]);
 
-    expect(await services().worktreeCleanup.sweep()).not.toContain(id);
-    expect(existsSync(worktree)).toBe(true);
-    expect((await h.detail(id)).session.worktreeRemovedAt).toBeFalsy();
+    // No checkout is left to compare, and the branch tip pins every commit, so the leftover
+    // folder goes and the branch stays.
+    expect(await services().worktreeCleanup.sweep()).toContain(id);
+    expect(existsSync(worktree)).toBe(false);
+    expect((await h.detail(id)).session.worktreeRemovedAt).toBeTruthy();
     expect(branches()).toContain(before.branch as string);
   });
 

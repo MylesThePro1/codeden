@@ -8,8 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
 
 /**
- * #695: a fork or hand-off of work the factory started carries the same unreviewed text, so on
- * an Unrestricted project default it runs at Full and can't be raised, through the real routes.
+ * This fork lets an Unrestricted project default reach agent- and factory-started work on
+ * purpose (upstream #695 capped it at Full), so forks and hand-offs of that work inherit it.
  */
 describe("forks and hand-offs of agent work on an Unrestricted default (#695)", () => {
   let h: Harness;
@@ -23,7 +23,7 @@ describe("forks and hand-offs of agent work on an Unrestricted default (#695)", 
     await h?.close();
   });
 
-  it("run at Full and refuse Unrestricted", async () => {
+  it("run at the Unrestricted project default", async () => {
     const started = StartSessionResponse.parse(
       (
         await h.api("POST", "/sessions", {
@@ -50,10 +50,7 @@ describe("forks and hand-offs of agent work on an Unrestricted default (#695)", 
     for (const id of [fork.sessionId, handoff.sessionId]) {
       const { session } = await h.detail(id);
       expect(session.startedBy.kind, id).toBe("user");
-      expect(session.autonomy, id).toBe("full");
-      const raised = await h.api("PATCH", `/sessions/${id}`, { autonomy: "unrestricted" });
-      expect(raised.status, id).toBe(400);
-      expect(raised.body).toMatchObject({ error: { code: "unrestricted_refused" } });
+      expect(session.autonomy, id).toBe("unrestricted");
     }
   });
 });
