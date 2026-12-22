@@ -43,7 +43,7 @@ export function UserMessageTime({ at, children }: { at: string | undefined; chil
     <div className="@container">
       {children}
       {at && (
-        <div className="mt-1 flex justify-end text-3xs text-muted-foreground/70">
+        <div className="mt-1 flex justify-end text-3xs text-muted-foreground">
           <Timestamp at={at} />
         </div>
       )}
@@ -67,7 +67,7 @@ export function TurnLine({ turn, children }: { turn: TurnState; children: ReactN
   return (
     <div className="@container">
       {turn.completedAt && (
-        <div className="pt-1 text-3xs text-muted-foreground/70 @[30rem]:hidden">
+        <div className="pt-1 text-3xs text-muted-foreground @[30rem]:hidden">
           <Timestamp at={turn.completedAt} />
         </div>
       )}
