@@ -4,9 +4,9 @@ import { listRow, rowList, SectionHeading } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { MODE_LABEL } from "@/components/factory/meta";
 import { SessionLine } from "@/components/project/session-list";
-import { ProjectTile } from "@/components/shell/sidebar/project-group";
+import { ProjectTile, projectActivity } from "@/components/shell/sidebar/project-group";
 import { useUpcomingRuns } from "@/lib/automations";
-import { ago, isActive, statusTone, until } from "@/lib/format";
+import { ago, isActive, until } from "@/lib/format";
 import { groupInbox } from "@/lib/inbox";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -131,10 +131,9 @@ function Finished({ sessions, name }: { sessions: Session[]; name: NameOf }) {
   );
 }
 
-/** How many of a project's agents wait on you or work; "Quiet" when none do. */
+/** What waits on you in a project and what works, as in the sidebar; "Quiet" when nothing does. */
 function ProjectState({ sessions }: { sessions: Session[] }) {
-  const waiting = sessions.filter((s) => s.status === "waiting").length;
-  const running = sessions.filter((s) => statusTone[s.status] === "running").length;
+  const { waiting, running } = projectActivity(sessions);
   if (waiting + running === 0) return "Quiet";
   return (
     <span className="flex items-center gap-3 tabular-nums">
@@ -204,7 +203,7 @@ export function CatchUp() {
       <NeedsYou name={name} />
       <Working sessions={agents} name={name} />
       <Finished sessions={agents} name={name} />
-      <Projects projects={data.projects} sessions={agents} />
+      <Projects projects={data.projects} sessions={data.sessions} />
     </div>
   );
 }

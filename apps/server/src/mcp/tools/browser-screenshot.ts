@@ -3,8 +3,10 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { isRemoteRunner, runnerForSession } from "../../services/runner-port";
+import { browserAgent } from "../browser-agent";
 import { defineTool, ToolError, ToolOutput } from "../define";
 import { postSharedArtifact } from "../transcript";
+import { ref } from "./browser";
 
 /** Largest screenshot also returned to the agent as an image (bigger ones: path only). */
 const MAX_INLINE_BYTES = 4 * 1024 * 1024;
@@ -27,11 +29,7 @@ export const browserScreenshot = defineTool({
   scope: "session",
   input: z.object({
     fullPage: z.boolean().optional(),
-    ref: z
-      .string()
-      .regex(/^(f\d+)?e\d+$/)
-      .optional()
-      .describe("Element ref from browser_snapshot to capture just that element"),
+    ref: ref.optional().describe("Element ref from browser_snapshot to capture just that element"),
     tabId: z.string().min(1).max(100).optional(),
     share: z.boolean().optional().describe("Also show the screenshot in the chat"),
     caption: z.string().max(1_000).optional().describe("Caption shown with a shared screenshot"),
@@ -40,7 +38,8 @@ export const browserScreenshot = defineTool({
       .optional()
       .describe("Return the image to you (default true); false returns only the file path"),
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const session = services.sessionRepo.get(sessionId);
     // A runner that doesn't share this disk sends the PNG back instead of writing a path here.
     const remote = isRemoteRunner(runnerForSession(services, sessionId));
@@ -51,6 +50,7 @@ export const browserScreenshot = defineTool({
       const shot = await services.browser.agentCommand({
         name: "browser.screenshot",
         sessionId,
+        ...(await browserAgent(ctx)),
         ...(remote ? {} : { path: tmp }),
         fullPage: input.fullPage,
         ref: input.ref,

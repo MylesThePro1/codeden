@@ -8,6 +8,8 @@ import { CommandError } from "../errors";
 import { isAlive, killTree } from "../process/tree";
 import { DEFAULT_EVALUATE_GUARD, type EvaluateGuard, openInNewTab } from "./agent";
 import { type LaunchedBrowser, type LaunchOptions, launchChromium } from "./launcher";
+import type { By } from "./looks";
+import { openWorld } from "./page-world";
 import { connectRelay, type RelayConnection, toPlaywrightCookies } from "./relay";
 import { BrowserSession } from "./session";
 import { devServerUrl, normalizeUrl } from "./urls";
@@ -49,6 +51,8 @@ export class BrowserManager {
   private readonly sessions = new Map<string, BrowserSession>();
   private readonly opening = new Map<string, Promise<BrowserSession>>();
   private readonly lastViewport = new Map<string, ViewportMetrics>();
+  /** Sessions that had a browser: the ids of a new one start over (`looks.ts`). */
+  private readonly opened = new Set<string>();
   private shuttingDown = false;
   readonly evaluateGuard: EvaluateGuard;
 
@@ -117,8 +121,8 @@ export class BrowserManager {
   }
 
   /** Open a local dev server in a new tab of the session. */
-  async openDevServer(sessionId: string, port: number, path = "/") {
-    return openInNewTab(await this.ensureSession(sessionId), devServerUrl(port, path));
+  async openDevServer(sessionId: string, port: number, path = "/", by?: By) {
+    return openInNewTab(await this.ensureSession(sessionId), devServerUrl(port, path), by);
   }
 
   /** Set a session's viewport (clamped) and remember it for when its browser reopens. */
@@ -215,6 +219,7 @@ export class BrowserManager {
     // No Playwright viewport: the session emulates size and scale itself over CDP, so one
     // override owns the metrics (Playwright fixes the scale factor per context).
     const context = await browser.newContext({ viewport: null });
+    await openWorld(context);
     const session = new BrowserSession({
       sessionId,
       context,
@@ -222,9 +227,17 @@ export class BrowserManager {
       stream: this.opts.stream,
       timeoutMs: this.opts.timeoutMs ?? 30_000,
       actionTimeoutMs: this.opts.actionTimeoutMs,
+      reopened: this.hadBrowser(sessionId),
     });
     this.sessions.set(sessionId, session);
     return session;
+  }
+
+  /** Whether the session had a browser before; from now on it has. */
+  private hadBrowser(sessionId: string): boolean {
+    const had = this.opened.has(sessionId);
+    this.opened.add(sessionId);
+    return had;
   }
 
   private async openNative(
@@ -240,6 +253,7 @@ export class BrowserManager {
       stream: this.opts.stream,
       timeoutMs: this.opts.timeoutMs ?? 30_000,
       actionTimeoutMs: this.opts.actionTimeoutMs,
+      reopened: this.hadBrowser(sessionId),
       engine: "native",
       disconnect: () => browser.close(),
     });

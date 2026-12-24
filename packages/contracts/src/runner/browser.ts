@@ -11,10 +11,13 @@ export const SCREENSHOT_INLINE_MAX_BYTES = 12 * 1024 * 1024;
 export const BrowserModifiers = z.int().min(0).max(15);
 
 /**
- * Aria ref from a `browser.snapshot` (`e2`, or `f1e3` inside an iframe). Refs resolve
- * against the latest snapshot of the tab.
+ * Aria ref from a `browser.snapshot`: `e2`, or with the tab (outside the session's first one) and
+ * the embedded frame or later site it is from (`t2e2`, `f1e3`). It belongs to one document and never
+ * means an element of another (`looks.ts` in the runner). Older runners leave the tab out.
  */
-export const BrowserElementRef = z.string().regex(/^(f\d+)?e\d+$/);
+export const BrowserElementRef = z
+  .string()
+  .regex(/^(t\d+)?(f\d+)?e\d+$/, "An element ref from browser_snapshot, e.g. e12");
 
 /**
  * Pointer input from the panel. `x`/`y` are in the coordinate space of the frame as it
@@ -215,6 +218,8 @@ export type BrowserDialogClosed = z.infer<typeof BrowserDialogClosed>;
  * beyond the page's content changed, and from older runners.
  */
 export const BrowserActionResult = z.object({
+  /** The tab it acted in (absent from older runners). */
+  tabId: BrowserTabId.optional(),
   dialog: BrowserDialog.optional(),
   changes: BrowserPageChanges.optional(),
 });
@@ -318,7 +323,21 @@ export function checkBrowserMouse(value: BrowserMouseShape, ctx: z.RefinementCtx
   }
 }
 
-const TabTarget = { sessionId: Id, tabId: BrowserTabId.optional() };
+/** An agent the server couldn't tell from the others that work in its session. */
+export const UNKNOWN_BROWSER_AGENT = "?";
+
+/**
+ * Who sends a `browser.*` command (§12.2). An agent may only act in what it looked at itself, and a
+ * session can have several (helpers share its browser), so each command says whose it is. Absent
+ * from what a person does in the panel, and from older servers.
+ */
+export const BrowserAgentFields = {
+  agent: z.string().min(1).max(200).optional(),
+  /** The call a command is a step of: what its steps read is only seen once it has answered. */
+  batch: z.string().min(1).max(100).optional(),
+};
+
+const TabTarget = { sessionId: Id, tabId: BrowserTabId.optional(), ...BrowserAgentFields };
 
 /** `browser.*` commands (§12.2), spread into `RunnerCommand`. */
 export const BrowserCommands = [
@@ -356,10 +375,25 @@ export const BrowserCommands = [
     ...TabTarget,
     action: z.enum(["back", "forward", "reload", "stop"]),
   }),
-  z.object({ name: z.literal("browser.tabs.list"), sessionId: Id }),
-  z.object({ name: z.literal("browser.tabs.open"), sessionId: Id, url: z.string().optional() }),
-  z.object({ name: z.literal("browser.tabs.close"), sessionId: Id, tabId: BrowserTabId }),
-  z.object({ name: z.literal("browser.tabs.activate"), sessionId: Id, tabId: BrowserTabId }),
+  z.object({ name: z.literal("browser.tabs.list"), sessionId: Id, ...BrowserAgentFields }),
+  z.object({
+    name: z.literal("browser.tabs.open"),
+    sessionId: Id,
+    url: z.string().optional(),
+    ...BrowserAgentFields,
+  }),
+  z.object({
+    name: z.literal("browser.tabs.close"),
+    sessionId: Id,
+    tabId: BrowserTabId,
+    ...BrowserAgentFields,
+  }),
+  z.object({
+    name: z.literal("browser.tabs.activate"),
+    sessionId: Id,
+    tabId: BrowserTabId,
+    ...BrowserAgentFields,
+  }),
   /**
    * Set the viewport of every tab in the session, now and for tabs opened later: CSS size
    * plus device scale factor (the viewer's `devicePixelRatio`). The runner clamps both to
@@ -395,6 +429,7 @@ export const BrowserCommands = [
     sessionId: Id,
     port: z.int().min(1).max(65535),
     path: z.string().startsWith("/").optional(),
+    ...BrowserAgentFields,
   }),
   /**
    * Accessibility snapshot (YAML) with element refs for click/type: the whole page, or the part
@@ -514,6 +549,7 @@ export const BrowserCommands = [
     accept: z.boolean(),
     promptText: z.string().max(MAX_DIALOG_TEXT).optional(),
     by: z.enum(["agent", "viewer"]).optional(),
+    ...BrowserAgentFields,
   }),
 ] as const;
 
@@ -542,6 +578,8 @@ export const BrowserCommandResults = {
   /** `dialogs`: page dialogs waiting for an answer (absent from older runners). */
   "browser.tabs.list": z.object({
     tabs: z.array(BrowserTab),
+    /** Where `agent` works now, even when that tab has closed (absent from older runners). */
+    agentTab: BrowserTabId.optional(),
     engine: BrowserEngine.optional(),
     dialogs: z.array(BrowserDialog).optional(),
   }),
@@ -594,8 +632,11 @@ export const BrowserCommandResults = {
   "browser.hover": ActionResult,
   "browser.type": ActionResult,
   "browser.press": ActionResult,
-  "browser.mouse": ActionResult,
+  /** `frame`: the site of the embedded page that got it (absent for the tab's own page). */
+  "browser.mouse": ActionResult.extend({ frame: z.string().max(1_000).optional() }),
   "browser.screenshot": z.object({
+    /** The tab it shows (absent from older runners). */
+    tabId: BrowserTabId.optional(),
     /** Where it was written, when the command named a path. */
     path: z.string().optional(),
     /** The PNG as base64, when the command named no path. */

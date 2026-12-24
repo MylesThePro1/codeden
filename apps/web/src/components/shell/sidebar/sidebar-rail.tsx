@@ -5,6 +5,7 @@ import {
   ChartColumnBig,
   House,
   Inbox,
+  LampCeiling,
   PanelLeftOpen,
   Search,
   Settings,
@@ -18,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { SIDEBAR, useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
 import { Logo } from "../logo";
+import { denLabel } from "./den-button";
 import { useIsActive } from "./nav-row";
 import { NewSessionAction } from "./new-session-action";
 import { ProjectTile } from "./project-group";
@@ -79,6 +81,11 @@ export function SidebarRail({ onExpand }: { onExpand?: () => void } = {}) {
           <button type="button" onClick={toggleSidebar} aria-label="Expand sidebar">
             <PanelLeftOpen className="size-4" />
           </button>
+        </RailItem>
+        <RailItem label={denLabel()}>
+          <Link to="/den" aria-label="Den">
+            <LampCeiling className="size-4" />
+          </Link>
         </RailItem>
         <NewSessionAction rail />
         <RailItem label="Home" active={homeActive}>

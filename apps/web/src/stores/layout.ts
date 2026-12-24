@@ -39,6 +39,9 @@ interface LayoutState {
   /** The project whose pages or sessions were open last: where a new session starts. */
   lastProjectId: string | null;
   setLastProject: (id: string) => void;
+  /** The project Home last showed: it stays there while a task for it is half written. */
+  homeProjectId: string | null;
+  setHomeProject: (id: string) => void;
   /** The System usage strip at the foot of the right panel. */
   systemUsageVisible: boolean;
   /**
@@ -87,6 +90,8 @@ export const useLayoutStore = create<LayoutState>()(
       setLastProject: (lastProjectId) => {
         if (get().lastProjectId !== lastProjectId) set({ lastProjectId });
       },
+      homeProjectId: null,
+      setHomeProject: (id) => set({ homeProjectId: id, lastProjectId: id }),
       systemUsageVisible: true,
       rightSlideIn: false,
       browserShownFor: [],

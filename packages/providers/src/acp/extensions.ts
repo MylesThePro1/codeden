@@ -1,4 +1,5 @@
 import type { ApprovalBroker } from "../approvals";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import type { AcpToolFacts, AcpToolState } from "./items";
 import type { AcpEventMapper, ThreadCtx } from "./mapper";
@@ -125,6 +126,8 @@ export interface AcpAgentSpec {
 
 export interface AcpSessionConfig {
   executable: ResolvedCommand;
+  /** Where the processes it starts are followed (`ProviderAdapter.openSession`). */
+  processes?: AgentProcesses;
   spec: AcpAgentSpec;
   /** The agent reported its session setup (models, modes): for the adapter's model list. */
   onSetup?: (setup: AcpSessionSetup, info: AcpInitializeResult) => void;

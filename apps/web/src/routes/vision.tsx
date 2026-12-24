@@ -1,19 +1,21 @@
 import { type ParsedVision, parseVision } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileWarning, ShieldAlert } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { SectionLabel } from "@/components/common/bits";
+import { OutdatedNote } from "@/components/common/unsaved";
 import { SaveDiffDialog } from "@/components/editor/save-diff-dialog";
 import { CodeEditor } from "@/components/on-demand";
 import { InstructionsSwitch } from "@/components/project/instructions-switch";
 import { ProjectHeader, SectionBar } from "@/components/project/project-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useClient } from "@/lib/api";
+import { ApiRequestError, useClient } from "@/lib/api";
 import { factoryKeys, useVision } from "@/lib/factory";
 import { useProject } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/stores/unsaved";
 
 const SECTIONS: { key: keyof Omit<ParsedVision, "protectedAreas">; label: string }[] = [
   { key: "goals", label: "Goals" },
@@ -98,24 +100,34 @@ export function VisionPage({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const project = useProject(projectId);
   const { data } = useVision(projectId);
-  const [draft, setDraft] = useState<string | null>(null);
   const [review, setReview] = useState(false);
   // CodeMirror keeps LF line endings; compare and edit the file in that form.
   const saved = data?.contents.replace(/\r\n/g, "\n");
-  useEffect(() => setDraft(saved ?? null), [saved]);
+  const unsaved = useUnsaved(`vision:${projectId}`, saved);
+  const draft = saved === undefined ? null : (unsaved.value ?? saved);
   const parsed = useMemo(() => parseVision(draft ?? ""), [draft]);
   const save = useMutation({
-    mutationFn: () => client.factory.saveVision(projectId, draft ?? ""),
+    mutationFn: () =>
+      client.factory.saveVision(projectId, draft ?? "", data?.exists ? data.contents : null),
     onSuccess: (res) => {
       setReview(false);
       queryClient.setQueryData(factoryKeys.vision(projectId), res);
+      unsaved.drop();
       void queryClient.invalidateQueries({ queryKey: ["factory", "status", projectId] });
       toast.success("Vision saved", { description: res.path });
     },
-    onError: (e) => toast.error("Couldn't save the vision", { description: e.message }),
+    onError: (e) => {
+      if (!(e instanceof ApiRequestError && e.code === "file_changed"))
+        return toast.error("Couldn't save the vision", { description: e.message });
+      setReview(false);
+      void queryClient.invalidateQueries({ queryKey: factoryKeys.vision(projectId) });
+      toast.error("Not saved: the file changed on disk", {
+        description: "Your text is kept. Review it again to see what saving would replace.",
+      });
+    },
   });
   const exists = data?.exists ?? false;
-  const dirty = draft !== null && (draft !== saved || !exists);
+  const dirty = draft !== null && (unsaved.dirty || !exists);
   if (!project) return null;
 
   return (
@@ -140,6 +152,7 @@ export function VisionPage({ projectId }: { projectId: string }) {
           No vision file yet. This is the template; edit it and save to create {data.path}.
         </div>
       )}
+      {unsaved.outdated && <OutdatedNote what="The vision file" onDiscard={unsaved.drop} />}
       <div className="flex min-h-0 flex-1 border-t border-border">
         <div className="min-w-0 flex-1 border-r border-border" data-testid="vision-editor">
           {draft === null ? (
@@ -151,7 +164,7 @@ export function VisionPage({ projectId }: { projectId: string }) {
             <CodeEditor
               docKey={`vision-${projectId}-${exists}`}
               value={draft}
-              onChange={setDraft}
+              onChange={unsaved.set}
               onSave={() => dirty && setReview(true)}
             />
           )}
@@ -168,6 +181,7 @@ export function VisionPage({ projectId }: { projectId: string }) {
         after={draft ?? ""}
         onConfirm={() => save.mutate()}
         saving={save.isPending}
+        replaces={unsaved.outdated}
       />
     </>
   );

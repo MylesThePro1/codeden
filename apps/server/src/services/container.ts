@@ -8,6 +8,7 @@ import { noSandboxes, type SandboxService } from "../execution/sandboxes";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
+import { questionItem } from "../mcp/tools/shared/session-items";
 import type { HomePaths } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
@@ -15,11 +16,17 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
+import { DenService } from "./den/den-service";
+import { DenSwitches } from "./den/switches";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { runnerAudit } from "./factory/runner-audit";
+import { FactorySetupService } from "./factory/setup-guide";
+import { StartedRepositories } from "./factory/setup-record";
+import { TutorialStore } from "./factory/tutorial/store";
+import { TutorialService } from "./factory/tutorial/tutorial-service";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -196,12 +203,19 @@ export interface AppServices {
   orchestration: OrchestrationService;
   /** GitHub connection, issue/PR sync, PRs and evidence (§9). */
   github: GithubService;
+  /** Every factory project's work today, for the Den (§13). */
+  den: DenService;
+  denSwitches: DenSwitches;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
   factory: FactoryService;
+  /** Setting a project up as a factory: vision, first commit, GitHub repository, mode (§10.1). */
+  factorySetup: FactorySetupService;
+  /** The factory tutorial in the Den (§13). */
+  tutorial: TutorialService;
   previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
@@ -233,11 +247,12 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       oneShot: runnerOneShot(opts.runner),
     });
+  const projectsDir = opts.projectsDir ?? join(userHome, "codeden-projects");
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
-    projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    projectsDir,
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
@@ -264,6 +279,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const meter = new StorageMeter(opts.paths.home);
+  const agentConfig = new AgentConfigService({
+    home: userHome,
+    projects,
+    repo: sessionRepo,
+    backupDir: join(opts.paths.backups, "agent-config"),
+    disabledHooksFile: opts.paths.disabledHooks,
+    // The proxy the session's own runner gave its agent; MCP tests stay on the home runner.
+    mcpProxyUrl: (sessionId) => runners.forSession(sessionId).mcpProxyUrl(),
+    runner: opts.runner,
+    reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
+    isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
+  });
   const launcher = new SessionLauncher({
     allocated: (path) => meter.invalidate(path),
     beforeAllocate: async () => {
@@ -292,6 +319,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    toolServers: (session) => agentConfig.toolServers(session),
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -476,6 +504,46 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  const factorySetup = new FactorySetupService({
+    exec,
+    projects,
+    redetector,
+    github,
+    factory,
+    questions,
+    question: (sessionId, requestId) => questionItem(opts.db, sessionId, requestId),
+    globalStop: () => opts.settings.get().factory.killSwitch,
+    signInCommand: () => setup.loginCommand("gh").command,
+    home: opts.paths.home,
+    projectsDir,
+    prices: () => usage.settings().prices,
+    started: new StartedRepositories(opts.db, opts.store),
+  });
+  const globalStop = () => opts.settings.get().factory.killSwitch;
+  const signInCommand = () => setup.loginCommand("gh").command;
+  const tutorial = new TutorialService({
+    tutorials: new TutorialStore(opts.db, opts.store),
+    events: opts.store,
+    store: opts.store,
+    readiness: {
+      exec,
+      home: opts.paths.home,
+      setup,
+      github,
+      factory,
+      signInCommand,
+      globalStop,
+    },
+    setup: factorySetup,
+    service: factory,
+    factory: factory.ctx,
+    projects,
+    github,
+    previews,
+    usage,
+    projectsDir,
+    log: opts.log,
+  });
   const unwatchedApprovals = new UnwatchedApprovals({
     store: opts.store,
     repo: sessionRepo,
@@ -570,6 +638,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     claudeSdk,
     usage,
     factory,
+    factorySetup,
+    tutorial,
+    den: new DenService({ db: opts.db, factory: factory.ctx }),
+    denSwitches: new DenSwitches(factory),
     previews,
     worktreeCleanup,
     unwatchedApprovals,
@@ -607,18 +679,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       home: userHome,
       backupDir: join(opts.paths.backups, "files"),
     }),
-    agentConfig: new AgentConfigService({
-      home: userHome,
-      projects,
-      repo: sessionRepo,
-      backupDir: join(opts.paths.backups, "agent-config"),
-      disabledHooksFile: opts.paths.disabledHooks,
-      // The proxy the session's own runner gave its agent; MCP tests stay on the home runner.
-      mcpProxyUrl: (sessionId) => runners.forSession(sessionId).mcpProxyUrl(),
-      runner: opts.runner,
-      reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
-      isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
-    }),
+    agentConfig,
     github,
     orchestration,
     automations,

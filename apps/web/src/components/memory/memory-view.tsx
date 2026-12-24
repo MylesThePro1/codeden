@@ -10,9 +10,10 @@ import {
   Globe,
 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { ConfigFileEditor } from "@/components/agents/config-file-editor";
+import { ConfigFileEditor, unsavedFileKey } from "@/components/agents/config-file-editor";
 import { useAgentConfigFiles } from "@/components/agents/config-files-view";
 import { EmptyState } from "@/components/common/bits";
+import { UnsavedMark } from "@/components/common/unsaved";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
@@ -311,8 +312,11 @@ function MemoryRow({
       >
         <RowIcon node={node} />
         <span className="min-w-0 flex-1">
-          <span className={cn("block truncate text-[13px]", !f.exists && "text-muted-foreground")}>
-            {f.name}
+          <span className="flex items-center gap-1.5">
+            <span className={cn("truncate text-[13px]", !f.exists && "text-muted-foreground")}>
+              {f.name}
+            </span>
+            <UnsavedMark of={unsavedFileKey(f)} />
           </span>
           {(hint || !f.exists || node.alias) && (
             <span className="block truncate text-3xs text-muted-foreground">

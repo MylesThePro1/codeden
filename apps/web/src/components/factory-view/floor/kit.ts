@@ -27,6 +27,8 @@ interface Disposable {
 }
 
 export class Kit {
+  /** It has been on screen, so the graphics card holds what it made. */
+  drawn = false;
   private readonly owned = new Set<Disposable>();
 
   /** Keeps `thing` to dispose of later, and returns it. */

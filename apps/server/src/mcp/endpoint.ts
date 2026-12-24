@@ -132,6 +132,7 @@ export function createMcpHandler(deps: McpEndpointDeps): McpHandler {
           projectId: claims.projectId,
           caller: "mcp",
           signal,
+          meta: req.params._meta,
         }),
       );
       const images = (result.images ?? []).map((image) => ({

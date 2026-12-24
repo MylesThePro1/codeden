@@ -11,6 +11,7 @@ import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import {
@@ -127,7 +128,7 @@ export class AntigravityAdapter implements ProviderAdapter {
     return this.catalog.subscribe(listener);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const { command, version } = await this.executable();
     if (version && !isSupportedAntigravityVersion(version)) {
       throw new ProviderSessionError(
@@ -140,6 +141,7 @@ export class AntigravityAdapter implements ProviderAdapter {
     const session = new AcpSession(opts, {
       executable: command,
       spec: ANTIGRAVITY_AGENT,
+      ...(processes ? { processes } : {}),
       onSetup: (setup, info) => this.onSetup(setup, info),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs

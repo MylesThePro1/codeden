@@ -27,7 +27,7 @@ export function Segmented<T extends string>({
     <fieldset
       aria-label={label}
       className={cn(
-        "flex w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/70 p-0.5 [scrollbar-width:none]",
+        "flex w-fit max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/70 p-0.5 [scrollbar-width:none]",
         className,
       )}
     >

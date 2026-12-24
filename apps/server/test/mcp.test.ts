@@ -138,6 +138,13 @@ describe("CodeDen MCP endpoint", () => {
       "schedule_wakeup",
       "list_wakeups",
       "cancel_wakeup",
+      "factory_guide",
+      "factory_setup_status",
+      "read_vision",
+      "write_vision",
+      "commit_project",
+      "create_github_repository",
+      "set_autonomy_mode",
     ]);
     await pm.close();
   });

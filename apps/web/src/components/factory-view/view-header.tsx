@@ -22,7 +22,8 @@ import { FactoryRunButtons } from "@/components/factory/factory-actions";
 import { FactoryGuideButton } from "@/components/factory/factory-guide";
 import { FactoryMenu } from "@/components/factory/factory-menu";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
-import { LOOP_LABEL, MODE_LABEL } from "@/components/factory/meta";
+import { LOOP_LABEL, MODE_LABEL, stopProgress } from "@/components/factory/meta";
+import { useStopStuck } from "@/components/factory/use-stop-stuck";
 import { WipChip } from "@/components/factory/wip-chip";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -53,13 +54,16 @@ function useFullscreen() {
 function LoopChip({ f }: { f: FactoryStatus }) {
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
   const loop = LOOP_LABEL[stopped ? "stopped" : f.loopState];
-  const why = f.globalKillSwitch
-    ? "global kill switch"
-    : f.killSwitch
-      ? "kill switch"
-      : f.loopState === "paused"
-        ? f.pausedReason
-        : null;
+  const stopping = stopProgress(f, useStopStuck(f.projectId));
+  const why = stopping
+    ? stopping.detail
+    : f.globalKillSwitch
+      ? "global kill switch"
+      : f.killSwitch
+        ? "kill switch"
+        : f.loopState === "paused"
+          ? f.pausedReason
+          : null;
   if (f.drain && !stopped) return <DrainChip f={f} />;
   return (
     <span
@@ -72,7 +76,7 @@ function LoopChip({ f }: { f: FactoryStatus }) {
       title={why ?? undefined}
     >
       <StatusDot tone={loop.tone} />
-      <span className="shrink-0">{loop.label}</span>
+      <span className="shrink-0">{stopping?.label ?? loop.label}</span>
       {why && <span className="truncate font-normal">{why}</span>}
     </span>
   );
@@ -132,6 +136,7 @@ export function ViewHeader({
   const queryClient = useQueryClient();
   const full = useFullscreen();
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
+  const stopping = stopProgress(f, useStopStuck(f.projectId));
   const resume = useMutation({
     mutationFn: () => client.factory.resume(f.projectId),
     onSuccess: () => {
@@ -224,7 +229,13 @@ export function ViewHeader({
               warning ? "text-status-waiting" : "text-muted-foreground",
             )}
           >
-            {stopped ? "Stopped" : f.drain ? "Finishing work" : LOOP_LABEL[f.loopState].label}
+            {stopped
+              ? stopping
+                ? `${stopping.label}, ${stopping.detail}`
+                : "Stopped"
+              : f.drain
+                ? "Finishing work"
+                : LOOP_LABEL[f.loopState].label}
           </div>
         </div>
         {(needsPerson > 0 || failed > 0) && (

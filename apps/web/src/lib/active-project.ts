@@ -1,6 +1,7 @@
 import type { Project } from "@codeden/contracts";
 import { useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { getDraft, isWritten, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useLayoutStore } from "@/stores/layout";
 import { useSnapshotData } from "./queries";
 
@@ -27,6 +28,24 @@ export function useActiveProject(): Project | null {
   const projects = useSnapshotData((s) => s.projects, []);
   const find = (id: string | null) => projects.find((p) => p.id === id);
   return find(onScreen) ?? find(last) ?? projects[0] ?? null;
+}
+
+/**
+ * The project Home starts work in: the active one, but a task half written there keeps its own,
+ * whichever project you looked at since.
+ */
+export function useHomeProject(): Project | null {
+  const active = useActiveProject();
+  const homeId = useLayoutStore((s) => s.homeProjectId);
+  const remember = useLayoutStore((s) => s.setHomeProject);
+  const home = useSnapshotData((s) => s.projects.find((p) => p.id === homeId), undefined);
+  const written = useComposerStore((s) => isWritten(getDraft(s, newSessionDraftKey(homeId ?? ""))));
+  const project = home && written ? home : active;
+  const id = project?.id;
+  useEffect(() => {
+    if (id) remember(id);
+  }, [id, remember]);
+  return project;
 }
 
 /** Remember the project on screen for `useActiveProject`. Mounted once, by the app shell. */

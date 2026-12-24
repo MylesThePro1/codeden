@@ -49,7 +49,7 @@ const CAUSES: [pattern: RegExp, describe: (match: RegExpExecArray) => string][] 
       `the tab still waits for ${clip(m[1] ?? "a page")}, which may never come. If a browser_wait doesn't help, reload the tab with browser_tabs (what was typed in it is lost)`,
   ],
   [
-    /^element was detached from the DOM/,
+    /^element (?:was detached from|is not attached to) the DOM/i,
     () => "the page replaced it. Take a new browser_snapshot for its new ref",
   ],
 ];
@@ -63,9 +63,15 @@ export function failureReason(error: unknown): string {
   if (/\b(?:Page|Target) crashed\b/.test(raw)) {
     return "the page crashed. Close its tab and open a new one with browser_tabs";
   }
-  const [headline = "", ...log] = raw.split("\n");
+  const log = raw.split("\n");
+  const [headline = ""] = log;
   // "2 × waiting for ..." repeats collapse in the log; the marker isn't part of the cause.
-  const lines = log.map((line) => line.replace(/^[\s-]*(?:\d+ × )?/, "").trim());
+  const lines = log.map((line) =>
+    line
+      .replace(/^[\s-]*(?:\d+ × )?/, "")
+      .replace(CALL_PREFIX, "")
+      .trim(),
+  );
   // The last word counts: an element first hidden, then covered, is covered now.
   for (const line of lines.toReversed()) {
     for (const [pattern, describe] of CAUSES) {

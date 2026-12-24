@@ -110,7 +110,7 @@ async function pagePicture(
 /** Attach a picture of the page to the session's message, ready to write about. */
 export function useSendScreenshot(sessionId: string, browser: SessionBrowser, native: boolean) {
   const client = useClient();
-  const { phone } = useViewport();
+  const { sheetPanels } = useViewport();
   const limitMb = useSnapshotData(
     (s) => s.settings.attachments.maxFileMb,
     DEFAULT_ATTACHMENT_LIMIT_MB,
@@ -129,8 +129,8 @@ export function useSendScreenshot(sessionId: string, browser: SessionBrowser, na
       }
       const composer = useComposerStore.getState();
       composer.addAttachments(sessionId, attachments);
-      // On a phone the panel covers the message box, so say where the picture went.
-      if (phone) toast.success("Screenshot added to your message");
+      // On phones and tablets the panel covers the message box, so say where the picture went.
+      if (sheetPanels) toast.success("Screenshot added to your message");
       else composer.focus();
     } catch (error) {
       toast.error("Couldn't add the screenshot", {

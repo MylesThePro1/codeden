@@ -1,4 +1,4 @@
-import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
+import { getDraft, isWritten, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useNewSessionStore } from "@/stores/new-session";
 
 /**
@@ -9,7 +9,7 @@ import { useNewSessionStore } from "@/stores/new-session";
 export function moveNewSessionDraft(from: string, to: string): void {
   const composer = useComposerStore.getState();
   const target = getDraft(composer, newSessionDraftKey(to));
-  if (from === to || target.text.trim() !== "" || target.attachments.length > 0) return;
+  if (from === to || isWritten(target)) return;
   composer.move(newSessionDraftKey(from), newSessionDraftKey(to));
   useNewSessionStore.getState().move(from, to);
 }

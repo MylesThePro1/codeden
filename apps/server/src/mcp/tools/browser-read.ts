@@ -1,5 +1,6 @@
 import { BrowserAriaRole, MAX_FIND_RESULTS, redactAndCount } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
 import { ref, tabId } from "./browser";
 import { dialogNote, tabText } from "./browser-result";
@@ -17,7 +18,7 @@ const safe = (text: string) => redactAndCount(text).text;
 export const browserSnapshot = defineTool({
   name: "browser_snapshot",
   description:
-    "Accessibility snapshot of the page as YAML, with element refs (e12) to use in browser_click, browser_type, browser_select and browser_upload. Take a new snapshot after the page changes. `ref` reads only that element's part of the page, `depth` only its first levels. On a page too big for one result, the biggest parts are folded (`# 240 lines folded`): read one by its ref, or look for something with browser_find, which is cheaper when you know what you want.",
+    "Accessibility snapshot of the page as YAML, with element refs (e12, or t2e12 in tab t2) to use in browser_click, browser_type, browser_select and browser_upload. Take a new snapshot after the page changes. `ref` reads only that element's part of the page, `depth` only its first levels. On a page too big for one result, the biggest parts are folded (`# 240 lines folded`): read one by its ref, or look for something with browser_find, which is cheaper when you know what you want.",
   roles: ["agent"],
   scope: "session",
   input: z.object({
@@ -25,10 +26,12 @@ export const browserSnapshot = defineTool({
     depth: z.int().min(1).max(50).optional().describe("How many levels to show"),
     tabId,
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const snap = await services.browser.agentCommand({
       name: "browser.snapshot",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     // The page is paused under a dialog: there is nothing else to read until it is answered.
@@ -57,10 +60,12 @@ export const browserFind = defineTool({
       tabId,
     })
     .refine((v) => v.text !== undefined || v.role !== undefined, "Pass text, role or both"),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const found = await services.browser.agentCommand({
       name: "browser.find",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     if (found.dialog) return `${heading(found)}\n\n${dialogNote(found.dialog)}`;
@@ -89,7 +94,8 @@ export const browserLogs = defineTool({
     limit: z.int().min(1).max(500).optional(),
     tabId,
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     // Reads captured buffers only: not shown as the agent acting on the page.
     const logs = await services.browser.command({
       name: "browser.logs",

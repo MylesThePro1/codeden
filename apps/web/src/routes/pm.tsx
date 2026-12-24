@@ -23,7 +23,7 @@ export function PmPage({ projectId }: { projectId: string }) {
       empty={(draftKey) => (
         <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
           <Bot className="mb-4 size-8 text-primary" aria-hidden />
-          <h2 className="text-center text-2xl font-semibold tracking-tight text-balance">
+          <h2 className="max-w-full text-center text-2xl font-semibold tracking-tight wrap-anywhere text-balance">
             Your project manager for {project.name}
           </h2>
           <p className="mt-2 max-w-md text-center text-sm leading-relaxed text-muted-foreground">

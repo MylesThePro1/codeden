@@ -26,7 +26,7 @@ The long-lived CodeDen server (design §4.1): Hono HTTP API and UI WebSocket, th
 | `suggest_followups` | agent | 2-4 prompts -> `followups` item on the current turn |
 | `finish` | agent | Structured `session.result` |
 | `browser_navigate` | agent | Open a URL in the session browser (opens it on first use) |
-| `browser_snapshot` | agent | Aria snapshot (YAML) with element refs |
+| `browser_snapshot` | agent | Aria snapshot (YAML) with element refs, which say their tab and document (`e12`, `t2e12`, `f3e12`) |
 | `browser_click` / `browser_type` / `browser_press` | agent | Act on a ref / press a key or chord; `browser_type` without a ref types at the focused element (at most 2,000 characters) |
 | `browser_mouse` | agent | `click` / `hover` / `drag` / `scroll` at viewport CSS pixels (the pixels of a viewport screenshot); flat input checked per action by the contracts' `checkBrowserMouse` |
 | `browser_select` | agent | Choose options of a `<select>` by ref, by label or value (`values`; several for a multiple select); returns the selected options |
@@ -274,6 +274,15 @@ Tools (`src/mcp/tools/factory/`): builders `factory_report_reproduction`, `facto
 pnpm --filter @codeden/server test        # unit + integration (real runner, Fake provider)
 pnpm --filter @codeden/server test:live   # real Claude and Codex sessions end to end (small cost)
 ```
+
+**The factory tutorial** (§13.1, `src/services/factory/tutorial/`) can be rehearsed on a real server without GitHub, the network or a live agent (`scripts/tutorial-rehearsal/`): the real loop, git and app preview, with a pretend GitHub on disk and a stagehand playing the agents and the scout through their own tools. From `apps/server`:
+
+```sh
+node --import tsx scripts/tutorial-rehearsal/main.ts          # serves it, and prints how to open the Den on it
+node --import tsx scripts/tutorial-rehearsal/main.ts --auto   # walks it by itself in under a minute, and fails if a promise isn't kept
+```
+
+Run it after changing the tutorial, or the loop, the preview or the setup it stands on.
 
 Server tests run the runner without the real Claude/Codex adapters (`CODEDEN_BUILTIN_PROVIDERS=0`), so they never reach a live agent or the utility model.
 

@@ -9,6 +9,7 @@ export type ShortcutId =
   | "inbox"
   | "home"
   | "orchestrator"
+  | "den"
   | "settings"
   | "theme"
   | "help"
@@ -39,6 +40,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "settings", combo: "mod+,", label: "Settings", group: "General" },
   { id: "home", combo: "alt+h", label: "Go home", group: "Navigation" },
   { id: "orchestrator", combo: "alt+o", label: "Go to orchestrator", group: "Navigation" },
+  { id: "den", combo: "alt+shift+d", label: "Go to the Den, and back", group: "Navigation" },
   { id: "inbox", combo: "alt+i", label: "Go to inbox", group: "Navigation" },
   { id: "focusMode", combo: "alt+shift+f", label: "Toggle focus mode", group: "Panels" },
   { id: "sidebar", combo: "mod+b", label: "Toggle sidebar", group: "Panels" },
@@ -94,7 +96,26 @@ export function matchesCombo(
   if (wantShift !== e.shiftKey) return false;
   if (/^[0-9]$/.test(key)) return e.code === `Digit${key}` || e.key === key;
   // Combos name the space bar `space` (as recorded in Settings); its key is " ".
-  return (e.key === " " ? "space" : e.key.toLowerCase()) === key;
+  const typed = e.key === " " ? "space" : e.key.toLowerCase();
+  // Option on a Mac types another character (`ø` for O): then the key's place says which it is. A
+  // Latin letter always counts as typed, for layouts that move them. Not with Ctrl, which is how
+  // Windows reports AltGr.
+  if (wantAlt && !mod && /^[a-z]$/.test(key) && !/^[a-z]$/.test(typed)) {
+    return e.code === `Key${key.toUpperCase()}`;
+  }
+  return typed === key;
+}
+
+/**
+ * Whether a key press writes something people type with Option on a Mac: an accent (`ê`), a letter
+ * (French `œ`, Polish `ó`), or a character their keyboard has nowhere else (British `#`, German
+ * `[`). In a text field that comes before a shortcut.
+ */
+export function writesWithOption(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
+): boolean {
+  if (!isMac || !e.altKey || e.metaKey || e.ctrlKey) return false;
+  return e.key === "Dead" || /^[\p{L}!-/:-~]$/u.test(e.key);
 }
 
 export function shortcut(id: ShortcutId): Shortcut {

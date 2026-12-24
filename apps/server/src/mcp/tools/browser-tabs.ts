@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool, ToolError } from "../define";
-import { ref, tabId, tabLines } from "./browser";
+import { ref, refTabId, tabId, tabLines } from "./browser";
 import { actionReply } from "./browser-result";
 
 const ACTIONS = ["list", "open", "switch", "close", "back", "forward", "reload"] as const;
@@ -34,11 +35,12 @@ const input = z
 export const browserTabs = defineTool({
   name: "browser_tabs",
   description:
-    "List, open, switch to or close your browser's tabs, or take a tab back, forward or reload it. Tools act on the active tab unless you pass a tabId.",
+    "List, open, switch to or close your browser's tabs, or take a tab back, forward or reload it. Reading and navigating use the active tab unless you pass a tabId. Actions stay in the tab of their ref, or the one you last read or acted in; read a tab you switched to before typing into it.",
   roles: ["agent"],
   scope: "session",
   input,
-  handler: async ({ action, url, tabId }, { services, sessionId }) => {
+  handler: async ({ action, url, tabId }, ctx) => {
+    const { services, sessionId } = ctx;
     const { browser } = services;
     const list = async () => {
       const { open, tabs } = await browser.tabs(sessionId);
@@ -47,7 +49,11 @@ export const browserTabs = defineTool({
     if (action === "list") return list();
     if (action === "open" && !(await browser.tabs(sessionId)).open) {
       // The first tab opens with the browser, on the engine agents get.
-      const result = await browser.agentNavigate(sessionId, url ?? "about:blank");
+      const result = await browser.agentNavigate(
+        sessionId,
+        await browserAgent(ctx),
+        url ?? "about:blank",
+      );
       return actionReply(`Opened the browser.\n${await list()}`, result);
     }
     switch (action) {
@@ -55,6 +61,7 @@ export const browserTabs = defineTool({
         const { tab, ...result } = await browser.agentCommand({
           name: "browser.tabs.open",
           sessionId,
+          ...(await browserAgent(ctx)),
           url,
         });
         return actionReply(`Opened tab ${tab.tabId}.\n${await list()}`, result);
@@ -64,13 +71,14 @@ export const browserTabs = defineTool({
         // Checked by the schema.
         if (!tabId) throw new ToolError(`${action} needs a tabId`);
         const name = action === "switch" ? "browser.tabs.activate" : "browser.tabs.close";
-        await browser.agentCommand({ name, sessionId, tabId });
+        await browser.agentCommand({ name, sessionId, ...(await browserAgent(ctx)), tabId });
         return `${action === "switch" ? "Switched to" : "Closed"} tab ${tabId}.\n${await list()}`;
       }
       default: {
         const { url: now, ...result } = await browser.agentCommand({
           name: "browser.history",
           sessionId,
+          ...(await browserAgent(ctx)),
           action,
           tabId,
         });
@@ -88,11 +96,13 @@ export const browserHover = defineTool({
     "Move the pointer onto an element by its ref and leave it there, for menus and tooltips that open on hover.",
   roles: ["agent"],
   scope: "session",
-  input: z.object({ ref, tabId }),
-  handler: async (input, { services, sessionId }) => {
+  input: z.object({ ref, tabId: refTabId }),
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const result = await services.browser.agentCommand({
       name: "browser.hover",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     return actionReply(`Hovering over ${input.ref}.`, result);

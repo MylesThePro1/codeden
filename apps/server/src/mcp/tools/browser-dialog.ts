@@ -5,6 +5,7 @@ import {
   MAX_DIALOG_TEXT,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
 import { actionReply, describeDialog } from "./browser-result";
 
@@ -37,10 +38,12 @@ export const browserDialog = defineTool({
       .optional()
       .describe("prompt only: the text it returns"),
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const { dialog, next, changes } = await services.browser.agentCommand({
       name: "browser.dialog",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
       by: "agent",
     });

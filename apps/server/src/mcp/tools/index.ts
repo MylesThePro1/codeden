@@ -18,6 +18,7 @@ import { browserSelect } from "./browser-select";
 import { browserHover, browserTabs } from "./browser-tabs";
 import { browserUpload } from "./browser-upload";
 import { factoryTools } from "./factory";
+import { factorySetupTools } from "./factory-setup";
 import { finish } from "./finish";
 import { generateImage } from "./generate-image";
 import { githubTools } from "./github";
@@ -59,4 +60,5 @@ export const allTools: AnyServerTool[] = [
   ...wakeupTools,
   ...githubTools,
   ...factoryTools,
+  ...factorySetupTools,
 ];

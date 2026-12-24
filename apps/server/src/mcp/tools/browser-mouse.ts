@@ -5,7 +5,9 @@ import {
   MAX_AGENT_SCROLL,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
+import { inputTabId, SEEN_ONLY } from "./browser";
 import { actionReply } from "./browser-result";
 
 /**
@@ -23,7 +25,8 @@ const at = (x: number, y: number) => `(${Math.round(x * 100) / 100}, ${Math.roun
 export const browserMouse = defineTool({
   name: "browser_mouse",
   description:
-    "Act at pixel coordinates in your session's browser: click, hover, drag or scroll. Coordinates are the pixels of a viewport browser_screenshot (not fullPage), origin top-left, which are the page's CSS pixels (the units of getBoundingClientRect). Use it for what browser_snapshot has no useful ref for: canvases, maps, charts, drag handles, custom sliders, games and hover menus; prefer browser_click and browser_type when there is a ref. Take a new screenshot after the page changes; to type after clicking into a field, use browser_type without a ref.",
+    "Act at pixel coordinates in your session's browser: click, hover, drag or scroll. Coordinates are the pixels of a viewport browser_screenshot (not fullPage), origin top-left, which are the page's CSS pixels (the units of getBoundingClientRect). Use it for what browser_snapshot has no useful ref for: canvases, maps, charts, drag handles, custom sliders, games and hover menus; prefer browser_click and browser_type when there is a ref. Take a new screenshot after the page changes; to type after clicking into a field, use browser_type without a ref. " +
+    SEEN_ONLY,
   roles: ["agent"],
   scope: "session",
   input: z
@@ -52,21 +55,19 @@ export const browserMouse = defineTool({
         .max(4)
         .optional()
         .describe("Keys held during the action, e.g. Shift for shift-click"),
-      tabId: z
-        .string()
-        .min(1)
-        .max(100)
-        .optional()
-        .describe("Tab id (t1, t2, ...); default: the active tab"),
+      tabId: inputTabId,
     })
     .superRefine(checkBrowserMouse),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const result = await services.browser.agentCommand({
       name: "browser.mouse",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
-    return actionReply(describeAction(input), result);
+    const where = result.frame ? ` It went to the page of ${result.frame} embedded there.` : "";
+    return actionReply(`${describeAction(input)}${where}`, result);
   },
 });
 

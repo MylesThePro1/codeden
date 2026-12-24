@@ -6,12 +6,14 @@ import {
   redactAndCount,
 } from "@codeden/contracts";
 import type { Download, Frame, Page, Request, Response } from "playwright-core";
+import type { By } from "./looks";
 import type { BrowserSession } from "./session";
 import { DOM_MAX_MS, type PageActivity, QUIET_MS, waitUntilSettled } from "./settle";
 import { isMainFrame } from "./tab-status";
 
-/** An action's result: the dialog it opened, which now waits for an answer, and what changed. */
+/** An action's result: its tab, the dialog it opened, which now waits for an answer, and what changed. */
 export interface ActionResult {
+  tabId?: string;
   dialog?: BrowserDialog;
   changes?: BrowserPageChanges;
 }
@@ -286,6 +288,7 @@ function problems(all: string[]): BrowserProblems {
  */
 export async function act(
   session: BrowserSession,
+  by: By | undefined,
   tabId: string,
   action: () => Promise<unknown>,
 ): Promise<ActionResult> {
@@ -302,7 +305,8 @@ export async function act(
       await watch.settle();
     });
     const changes = await watch.changes();
-    return { ...(dialog ? { dialog } : {}), ...(changes ? { changes } : {}) };
+    if (by) session.looks.acted(by, tabId, changes?.closed === true);
+    return { tabId, ...(dialog ? { dialog } : {}), ...(changes ? { changes } : {}) };
   } finally {
     watch.stop();
   }

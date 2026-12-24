@@ -6,7 +6,8 @@ import { clockTime, compact, usd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ResetBudgetButton } from "./budget-reset";
 import { DrainChip } from "./drain-chip";
-import { LOOP_LABEL } from "./meta";
+import { LOOP_LABEL, stopProgress } from "./meta";
+import { useStopStuck } from "./use-stop-stuck";
 import { WipChip } from "./wip-chip";
 
 /** One figure: what it counts, the number and what it is out of. */
@@ -80,6 +81,7 @@ function Spend({ f }: { f: FactoryStatus }) {
 /** What the factory is doing right now, and the few numbers that say whether it is healthy. */
 export function FactorySummary({ f, stopped }: { f: FactoryStatus; stopped: boolean }) {
   const loop = LOOP_LABEL[stopped ? "stopped" : f.loopState];
+  const stopping = stopProgress(f, useStopStuck(f.projectId));
   const forYou = prsForYou(f);
   const { limits } = f;
   return (
@@ -90,10 +92,21 @@ export function FactorySummary({ f, stopped }: { f: FactoryStatus; stopped: bool
           data-testid="factory-loop-state"
         >
           <StatusDot tone={loop.tone} />
-          {loop.label}
+          {stopping?.label ?? loop.label}
         </div>
         <div className="mt-1 flex flex-col items-start gap-1">
           {f.drain && !stopped && <DrainChip f={f} />}
+          {stopping && (
+            <span
+              className={cn(
+                "text-xs",
+                stopping.isStuck ? "text-status-failed" : "text-muted-foreground",
+              )}
+            >
+              …{stopping.detail}
+              {stopping.isStuck && ". CodeDen keeps trying."}
+            </span>
+          )}
           <WipChip f={f} />
         </div>
       </div>

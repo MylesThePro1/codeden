@@ -1,7 +1,8 @@
 import { type BrowserSelectedOption, MAX_SELECT_VALUES } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
-import { ref, tabId } from "./browser";
+import { ref, refTabId } from "./browser";
 import { actionReply } from "./browser-result";
 
 /**
@@ -34,12 +35,14 @@ export const browserSelect = defineTool({
       .min(1)
       .max(MAX_SELECT_VALUES)
       .describe('Option labels (as the snapshot shows them) or values, e.g. ["Netherlands"]'),
-    tabId,
+    tabId: refTabId,
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const { selected, detached, ...result } = await services.browser.agentCommand({
       name: "browser.select",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     const text = !selected

@@ -2,8 +2,9 @@ import { MAX_UPLOAD_FILES } from "@codeden/contracts";
 import { z } from "zod";
 import { localOutgoingFile, remoteOutgoingFile } from "../../services/outgoing-paths";
 import { remoteWorkspaceFs } from "../../services/workspace-fs/workspace-fs";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
-import { ref, tabId } from "./browser";
+import { ref, refTabId } from "./browser";
 import { actionReply } from "./browser-result";
 
 /**
@@ -30,9 +31,10 @@ export const browserUpload = defineTool({
       .min(1)
       .max(MAX_UPLOAD_FILES)
       .describe("Files to upload: absolute, or relative to your working directory"),
-    tabId,
+    tabId: refTabId,
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const session = services.sessionRepo.get(sessionId);
     const home = services.paths.home;
     // A workspace on another runner's disk is checked through that runner, never this disk.
@@ -53,6 +55,7 @@ export const browserUpload = defineTool({
     const { via, ...result } = await services.browser.agentCommand({
       name: "browser.upload",
       sessionId,
+      ...(await browserAgent(ctx)),
       ref: input.ref,
       paths,
       tabId: input.tabId,

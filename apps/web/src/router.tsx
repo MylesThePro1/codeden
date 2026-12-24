@@ -6,7 +6,6 @@ import {
   createRouter,
   ErrorComponent,
   type ErrorComponentProps,
-  lazyRouteComponent,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
@@ -19,6 +18,8 @@ import { AppToaster } from "@/components/shell/app-toaster";
 import { SignInScreen } from "@/components/shell/sign-in";
 import { UnauthorizedScreen } from "@/components/shell/unauthorized";
 import { isChunkLoadError } from "@/lib/chunk-error";
+import { opensDen } from "@/lib/home-view";
+import { lazyPage } from "@/lib/load-part";
 import { AGENT_TABS, type AgentTab } from "@/routes/agent-tabs";
 import type { AutomationsTab } from "@/routes/automations";
 import type { ProjectTab } from "@/routes/project";
@@ -28,38 +29,32 @@ import { useConnectionStore } from "@/stores/connection";
  * Every page loads from its own chunk, so the first load downloads only the shell and the page
  * it opens; heavy libraries go further, behind `@/components/on-demand` (see apps/web/README.md).
  * A chunk that fails to load after an update reloads the app once, then shows a reload prompt.
+ * While the server is gone it says so, and the next visit tries again (`lazyPage`).
  */
-const AgentsPage = lazyRouteComponent(() => import("@/routes/agents"), "AgentsPage");
-const AutomationPage = lazyRouteComponent(() => import("@/routes/automation"), "AutomationPage");
-const NewAutomationPage = lazyRouteComponent(
-  () => import("@/routes/automation-new"),
-  "NewAutomationPage",
-);
-const AutomationsPage = lazyRouteComponent(() => import("@/routes/automations"), "AutomationsPage");
-const FactoryItemPage = lazyRouteComponent(
-  () => import("@/routes/factory-item"),
-  "FactoryItemPage",
-);
-const FactoryViewPage = lazyRouteComponent(
-  () => import("@/routes/factory-view"),
-  "FactoryViewPage",
-);
-const HomePage = lazyRouteComponent(() => import("@/routes/home"), "HomePage");
-const InboxPage = lazyRouteComponent(() => import("@/routes/inbox"), "InboxPage");
-const MemoryPage = lazyRouteComponent(() => import("@/routes/memory"), "MemoryPage");
-const OrchestratorPage = lazyRouteComponent(
-  () => import("@/routes/orchestrator"),
-  "OrchestratorPage",
-);
-const NewSessionPage = lazyRouteComponent(() => import("@/routes/new-session"), "NewSessionPage");
-const PmPage = lazyRouteComponent(() => import("@/routes/pm"), "PmPage");
-const ProjectPage = lazyRouteComponent(() => import("@/routes/project"), "ProjectPage");
-const ReportsPage = lazyRouteComponent(() => import("@/routes/reports"), "ReportsPage");
-const SearchPage = lazyRouteComponent(() => import("@/routes/search"), "SearchPage");
-const SessionPage = lazyRouteComponent(() => import("@/routes/session"), "SessionPage");
-const SettingsPage = lazyRouteComponent(() => import("@/routes/settings"), "SettingsPage");
-const SetupPage = lazyRouteComponent(() => import("@/routes/setup"), "SetupPage");
-const VisionPage = lazyRouteComponent(() => import("@/routes/vision"), "VisionPage");
+const AgentsPage = lazyPage(() => import("@/routes/agents"), "AgentsPage");
+const AutomationPage = lazyPage(() => import("@/routes/automation"), "AutomationPage");
+const NewAutomationPage = lazyPage(() => import("@/routes/automation-new"), "NewAutomationPage");
+const AutomationsPage = lazyPage(() => import("@/routes/automations"), "AutomationsPage");
+const FactoryItemPage = lazyPage(() => import("@/routes/factory-item"), "FactoryItemPage");
+const FactoryViewPage = lazyPage(() => import("@/routes/factory-view"), "FactoryViewPage");
+const DenPage = lazyPage(() => import("@/routes/den"), "DenPage");
+const HomePage = lazyPage(() => import("@/routes/home"), "HomePage");
+const InboxPage = lazyPage(() => import("@/routes/inbox"), "InboxPage");
+const MemoryPage = lazyPage(() => import("@/routes/memory"), "MemoryPage");
+const OrchestratorPage = lazyPage(() => import("@/routes/orchestrator"), "OrchestratorPage");
+const NewSessionPage = lazyPage(() => import("@/routes/new-session"), "NewSessionPage");
+const PmPage = lazyPage(() => import("@/routes/pm"), "PmPage");
+const ProjectPage = lazyPage(() => import("@/routes/project"), "ProjectPage");
+const ReportsPage = lazyPage(() => import("@/routes/reports"), "ReportsPage");
+const SearchPage = lazyPage(() => import("@/routes/search"), "SearchPage");
+const SessionPage = lazyPage(() => import("@/routes/session"), "SessionPage");
+const SettingsPage = lazyPage(() => import("@/routes/settings"), "SettingsPage");
+const SetupPage = lazyPage(() => import("@/routes/setup"), "SetupPage");
+const VisionPage = lazyPage(() => import("@/routes/vision"), "VisionPage");
+/** Where the Den's worlds are built, against a scripted factory. Not in production builds. */
+const DenDevPage = import.meta.env.DEV
+  ? lazyPage(() => import("@/routes/den-dev"), "DenDevPage")
+  : () => null;
 
 /**
  * A route component that renders the lazy `page` with the route's params. Passing on the page's
@@ -378,9 +373,36 @@ const reportsRoute = createRoute({
   }),
 });
 
+/**
+ * The Den (§13): every factory project at once, full screen and outside the app shell, around the
+ * orchestrator's chat.
+ */
+const denRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/den",
+  component: DenPage,
+});
+
+const denDevRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/den/dev",
+  beforeLoad: () => {
+    if (!import.meta.env.DEV) throw redirect({ to: "/", replace: true });
+  },
+  component: DenDevPage,
+});
+
 const routeTree = rootRoute.addChildren([
   shell.addChildren([
-    createRoute({ getParentRoute: () => shell, path: "/", component: HomePage }),
+    createRoute({
+      getParentRoute: () => shell,
+      path: "/",
+      // Opening CodeDen goes straight to the Den for whoever chose it as their home view.
+      beforeLoad: () => {
+        if (opensDen()) throw redirect({ to: "/den", replace: true });
+      },
+      component: HomePage,
+    }),
     createRoute({
       getParentRoute: () => shell,
       path: "/orchestrator",
@@ -412,6 +434,8 @@ const routeTree = rootRoute.addChildren([
   ]),
   createRoute({ getParentRoute: () => rootRoute, path: "/setup", component: SetupPage }),
   factoryViewRoute,
+  denRoute,
+  denDevRoute,
 ]);
 
 export const router = createRouter({

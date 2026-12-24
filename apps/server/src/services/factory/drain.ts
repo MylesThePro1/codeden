@@ -155,7 +155,13 @@ export async function startDrain(
   const scout = loop.scout.round ? { ...loop.scout, round: null, lastRoundAt: at } : loop.scout;
   ctx.log?.(`factory: ${projectId}: draining ${drain.itemIds.length} items in flight`);
   return {
-    loop: { ...loop, drain, scout, state: loop.state === "paused" ? "paused" : "draining" },
+    loop: {
+      ...loop,
+      drain,
+      drainedAt: null,
+      scout,
+      state: loop.state === "paused" ? "paused" : "draining",
+    },
     stoppedSessions,
   };
 }
@@ -174,7 +180,7 @@ export async function advanceDrain(
   if (!drain) return loop;
   const { inFlight, itemIds } = drainProgress(ctx, project.id, drain);
   const current = { ...drain, itemIds };
-  if (inFlight.length === 0) return finishDrain(ctx, project, loop, current);
+  if (inFlight.length === 0) return await finishDrain(ctx, project, loop, current);
   if (drain.deadline && ctx.now().getTime() >= Date.parse(drain.deadline)) {
     return drainTimedOut(ctx, project, loop, current, inFlight);
   }
@@ -182,13 +188,16 @@ export async function advanceDrain(
 }
 
 /** Nothing is in flight: the kill switch turns on and the loop stops, with one notice. */
-function finishDrain(
+async function finishDrain(
   ctx: FactoryContext,
   project: Project,
   loop: FactoryLoop,
   drain: FactoryDrain,
-): FactoryLoop {
+): Promise<FactoryLoop> {
   ctx.setKillSwitch(project.id, true);
+  // Its work is done, but an agent can still be busy with its last words, or a scout didn't stop.
+  if (ctx.sessions.atWork(ctx.sessions.unended(project.id)).length > 0)
+    await stopWork(ctx, project.id);
   const items = drain.itemIds.flatMap((id) => ctx.store.item(id) ?? []);
   const n = items.length;
   const title = `Factory stopped after finishing ${n} item${n === 1 ? "" : "s"}`;
@@ -199,7 +208,7 @@ function finishDrain(
   ].join("\n");
   announce(ctx, project, drain, { title, body, failure: false });
   ctx.log?.(`factory: ${project.id}: drained (${n} items), stopped`);
-  return stoppedLoop(loop);
+  return { ...stoppedLoop(loop), drainedAt: ctx.now().toISOString() };
 }
 
 /** The time limit ran out: Stop now, with a notice of what was still in flight. */

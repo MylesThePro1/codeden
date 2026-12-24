@@ -36,6 +36,7 @@ import { allowedLevel } from "./permissions";
 import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
+import { StoppedMeanwhile } from "./stops";
 import { tokenSaverNote } from "./token-saver";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
 
@@ -69,6 +70,8 @@ export interface LauncherDeps extends RunnerDeps {
   allocated?: (path: string) => void;
   sandboxes?: Pick<SandboxService, "wants" | "place" | "release" | "target"> &
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
+  /** The programs a session's provider starts as MCP servers (`SessionOptions.toolServers`). */
+  toolServers?: (session: Session) => SessionOptions["toolServers"];
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
 }
@@ -90,6 +93,8 @@ export interface LaunchOptions {
   input?: UserInput;
   workspace: WorkspaceRequest;
   fork?: LaunchFork;
+  /** Whether it was told to stop since: then no agent is started (`SessionStops.watch`). */
+  isStopped?: () => boolean;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -117,6 +122,8 @@ export class SessionLauncher {
     try {
       await this.start(sessionId, opts);
     } catch (error) {
+      // Whoever stopped it knows, and nothing went wrong.
+      if (error instanceof StoppedMeanwhile || runnerErrorCode(error) === "stopped") return;
       if (
         !opts.fork &&
         error instanceof ServiceError &&
@@ -239,6 +246,9 @@ export class SessionLauncher {
         workspace: { ...s.workspace, loginSince: undefined },
       }));
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
+    // Preparing takes a while. A session that was stopped meanwhile starts no agent any more.
+    if (session.status !== "stopped" && repo.get(sessionId).status === "stopped")
+      throw new StoppedMeanwhile();
     if (ws.worktreePath) this.deps.allocated?.(ws.worktreePath);
     const owner =
       opts.workspace.mode === "existing" && !clonesWorkspaces(runner)
@@ -289,7 +299,7 @@ export class SessionLauncher {
         baseBranch: ws.baseBranch,
       },
       withSetupNote(input, ws.setupNote),
-      runnerEnv,
+      { env: runnerEnv, isStopped: opts.isStopped },
     );
     if (brief) this.briefDelivered(sessionId);
     repo.update(sessionId, (s) => ({
@@ -308,10 +318,11 @@ export class SessionLauncher {
    * the project folder in its place. A handoff whose brief no start delivered yet (§9) sends it
    * now, ahead of `input`.
    */
-  async resume(session: Session, input?: UserInput): Promise<void> {
+  async resume(session: Session, input?: UserInput, isStopped?: () => boolean): Promise<void> {
+    const more = { ...(input ? { input } : {}), ...(isStopped ? { isStopped } : {}) };
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
     if (unprepared) {
-      await this.start(session.id, { ...unprepared, ...(input ? { input } : {}) });
+      await this.start(session.id, { ...unprepared, ...more });
       return;
     }
     // A container session whose start failed has none: it gets one now, never runs elsewhere.
@@ -322,7 +333,7 @@ export class SessionLauncher {
     if (this.deps.sandboxes?.wants(session, project)) {
       await this.start(session.id, {
         workspace: { mode: "worktree" },
-        ...(input ? { input } : {}),
+        ...more,
       });
       return;
     }
@@ -331,7 +342,7 @@ export class SessionLauncher {
     const { session: current, setupNote } = await this.restoreWorktree(session);
     const brief = this.pendingBrief(session.id);
     const first = brief ? withHandoffBrief(brief, input) : input;
-    const result = await this.open(runner, current, withSetupNote(first, setupNote));
+    const result = await this.open(runner, current, withSetupNote(first, setupNote), { isStopped });
     if (brief) this.briefDelivered(session.id);
     this.deps.repo.update(session.id, (s) => ({
       ...s,
@@ -489,9 +500,11 @@ export class SessionLauncher {
     runner: RunnerPort,
     session: Session,
     input: UserInput | undefined,
-    supplied?: Record<string, string>,
+    opts: { env?: Record<string, string>; isStopped?: () => boolean },
   ) {
-    const env = supplied ?? (await this.credentials(runner, session));
+    const env = opts.env ?? (await this.credentials(runner, session));
+    // Nothing is waited for from here to the runner's command, so a stop comes before or after it.
+    if (opts.isStopped?.()) throw new StoppedMeanwhile();
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,
@@ -587,6 +600,7 @@ export class SessionLauncher {
         : {
             codedenHome: this.deps.home,
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
+            toolServers: this.deps.toolServers?.(session),
           }),
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),

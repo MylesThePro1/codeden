@@ -148,8 +148,11 @@ export class FloorWorld {
     return { x: mean("x"), y: mean("y"), z: mean("z") };
   }
 
-  /** Shows `content`, rebuilding only what changed. Returns whether the framing changed. */
-  update(content: WorldContent, t: number, reduced: boolean): void {
+  /**
+   * Shows `content`, rebuilding only what changed. `still`: no moments between the last scene and
+   * this one, with reduced motion or while nobody can see them.
+   */
+  update(content: WorldContent, t: number, still: boolean): void {
     const { layout, scene, palette, lookout } = content;
     this.content = content;
     this.display.place(layout, lookout?.bounds.x1 ?? 0);
@@ -203,12 +206,12 @@ export class FloorWorld {
       this.lit.lookout = -1;
     }
 
-    // The moments between the last scene and this one: none on the first, none with reduced
-    // motion or while the factory is stopped (everyone stands still at their post).
-    if (reduced || scene.stopped) this.motion.reset();
+    // The moments between the last scene and this one: none on the first, none while the factory
+    // is stopped (everyone stands still at their post).
+    if (still || scene.stopped) this.motion.reset();
     else this.motion.play(scene, layout, sceneEvents(this.prevScene, scene), t);
     // Capsules drop for issues the scout filed into intake.
-    if (this.prevScene && scene.scout?.filing && !reduced) {
+    if (this.prevScene && scene.scout?.filing && !still) {
       const had = new Set(this.prevScene.tickets.ids);
       const added = scene.tickets.ids.filter((id) => !had.has(id)).length;
       this.capsules.drop(added, t);
@@ -350,15 +353,20 @@ export class FloorWorld {
   /**
    * Takes a rebuilt part's old meshes off the scene, freeing their GPU resources only after the
    * next frame has drawn the new ones: their shaders stay compiled, so a rebuild doesn't stall.
+   * One that was never drawn has none and goes at once: a hidden tab rebuilds without drawing.
    */
   private retire(group: Group, kit: Kit): void {
     group.clear();
-    this.retired.push(kit);
+    if (kit.drawn) this.retired.push(kit);
+    else kit.dispose();
   }
 
   /** Frees what rebuilt parts used to hold; call after a frame is drawn. */
   flushRetired(): void {
     for (const kit of this.retired.splice(0)) kit.dispose();
+    for (const kit of [this.hallKit, this.propsKit, this.lookoutKit, this.chuteKit]) {
+      kit.drawn = true;
+    }
   }
 
   dispose(): void {

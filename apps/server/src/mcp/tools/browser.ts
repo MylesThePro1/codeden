@@ -1,5 +1,6 @@
-import { type BrowserTab, MAX_FOCUS_TYPE_CHARS } from "@codeden/contracts";
+import { BrowserElementRef, type BrowserTab, MAX_FOCUS_TYPE_CHARS } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool, ToolError } from "../define";
 import { actionReply, tabText } from "./browser-result";
 
@@ -9,16 +10,20 @@ import { actionReply, tabText } from "./browser-result";
  * session named in the input.
  */
 
-export const tabId = z
-  .string()
-  .min(1)
-  .max(100)
-  .optional()
-  .describe("Tab id (t1, t2, ...); default: the active tab");
-export const ref = z
-  .string()
-  .regex(/^(f\d+)?e\d+$/, "An element ref from browser_snapshot, e.g. e12")
-  .describe("Element ref from the latest browser_snapshot, e.g. e12");
+const TabId = z.string().min(1).max(100).optional();
+export const tabId = TabId.describe("Tab id (t1, t2, ...); default: the active tab");
+/** For tools that act on a ref, whose own tab is the only one it works in. */
+export const refTabId = TabId.describe("Tab id (t1, t2, ...); default: the ref's own tab");
+/** For keys, clicks and scripts that name no element. */
+export const inputTabId = TabId.describe(
+  "Tab id (t1, t2, ...); default: the tab you last read or acted in",
+);
+/** What a tool that names no element says about the rule (`looks.ts` in the runner). */
+export const SEEN_ONLY =
+  "Works only in a page you have seen: when the tab went to another site, or a frame took the keyboard, since your last browser_snapshot, browser_find or browser_screenshot, nothing is sent and you are told to read it again.";
+export const ref = BrowserElementRef.describe(
+  "Element ref from browser_snapshot or browser_find, e.g. e12, or t2e12 in tab t2. It belongs to the page it was read from: read again after the page changes to another",
+);
 
 /** One line per tab, `*` marking the active one. */
 export function tabLines(tabs: BrowserTab[]): string {
@@ -32,8 +37,14 @@ export const browserNavigate = defineTool({
   roles: ["agent"],
   scope: "session",
   input: z.object({ url: z.string().min(1).max(8_000), tabId }),
-  handler: async (input, { services, sessionId }) => {
-    const result = await services.browser.agentNavigate(sessionId, input.url, input.tabId);
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
+    const result = await services.browser.agentNavigate(
+      sessionId,
+      await browserAgent(ctx),
+      input.url,
+      input.tabId,
+    );
     const { tabs } = await services.browser.tabs(sessionId);
     const status = result.status ? ` (HTTP ${result.status})` : "";
     return actionReply(
@@ -53,12 +64,14 @@ export const browserClick = defineTool({
     ref,
     button: z.enum(["left", "middle", "right"]).optional(),
     doubleClick: z.boolean().optional(),
-    tabId,
+    tabId: refTabId,
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const result = await services.browser.agentCommand({
       name: "browser.click",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     return actionReply(`Clicked ${input.ref}.`, result);
@@ -67,7 +80,7 @@ export const browserClick = defineTool({
 
 export const browserType = defineTool({
   name: "browser_type",
-  description: `Fill an editable element (input, textarea, contenteditable) by ref, replacing its value (for a <select> menu use browser_select, for a file input browser_upload). Without a ref, types the text as key presses into whatever has focus (at most ${MAX_FOCUS_TYPE_CHARS} characters), e.g. after clicking into a canvas editor with browser_mouse. \`submit: true\` presses Enter afterwards.`,
+  description: `Fill an editable element (input, textarea, contenteditable) by ref, replacing its value (for a <select> menu use browser_select, for a file input browser_upload). Without a ref, types the text as key presses into whatever has focus (at most ${MAX_FOCUS_TYPE_CHARS} characters), e.g. after clicking into a canvas editor with browser_mouse. \`submit: true\` presses Enter afterwards. Without a ref: ${SEEN_ONLY.charAt(0).toLowerCase()}${SEEN_ONLY.slice(1)}`,
   roles: ["agent"],
   scope: "session",
   input: z
@@ -75,16 +88,20 @@ export const browserType = defineTool({
       ref: ref.optional(),
       text: z.string().max(100_000),
       submit: z.boolean().optional(),
-      tabId,
+      tabId: TabId.describe(
+        "Default: the ref's own tab, or without a ref the tab you last read or acted in",
+      ),
     })
     .refine((v) => v.ref !== undefined || v.text.length <= MAX_FOCUS_TYPE_CHARS, {
       message: `Without a ref, type at most ${MAX_FOCUS_TYPE_CHARS} characters`,
       path: ["text"],
     }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const result = await services.browser.agentCommand({
       name: "browser.type",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     const where = input.ref ? `into ${input.ref}` : "at the focused element";
@@ -94,14 +111,16 @@ export const browserType = defineTool({
 
 export const browserPress = defineTool({
   name: "browser_press",
-  description: "Press a key or chord on the focused element, e.g. Enter, Escape, Control+A.",
+  description: `Press a key or chord on the focused element, e.g. Enter, Escape, Control+A. ${SEEN_ONLY}`,
   roles: ["agent"],
   scope: "session",
-  input: z.object({ key: z.string().min(1).max(60), tabId }),
-  handler: async (input, { services, sessionId }) => {
+  input: z.object({ key: z.string().min(1).max(60), tabId: inputTabId }),
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const result = await services.browser.agentCommand({
       name: "browser.press",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     return actionReply(`Pressed ${input.key}.`, result);
@@ -129,10 +148,12 @@ export const browserWait = defineTool({
     .refine((v) => [v.selector, v.text, v.networkIdle || undefined].filter(Boolean).length === 1, {
       message: "Pass exactly one of selector, text or networkIdle",
     }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const { matched } = await services.browser.agentCommand({
       name: "browser.wait",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     return matched ? "Matched." : WAIT_TIMED_OUT;
@@ -142,14 +163,17 @@ export const browserWait = defineTool({
 export const browserEvaluate = defineTool({
   name: "browser_evaluate",
   description:
-    "Evaluate a JavaScript expression or function source in the page and return its JSON result. Use it to read page state that the snapshot does not show; prefer browser_click and browser_type for interaction. Runs with a 5 second timeout and a result size cap.",
+    "Evaluate a JavaScript expression or function source in the page and return its JSON result. Use it to read page state that the snapshot does not show; prefer browser_click and browser_type for interaction. Runs with a 5 second timeout and a result size cap. " +
+    SEEN_ONLY,
   roles: ["agent"],
   scope: "session",
-  input: z.object({ expression: z.string().min(1).max(20_000), tabId }),
-  handler: async (input, { services, sessionId }) => {
+  input: z.object({ expression: z.string().min(1).max(20_000), tabId: inputTabId }),
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     const result = await services.browser.agentCommand({
       name: "browser.evaluate",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     return result.truncated ? `${result.json}\n(result truncated)` : result.json;
@@ -166,7 +190,8 @@ export const browserOpenDevServer = defineTool({
     port: z.int().min(1).max(65535).optional(),
     path: z.string().startsWith("/").max(2_000).optional(),
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
     let port = input.port;
     if (port === undefined) {
       const servers = await services.browser.devServers();
@@ -182,6 +207,7 @@ export const browserOpenDevServer = defineTool({
     }
     const { tab, ...result } = await services.browser.agentOpenDevServer(
       sessionId,
+      await browserAgent(ctx),
       port,
       input.path,
     );

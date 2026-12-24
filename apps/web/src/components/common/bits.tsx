@@ -28,7 +28,7 @@ export function SectionHeading({
 }) {
   return (
     <div className={cn("mb-1 flex min-h-8 items-center gap-2", className)}>
-      <h2 className="text-sm font-semibold">{children}</h2>
+      <h2 className="shrink-0 text-sm font-semibold">{children}</h2>
       {count !== undefined && count > 0 && (
         <span
           className={cn(
@@ -39,7 +39,9 @@ export function SectionHeading({
           {count}
         </span>
       )}
-      {action && <div className="ml-auto flex items-center gap-1 text-[13px]">{action}</div>}
+      {action && (
+        <div className="ml-auto flex min-w-0 items-center gap-1 text-[13px]">{action}</div>
+      )}
     </div>
   );
 }

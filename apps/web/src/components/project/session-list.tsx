@@ -42,10 +42,13 @@ export function SessionLine({ session: s, project }: { session: Session; project
             <Link
               to="/sessions/$sessionId"
               params={{ sessionId: s.id }}
-              className="truncate font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+              className="min-w-0 font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
             >
-              {s.title ?? s.purpose}
-              <span className="sr-only">, {statusLabel[s.status]}</span>
+              {/* `relative`, so it clips the hidden status too: that would widen the page. */}
+              <span className="relative block truncate">
+                {s.title ?? s.purpose}
+                <span className="sr-only">, {statusLabel[s.status]}</span>
+              </span>
             </Link>
             {s.pr ? <PrBadge pr={s.pr} /> : s.issue ? <IssueBadge issue={s.issue} /> : null}
           </div>

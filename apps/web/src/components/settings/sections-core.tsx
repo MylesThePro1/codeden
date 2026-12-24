@@ -5,7 +5,6 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
-import { Switch } from "@/components/ui/switch";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
@@ -13,9 +12,10 @@ import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { FirstViewSettings } from "./first-view";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
-import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
 
@@ -58,19 +58,20 @@ export function GeneralSettings() {
           label="System usage"
           help="CPU, memory and GPU load at the foot of a session's side panel."
         >
-          <Switch
+          <RowSwitch
             checked={systemUsage}
             aria-label="Show system usage"
             onCheckedChange={setSystemUsage}
           />
         </SettingRow>
       </SettingsSection>
+      <FirstViewSettings />
       <SettingsSection
         title="Follow-up prompts"
         description="Suggested next prompts appear as chips when a turn completes."
       >
         <SettingRow label="Show follow-up chips">
-          <Switch
+          <RowSwitch
             checked={settings.followups.enabled}
             onCheckedChange={(v) => update({ followups: { enabled: v } })}
           />
@@ -79,7 +80,7 @@ export function GeneralSettings() {
           label="Send on click"
           help="Off: a click fills the composer so you can edit first."
         >
-          <Switch
+          <RowSwitch
             checked={settings.followups.sendOnClick}
             onCheckedChange={(v) => update({ followups: { sendOnClick: v } })}
           />
@@ -94,7 +95,7 @@ export function GeneralSettings() {
           help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
           hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.prFeedback}
             onCheckedChange={(v) => update({ sessions: { prFeedback: v } })}
           />
@@ -104,7 +105,7 @@ export function GeneralSettings() {
           help="Carry on after an overloaded API, a dropped connection or a usage limit."
           hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
@@ -131,7 +132,7 @@ export function GeneralSettings() {
           label="Automations"
           help="Master switch. Each automation is still off until you enable it."
         >
-          <Switch
+          <RowSwitch
             checked={settings.automations.enabled}
             onCheckedChange={(v) => update({ automations: { enabled: v } })}
           />
@@ -215,7 +216,7 @@ export function ProviderSettings() {
           label="Switch provider automatically when a limit is hit"
           help="When the orchestrator's or a project manager's provider reaches its usage limit, CodeDen moves them to another ready provider, sends your message again and says so in their chat and the inbox. They move back once the limit has reset. Off: the turn fails and waits for you."
         >
-          <Switch
+          <RowSwitch
             checked={settings.providers.autoSwitchOnLimit}
             onCheckedChange={(v) => update({ providers: { autoSwitchOnLimit: v } })}
           />
@@ -344,7 +345,7 @@ export function UtilitySettings() {
       </SettingRow>
       {jobs.map(([key, label, help]) => (
         <SettingRow key={key} label={label} help={help}>
-          <Switch
+          <RowSwitch
             checked={settings.utilityModel.jobs[key]}
             onCheckedChange={(v) => update({ utilityModel: { jobs: { [key]: v } } })}
           />

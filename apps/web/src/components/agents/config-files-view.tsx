@@ -3,12 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { FilePlus2, FileText, FolderOpen, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { EmptyState, ProviderMark } from "@/components/common/bits";
+import { UnsavedMark } from "@/components/common/unsaved";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
-import { ConfigFileEditor } from "./config-file-editor";
+import { ConfigFileEditor, unsavedFileKey } from "./config-file-editor";
 import type { NewConfigKind } from "./config-templates";
 import { NewConfigFileDialog } from "./new-config-file-dialog";
 
@@ -220,8 +221,11 @@ function FileRow({
           <FilePlus2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="min-w-0 flex-1">
-          <span className={cn("block truncate text-[13px]", !f.exists && "text-muted-foreground")}>
-            {label}
+          <span className="flex items-center gap-1.5">
+            <span className={cn("truncate text-[13px]", !f.exists && "text-muted-foreground")}>
+              {label}
+            </span>
+            <UnsavedMark of={unsavedFileKey(f)} />
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
             {f.description ?? (f.root === "home" ? `~/${f.path}` : f.path)}

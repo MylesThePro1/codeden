@@ -93,7 +93,9 @@ export function SessionRow({ session }: { session: Session }) {
               .join(" · ")}
           >
             <StatusDot status={session.status} />
-            <span className={cn("min-w-0 flex-1 truncate", settled && "text-muted-foreground")}>
+            <span
+              className={cn("relative min-w-0 flex-1 truncate", settled && "text-muted-foreground")}
+            >
               {title}
               <span className="sr-only"> · {statusLabel[session.status]}</span>
             </span>

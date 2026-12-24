@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
 import { Logo } from "../logo";
+import { PROJECTS_HEADING_ID } from "./archive-project-dialog";
+import { DenButton } from "./den-button";
 import { NavRow, rowBase } from "./nav-row";
 import { NewSessionAction } from "./new-session-action";
 import { SortableProjectGroup } from "./project-list";
@@ -40,12 +42,13 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
     >
       <div className="flex h-[var(--page-bar)] shrink-0 items-center gap-2 pr-2 pl-4">
         <Logo className="size-6" />
-        <span className="text-[15px] font-semibold tracking-tight">CodeDen</span>
+        <span className="mr-auto text-[15px] font-semibold tracking-tight">CodeDen</span>
+        <DenButton />
         {onClose ? (
           <Button
             variant="ghost"
             size="icon-sm"
-            className="ml-auto text-muted-foreground"
+            className="text-muted-foreground"
             onClick={onClose}
             aria-label="Close menu"
           >
@@ -57,7 +60,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="ml-auto text-muted-foreground"
+                className="text-muted-foreground"
                 onClick={toggleSidebar}
                 aria-label="Collapse sidebar"
               >
@@ -132,7 +135,13 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           )}
           <section aria-label="Projects" className="flex flex-col gap-0.5">
             <div className={cn("flex h-7 items-center pr-1 pl-2.5", pinned.length > 0 && "mt-3")}>
-              <SectionLabel>Projects</SectionLabel>
+              <h2
+                id={PROJECTS_HEADING_ID}
+                tabIndex={-1}
+                className="rounded-sm text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+              >
+                Projects
+              </h2>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button

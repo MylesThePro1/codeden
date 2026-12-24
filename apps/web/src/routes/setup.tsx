@@ -1,9 +1,11 @@
-import type { Snapshot } from "@codeden/contracts";
+import type { HomeView, Snapshot } from "@codeden/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Check, Loader2, Mic, Volume2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { saveDen } from "@/components/den/welcome/save";
+import { FirstView } from "@/components/on-demand";
 import { useSettings } from "@/components/settings/settings-ui";
 import { ProjectSourcePicker } from "@/components/setup/add-project-dialog";
 import { SetupChecklist, useSetupStatus } from "@/components/setup/checklist";
@@ -18,7 +20,9 @@ import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { stt, tts } from "@/lib/voice/engines";
 
-const STEPS = ["Your agents", "Voice and notifications", "First project"];
+const STEPS = ["Your agents", "Voice and notifications", "First project", "First view"];
+const PROJECT = 2;
+const VIEW = 3;
 
 function Extras() {
   const { settings, update } = useSettings();
@@ -103,7 +107,9 @@ export function SetupPage() {
     }
     setStep(step + 1);
   };
-  const finish = async (projectId?: string) => {
+  const [projectId, setProjectId] = useState<string | null>(null);
+  /** Setup is done as soon as nothing is left that it needs; the last step only asks for a taste. */
+  const complete = async () => {
     const completedAt = new Date().toISOString();
     // Mirror it right away so "/" doesn't bounce back here while the server catches up.
     queryClient.setQueryData<Snapshot>(snapshotKey, (s) =>
@@ -120,10 +126,30 @@ export function SetupPage() {
         description: error instanceof Error ? error.message : String(error),
       });
     }
-    // A first project leads straight into its first session: the New session view (§14).
+  };
+  const toView = (created: string | null) => {
+    setProjectId(created ?? projectId);
+    setStep(VIEW);
+    void complete();
+  };
+  // A first project leads straight into its first session: the New session view (§14).
+  const openApp = () =>
     void navigate(
       projectId ? { to: "/projects/$projectId/new", params: { projectId } } : { to: "/" },
     );
+  const skip = () => {
+    if (step < VIEW) void complete();
+    openApp();
+  };
+  const choose = (home: HomeView) => {
+    // Whoever chose has been asked: Home doesn't invite them to the Den later.
+    const den = { home, invitedAt: new Date().toISOString() };
+    saveDen(client, queryClient, den).catch((error: Error) => {
+      toast.error("Your choice wasn't saved", { description: error.message });
+    });
+    // Setup is over: going back must not lead into it again.
+    if (home === "den") void navigate({ to: "/den", replace: true });
+    else openApp();
   };
 
   const providers = useSnapshotData((s) => s.runner.providers, []);
@@ -137,20 +163,41 @@ export function SetupPage() {
         ? `${agents === 1 ? "One coding agent is" : `${agents} coding agents are`} ready to use. Nothing to type.`
         : "Sign in to one coding agent and you're ready.",
     "Optional extras. You can change all of these later in Settings.",
-    "Pick a folder with your code, or clone a repository. Your first task comes next.",
+    "Pick a folder with your code, or clone a repository.",
+    "Two views of the same work. Pick the one that opens first.",
   ][step];
 
   return (
     <div className="flex h-dvh flex-col bg-background">
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges]">
-        <div className="mx-auto w-full max-w-2xl px-6 pt-12 pb-10">
-          <div className="mb-8 flex flex-col items-center text-center">
-            <Logo className="mb-4 size-12" />
-            <h1 className="text-2xl font-semibold tracking-tight">Welcome to CodeDen</h1>
+        <div
+          className={cn(
+            "mx-auto w-full px-6 pt-12 pb-10",
+            // A short window keeps its room for the two pictures and the buttons under them.
+            step === VIEW ? "max-w-5xl [@media(max-height:44rem)]:pt-5" : "max-w-2xl",
+          )}
+        >
+          <div
+            className={cn(
+              "mb-8 flex flex-col items-center text-center",
+              step === VIEW && "[@media(max-height:44rem)]:mb-4",
+            )}
+          >
+            <Logo
+              className={cn("mb-4 size-12", step === VIEW && "[@media(max-height:44rem)]:hidden")}
+            />
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {step === VIEW ? "How would you like to work?" : "Welcome to CodeDen"}
+            </h1>
             <p className="mt-1.5 max-w-md text-sm text-muted-foreground">{intro}</p>
           </div>
 
-          <ol className="mb-8 flex items-center justify-center gap-1 sm:gap-2">
+          <ol
+            className={cn(
+              "mb-8 flex items-center justify-center gap-1 sm:gap-2",
+              step === VIEW && "[@media(max-height:44rem)]:mb-4",
+            )}
+          >
             {STEPS.map((label, i) => (
               <li key={label} className="flex items-center gap-2">
                 <button
@@ -182,25 +229,17 @@ export function SetupPage() {
 
           {step === 0 && <SetupChecklist />}
           {step === 1 && <Extras />}
-          {step === 2 && (
-            <ProjectSourcePicker
-              submitLabel="Add project & finish"
-              onCreated={(id) => void finish(id)}
-            />
-          )}
+          {step === PROJECT && <ProjectSourcePicker submitLabel="Add project" onCreated={toView} />}
+          {step === VIEW && <FirstView onChoose={choose} />}
         </div>
       </div>
       {/* Always in reach: the checklist is longer than a laptop screen. */}
       <div className="shrink-0 border-t border-border bg-background">
         <div className="mx-auto flex w-full max-w-2xl items-center justify-between px-6 py-3">
-          <Button
-            variant="ghost"
-            className="-ml-2.5 text-muted-foreground"
-            onClick={() => void finish()}
-          >
-            Skip setup
+          <Button variant="ghost" className="-ml-2.5 text-muted-foreground" onClick={skip}>
+            {step === VIEW ? "Decide later" : "Skip setup"}
           </Button>
-          {step < 2 ? (
+          {step < PROJECT ? (
             <Button disabled={(step === 0 && !ready) || waitingForSdk} onClick={() => void next()}>
               {waitingForSdk
                 ? "Installing Claude Code support…"
@@ -211,11 +250,11 @@ export function SetupPage() {
                     : "Waiting for an agent…"}{" "}
               {waitingForSdk ? <Loader2 className="animate-spin" /> : <ArrowRight />}
             </Button>
-          ) : (
-            <Button variant="outline" onClick={() => void finish()}>
-              I'll add a project later
+          ) : step === PROJECT ? (
+            <Button variant="outline" onClick={() => toView(null)}>
+              {projectId ? "Continue" : "I'll add a project later"}
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

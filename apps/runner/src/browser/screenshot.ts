@@ -3,12 +3,14 @@ import { dirname, extname, isAbsolute } from "node:path";
 import { SCREENSHOT_INLINE_MAX_BYTES } from "@codeden/contracts";
 import type { Page } from "playwright-core";
 import { CommandError } from "../errors";
-import { target, withRef } from "./agent";
+import { aimAt, onElement, target } from "./agent";
 import { clearPointer } from "./agent-pointer";
 import { pngSize } from "./images";
+import type { By } from "./looks";
 import type { BrowserSession } from "./session";
 
 export interface ScreenshotResult {
+  tabId: string;
   /** Where it was written, when a path was given. */
   path?: string;
   /** The PNG as base64, when no path was given. */
@@ -28,6 +30,7 @@ export interface ScreenshotResult {
  */
 export async function screenshot(
   session: BrowserSession,
+  by: By,
   path: string | undefined,
   opts: { tabId?: string; fullPage?: boolean; ref?: string; previewHeight?: number } = {},
 ): Promise<ScreenshotResult> {
@@ -37,14 +40,16 @@ export async function screenshot(
   if (path !== undefined && extname(path).toLowerCase() !== ".png") {
     throw new CommandError("invalid_path", "Screenshot path must end in .png");
   }
-  const { page, tabId } = target(session, opts.tabId);
-  await clearPointer(session, tabId);
   const ref = opts.ref;
+  const aimed = ref ? await aimAt(session, by, ref, opts.tabId, false) : undefined;
+  const { page, tabId } = target(session, aimed?.tabId ?? opts.tabId);
+  await clearPointer(session, tabId);
   const options = { type: "png", scale: "css", timeout: session.timeoutMs } as const;
   const fullPage = !ref && opts.fullPage === true;
-  const buffer = ref
-    ? await withRef(page, ref, (locator) => locator.screenshot(options))
-    : await page.screenshot({ ...options, fullPage });
+  // A picture of one element isn't a look at the page around it.
+  const buffer = aimed
+    ? await onElement(session, by, aimed, () => aimed.el.screenshot(options))
+    : await session.looks.picture(by, tabId, () => page.screenshot({ ...options, fullPage }));
   const size = pngSize(buffer);
   if (!size) throw new CommandError("action_failed", "Screenshot is not a valid PNG");
   const tall =
@@ -56,7 +61,7 @@ export async function screenshot(
   const top = tall ? await pageTop(page, tall, session.timeoutMs) : undefined;
   const preview =
     tall && top && top.length <= room ? { data: top.toString("base64"), ...tall } : null;
-  const result = { ...size, bytes: buffer.length, ...(preview ? { preview } : {}) };
+  const result = { tabId, ...size, bytes: buffer.length, ...(preview ? { preview } : {}) };
   if (path === undefined) {
     if (buffer.length > SCREENSHOT_INLINE_MAX_BYTES) {
       throw new CommandError(

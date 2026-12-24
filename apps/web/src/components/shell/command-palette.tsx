@@ -9,6 +9,7 @@ import {
   House,
   Inbox,
   Keyboard,
+  LampCeiling,
   MessageSquarePlus,
   MonitorPlay,
   Moon,
@@ -218,6 +219,14 @@ export function CommandPalette() {
               label="Orchestrator"
               keys="orchestrator"
               onSelect={run(() => navigate({ to: "/orchestrator" }))}
+            />
+            <Row
+              icon={<LampCeiling />}
+              label="Den"
+              hint="Every factory, around one conversation"
+              value="den factory full screen worlds"
+              keys="den"
+              onSelect={run(() => navigate({ to: "/den" }))}
             />
             <Row
               icon={<Inbox />}

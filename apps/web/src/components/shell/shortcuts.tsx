@@ -8,7 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatCombo, isTyping, matchesCombo, SHORTCUTS, type ShortcutId } from "@/lib/shortcuts";
+import {
+  formatCombo,
+  isTyping,
+  matchesCombo,
+  SHORTCUTS,
+  type ShortcutId,
+  writesWithOption,
+} from "@/lib/shortcuts";
 import { useComposerStore } from "@/stores/composer";
 import { type RightTab, useLayoutStore } from "@/stores/layout";
 import { useThemeStore } from "@/stores/theme";
@@ -34,6 +41,7 @@ export function useGlobalShortcuts() {
       settings: () => void navigate({ to: "/settings/$section", params: { section: "general" } }),
       home: () => void navigate({ to: "/" }),
       orchestrator: () => void navigate({ to: "/orchestrator" }),
+      den: () => void navigate({ to: "/den" }),
       inbox: () => void navigate({ to: "/inbox" }),
       focusMode: () => useLayoutStore.getState().toggleFocus(),
       sidebar: () => useLayoutStore.getState().toggleSidebar(),
@@ -46,6 +54,7 @@ export function useGlobalShortcuts() {
     }
     const onKey = (e: KeyboardEvent) => {
       const typing = isTyping(e.target);
+      if (typing && writesWithOption(e)) return;
       for (const s of SHORTCUTS) {
         const handler = handlers[s.id];
         if (!handler || !matchesCombo(e, s.combo)) continue;

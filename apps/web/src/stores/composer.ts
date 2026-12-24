@@ -61,6 +61,9 @@ export function getDraft(state: { drafts: Record<string, Draft> }, sessionId: st
   return state.drafts[sessionId] ?? empty;
 }
 
+/** Whether anything was written or attached. */
+export const isWritten = (draft: Draft) => draft.text.trim() !== "" || draft.attachments.length > 0;
+
 const NEW_SESSION_PREFIX = "new:";
 
 /** Composer draft key of a project's New session draft (the session doesn't exist yet). */

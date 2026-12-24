@@ -7,6 +7,7 @@ import type {
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated } from "../util/locate";
 import type { UtilityModel } from "../utility";
@@ -156,7 +157,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return this.projectLists.list(this.executable(), projectDir, opts);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
@@ -164,6 +165,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const listFor = () => this.projectLists.cached(opts.projectDir) ?? this.catalog.list();
     const session = new OpenCodeSession(opts, {
       executable,
+      ...(processes ? { processes } : {}),
       ...(this.options.noGuardPlugin ? {} : { pluginDir: guardPluginDir() }),
       modelEfforts: (model) => modelEfforts(listFor(), model),
       contextWindow: (model) => {

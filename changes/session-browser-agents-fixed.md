@@ -9,3 +9,4 @@ section: fixed
 - **The address bar shows the address that failed.** When a page couldn't be reached it showed the browser's internal error address instead.
 - **Closing the last browser tab closes the browser.** It used to leave a browser without tabs, where opening an address failed. Opening an address now starts a new tab.
 - **Interrupting an agent stops its running CodeDen tool.** A cancellation an agent sent didn't reach a call already running, such as an image being generated, so it ran on.
+- **Agents can click small controls they couldn't before.** A checkbox drawn as a switch, with its label on top, was reported as covered. In an embedded page from another site with a border around it, clicks landed beside small controls.

@@ -7,10 +7,12 @@ import type {
 } from "@codeden/contracts";
 import type { BrowserContext, CDPSession, Dialog, Page } from "playwright-core";
 import { CommandError } from "../errors";
+import { Acting } from "./acting";
 import { DialogKeeper } from "./dialogs";
 import { failNavigation, isDownload } from "./failure";
 import { InputForwarder } from "./input";
 import { BrowserLogs } from "./logs";
+import { Looks } from "./looks";
 import { type FrameStream, Screencast } from "./screencast";
 import { IDLE_TAB, isMainFrame, type TabStatus, watchTabStatus } from "./tab-status";
 import { normalizeUrl } from "./urls";
@@ -44,6 +46,8 @@ export interface BrowserSessionOptions {
   disconnect?: () => Promise<void>;
   /** Page dialogs nobody answers are dismissed after this long. Default `DIALOG_TIMEOUT_MS`. */
   dialogTimeoutMs?: number;
+  /** The session had a browser before this one, so its tab ids and refs start over. */
+  reopened?: boolean;
 }
 
 /**
@@ -110,6 +114,10 @@ export class BrowserSession {
   readonly screencast: Screencast;
   /** Page dialogs waiting for a viewer or an agent to answer them. */
   readonly dialogs: DialogKeeper;
+  /** What each agent looked at, which is all it may act on. */
+  readonly looks = new Looks(this);
+  readonly acting = new Acting(this.looks, (tabId) => this.page(tabId));
+  readonly reopened: boolean;
   private readonly tabs = new Map<string, TabState>();
   private readonly titles = new Map<string, string>();
   private readonly byPage = new WeakMap<Page, TabState>();
@@ -136,6 +144,7 @@ export class BrowserSession {
     this.timeoutMs = opts.timeoutMs;
     this.actionTimeoutMs = opts.actionTimeoutMs ?? ACTION_TIMEOUT_MS;
     this.engine = opts.engine ?? "runner";
+    this.reopened = opts.reopened ?? false;
     this.disconnect = opts.disconnect;
     this.context.setDefaultTimeout(this.actionTimeoutMs);
     this.context.setDefaultNavigationTimeout(opts.timeoutMs);
@@ -357,6 +366,7 @@ export class BrowserSession {
     this.tabs.set(tabId, state);
     this.byPage.set(page, state);
     this.logs.attach(page, tabId);
+    this.looks.watch(page);
     state.sized = this.emulate(state);
     void this.dialogs.watchClosing(tabId, this.cdp(state));
     void watchTabStatus(this.cdp(state), (status) => {

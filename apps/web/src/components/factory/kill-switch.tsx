@@ -71,6 +71,11 @@ function toastResult(res: KillSwitchResponse, global: boolean, mode: KillSwitchM
     toast.success("Finishing current work", {
       description: `${n} item${n === 1 ? "" : "s"} in flight; the factory stops once ${n === 1 ? "it finishes" : "they finish"}.`,
     });
+  } else if (res.on && res.stillRunning.length > 0) {
+    const n = res.stillRunning.length;
+    toast.error(`${n === 1 ? "One agent" : `${n} agents`} didn't stop`, {
+      description: `Everything else has stopped. CodeDen keeps trying to stop ${n === 1 ? "it" : "them"}.`,
+    });
   } else if (res.on && mode === "drain") {
     toast.warning("Factory stopped", { description: "Nothing was in flight." });
   } else if (res.on) {

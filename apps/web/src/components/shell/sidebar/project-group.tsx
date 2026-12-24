@@ -24,6 +24,15 @@ function sortSessions(list: Session[]): Session[] {
   );
 }
 
+/** How many of a project's sessions wait on you, its manager's too, and how many agents work. */
+export function projectActivity(sessions: Session[]): { waiting: number; running: number } {
+  const open = sessions.filter((s) => !s.archivedAt);
+  return {
+    waiting: open.filter((s) => s.status === "waiting").length,
+    running: open.filter((s) => s.role === "agent" && statusTone[s.status] === "running").length,
+  };
+}
+
 /** Project tile: initial on a tinted square. */
 export function ProjectTile({ project, className }: { project: Project; className?: string }) {
   const hue = (project.slug.split("").reduce((h, c) => h + c.charCodeAt(0), 0) * 29) % 360;
@@ -80,9 +89,7 @@ export function ProjectGroup({
   const entries = useProjectMenu(project, position, () => setArchiving(true));
   const agents = sortSessions(sessions.filter((s) => s.role === "agent" && !s.archivedAt));
   const visible = showAll ? agents : agents.slice(0, LIMIT);
-  // The project manager can wait on you too; its row is on the project's own tabs.
-  const waiting = sessions.filter((s) => !s.archivedAt && s.status === "waiting").length;
-  const running = agents.filter((s) => statusTone[s.status] === "running").length;
+  const { waiting, running } = projectActivity(sessions);
   const params = { projectId: project.id };
 
   return (

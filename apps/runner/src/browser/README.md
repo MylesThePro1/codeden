@@ -24,7 +24,18 @@ through CDP, and `BrowserSession` doesn't care which engine is underneath.
 | `viewport.ts` | Viewport policy: clamps (`fitViewport`), frame pixel size (`framePixels`), `Emulation.setDeviceMetricsOverride` parameters |
 | `screencast.ts` | `Page.startScreencast` on the active tab, JPEG frames sized to the viewport's device pixels as `browser.frame` stream data with metadata, throttled by delaying `Page.screencastFrameAck`, paused when the last viewer leaves, follows tab switches, restarts on resize |
 | `input.ts` | Panel mouse/keyboard -> `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText`, coordinates mapped from the displayed frame onto the viewport the frame showed |
-| `agent.ts` | Agent primitives: click/hover/type by ref (or type at the focused element), press, navigate and history, guarded evaluate, wait for selector/text/network idle; `withRef`, which fails fast on a ref missing from the latest snapshot |
+| `looks.ts` | `Looks`: what each agent was shown, which is all it may act on (`test/browser-looks.test.ts`). See "Only what an agent has seen" |
+| `acting.ts` | `Acting`: the one way to the browser for an agent's input, kept to what it knows |
+| `delivery.ts` | Real pointer and key input, sent step by step with a receipt from the document it is for |
+| `documents.ts` | Which document a frame shows, its real origin, and commands that work in that document only |
+| `page-side.ts` | Those commands, as they run in the browser's isolated world, out of the page's reach |
+| `page-world.ts` | How they get into that world, in every browser context |
+| `spot.ts` | Where an element can be clicked, found without the page hearing of it |
+| `departures.ts` | Navigations under way: letting one arrive before input is sent, and telling whether one overtook it |
+| `refusals.ts` | What an agent reads when its input wasn't sent |
+| `refs.ts` | Element refs that say which tab and document they are from |
+| `fill.ts` | Replacing a field's text from inside its own document |
+| `agent.ts` | Agent primitives: click/hover/type by ref (or type at the focused element), press, navigate and history, guarded evaluate, wait for selector/text/network idle; `aimAt`, which finds a ref's element in the document it was shown in, or fails at once |
 | `action.ts` | `act`: runs an agent's action, waits until the page settled and reports what changed (`BrowserPageChanges`). Every agent action goes through it |
 | `settle.ts` | When a page has settled: the loop and its caps, without Playwright (`test/browser-settle.test.ts`) |
 | `failure.ts` | Why an action or navigation failed, read from Playwright's call log, in words an agent can act on |
@@ -52,6 +63,42 @@ can reach a local file. Checked against Edge 159 from pages at `http://`, `about
 `XMLHttpRequest` and `history.pushState` all stay out of `file://`, also when an agent's
 `evaluate` starts them. Native views have the same rule in the app itself.
 
+## Only what an agent has seen
+
+`Looks` knows what each agent was shown, and `Acting` is the only way to the browser for its input.
+Input is bound to a document instead of being checked and then sent to whatever is there.
+
+- A document is known by an id that only its own isolated world holds (`documents.ts`). Commands
+  carry the id, and check it and act in one step in there: once another document took the place,
+  they do nothing. The page can't see that world or answer for it. Its origin is the document's
+  own, so a sandboxed frame isn't taken for the page around it.
+- The commands get into that world through a Playwright selector engine (`page-world.ts`), which is
+  public API and works for frames in other processes on both engines. Playwright doesn't give a
+  browser it connects to (the desktop app's relay) the engines registered before, so every context
+  gets one of its own under a new name. Each is a small loader, because they can't be taken back.
+- Text by ref and Enter for it act inside the document (`fill.ts`). Enter is a real key when no
+  frame of another site could take it. Otherwise the page gets the same events, and `page-side.ts`
+  does what the browser would: submit the form or break the line.
+- Clicks and keys are real input with a receipt: the document counts what the browser gave it
+  (`delivery.ts`). A press without one is let go outside the page, and so is one beside the element
+  it was for. A key without one is the last. Both are errors (`page_changed`).
+- Who has the keyboard is asked from the page inwards: a frame of another site can't tell by itself
+  while the desktop app is in the background.
+- **A page gets each input once.** Nothing is rehearsed with real input: Playwright's trial click
+  sends the whole click and hides it only after listeners the page put on `window` earlier, so an
+  order was placed twice. `spot.ts` asks the documents where the element is and what is over it, in
+  every frame around it. Then the pointer moves there, they are asked again, and the button is
+  pressed once. A press that missed isn't repeated, and one that made the page leave or close is
+  done, not failed.
+- A page's script can hide its events, so there is no receipt. Then they count as received when
+  nothing else on the page got them.
+- An embedded document is only ever itself. The main page may follow within its site.
+- A frame that never answers (a PDF viewer) is unknown, so it is refused. Actions wait 1 s for it
+  the first time, then 0.15 s.
+- Playwright's events only say when a navigation began, because they can arrive after input that
+  already reached the next page.
+- Commands of the panel carry no `agent` and leave the agents' looks alone.
+
 ## Settling after an action
 
 `act` (`action.ts`) watches the tab from just before an action:
@@ -75,7 +122,7 @@ can reach a local file. Checked against Edge 159 from pages at `http://`, `about
 
 All of it runs inside `dialogs.race`, so a dialog ends the wait at once.
 
-Measured on local pages (Edge 159, headless): a click with nothing to wait for 0.27 s (26 ms
+Measured on local pages (Edge 159, headless): a click with nothing to wait for 0.3 s (50 ms
 before settling), text that appears 150 ms after the click 0.45 s, a 700 ms request 0.99 s, a link
 0.45 s. A snapshot right after now shows the result in all of them.
 
@@ -293,7 +340,8 @@ two session contexts (A and B, one tab each, different cookies), then:
 - Hard isolation: every handler resolves `sessionId -> BrowserSession -> its context`; no
   command can name another session's tab or reach the `Browser` object.
 - Same refs and the same mechanics (`page.ariaSnapshot({ mode: "ai" })`,
-  `page.getByRef`) that Playwright MCP uses, so agent ergonomics match.
+  `page.getByRef`) that Playwright MCP uses, so agent ergonomics match. Ours say
+  which document they are from (`refs.ts`), so none can reach another page.
 - Humans and agents share the exact tabs the screencast shows; tab changes stream to the
   panel.
 - One dependency (playwright-core), no extra process per session, no files written as a

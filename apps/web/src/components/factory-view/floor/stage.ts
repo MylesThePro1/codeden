@@ -1,4 +1,5 @@
 import { NeutralToneMapping, PCFShadowMap, Scene as ThreeScene, WebGLRenderer } from "three";
+import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import type { StoreyFocus } from "../scene/storeys";
 import { CameraRig, type Inset } from "./camera";
 import { HEAD_Y } from "./crew-geometry";
@@ -16,8 +17,8 @@ import { FloorWorld, type WorldContent } from "./world";
  * Floor mode's stage (#420, #476): one WebGL renderer for the world (the Workshop, the Lookout,
  * the crew), its camera and input. It draws continuously only while something animates: at
  * most 30 frames a second for the crew's idle loops, every display frame while the camera moves,
- * and on demand once nothing does (reduced motion, a stopped factory). Never while the tab is
- * hidden or the canvas is off screen. The pixel ratio is capped at 1.75. Throws when WebGL can't
+ * and on demand once nothing does (reduced motion, a stopped factory). Never while the page
+ * is hidden or the canvas is off screen. The pixel ratio is capped at 1.75. Throws when WebGL can't
  * start; calls `onLost` when the context is lost and doesn't come back.
  */
 
@@ -84,6 +85,7 @@ export class FloorStage {
   private lostTimer = 0;
   private readonly canvas: HTMLCanvasElement;
   private readonly unbind: () => void;
+  private readonly offHidden: () => void;
   private readonly resize: ResizeObserver;
   private readonly intersect: IntersectionObserver | null;
   private viewport = { width: 1, height: 1 };
@@ -128,7 +130,7 @@ export class FloorStage {
 
     canvas.addEventListener("webglcontextlost", this.lost);
     canvas.addEventListener("webglcontextrestored", this.restored);
-    document.addEventListener("visibilitychange", this.visibility);
+    this.offHidden = onPageHidden(() => this.schedule());
     this.unbind = bindInput(canvas, this.rig, {
       moved: this.invalidate,
       fit: () => this.fit(true),
@@ -182,7 +184,8 @@ export class FloorStage {
   /** Shows `content`, rebuilding only what changed. */
   update(content: StageContent): void {
     this.content = content;
-    this.world.update(content, this.clock(), this.reducedMotion);
+    // Moments nobody sees would pile up and all play at once when the tab is back.
+    this.world.update(content, this.clock(), this.reducedMotion || !this.canDraw());
     this.shadowsDirty = true;
     const { scene, palette } = content;
     this.scene.environmentIntensity = palette.light.studio * (scene.stopped ? STOPPED_LIGHT : 1);
@@ -295,7 +298,7 @@ export class FloorStage {
   };
 
   private canDraw(): boolean {
-    return this.onScreen && document.visibilityState === "visible" && !this.lostTimer;
+    return this.onScreen && !pageHidden() && !this.lostTimer;
   }
 
   /** The next frame: now when something changed or the camera moves, else at the idle rate. */
@@ -380,10 +383,6 @@ export class FloorStage {
     this.invalidate();
   }
 
-  private readonly visibility = (): void => {
-    this.schedule();
-  };
-
   private readonly lost = (e: Event): void => {
     e.preventDefault();
     cancelAnimationFrame(this.raf);
@@ -408,7 +407,7 @@ export class FloorStage {
     this.unbind();
     this.resize.disconnect();
     this.intersect?.disconnect();
-    document.removeEventListener("visibilitychange", this.visibility);
+    this.offHidden();
     this.canvas.removeEventListener("webglcontextlost", this.lost);
     this.canvas.removeEventListener("webglcontextrestored", this.restored);
     this.world.dispose();

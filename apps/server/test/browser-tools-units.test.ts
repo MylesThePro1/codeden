@@ -1,5 +1,8 @@
-import type { McpTokenClaims } from "@codeden/contracts";
+import { type McpTokenClaims, UNKNOWN_BROWSER_AGENT } from "@codeden/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { openDatabase } from "../src/db/client";
+import { items, turns } from "../src/db/schema";
+import { browserAgent } from "../src/mcp/browser-agent";
 import { createMcpHandler, RunningCalls } from "../src/mcp/endpoint";
 import type { ToolRegistry } from "../src/mcp/registry";
 import type { McpTokenStore } from "../src/mcp/tokens";
@@ -112,7 +115,9 @@ describe("browser_batch", () => {
       return command.name === "browser.wait" ? new Promise(() => {}) : Promise.resolve({});
     };
     const input = browserBatch.input.parse({ steps });
-    const ctx = { services: { browser: { agentCommand } }, sessionId: "s1", signal };
+    const agentTabs = async () => ({ tabs: [{ tabId: "t1", active: true }], agentTab: "t1" });
+    const browser = { agentCommand, agentTabs };
+    const ctx = { services: { browser }, sessionId: "s1", signal, meta: { threadId: "th" } };
     const result = browserBatch.handler(input, ctx as never).then(
       () => "finished",
       (error: Error) => error.message,
@@ -141,6 +146,97 @@ describe("browser_batch", () => {
   });
 });
 
+describe("which agent sent a browser call", () => {
+  it("tells helpers apart, and says when it can't", async () => {
+    const { db, client } = openDatabase(":memory:");
+    const at = "2026-12-24T10:00:00.000Z";
+    const item = (id: string, threadId: string) => ({
+      ...{ sessionId: "s1", id, threadId, turnId: "u", position: 1, kind: "tool_call" },
+      ...{ status: "in_progress", data: {} as never, createdAt: at, updatedAt: at },
+    });
+    db.insert(items)
+      .values([item("toolu_root", "root"), item("toolu_helper", "helper")])
+      .run();
+    const sessionRepo = { get: () => ({ id: "s1", rootThreadId: "root" }) };
+    const from = async (meta?: Record<string, unknown>) =>
+      (await browserAgent({ services: { db, sessionRepo }, sessionId: "s1", meta } as never)).agent;
+
+    const claude = (id: string) => ({ "claudecode/toolUseId": id });
+    expect(await from(claude("toolu_root"))).toBe(await from());
+    expect(await from(claude("toolu_helper"))).toBe("thread:helper");
+    expect(await from({ threadId: "codex-1" })).toBe("thread:codex-1");
+    expect(await from({ "x-codex-turn-metadata": '{"thread_id":"codex-2"}' })).toBe(
+      "thread:codex-2",
+    );
+    // Without a word about who it is, a helper at work makes it anybody's.
+    const turn = { sessionId: "s1", id: "u2", threadId: "helper", status: "running" };
+    db.insert(turns)
+      .values({ ...turn, startedAt: at })
+      .run();
+    expect(await from()).toBe(UNKNOWN_BROWSER_AGENT);
+    expect(await from(claude("toolu_root"))).not.toBe(UNKNOWN_BROWSER_AGENT);
+    client.close();
+  });
+});
+
+describe("the steps of a batch", () => {
+  /** A browser with the popup t2 in front of t1, which closes when its e2 is clicked. */
+  function browserWithPopup() {
+    const sent: Record<string, unknown>[] = [];
+    let open = ["t1", "t2"];
+    const runner = {
+      request: async (command: { name: string; ref?: string; tabId?: string }) => {
+        if (command.name === "browser.tabs.list") {
+          const tabs = open.map((tabId, i) => ({ tabId, active: i === open.length - 1 }));
+          return { tabs, agentTab: "t2" };
+        }
+        sent.push(command);
+        if (command.ref === "t2e2") open = ["t1"];
+        return {};
+      },
+    } as unknown as RunnerPort;
+    const repo = { get: () => ({ id: "s1" }) } as unknown as SessionRepo;
+    const ctx = {
+      services: { browser: new BrowserService({ runner, repo }) },
+      sessionId: "s1",
+      signal: new AbortController().signal,
+      meta: { threadId: "th" },
+    };
+    const batch = (steps: object[]) =>
+      browserBatch.handler(browserBatch.input.parse({ steps }), ctx as never);
+    return { sent, batch };
+  }
+
+  it("say whose they are and which call, and end when their tab closes", async () => {
+    const { sent, batch } = browserWithPopup();
+    const steps = [
+      { do: "click", ref: "t2e2", button: "right", doubleClick: true },
+      { do: "type", text: "secret" },
+      { do: "press", key: "Enter" },
+    ];
+    await expect(batch(steps)).rejects.toThrow(/tab t2 closed\.\nNot run: steps 2 to 3\.$/);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        name: "browser.click",
+        agent: "thread:th",
+        batch: expect.any(String),
+        button: "right",
+        doubleClick: true,
+      }),
+    ]);
+  });
+
+  it("are refused with fields nobody knows, or that the step doesn't take", async () => {
+    const { sent, batch } = browserWithPopup();
+    const parse = (step: object) => browserBatch.input.safeParse({ steps: [step] }).success;
+    expect(parse({ do: "click", ref: "e1", clickCount: 2 })).toBe(false);
+    await expect(batch([{ do: "press", key: "a", button: "right" }])).rejects.toThrow(
+      "press takes no button",
+    );
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("addresses the session browser may open", () => {
   it("refuses files on disk before they reach the runner, which may be older", async () => {
     const sent: { name: string; url?: string }[] = [];
@@ -156,9 +252,11 @@ describe("addresses the session browser may open", () => {
       const refused = { code: "invalid_url" };
       await expect(browser.open("s1", url)).rejects.toMatchObject(refused);
       await expect(browser.navigate("s1", url)).rejects.toMatchObject(refused);
-      await expect(browser.agentNavigate("s1", url)).rejects.toMatchObject(refused);
+      await expect(browser.agentNavigate("s1", { agent: "main" }, url)).rejects.toMatchObject(
+        refused,
+      );
       await expect(
-        browser.agentCommand({ name: "browser.tabs.open", sessionId: "s1", url }),
+        browser.agentCommand({ name: "browser.tabs.open", sessionId: "s1", agent: "main", url }),
       ).rejects.toMatchObject(refused);
     }
     // Not even a browser to refuse it in.

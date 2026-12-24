@@ -10,6 +10,7 @@ import {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { CLOSE_KILL_MS } from "../util/agent-process";
 import { explicitModel } from "../util/model";
 import { answerPermission } from "./approvals";
 import {
@@ -39,6 +40,11 @@ import { type AcpRpc, AcpRpcError, METHOD_NOT_FOUND } from "./rpc";
 import { currentMode, openOrLoad, setMode, setModel, setOption } from "./setup";
 import { AcpSubagents } from "./subagents";
 
+/** How long a closing session waits for the agent to answer its cancelled prompt. */
+const CLOSE_ANSWER_MS = 1_500;
+/** JSON-RPC server error for requests to a session that is closing. */
+const SESSION_CLOSED = -32000;
+
 /**
  * A session on an ACP agent (§7.2): one agent process per CodeDen session, since every session
  * has its own MCP servers and role-scoped token. A new session runs `session/new` in the
@@ -65,6 +71,8 @@ export class AcpSession implements ProviderSession {
   /** A `send()` still starting the agent (or switching its model): no turn or prompt yet. */
   private startingSend: StartingSend | undefined;
   private interrupted = false;
+  /** The running `session/prompt`, until the agent answered it. */
+  private prompting: Promise<void> | undefined;
   private model: string | undefined;
   private nextModel: string | null | undefined;
   private effort: SessionConfigChange["effort"];
@@ -181,7 +189,7 @@ export class AcpSession implements ProviderSession {
     this.mapper.beginTurn(pending.turnId);
     this.mapper.userMessage(input);
     this.flushNotice();
-    void this.runPrompt(rpc, pending.turnId, prompt);
+    this.prompting = this.runPrompt(rpc, pending.turnId, prompt);
   }
 
   /**
@@ -210,12 +218,29 @@ export class AcpSession implements ProviderSession {
     if (this.closed) return;
     this.closed = true;
     this.broker.cancelAll();
+    await this.cancelPrompt();
     this.mapper.endTurn({ type: "interrupted" });
     this.events.close();
-    await this.rpc?.close();
+    await this.rpc?.close(CLOSE_KILL_MS);
   }
 
   // ---------------------------------------------------------------- internals
+
+  /**
+   * Closing with a turn running: ACP agents report a turn's tokens only when they answer its
+   * prompt, so cancel it and give the agent a moment to answer, or the turn would count nothing.
+   */
+  private async cancelPrompt(): Promise<void> {
+    if (!this.mapper.currentTurnId || !this.acpSession || !this.rpc || this.rpc.isClosed) return;
+    this.interrupted = true;
+    this.rpc.notify("session/cancel", { sessionId: this.acpSession });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CLOSE_ANSWER_MS);
+    });
+    await Promise.race([this.prompting, deadline]);
+    clearTimeout(timer);
+  }
 
   /**
    * Stop pressed while `send()` still starts the agent: the turn ends now as interrupted (with
@@ -239,8 +264,8 @@ export class AcpSession implements ProviderSession {
         sessionId: this.acpSession,
         prompt,
       });
+      this.mapper.promptUsage(result?.usage, turnId);
       if (this.mapper.currentTurnId !== turnId) return;
-      this.mapper.promptUsage(result?.usage);
       const outcome = stopOutcome(result?.stopReason, this.config.spec.label);
       const limit = stopNotice(result?.stopReason, this.config.spec.label);
       if (limit) this.mapper.notice("warning", limit, String(result?.stopReason));
@@ -290,6 +315,7 @@ export class AcpSession implements ProviderSession {
           ? { clientCapabilities: spec.extensions.clientCapabilities }
           : {}),
         cwd: this.opts.cwd,
+        processes: this.config.processes,
         ...(this.opts.env ? { env: this.opts.env } : {}),
         ...(this.config.startTimeoutMs ? { timeoutMs: this.config.startTimeoutMs } : {}),
       },
@@ -315,16 +341,18 @@ export class AcpSession implements ProviderSession {
     this.addNotice(skippedNotice(label, skipped));
     // `session/load` replays the history first, mode and config updates included: none of it
     // is news, and a replayed mode change must not end plan mode.
-    this.mapper.replaying = true;
+    this.mapper.opening();
     const opened = await openOrLoad(rpc, {
       cwd: this.opts.cwd,
       mcpServers: servers,
       ...(this.acpSession ? { resumeId: this.acpSession } : {}),
       canLoad: agentCan(this.info, "load"),
       label,
-    }).finally(() => {
-      this.mapper.replaying = false;
+    }).catch((error: unknown) => {
+      this.mapper.opened(false);
+      throw error;
     });
+    this.mapper.opened(opened.resumed);
     this.addNotice(opened.notice);
     this.acpSession = opened.sessionId;
     if (!opened.resumed) this.instructions = this.opts.systemPrompt?.trim() || undefined;
@@ -478,6 +506,8 @@ export class AcpSession implements ProviderSession {
 
   /** Requests from a child session (permissions, vendor requests) go to its child thread. */
   private async onRequest(message: AcpIncoming): Promise<unknown> {
+    // A cancelled agent that asks for more while the session closes gets nothing.
+    if (this.closed) throw new AcpRpcError(SESSION_CLOSED, "The session is closing");
     const mapper = this.mapperOf(sessionIdOf(message.params)) ?? this.mapper;
     if (message.method === "session/request_permission") {
       const req = message.params as AcpPermissionRequest;

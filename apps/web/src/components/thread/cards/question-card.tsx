@@ -8,14 +8,19 @@ import {
 } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Check, MessageCircleQuestion, Minus, X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { answerKey, useUnsaved } from "@/stores/unsaved";
 
 type Answers = Record<string, string[]>;
+const NOTHING: { answers: Answers; freeText: Record<string, string> } = {
+  answers: {},
+  freeText: {},
+};
 
 /**
  * Structured questions from the agent, answered inline with options and optional free text. An
@@ -32,9 +37,14 @@ export function QuestionCard({
 }) {
   const client = useClient();
   const errorId = useId();
-  const [answers, setAnswers] = useState<Answers>({});
-  const [freeText, setFreeText] = useState<Record<string, string>>({});
+  // Kept while you look something up in another session before answering.
+  const typed = useUnsaved(answerKey(sessionId, item.requestId), NOTHING);
+  const { answers, freeText } = typed.value;
   const pending = item.status === "in_progress";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it is answered, wherever that was.
+  useEffect(() => {
+    if (!pending) typed.drop();
+  }, [pending]);
   const submit = useMutation({
     mutationFn: (response: RuntimeResponse) => client.respond(sessionId, item.requestId, response),
     onError: (e) => toast.error("Couldn't send your answer", { description: e.message }),
@@ -69,14 +79,14 @@ export function QuestionCard({
   }
 
   const toggle = (qid: string, label: string, multi: boolean) =>
-    setAnswers((prev) => {
-      const cur = prev[qid] ?? [];
+    typed.set((prev) => {
+      const cur = prev.answers[qid] ?? [];
       const next = multi
         ? cur.includes(label)
           ? cur.filter((l) => l !== label)
           : [...cur, label]
         : [label];
-      return { ...prev, [qid]: next };
+      return { ...prev, answers: { ...prev.answers, [qid]: next } };
     });
 
   const final = (): Answers =>
@@ -161,7 +171,12 @@ export function QuestionCard({
                   q.format ? `Type ${answerFormatName(q.format)}…` : "Or type your own answer…"
                 }
                 value={freeText[q.id] ?? ""}
-                onChange={(e) => setFreeText((p) => ({ ...p, [q.id]: e.target.value }))}
+                onChange={(e) =>
+                  typed.set((p) => ({
+                    ...p,
+                    freeText: { ...p.freeText, [q.id]: e.target.value },
+                  }))
+                }
                 aria-invalid={problem(q) !== undefined}
                 aria-describedby={problem(q) ? `${errorId}-${qi}` : undefined}
                 className="h-8 text-[13px]"

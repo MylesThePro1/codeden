@@ -161,6 +161,7 @@ export function AppPreviewButton({
               </p>
             )}
             {state.localNote && <p className="text-xs text-muted-foreground">{state.localNote}</p>}
+            {state.note && <p className="text-xs text-muted-foreground">{state.note}</p>}
             {state.output && (
               <details className="text-xs" open={state.phase === "failed"}>
                 <summary className="cursor-pointer text-muted-foreground">Server output</summary>

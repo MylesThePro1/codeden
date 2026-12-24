@@ -48,6 +48,8 @@ describe("browser protocol", () => {
       { name: "browser.click", sessionId: "s1", ref: "e12", doubleClick: true },
       { name: "browser.hover", sessionId: "s1", ref: "e12" },
       { name: "browser.type", sessionId: "s1", ref: "f1e3", text: "hi", submit: true },
+      { name: "browser.type", sessionId: "s1", ref: "t2f1e3", text: "hi", agent: "a", batch: "b" },
+      { name: "browser.tabs.list", sessionId: "s1", agent: "a" },
       { name: "browser.press", sessionId: "s1", key: "Control+A" },
       { name: "browser.screenshot", sessionId: "s1", path: "/tmp/a.png", fullPage: true },
       { name: "browser.screenshot", sessionId: "s1", fullPage: true, previewHeight: 3_000 },
@@ -76,7 +78,8 @@ describe("browser protocol", () => {
       loading: true,
     };
     for (const name of ["browser.click", "browser.hover", "browser.type"] as const) {
-      expect(roundTrip(RunnerCommandResults[name], { changes })).toEqual({ changes });
+      const result = { tabId: "t1", changes };
+      expect(roundTrip(RunnerCommandResults[name], result)).toEqual(result);
     }
     roundTrip(RunnerCommandResults["browser.navigate"], { url: "http://x/", status: 200, changes });
     roundTrip(RunnerCommandResults["browser.tabs.open"], { tab, changes: { closed: true } });
@@ -125,6 +128,8 @@ describe("browser protocol", () => {
     ];
     for (const action of actions) roundTrip(RunnerCommand, action);
     roundTrip(RunnerCommandResults["browser.mouse"], {});
+    const inFrame = { tabId: "t1", frame: "pay.example" };
+    expect(roundTrip(RunnerCommandResults["browser.mouse"], inFrame)).toEqual(inFrame);
 
     const base = { name: "browser.mouse", sessionId: "s1", x: 10, y: 10 };
     const refused: unknown[] = [
