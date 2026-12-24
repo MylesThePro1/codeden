@@ -59,7 +59,7 @@ export function effortsOf(m: Pick<PiModel, "reasoning" | "thinkingLevelMap">): R
 /**
  * Whether Pi's catalog prices a model at zero: `true`/`false` when it lists an input or output
  * price, absent when it lists none (unknown, which the free-models directive blocks). Whether a
- * free model may actually run is `freeModelBlockReason`'s call (OpenCode Go, OpenRouter and Google on Pi).
+ * free model may actually run is `freeModelBlockReason`'s call.
  */
 export function freeStatusOf(m: Pick<PiModel, "cost">): boolean | undefined {
   const { input, output } = m.cost ?? {};

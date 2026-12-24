@@ -38,11 +38,13 @@ Antigravity CLI reports token usage over ACP. Add prices under provider `antigra
 
 ## Free models only
 
-This fork runs agents only on FREE models of OpenCode, OpenCode Go, OpenRouter and Google: a paid model is never selected, for any role, helper, retry, fallback, automation or factory session. The allowlist is read from the live provider catalog on every selection, never from a fixed list, and a model whose free status is unknown is treated as not free (blocked rather than assumed free).
+This fork runs agents only on FREE models of OpenCode, OpenCode Go and the providers set up in Pi: a paid model is never selected, for any role, helper, retry, fallback, automation or factory session. The allowlist is read from the live provider catalog on every selection, never from a fixed list, and a model whose free status is unknown is treated as not free (blocked rather than assumed free).
 
 - A blocked model falls to the **next free model of the same provider**, then to a free model of **any other configured free provider** (the union of OpenCode and OpenCode Go), keeping the session's history, branch and task; it never moves to a paid model. When no free model is listed anywhere, the session is **queued** with the reason and retried with backoff as the catalog refreshes - it is not failed, and nothing paid runs meanwhile. A queued message waits the same way.
-- **OpenRouter** models run through Pi, and only the ones whose id ends in `:free`. A free OpenRouter account gets a small number of requests a day, so CodeDen uses them only where you **name** one (a role's model list, a session, the factory's reviewer), never as an automatic pick or fallback.
-- **Google** models run through Pi with an AI Studio key, only the ones with a free tier, and also only where you name one. **Use a key whose Google project has no billing account.** With billing linked, Google charges for the same models and CodeDen can't tell.
+- **Other free providers** run through Pi: any model Pi lists at **no cost**, from a provider you signed in to there or added to `~/.pi/agent/models.json` with a `cost` of 0. CodeDen uses them only where you **name** one (a role's model list, a session, the factory's reviewer), never as an automatic pick or fallback, because their free allowances are small.
+  - **OpenRouter:** only the ids ending in `:free`.
+  - **Google:** only the Gemini models with a free tier. **Use a key whose Google project has no billing account.** With billing linked, Google charges for the same models and CodeDen can't tell.
+  - A `cost` of 0 in `models.json` is your word that the model is free: CodeDen believes it.
 - A queued session keeps the **provider, model and effort it was asked for** on its record. It is re-resolved against the live catalog when it starts; when it has to move, the session records `modelFallback` (what was asked, where it runs and why), so the change is never silent.
 - A **short model id** is resolved inside the provider you asked for, and saved as its full `<provider>/<model>` id. One that matches several models, or none, is refused with the full references - it is never quietly replaced by another model.
 - Models known to be dead right now (`deepseek-v4.1-flash-fast`, `kimi-k3.1-pro-fast`) are listed with the reason and are not offered until they return.

@@ -380,7 +380,7 @@ export class SessionLauncher {
     const attempts = opts.attempts ?? current.startMeta?.pending?.attempts ?? 0;
     const delayMs = Math.min(FREE_MODEL_RETRY_FLOOR_MS * 2 ** attempts, FREE_MODEL_RETRY_CAP_MS);
     const reason =
-      "No free model is available right now. Agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google; this session starts automatically when one is listed.";
+      "No free model is available right now. Agents may only use free models from OpenCode, OpenCode Go and the providers set up in Pi; this session starts automatically when one is listed.";
     repo.setStartMeta(sessionId, (m) => ({
       ...defaultMeta(opts.workspace),
       ...m,
@@ -1092,7 +1092,7 @@ export class SessionLauncher {
       throw new ServiceError(
         409,
         "no_free_model",
-        `No free model can run session ${current.id} on ${provider.displayName}: ${target.blocked}. Agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google; this session starts automatically when one is listed.`,
+        `No free model can run session ${current.id} on ${provider.displayName}: ${target.blocked}. Agents may only use free models from OpenCode, OpenCode Go and the providers set up in Pi; this session starts automatically when one is listed.`,
       );
     }
     if (!target.fellBack) return current;

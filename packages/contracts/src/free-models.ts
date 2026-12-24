@@ -2,7 +2,7 @@ import type { ModelInfo, ProviderInfo } from "./provider";
 
 /**
  * The owner's free-models-only directive: agents may run only on FREE models of the configured
- * free providers (OpenCode, OpenCode Go, OpenRouter and Google today), never a paid one. This module is the one
+ * free providers (OpenCode, OpenCode Go, and what Pi lists at no cost), never a paid one. This module is the one
  * policy every selection point goes through (a new session, a helper or subagent, a retry or
  * fallback, an automation, a resumed session, a saved default, the factory's builder and
  * reviewer), so the rule is written once and read from the live provider catalog rather than
@@ -24,7 +24,7 @@ export const FREE_MODEL_SUBPROVIDERS: readonly string[] = ["opencode", "opencode
 /** The provider id that serves OpenCode and OpenCode Go models. */
 export const OPENCODE_PROVIDER_ID = "opencode";
 
-/** The Pi provider id: it reaches OpenCode Go over its API with the user's Go key. */
+/** The Pi provider id: it reaches OpenCode Go, and any other provider set up in Pi, over their APIs. */
 export const PI_PROVIDER_ID = "pi";
 
 /** Pi's sub-provider for OpenRouter, whose free models are the ids ending in `:free`. */
@@ -47,20 +47,11 @@ export const GOOGLE_FREE_TIER_MODELS: readonly string[] = [
   "google/gemini-3.6-flash",
 ];
 
-/**
- * Pi's sub-providers whose free models may run: OpenCode Go, OpenRouter's `:free` models and
- * Google's free tier.
- * Zen's free tier refuses every client but OpenCode itself, and Pi's other providers are
- * outside the free-models directive.
- */
-export const PI_FREE_MODEL_SUBPROVIDERS: readonly string[] = [
-  "opencode-go",
-  OPENROUTER_SUBPROVIDER,
-  GOOGLE_SUBPROVIDER,
-];
+/** The sub-provider whose free models any selection may land on, on Pi. */
+const PI_AUTO_SUBPROVIDER = "opencode-go";
 
-/** Pi's sub-providers with a small daily free allowance (`isNamedOnlyModel`). */
-const NAMED_ONLY_SUBPROVIDERS: readonly string[] = [OPENROUTER_SUBPROVIDER, GOOGLE_SUBPROVIDER];
+/** OpenCode Zen's free tier refuses every client but OpenCode itself, so Pi can't run it. */
+const PI_REFUSED_SUBPROVIDER = "opencode";
 
 /**
  * Models known to be dead right now, hidden from selection with this reason until they return.
@@ -128,8 +119,9 @@ export function freeModelBlockReason(
   }
   if (providerId === PI_PROVIDER_ID) {
     const sub = subProviderOf(model.id);
-    if (!sub || !PI_FREE_MODEL_SUBPROVIDERS.includes(sub))
-      return `only OpenCode Go, OpenRouter and Google free models may run on Pi, not ${sub ?? model.id}`;
+    if (!sub) return `Pi's free models need their provider in the id, not ${model.id}`;
+    if (sub === PI_REFUSED_SUBPROVIDER)
+      return "OpenCode's own free models only run in OpenCode, not on Pi";
     if (sub === OPENROUTER_SUBPROVIDER && !model.id.endsWith(OPENROUTER_FREE_SUFFIX))
       return "only OpenRouter models whose id ends in :free may run";
     if (sub === GOOGLE_SUBPROVIDER && !GOOGLE_FREE_TIER_MODELS.includes(model.id))
@@ -139,14 +131,13 @@ export function freeModelBlockReason(
 }
 
 /**
- * Whether `model` runs only when it is chosen by name. OpenRouter's and Google's free accounts
- * have a small daily allowance, so a selection that picks "any free model" would spend it on
- * routine work and leave none for the role that names one as backup.
+ * Whether `model` runs only when it is chosen by name: on Pi, every free model outside OpenCode
+ * Go. Free accounts elsewhere have a small daily allowance, so a selection that picks "any free
+ * model" would spend it on routine work and leave none for the role that names one as backup.
+ * It also means a provider added to Pi's `models.json` is never used until someone asks for it.
  */
 export function isNamedOnlyModel(model: Pick<ModelInfo, "id">, providerId?: string): boolean {
-  return (
-    providerId === PI_PROVIDER_ID && NAMED_ONLY_SUBPROVIDERS.includes(subProviderOf(model.id) ?? "")
-  );
+  return providerId === PI_PROVIDER_ID && subProviderOf(model.id) !== PI_AUTO_SUBPROVIDER;
 }
 
 /** Whether a selection may land on `model` without anyone naming it. */
