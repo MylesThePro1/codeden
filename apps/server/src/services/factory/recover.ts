@@ -315,6 +315,7 @@ async function resumeBuilder(
   item: FactoryItem,
   builder: Session,
 ): Promise<FactoryLoop> {
+  if (ctx.slots.resumeWaits(builder.id, ctx.now())) return loop;
   // After the reviews, fixes and rebases waiting for an agent, before new builds (`slots.ts`).
   if (!claimSlot(ctx, project, "resume", `build:${item.id}`, { wake: builder.id })) {
     ctx.store.updateItem(item.id, (i) => ({ ...i, note: WAITING_FOR_AGENT }), { touch: false });
@@ -336,6 +337,7 @@ async function resumeBuilder(
   } catch (error) {
     const passing =
       isTransientRunnerError(error) || isTurnRunningError(error) || isTurnLimitError(error);
+    if (passing) ctx.slots.resumeRefused(builder.id, ctx.now());
     ctx.store.updateItem(item.id, (i) =>
       i.stage !== "building" || i.builderSessionId !== builder.id
         ? i

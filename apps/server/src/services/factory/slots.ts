@@ -38,6 +38,13 @@ export type SlotTier = (typeof SLOT_TIERS)[number];
 
 const rank = (tier: SlotTier) => SLOT_TIERS.indexOf(tier);
 
+/**
+ * How long a refused resume waits. The refusal itself updates the session, which schedules the
+ * next tick in half a second: without a wait the two chase each other. Shorter than the regular
+ * 30 s tick, so that one tries again.
+ */
+export const RESUME_RETRY_MS = 20_000;
+
 interface Board {
   /** Claims refused on the last tick, by key: they are served first on this one. */
   waited: Map<string, SlotTier>;
@@ -59,6 +66,22 @@ interface Board {
  */
 export class SlotBoard {
   private readonly boards = new Map<string, Board>();
+  /** Builders whose resume was refused for now, by session: when the next try is due (ms). */
+  private readonly resumeAt = new Map<string, number>();
+
+  /** A builder's resume was refused for now (no turn slot, runner away or busy). */
+  resumeRefused(sessionId: string, now: Date): void {
+    this.resumeAt.set(sessionId, now.getTime() + RESUME_RETRY_MS);
+  }
+
+  /** Whether a refused builder's next try is still ahead; claim no slot for it until then. */
+  resumeWaits(sessionId: string, now: Date): boolean {
+    const at = this.resumeAt.get(sessionId);
+    if (at === undefined) return false;
+    if (now.getTime() < at) return true;
+    this.resumeAt.delete(sessionId);
+    return false;
+  }
 
   private board(projectId: string): Board {
     let b = this.boards.get(projectId);
