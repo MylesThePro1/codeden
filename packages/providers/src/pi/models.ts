@@ -1,5 +1,5 @@
 import type { ModelInfo, ReasoningEffort } from "@codeden/contracts";
-import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
+import { GOOGLE_FREE_TIER_MODELS, UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import { DEFAULT_MODEL_ID } from "../util/model";
 import type { PiModel } from "./protocol";
 
@@ -59,7 +59,7 @@ export function effortsOf(m: Pick<PiModel, "reasoning" | "thinkingLevelMap">): R
 /**
  * Whether Pi's catalog prices a model at zero: `true`/`false` when it lists an input or output
  * price, absent when it lists none (unknown, which the free-models directive blocks). Whether a
- * free model may actually run is `freeModelBlockReason`'s call (OpenCode Go and OpenRouter on Pi).
+ * free model may actually run is `freeModelBlockReason`'s call (OpenCode Go, OpenRouter and Google on Pi).
  */
 export function freeStatusOf(m: Pick<PiModel, "cost">): boolean | undefined {
   const { input, output } = m.cost ?? {};
@@ -73,7 +73,7 @@ export function freeStatusOf(m: Pick<PiModel, "cost">): boolean | undefined {
  */
 export function modelInfoFromPi(m: PiModel, isDefault = false): ModelInfo {
   const context = m.contextWindow;
-  const free = freeStatusOf(m);
+  const free = GOOGLE_FREE_TIER_MODELS.includes(modelId(m)) || freeStatusOf(m);
   return {
     id: modelId(m),
     label: m.name || m.id,

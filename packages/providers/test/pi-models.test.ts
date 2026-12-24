@@ -57,6 +57,13 @@ describe("Pi models", () => {
     });
   });
 
+  it("marks Google's free-tier models free although Pi lists their paid price", () => {
+    const cost = { input: 1.5, output: 7.5 };
+    const google = (id: string) => modelInfoFromPi({ id, provider: "google", cost }).free;
+    expect(google("gemini-helium")).toBe(true);
+    expect(google("gemini-4-carbon")).toBe(false);
+  });
+
   it("puts the default model first and drops duplicates", () => {
     const other = { id: "gpt", provider: "openai" };
     expect(piModelList([other, model], model).map((m) => m.id)).toEqual([

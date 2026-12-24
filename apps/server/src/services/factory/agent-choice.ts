@@ -414,7 +414,7 @@ export function chooseAgent(
   return {
     waiting: freeProvider
       ? `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`
-      : `Waiting: no FREE model is available for ${what}${configured}: agents may only use free models from OpenCode, OpenCode Go and OpenRouter. Re-checked every tick; connect OpenCode or change it in ${settingHint(what)}.`,
+      : `Waiting: no FREE model is available for ${what}${configured}: agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google. Re-checked every tick; connect OpenCode or change it in ${settingHint(what)}.`,
   };
 }
 

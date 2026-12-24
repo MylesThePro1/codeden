@@ -83,7 +83,7 @@ export function assertFreeModel(
     if (!hasFreeModel(providers, input.provider))
       throw Object.assign(
         new Error(
-          `${what}: ${provider.displayName} offers no free model. Agents may only use free models from OpenCode, OpenCode Go and OpenRouter; pick a provider that lists one, or wait for its free models.`,
+          `${what}: ${provider.displayName} offers no free model. Agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google; pick a provider that lists one, or wait for its free models.`,
         ),
         { code: "model_not_free" },
       );
@@ -102,7 +102,7 @@ export function assertFreeModel(
       .map((m) => m.id);
     throw Object.assign(
       new Error(
-        `${what} "${resolved.model}" is not a free model${choice.reason ? ` (${choice.reason})` : ""}. Agents may only use free models from OpenCode, OpenCode Go and OpenRouter. Free models on ${provider.displayName}: ${free.join(", ") || "none"}.`,
+        `${what} "${resolved.model}" is not a free model${choice.reason ? ` (${choice.reason})` : ""}. Agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google. Free models on ${provider.displayName}: ${free.join(", ") || "none"}.`,
       ),
       { code: "model_not_free" },
     );

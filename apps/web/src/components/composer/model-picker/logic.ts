@@ -245,7 +245,7 @@ export function modelAvailability(
     return {
       ready: false,
       reason:
-        "Not a free model: agents may only use free models from OpenCode, OpenCode Go and OpenRouter",
+        "Not a free model: agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google",
       detail: null,
       command: null,
     };

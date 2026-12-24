@@ -161,9 +161,7 @@ describe("free-models fallback while OpenCode Go is active", () => {
     expect(freeModelBlockReason(free("opencode/deepseek-v4.1-flash-free"), "pi")).toMatch(
       /only OpenCode Go/,
     );
-    expect(freeModelBlockReason(free("openrouter/some-free-model"), "pi")).toMatch(
-      /ends in :free/,
-    );
+    expect(freeModelBlockReason(free("openrouter/some-free-model"), "pi")).toMatch(/ends in :free/);
     expect(freeModelBlockReason(free("no-provider"), "pi")).toMatch(/only OpenCode Go/);
     expect(
       freeModelBlockReason({ id: "opencode-go/muse-spark-1.3-contributor", free: false }, "pi"),
@@ -211,5 +209,27 @@ describe("OpenRouter's free models on Pi", () => {
     expect(hasFreeModel([alone], "pi")).toBe(false);
     expect(freeProvider([alone], "pi")).toBeUndefined();
     expect(freeModels([pi]).map((m) => m.model.id)).toEqual(["opencode-go/beam-contributor"]);
+  });
+});
+
+describe("Google's free tier on Pi", () => {
+  const helium = { id: "google/gemini-helium", free: true };
+
+  it("may run only the models Google has a free tier for, and only when named", () => {
+    expect(freeModelBlockReason(helium, "pi")).toBeNull();
+    expect(freeModelBlockReason({ id: "google/gemini-4-carbon", free: true }, "pi")).toMatch(
+      /free tier/,
+    );
+    const pi = provider("pi", [
+      { ...helium, isDefault: true },
+      { id: "opencode-go/beam-contributor", free: true },
+    ]);
+    expect(nextFreeModel([pi], { provider: "pi", model: helium.id })).toMatchObject({
+      model: helium.id,
+      fellBack: false,
+    });
+    expect(nextFreeModel([pi], { provider: "pi" })).toMatchObject({
+      model: "opencode-go/beam-contributor",
+    });
   });
 });

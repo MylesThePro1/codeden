@@ -234,7 +234,7 @@ export class FactorySessions {
         runnable: false,
         reason: "no free model available",
         until: null,
-        detail: "Agents may only use free models from OpenCode, OpenCode Go and OpenRouter",
+        detail: "Agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google",
         fix: null,
         message: `${name} has no free model available`,
       };

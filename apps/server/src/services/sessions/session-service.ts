@@ -2160,7 +2160,7 @@ export class SessionService {
       // and records why when it has to move (startMeta.modelFallback).
       if (!free.ok) {
         freeWait = {
-          reason: `No free model is available on ${this.provider(provider)?.displayName ?? provider} right now. Agents may only use free models from OpenCode, OpenCode Go and OpenRouter; this session starts automatically when one is listed.`,
+          reason: `No free model is available on ${this.provider(provider)?.displayName ?? provider} right now. Agents may only use free models from OpenCode, OpenCode Go, OpenRouter and Google; this session starts automatically when one is listed.`,
           retryAt: new Date(Date.now() + FREE_MODEL_WAIT_MS).toISOString(),
         };
       }

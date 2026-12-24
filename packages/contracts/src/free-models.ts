@@ -2,7 +2,7 @@ import type { ModelInfo, ProviderInfo } from "./provider";
 
 /**
  * The owner's free-models-only directive: agents may run only on FREE models of the configured
- * free providers (OpenCode, OpenCode Go and OpenRouter today), never a paid one. This module is the one
+ * free providers (OpenCode, OpenCode Go, OpenRouter and Google today), never a paid one. This module is the one
  * policy every selection point goes through (a new session, a helper or subagent, a retry or
  * fallback, an automation, a resumed session, a saved default, the factory's builder and
  * reviewer), so the rule is written once and read from the live provider catalog rather than
@@ -31,15 +31,36 @@ export const PI_PROVIDER_ID = "pi";
 export const OPENROUTER_SUBPROVIDER = "openrouter";
 const OPENROUTER_FREE_SUFFIX = ":free";
 
+/** Pi's sub-provider for the Gemini API (a Google AI Studio key). */
+export const GOOGLE_SUBPROVIDER = "google";
+
 /**
- * Pi's sub-providers whose free models may run: OpenCode Go, and OpenRouter's `:free` models.
+ * Gemini models with a free tier, from Google's pricing page (2026-12-23). Pi lists them at
+ * their paid price, so their id is what says they are free. That holds only for a key whose
+ * Google project has no billing account: with one linked, Google charges for these too, and
+ * nothing in the API tells the two apart.
+ */
+export const GOOGLE_FREE_TIER_MODELS: readonly string[] = [
+  "google/gemini-helium",
+  "google/gemini-4-hydrogen",
+  "google/gemini-3.8-flash",
+  "google/gemini-3.6-flash",
+];
+
+/**
+ * Pi's sub-providers whose free models may run: OpenCode Go, OpenRouter's `:free` models and
+ * Google's free tier.
  * Zen's free tier refuses every client but OpenCode itself, and Pi's other providers are
  * outside the free-models directive.
  */
 export const PI_FREE_MODEL_SUBPROVIDERS: readonly string[] = [
   "opencode-go",
   OPENROUTER_SUBPROVIDER,
+  GOOGLE_SUBPROVIDER,
 ];
+
+/** Pi's sub-providers with a small daily free allowance (`isNamedOnlyModel`). */
+const NAMED_ONLY_SUBPROVIDERS: readonly string[] = [OPENROUTER_SUBPROVIDER, GOOGLE_SUBPROVIDER];
 
 /**
  * Models known to be dead right now, hidden from selection with this reason until they return.
@@ -108,20 +129,24 @@ export function freeModelBlockReason(
   if (providerId === PI_PROVIDER_ID) {
     const sub = subProviderOf(model.id);
     if (!sub || !PI_FREE_MODEL_SUBPROVIDERS.includes(sub))
-      return `only OpenCode Go and OpenRouter free models may run on Pi, not ${sub ?? model.id}`;
+      return `only OpenCode Go, OpenRouter and Google free models may run on Pi, not ${sub ?? model.id}`;
     if (sub === OPENROUTER_SUBPROVIDER && !model.id.endsWith(OPENROUTER_FREE_SUFFIX))
       return "only OpenRouter models whose id ends in :free may run";
+    if (sub === GOOGLE_SUBPROVIDER && !GOOGLE_FREE_TIER_MODELS.includes(model.id))
+      return `only Gemini models with a free tier may run (${GOOGLE_FREE_TIER_MODELS.join(", ")})`;
   }
   return null;
 }
 
 /**
- * Whether `model` runs only when it is chosen by name. OpenRouter allows a free account a few
- * dozen requests a day, shared by all its free models, so a selection that picks "any free
- * model" would spend them on routine work and leave none for the role that names one as backup.
+ * Whether `model` runs only when it is chosen by name. OpenRouter's and Google's free accounts
+ * have a small daily allowance, so a selection that picks "any free model" would spend it on
+ * routine work and leave none for the role that names one as backup.
  */
 export function isNamedOnlyModel(model: Pick<ModelInfo, "id">, providerId?: string): boolean {
-  return providerId === PI_PROVIDER_ID && subProviderOf(model.id) === OPENROUTER_SUBPROVIDER;
+  return (
+    providerId === PI_PROVIDER_ID && NAMED_ONLY_SUBPROVIDERS.includes(subProviderOf(model.id) ?? "")
+  );
 }
 
 /** Whether a selection may land on `model` without anyone naming it. */
