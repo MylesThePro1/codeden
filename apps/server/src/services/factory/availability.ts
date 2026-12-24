@@ -85,6 +85,8 @@ export interface ProviderCause extends Unavailable {
    * (a sign-in failure, a CLI too old), covering every model.
    */
   model?: string | null;
+  /** The model itself is down or gone, so another model of the provider can take over at once. */
+  modelOnly?: boolean;
 }
 
 /** Why a provider can't take new work, with the detection issue that explains it. */

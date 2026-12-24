@@ -452,7 +452,12 @@ async function reviewerProviderFailed(
     // Archived once a fresh reviewer has started (`cleanup.ts`); until then the note says why.
     ...letGoReviewer(i),
     note: `The reviewer stopped: ${unavailableText(name, cause)}. A fresh reviewer starts on an available provider.`,
-    nudges: skipProvider(withoutRecheckRequest(i.nudges), s.provider, cause.until, ctx.now()),
+    nudges: skipProvider(
+      withoutRecheckRequest(i.nudges),
+      cause.modelOnly ? null : s.provider,
+      cause.until,
+      ctx.now(),
+    ),
   }));
   return loop;
 }
