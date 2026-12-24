@@ -35,13 +35,13 @@ export const PI_FREE_MODEL_SUBPROVIDERS: readonly string[] = ["opencode-go"];
 
 /**
  * Models known to be dead right now, hidden from selection with this reason until they return.
- * Kept as the model id's tail (the part after a provider prefix) so both `muse-ember-1.1-free`
- * and `opencode-go/muse-ember-1.1-free` match. A model that returns to the catalog healthy is
+ * An id's tail (the part after a provider prefix) matches it on every sub-provider; a full id
+ * only on that one (Zen still serves `muse-ember-1.1-free` after Go retired it). A model that returns to the catalog healthy is
  * removed from here (or its entry stops matching), so this is a temporary list, not a ban.
  */
 export const KNOWN_DEAD_MODELS: readonly { id: string; reason: string }[] = [
   {
-    id: "muse-ember-1.1-free",
+    id: "opencode-go/muse-ember-1.1-free",
     reason: "OpenCode Go retired its free tier (410 ModelDeprecated); muse-ember-1.1 is paid",
   },
   {
