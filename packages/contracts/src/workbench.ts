@@ -87,12 +87,13 @@ export type EditQueuedMessageRequest = z.infer<typeof EditQueuedMessageRequest>;
  * `steered`: the running turn took it. `interrupted`: the running turn was ended (the queue
  * is kept) so the queue goes next, in order. `sent`: the message left the queue (delivered,
  * or taken for delivery). `queued`: the queue was nudged and the message is still waiting
- * (a message ahead of it went, or delivery is held).
+ * (a message ahead of it went, or delivery is held; `reason` says why when it is held).
  * `DELETE /api/sessions/:id/queue/:messageId` answers `{ ok: true }`; both answer 409
  * `already_sent` once delivery has taken the message.
  */
 export const SendQueuedNowResponse = z.object({
   status: z.enum(["steered", "interrupted", "sent", "queued"]),
+  reason: z.string().optional(),
 });
 export type SendQueuedNowResponse = z.infer<typeof SendQueuedNowResponse>;
 

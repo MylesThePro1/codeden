@@ -724,8 +724,7 @@ export class SessionService {
       // nothing is sent into the limited world. The user's own message ends the state.
       if (isSnoozed(session.limited, Date.now()) || from !== "user")
         return this.enqueue(id, req.input, from);
-      if (this.deps.onLimitedTakeover) this.deps.onLimitedTakeover(id);
-      else this.deps.repo.update(id, (s) => (s.limited ? { ...s, limited: null } : s));
+      this.endLimited(id);
       session = this.deps.repo.get(id);
     }
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
@@ -1313,6 +1312,13 @@ export class SessionService {
   /** The hold on a session's queue delivery, for the tray; undefined when it is not held. */
   holdInfo(id: string): QueuedMessageHold | undefined {
     return this.holds.info(id);
+  }
+
+  /** The user took a limited session over (#89): the state ends, so messages go out again. */
+  endLimited(id: string): void {
+    if (!this.deps.repo.get(id).limited) return;
+    if (this.deps.onLimitedTakeover) this.deps.onLimitedTakeover(id);
+    else this.deps.repo.update(id, (s) => (s.limited ? { ...s, limited: null } : s));
   }
 
   /** An explicit send-now: drop a delivery hold so the queue is tried again now. */
