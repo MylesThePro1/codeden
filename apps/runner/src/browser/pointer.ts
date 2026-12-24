@@ -1,8 +1,10 @@
 import type { BrowserModifierKey, BrowserMouseAction } from "@codeden/contracts";
 import type { Page } from "playwright-core";
 import { CommandError } from "../errors";
-import { type ActionResult, target } from "./agent";
+import { type ActionResult, act } from "./action";
+import { target } from "./agent";
 import { indicate } from "./agent-pointer";
+import { failureReason } from "./failure";
 import type { ViewportSize } from "./input";
 import type { BrowserSession } from "./session";
 
@@ -205,10 +207,9 @@ export async function mouseAction(
     });
   } catch (error) {
     if (error instanceof CommandError) throw error;
-    const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
     throw new CommandError(
       "action_failed",
-      `Mouse ${command.action} at (${fmt(at.x)}, ${fmt(at.y)}) failed: ${message}`,
+      `Mouse ${command.action} at (${fmt(at.x)}, ${fmt(at.y)}) failed: ${failureReason(error)}`,
     );
   }
   if (command.action === "scroll") await scrollSettled(page);
@@ -225,7 +226,7 @@ export async function mouse(
   const { tabId, page } = target(session, command.tabId);
   // The bounds are the target tab's own: a native view in the background may differ in size.
   const viewport = await session.currentViewport(tabId);
-  return session.dialogs.race(tabId, () =>
+  return act(session, tabId, () =>
     mouseAction(page, command, viewport, (point) =>
       indicate(session, tabId, point, command.action),
     ),

@@ -33,10 +33,10 @@ Only a change of that role setting moves them. Changing a project's **Default ag
 
 ## Talking to them
 
-- **Orchestrator:** pinned at the top of the sidebar (**Alt+O**). Try "What's going on across my projects?", "Create a project for C:\code\api", or "Ask the storefront PM to look at issue 12".
-- **PM:** under each project in the sidebar, or **Talk to the PM** on the project page.
+- **Orchestrator:** in the sidebar (**Alt+O**). Try "What's going on across my projects?", "Create a project for C:\code\api", or "Ask the storefront PM to look at issue 12".
+- **PM:** the **Project manager** tab of each project, or **Project manager** in the project's menu in the sidebar.
 
-Both chats show the role badge, the model, the running cost and a **Read-only** marker in the header.
+Both roles only read your code: agents they start make the changes. The running cost is at the top of each chat, and the model in the message box.
 
 ![The orchestrator summarising running work, items waiting on you and recent finishes](images/orchestrator.png)
 
@@ -97,9 +97,9 @@ When there's a match, nothing starts. Instead the caller gets the existing work'
 
 A PM chooses for itself (join when the request adds to the running work, wait when it has to follow it, skip when it's the same work) and tells you in one line what it chose. A conflict from something you started appears as a card in place and in the inbox, and you choose. Example: you ask the orchestrator for a security audit; it asks the PM, which sees `automation:security-audit` already running, skips the duplicate and replies with the audit's progress. Nothing is duplicated.
 
-## Now / Next
+## Now and next
 
-Each project page shows a **Now / Next** strip: what's running and the upcoming scheduled automation runs. From there you can skip the next run of a schedule. PMs can do the same with `skip_next_run`, for example when an audit you started by hand will still be going at the scheduled time.
+A project's **Sessions** tab shows what needs you, what's working and what finished, with the scheduled automation runs under **Coming up**. From there you can skip the next run of a schedule. PMs can do the same with `skip_next_run`, for example when an audit you started by hand will still be going at the scheduled time.
 
 ## Tools by role
 

@@ -329,8 +329,8 @@ function MemoryRow({
 
 function RowIcon({ node }: { node: MemoryNode }) {
   const cls = "mt-0.5 size-3.5 shrink-0";
-  if (node.alias) return <CornerDownRight className={cn(cls, "text-muted-foreground/70")} />;
-  if (!node.file.exists) return <FilePlus2 className={cn(cls, "text-muted-foreground/60")} />;
+  if (node.alias) return <CornerDownRight className={cn(cls, "text-muted-foreground")} />;
+  if (!node.file.exists) return <FilePlus2 className={cn(cls, "text-muted-foreground")} />;
   return <FileText className={cn(cls, "text-muted-foreground")} />;
 }
 
@@ -341,7 +341,7 @@ function RowChips({ node }: { node: MemoryNode }) {
   if (node.via) {
     chips.push({ label: node.via === "import" ? "imported" : "linked", title: VIA_HINT[node.via] });
   } else if (f.shared) {
-    chips.push({ label: "All agents", title: SHARED_HINT, tone: "text-primary" });
+    chips.push({ label: "All agents", title: SHARED_HINT, tone: "text-foreground" });
   } else if (f.kind !== "auto_memory" && PROVIDER_LABEL[f.provider]) {
     chips.push({ label: PROVIDER_LABEL[f.provider] ?? f.provider });
   }

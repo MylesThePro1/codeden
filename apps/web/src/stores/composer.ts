@@ -46,6 +46,11 @@ interface ComposerState {
   addAttachments: (sessionId: string, items: ComposerAttachment[]) => void;
   removeAttachment: (sessionId: string, id: string) => void;
   clear: (sessionId: string) => void;
+  /** Take what was written along to another draft. */
+  move: (from: string, to: string) => void;
+  /** Files on their way to the server, by draft: their attachment lands in the draft it began in. */
+  uploads: Record<string, number>;
+  countUpload: (sessionId: string, change: 1 | -1) => void;
   setOptions: (sessionId: string, options: Partial<TurnOptions>, fallback: TurnOptions) => void;
   focus: () => void;
 }
@@ -118,6 +123,15 @@ export const useComposerStore = create<ComposerState>()(
           releasePreviews(getDraft(s, sessionId).attachments);
           return { drafts: { ...s.drafts, [sessionId]: empty } };
         }),
+      move: (from, to) =>
+        set((s) =>
+          from === to ? s : { drafts: { ...s.drafts, [from]: empty, [to]: getDraft(s, from) } },
+        ),
+      uploads: {},
+      countUpload: (sessionId, change) =>
+        set((s) => ({
+          uploads: { ...s.uploads, [sessionId]: (s.uploads[sessionId] ?? 0) + change },
+        })),
       setOptions: (sessionId, options, fallback) =>
         set((s) => ({
           options: {

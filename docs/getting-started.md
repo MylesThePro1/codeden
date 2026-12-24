@@ -98,7 +98,7 @@ Every key is optional. A key CodeDen doesn't know is ignored, and a value of the
 
 ## 5. Start your first session
 
-When you add a project, CodeDen opens a draft. Later, click **New session** in the sidebar and choose a project, or use the **+** beside its name.
+When you add a project, CodeDen opens a draft. Later, describe a task on **Home**, or click **New session** in the sidebar: it opens in the project you were in, and you can switch the project above the message box. The **+** beside a project's name starts one there directly.
 
 Try a suggestion such as **Fix a test** to add a starting point to your draft. Edit the request, attach screenshots or files, then choose the provider, model, effort, permissions or **Plan** below the message box. CodeDen keeps the draft in this browser until you send it. Sending the first message starts the session.
 
@@ -110,16 +110,16 @@ What happens next:
 2. The agent works. Tool calls are grouped into collapsible blocks with live output; plans, todos and subagents get their own cards.
 3. **Risky actions ask.** With the default autonomy level the agent edits files and runs normal commands freely, but writes outside the worktree, force pushes, global installs and the like arrive as approval cards (in the chat and in the inbox).
 4. When the turn ends you'll see the summary, the cost, and **follow-up chips** with suggested next prompts.
-5. Open the right panel (**Ctrl/Cmd+\\**) to review the **Diff**, browse **Files**, use the **Terminal** or watch the **Browser**. Commit and push from the git bar. In a GitHub project, **Open PR** in the git bar (or in the **Issue / PR** tab) asks the agent to open a pull request: it commits what's left, pushes and writes the description, and the PR then shows in the Issue / PR tab.
+5. Open the right panel (**Ctrl/Cmd+\\**) to review the **Changes**, browse **Files**, use the **Terminal** or watch the **Browser**. Commit and push from the git bar. In a GitHub project, **Open PR** in the git bar (or in the **GitHub** tab) asks the agent to open a pull request: it commits what's left, pushes and writes the description, and the PR then shows in the Issue / PR tab.
 
 ![A finished turn: summary, follow-up chips and the diff](images/session.png)
 
 ## 6. Talk to the orchestrator and your PM
 
-- **Orchestrator** (top of the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", or "Ask the storefront PM to fix issue 12".
+- **Orchestrator** (in the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", or "Ask the storefront PM to fix issue 12".
 - **Project manager** (under each project): it can triage issues, start sessions for you, follow them and report back.
 
-Expand **Needs you**, **In progress**, **Completed** or **Coming up** above the Orchestrator chat to see pending decisions, live sessions, recent completions or scheduled runs. Select an item to open it.
+**Home** shows where everything stands: what needs you, which agents are working, the next scheduled run and how busy each project is. Select an item to open it.
 
 See [Orchestration](orchestration.md).
 

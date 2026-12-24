@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/select";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
+import { cn } from "@/lib/utils";
 
 type Scope = { projectId: string } | "global";
 /** What the confirmation asks about. */
@@ -196,8 +197,11 @@ export function KillSwitchButton({
         <DropdownMenuTrigger asChild>
           <Button
             size={compact ? "icon-sm" : size}
-            variant={compact ? "ghost" : "destructive"}
-            className={compact ? "text-status-failed hover:text-status-failed" : undefined}
+            variant="ghost"
+            className={cn(
+              compact && "text-status-failed hover:text-status-failed",
+              "[&>svg:first-child]:text-status-failed",
+            )}
             title="Kill switch"
             disabled={kill.isPending}
           >

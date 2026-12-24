@@ -14,11 +14,11 @@ import { Logo } from "@/components/shell/logo";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
-import { snapshotKey } from "@/lib/queries";
+import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { stt, tts } from "@/lib/voice/engines";
 
-const STEPS = ["Check your tools", "Voice & notifications", "First project"];
+const STEPS = ["Your agents", "Voice and notifications", "First project"];
 
 function Extras() {
   const { settings, update } = useSettings();
@@ -126,63 +126,78 @@ export function SetupPage() {
     );
   };
 
-  return (
-    <div className="relative flex min-h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-12">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(50%_100%_at_50%_0%,var(--glow),transparent)]"
-      />
-      <div className="relative w-full max-w-2xl">
-        <div className="mb-8 flex flex-col items-center text-center">
-          <Logo className="mb-4 size-12" />
-          <h1 className="text-2xl font-semibold tracking-tight">Welcome to CodeDen</h1>
-          <p className="mt-1.5 max-w-md text-sm text-muted-foreground">
-            We'll reuse what's already set up on this machine. Nothing to type if you're already
-            signed in.
-          </p>
-        </div>
+  const providers = useSnapshotData((s) => s.runner.providers, []);
+  const agents = providers.filter((p) =>
+    status.data?.checks.some((c) => c.id === p.id && c.state === "ok"),
+  ).length;
+  const intro = [
+    !status.data
+      ? "Looking for the coding agents on this computer."
+      : agents > 0
+        ? `${agents === 1 ? "One coding agent is" : `${agents} coding agents are`} ready to use. Nothing to type.`
+        : "Sign in to one coding agent and you're ready.",
+    "Optional extras. You can change all of these later in Settings.",
+    "Pick a folder with your code, or clone a repository. Your first task comes next.",
+  ][step];
 
-        <ol className="mb-6 flex items-center justify-center gap-2">
-          {STEPS.map((label, i) => (
-            <li key={label} className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => i <= step && setStep(i)}
-                className={cn(
-                  "flex items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs transition-colors",
-                  i === step ? "bg-accent text-foreground" : "text-muted-foreground",
-                )}
-              >
-                <span
+  return (
+    <div className="flex h-dvh flex-col bg-background">
+      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin [scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto w-full max-w-2xl px-6 pt-12 pb-10">
+          <div className="mb-8 flex flex-col items-center text-center">
+            <Logo className="mb-4 size-12" />
+            <h1 className="text-2xl font-semibold tracking-tight">Welcome to CodeDen</h1>
+            <p className="mt-1.5 max-w-md text-sm text-muted-foreground">{intro}</p>
+          </div>
+
+          <ol className="mb-8 flex items-center justify-center gap-1 sm:gap-2">
+            {STEPS.map((label, i) => (
+              <li key={label} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => i <= step && setStep(i)}
                   className={cn(
-                    "flex size-5 items-center justify-center rounded-full text-3xs font-semibold",
-                    i < step
-                      ? "bg-status-done/15 text-status-done"
-                      : i === step
-                        ? "bg-primary text-primary-foreground"
-                        : "border border-border",
+                    "flex items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs transition-colors",
+                    i === step ? "bg-accent text-foreground" : "text-muted-foreground",
                   )}
                 >
-                  {i < step ? <Check className="size-3" strokeWidth={3} /> : i + 1}
-                </span>
-                {label}
-              </button>
-              {i < STEPS.length - 1 && <span className="h-px w-6 bg-border" />}
-            </li>
-          ))}
-        </ol>
+                  <span
+                    className={cn(
+                      "flex size-5 items-center justify-center rounded-full text-3xs font-semibold",
+                      i < step
+                        ? "bg-status-done/15 text-status-done"
+                        : i === step
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-border",
+                    )}
+                  >
+                    {i < step ? <Check className="size-3" strokeWidth={3} /> : i + 1}
+                  </span>
+                  <span className={cn(i !== step && "max-sm:sr-only")}>{label}</span>
+                </button>
+                {i < STEPS.length - 1 && <span className="h-px w-6 bg-border" />}
+              </li>
+            ))}
+          </ol>
 
-        {step === 0 && <SetupChecklist />}
-        {step === 1 && <Extras />}
-        {step === 2 && (
-          <ProjectSourcePicker
-            submitLabel="Add project & finish"
-            onCreated={(id) => void finish(id)}
-          />
-        )}
-
-        <div className="mt-6 flex items-center justify-between">
-          <Button variant="ghost" className="text-muted-foreground" onClick={() => void finish()}>
+          {step === 0 && <SetupChecklist />}
+          {step === 1 && <Extras />}
+          {step === 2 && (
+            <ProjectSourcePicker
+              submitLabel="Add project & finish"
+              onCreated={(id) => void finish(id)}
+            />
+          )}
+        </div>
+      </div>
+      {/* Always in reach: the checklist is longer than a laptop screen. */}
+      <div className="shrink-0 border-t border-border bg-background">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between px-6 py-3">
+          <Button
+            variant="ghost"
+            className="-ml-2.5 text-muted-foreground"
+            onClick={() => void finish()}
+          >
             Skip setup
           </Button>
           {step < 2 ? (
@@ -193,7 +208,7 @@ export function SetupPage() {
                   ? "Continue anyway"
                   : step === 1 || ready
                     ? "Continue"
-                    : "Waiting for a provider…"}{" "}
+                    : "Waiting for an agent…"}{" "}
               {waitingForSdk ? <Loader2 className="animate-spin" /> : <ArrowRight />}
             </Button>
           ) : (

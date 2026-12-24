@@ -33,13 +33,13 @@ export function ProjectMode({ project }: { project: Project }) {
               className={cn(
                 "flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                 active
-                  ? "bg-primary text-primary-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-xs dark:bg-accent"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               <Icon aria-hidden className="hidden size-4 shrink-0 @[22rem]:block" />
               {mode.label}
-              {active && <Check aria-hidden className="size-3.5 shrink-0" />}
+              {active && <Check aria-hidden className="size-3.5 shrink-0 text-primary" />}
             </button>
           );
         })}

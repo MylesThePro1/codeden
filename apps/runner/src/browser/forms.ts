@@ -3,7 +3,8 @@ import { isAbsolute } from "node:path";
 import type { BrowserSelectedOption, BrowserUploadVia } from "@codeden/contracts";
 import type { FileChooser } from "playwright-core";
 import { CommandError } from "../errors";
-import { type ActionResult, target, withRef } from "./agent";
+import { type ActionResult, act } from "./action";
+import { target, withRef } from "./agent";
 import { indicate } from "./agent-pointer";
 import type { BrowserSession } from "./session";
 
@@ -180,17 +181,20 @@ export async function select(
     const info = await locator.evaluate(readSelect);
     const indexes = pickOptions(ref, info, values);
     await indicate(session, tab.tabId, locator, "select");
-    const result = await session.dialogs.race(tab.tabId, () =>
-      locator.selectOption(indexes.map((index) => ({ index }))),
+    const result = await act(session, tab.tabId, () =>
+      locator.selectOption(
+        indexes.map((index) => ({ index })),
+        { noWaitAfter: true },
+      ),
     );
     // A change handler opened a dialog: the page is paused until it is answered.
     if (result.dialog) return result;
-    const chosen = { selected: chosenOptions(info, indexes), detached: true };
+    const chosen = { ...result, selected: chosenOptions(info, indexes), detached: true };
     // A navigated document has no refs: the ref resolves to nothing at once.
     if ((await locator.count().catch(() => 0)) === 0) return chosen;
     try {
       const timeout = SELECT_READ_BACK_TIMEOUT_MS;
-      return { selected: await locator.evaluate(readSelected, undefined, { timeout }) };
+      return { ...result, selected: await locator.evaluate(readSelected, undefined, { timeout }) };
     } catch {
       // The document went away while it was read (a navigation committing just then).
       return chosen;
@@ -234,15 +238,17 @@ export async function upload(
     if (input) {
       if (files.length > 1 && !input.multiple) throw single(`The file input ${ref}`);
       await indicate(session, tab.tabId, locator, "upload");
-      const result = await session.dialogs.race(tab.tabId, () => locator.setInputFiles(files));
+      const result = await act(session, tab.tabId, () =>
+        locator.setInputFiles(files, { timeout: session.timeoutMs }),
+      );
       return { ...result, via: "input" };
     }
-    const result = await session.dialogs.race(tab.tabId, async () => {
+    const result = await act(session, tab.tabId, async () => {
       await indicate(session, tab.tabId, locator, "click");
       const opened = tab.page.waitForEvent("filechooser", { timeout: FILE_CHOOSER_WAIT_MS });
       // Settled below; a click that fails first must not leave it unhandled.
       opened.catch(() => undefined);
-      await locator.click();
+      await locator.click({ noWaitAfter: true });
       let chooser: FileChooser;
       try {
         chooser = await opened;
@@ -255,8 +261,8 @@ export async function upload(
       if (files.length > 1 && !chooser.isMultiple()) {
         throw single(`The file chooser ${ref} opened`);
       }
-      await chooser.setFiles(files);
+      await chooser.setFiles(files, { timeout: session.timeoutMs });
     });
-    return result.dialog ? result : { via: "chooser" };
+    return result.dialog ? result : { ...result, via: "chooser" };
   });
 }

@@ -1,21 +1,12 @@
-import {
-  Bot,
-  ChartColumnBig,
-  FolderPlus,
-  Inbox,
-  PanelLeftClose,
-  Pin,
-  Plus,
-  Search,
-  X,
-} from "lucide-react";
-import { Hotkey, SectionLabel } from "@/components/common/bits";
+import { Bot, FolderPlus, House, Inbox, PanelLeftClose, Plus, Search, X } from "lucide-react";
+import { SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { splitPinned } from "@/lib/project-order";
 import { useSnapshot } from "@/lib/queries";
+import { formatCombo, shortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
@@ -25,7 +16,10 @@ import { NewSessionAction } from "./new-session-action";
 import { SortableProjectGroup } from "./project-list";
 import { SidebarFooter } from "./sidebar-footer";
 
-/** Sessions appear under their project. The Inbox collects decisions across projects. */
+/**
+ * The way around: start a session, the places that span every project, then each project with its
+ * active sessions, and what is set up once at the foot.
+ */
 export function Sidebar({ width, onClose }: { width: number | string; onClose?: () => void }) {
   const { data } = useSnapshot();
   const density = useLayoutStore((s) => s.density);
@@ -45,8 +39,8 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
       className="flex h-full shrink-0 flex-col bg-sidebar text-sidebar-foreground"
     >
       <div className="flex h-[var(--page-bar)] shrink-0 items-center gap-2 pr-2 pl-4">
-        <Logo className="size-[22px]" />
-        <span className="text-base font-semibold tracking-tight">CodeDen</span>
+        <Logo className="size-6" />
+        <span className="text-[15px] font-semibold tracking-tight">CodeDen</span>
         {onClose ? (
           <Button
             variant="ghost"
@@ -75,26 +69,14 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         )}
       </div>
 
-      <div className="space-y-2 px-3 pb-2">
+      <div className="px-3 pb-2">
         <NewSessionAction />
-        <button
-          type="button"
-          onClick={() => openPalette(true)}
-          className="flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-background/40 px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors hover:border-input hover:text-foreground pointer-coarse:h-11"
-        >
-          <Search className="size-3.5" />
-          <span>Search or run…</span>
-          <Hotkey keys="Ctrl K" className="ml-auto" />
-        </button>
       </div>
 
-      <nav className="flex flex-col gap-px px-3">
+      <nav aria-label="Main" className="flex flex-col gap-px px-3">
         <NavRow href="/" link={{ to: "/" }}>
-          <span className="flex size-4 items-center justify-center rounded-[5px] bg-primary/15 text-primary">
-            <Bot className="size-3" />
-          </span>
-          <span className="flex-1 font-medium">Orchestrator</span>
-          {orchestrator && <StatusDot status={orchestrator.status} />}
+          <House className="size-4 text-muted-foreground" />
+          <span className="flex-1">Home</span>
         </NavRow>
         <NavRow href="/inbox" link={{ to: "/inbox" }}>
           <Inbox className="size-4 text-muted-foreground" />
@@ -102,20 +84,28 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           {inbox.length > 0 && (
             <span
               className={cn(
-                "flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-3xs font-semibold tabular-nums",
-                urgent
-                  ? "bg-status-waiting/15 text-status-waiting"
-                  : "bg-sidebar-accent text-sidebar-foreground",
+                "text-xs tabular-nums",
+                urgent ? "font-semibold text-status-waiting" : "text-muted-foreground",
               )}
             >
               {inbox.length}
             </span>
           )}
         </NavRow>
-        <NavRow href="/reports" link={{ to: "/reports" }}>
-          <ChartColumnBig className="size-4 text-muted-foreground" />
-          <span className="flex-1">Usage</span>
+        <NavRow href="/orchestrator" link={{ to: "/orchestrator" }}>
+          <Bot className="size-4 text-muted-foreground" />
+          <span className="flex-1">Orchestrator</span>
+          {orchestrator && ["running", "waiting"].includes(orchestrator.status) && (
+            <StatusDot status={orchestrator.status} />
+          )}
         </NavRow>
+        <button type="button" onClick={() => openPalette(true)} className={rowBase}>
+          <Search className="size-4 text-muted-foreground" />
+          <span className="flex-1 text-left">Search</span>
+          <span className="text-xs text-muted-foreground pointer-coarse:hidden">
+            {formatCombo(shortcut("palette").combo)}
+          </span>
+        </button>
       </nav>
 
       {/*
@@ -125,13 +115,12 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
       */}
       <ScrollArea
         data-testid="sidebar-projects"
-        className="mt-3 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
+        className="mt-4 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
       >
-        <div className="flex min-w-0 flex-col gap-1 px-3 pb-3">
+        <div className="flex min-w-0 flex-col gap-0.5 px-3 pb-3">
           {pinned.length > 0 && (
-            <section aria-label="Pinned projects" className="flex flex-col gap-1">
-              <div className="flex h-7 items-center gap-1.5 pt-1 pl-2">
-                <Pin className="size-3 text-muted-foreground/70" />
+            <section aria-label="Pinned projects" className="flex flex-col gap-0.5">
+              <div className="flex h-7 items-center pl-2.5">
                 <SectionLabel>Pinned</SectionLabel>
               </div>
               <SortableProjectGroup
@@ -141,8 +130,8 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               />
             </section>
           )}
-          <section aria-label="Projects" className="flex flex-col gap-1">
-            <div className={cn("flex h-7 items-center pl-2", pinned.length > 0 && "mt-2")}>
+          <section aria-label="Projects" className="flex flex-col gap-0.5">
+            <div className={cn("flex h-7 items-center pr-1 pl-2.5", pinned.length > 0 && "mt-3")}>
               <SectionLabel>Projects</SectionLabel>
               <Tooltip>
                 <TooltipTrigger asChild>

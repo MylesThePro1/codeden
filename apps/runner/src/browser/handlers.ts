@@ -8,6 +8,8 @@ import * as agent from "./agent";
 import * as forms from "./forms";
 import type { BrowserManager } from "./manager";
 import * as pointer from "./pointer";
+import { screenshot } from "./screenshot";
+import { find, snapshot } from "./snapshot";
 
 export type BrowserCommandName = Extract<RunnerCommandName, `browser.${string}`>;
 export type BrowserCommand = RunnerCommandOf<BrowserCommandName>;
@@ -50,19 +52,20 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
       const session = await manager.handoff(c.sessionId, c.tabs, c.cookies);
       return { tabs: session.listTabs() };
     },
-    "browser.navigate": (c) => manager.get(c.sessionId).navigate(c.url, c.tabId),
+    "browser.navigate": (c) => agent.navigate(manager.get(c.sessionId), c.url, c.tabId),
     "browser.close": async (c) => {
       await manager.closeSession(c.sessionId);
       return {};
     },
-    "browser.history": async (c) => ({
-      url: await manager.get(c.sessionId).history(c.action, c.tabId),
-    }),
+    "browser.history": (c) => agent.history(manager.get(c.sessionId), c.action, c.tabId),
     "browser.tabs.list": async (c) => {
       const session = manager.get(c.sessionId);
       return { tabs: session.listTabs(), engine: session.engine, dialogs: session.dialogs.list() };
     },
-    "browser.tabs.open": async (c) => ({ tab: await manager.get(c.sessionId).openTab(c.url) }),
+    "browser.tabs.open": async (c) => {
+      const session = manager.get(c.sessionId);
+      return c.url ? agent.openInNewTab(session, c.url) : { tab: await session.openTab() };
+    },
     "browser.tabs.close": async (c) => {
       await manager.get(c.sessionId).closeTab(c.tabId);
       return {};
@@ -96,14 +99,14 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
       await manager.get(c.sessionId).dispatchInput(c.input);
       return {};
     },
-    "browser.devServer": async (c) => ({
-      tab: await manager.openDevServer(c.sessionId, c.port, c.path),
-    }),
-    "browser.snapshot": (c) => agent.snapshot(manager.get(c.sessionId), c.tabId),
+    "browser.devServer": (c) => manager.openDevServer(c.sessionId, c.port, c.path),
+    "browser.snapshot": (c) => snapshot(manager.get(c.sessionId), c),
+    "browser.find": (c) => find(manager.get(c.sessionId), c),
     "browser.click": (c) => {
       const opts = { tabId: c.tabId, button: c.button, doubleClick: c.doubleClick };
       return agent.click(manager.get(c.sessionId), c.ref, opts);
     },
+    "browser.hover": (c) => agent.hover(manager.get(c.sessionId), c.ref, c.tabId),
     "browser.type": (c) => {
       const opts = { tabId: c.tabId, submit: c.submit };
       return agent.type(manager.get(c.sessionId), c.ref, c.text, opts);
@@ -114,15 +117,16 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
     "browser.select": (c) => forms.select(manager.get(c.sessionId), c.ref, c.values, c.tabId),
     "browser.upload": (c) => forms.upload(manager.get(c.sessionId), c.ref, c.paths, c.tabId),
     "browser.screenshot": (c) =>
-      agent.screenshot(manager.get(c.sessionId), c.path, {
+      screenshot(manager.get(c.sessionId), c.path, {
         tabId: c.tabId,
         fullPage: c.fullPage,
         ref: c.ref,
+        previewHeight: c.previewHeight,
       }),
     "browser.logs": async (c) => {
       const { logs } = manager.get(c.sessionId);
       const kind = c.kind ?? "all";
-      const query = { tabId: c.tabId, since: c.since, limit: c.limit };
+      const query = { tabId: c.tabId, since: c.since, limit: c.limit, level: c.level };
       return {
         console: kind === "network" ? [] : logs.consoleEntries(query),
         network: kind === "console" ? [] : logs.networkEntries(query),
@@ -131,9 +135,8 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
     "browser.evaluate": (c) =>
       agent.evaluate(manager.get(c.sessionId), c.expression, manager.evaluateGuard, c.tabId),
     "browser.wait": async (c) => ({ matched: await agent.wait(manager.get(c.sessionId), c) }),
-    "browser.dialog": async ({ name: _name, sessionId, ...answer }) => ({
-      dialog: await agent.answerDialog(manager.get(sessionId), answer),
-    }),
+    "browser.dialog": ({ name: _name, sessionId, ...answer }) =>
+      agent.answerDialog(manager.get(sessionId), answer),
   };
 
   return {

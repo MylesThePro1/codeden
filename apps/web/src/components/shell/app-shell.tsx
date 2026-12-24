@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { useBrowserAutoOpen } from "@/components/workbench/browser-auto-open";
 import { RightPanel } from "@/components/workbench/right-panel";
 import { TerminalDrawer } from "@/components/workbench/terminal-drawer";
+import { useRememberProject } from "@/lib/active-project";
 import { useSession, useSnapshot } from "@/lib/queries";
 import { hasRightPanel } from "@/lib/session-workspace";
 import { useViewport } from "@/lib/viewport";
@@ -31,7 +32,7 @@ export function useCurrentSessionId(): string | undefined {
   const orchestrator = useRoleSession("orchestrator", null);
   const pm = useRoleSession("pm", params.projectId ?? null);
   if (params.sessionId) return params.sessionId;
-  if (pathname === "/") return orchestrator?.id;
+  if (pathname === "/orchestrator") return orchestrator?.id;
   if (params.projectId && pathname.endsWith("/pm")) return pm?.id;
   return undefined;
 }
@@ -61,6 +62,7 @@ export function AppShell() {
   const hasWorkbench = hasRightPanel(useSession(sessionId));
   useGlobalShortcuts();
   useFirstRunRedirect();
+  useRememberProject();
   const focused = layout.focusMode && !viewport.drawerNav;
   const inlineSidebar = !viewport.drawerNav && !focused;
   const collapsed = viewport.railNav || layout.sidebarCollapsed;

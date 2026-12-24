@@ -1,7 +1,7 @@
 import { type BrowserTab, MAX_FOCUS_TYPE_CHARS } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, ToolError } from "../define";
-import { dialogNote, withDialogNote } from "./browser-dialog";
+import { actionReply, tabText } from "./browser-result";
 
 /**
  * Agent browser tools (§12.2): agents drive the same session browser the user watches in the
@@ -20,16 +20,15 @@ export const ref = z
   .regex(/^(f\d+)?e\d+$/, "An element ref from browser_snapshot, e.g. e12")
   .describe("Element ref from the latest browser_snapshot, e.g. e12");
 
-function tabLine(tabs: BrowserTab[]): string {
-  return tabs
-    .map((t) => `${t.active ? "*" : " "} ${t.tabId} ${t.title || "(untitled)"} - ${t.url}`)
-    .join("\n");
+/** One line per tab, `*` marking the active one. */
+export function tabLines(tabs: BrowserTab[]): string {
+  return tabs.map((t) => `${t.active ? "*" : " "} ${tabText(t)}`).join("\n");
 }
 
 export const browserNavigate = defineTool({
   name: "browser_navigate",
   description:
-    "Open a URL in your session's browser (the same browser the user sees in CodeDen's browser panel). Opens the browser on first use. Bare host:port gets http://. Follow with browser_snapshot to read the page.",
+    "Open a URL in your session's browser (the same browser the user sees in CodeDen's browser panel). Opens the browser on first use. Bare host:port gets http://. Files on disk (file://) are refused: serve them over HTTP. Returns once the page has settled; follow with browser_snapshot to read it.",
   roles: ["agent"],
   scope: "session",
   input: z.object({ url: z.string().min(1).max(8_000), tabId }),
@@ -37,35 +36,17 @@ export const browserNavigate = defineTool({
     const result = await services.browser.agentNavigate(sessionId, input.url, input.tabId);
     const { tabs } = await services.browser.tabs(sessionId);
     const status = result.status ? ` (HTTP ${result.status})` : "";
-    return `Navigated to ${result.url ?? input.url}${status}.\nTabs:\n${tabLine(tabs)}`;
-  },
-});
-
-export const browserSnapshot = defineTool({
-  name: "browser_snapshot",
-  description:
-    "Accessibility snapshot of the page as YAML, with element refs (e12) to use in browser_click, browser_type, browser_select and browser_upload. Take a new snapshot after the page changes.",
-  roles: ["agent"],
-  scope: "session",
-  input: z.object({ tabId }),
-  handler: async (input, { services, sessionId }) => {
-    const snap = await services.browser.agentCommand({
-      name: "browser.snapshot",
-      sessionId,
-      tabId: input.tabId,
-    });
-    const head = `Tab ${snap.tabId}: ${snap.title} - ${snap.url}`;
-    // The page is paused under a dialog: there is nothing else to read until it is answered.
-    if (snap.dialog) return `${head}\n\n${dialogNote(snap.dialog)}`;
-    const note = snap.truncated ? "\n(snapshot truncated)" : "";
-    return `${head}\n\n${snap.snapshot}${note}`;
+    return actionReply(
+      `Navigated to ${result.url ?? input.url}${status}.\nTabs:\n${tabLines(tabs)}`,
+      result,
+    );
   },
 });
 
 export const browserClick = defineTool({
   name: "browser_click",
   description:
-    "Click an element by its ref from browser_snapshot. For things without a useful ref (canvas, map, drag handle), click at screenshot coordinates with browser_mouse. To pick an option of a <select> menu (a combobox, or a listbox, in the snapshot) use browser_select, and to upload files (a file input, or a button or drop zone that opens a file chooser) use browser_upload: their popups can't be clicked.",
+    "Click an element by its ref from browser_snapshot. Returns once the page has settled, with what changed besides its content (address, new tabs, errors). For things without a useful ref (canvas, map, drag handle), click at screenshot coordinates with browser_mouse. To pick an option of a <select> menu (a combobox, or a listbox, in the snapshot) use browser_select, and to upload files (a file input, or a button or drop zone that opens a file chooser) use browser_upload: their popups can't be clicked.",
   roles: ["agent"],
   scope: "session",
   input: z.object({
@@ -75,12 +56,12 @@ export const browserClick = defineTool({
     tabId,
   }),
   handler: async (input, { services, sessionId }) => {
-    const { dialog } = await services.browser.agentCommand({
+    const result = await services.browser.agentCommand({
       name: "browser.click",
       sessionId,
       ...input,
     });
-    return withDialogNote(`Clicked ${input.ref}.`, dialog);
+    return actionReply(`Clicked ${input.ref}.`, result);
   },
 });
 
@@ -101,13 +82,13 @@ export const browserType = defineTool({
       path: ["text"],
     }),
   handler: async (input, { services, sessionId }) => {
-    const { dialog } = await services.browser.agentCommand({
+    const result = await services.browser.agentCommand({
       name: "browser.type",
       sessionId,
       ...input,
     });
     const where = input.ref ? `into ${input.ref}` : "at the focused element";
-    return withDialogNote(`Typed ${where}${input.submit ? " and pressed Enter" : ""}.`, dialog);
+    return actionReply(`Typed ${where}${input.submit ? " and pressed Enter" : ""}.`, result);
   },
 });
 
@@ -118,58 +99,23 @@ export const browserPress = defineTool({
   scope: "session",
   input: z.object({ key: z.string().min(1).max(60), tabId }),
   handler: async (input, { services, sessionId }) => {
-    const { dialog } = await services.browser.agentCommand({
+    const result = await services.browser.agentCommand({
       name: "browser.press",
       sessionId,
       ...input,
     });
-    return withDialogNote(`Pressed ${input.key}.`, dialog);
+    return actionReply(`Pressed ${input.key}.`, result);
   },
 });
 
-export const browserLogs = defineTool({
-  name: "browser_logs",
-  description:
-    "Console messages (including page errors) and network requests captured in your browser. Pass `since` (the last id you saw) to get only new entries.",
-  roles: ["agent"],
-  scope: "session",
-  input: z.object({
-    kind: z.enum(["console", "network", "all"]).optional(),
-    since: z.int().nonnegative().optional(),
-    limit: z.int().min(1).max(500).optional(),
-    tabId,
-  }),
-  handler: async (input, { services, sessionId }) => {
-    // Reads captured buffers only: not shown as the agent acting on the page.
-    const logs = await services.browser.command({
-      name: "browser.logs",
-      sessionId,
-      ...input,
-      limit: input.limit ?? 100,
-    });
-    const lines: string[] = [];
-    if (input.kind !== "network") {
-      lines.push(`Console (${logs.console.length}):`);
-      for (const e of logs.console) {
-        const where = e.url ? ` (${e.url}${e.line !== undefined ? `:${e.line}` : ""})` : "";
-        lines.push(`#${e.id} [${e.level}] ${e.text}${where}`);
-      }
-    }
-    if (input.kind !== "console") {
-      lines.push(`Network (${logs.network.length}):`);
-      for (const e of logs.network) {
-        const result = e.failure ?? (e.status === null ? "pending" : String(e.status));
-        lines.push(`#${e.id} ${e.method} ${e.url} -> ${result} (${e.resourceType})`);
-      }
-    }
-    return lines.join("\n");
-  },
-});
+const WAIT_TIMED_OUT = "Timed out before it matched.";
+/** Whether a browser_wait result says that it gave up. */
+export const waitTimedOut = (result: string) => result === WAIT_TIMED_OUT;
 
 export const browserWait = defineTool({
   name: "browser_wait",
   description:
-    "Wait until a CSS selector is visible, some text appears, or the network is idle (pass exactly one).",
+    "Wait until a CSS selector is visible, some text appears, or the network is idle (pass exactly one). Browser actions already wait for the page to settle, so use this for something slower.",
   roles: ["agent"],
   scope: "session",
   input: z
@@ -189,7 +135,7 @@ export const browserWait = defineTool({
       sessionId,
       ...input,
     });
-    return matched ? "Matched." : "Timed out before it matched.";
+    return matched ? "Matched." : WAIT_TIMED_OUT;
   },
 });
 
@@ -234,7 +180,14 @@ export const browserOpenDevServer = defineTool({
       }
       port = servers[0]?.port as number;
     }
-    const { tab } = await services.browser.agentOpenDevServer(sessionId, port, input.path);
-    return `Opened ${tab.url} in tab ${tab.tabId}. Use browser_snapshot to read it.`;
+    const { tab, ...result } = await services.browser.agentOpenDevServer(
+      sessionId,
+      port,
+      input.path,
+    );
+    return actionReply(
+      `Opened ${tab.url} in tab ${tab.tabId}. Use browser_snapshot to read it.`,
+      result,
+    );
   },
 });

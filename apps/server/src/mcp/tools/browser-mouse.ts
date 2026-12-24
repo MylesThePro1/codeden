@@ -6,7 +6,7 @@ import {
 } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool } from "../define";
-import { withDialogNote } from "./browser-dialog";
+import { actionReply } from "./browser-result";
 
 /**
  * `browser_mouse` (§12.2, computer use step 1): act at pixel coordinates in the session's
@@ -61,12 +61,12 @@ export const browserMouse = defineTool({
     })
     .superRefine(checkBrowserMouse),
   handler: async (input, { services, sessionId }) => {
-    const { dialog } = await services.browser.agentCommand({
+    const result = await services.browser.agentCommand({
       name: "browser.mouse",
       sessionId,
       ...input,
     });
-    return withDialogNote(describeAction(input), dialog);
+    return actionReply(describeAction(input), result);
   },
 });
 

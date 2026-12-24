@@ -28,14 +28,7 @@ import { MODE_LABEL, MODES } from "./meta";
 
 export function ExperimentalBadge({ className }: { className?: string }) {
   return (
-    <span
-      className={cn(
-        "rounded-full border border-primary/30 px-1.5 py-px text-3xs font-normal text-primary",
-        className,
-      )}
-    >
-      experimental
-    </span>
+    <span className={cn("text-xs font-normal text-muted-foreground", className)}>Experimental</span>
   );
 }
 
@@ -181,7 +174,7 @@ export function AutonomyDialog({
                       <Link
                         to="/projects/$projectId/vision"
                         params={{ projectId: project.id }}
-                        className="text-primary hover:underline"
+                        className="link"
                       >
                         Write the vision →
                       </Link>

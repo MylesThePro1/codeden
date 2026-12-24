@@ -7,6 +7,7 @@ export type ShortcutId =
   | "rightPanel"
   | "terminal"
   | "inbox"
+  | "home"
   | "orchestrator"
   | "settings"
   | "theme"
@@ -36,17 +37,18 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "help", combo: "shift+?", label: "Keyboard shortcuts", group: "General" },
   { id: "theme", combo: "mod+shift+l", label: "Toggle light / dark", group: "General" },
   { id: "settings", combo: "mod+,", label: "Settings", group: "General" },
+  { id: "home", combo: "alt+h", label: "Go home", group: "Navigation" },
   { id: "orchestrator", combo: "alt+o", label: "Go to orchestrator", group: "Navigation" },
   { id: "inbox", combo: "alt+i", label: "Go to inbox", group: "Navigation" },
   { id: "focusMode", combo: "alt+shift+f", label: "Toggle focus mode", group: "Panels" },
   { id: "sidebar", combo: "mod+b", label: "Toggle sidebar", group: "Panels" },
   { id: "rightPanel", combo: "mod+\\", label: "Toggle right panel", group: "Panels" },
   { id: "terminal", combo: "mod+j", label: "Toggle terminal drawer", group: "Panels" },
-  { id: "tab1", combo: "alt+1", label: "Diff tab", group: "Panels" },
+  { id: "tab1", combo: "alt+1", label: "Changes tab", group: "Panels" },
   { id: "tab2", combo: "alt+2", label: "Files tab", group: "Panels" },
   { id: "tab3", combo: "alt+3", label: "Browser tab", group: "Panels" },
   { id: "tab4", combo: "alt+4", label: "Terminal tab", group: "Panels" },
-  { id: "tab5", combo: "alt+5", label: "Issue / PR tab", group: "Panels" },
+  { id: "tab5", combo: "alt+5", label: "GitHub tab", group: "Panels" },
   { id: "tab6", combo: "alt+6", label: "Details tab", group: "Panels" },
   { id: "focusComposer", combo: "/", label: "Focus the composer", group: "Composer" },
   { id: "send", combo: "enter", label: "Send (queue while running)", group: "Composer" },

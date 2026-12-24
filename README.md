@@ -57,7 +57,7 @@ The project manager uses your vision to answer routine questions and records its
 Both modes are **experimental**. Start with a test repository.
 
 1. Sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login` and open your GitHub project in CodeDen.
-2. Write the project's goals under **Vision**. Both modes need this before they can start.
+2. Write the project's goals under **Instructions → Vision**. Both modes need this before they can start.
 3. In the project header, choose **Software factory** or **Dark factory**. Set a daily budget, limit how many agents work at once and choose which files to protect.
 
 Projects start in **Assisted** mode. Once a factory is running, you can stop it with the **Kill switch**.

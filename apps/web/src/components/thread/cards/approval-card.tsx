@@ -96,7 +96,7 @@ function ActionApprovalCard({
         {item.reason && <p className="text-sm leading-relaxed text-foreground/85">{item.reason}</p>}
         {item.command && (
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
-            <span className="text-primary/80 select-none">$ </span>
+            <span className="text-muted-foreground select-none">$ </span>
             {item.command}
           </pre>
         )}
@@ -109,7 +109,7 @@ function ActionApprovalCard({
             href={item.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="block truncate font-mono text-[12px] text-primary underline-offset-2 hover:underline"
+            className="block truncate font-mono text-[12px] link"
           >
             {item.url}
           </a>
@@ -147,7 +147,7 @@ function ActionApprovalCard({
             </Button>
           )}
           {!compact && item.cwd && (
-            <span className="ml-auto truncate font-mono text-3xs text-muted-foreground/70">
+            <span className="ml-auto truncate font-mono text-3xs text-muted-foreground">
               {item.cwd}
             </span>
           )}

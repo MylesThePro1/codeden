@@ -36,6 +36,9 @@ interface LayoutState {
   drawerOpen: boolean;
   drawerHeight: number;
   expandedProjects: Record<string, boolean>;
+  /** The project whose pages or sessions were open last: where a new session starts. */
+  lastProjectId: string | null;
+  setLastProject: (id: string) => void;
   /** The System usage strip at the foot of the right panel. */
   systemUsageVisible: boolean;
   /**
@@ -80,6 +83,10 @@ export const useLayoutStore = create<LayoutState>()(
       drawerOpen: false,
       drawerHeight: DRAWER.default,
       expandedProjects: { "p-storefront": true, "p-billing": true },
+      lastProjectId: null,
+      setLastProject: (lastProjectId) => {
+        if (get().lastProjectId !== lastProjectId) set({ lastProjectId });
+      },
       systemUsageVisible: true,
       rightSlideIn: false,
       browserShownFor: [],

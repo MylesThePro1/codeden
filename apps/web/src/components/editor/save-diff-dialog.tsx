@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { useResolvedTheme } from "@/stores/theme";
 
 /** Diff preview before overwriting a native file (§12.4): a backup is written first. */
@@ -44,6 +45,7 @@ export function SaveDiffDialog({
             newFile={{ name, contents: after }}
             options={{
               theme: { dark: "pierre-dark", light: "pierre-light" },
+              unsafeCSS: DIFF_SURFACE_CSS,
               themeType: theme,
               diffStyle: "unified",
               overflow: "wrap",

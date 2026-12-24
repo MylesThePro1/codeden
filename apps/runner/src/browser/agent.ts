@@ -1,20 +1,16 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute } from "node:path";
 import {
   type BrowserDialog,
+  type BrowserPageChanges,
+  type BrowserTab,
   MAX_FOCUS_TYPE_CHARS,
-  SCREENSHOT_INLINE_MAX_BYTES,
 } from "@codeden/contracts";
 import type { Locator, Page } from "playwright-core";
 import { CommandError } from "../errors";
-import { clearPointer, indicate } from "./agent-pointer";
-import { pngSize } from "./images";
+import { type ActionResult, act } from "./action";
+import { indicate } from "./agent-pointer";
+import { failureReason, isTimeout } from "./failure";
 import type { BrowserSession } from "./session";
-
-/** An action's result: the dialog it opened, which now waits for an answer. */
-export interface ActionResult {
-  dialog?: BrowserDialog;
-}
+import { normalizeUrl } from "./urls";
 
 /**
  * The tab an agent command acts on, refused while a dialog pauses its page: the page can't
@@ -41,46 +37,13 @@ export const DEFAULT_EVALUATE_GUARD: EvaluateGuard = {
   maxResultChars: 20_000,
 };
 
-const MAX_SNAPSHOT_CHARS = 200_000;
 const REF = /^(f\d+)?e\d+$/;
-
-export interface SnapshotResult {
-  tabId: string;
-  url: string;
-  title: string;
-  snapshot: string;
-  truncated: boolean;
-  dialog?: BrowserDialog;
-}
-
-/**
- * Accessibility snapshot of a tab in YAML, with `[ref=eN]` element refs that stay stable
- * for unchanged elements across snapshots. Refs resolve against the latest snapshot. While a
- * dialog pauses the page there is no snapshot, only the dialog.
- */
-export async function snapshot(session: BrowserSession, tabId?: string): Promise<SnapshotResult> {
-  const id = session.tabId(tabId);
-  const page = session.page(id);
-  const dialog = session.dialogs.get(id);
-  if (dialog) {
-    const title = session.listTabs().find((t) => t.tabId === id)?.title ?? "";
-    return { tabId: id, url: page.url(), title, snapshot: "", truncated: false, dialog };
-  }
-  const text = await page.ariaSnapshot({ mode: "ai" });
-  const truncated = text.length > MAX_SNAPSHOT_CHARS;
-  return {
-    tabId: id,
-    url: page.url(),
-    title: await page.title(),
-    snapshot: truncated ? `${text.slice(0, MAX_SNAPSHOT_CHARS)}\n# ... truncated` : text,
-    truncated,
-  };
-}
 
 /**
  * Run an action on the element behind a snapshot ref. Fails fast when the ref is not in the
- * latest snapshot instead of waiting for the action timeout. A `CommandError` the action throws
- * (its own checks) is passed on as it is.
+ * latest snapshot instead of waiting for the action timeout, and otherwise says why the action
+ * failed (`failureReason`). A `CommandError` the action throws (its own checks) is passed on as
+ * it is.
  */
 export async function withRef<T>(
   page: Page,
@@ -89,15 +52,23 @@ export async function withRef<T>(
 ): Promise<T> {
   if (!REF.test(ref)) throw new CommandError("invalid_ref", `Not an element ref: ${ref}`);
   const locator = page.getByRef(ref);
+  const started = performance.now();
   try {
-    if ((await locator.count()) === 0) throw new Error("no such element");
+    if ((await locator.count()) === 0) {
+      throw new CommandError(
+        "stale_ref",
+        `${ref} is not on the page now. Take a new browser_snapshot and use a ref from it.`,
+      );
+    }
     return await action(locator);
   } catch (error) {
     if (error instanceof CommandError) throw error;
-    const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    const after = isTimeout(error)
+      ? ` after ${Math.round((performance.now() - started) / 1000)} s`
+      : "";
     throw new CommandError(
       "action_failed",
-      `Action on ${ref} failed: ${message}. Take a new snapshot if the page changed.`,
+      `Action on ${ref} failed${after}: ${failureReason(error)}.`,
     );
   }
 }
@@ -108,11 +79,27 @@ export async function click(
   opts: { tabId?: string; button?: "left" | "middle" | "right"; doubleClick?: boolean } = {},
 ): Promise<ActionResult> {
   const { tabId, page } = target(session, opts.tabId);
-  const options = opts.button ? { button: opts.button } : {};
-  return session.dialogs.race(tabId, () =>
+  // `act` waits for the page itself: a slow navigation must not read as a click that failed.
+  const options = { noWaitAfter: true, ...(opts.button ? { button: opts.button } : {}) };
+  return act(session, tabId, () =>
     withRef(page, ref, async (locator) => {
       await indicate(session, tabId, locator, "click");
       return opts.doubleClick ? locator.dblclick(options) : locator.click(options);
+    }),
+  );
+}
+
+/** Move the pointer onto an element and leave it there. */
+export async function hover(
+  session: BrowserSession,
+  ref: string,
+  tabId?: string,
+): Promise<ActionResult> {
+  const tab = target(session, tabId);
+  return act(session, tab.tabId, () =>
+    withRef(tab.page, ref, async (locator) => {
+      await indicate(session, tab.tabId, locator, "hover");
+      await locator.hover();
     }),
   );
 }
@@ -136,22 +123,24 @@ export async function type(
         `Without a ref, type at most ${MAX_FOCUS_TYPE_CHARS} characters`,
       );
     }
-    return session.dialogs.race(tabId, async () => {
+    return act(session, tabId, async () => {
       try {
         await indicate(session, tabId, page.locator(":focus").first(), "type");
         await page.keyboard.type(text);
         if (opts.submit) await page.keyboard.press("Enter");
       } catch (error) {
-        const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
-        throw new CommandError("action_failed", `Typing at the focused element failed: ${message}`);
+        throw new CommandError(
+          "action_failed",
+          `Typing at the focused element failed: ${failureReason(error)}`,
+        );
       }
     });
   }
-  return session.dialogs.race(tabId, () =>
+  return act(session, tabId, () =>
     withRef(page, ref, async (locator) => {
       await indicate(session, tabId, locator, "type");
       await locator.fill(text);
-      if (opts.submit) await locator.press("Enter");
+      if (opts.submit) await locator.press("Enter", { noWaitAfter: true });
     }),
   );
 }
@@ -163,75 +152,99 @@ export async function press(
   tabId?: string,
 ): Promise<ActionResult> {
   const tab = target(session, tabId);
-  return session.dialogs.race(tab.tabId, async () => {
+  return act(session, tab.tabId, async () => {
     try {
       await indicate(session, tab.tabId, tab.page.locator(":focus").first(), "press");
       await tab.page.keyboard.press(key);
     } catch (error) {
-      throw new CommandError("action_failed", `Could not press ${key}: ${String(error)}`);
+      throw new CommandError("action_failed", `Could not press ${key}: ${failureReason(error)}`);
     }
   });
-}
-
-/** `browser.dialog`: answer dialog `dialogId`, and only that one (`no_dialog` once it closed). */
-export function answerDialog(
-  session: BrowserSession,
-  answer: { dialogId: string; accept: boolean; promptText?: string; by?: "agent" | "viewer" },
-): Promise<BrowserDialog> {
-  return session.dialogs.answer(answer.dialogId, {
-    accept: answer.accept,
-    promptText: answer.promptText,
-    by: answer.by ?? "agent",
-  });
-}
-
-export interface ScreenshotResult {
-  /** Where it was written, when a path was given. */
-  path?: string;
-  /** The PNG as base64, when no path was given. */
-  data?: string;
-  width: number;
-  height: number;
-  bytes: number;
 }
 
 /**
- * PNG of the viewport, the full page, or one element (`ref`): written to an absolute `path`, or
- * without one returned as base64 `data` (a server that doesn't share this disk, at most
- * `SCREENSHOT_INLINE_MAX_BYTES`). The viewport is whatever the panel sized it to; images are in
- * CSS pixels (`scale: "css"`), so a HiDPI viewer doesn't double what the agent gets back.
+ * `browser.dialog`: answer dialog `dialogId`, and only that one (`no_dialog` once it closed). An
+ * agent then hears what the page did with the answer: what changed, and the `next` dialog if it
+ * opened one.
  */
-export async function screenshot(
+export async function answerDialog(
   session: BrowserSession,
-  path: string | undefined,
-  opts: { tabId?: string; fullPage?: boolean; ref?: string } = {},
-): Promise<ScreenshotResult> {
-  if (path !== undefined && !isAbsolute(path)) {
-    throw new CommandError("invalid_path", "Screenshot path must be absolute");
-  }
-  if (path !== undefined && extname(path).toLowerCase() !== ".png") {
-    throw new CommandError("invalid_path", "Screenshot path must end in .png");
-  }
-  const { page, tabId } = target(session, opts.tabId);
-  await clearPointer(session, tabId);
-  const ref = opts.ref;
-  const buffer = ref
-    ? await withRef(page, ref, (locator) => locator.screenshot({ type: "png", scale: "css" }))
-    : await page.screenshot({ type: "png", scale: "css", fullPage: opts.fullPage ?? false });
-  const size = pngSize(buffer);
-  if (!size) throw new CommandError("action_failed", "Screenshot is not a valid PNG");
-  if (path === undefined) {
-    if (buffer.length > SCREENSHOT_INLINE_MAX_BYTES) {
-      throw new CommandError(
-        "too_large",
-        "The screenshot is too large to send; take a viewport or element screenshot instead",
-      );
-    }
-    return { data: buffer.toString("base64"), ...size, bytes: buffer.length };
-  }
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, buffer);
-  return { path, ...size, bytes: buffer.length };
+  answer: { dialogId: string; accept: boolean; promptText?: string; by?: "agent" | "viewer" },
+): Promise<{ dialog: BrowserDialog; next?: BrowserDialog; changes?: BrowserPageChanges }> {
+  const by = answer.by ?? "agent";
+  const reply = () =>
+    session.dialogs.answer(answer.dialogId, {
+      accept: answer.accept,
+      promptText: answer.promptText,
+      by,
+    });
+  const open = session.dialogs.list().find((d) => d.dialogId === answer.dialogId);
+  // A person in the panel sees what happens next; a dialog that is gone fails in `answer`.
+  if (by === "viewer" || !open) return { dialog: await reply() };
+  const { dialog: next, changes } = await act(session, open.tabId, reply);
+  return { dialog: open, ...(next ? { next } : {}), ...(changes ? { changes } : {}) };
+}
+
+/**
+ * Run a navigation on `tabId` and wait until the new page settled. The caller names the address,
+ * so only the rest of what changed is reported.
+ */
+async function navigating(
+  session: BrowserSession,
+  tabId: string,
+  navigation: () => Promise<unknown>,
+): Promise<ActionResult> {
+  const { dialog, changes } = await act(session, tabId, navigation);
+  const { url: _url, title: _title, ...rest } = changes ?? {};
+  return {
+    ...(dialog ? { dialog } : {}),
+    ...(Object.keys(rest).length > 0 ? { changes: rest } : {}),
+  };
+}
+
+/** `browser.navigate`: open `url` in a tab, or in a new one when the last tab was closed. */
+export async function navigate(
+  session: BrowserSession,
+  url: string,
+  tabId?: string,
+): Promise<ActionResult & { url: string; status: number | null }> {
+  normalizeUrl(url);
+  if (tabId === undefined && session.listTabs().length === 0) await session.openTab();
+  const id = session.tabId(tabId);
+  let status: number | null = null;
+  const result = await navigating(session, id, async () => {
+    ({ status } = await session.navigate(url, id));
+  });
+  return { url: session.tab(id).url, status, ...result };
+}
+
+/** `browser.history`: back, forward, reload or stop. */
+export async function history(
+  session: BrowserSession,
+  action: "back" | "forward" | "reload" | "stop",
+  tabId?: string,
+): Promise<ActionResult & { url: string }> {
+  const id = session.tabId(tabId);
+  if (action === "stop") return { url: await session.stop(id) };
+  const result = await navigating(session, id, () => session.history(action, id));
+  return { url: session.tab(id).url, ...result };
+}
+
+/** Open `url` in a new tab, in front. */
+export async function openInNewTab(
+  session: BrowserSession,
+  url: string,
+): Promise<ActionResult & { tab: BrowserTab }> {
+  // Refused before the tab opens, so a bad address leaves no empty tab behind.
+  normalizeUrl(url);
+  const { tabId } = await session.openTab();
+  const result = await navigate(session, url, tabId);
+  const tab = session.tab(tabId);
+  return {
+    tab,
+    ...(result.dialog ? { dialog: result.dialog } : {}),
+    ...(result.changes ? { changes: result.changes } : {}),
+  };
 }
 
 /**

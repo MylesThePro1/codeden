@@ -3,18 +3,19 @@ import { askUser } from "./ask-user";
 import {
   browserClick,
   browserEvaluate,
-  browserLogs,
   browserNavigate,
   browserOpenDevServer,
   browserPress,
-  browserSnapshot,
   browserType,
   browserWait,
 } from "./browser";
+import { browserBatch } from "./browser-batch";
 import { browserDialog } from "./browser-dialog";
 import { browserMouse } from "./browser-mouse";
+import { browserFind, browserLogs, browserSnapshot } from "./browser-read";
 import { browserScreenshot } from "./browser-screenshot";
 import { browserSelect } from "./browser-select";
+import { browserHover, browserTabs } from "./browser-tabs";
 import { browserUpload } from "./browser-upload";
 import { factoryTools } from "./factory";
 import { finish } from "./finish";
@@ -36,13 +37,17 @@ export const allTools: AnyServerTool[] = [
   finish,
   browserNavigate,
   browserSnapshot,
+  browserFind,
   browserClick,
   browserType,
   browserPress,
+  browserHover,
   browserMouse,
   browserSelect,
   browserUpload,
   browserDialog,
+  browserTabs,
+  browserBatch,
   browserScreenshot,
   browserLogs,
   browserWait,

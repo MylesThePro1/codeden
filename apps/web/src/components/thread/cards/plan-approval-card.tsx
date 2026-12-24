@@ -67,9 +67,7 @@ export function PlanApprovalCard({
     >
       <div className="flex items-center gap-2 border-b border-primary/15 bg-primary/[0.07] px-3.5 py-2">
         <ClipboardCheck className="size-4 text-primary" />
-        <span className="text-2xs font-semibold tracking-wider text-primary uppercase">
-          Plan ready
-        </span>
+        <span className="text-2xs font-semibold text-primary">Plan ready</span>
       </div>
       <div className="space-y-2.5 px-3.5 py-3 wrap-break-word">
         <p className="text-[14px] font-medium">Start implementing this plan?</p>

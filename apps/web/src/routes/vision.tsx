@@ -1,19 +1,19 @@
 import { type ParsedVision, parseVision } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ChevronLeft, FileWarning, ShieldAlert, Target } from "lucide-react";
+import { FileWarning, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { SectionLabel } from "@/components/common/bits";
 import { SaveDiffDialog } from "@/components/editor/save-diff-dialog";
 import { CodeEditor } from "@/components/on-demand";
+import { InstructionsSwitch } from "@/components/project/instructions-switch";
+import { ProjectHeader, SectionBar } from "@/components/project/project-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { factoryKeys, useVision } from "@/lib/factory";
 import { useProject } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-import { PageHeader } from "./page-header";
 
 const SECTIONS: { key: keyof Omit<ParsedVision, "protectedAreas">; label: string }[] = [
   { key: "goals", label: "Goals" },
@@ -43,7 +43,7 @@ function VisionPreview({ parsed, extraPaths }: { parsed: ParsedVision; extraPath
                 />
                 <span className={n ? "" : "text-muted-foreground"}>{s.label}</span>
                 <span className="ml-auto text-3xs text-muted-foreground tabular-nums">
-                  {n || "empty"}
+                  {n || "no bullets yet"}
                 </span>
               </div>
             );
@@ -116,33 +116,31 @@ export function VisionPage({ projectId }: { projectId: string }) {
   });
   const exists = data?.exists ?? false;
   const dirty = draft !== null && (draft !== saved || !exists);
+  if (!project) return null;
 
   return (
     <>
-      <PageHeader
-        icon={<Target />}
-        title={`${project?.name ?? "Project"} vision`}
-        meta={<code className="font-mono">{data?.path ?? project?.visionPath}</code>}
+      <ProjectHeader project={project} section="instructions" />
+      <SectionBar
         actions={
-          <>
-            <Button size="sm" variant="ghost" asChild>
-              <Link to="/projects/$projectId" params={{ projectId }}>
-                <ChevronLeft /> Project
-              </Link>
-            </Button>
-            <Button size="sm" disabled={!dirty} onClick={() => setReview(true)}>
-              {exists ? "Review & save" : "Create vision file"}
-            </Button>
-          </>
+          <Button size="sm" disabled={!dirty} onClick={() => setReview(true)}>
+            {exists ? "Review & save" : "Create the file"}
+          </Button>
         }
-      />
+      >
+        <InstructionsSwitch projectId={projectId} value="vision" />
+        <p className="min-w-0 text-[13px] text-muted-foreground">
+          Where the project is headed. The project manager and the reviewers check work against it.{" "}
+          <code className="font-mono text-xs">{data?.path ?? project.visionPath}</code>
+        </p>
+      </SectionBar>
       {data && !exists && (
-        <div className="flex items-center gap-2 border-b border-status-waiting/25 bg-status-waiting/[0.06] px-5 py-2 text-2xs">
+        <div className="flex items-center gap-2 border-y border-status-waiting/25 bg-status-waiting/[0.06] px-6 py-2 text-xs">
           <FileWarning className="size-3.5 text-status-waiting" />
           No vision file yet. This is the template; edit it and save to create {data.path}.
         </div>
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 border-t border-border">
         <div className="min-w-0 flex-1 border-r border-border" data-testid="vision-editor">
           {draft === null ? (
             <div className="space-y-2 p-6">
@@ -159,11 +157,7 @@ export function VisionPage({ projectId }: { projectId: string }) {
           )}
         </div>
         <aside className="hidden w-80 shrink-0 overflow-y-auto p-5 scroll-thin lg:block">
-          <p className="mb-5 text-[13px] text-muted-foreground">
-            The PM scores every candidate against this file and the reviewer checks changes against
-            it. Keep it short and concrete.
-          </p>
-          <VisionPreview parsed={parsed} extraPaths={project?.factoryLimits.protectedPaths ?? []} />
+          <VisionPreview parsed={parsed} extraPaths={project.factoryLimits.protectedPaths} />
         </aside>
       </div>
       <SaveDiffDialog

@@ -99,7 +99,7 @@ export function QuestionCard({
     <div className="overflow-hidden rounded-xl border border-chart-2/30 bg-card animate-rise">
       <div className="flex items-center gap-2 border-b border-chart-2/15 bg-chart-2/[0.07] px-3.5 py-2">
         <MessageCircleQuestion className="size-4 text-chart-2" />
-        <span className="text-2xs font-semibold tracking-wider text-chart-2 uppercase">
+        <span className="text-2xs font-semibold text-chart-2">
           {item.questions.length > 1 ? `${item.questions.length} questions` : "Question"}
         </span>
       </div>
@@ -148,7 +148,7 @@ export function QuestionCard({
                         </span>
                       )}
                     </span>
-                    <span className="shrink-0 text-3xs text-muted-foreground/60 tabular-nums">
+                    <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
                       {qi === 0 ? oi + 1 : ""}
                     </span>
                   </button>

@@ -322,7 +322,10 @@ export interface CodedenDesktopBrowserApi {
   show(sessionId: string, bounds: NativeBrowserBounds): void;
   /** Hide the session's views: the panel is hidden, or a menu or dialog covers it. */
   hide(sessionId: string): void;
-  /** A PNG data URL of the session's active view, for a placeholder while it is hidden. */
+  /**
+   * An image data URL of the session's active view (JPEG today: read the type from the URL), for
+   * a placeholder while the view is hidden and for screenshots; null when it can't be captured.
+   */
   capture(sessionId: string): Promise<string | null>;
   /** Open DevTools for the session's active view. */
   inspect(sessionId: string): void;

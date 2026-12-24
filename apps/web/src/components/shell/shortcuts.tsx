@@ -32,7 +32,8 @@ export function useGlobalShortcuts() {
       help: () => useUiStore.getState().setShortcutsOpen(true),
       theme: () => useThemeStore.getState().toggle(),
       settings: () => void navigate({ to: "/settings/$section", params: { section: "general" } }),
-      orchestrator: () => void navigate({ to: "/" }),
+      home: () => void navigate({ to: "/" }),
+      orchestrator: () => void navigate({ to: "/orchestrator" }),
       inbox: () => void navigate({ to: "/inbox" }),
       focusMode: () => useLayoutStore.getState().toggleFocus(),
       sidebar: () => useLayoutStore.getState().toggleSidebar(),
@@ -67,9 +68,7 @@ export function ShortcutList() {
     <div className="grid gap-5 sm:grid-cols-2">
       {groups.map((g) => (
         <div key={g}>
-          <div className="mb-1.5 text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-            {g}
-          </div>
+          <div className="mb-1.5 text-2xs font-medium text-muted-foreground">{g}</div>
           <div className="divide-y divide-border rounded-lg border border-border">
             {SHORTCUTS.filter((s) => s.group === g).map((s) => (
               <div key={s.id} className="flex items-center justify-between px-3 py-1.5 text-[13px]">

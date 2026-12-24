@@ -4,7 +4,7 @@ import { localOutgoingFile, remoteOutgoingFile } from "../../services/outgoing-p
 import { remoteWorkspaceFs } from "../../services/workspace-fs/workspace-fs";
 import { defineTool } from "../define";
 import { ref, tabId } from "./browser";
-import { withDialogNote } from "./browser-dialog";
+import { actionReply } from "./browser-result";
 
 /**
  * `browser_upload` (§12.2, computer use step 2): set files on a file input, or answer the file
@@ -50,7 +50,7 @@ export const browserUpload = defineTool({
             }),
       );
     }
-    const { dialog, via } = await services.browser.agentCommand({
+    const { via, ...result } = await services.browser.agentCommand({
       name: "browser.upload",
       sessionId,
       ref: input.ref,
@@ -64,6 +64,6 @@ export const browserUpload = defineTool({
         : via === "chooser"
           ? `Clicked ${input.ref} and chose ${files} in the file chooser it opened.`
           : `Clicked ${input.ref} to upload ${files}.`;
-    return withDialogNote(text, dialog);
+    return actionReply(text, result);
   },
 });

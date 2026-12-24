@@ -13,6 +13,7 @@ import {
 import type { ReactNode } from "react";
 import { PanelLoading, ReloadPrompt } from "@/components/common/lazy-component";
 import { FactoryGuideSheet } from "@/components/factory/factory-guide";
+import type { FactoryPanelView } from "@/components/factory/factory-panel";
 import { AppShell } from "@/components/shell/app-shell";
 import { AppToaster } from "@/components/shell/app-toaster";
 import { SignInScreen } from "@/components/shell/sign-in";
@@ -46,6 +47,10 @@ const FactoryViewPage = lazyRouteComponent(
 const HomePage = lazyRouteComponent(() => import("@/routes/home"), "HomePage");
 const InboxPage = lazyRouteComponent(() => import("@/routes/inbox"), "InboxPage");
 const MemoryPage = lazyRouteComponent(() => import("@/routes/memory"), "MemoryPage");
+const OrchestratorPage = lazyRouteComponent(
+  () => import("@/routes/orchestrator"),
+  "OrchestratorPage",
+);
 const NewSessionPage = lazyRouteComponent(() => import("@/routes/new-session"), "NewSessionPage");
 const PmPage = lazyRouteComponent(() => import("@/routes/pm"), "PmPage");
 const ProjectPage = lazyRouteComponent(() => import("@/routes/project"), "ProjectPage");
@@ -145,16 +150,27 @@ const searchRoute = createRoute({
   }),
 });
 
+const PROJECT_TABS: ProjectTab[] = ["factory", "sessions", "github", "settings"];
+const FACTORY_VIEWS: FactoryPanelView[] = ["now", "prs", "results"];
 const projectRoute = createRoute({
   getParentRoute: () => shell,
   path: "/projects/$projectId",
   validateSearch: (
     s: Record<string, unknown>,
-  ): { newSession?: boolean; tab?: ProjectTab; archived?: boolean } => ({
+  ): {
+    newSession?: boolean;
+    tab?: ProjectTab;
+    archived?: boolean;
+    view?: FactoryPanelView;
+  } => ({
     ...(s.newSession ? { newSession: true } : {}),
-    ...(s.tab === "github" || s.tab === "settings" ? { tab: s.tab } : {}),
-    // The sessions list shows archived sessions (from the sidebar's "N archived" row).
+    ...(PROJECT_TABS.includes(s.tab as ProjectTab) ? { tab: s.tab as ProjectTab } : {}),
+    // The Sessions tab shows the archived ones.
     ...(s.archived ? { archived: true } : {}),
+    // Which of the Factory tab's views is open.
+    ...(FACTORY_VIEWS.includes(s.view as FactoryPanelView)
+      ? { view: s.view as FactoryPanelView }
+      : {}),
   }),
   // `?newSession=true` opened the old New session dialog; links to it open the draft now.
   beforeLoad: ({ search, params }) => {
@@ -164,12 +180,13 @@ const projectRoute = createRoute({
   },
   component: withPage(ProjectPage, function Project() {
     const { projectId } = projectRoute.useParams();
-    const { tab, archived } = projectRoute.useSearch();
+    const { tab, archived, view } = projectRoute.useSearch();
     return (
       <ProjectPage
         key={projectId}
         projectId={projectId}
-        tab={tab ?? "overview"}
+        tab={tab}
+        factoryView={view}
         sessionView={archived ? "archived" : "active"}
       />
     );
@@ -364,6 +381,11 @@ const reportsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   shell.addChildren([
     createRoute({ getParentRoute: () => shell, path: "/", component: HomePage }),
+    createRoute({
+      getParentRoute: () => shell,
+      path: "/orchestrator",
+      component: OrchestratorPage,
+    }),
     inboxRoute,
     reportsRoute,
     searchRoute,

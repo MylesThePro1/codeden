@@ -2,7 +2,7 @@ import { type BrowserSelectedOption, MAX_SELECT_VALUES } from "@codeden/contract
 import { z } from "zod";
 import { defineTool } from "../define";
 import { ref, tabId } from "./browser";
-import { withDialogNote } from "./browser-dialog";
+import { actionReply } from "./browser-result";
 
 /**
  * `browser_select` (§12.2, computer use step 2): choose options of a native `<select>` menu by
@@ -37,7 +37,7 @@ export const browserSelect = defineTool({
     tabId,
   }),
   handler: async (input, { services, sessionId }) => {
-    const { dialog, selected, detached } = await services.browser.agentCommand({
+    const { selected, detached, ...result } = await services.browser.agentCommand({
       name: "browser.select",
       sessionId,
       ...input,
@@ -49,6 +49,6 @@ export const browserSelect = defineTool({
         : selected.length
           ? `Selected ${describeSelected(selected)} in ${input.ref}.`
           : `${input.ref} has no option selected now.`;
-    return withDialogNote(text, dialog);
+    return actionReply(text, result);
   },
 });

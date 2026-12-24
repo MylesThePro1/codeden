@@ -5,6 +5,8 @@ import {
   InstancedMesh,
   type Material,
   Matrix4,
+  MeshLambertMaterial,
+  type MeshLambertMaterialParameters,
   MeshStandardMaterial,
   type MeshStandardMaterialParameters,
   type Object3D,
@@ -33,9 +35,19 @@ export class Kit {
     return thing;
   }
 
-  /** A matte material in this colour (white when it takes per-instance colours). */
-  matte(rgb: Rgb | null, params: MeshStandardMaterialParameters = {}): MeshStandardMaterial {
-    const m = new MeshStandardMaterial({ roughness: 0.75, metalness: 0, ...params });
+  /**
+   * A matte material in this colour (white when it takes per-instance colours): concrete, painted
+   * walls, wood, paper. The cheap one, for nearly everything large.
+   */
+  matte(rgb: Rgb | null, params: MeshLambertMaterialParameters = {}): MeshLambertMaterial {
+    const m = new MeshLambertMaterial(params);
+    if (rgb) m.color = colour(rgb);
+    return this.own(m);
+  }
+
+  /** One with a sheen that reflects the room around it: metal, plastic, varnish. */
+  gloss(rgb: Rgb | null, params: MeshStandardMaterialParameters = {}): MeshStandardMaterial {
+    const m = new MeshStandardMaterial({ roughness: 0.5, metalness: 0, ...params });
     if (rgb) m.color = colour(rgb);
     return this.own(m);
   }
