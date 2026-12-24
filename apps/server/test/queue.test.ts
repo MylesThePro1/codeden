@@ -50,6 +50,7 @@ function queueWith(opts: { steer?: () => Promise<void>; canSteer?: boolean; stat
     forgetTurnWait: vi.fn(() => {}),
     settleStaleTurn: vi.fn(() => false),
     releaseQueueHold: vi.fn(() => {}),
+    endLimited: vi.fn(() => {}),
     holdInfo: vi.fn((): QueuedMessageHold | undefined => undefined),
   };
   const providers = (): ProviderInfo[] =>
@@ -227,6 +228,30 @@ describe("QueueService", () => {
       expect(idle.sessions.flushOutbox).toHaveBeenCalledWith("s1");
       expect(idle.sessions.steer).not.toHaveBeenCalled();
     }
+  });
+
+  it("send-now says why a message is still queued, unless one ahead of it went", async () => {
+    const { queue, sessions } = queueWith({ status: "idle" });
+    const a = outbox.push("s1", { text: "a", attachments: [] });
+    const b = outbox.push("s1", { text: "b", attachments: [] });
+    sessions.holdInfo.mockReturnValue({
+      reason: "No free model",
+      attempts: 1,
+      retryAt: "2026-01-01T00:00:00.000Z",
+      state: "retrying",
+    });
+    await expect(queue.sendNow("s1", a.id)).resolves.toEqual({
+      status: "queued",
+      reason: "No free model",
+    });
+    sessions.holdInfo.mockReturnValue(undefined);
+    sessions.flushOutbox.mockRejectedValueOnce(new Error("runner is gone"));
+    await expect(queue.sendNow("s1", a.id)).resolves.toEqual({
+      status: "queued",
+      reason: "runner is gone",
+    });
+    sessions.flushOutbox.mockImplementation(async () => outbox.remove(a, "sent"));
+    await expect(queue.sendNow("s1", b.id)).resolves.toEqual({ status: "queued" });
   });
 
   it("send-now answers a steer that found no turn by restoring once and draining", async () => {
