@@ -1,0 +1,210 @@
+import { randomUUID } from "node:crypto";
+import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
+import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
+import { AsyncQueue } from "../async-queue";
+import type { FreecodeMailbox } from "./mailbox";
+import { DEFAULT_FREECODE_MODEL, freecodeModel, startHint } from "./models";
+
+export interface FreecodeTimings {
+  /** How often replies are looked for. */
+  pollMs: number;
+  /** Max wait for the app's agent to pick a message up. */
+  claimMs: number;
+  /** Max silence while it works. */
+  silenceMs: number;
+}
+
+export const FREECODE_TIMINGS: FreecodeTimings = {
+  pollMs: 700,
+  claimMs: 15 * 60_000,
+  silenceMs: 45 * 60_000,
+};
+
+interface Turn {
+  id: string;
+  abort: AbortController;
+  ended: Promise<void>;
+}
+
+/** A CodeDen chat answered by the agent in the freecode app, through the shared folder. */
+export class FreecodeSession implements ProviderSession {
+  readonly events = new AsyncQueue<AgentEvent>();
+  private readonly threadId: string;
+  private readonly token: string;
+  private model: string;
+  private turn: Turn | undefined;
+
+  constructor(
+    private readonly opts: SessionOptions,
+    private readonly mailbox: FreecodeMailbox,
+    private readonly timings: FreecodeTimings,
+  ) {
+    this.threadId = `${opts.sessionId}:thread-root`;
+    this.token = opts.resumeToken ?? opts.sessionId;
+    if (!/^[\w-]+$/.test(this.token)) {
+      throw new ProviderSessionError("invalid_resume_token", "Not a freecode chat");
+    }
+    this.model = opts.model ?? DEFAULT_FREECODE_MODEL;
+    this.events.push({ type: "thread.started", thread: { id: this.threadId } });
+    this.events.push({ type: "session.updated", resumeToken: this.token, model: this.model });
+  }
+
+  resumeToken(): string {
+    return this.token;
+  }
+
+  async configure(change: SessionConfigChange): Promise<void> {
+    if (change.model === undefined) return;
+    this.model = change.model ?? DEFAULT_FREECODE_MODEL;
+    this.events.push({ type: "session.updated", model: this.model });
+  }
+
+  async send(input: UserInput): Promise<void> {
+    if (this.events.isClosed) throw new ProviderSessionError("closed", "Session is closed");
+    if (this.turn) throw new ProviderSessionError("turn_running", "A turn is already running");
+    const turn: Turn = {
+      id: randomUUID(),
+      abort: new AbortController(),
+      ended: Promise.resolve(),
+    };
+    this.turn = turn;
+    turn.ended = this.run(turn, input).then((end) => {
+      // Before the event: whoever reads it may send the next message at once.
+      this.turn = undefined;
+      this.events.push(end);
+    });
+  }
+
+  async interrupt(): Promise<void> {
+    const turn = this.turn;
+    turn?.abort.abort();
+    await turn?.ended;
+  }
+
+  async respond(requestId: string): Promise<void> {
+    throw new ProviderSessionError("unknown_request", `Unknown request ${requestId}`);
+  }
+
+  async close(): Promise<void> {
+    await this.interrupt();
+    this.events.close();
+  }
+
+  private item(turn: Turn, item: Item): void {
+    this.events.push({
+      type: "item.completed",
+      threadId: this.threadId,
+      turnId: turn.id,
+      item,
+    });
+  }
+
+  /** Run one turn; resolves with the event that ends it. */
+  private async run(turn: Turn, input: UserInput): Promise<AgentEvent> {
+    const at = { threadId: this.threadId, turnId: turn.id };
+    let job: string | undefined;
+    this.events.push({ type: "turn.started", ...at });
+    this.item(turn, { id: randomUUID(), kind: "user_message", status: "completed", input });
+    try {
+      const history = await this.mailbox.history(this.token);
+      const files = input.attachments.flatMap((a) => ("path" in a && a.path ? [a.path] : []));
+      const text = [input.text, ...files.map((f) => `Attached file: ${f}`)].join("\n");
+      const model = this.model;
+      job = await this.mailbox.post({
+        model,
+        cwd: this.opts.cwd,
+        ...(this.opts.ownBranch ? { branch: this.opts.ownBranch } : {}),
+        ...(this.opts.systemPrompt ? { instructions: withoutTools(this.opts.systemPrompt) } : {}),
+        history,
+        text,
+      });
+      if (!(await this.mailbox.listening(model))) {
+        this.item(turn, {
+          id: randomUUID(),
+          kind: "notice",
+          status: "completed",
+          level: "warning",
+          message: `freecode isn't listening. ${startHint(model)} Your message is waiting.`,
+        });
+      }
+      const outcome = await this.replies(turn, job, model);
+      await this.mailbox.remember(this.token, [
+        ...history,
+        { role: "user", text },
+        ...outcome.said.map((said) => ({ role: "freecode" as const, text: said })),
+      ]);
+      if (outcome.end === "done") {
+        return { type: "turn.completed", ...at, stopReason: "end_turn" };
+      }
+      if (outcome.end === "stopped") return { type: "turn.interrupted", ...at, reason: "user" };
+      const [code, message, kind] = outcome.end;
+      return { type: "turn.failed", ...at, error: { code, message, kind } };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { type: "turn.failed", ...at, error: { message, kind: "fatal" } };
+    } finally {
+      if (job) await this.mailbox.remove(job).catch(() => undefined);
+    }
+  }
+
+  /** Show replies as they come, until the agent finishes, goes quiet or the user stops it. */
+  private async replies(
+    turn: Turn,
+    job: string,
+    model: string,
+  ): Promise<{ said: string[]; end: "done" | "stopped" | [string, string, "setup" | "fatal"] }> {
+    const said: string[] = [];
+    let count = 0;
+    let claimed = false;
+    let since = Date.now();
+    for (;;) {
+      if (turn.abort.signal.aborted) return { said, end: "stopped" };
+      for (const reply of await this.mailbox.replies(job, count)) {
+        count++;
+        since = Date.now();
+        if (reply.type === "failed") return { said, end: ["freecode_failed", reply.text, "fatal"] };
+        said.push(reply.text);
+        this.item(turn, {
+          id: randomUUID(),
+          kind: "assistant_message",
+          status: "completed",
+          text: reply.text,
+        });
+        if (reply.type === "done") return { said, end: "done" };
+      }
+      if (!claimed && (await this.mailbox.claimed(job))) {
+        claimed = true;
+        since = Date.now();
+      }
+      const quiet = Date.now() - since;
+      // Still listening: it is busy with another chat, so this one keeps its place.
+      const late = !claimed && quiet > this.timings.claimMs;
+      if (late && !(await this.mailbox.listening(model))) {
+        const message = `freecode didn't pick this up. ${startHint(model)}`;
+        return { said, end: ["freecode_not_listening", message, "setup"] };
+      }
+      if (claimed && quiet > this.timings.silenceMs) {
+        const message = `${freecodeModel(model).label} went quiet. Check its chat in the freecode app; its free allowance may be used up.`;
+        return { said, end: ["freecode_quiet", message, "fatal"] };
+      }
+      await pause(this.timings.pollMs, turn.abort.signal);
+    }
+  }
+}
+
+function withoutTools(systemPrompt: string): string {
+  return `${systemPrompt}\n\nYou run in the freecode app, so CodeDen's own tools named above are not available to you. Use git and gh instead, and report progress with the helper.`;
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+    if (signal.aborted) done();
+  });
+}

@@ -148,6 +148,8 @@ describe("agent session environment", () => {
     expect(Object.keys(SPAWN_ENV).sort()).toEqual(
       builtinProviders()
         .map((p) => p.id)
+        // Starts no process: the freecode app runs its own agent.
+        .filter((id) => id !== "freecode")
         .sort(),
     );
   });

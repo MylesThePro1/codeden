@@ -15,6 +15,7 @@ export {
 } from "./data-policy";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
+export * from "./freecode";
 export * from "./fx";
 export * from "./grok";
 export * from "./image";
