@@ -268,6 +268,8 @@ export const ProviderSwitchData = z.object({
    *   way (`attempt` of `maxAttempts`) before CodeDen switches.
    * - `endpoint_unavailable`: after those retries the endpoint was still down and the work
    *   moved to `to` (or `no_fallback`-like waiting when `to` is null).
+   * - `model_retired`: `fromModel` was retired by its service, so the work moved to `to` without
+   *   retrying it (or waits when `to` is null).
    * - `health_recovered`: a benched higher model answered a cheap health probe again and the
    *   work moved back up to it at a turn boundary (`retryAt` is the probe time).
    */
@@ -278,6 +280,7 @@ export const ProviderSwitchData = z.object({
     "model_removed",
     "endpoint_retry",
     "endpoint_unavailable",
+    "model_retired",
     "health_recovered",
   ]),
   from: ProviderId,

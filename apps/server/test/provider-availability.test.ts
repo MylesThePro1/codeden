@@ -1,7 +1,7 @@
-import type { ProviderStatus, Session } from "@codeden/contracts";
+import { MODEL_RETIRED_CODE, type ProviderStatus, type Session } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { ProviderAvailability, type ProviderCause } from "../src/services/factory/availability";
-import { providerFailure } from "../src/services/factory/provider-failure";
+import { providerFailure, skipProvider } from "../src/services/factory/provider-failure";
 import { FactorySessions } from "../src/services/factory/sessions";
 
 const now = Date.parse("2026-12-13T12:00:00.000Z");
@@ -14,11 +14,15 @@ const availability = (clock: () => number) =>
   });
 
 /** The cause `providerFailure` reads from a session whose last turn failed with `kind`. */
-function failedSession(model: string | null, kind: string): ProviderCause {
+function failedSession(model: string | null, kind: string, code?: string): ProviderCause {
   const s = { id: "s1", status: "idle", provider: "opencode", model } as Session;
   const repo = {
     rootTurnIds: () => ["u1"],
-    turn: () => ({ status: "failed", error: { kind, message: "failed" } }),
+    turn: () => ({
+      status: "failed",
+      completedAt: until(0),
+      error: { kind, message: "failed", ...(code ? { code } : {}) },
+    }),
   } as never;
   const cause = providerFailure(repo, { find: () => undefined } as never, s);
   if (!cause) throw new Error("no provider failure");
@@ -45,6 +49,35 @@ describe("ProviderAvailability per model", () => {
       reason: "endpoint unavailable",
       until: null,
       model: "opencode-go/muse-ember-1.1-free",
+      modelOnly: true,
+    });
+  });
+
+  it("sets a retired model aside for a day while the provider's other models keep working", () => {
+    let clock = now;
+    const a = availability(() => clock);
+    const retired = "opencode-go/subq-savant-1.4-free";
+    const cause = failedSession(retired, "endpoint_unavailable", MODEL_RETIRED_CODE);
+    expect(cause).toEqual({
+      reason: "retired by its service",
+      until: until(24 * 60 * 60_000),
+      model: retired,
+      modelOnly: true,
+    });
+    a.markFailed("pi", cause.reason, cause.until, cause.signin, cause.model);
+    clock = now + 23 * 60 * 60_000;
+    expect(a.unavailable("pi", { model: retired })).toMatchObject({ reason: cause.reason });
+    expect(a.unavailable("pi", { model: "opencode-go/beam-contributor" })).toBeNull();
+    expect(a.unavailable("pi")).toBeNull();
+  });
+
+  it("counts a reviewer's dead model without skipping the provider for the item", () => {
+    expect(skipProvider({}, null, until(60_000), new Date(now))).toEqual({
+      reviewer_provider_failed_1: until(0),
+    });
+    expect(skipProvider({}, "pi", until(60_000), new Date(now))).toEqual({
+      reviewer_skip_pi: until(60_000),
+      reviewer_provider_failed_1: until(0),
     });
   });
 

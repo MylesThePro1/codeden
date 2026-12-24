@@ -1,6 +1,7 @@
 import type { ErrorKind } from "@codeden/contracts";
 import { isAccessDenied, isCredentialFailure } from "../util/access-denied";
 import { databaseFailure, withDatabaseDetail } from "../util/database-error";
+import { isModelRetired, MODEL_RETIRED } from "../util/model-gone";
 import { isDatabaseContention } from "./database";
 import type { OcError } from "./protocol";
 
@@ -49,6 +50,7 @@ export function classifyOpenCodeError(
   }
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
+  if (isModelRetired(text)) return { kind: MODEL_RETIRED.kind };
   // A 403 denying this key access to the model is not a missing sign-in (#62): signing
   // in again will not fix it, so it is fatal (setup guidance), not `auth`.
   if (isAccessDenied(status, text)) return { kind: "fatal" };
@@ -107,7 +109,11 @@ export function failure(error: OcError | undefined): TurnOutcome {
   const accessDenied = error !== undefined && isAccessDenied(status, `${error.type} ${raw}`);
   return {
     type: "failed",
-    code: error?.type ? openCodeErrorCode(error.type) : "turn_failed",
+    code: isModelRetired(`${error?.type ?? ""} ${raw}`)
+      ? MODEL_RETIRED.code
+      : error?.type
+        ? openCodeErrorCode(error.type)
+        : "turn_failed",
     message:
       error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(raw)
         ? `${message}. OpenCode doesn't list it for this session: set its provider in your global OpenCode config or in the project's opencode.json (a file that isn't valid JSON is left out), then use Refresh models in the model picker`

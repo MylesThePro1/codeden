@@ -1,4 +1,9 @@
-import type { FactoryItem, Session } from "@codeden/contracts";
+import {
+  type FactoryItem,
+  MODEL_RETIRED_CODE,
+  MODEL_RETIRED_SKIP_MS,
+  type Session,
+} from "@codeden/contracts";
 import type { InboxService } from "../inbox-service";
 import type { SessionRepo } from "../sessions/repo";
 import { unansweredStartAt } from "../sessions/unanswered-start";
@@ -76,10 +81,24 @@ export function providerFailure(
     };
   }
   if (turn.error.kind === "auth") return { ...NOT_SIGNED_IN, model: subProviderOf(s.model) };
+  if (turn.error.code === MODEL_RETIRED_CODE) {
+    const failedAt = Date.parse(turn.completedAt ?? turn.startedAt);
+    return {
+      reason: "retired by its service",
+      until: new Date(failedAt + MODEL_RETIRED_SKIP_MS).toISOString(),
+      model: s.model ?? null,
+      modelOnly: true,
+    };
+  }
   // A dead model endpoint (§7.3, #39) is that model's, not the provider's: back it off by
   // model so the factory's builder/reviewer lists move to the next one.
   if (turn.error.kind === "endpoint_unavailable")
-    return { reason: "endpoint unavailable", until: null, model: s.model ?? null };
+    return {
+      reason: "endpoint unavailable",
+      until: null,
+      model: s.model ?? null,
+      modelOnly: true,
+    };
   return null;
 }
 
@@ -92,11 +111,12 @@ export function providerRestarts(item: FactoryItem): number {
 
 /**
  * The nudges after a reviewer on `provider` failed because of it: the item's next reviewer
- * skips that provider until `until` (or a while), and the failure is counted.
+ * skips that provider until `until` (or a while), and the failure is counted. Null: only
+ * counted, as one model's own failure leaves the provider's other models to review.
  */
 export function skipProvider(
   nudges: FactoryItem["nudges"],
-  provider: string,
+  provider: string | null,
   until: string | null,
   now: Date,
 ): FactoryItem["nudges"] {
@@ -107,7 +127,7 @@ export function skipProvider(
   const n = providerRestarts({ nudges } as FactoryItem);
   return {
     ...nudges,
-    [`${SKIP}${provider}`]: skipUntil,
+    ...(provider ? { [`${SKIP}${provider}`]: skipUntil } : {}),
     [`${PROVIDER_FAILED}${n + 1}`]: now.toISOString(),
   };
 }

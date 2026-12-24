@@ -1,4 +1,5 @@
 import {
+  MODEL_RETIRED_CODE,
   type ProviderInfo,
   type RawEventEnvelope,
   type Session,
@@ -276,6 +277,58 @@ describe("RoleLimitSwitch", () => {
       attempt: 2,
       maxAttempts: 2,
     });
+  });
+
+  const retired = () => {
+    const event = failed("endpoint_unavailable") as unknown as {
+      payload: { error: { code: string; message: string } };
+    };
+    event.payload.error.code = MODEL_RETIRED_CODE;
+    event.payload.error.message = "Model a has been deprecated. Use b instead.";
+    return event as unknown as RawEventEnvelope;
+  };
+
+  it("leaves a retired model on the first failure, without retrying it", async () => {
+    const e = env({ settings: ["b"] });
+    e.switcher.sending(session(), input, "user");
+    e.switcher.onEvents([retired()]);
+    await e.switcher.idle();
+    expect(e.timers).toHaveLength(0);
+    expect(e.updates).toEqual([{ id: "s1", req: { model: "b", effort: null } }]);
+    expect(e.queued).toEqual([{ id: "s1", messages: [{ input, from: "user" }] }]);
+    // Skipped for a day, and never "reset" back onto it.
+    expect(e.meta()?.fallback).toMatchObject({
+      until: null,
+      limited: { "opencode::a": later(24 * 60 * 60_000) },
+    });
+    expect(notices(e)).toEqual([
+      {
+        reason: "model_retired",
+        from: "opencode",
+        fromModel: "a",
+        to: "opencode",
+        toModel: "b",
+        retryAt: null,
+      },
+    ]);
+  });
+
+  it("says why when a retired model hands an agent to another provider", async () => {
+    const e = env({
+      role: "agent",
+      providers: [provider("opencode", [{ id: "a" }]), provider("codex", [{ id: "gpt" }])],
+    });
+    e.switcher.sending(session({ role: "agent" }), input, "user");
+    e.switcher.onEvents([retired()]);
+    await e.switcher.idle();
+    expect(e.handoff).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({
+        provider: "codex",
+        note: expect.stringContaining("was retired by its service"),
+      }),
+    );
+    expect(notices(e).at(-1)).toMatchObject({ reason: "model_retired", to: "codex" });
   });
 
   it("hands an agent session to another provider when its model's endpoint stays down", async () => {

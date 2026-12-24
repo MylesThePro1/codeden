@@ -1,5 +1,6 @@
 import type { ErrorInfo } from "@codeden/contracts";
 import { classifyAcpError } from "../acp/errors";
+import { isModelRetired, MODEL_RETIRED } from "../util/model-gone";
 
 /** Pi's stop reasons as CodeDen's common vocabulary (`end_turn`, `max_tokens`, `tool_use`). */
 export function stopReasonOf(reason: string | undefined): string | undefined {
@@ -26,7 +27,7 @@ export function stopReasonOf(reason: string | undefined): string | undefined {
 export function failureOf(message: string): ErrorInfo {
   const kind = classifyAcpError(new Error(message));
   return {
-    code: "turn_failed",
+    code: isModelRetired(message) ? MODEL_RETIRED.code : "turn_failed",
     message,
     kind,
     retryable: kind === "transient" || kind === "usage_limit",

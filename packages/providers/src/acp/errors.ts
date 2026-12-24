@@ -1,5 +1,6 @@
 import type { ErrorKind } from "@codeden/contracts";
 import { databaseFailure } from "../util/database-error";
+import { isModelRetired, MODEL_RETIRED } from "../util/model-gone";
 import { AcpRpcError } from "./rpc";
 
 const AUTH =
@@ -7,6 +8,8 @@ const AUTH =
 const CONTEXT = /context (window|length)|too long|maximum context|prompt is too long|token limit/i;
 const LIMIT =
   /usage limit|rate limit|quota|too many requests|limit reached|exceeded|out of (credits|requests)/i;
+/** One model's endpoint being down, not the agent or its account (#2, #39). */
+const ENDPOINT_DOWN = /endpoint (?:is )?unavailable/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar|try again/i;
 // An agent's own store being held by another of its processes: it clears on its own (#16).
@@ -28,8 +31,8 @@ export type AcpTurnOutcome =
 
 /**
  * Classify a failed prompt (§7.3 `ErrorInfo.kind`) from the agent's JSON-RPC error: auth
- * failures, a full context, usage limits, and transient trouble (the agent exiting, a dropped
- * connection); anything else is fatal. ACP agents report errors as text, so this reads it.
+ * failures, a full context, usage limits, a model that is down or retired, and transient trouble
+ * (the agent exiting, a dropped connection); anything else is fatal. ACP agents report errors as text, so this reads it.
  */
 export function classifyAcpError(error: unknown): ErrorKind {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -38,9 +41,11 @@ export function classifyAcpError(error: unknown): ErrorKind {
   if (error instanceof AcpRpcError && error.code === -32000 && /exited|not running/.test(message)) {
     return "transient";
   }
+  if (isModelRetired(text)) return MODEL_RETIRED.kind;
   if (AUTH.test(text)) return "auth";
   if (CONTEXT.test(text)) return "context_full";
   if (LIMIT.test(text)) return "usage_limit";
+  if (ENDPOINT_DOWN.test(text)) return "endpoint_unavailable";
   // The agent's own store: contention clears on its own, a full disk or an oversized
   // value does not (#16).
   const database = databaseFailure(error);
@@ -59,7 +64,7 @@ export function failedPrompt(error: unknown, label: string): AcpTurnOutcome {
     error instanceof AcpRpcError && error.data !== undefined ? safeJson(error.data) : undefined;
   return {
     type: "failed",
-    code: "prompt_failed",
+    code: isModelRetired(`${message} ${data ?? ""}`) ? MODEL_RETIRED.code : "prompt_failed",
     message: message || `${label} turn failed`,
     kind: classifyAcpError(error),
     ...(data ? { detail: data.slice(0, 2000) } : {}),

@@ -245,6 +245,10 @@ export function switchText(
       return data.to
         ? `Switched from ${names.fromFull ?? names.from} to ${names.toFull ?? names.to}: the first model's endpoint stayed unavailable after ${data.maxAttempts ?? 0} retries${until}.`
         : `${names.fromFull ?? names.from}'s endpoint stayed unavailable after ${data.maxAttempts ?? 0} retries${until}. No other configured model or provider could take over.`;
+    case "model_retired":
+      return data.to
+        ? `Switched from ${names.fromFull ?? names.from} to ${names.toFull ?? names.to}: the first model was retired by its service.`
+        : `${names.fromFull ?? names.from} was retired by its service, and no other configured model or provider could take over. Choose another model in Settings → Providers.`;
     case "usage_limit":
       return `Switched from ${names.from} to ${names.to}: ${names.from} hit its usage limit${until}.`;
     case "limit_reset":

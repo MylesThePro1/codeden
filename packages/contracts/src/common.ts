@@ -55,7 +55,8 @@ export type ProviderId = z.infer<typeof ProviderId>;
  * - `usage_limit`: the account's usage limit is reached; it works again at `retryAt`.
  * - `endpoint_unavailable`: the model's upstream endpoint is down (e.g. OpenCode's
  *   "Upstream request failed: Endpoint is unavailable."). Retrying the same model is
- *   bounded, then CodeDen switches to another configured model (#2, #39).
+ *   bounded, then CodeDen switches to another configured model (#2, #39). With the code
+ *   `MODEL_RETIRED_CODE` the model is gone for good, so it switches without retrying.
  * - `context_full`: the conversation no longer fits the model's context window.
  * - `auth`: the provider's login or credentials need the user.
  * - `setup`: the provider's CLI can't run sessions as installed: it is older than the oldest
@@ -72,6 +73,11 @@ export const ErrorKind = z.enum([
   "fatal",
 ]);
 export type ErrorKind = z.infer<typeof ErrorKind>;
+
+/** `ErrorInfo.code` of an `endpoint_unavailable` failure whose model its service retired. */
+export const MODEL_RETIRED_CODE = "model_retired";
+/** How long a retired model is skipped before it is looked at again (a service may restore it). */
+export const MODEL_RETIRED_SKIP_MS = 24 * 60 * 60_000;
 
 /** Structured error carried by events, results and entities. */
 export const ErrorInfo = z.object({
