@@ -2,7 +2,7 @@ import type { ModelInfo, ProviderInfo } from "./provider";
 
 /**
  * The owner's free-models-only directive: agents may run only on FREE models of the configured
- * free providers (OpenCode and OpenCode Go today), never a paid one. This module is the one
+ * free providers (OpenCode, OpenCode Go and OpenRouter today), never a paid one. This module is the one
  * policy every selection point goes through (a new session, a helper or subagent, a retry or
  * fallback, an automation, a resumed session, a saved default, the factory's builder and
  * reviewer), so the rule is written once and read from the live provider catalog rather than
@@ -27,11 +27,19 @@ export const OPENCODE_PROVIDER_ID = "opencode";
 /** The Pi provider id: it reaches OpenCode Go over its API with the user's Go key. */
 export const PI_PROVIDER_ID = "pi";
 
+/** Pi's sub-provider for OpenRouter, whose free models are the ids ending in `:free`. */
+export const OPENROUTER_SUBPROVIDER = "openrouter";
+const OPENROUTER_FREE_SUFFIX = ":free";
+
 /**
- * Pi's sub-providers whose free models may run. OpenCode Go only: Zen's free tier refuses every
- * client but OpenCode itself, and Pi's other providers are outside the free-models directive.
+ * Pi's sub-providers whose free models may run: OpenCode Go, and OpenRouter's `:free` models.
+ * Zen's free tier refuses every client but OpenCode itself, and Pi's other providers are
+ * outside the free-models directive.
  */
-export const PI_FREE_MODEL_SUBPROVIDERS: readonly string[] = ["opencode-go"];
+export const PI_FREE_MODEL_SUBPROVIDERS: readonly string[] = [
+  "opencode-go",
+  OPENROUTER_SUBPROVIDER,
+];
 
 /**
  * Models known to be dead right now, hidden from selection with this reason until they return.
@@ -100,9 +108,32 @@ export function freeModelBlockReason(
   if (providerId === PI_PROVIDER_ID) {
     const sub = subProviderOf(model.id);
     if (!sub || !PI_FREE_MODEL_SUBPROVIDERS.includes(sub))
-      return `only OpenCode Go free models may run on Pi, not ${sub ?? model.id}`;
+      return `only OpenCode Go and OpenRouter free models may run on Pi, not ${sub ?? model.id}`;
+    if (sub === OPENROUTER_SUBPROVIDER && !model.id.endsWith(OPENROUTER_FREE_SUFFIX))
+      return "only OpenRouter models whose id ends in :free may run";
   }
   return null;
+}
+
+/**
+ * Whether `model` runs only when it is chosen by name. OpenRouter allows a free account a few
+ * dozen requests a day, shared by all its free models, so a selection that picks "any free
+ * model" would spend them on routine work and leave none for the role that names one as backup.
+ */
+export function isNamedOnlyModel(model: Pick<ModelInfo, "id">, providerId?: string): boolean {
+  return providerId === PI_PROVIDER_ID && subProviderOf(model.id) === OPENROUTER_SUBPROVIDER;
+}
+
+/** Whether a selection may land on `model` without anyone naming it. */
+export function mayAutoPick(
+  model: Pick<ModelInfo, "id" | "free"> | null | undefined,
+  providerId?: string,
+): boolean {
+  return (
+    !!model &&
+    freeModelBlockReason(model, providerId) === null &&
+    !isNamedOnlyModel(model, providerId)
+  );
 }
 
 /** A model that may run, with its provider. */
@@ -119,7 +150,7 @@ export interface FreeModel {
 export function freeModels(providers: readonly ProviderInfo[]): FreeModel[] {
   return providers.flatMap((provider) =>
     provider.models
-      .filter((model) => !model.unavailable && freeModelBlockReason(model, provider.id) === null)
+      .filter((model) => !model.unavailable && mayAutoPick(model, provider.id))
       .map((model) => ({ provider, model })),
   );
 }
@@ -208,15 +239,8 @@ export function nextFreeModel(
   if (!provider) return { ok: false, reason: `provider ${wanted.provider} is not loaded` };
   const allowed = provider.models.filter(
     (m) =>
-      !m.unavailable &&
-      freeModelBlockReason(m, provider.id) === null &&
-      (!opts.allow || opts.allow(provider, m)),
+      !m.unavailable && mayAutoPick(m, provider.id) && (!opts.allow || opts.allow(provider, m)),
   );
-  if (allowed.length === 0)
-    return {
-      ok: false,
-      reason: `no free model is available on ${provider.displayName || provider.id}`,
-    };
   const asked = wanted.model ?? null;
   const match = asked ? matchListedModel(provider, asked) : { kind: "none" as const };
   if (match.kind === "ambiguous") {
@@ -233,6 +257,11 @@ export function nextFreeModel(
     (!opts.allow || opts.allow(provider, exact))
   )
     return { ok: true, provider: provider.id, model: exact.id, fellBack: false, reason: null };
+  if (allowed.length === 0)
+    return {
+      ok: false,
+      reason: `no free model is available on ${provider.displayName || provider.id}`,
+    };
   // A short id that names nothing here is never silently replaced by another model: say which
   // full ids exist instead (a full id that was removed keeps the fallback below).
   if (asked && !exact && !asked.includes("/")) {
@@ -262,9 +291,7 @@ export function hasFreeModel(providers: readonly ProviderInfo[], providerId: str
   if (!provider) return false;
   // Nothing listed yet: there is no model to judge, so the provider isn't blocked on this.
   if (provider.models.length === 0) return true;
-  return provider.models.some(
-    (m) => !m.unavailable && freeModelBlockReason(m, provider.id) === null,
-  );
+  return provider.models.some((m) => !m.unavailable && mayAutoPick(m, provider.id));
 }
 
 /**
@@ -283,9 +310,7 @@ export function freeProvider(
     provider.models.length > 0 &&
     provider.models.some(
       (m) =>
-        !m.unavailable &&
-        freeModelBlockReason(m, provider.id) === null &&
-        (!opts.allow || opts.allow(provider, m)),
+        !m.unavailable && mayAutoPick(m, provider.id) && (!opts.allow || opts.allow(provider, m)),
     );
   const target = providers.find((p) => p.id === wanted);
   if (target && (target.models.length === 0 || offersFree(target))) return wanted;

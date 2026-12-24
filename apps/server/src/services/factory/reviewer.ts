@@ -2,6 +2,8 @@ import {
   type FactoryItem,
   type FactoryLoop,
   freeModelBlockReason,
+  isNamedOnlyModel,
+  mayAutoPick,
   type Project,
   type Session,
 } from "@codeden/contracts";
@@ -81,6 +83,9 @@ function chooseReviewer(
   // A provider with no allowed model left cannot review in a blocking project (#10), and one
   // with no free model cannot review at all (the owner's free-models-only directive): the
   // review waits instead of starting on a model that may train or is paid.
+  const namedReviewer = (provider: string, model: string) =>
+    (loop.tuning.reviewerProvider === provider && loop.tuning.reviewerModel === model) ||
+    loop.tuning.reviewerModels.some((m) => m.provider === provider && m.model === model);
   const hasAllowedModel = (provider: string) => {
     const models = ctx.sessions.models(provider);
     // Nothing listed yet: can't judge free status here; the launcher checks it again.
@@ -88,7 +93,7 @@ function chooseReviewer(
     return models.some(
       (m) =>
         !ctx.sessions.modelUnavailable(provider, m.id) &&
-        freeModelBlockReason(m, provider) === null &&
+        (mayAutoPick(m, provider) || namedReviewer(provider, m.id)) &&
         modelAllowed(project, ctx.sessions.provider(provider), m.id),
     );
   };
@@ -134,6 +139,7 @@ function chooseReviewer(
           (id) =>
             !ctx.sessions.modelUnavailable(provider, id) &&
             freeModelBlockReason(findModel({ models }, id) ?? { id }, provider) === null &&
+            (!isNamedOnlyModel({ id }, provider) || namedReviewer(provider, id)) &&
             modelAllowed(project, ctx.sessions.provider(provider), id),
         );
     },

@@ -66,3 +66,18 @@ describe("a model endpoint that is down, on Pi", () => {
     expect(classifyAcpError(new Error("inference service is overloaded"))).toBe("transient");
   });
 });
+
+describe("OpenRouter's refusals on Pi", () => {
+  it("counts the daily free allowance as a usage limit and a busy model as transient", () => {
+    expect(
+      failureOf(
+        '429: {"message":"Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day","code":429}',
+      ).kind,
+    ).toBe("usage_limit");
+    expect(
+      failureOf(
+        '429: {"message":"Provider returned error","code":429,"metadata":{"raw":"z-ai/glm-5.3:free is temporarily rate-limited upstream. Please retry shortly, or add your own provider key to use your own limits"}}',
+      ).kind,
+    ).toBe("transient");
+  });
+});
