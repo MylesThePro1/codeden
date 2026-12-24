@@ -12,7 +12,8 @@ const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
  * e.g. `server_error: Upstream request failed: Endpoint is unavailable.` from a free model.
  * Retrying the same endpoint forever never works: it is per model, not whole provider (#2, #39).
  */
-const ENDPOINT_DOWN = /endpoint (?:is )?unavailable/i;
+const ENDPOINT_DOWN =
+  /endpoint (?:is )?unavailable|inference service is overloaded|model is (?:currently )?(?:overloaded|experiencing high demand)/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /**

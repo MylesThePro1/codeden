@@ -58,11 +58,18 @@ describe("a model endpoint that is down, on Pi", () => {
     expect(failureOf(message)).toMatchObject({ kind: "endpoint_unavailable", code: "turn_failed" });
   });
 
-  it("still reads limits, sign-in and overload as before", () => {
+  it.each([
+    '429: {"type":"server_error","message":"The inference service is overloaded. Please try again later."}',
+    "This model is currently experiencing high demand. Spikes in demand are usually temporary.",
+  ])("switches models when the model itself is overloaded: %s", (message) => {
+    expect(failureOf(message)).toMatchObject({ kind: "endpoint_unavailable", code: "turn_failed" });
+  });
+
+  it("still reads limits, sign-in and other trouble as before", () => {
     expect(classifyAcpError(new Error("quota exceeded: endpoint is unavailable"))).toBe(
       "usage_limit",
     );
     expect(classifyAcpError(new Error("401 Unauthorized"))).toBe("auth");
-    expect(classifyAcpError(new Error("inference service is overloaded"))).toBe("transient");
+    expect(classifyAcpError(new Error("server temporarily overloaded"))).toBe("transient");
   });
 });

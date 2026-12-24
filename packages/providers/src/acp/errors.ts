@@ -9,7 +9,8 @@ const CONTEXT = /context (window|length)|too long|maximum context|prompt is too 
 const LIMIT =
   /usage limit|rate limit|quota|too many requests|limit reached|exceeded|out of (credits|requests)/i;
 /** One model's endpoint being down, not the agent or its account (#2, #39). */
-const ENDPOINT_DOWN = /endpoint (?:is )?unavailable/i;
+const ENDPOINT_DOWN =
+  /endpoint (?:is )?unavailable|inference service is overloaded|model is (?:currently )?(?:overloaded|experiencing high demand)/i;
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar|try again/i;
 // An agent's own store being held by another of its processes: it clears on its own (#16).
