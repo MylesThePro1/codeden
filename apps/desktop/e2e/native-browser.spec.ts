@@ -179,6 +179,20 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
     await shot(electronApp, "panel");
   });
 
+  await test.step("the page opens in the user's own browser", async () => {
+    await electronApp.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      Object.assign(globalThis, { __opened: opened });
+      shell.openExternal = async (url: string) => void opened.push(url);
+    });
+    await page.getByRole("button", { name: "Open in your own browser" }).click();
+    await expect
+      .poll(() =>
+        electronApp.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened),
+      )
+      .toEqual([siteUrl]);
+  });
+
   await test.step("a resize keeps the view on the panel", async () => {
     const before = (await shown(one))?.bounds;
     await electronApp.evaluate(({ BrowserWindow }) => {
@@ -245,6 +259,24 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
     await shot(electronApp, "menu-over-view");
     await page.keyboard.press("Escape");
     await expectOverPanel(two);
+  });
+
+  await test.step("a streamed browser moves into the app with its tabs", async () => {
+    const three = await start("three");
+    await api("POST", `/sessions/${three}/browser/open`, { url: `${siteUrl}first` });
+    await api("POST", `/sessions/${three}/browser/tabs`, { url: `${siteUrl}second` });
+    await page.goto(`${origin}/sessions/${three}`);
+    await expect(page.getByText("No messages yet")).toBeVisible();
+    if (!(await page.getByTestId("browser-panel").isVisible())) await page.keyboard.press("Alt+3");
+    await expect(page.getByTestId("browser-viewport")).toHaveAttribute("data-engine", "runner");
+    await shot(electronApp, "streamed-notice");
+    await page.getByRole("button", { name: "Use the app's browser" }).click();
+    await expect(page.getByTestId("browser-viewport")).toHaveAttribute("data-engine", "native");
+    await expect(page.getByTestId("browser-streamed")).toHaveCount(0);
+    await expectOverPanel(three);
+    await expect.poll(async () => (await shown(three))?.url).toBe(`${siteUrl}second`);
+    const urls = (await views()).filter((v) => v.sessionId === three).map((v) => v.url);
+    expect(urls).toEqual([`${siteUrl}first`, `${siteUrl}second`]);
   });
 
   await test.step("quitting hands the open sessions to the runner's Chromium", async () => {

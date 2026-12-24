@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Bot,
   Code2,
+  ExternalLink,
   Monitor,
   MoreHorizontal,
   Play,
@@ -87,6 +88,8 @@ export function BrowserToolbar({
     if (id === "fit" || VIEWPORTS.some((v) => v.id === id)) onViewportMode(id as ViewportMode);
   };
   const applied = browser.viewport;
+  // Sites that check for a human can refuse this browser, since agents can drive it.
+  const externalUrl = tab && /^https?:/i.test(tab.url) ? tab.url : null;
 
   return (
     <form
@@ -135,6 +138,18 @@ export function BrowserToolbar({
         placeholder="Enter a URL or localhost:5173"
         className="mx-1 h-7 min-w-0 flex-1 rounded-md border border-border bg-background/60 px-2 font-mono text-2xs outline-none focus:border-ring"
       />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        className={iconBtn}
+        disabled={!externalUrl}
+        onClick={() => externalUrl && platform.openExternal(externalUrl)}
+        title="Open in your own browser"
+        aria-label="Open in your own browser"
+      >
+        <ExternalLink />
+      </Button>
       {browser.agentActing && <AgentActingChip action={browser.agentAction} />}
       <DevServerMenu sessionId={sessionId} browser={browser} />
       <DropdownMenu>
