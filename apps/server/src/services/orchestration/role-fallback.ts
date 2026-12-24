@@ -1,5 +1,5 @@
 import type { ProviderInfo, ProviderSwitchData, ReasoningEffort } from "@codeden/contracts";
-import { freeModelBlockReason } from "@codeden/contracts";
+import { freeModelBlockReason, isNamedOnlyModel } from "@codeden/contracts";
 import { localDateTime } from "../automations/cron";
 import { findModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -126,7 +126,7 @@ export function targetName(
  * The next target a role can move to, or null when none can take over. In order: `preferred`
  * (the role's ordered models, from after the one that failed), then every model of every other
  * provider the runner loaded, in the order Auto tries them (each provider's default model
- * first). Only a target whose provider is loaded, can run read-only when asked (`readOnly`: the
+ * first) except those that run only when named (`isNamedOnlyModel`). Only a target whose provider is loaded, can run read-only when asked (`readOnly`: the
  * roles never write), is ready (installed and signed in) and isn't at a limit of its own. A
  * model the provider no longer lists is skipped. Never decided by a provider's id. Pure.
  */
@@ -201,6 +201,8 @@ export function pickTarget(opts: {
           ]
         : [null];
     for (const model of models) {
+      // Named by nobody here: a model kept for whoever lists it is not a fall-through.
+      if (model && isNamedOnlyModel({ id: model }, id)) continue;
       const found = usable({ provider: id, model });
       if (found) return found;
     }
