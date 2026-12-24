@@ -92,7 +92,7 @@ export function isApiEquivalent(billing: Record<string, BillingMode>): boolean {
   return Object.values(billing).some((b) => b === "subscription");
 }
 
-const ROUTE_NAMES: Record<string, string> = {
+export const ROUTE_NAMES: Record<string, string> = {
   opencode: "OpenCode Zen",
   "opencode-go": "OpenCode Go",
   nvidia: "NVIDIA",
@@ -100,6 +100,7 @@ const ROUTE_NAMES: Record<string, string> = {
   openrouter: "OpenRouter",
   google: "Google",
   blockrun: "BlockRun",
+  freepi: "Freepi",
   "vercel-ai-gateway": "Vercel",
 };
 

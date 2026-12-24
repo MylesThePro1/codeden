@@ -4,6 +4,7 @@ import { ArrowRight, Check, Eye, EyeOff, Search, Star, TriangleAlert } from "luc
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { ProviderMark } from "@/components/common/bits";
 import { cn } from "@/lib/utils";
+import { detailText, type ModelGroup, shortLabel } from "./groups";
 import { type Availability, type ModelRow, modelAvailability } from "./logic";
 
 /**
@@ -155,6 +156,7 @@ function Row({
   hidden,
   custom,
   blocked,
+  service,
   onPick,
   onToggleFavorite,
   onToggleHidden,
@@ -167,12 +169,16 @@ function Row({
   custom: boolean;
   /** Blocked for this project by its data-use opt-in (#81): shown, but not pickable. */
   blocked?: boolean;
+  /** Name who serves the model, where no heading above the row does. */
+  service: boolean;
   onPick: (row: ModelRow) => void;
   onToggleFavorite?: (row: ModelRow) => void;
   onToggleHidden?: (row: ModelRow) => void;
 }) {
   const { model, provider } = row;
   const unavailable = modelAvailability(model);
+  const name = shortLabel(model.label);
+  const detail = detailText(row, service);
   const blockedNote = blocked
     ? " Blocked for this project: it may train on what it is sent (allow open/free models in Settings → General → Model data use to use it)."
     : "";
@@ -190,9 +196,9 @@ function Row({
       data-checked={selected}
       data-hidden={hidden || undefined}
       data-unavailable={!unavailable.ready || undefined}
-      className="group flex min-h-10 py-2 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+      className="group flex min-h-12 py-2 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
     >
-      <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />
+      {service && <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />}
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span
           className={cn(
@@ -200,31 +206,17 @@ function Row({
             (hidden || blocked || !unavailable.ready) && "text-muted-foreground",
           )}
         >
-          {model.label}
+          {name}
           <span className="sr-only">, {provider.displayName}</span>
         </span>
-        {!unavailable.ready && (
-          <span
-            title={`${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\` first` : ""}`}
-            className="shrink-0 rounded border border-status-waiting/50 px-1 text-3xs font-medium text-status-waiting"
-          >
-            unavailable
-          </span>
-        )}
-        {model.free === true && (
-          <span
-            title="The provider reports this model free: agents may run on it"
-            className="shrink-0 rounded border border-status-done/50 px-1 text-3xs font-medium text-status-done"
-          >
-            Free
-          </span>
-        )}
         {model.isDefault && provider.models.length > 1 && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Default
           </span>
         )}
-        <DataPolicyBadge model={model} />
+        {(model.dataPolicy?.training ?? "unknown") !== "unknown" && (
+          <DataPolicyBadge model={model} />
+        )}
         {blocked && (
           <span className="shrink-0 rounded border border-status-waiting/50 px-1 text-3xs font-medium text-status-waiting">
             Blocked
@@ -240,9 +232,9 @@ function Row({
             Hidden
           </span>
         )}
-        {model.description && (
+        {detail && (
           <span className="w-full text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-            {model.description}
+            {detail}
           </span>
         )}
       </span>
@@ -298,6 +290,7 @@ export function ModelList({
   query,
   onQueryChange,
   rows,
+  groups,
   selectedKey,
   highlight,
   onHighlight,
@@ -320,6 +313,8 @@ export function ModelList({
   query: string;
   onQueryChange: (q: string) => void;
   rows: ModelRow[];
+  /** The same rows under headings; without it they show as one list that names each service. */
+  groups?: ModelGroup[];
   selectedKey: string | null;
   highlight: string;
   onHighlight: (key: string) => void;
@@ -359,6 +354,22 @@ export function ModelList({
       onFocusEffort();
     }
   };
+  const renderRow = (row: ModelRow, service: boolean) => (
+    <Row
+      key={row.key}
+      row={row}
+      service={service}
+      selected={row.key === selectedKey}
+      highlighted={row.key === highlight}
+      favorite={isFavorite?.(row) ?? false}
+      hidden={isHidden?.(row) ?? false}
+      custom={isCustom?.(row) ?? false}
+      blocked={isBlocked?.(row) ?? false}
+      onPick={onPick}
+      onToggleFavorite={onToggleFavorite}
+      onToggleHidden={onToggleHidden}
+    />
+  );
   return (
     <CommandPrimitive
       shouldFilter={false}
@@ -388,26 +399,25 @@ export function ModelList({
         {notice}
         {rows.length === 0 && !hiddenToggle?.count ? (
           <CommandPrimitive.Empty className="px-3 py-6 text-center text-xs text-muted-foreground">
-            {query
-              ? `No models match "${query}"`
-              : (empty ?? "This provider reports no models yet.")}
+            {query ? `No models match "${query}"` : (empty ?? "No free models here right now.")}
           </CommandPrimitive.Empty>
-        ) : (
-          rows.map((row) => (
-            <Row
-              key={row.key}
-              row={row}
-              selected={row.key === selectedKey}
-              highlighted={row.key === highlight}
-              favorite={isFavorite?.(row) ?? false}
-              hidden={isHidden?.(row) ?? false}
-              custom={isCustom?.(row) ?? false}
-              blocked={isBlocked?.(row) ?? false}
-              onPick={onPick}
-              onToggleFavorite={onToggleFavorite}
-              onToggleHidden={onToggleHidden}
-            />
+        ) : groups ? (
+          groups.map((group) => (
+            <CommandPrimitive.Group
+              key={group.id}
+              heading={
+                <span className="flex items-baseline justify-between gap-2">
+                  {group.title}
+                  <span className="font-normal tabular-nums">{group.rows.length}</span>
+                </span>
+              }
+              className="border-border not-first:mt-2 not-first:border-t not-first:pt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
+            >
+              {group.rows.map((row) => renderRow(row, false))}
+            </CommandPrimitive.Group>
           ))
+        ) : (
+          rows.map((row) => renderRow(row, true))
         )}
         {hiddenToggle && hiddenToggle.count > 0 && (
           <CommandPrimitive.Item

@@ -15,6 +15,7 @@ import { matchesCombo, shortcut } from "@/lib/shortcuts";
 import { isCustom, withCustomModels } from "./custom";
 import { EffortColumn, focusEffort } from "./effort-column";
 import { PickerCliUpdate } from "./footer";
+import { freeProviders, groupRows } from "./groups";
 import { isHidden, visibleRows } from "./hidden";
 import {
   adjacentTab,
@@ -148,7 +149,8 @@ export function ModelPicker({
   const isBlocked = (row: ModelRow) =>
     (projectId != null && !modelEligibleForProject(pickerProject, row.model)) ||
     !isFreeModel(row.model);
-  const tabs = providerTabs(providers, checks, lockedProvider, {
+  const free = freeProviders(providers, shown);
+  const tabs = providerTabs(free, checks, lockedProvider, {
     favorites: true,
     ...(handoff ? { handoff: { blocked: handoff.blocked, lasting: handoff.lasting } } : {}),
     switchHint,
@@ -202,9 +204,14 @@ export function ModelPicker({
       selectedKey,
       reveal && !q.trim() && t?.kind === "provider",
     );
-  const rowsFor = (q: string, t: PickerTab | undefined): ModelRow[] => listFor(q, t, false).rows;
+  const rowsFor = (q: string, t: PickerTab | undefined): ModelRow[] => {
+    const found = listFor(q, t, false).rows;
+    return !q.trim() && t?.kind === "provider" ? groupRows(found).flatMap((g) => g.rows) : found;
+  };
   const list = listFor(query, tab, showHidden);
-  const rows = list.rows;
+  const grouped = !searching && tab?.kind === "provider";
+  const groups = grouped ? groupRows(list.rows) : undefined;
+  const rows = groups ? groups.flatMap((g) => g.rows) : list.rows;
   // The effort pane follows the highlighted row without changing the draft until a click.
   const preview = rows.find((r) => r.key === highlight) ?? rows[0];
   const candidate = preview && preview.key !== selectedKey ? preview : undefined;
@@ -357,10 +364,10 @@ export function ModelPicker({
       >
         {tabs.length === 0 ? (
           <p className="w-72 px-4 py-6 text-center text-xs text-muted-foreground">
-            No providers are connected. Check that the runner is running.
+            No free models are available. Check that the runner is running.
           </p>
         ) : (
-          <div className="flex h-[min(25rem,65dvh)] max-sm:h-auto max-sm:flex-col">
+          <div className="flex h-[min(30rem,65dvh)] max-sm:h-auto max-sm:flex-col">
             <div className="flex min-h-0 min-w-0 max-sm:h-[min(18rem,36dvh)]">
               {!searching && (
                 <ProviderRail
@@ -379,7 +386,7 @@ export function ModelPicker({
                   refresh={refresh}
                 />
               )}
-              <div className="flex w-[23rem] min-w-0 flex-col max-sm:w-[min(23rem,calc(100vw-6rem))] max-sm:flex-1">
+              <div className="flex w-[25rem] min-w-0 flex-col max-sm:w-[min(25rem,calc(100vw-6rem))] max-sm:flex-1">
                 <ModelList
                   pinSelection={offerSpeed}
                   inputRef={inputRef}
@@ -389,6 +396,7 @@ export function ModelPicker({
                     setHighlight(rowsFor(q, tab)[0]?.key ?? "");
                   }}
                   rows={rows}
+                  groups={groups}
                   selectedKey={selectedKey}
                   highlight={highlight}
                   onHighlight={setHighlight}

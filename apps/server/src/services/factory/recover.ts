@@ -6,7 +6,11 @@ import {
   specHeld,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { isTransientRunnerError, isTurnRunningError } from "../sessions/outbox-holds";
+import {
+  isTransientRunnerError,
+  isTurnRunningError,
+  isWorkspaceBusyError,
+} from "../sessions/outbox-holds";
 import { isTurnLimitError } from "../sessions/turn-limit";
 import { CI_KICK_NUDGE } from "./ci-kick";
 import { letGoReviewer } from "./cleanup";
@@ -336,7 +340,10 @@ async function resumeBuilder(
     await ctx.sessions.startTurn(builder.id, continuePrompt(item));
   } catch (error) {
     const passing =
-      isTransientRunnerError(error) || isTurnRunningError(error) || isTurnLimitError(error);
+      isTransientRunnerError(error) ||
+      isTurnRunningError(error) ||
+      isTurnLimitError(error) ||
+      isWorkspaceBusyError(error);
     if (passing) ctx.slots.resumeRefused(builder.id, ctx.now());
     ctx.store.updateItem(item.id, (i) =>
       i.stage !== "building" || i.builderSessionId !== builder.id

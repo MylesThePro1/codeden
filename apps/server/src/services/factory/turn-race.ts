@@ -3,6 +3,7 @@ import { errorMessage } from "../errors";
 import {
   isTransientRunnerError,
   isTurnRunningError,
+  isWorkspaceBusyError,
   TURN_RUNNING_TEXT,
 } from "../sessions/outbox-holds";
 import { isTurnLimitError } from "../sessions/turn-limit";
@@ -215,7 +216,12 @@ async function resumeBuilder(
   } catch (error) {
     const why = errorMessage(error);
     ctx.log?.(`factory: ${item.id}: could not tell the builder to carry on: ${why}`);
-    if (isTransientRunnerError(error) || isTurnRunningError(error) || isTurnLimitError(error)) {
+    if (
+      isTransientRunnerError(error) ||
+      isTurnRunningError(error) ||
+      isTurnLimitError(error) ||
+      isWorkspaceBusyError(error)
+    ) {
       ctx.slots.resumeRefused(s.id, ctx.now());
       ctx.store.updateItem(item.id, (i) => ({ ...i, note: `${RETRY_NOTE} (${why})` }), {
         touch: false,

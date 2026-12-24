@@ -1,4 +1,5 @@
 import type { QueuedMessageHold } from "@codeden/contracts";
+import { ServiceError } from "../errors";
 import { runnerErrorCode } from "../runner-port";
 
 /**
@@ -8,6 +9,11 @@ import { runnerErrorCode } from "../runner-port";
 export function isTransientRunnerError(error: unknown): boolean {
   const code = runnerErrorCode(error);
   return code === "runner_unavailable" || code === "timeout" || code === "draining";
+}
+
+/** The session's workspace is being moved (by a rewind or a sibling's start); it settles by itself. */
+export function isWorkspaceBusyError(error: unknown): boolean {
+  return error instanceof ServiceError && error.code === "workspace_busy";
 }
 
 /** The provider's words when it refuses a turn because one is running. */
