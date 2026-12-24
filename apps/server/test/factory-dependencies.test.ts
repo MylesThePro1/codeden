@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { blockedBy, issueIndex } from "../src/services/factory/backlog";
+import type { FactoryContext } from "../src/services/factory/context";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
 
@@ -70,4 +72,21 @@ it("backs off after an empty round and flags repeated rounds without work", asyn
   expect((await state()).scout?.rounds).toBe(2);
   await finishEmpty();
   expect((await state()).stallReason).toBeTruthy();
+});
+
+it("counts an issue closed as completed as done, and one closed as not planned as missing", async () => {
+  env = createFactoryEnv();
+  await enable("dark_factory");
+  const first = factorySteps(() => env).backlogItem();
+  const number = first.issue?.number as number;
+  const store = env.factory.data;
+  store.updateItem(first.id, (i) => ({ ...i, stage: "rejected" }));
+  const waiting = { ...first, id: "waiting", dependsOn: [number] };
+  const blocked = (stateReason: string) => {
+    const github = { issue: () => ({ state: "closed", stateReason }) };
+    const ctx = { store, github } as unknown as FactoryContext;
+    return blockedBy(waiting, issueIndex(ctx, env.project.id));
+  };
+  expect(blocked("not_planned")).toEqual([number]);
+  expect(blocked("completed")).toEqual([]);
 });

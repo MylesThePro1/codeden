@@ -47,6 +47,12 @@ export const GOOGLE_FREE_TIER_MODELS: readonly string[] = [
   "google/gemini-3.6-flash",
 ];
 
+/** Freepi's API, set up in Pi's `models.json`: free with a daily allowance. */
+export const FREEPI_SUBPROVIDER = "freepi";
+
+/** Turns a service takes at once on one account, where it states a limit (Freepi's docs: 4). */
+export const SERVICE_TURN_LIMITS: Readonly<Record<string, number>> = { [FREEPI_SUBPROVIDER]: 4 };
+
 /** The sub-provider whose free models any selection may land on, on Pi. */
 const PI_AUTO_SUBPROVIDER = "opencode-go";
 

@@ -318,3 +318,23 @@ describe("SharedTurnLimit", () => {
     expect(repo.find("pm")?.session.workspace?.waiting).toBeUndefined();
   });
 });
+
+describe("a service with its own turn limit", () => {
+  const freepi = (id: string, over: Partial<Session> = {}) =>
+    session(id, { model: "freepi/deepseek-v4.1-flash", ...over });
+
+  it("runs four Freepi turns at once and lets other services pass the fifth", () => {
+    const repo = new FakeRepo(
+      ...["f1", "f2", "f3", "f4", "f5", "f6"].map((id) => freepi(id)),
+      session("kilo", { model: "kilo/beam", projectId: "project-b" }),
+    );
+    const { limit, started } = limiter(repo, { limit: 10 });
+    for (const id of ["f1", "f2", "f3", "f4"]) expect(limit.admit(get(repo, id))).toBe(true);
+    expect(limit.admit(get(repo, "f5"))).toBe(false);
+    expect(limit.admit(get(repo, "kilo"))).toBe(true);
+    // Behind the one already waiting for the same service.
+    expect(limit.admit(get(repo, "f6"))).toBe(false);
+    limit.release("f1");
+    expect(started).toEqual(["f5"]);
+  });
+});

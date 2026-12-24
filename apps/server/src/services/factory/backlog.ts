@@ -6,12 +6,16 @@ import { busySlots } from "./slots";
 import { splitParentIds } from "./split";
 import { WAITING_STAGES } from "./store";
 
-/** A dependency is an earlier issue in this project. Closing or rejecting it
- * does not supply the implementation. Watching starts after the merge. */
+/** A dependency is an earlier issue in this project. Rejecting it, or closing it as not planned,
+ * does not supply the implementation; closing it as completed says another change did, so it
+ * counts as merged here. Watching starts after the merge. */
 export function issueIndex(ctx: FactoryContext, projectId: string) {
   const index = new Map<number, FactoryItem>();
   for (const item of ctx.store.items(projectId)) {
-    if (item.issue && !index.has(item.issue.number)) index.set(item.issue.number, item);
+    if (!item.issue || index.has(item.issue.number)) continue;
+    const issue = item.source === "revert" ? null : ctx.github.issue(projectId, item.issue.number);
+    const done = issue?.state === "closed" && issue.stateReason === "completed";
+    index.set(item.issue.number, done ? { ...item, stage: "merged" } : item);
   }
   return index;
 }

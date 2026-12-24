@@ -1,5 +1,10 @@
 import os from "node:os";
-import type { Session, Settings } from "@codeden/contracts";
+import {
+  SERVICE_TURN_LIMITS,
+  type Session,
+  type Settings,
+  subProviderOf,
+} from "@codeden/contracts";
 import { ServiceError } from "../errors";
 
 /**
@@ -97,6 +102,9 @@ const RESUMABLE = new Set(["created", "queued", "starting", "idle", "interrupted
  * orchestrator and project managers are outside it, both ways: they neither take a slot nor
  * wait for one. No project takes every slot while another project has a turn waiting.
  *
+ * A service that takes only so many turns at once (`SERVICE_TURN_LIMITS`) holds back its own
+ * turns: they wait in the same line, and turns on other services pass them.
+ *
  * Slots are held by sessions in a turn (running or waiting on the user, read from the
  * database) and by turns being started or delivered right now (in memory). Waits are kept on
  * the session itself (`workspace.waiting` with `kind: "turn"`), so a restart puts the line
@@ -168,7 +176,7 @@ export class SharedTurnLimit {
       return true;
     }
     // Never jump the line: a new turn waits behind those already waiting.
-    if (this.waiting.size > 0 && !this.waiting.has(session.id)) {
+    if (!this.waiting.has(session.id) && this.lineFor(session, holders)) {
       this.wait(session);
       return false;
     }
@@ -252,30 +260,42 @@ export class SharedTurnLimit {
   }
 
   /** Sessions holding a slot now: turns in the database plus starts on their way. */
-  private holders(): Map<string, { projectId: string | null }> {
-    const out = new Map<string, { projectId: string | null }>();
+  private holders(): Holders {
+    const out: Holders = new Map();
     for (const session of this.deps.repo.inTurn()) {
-      out.set(session.id, { projectId: session.projectId });
+      out.set(session.id, holderOf(session));
     }
     for (const id of this.reserved) {
       if (out.has(id)) continue;
       const session = this.deps.repo.find(id)?.session;
-      if (session) out.set(id, { projectId: session.projectId });
+      if (session) out.set(id, holderOf(session));
     }
     return out;
   }
 
-  /** Whether the session may take a slot now, by limit, memory and project fairness. */
-  private canTake(session: Session, holders: Map<string, { projectId: string | null }>): boolean {
+  /** Whether anyone waits ahead of a new turn: a turn its own service holds back doesn't count. */
+  private lineFor(session: Session, holders: Holders): boolean {
+    return [...this.waiting.keys()].some((id) => {
+      const waiter = this.deps.repo.find(id)?.session;
+      if (!waiter || serviceHasRoom(waiter, holders)) return true;
+      return serviceOf(waiter) === serviceOf(session);
+    });
+  }
+
+  /** Whether the session may take a slot now, by limit, service, memory and project fairness. */
+  private canTake(session: Session, holders: Holders): boolean {
     const limit = this.limit();
     if (holders.size >= limit) return false;
+    if (!serviceHasRoom(session, holders)) return false;
     if (!memoryAllowsTurn(this.machine, holders.size)) return false;
     const mine = [...holders.values()].filter((h) => h.projectId === session.projectId).length;
     // A project holding a slot may not take every one while another project waits.
     if (mine > 0 && mine + 1 >= limit) {
-      const otherWaiting = [...this.waiting.values()].some(
-        (w) => w.projectId !== session.projectId,
-      );
+      const otherWaiting = [...this.waiting].some(([id, w]) => {
+        if (w.projectId === session.projectId) return false;
+        const waiter = this.deps.repo.find(id)?.session;
+        return !waiter || serviceHasRoom(waiter, holders);
+      });
       if (otherWaiting) return false;
     }
     return true;
@@ -339,6 +359,26 @@ export class SharedTurnLimit {
       this.writeWaiting(session);
     }
   }
+}
+
+type Holders = Map<string, { projectId: string | null; service: string | null }>;
+
+/** The service with a turn limit of its own that runs this session's model, if any. */
+function serviceOf(session: Pick<Session, "model">): string | null {
+  const service = session.model ? subProviderOf(session.model) : null;
+  return service && service in SERVICE_TURN_LIMITS ? service : null;
+}
+
+const holderOf = (session: Session) => ({
+  projectId: session.projectId,
+  service: serviceOf(session),
+});
+
+function serviceHasRoom(session: Session, holders: Holders): boolean {
+  const service = serviceOf(session);
+  const max = service ? SERVICE_TURN_LIMITS[service] : undefined;
+  if (max === undefined) return true;
+  return [...holders.values()].filter((h) => h.service === service).length < max;
 }
 
 /** Whether a held turn can still resume: not archived, and in a status that starts or waits for one. */
