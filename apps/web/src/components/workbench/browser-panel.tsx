@@ -4,6 +4,7 @@ import { Globe, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/bits";
+import { useSettings } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { latestAppTestRun } from "@/lib/app-test";
@@ -49,6 +50,13 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (needsFrames) channel?.watch();
   }, [needsFrames, channel]);
+  const { settings } = useSettings();
+  const [moving, setMoving] = useState(false);
+  const moveToApp = async () => {
+    setMoving(true);
+    await browser.moveToApp();
+    setMoving(false);
+  };
   const activeId = browser.activeTab?.tabId;
   const activeUrl = browser.activeTab?.url;
   const runAppTest = useCallback(async () => {
@@ -109,6 +117,9 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
         />
       )}
       <BrowserTabs sessionId={sessionId} browser={browser} />
+      {needsFrames && settings?.desktop.nativeBrowser && (
+        <StreamedNotice busy={moving} onMove={() => void moveToApp()} />
+      )}
       <div
         ref={measure}
         data-testid="browser-viewport"
@@ -146,6 +157,24 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
           onAnswer={onDialogAnswer}
         />
       </div>
+    </div>
+  );
+}
+
+/** The desktop window shows a streamed browser: slower, and some pages refuse its clicks. */
+function StreamedNotice({ busy, onMove }: { busy: boolean; onMove: () => void }) {
+  return (
+    <div
+      data-testid="browser-streamed"
+      className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs"
+    >
+      <span className="min-w-0 flex-1 text-muted-foreground">
+        You're seeing a slower, streamed copy of this page. Switching reloads it, and you may need
+        to sign in again.
+      </span>
+      <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onMove}>
+        {busy ? "Switching…" : "Use the app's browser"}
+      </Button>
     </div>
   );
 }

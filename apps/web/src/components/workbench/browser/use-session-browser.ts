@@ -56,6 +56,11 @@ export interface SessionBrowser {
   /** Open the browser (optionally at a URL) and start watching. */
   openBrowser(url?: string): Promise<void>;
   closeBrowser(): Promise<void>;
+  /**
+   * Reopen the tabs of a browser on the runner's Chromium as the desktop app's own views, at
+   * their URLs. Page state and sign-ins from the old browser are lost.
+   */
+  moveToApp(): Promise<void>;
 }
 
 export function isBrowserNotOpen(error: unknown): boolean {
@@ -188,6 +193,20 @@ export function useSessionBrowser(sessionId: string, native = false): SessionBro
         setTabs([]);
         // A fresh viewer socket waits for the next open (by you or the agent).
         setGeneration((g) => g + 1);
+      },
+      async moveToApp() {
+        const urls = tabs.map((t) => (t.url === "about:blank" ? undefined : t.url));
+        const active = tabs.findIndex((t) => t.active);
+        await run("Couldn't switch browsers", async () => {
+          await client.browser.close(sessionId);
+          const opened = await client.browser.open(sessionId, urls[0], true);
+          const ids = [opened.tabs[0]?.tabId];
+          for (const url of urls.slice(1)) {
+            ids.push((await client.browser.newTab(sessionId, url)).tab.tabId);
+          }
+          const activeId = ids[active];
+          if (activeId && ids.length > 1) await client.browser.activateTab(sessionId, activeId);
+        });
       },
     } satisfies SessionBrowser;
   }, [
