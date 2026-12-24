@@ -8,7 +8,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useResolvedTheme } from "@/stores/theme";
-import { money, percent, tokens } from "./format";
+import type { ChartMetric } from "./daily-chart";
+import { modelParts, money, percent, tokens } from "./format";
 import { colorSlots, OTHER_COLOR, SERIES_COLORS } from "./palette";
 
 export const DIMENSION_LABELS: Record<UsageDimension, string> = {
@@ -19,20 +20,30 @@ export const DIMENSION_LABELS: Record<UsageDimension, string> = {
   source: "Started by",
 };
 
-/** A table of one dimension's values with their share of spend; rows can narrow the report. */
+/** A table of one dimension's values with their share of the measure; rows can narrow the report. */
 export function BreakdownTable({
   report,
   dimension,
+  metric,
   onPick,
 }: {
   report: UsageReport;
   dimension: UsageDimension;
+  metric: ChartMetric;
   onPick?: (key: string) => void;
 }) {
   const theme = useResolvedTheme();
   const series = report.series[dimension];
   const slots = colorSlots(series.map((s) => s.key));
-  const total = report.totals.costUsd;
+  const amountOf = (s: { costUsd: number; tokens: number }) =>
+    metric === "cost" ? s.costUsd : s.tokens;
+  const total = series.reduce((sum, s) => sum + amountOf(s), 0);
+  // Free models only: a column of $0.00 says nothing next to the tokens.
+  const showCost = metric === "cost" || series.some((s) => s.costUsd > 0);
+  const rows = [...series].sort(
+    (a, b) =>
+      Number(a.key === "__other") - Number(b.key === "__other") || amountOf(b) - amountOf(a),
+  );
   if (series.length === 0) {
     return (
       <p className="py-8 text-center text-xs text-muted-foreground">No usage in this range.</p>
@@ -43,33 +54,38 @@ export function BreakdownTable({
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className="h-8 text-2xs">{DIMENSION_LABELS[dimension]}</TableHead>
-          <TableHead className="h-8 w-[28%] text-2xs">Share of spend</TableHead>
-          <TableHead className="h-8 text-right text-2xs">Cost</TableHead>
+          <TableHead className="h-8 w-[28%] text-2xs">
+            {metric === "cost" ? "Share of spend" : "Share of tokens"}
+          </TableHead>
+          {showCost && <TableHead className="h-8 text-right text-2xs">Cost</TableHead>}
           <TableHead className="h-8 text-right text-2xs">Tokens</TableHead>
           <TableHead className="h-8 text-right text-2xs">Turns</TableHead>
           <TableHead className="h-8 text-right text-2xs">Sessions</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {series.map((s) => {
+        {rows.map((s) => {
+          const { name, via } =
+            dimension === "model" ? modelParts(s.label) : { name: s.label, via: null };
           const slot = slots.get(s.key);
           const color =
             s.key === "__other" || slot === undefined
               ? OTHER_COLOR[theme]
               : (SERIES_COLORS[slot]?.[theme] ?? OTHER_COLOR[theme]);
-          const share = total > 0 ? s.costUsd / total : 0;
+          const share = total > 0 ? amountOf(s) / total : 0;
           const pickable = Boolean(onPick) && s.key !== "__other" && s.key !== "";
           return (
             <TableRow
               key={s.key}
               className={pickable ? "cursor-pointer" : undefined}
               onClick={pickable ? () => onPick?.(s.key) : undefined}
-              title={pickable ? `Show only ${s.label}` : undefined}
+              title={pickable ? `Show only ${s.label}` : s.label}
             >
-              <TableCell className="max-w-56 py-2">
+              <TableCell className="max-w-72 py-2">
                 <span className="flex items-center gap-2">
                   <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} />
-                  <span className="truncate font-medium">{s.label}</span>
+                  <span className="truncate font-medium">{name}</span>
+                  {via && <span className="shrink-0 text-2xs text-muted-foreground">{via}</span>}
                 </span>
               </TableCell>
               <TableCell className="py-2">
@@ -88,9 +104,11 @@ export function BreakdownTable({
                   </span>
                 </span>
               </TableCell>
-              <TableCell className="py-2 text-right font-mono tabular-nums">
-                {money(s.costUsd, s.estimatedCostUsd > 0)}
-              </TableCell>
+              {showCost && (
+                <TableCell className="py-2 text-right font-mono tabular-nums">
+                  {money(s.costUsd, s.estimatedCostUsd > 0)}
+                </TableCell>
+              )}
               <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
                 {tokens(s.tokens)}
               </TableCell>

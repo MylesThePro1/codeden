@@ -117,6 +117,15 @@ describe("pickTarget", () => {
     ).toBe("opencode-go/unknown-window");
   });
 
+  it("reaches an OpenRouter model only through the ordered list", () => {
+    const backup = "openrouter/nvidia/nemotron-3.5-lightning:free";
+    const pi = [provider("pi", [model("opencode-go/beam"), model(backup)])];
+    const exclude = { provider: "pi", model: "opencode-go/beam" };
+    expect(pickTarget({ ...base, providers: pi, preferred: [], exclude })).toBeNull();
+    const preferred = [{ provider: "pi", model: backup }];
+    expect(pickTarget({ ...base, providers: pi, preferred, exclude })?.model).toBe(backup);
+  });
+
   it("takes the ordered list first", () => {
     expect(pickTarget({ ...base, preferred: [{ provider: "codex", model: "gpt" }] })).toEqual({
       provider: "codex",

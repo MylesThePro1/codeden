@@ -9,7 +9,7 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
-import { freeModelBlockReason } from "@codeden/contracts";
+import { freeModelBlockReason, isNamedOnlyModel, mayAutoPick } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import {
   findModel,
@@ -407,14 +407,14 @@ export function chooseAgent(
     return models.some(
       (m) =>
         !ctx.sessions.modelUnavailable(id, m.id) &&
-        freeModelBlockReason(m, id) === null &&
+        mayAutoPick(m, id) &&
         modelAllowed(project, ctx.sessions.provider(id), m.id),
     );
   });
   return {
     waiting: freeProvider
       ? `Waiting: every model of ${what} providers is at its limit${configured} — re-checked every tick; change it in ${settingHint(what)} if that is wrong.`
-      : `Waiting: no FREE model is available for ${what}${configured}: agents may only use free models from OpenCode and OpenCode Go. Re-checked every tick; connect OpenCode or change it in ${settingHint(what)}.`,
+      : `Waiting: no FREE model is available for ${what}${configured}: agents may only use free models from OpenCode, OpenCode Go and the providers set up in Pi. Re-checked every tick; connect OpenCode or change it in ${settingHint(what)}.`,
   };
 }
 
@@ -611,6 +611,7 @@ function pickModel(
     const entry = findModel({ models }, id);
     // Unknown free status blocks: only a model the catalog explicitly reports free may run.
     if (freeModelBlockReason(entry ?? { id }, provider) !== null) continue;
+    if (id !== preferred && isNamedOnlyModel({ id }, provider)) continue;
     return id;
   }
   // Nothing listed yet (the provider still loading): free status can't be judged here; the

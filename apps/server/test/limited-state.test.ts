@@ -22,6 +22,7 @@ import {
   SessionLimited,
 } from "../src/services/sessions/limited";
 import { Outbox } from "../src/services/sessions/outbox";
+import { QueueService } from "../src/services/sessions/queue";
 import { SessionRepo } from "../src/services/sessions/repo";
 import { SessionService, type SessionServiceDeps } from "../src/services/sessions/session-service";
 import { sampleSession } from "./helpers";
@@ -551,6 +552,28 @@ describe("SessionService send gates under the limited state (#89)", () => {
     expect(result.status).toBe("sent");
     expect(sent).toEqual(["my next instruction"]);
     expect(repo.get("s1").limited ?? null).toBeNull();
+  });
+
+  it("send-now on a queued message ends the limited state and delivers it", async () => {
+    const farFuture = new Date(Date.now() + 3_600_000).toISOString();
+    for (const limited of [
+      limitedState(null),
+      { ...limitedState("snooze"), snoozedUntil: farFuture },
+    ]) {
+      repo.update("s1", (s) => ({ ...s, status: "idle", limited }));
+      const { sessions, sent } = service();
+      const queue = new QueueService({
+        outbox,
+        repo,
+        sessions,
+        artifacts: { artifactForPath: () => undefined },
+        providers: () => [],
+      });
+      const message = outbox.push("s1", input("stuck"));
+      await expect(queue.sendNow("s1", message.id)).resolves.toEqual({ status: "sent" });
+      expect(sent).toEqual(["stuck"]);
+      expect(repo.get("s1").limited ?? null).toBeNull();
+    }
   });
 
   it("a normal stop also clears the limited state", async () => {

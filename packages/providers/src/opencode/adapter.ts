@@ -14,7 +14,7 @@ import { ensureLocated } from "../util/locate";
 import type { UtilityModel } from "../utility";
 import { detectOpenCode, OPENCODE_MIN_VERSION } from "./detect";
 import { locateOpenCode } from "./locate";
-import { fallbackOpenCodeModels, modelEfforts, withGoActive } from "./models";
+import { fallbackOpenCodeModels, modelEfforts, offered } from "./models";
 import { OpenCodeUtilityModel } from "./one-shot";
 import { guardPluginDir } from "./plugin";
 import { OpenCodeServerPool } from "./pool";
@@ -98,6 +98,9 @@ export interface OpenCodeAdapterOptions {
   requestTimeoutMs?: number;
 }
 
+/** How long Zen models are left alone after OpenCode refused one. */
+const GO_ACTIVE_MS = 30 * 60_000;
+
 /** OpenCode through shared `opencode serve` servers, over its v2 HTTP API (§7.2, issue #170). */
 export class OpenCodeAdapter implements ProviderAdapter {
   readonly id = OPENCODE_PROVIDER_ID;
@@ -106,8 +109,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private listed = false;
   /** The last list OpenCode reported, before the OpenCode Go rule is applied. */
   private reported: ModelInfo[] = fallbackOpenCodeModels();
-  /** Set once OpenCode refused a Zen model because the account's OpenCode Go is active. */
-  private goActive = false;
+  /** Zen is left alone until then: OpenCode refused it because the account's Go is active. */
+  private goActiveUntil = 0;
   private readonly freshness = new ModelFreshness();
   private probing: Promise<OpenCodeProbe> | undefined;
   /** One utility model per adapter, so its shared server serves every small job. */
@@ -202,18 +205,23 @@ export class OpenCodeAdapter implements ProviderAdapter {
     // Per-project lists bypass `providerInfo`, so they carry the data-use label (#10) here.
     return {
       ...listed,
-      models: withDataPolicy(OPENCODE_PROVIDER_ID, withGoActive(listed.models, this.goActive)),
+      models: withDataPolicy(OPENCODE_PROVIDER_ID, offered(listed.models, this.goActive())),
     };
   }
 
+  private goActive(): boolean {
+    return Date.now() < this.goActiveUntil;
+  }
+
   /**
-   * OpenCode refused a Zen model because the account's OpenCode Go is active: from now on every
-   * Zen model is listed unavailable, so new sessions, fallbacks and switches pick a Go model.
+   * OpenCode refused a Zen model because the account's OpenCode Go is active: every Zen
+   * model is listed unavailable for a while, so new sessions, fallbacks and switches go
+   * elsewhere. Refusals come and go: the first model list after that offers Zen again.
    */
   private noteGoActive(): void {
-    if (this.goActive) return;
-    this.goActive = true;
-    this.catalog.set(withGoActive(this.reported, true));
+    if (this.goActive()) return;
+    this.goActiveUntil = Date.now() + GO_ACTIVE_MS;
+    this.catalog.set(offered(this.reported, true));
     this.projectLists.clear();
   }
 
@@ -226,7 +234,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
     // The project's own list when one was made: it holds the models its config adds.
     const listFor = () =>
-      withGoActive(this.projectLists.cached(opts.projectDir) ?? this.catalog.list(), this.goActive);
+      offered(this.projectLists.cached(opts.projectDir) ?? this.catalog.list(), this.goActive());
     const session = new OpenCodeSession(opts, {
       executable,
       servers: this.servers,
@@ -308,7 +316,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     this.listed = true;
     this.freshness.confirm(executableFingerprint(from));
     this.reported = models;
-    this.catalog.set(withGoActive(models, this.goActive));
+    this.catalog.set(offered(models, this.goActive()));
     // A sign-in or a new provider changes every project's list too.
     this.projectLists.clear();
   }
@@ -317,7 +325,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private discoveryFailed(note: string): void {
     if (!this.listed) {
       this.reported = fallbackOpenCodeModels(note);
-      this.catalog.set(this.reported);
+      this.catalog.set(offered(this.reported, false));
     }
   }
 }

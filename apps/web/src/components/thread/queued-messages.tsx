@@ -88,16 +88,18 @@ function QueuedRow({
   });
   const sendNow = useMutation({
     mutationFn: () => client.queue.sendNow(session.id, message.id),
-    onSuccess: ({ status }) => {
-      toast(
-        status === "steered"
-          ? "Sent into the running turn"
-          : status === "interrupted"
-            ? "Turn interrupted: the queue goes next"
-            : status === "sent"
-              ? "Sent"
-              : "Sending the queue now",
-      );
+    onSuccess: ({ status, reason }) => {
+      if (reason) toast.error(`Still queued: ${reason}`);
+      else
+        toast(
+          status === "steered"
+            ? "Sent into the running turn"
+            : status === "interrupted"
+              ? "Turn interrupted: the queue goes next"
+              : status === "sent"
+                ? "Sent"
+                : "Still queued: messages ahead of it go first",
+        );
       void refresh();
     },
     onError,
@@ -237,7 +239,10 @@ export const QueuedMessages = memo(function QueuedMessages({
       if (!first) throw new Error("No queued message to retry");
       return client.queue.sendNow(session.id, first.id);
     },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queueKey(session.id) }),
+    onSuccess: ({ reason }) => {
+      if (reason) toast.error(`Still queued: ${reason}`);
+      void queryClient.invalidateQueries({ queryKey: queueKey(session.id) });
+    },
     onError: (e: Error) => toast.error(e.message || "Couldn't retry the queued message"),
   });
   const providerCanSteer = useSnapshotData(

@@ -61,7 +61,7 @@ function mayResume(
   item: FactoryItem,
   s: Session,
 ): boolean {
-  if (loop.state === "paused") return false;
+  if (loop.state === "paused" || ctx.slots.resumeWaits(s.id, ctx.now())) return false;
   return claimSlot(ctx, project, "resume", `build:${item.id}`, { wake: s.id });
 }
 
@@ -216,6 +216,7 @@ async function resumeBuilder(
     const why = errorMessage(error);
     ctx.log?.(`factory: ${item.id}: could not tell the builder to carry on: ${why}`);
     if (isTransientRunnerError(error) || isTurnRunningError(error) || isTurnLimitError(error)) {
+      ctx.slots.resumeRefused(s.id, ctx.now());
       ctx.store.updateItem(item.id, (i) => ({ ...i, note: `${RETRY_NOTE} (${why})` }), {
         touch: false,
       });

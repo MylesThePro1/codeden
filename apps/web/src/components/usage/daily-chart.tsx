@@ -1,14 +1,9 @@
 import type { UsageDimension, UsageReport } from "@codeden/contracts";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart";
-import { axisMoney, longDay, money, shortDay, tokens } from "./format";
-import { chartConfig, seriesVar } from "./palette";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { useResolvedTheme } from "@/stores/theme";
+import { axisMoney, longDay, modelParts, money, shortDay, tokens } from "./format";
+import { chartConfig, colorSlots, OTHER_COLOR, SERIES_COLORS, seriesVar } from "./palette";
 
 export type ChartMetric = "cost" | "tokens";
 
@@ -20,6 +15,61 @@ export interface DrillTarget {
 }
 
 type Row = { day: string } & Record<string, number | string>;
+
+function nameOf(dimension: UsageDimension, label: string): string {
+  if (dimension !== "model") return label;
+  const { name, via } = modelParts(label);
+  return via ? `${name} (${via})` : name;
+}
+
+/** One day has nothing to compare over time, so it is a single bar split by series. */
+function DayBar({
+  report,
+  dimension,
+  metric,
+  onDrill,
+}: {
+  report: UsageReport;
+  dimension: UsageDimension;
+  metric: ChartMetric;
+  onDrill?: (target: DrillTarget) => void;
+}) {
+  const theme = useResolvedTheme();
+  const day = report.days[0] ?? "";
+  const series = report.series[dimension];
+  const slots = colorSlots(series.map((s) => s.key));
+  const parts = series.map((s) => ({
+    ...s,
+    value: (metric === "cost" ? s.dailyCostUsd[0] : s.dailyTokens[0]) ?? 0,
+    color: SERIES_COLORS[slots.get(s.key) ?? -1]?.[theme] ?? OTHER_COLOR[theme],
+  }));
+  const total = parts.reduce((sum, p) => sum + p.value, 0);
+  const format = metric === "cost" ? (v: number) => money(v) : tokens;
+  return (
+    <div className="px-1 pb-3" data-testid="daily-chart">
+      <div className="mb-2.5 flex items-baseline gap-2">
+        <span className="text-lg font-semibold tabular-nums">{format(total)}</span>
+        <span className="text-xs text-muted-foreground">{longDay(day)}</span>
+      </div>
+      <div className="flex h-9 gap-0.5 overflow-hidden rounded-md">
+        {parts
+          .filter((p) => p.value > 0)
+          .sort((a, b) => b.value - a.value)
+          .map((p) => (
+            <button
+              key={p.key}
+              type="button"
+              title={`${nameOf(dimension, p.label)}: ${format(p.value)}`}
+              aria-label={`${nameOf(dimension, p.label)}: ${format(p.value)}`}
+              onClick={() => onDrill?.({ day, dimension, key: p.key, label: p.label })}
+              className="min-w-1 basis-0 transition-[filter] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+              style={{ flexGrow: p.value / total, background: p.color }}
+            />
+          ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Stacked bars per day for one dimension (cost or tokens). Clicking a segment drills into the
@@ -47,6 +97,23 @@ export function DailyChart({
   });
   const format = metric === "cost" ? (v: number) => money(v) : (v: number) => tokens(v);
   const many = report.days.length > 31;
+  const total = rows.reduce(
+    (sum, row) => sum + series.reduce((n, _, j) => n + Number(row[seriesVar(j)]), 0),
+    0,
+  );
+
+  if (total === 0) {
+    return (
+      <p className="py-10 text-center text-xs text-muted-foreground" data-testid="daily-chart">
+        {metric === "cost" && series.some((s) => s.tokens > 0)
+          ? "Nothing spent: every model used here was free. Switch to Tokens to see the work."
+          : "No usage in this range."}
+      </p>
+    );
+  }
+  if (report.days.length === 1) {
+    return <DayBar report={report} dimension={dimension} metric={metric} onDrill={onDrill} />;
+  }
 
   return (
     <ChartContainer
@@ -54,7 +121,12 @@ export function DailyChart({
       className="aspect-auto h-72 w-full [&_*:focus]:outline-none"
       data-testid="daily-chart"
     >
-      <BarChart data={rows} margin={{ top: 8, right: 4, left: 4, bottom: 0 }} barCategoryGap="18%">
+      <BarChart
+        data={rows}
+        margin={{ top: 8, right: 4, left: 4, bottom: 0 }}
+        barCategoryGap="18%"
+        maxBarSize={56}
+      >
         <CartesianGrid vertical={false} strokeDasharray="3 3" />
         <XAxis
           dataKey="day"
@@ -85,7 +157,7 @@ export function DailyChart({
                     style={{ background: item.color }}
                   />
                   <span className="text-muted-foreground">
-                    {config[String(name)]?.label ?? name}
+                    {nameOf(dimension, String(config[String(name)]?.label ?? name))}
                   </span>
                   <span className="ml-auto font-mono font-medium text-foreground tabular-nums">
                     {format(Number(value))}
@@ -95,7 +167,6 @@ export function DailyChart({
             />
           }
         />
-        <ChartLegend content={<ChartLegendContent />} />
         {series.map((s, j) => (
           <Bar
             key={s.key}

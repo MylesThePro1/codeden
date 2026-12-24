@@ -4,7 +4,7 @@ import type {
   QueuedMessageList,
   SendQueuedNowResponse,
 } from "@codeden/contracts";
-import { badRequest, conflict, notFound } from "../errors";
+import { badRequest, conflict, errorMessage, notFound } from "../errors";
 import { type ArtifactLookup, clientInput } from "./client-items";
 import type { Outbox } from "./outbox";
 import { isNoTurnError } from "./outbox-holds";
@@ -71,18 +71,14 @@ export class QueueService {
     const message = this.require(sessionId, messageId);
     const session = this.deps.repo.get(sessionId);
     if (!BUSY.has(session.status)) {
-      // An idle session drains at once: the head of the queue goes, in order.
-      this.deps.sessions.releaseQueueHold(sessionId);
-      await this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
-      return { status: this.deps.outbox.get(sessionId, messageId) ? "queued" : "sent" };
+      // An idle session drains at once: the head of the queue goes, in order. The user asked, so
+      // it ends the limited state (#89) just like a message of theirs would.
+      this.deps.sessions.endLimited(sessionId);
+      return this.drain(sessionId, messageId);
     }
     // A busy status with no turn behind it (a lost turn end): settle it and drain, instead of
     // steering or interrupting a turn that does not exist.
-    if (this.deps.sessions.settleStaleTurn(sessionId)) {
-      this.deps.sessions.releaseQueueHold(sessionId);
-      await this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
-      return { status: this.deps.outbox.get(sessionId, messageId) ? "queued" : "sent" };
-    }
+    if (this.deps.sessions.settleStaleTurn(sessionId)) return this.drain(sessionId, messageId);
     const canSteer = this.deps.providers(sessionId).find((p) => p.id === session.provider)
       ?.capabilities.steer;
     if (canSteer) {
@@ -96,8 +92,7 @@ export class QueueService {
         // The turn was over after all: settle the status and let the queue go.
         if (isNoTurnError(error)) {
           this.deps.sessions.settleStaleTurn(sessionId, true);
-          await this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
-          return { status: this.deps.outbox.get(sessionId, messageId) ? "queued" : "sent" };
+          return this.drain(sessionId, messageId);
         }
         void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
         throw error;
@@ -111,6 +106,24 @@ export class QueueService {
     }
     void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
     return { status: "interrupted" };
+  }
+
+  /** Try delivery now, and say why when the message is still waiting afterwards. */
+  private async drain(sessionId: string, messageId: string): Promise<SendQueuedNowResponse> {
+    const head = this.deps.outbox.peek(sessionId)?.id;
+    this.deps.sessions.releaseQueueHold(sessionId);
+    let failure: string | undefined;
+    await this.deps.sessions.flushOutbox(sessionId).catch((error) => {
+      failure = errorMessage(error);
+    });
+    if (!this.deps.outbox.get(sessionId, messageId)) return { status: "sent" };
+    if (head !== messageId && !this.deps.outbox.get(sessionId, head ?? ""))
+      return { status: "queued" };
+    const reason =
+      this.deps.sessions.holdInfo(sessionId)?.reason ??
+      this.deps.repo.get(sessionId).workspace?.waiting?.reason ??
+      failure;
+    return { status: "queued", ...(reason ? { reason } : {}) };
   }
 
   /** The queued message, or 409 `already_sent` / 404 when it is no longer queued. */

@@ -4,6 +4,7 @@ import {
   freeModels,
   freeProvider,
   hasFreeModel,
+  isNamedOnlyModel,
   knownDeadReason,
   nextFreeModel,
   type ProviderInfo,
@@ -154,18 +155,97 @@ describe("free-models fallback while OpenCode Go is active", () => {
     });
   });
 
-  it("lets only OpenCode Go's free models run on Pi", () => {
+  it("says why a free model may not run on Pi", () => {
     const free = (id: string) => ({ id, free: true });
     expect(freeModelBlockReason(free("opencode-go/subq-savant-1.4-free"), "pi")).toBeNull();
     expect(freeModelBlockReason(free("opencode/deepseek-v4.1-flash-free"), "pi")).toMatch(
-      /only OpenCode Go/,
+      /only run in OpenCode/,
     );
-    expect(freeModelBlockReason(free("openrouter/some-free-model"), "pi")).toMatch(
-      /only OpenCode Go/,
-    );
-    expect(freeModelBlockReason(free("no-provider"), "pi")).toMatch(/only OpenCode Go/);
+    expect(freeModelBlockReason(free("openrouter/some-free-model"), "pi")).toMatch(/ends in :free/);
+    expect(freeModelBlockReason(free("no-provider"), "pi")).toMatch(/need their provider/);
     expect(
       freeModelBlockReason({ id: "opencode-go/muse-spark-1.3-contributor", free: false }, "pi"),
     ).toMatch(/paid/);
+  });
+});
+
+describe("OpenRouter's free models on Pi", () => {
+  const lightning = { id: "openrouter/nvidia/nemotron-3.5-lightning:free", free: true };
+  const pi = provider("pi", [
+    { ...lightning, isDefault: true },
+    { id: "openrouter/anthropic/claude", free: false },
+    { id: "opencode-go/beam-contributor", free: true },
+  ]);
+
+  it("may run, but only the ids ending in :free that are listed as free", () => {
+    expect(freeModelBlockReason(lightning, "pi")).toBeNull();
+    expect(freeModelBlockReason({ ...lightning, free: false }, "pi")).toMatch(/paid model/);
+    expect(freeModelBlockReason({ id: lightning.id }, "pi")).toMatch(/unknown/);
+    expect(freeModelBlockReason({ id: "openrouter/free", free: true }, "pi")).toMatch(/:free/);
+    expect(freeModelBlockReason(lightning, "opencode")).not.toBeNull();
+    expect(isNamedOnlyModel(lightning, "pi")).toBe(true);
+    expect(isNamedOnlyModel({ id: "opencode-go/beam-contributor" }, "pi")).toBe(false);
+  });
+
+  it("runs when it is named", () => {
+    expect(nextFreeModel([pi], { provider: "pi", model: lightning.id })).toMatchObject({
+      ok: true,
+      model: lightning.id,
+      fellBack: false,
+    });
+    const alone = provider("pi", [lightning]);
+    expect(nextFreeModel([alone], { provider: "pi", model: lightning.id }).ok).toBe(true);
+  });
+
+  it("is never picked for work that did not name it, even as the default or the last one left", () => {
+    expect(nextFreeModel([pi], { provider: "pi" })).toMatchObject({
+      model: "opencode-go/beam-contributor",
+    });
+    expect(
+      nextFreeModel([pi], { provider: "pi", model: "opencode-go/removed-free" }),
+    ).toMatchObject({ model: "opencode-go/beam-contributor", fellBack: true });
+    const alone = provider("pi", [lightning]);
+    expect(nextFreeModel([alone], { provider: "pi" }).ok).toBe(false);
+    expect(hasFreeModel([alone], "pi")).toBe(false);
+    expect(freeProvider([alone], "pi")).toBeUndefined();
+    expect(freeModels([pi]).map((m) => m.model.id)).toEqual(["opencode-go/beam-contributor"]);
+  });
+});
+
+describe("Google's free tier on Pi", () => {
+  const helium = { id: "google/gemini-helium", free: true };
+
+  it("may run only the models Google has a free tier for, and only when named", () => {
+    expect(freeModelBlockReason(helium, "pi")).toBeNull();
+    expect(freeModelBlockReason({ id: "google/gemini-4-carbon", free: true }, "pi")).toMatch(
+      /free tier/,
+    );
+    const pi = provider("pi", [
+      { ...helium, isDefault: true },
+      { id: "opencode-go/beam-contributor", free: true },
+    ]);
+    expect(nextFreeModel([pi], { provider: "pi", model: helium.id })).toMatchObject({
+      model: helium.id,
+      fellBack: false,
+    });
+    expect(nextFreeModel([pi], { provider: "pi" })).toMatchObject({
+      model: "opencode-go/beam-contributor",
+    });
+  });
+});
+
+describe("a free provider added to Pi", () => {
+  const beam = { id: "kilo/reflection/beam-contributor", free: true };
+  it("runs when named and priced at zero, and is never picked otherwise", () => {
+    expect(freeModelBlockReason(beam, "pi")).toBeNull();
+    expect(freeModelBlockReason({ ...beam, free: false }, "pi")).toMatch(/paid model/);
+    const pi = provider("pi", [beam, { id: "opencode-go/iceman-free", free: true }]);
+    expect(nextFreeModel([pi], { provider: "pi", model: beam.id })).toMatchObject({
+      model: beam.id,
+    });
+    // The same model on another service is a twin, but still not one to land on unasked.
+    expect(
+      nextFreeModel([pi], { provider: "pi", model: "opencode-go/beam-contributor" }),
+    ).toMatchObject({ model: "opencode-go/iceman-free", fellBack: true });
   });
 });

@@ -25,6 +25,26 @@ const opencodeModels = [
 ];
 
 describe("factory provider waits (#58)", () => {
+  it("starts on an OpenRouter model only when the settings name it", async () => {
+    const backup = "openrouter/nvidia/nemotron-3.5-lightning:free";
+    const run = async (builderModel: string | null) => {
+      env = createFactoryEnv({ providers: ["pi"] });
+      env.models.pi = [
+        ModelInfo.parse({ id: backup, label: "Lightning", isDefault: true, free: true }),
+        ModelInfo.parse({ id: "opencode-go/beam", label: "Beam", free: true }),
+      ];
+      const s = steps();
+      s.enable("software_factory", { tuning: { builderProvider: "pi", builderModel } });
+      s.backlogItem();
+      await s.tick();
+      const model = env.starts[0]?.model;
+      env.close();
+      return model;
+    };
+    expect(await run(null)).toBe("opencode-go/beam");
+    expect(await run(backup)).toBe(backup);
+  });
+
   it("a configured provider the runner hasn't loaded yet waits, naming it and the setting, then starts once loaded", async () => {
     env = createFactoryEnv({ providers: [] });
     const s = steps();

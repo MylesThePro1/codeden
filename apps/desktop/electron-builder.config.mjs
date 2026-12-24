@@ -87,7 +87,11 @@ export default {
   appId: "dev.codeden.app",
   productName: "CodeDen",
   copyright: "Copyright © 2026 Leon van Zyl",
-  directories: { app: ".stage/app", output: "release", buildResources: "build" },
+  directories: {
+    app: ".stage/app",
+    output: process.env.CODEDEN_RELEASE_DIR ?? "release",
+    buildResources: "build",
+  },
   // The runner and server are started from files on disk with the app's binary as Node.js;
   // keeping them out of an asar archive keeps native modules and playwright-core simple.
   asar: false,

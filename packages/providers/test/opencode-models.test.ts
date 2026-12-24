@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   cheapUtilityModel,
   freeStatusOf,
+  GO_ON_PI,
+  offered,
   withGoActive,
   ZEN_WHILE_GO_ACTIVE,
 } from "../src/opencode/models";
@@ -90,5 +92,15 @@ describe("withGoActive", () => {
     expect(marked[0]?.unavailable?.reason).toBe(ZEN_WHILE_GO_ACTIVE);
     expect(marked[1]?.unavailable).toBeUndefined();
     expect(marked[2]?.unavailable?.reason).toBe("endpoint down");
+  });
+
+  it("offers Zen and leaves Go models to Pi", () => {
+    const list = [info("opencode/iceman-free"), info("opencode-go/iceman-contributor-free")];
+    const reasons = (goActive: boolean) =>
+      (offered(list, goActive) as { unavailable?: { reason: string } }[]).map(
+        (m) => m.unavailable?.reason,
+      );
+    expect(reasons(false)).toEqual([undefined, GO_ON_PI]);
+    expect(reasons(true)).toEqual([ZEN_WHILE_GO_ACTIVE, GO_ON_PI]);
   });
 });
