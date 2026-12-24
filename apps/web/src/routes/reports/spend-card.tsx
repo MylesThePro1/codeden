@@ -88,7 +88,7 @@ export function SpendCard({
         <DailyChart report={report} dimension={dimension} metric={metric} onDrill={onDrill} />
       </div>
       <div className="border-t border-border px-2 pb-1">
-        <BreakdownTable report={report} dimension={dimension} onPick={onPick} />
+        <BreakdownTable report={report} dimension={dimension} metric={metric} onPick={onPick} />
       </div>
     </section>
   );

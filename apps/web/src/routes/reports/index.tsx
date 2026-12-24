@@ -63,7 +63,7 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
     projectId ? [{ field: "projectId", value: projectId, label: projectName ?? "Project" }] : [],
   );
   const [dimension, setDimension] = useState<UsageDimension>("model");
-  const [metric, setMetric] = useState<ChartMetric>("cost");
+  const [metric, setMetric] = useState<ChartMetric | null>(null);
   const [drill, setDrill] = useState<DrillTarget | null>(null);
   const query = toQuery(range, filters);
   const report = useUsageReport(query);
@@ -78,6 +78,8 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
   const drilled = useUsageReport(drillQuery);
   const limits = useRateLimits();
   const data = report.data;
+  // Free models cost nothing, so their work only shows in tokens until the user picks.
+  const shownMetric = metric ?? (data && data.totals.costUsd === 0 ? "tokens" : "cost");
 
   const pick = (key: string) => {
     const series = data?.series[dimension].find((s) => s.key === key);
@@ -166,7 +168,7 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
               <SpendCard
                 report={data}
                 dimension={dimension}
-                metric={metric}
+                metric={shownMetric}
                 onDimension={setDimension}
                 onMetric={setMetric}
                 onDrill={setDrill}
