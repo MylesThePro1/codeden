@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GithubChecksSummary, GithubIssue, GithubPr } from "./github";
+import { TrackerIssueStatus } from "./issue-tracker";
 
 /**
  * Forges: where a project's code lives, parsed from its `origin` remote.
@@ -268,3 +269,33 @@ export const AzureBuildsResponse = z.object({
   checks: GithubChecksSummary,
 });
 export type AzureBuildsResponse = z.infer<typeof AzureBuildsResponse>;
+
+// ------------------------------------------------------- Azure issue tracker (the tracker seam)
+
+/** Query for the Azure work-item list read through the issue-tracker port. */
+export const AzureIssueListQuery = z.object({
+  state: z.enum(["open", "closed", "all"]).default("open"),
+  /** Comma-separated tags; a work item must carry all of them. */
+  labels: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type AzureIssueListQuery = z.infer<typeof AzureIssueListQuery>;
+
+/** `POST .../issues`: a new Azure work item (its type defaults to Task). */
+export const AzureCreateIssueRequest = z.object({
+  title: z.string().min(1),
+  body: z.string().default(""),
+  labels: z.array(z.string()).default([]),
+});
+export type AzureCreateIssueRequest = z.infer<typeof AzureCreateIssueRequest>;
+
+/** `POST .../issues/:number/comments`: one comment on a work item. */
+export const AzureCommentRequest = z.object({ body: z.string().min(1) });
+export type AzureCommentRequest = z.infer<typeof AzureCommentRequest>;
+
+/** `PATCH .../issues/:number`: tags and/or status, the writes the tracker port supports. */
+export const AzureUpdateIssueRequest = z.object({
+  labels: z.object({ add: z.array(z.string()), remove: z.array(z.string()) }).optional(),
+  status: TrackerIssueStatus.optional(),
+});
+export type AzureUpdateIssueRequest = z.infer<typeof AzureUpdateIssueRequest>;

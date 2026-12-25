@@ -672,6 +672,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     activeIntervalMs: opts.github?.activeIntervalMs,
     log: opts.log,
   });
+  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -686,6 +687,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    azure,
     settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
@@ -719,7 +721,6 @@ export function createServices(opts: ServicesOptions): AppServices {
     projects,
     github: github.data,
   });
-  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
   const gitlab = new GitLabService({
     glab: new Glab({ exec }),

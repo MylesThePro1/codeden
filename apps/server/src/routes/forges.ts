@@ -1,18 +1,39 @@
-import { AzureListQuery } from "@codeden/contracts";
+import {
+  AzureCommentRequest,
+  AzureCreateIssueRequest,
+  AzureIssueListQuery,
+  AzureListQuery,
+  AzureUpdateIssueRequest,
+} from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
-import { queryOf } from "./validate";
+import { badRequest, conflict } from "../services/errors";
+import { jsonBody, queryOf } from "./validate";
 
 /**
- * `/api/forges/azure` (docs/competitive-gaps.md): the read-only Azure DevOps path. A project
- * is found by its folder's `origin` remote; repositories, pull requests (builds as checks) and
- * work items are fetched live and returned in the existing GitHub shapes.
+ * `/api/forges/azure` (docs/competitive-gaps.md): the Azure DevOps forge path. A project is
+ * found by its folder's `origin` remote; repositories, pull requests (builds as checks) and
+ * builds are fetched live and returned in the existing GitHub shapes. Work items are read and
+ * written through the project's `IssueTracker` adapter, the same port the factory uses.
  *
- * Nothing here writes to Azure, and nothing is stored: no projection, no background sync.
  * The PAT is read from the OS keychain and never appears in a response.
  */
 export function forgeRoutes(s: AppServices) {
   const project = (id: string) => s.projects.get(id);
+  const trackerFor = async (projectId: string) => {
+    const tracker = await s.github.trackers.forProjectId(projectId);
+    if (!tracker) {
+      throw conflict("This project has no issue tracker", "no_issue_tracker");
+    }
+    return tracker;
+  };
+  const workItemNumber = (raw: string): number => {
+    const number = Number(raw);
+    if (!Number.isInteger(number) || number < 1) {
+      throw badRequest("Invalid work item number", "invalid_work_item");
+    }
+    return number;
+  };
   return new Hono()
     .get("/azure/status", async (c) => c.json(await s.azure.connection()))
     .get("/azure/projects/:projectId", async (c) =>
@@ -38,5 +59,53 @@ export function forgeRoutes(s: AppServices) {
     })
     .get("/azure/projects/:projectId/builds", async (c) =>
       c.json(await s.azure.buildsSummary(project(c.req.param("projectId")))),
+    )
+    .get("/azure/projects/:projectId/issues", queryOf(AzureIssueListQuery), async (c) => {
+      const query = c.req.valid("query");
+      const tracker = await trackerFor(c.req.param("projectId"));
+      return c.json(
+        await tracker.listIssues({
+          state: query.state,
+          limit: query.limit,
+          ...(query.labels
+            ? {
+                labels: query.labels
+                  .split(",")
+                  .map((l) => l.trim())
+                  .filter(Boolean),
+              }
+            : {}),
+        }),
+      );
+    })
+    .get("/azure/projects/:projectId/issues/:number", async (c) => {
+      const tracker = await trackerFor(c.req.param("projectId"));
+      return c.json(await tracker.getIssue(workItemNumber(c.req.param("number"))));
+    })
+    .post("/azure/projects/:projectId/issues", jsonBody(AzureCreateIssueRequest), async (c) => {
+      const tracker = await trackerFor(c.req.param("projectId"));
+      return c.json(await tracker.createIssue(c.req.valid("json")));
+    })
+    .post(
+      "/azure/projects/:projectId/issues/:number/comments",
+      jsonBody(AzureCommentRequest),
+      async (c) => {
+        const tracker = await trackerFor(c.req.param("projectId"));
+        return c.json(
+          await tracker.comment(workItemNumber(c.req.param("number")), c.req.valid("json").body),
+        );
+      },
+    )
+    .patch(
+      "/azure/projects/:projectId/issues/:number",
+      jsonBody(AzureUpdateIssueRequest),
+      async (c) => {
+        const tracker = await trackerFor(c.req.param("projectId"));
+        const number = workItemNumber(c.req.param("number"));
+        const change = c.req.valid("json");
+        if (change.labels) await tracker.setLabels(number, change.labels);
+        if (change.status) await tracker.setStatus(number, change.status);
+        return c.json({ ok: true });
+      },
     );
 }

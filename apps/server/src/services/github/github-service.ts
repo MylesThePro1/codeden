@@ -43,6 +43,7 @@ import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, errorMessage, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
+import type { AzureDevOpsService } from "../forges/azure/service";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { NoticeDraft } from "../orchestration/notices";
@@ -156,6 +157,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   factoryRail?: () => WorkQueueFactoryRail;
   /** Bitbucket reads for `bitbucket` projects (container wires the real service). */
   bitbucket?: BitbucketReads;
+  /** Azure DevOps reads and the work-item tracker adapter (#265); absent when not wired. */
+  azure?: AzureDevOpsService;
   log?: (message: string) => void;
 }
 
@@ -171,9 +174,8 @@ export class GithubService {
   readonly data: GithubStore;
   readonly sync: GithubSync;
   /**
-   * Issue trackers by project (#180). It lives here for now because the GitHub adapter is
-   * built from this service; it moves to the orchestration container when a second tracker
-   * exists.
+   * Issue trackers by project (#180): GitHub, and Azure DevOps for projects whose origin is
+   * an Azure remote (#265).
    */
   readonly trackers: TrackerRegistry;
   /** Autogo merge-conflict fixing (#130): the owner's conflicting Merge click and its runs. */
@@ -203,6 +205,7 @@ export class GithubService {
     this.trackers = new TrackerRegistry({
       projects: () => deps.projects.list(),
       github: this,
+      ...(deps.azure ? { azure: deps.azure } : {}),
     });
     this.followUp = new PrFollowUp({
       client: this.client,

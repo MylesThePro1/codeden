@@ -52,6 +52,22 @@ export interface AzureWorkItemRaw {
   _links?: { html?: { href?: string } };
 }
 
+/** One comment from the work-item comments API (a preview API version). */
+export interface AzureWorkItemCommentRaw {
+  id?: number;
+  text?: string;
+  createdBy?: { displayName?: string; uniqueName?: string };
+  createdDate?: string;
+  url?: string;
+  _links?: { self?: { href?: string } };
+}
+
+/** A work item type's state, as the states API lists it (`category` groups processes). */
+export interface AzureWorkItemStateRaw {
+  name?: string;
+  category?: string;
+}
+
 export interface AzureRepositoryRaw {
   id?: string;
   name?: string;
@@ -216,9 +232,44 @@ function text(value: unknown): string | null {
   return null;
 }
 
-function stateReason(state: string): GithubIssueStateReason | null {
-  if (state === "done") return "completed";
+/** The work item's state, lowercased (`active`, `closed`, ...). */
+export function workItemState(item: AzureWorkItemRaw): string {
+  return (text(field(item, "System.State")) ?? "New").toLowerCase();
+}
+
+/** The work item's type (`Task`, `Bug`, ...), the name the states API takes. */
+export function workItemType(item: AzureWorkItemRaw): string {
+  return text(field(item, "System.WorkItemType")) ?? "Task";
+}
+
+/** Tags as the list they are stored as (Azure keeps them in one `;`-separated field). */
+export function workItemTags(item: AzureWorkItemRaw): string[] {
+  const tags = text(field(item, "System.Tags"));
+  return tags
+    ? tags
+        .split(";")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+}
+
+/** Why a closed work item closed, in the tracker-neutral vocabulary. */
+export function workItemStateReason(item: AzureWorkItemRaw): GithubIssueStateReason | null {
+  const state = workItemState(item);
+  if (!CLOSED_STATES.has(state)) return null;
+  const reason = (text(field(item, "System.Reason")) ?? "").toLowerCase();
+  if (reason.includes("duplicate")) return "duplicate";
+  if (
+    reason.includes("removed") ||
+    reason.includes("won't fix") ||
+    reason.includes("by design") ||
+    reason.includes("not a bug")
+  ) {
+    return "not_planned";
+  }
+  if (reason) return "completed";
   if (state === "removed") return "not_planned";
+  if (state === "done") return "completed";
   return null;
 }
 
@@ -230,11 +281,10 @@ export function toIssue(
 ): GithubIssue | null {
   const number = raw.id;
   if (!number) return null;
-  const state = (text(field(raw, "System.State")) ?? "New").toLowerCase();
+  const state = workItemState(raw);
   const closed = CLOSED_STATES.has(state);
   const created = text(field(raw, "System.CreatedDate"));
   const changed = text(field(raw, "System.ChangedDate"));
-  const tags = text(field(raw, "System.Tags"));
   return {
     projectId,
     number,
@@ -243,12 +293,7 @@ export function toIssue(
     url:
       raw._links?.html?.href ??
       `${repo.baseUrl}/${encodeURIComponent(repo.project)}/_workitems/edit/${number}`,
-    labels: tags
-      ? tags
-          .split(";")
-          .map((t) => t.trim())
-          .filter(Boolean)
-      : [],
+    labels: workItemTags(raw),
     author: text(field(raw, "System.CreatedBy")),
     body: text(field(raw, "System.Description")),
     // The revision is not a comment count, and counting comments costs one request per item.
@@ -256,7 +301,7 @@ export function toIssue(
     createdAt: created,
     updatedAt: changed ?? created ?? new Date(0).toISOString(),
     closedAt: closed ? (changed ?? created) : null,
-    stateReason: closed ? stateReason(state) : null,
+    stateReason: workItemStateReason(raw),
     sessionIds: [],
   };
 }

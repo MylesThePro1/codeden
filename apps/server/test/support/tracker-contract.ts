@@ -46,12 +46,12 @@ export function describeTrackerContract(
     const file = (title: string, labels: string[] = []) =>
       env.tracker.createIssue({ title, body: "A body", labels });
 
-    it("resolves a tracker by project, and none for a project without one", () => {
+    it("resolves a tracker by project, and none for a project without one", async () => {
       expect(env.tracker.projectId).toBe(env.projectId);
-      expect(env.registry.forProjectId(env.projectId)?.projectId).toBe(env.projectId);
-      expect(env.registry.forProject({ id: env.projectId })?.projectId).toBe(env.projectId);
-      expect(env.registry.forProjectId(env.untrackedProjectId)).toBeNull();
-      expect(env.registry.forProjectId("missing")).toBeNull();
+      expect((await env.registry.forProjectId(env.projectId))?.projectId).toBe(env.projectId);
+      expect((await env.registry.forProject({ id: env.projectId }))?.projectId).toBe(env.projectId);
+      expect(await env.registry.forProjectId(env.untrackedProjectId)).toBeNull();
+      expect(await env.registry.forProjectId("missing")).toBeNull();
     });
 
     it("reports a complete capability set", () => {

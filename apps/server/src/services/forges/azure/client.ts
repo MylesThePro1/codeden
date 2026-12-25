@@ -5,7 +5,7 @@ import type { AzureDevOpsAuth } from "./auth";
 /** No PAT is saved, or Azure DevOps refused it (expired, wrong organization, wrong scope). */
 export class AzureNotConnectedError extends ServiceError {
   constructor(
-    message = "Azure DevOps is not connected. Save a personal access token with Code, Build and Work Items (read) scopes in Settings.",
+    message = "Azure DevOps is not connected. Save a personal access token with Code, Build and Work Items (read and write) scopes in Settings.",
   ) {
     super(409, "azure_not_connected", message);
     this.name = "AzureNotConnectedError";
@@ -64,8 +64,9 @@ export class AzureDevOpsClient {
     path: string,
     params: Record<string, string> = {},
     scope: AzureApiScope = "project",
+    opts: { apiVersion?: string } = {},
   ): Promise<T> {
-    return this.request<T>("GET", repo, path, params, scope);
+    return this.request<T>("GET", repo, path, params, scope, undefined, opts);
   }
 
   post<T>(
@@ -74,21 +75,41 @@ export class AzureDevOpsClient {
     body: unknown,
     params: Record<string, string> = {},
     scope: AzureApiScope = "project",
+    opts: { apiVersion?: string; contentType?: string } = {},
   ): Promise<T> {
-    return this.request<T>("POST", repo, path, params, scope, body);
+    return this.request<T>("POST", repo, path, params, scope, body, opts);
+  }
+
+  /**
+   * PATCH with an Azure JSON Patch body (`[{ op, path, value }]`), the shape work-item
+   * updates take.
+   */
+  patch<T>(
+    repo: AzureDevOpsRepo,
+    path: string,
+    body: unknown,
+    params: Record<string, string> = {},
+    scope: AzureApiScope = "project",
+    opts: { apiVersion?: string } = {},
+  ): Promise<T> {
+    return this.request<T>("PATCH", repo, path, params, scope, body, {
+      ...opts,
+      contentType: "application/json-patch+json",
+    });
   }
 
   private async request<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     repo: AzureDevOpsRepo,
     path: string,
     params: Record<string, string>,
     scope: AzureApiScope,
     body?: unknown,
+    opts: { apiVersion?: string; contentType?: string } = {},
   ): Promise<T> {
     const token = await this.deps.auth.token();
     if (!token) throw new AzureNotConnectedError();
-    const url = azureApiUrl(repo, path, params, scope, this.deps.apiVersion);
+    const url = azureApiUrl(repo, path, params, scope, opts.apiVersion ?? this.deps.apiVersion);
     let res: Response;
     try {
       res = await (this.deps.fetch ?? fetch)(url, {
@@ -97,7 +118,7 @@ export class AzureDevOpsClient {
           // Azure DevOps takes the PAT as the password of any user name, usually an empty one.
           authorization: `Basic ${Buffer.from(`:${token}`).toString("base64")}`,
           accept: "application/json",
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(body === undefined ? {} : { "content-type": opts.contentType ?? "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -119,7 +140,7 @@ export class AzureDevOpsClient {
     if (res.status === 401 || res.status === 403) {
       this.deps.auth.invalidate();
       throw new AzureNotConnectedError(
-        `Azure DevOps refused the personal access token (${res.status}). Create a new one with Code, Build and Work Items (read) scopes.`,
+        `Azure DevOps refused the personal access token (${res.status}). Create a new one with Code, Build and Work Items (read and write) scopes.`,
       );
     }
     if (res.status === 429 || (res.status === 503 && res.headers.has("retry-after"))) {
