@@ -5,6 +5,7 @@ import { AsyncQueue } from "../async-queue";
 import type { FreecodeApp } from "./app";
 import type { FreecodeMailbox } from "./mailbox";
 import { DEFAULT_FREECODE_MODEL, freecodeModel, startHint } from "./models";
+import { FreecodeTranscript } from "./transcript";
 
 export interface FreecodeTimings {
   /** How often replies are looked for. */
@@ -40,6 +41,8 @@ export class FreecodeSession implements ProviderSession {
     private readonly mailbox: FreecodeMailbox,
     private readonly app: FreecodeApp,
     private readonly timings: FreecodeTimings,
+    /** Where the app keeps its chats. */
+    private readonly database: string,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
     this.token = opts.resumeToken ?? opts.sessionId;
@@ -92,9 +95,13 @@ export class FreecodeSession implements ProviderSession {
     this.events.close();
   }
 
-  private item(turn: Turn, item: Item): void {
+  private item(
+    turn: Turn,
+    item: Item,
+    type: "item.started" | "item.completed" = "item.completed",
+  ): void {
     this.events.push({
-      type: "item.completed",
+      type,
       threadId: this.threadId,
       turnId: turn.id,
       item,
@@ -164,22 +171,49 @@ export class FreecodeSession implements ProviderSession {
     model: string,
   ): Promise<{ said: string[]; end: "done" | "stopped" | [string, string, "setup" | "fatal"] }> {
     const said: string[] = [];
+    const transcript = new FreecodeTranscript(this.database, job, this.opts.cwd);
+    try {
+      return await this.follow(turn, job, model, transcript, said);
+    } finally {
+      transcript.close();
+    }
+  }
+
+  /** Show the agent's work and what it sends, as they come. */
+  private async follow(
+    turn: Turn,
+    job: string,
+    model: string,
+    transcript: FreecodeTranscript,
+    said: string[],
+  ): Promise<{ said: string[]; end: "done" | "stopped" | [string, string, "setup" | "fatal"] }> {
+    let written = "";
     let count = 0;
     let claimed = false;
     let since = Date.now();
     for (;;) {
       if (turn.abort.signal.aborted) return { said, end: "stopped" };
-      for (const reply of await this.mailbox.replies(job, count)) {
+      const replies = await this.mailbox.replies(job, count);
+      if (claimed || replies.length > 0) {
+        for (const { key, done, item } of transcript.steps()) {
+          since = Date.now();
+          if (item.kind === "assistant_message") written = item.text;
+          this.item(turn, { ...item, id: `${turn.id}:${key}` }, done ? undefined : "item.started");
+        }
+      }
+      for (const reply of replies) {
         count++;
         since = Date.now();
         if (reply.type === "failed") return { said, end: ["freecode_failed", reply.text, "fatal"] };
         said.push(reply.text);
-        this.item(turn, {
-          id: randomUUID(),
-          kind: "assistant_message",
-          status: "completed",
-          text: reply.text,
-        });
+        if (reply.text !== written) {
+          this.item(turn, {
+            id: randomUUID(),
+            kind: "assistant_message",
+            status: "completed",
+            text: reply.text,
+          });
+        }
         if (reply.type === "done") return { said, end: "done" };
       }
       if (!claimed && (await this.mailbox.claimed(job))) {

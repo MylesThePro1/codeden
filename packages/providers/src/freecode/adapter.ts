@@ -46,7 +46,8 @@ export interface FreecodeAdapterOptions {
  * The freecode desktop app. It has no API or CLI, so its own agent does the talking: a skill
  * CodeDen installs has it wait for CodeDen's messages in a shared folder and write replies back.
  * The user signs in, picks the model and starts it in the app. CodeDen opens the app when a
- * message needs it, and never touches its account, chats or ads.
+ * message needs it and reads the chat that answers, to show each step as it happens. It never
+ * changes the app's chats, account or ads.
  */
 export class FreecodeAdapter implements ProviderAdapter {
   readonly id = FREECODE_PROVIDER_ID;
@@ -123,9 +124,8 @@ export class FreecodeAdapter implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
-    return new FreecodeSession(opts, this.mailbox, this.app, {
-      ...FREECODE_TIMINGS,
-      ...this.options.timings,
-    });
+    const timings = { ...FREECODE_TIMINGS, ...this.options.timings };
+    const database = join(this.home, "native", "data", "opencode", "opencode.db");
+    return new FreecodeSession(opts, this.mailbox, this.app, timings, database);
   }
 }
