@@ -6,6 +6,22 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.14.1] - 2026-12-25
+
+### Changed
+
+- **The Den's first tour shows what it means.** Whatever it talks about lights up: the edges of the screen when it asks you to go there, then the switch that stops the factory, then the cog. It takes one thing at a time, and nothing else happens in the example meanwhile. At the end it offers to turn the sound on.
+- **The tutorial explains what is going on.** Each message says what just happened, what it means and what comes next. After your first change you get time to look at it in your app. Then you switch the project to a dark factory yourself, in the settings, and only after that the tutorial introduces the scout.
+- **In Exposure, work travels.** The star of each piece of work moves along its arc as the work is planned, built, reviewed and merged. It used to move with the time of day, which looked like standing still.
+- **One sound switch for the whole Den.** Turning it on counts for both worlds that can be heard, and in the other two the settings say that they are silent.
+- **Open full app** is now always in view, at the top of the Den's settings.
+
+### Fixed
+
+- **Long questions in the Den show their answers.** In Exposure and Strings, the buttons under a long question could be out of view on a phone or in a small window.
+- **Notices no longer cover the Den's controls** in the bottom corner.
+- **In the Den's example, typing what a button says presses it.** It used to become a new request.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added
