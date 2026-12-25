@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { AgentEvent, SessionOptions } from "@codeden/contracts";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FreecodeAdapter } from "../src/freecode/adapter";
+import { type FreecodeAppOptions, launchMinimized } from "../src/freecode/app";
 import { installFreecodeSkill } from "../src/freecode/skill";
 
 const run = promisify(execFile);
@@ -23,8 +24,8 @@ const options = (extra: Partial<SessionOptions> = {}): SessionOptions => ({
   planMode: false,
   ...extra,
 });
-const adapter = (timings = {}) =>
-  new FreecodeAdapter({ home, timings: { pollMs: 20, ...timings }, watchMs: 20 });
+const adapter = (timings = {}, app: FreecodeAppOptions = { path: null, lock: null }) =>
+  new FreecodeAdapter({ home, app, timings: { pollMs: 20, ...timings }, watchMs: 20 });
 
 /** The agent in the freecode app: it only ever runs the skill's helper. */
 async function agent(...args: string[]): Promise<string> {
@@ -150,6 +151,49 @@ it("queues a second chat behind a long job and hands each message out once", asy
   await Promise.all([a.close(), b.close()]);
 });
 
+it("hands a job on when the app closes under it, and opens the app once", async () => {
+  const lock = join(home, "lockfile");
+  await writeFile(lock, "");
+  const launched: string[] = [];
+  const app = { path: process.execPath, lock, launch: (path: string) => void launched.push(path) };
+  const provider = adapter({}, app);
+  const session = await provider.openSession(options());
+  await session.send(input("Long job"));
+  const first = idOf(await agent("wait", "helium"));
+  await provider.refreshModels();
+  const ready = () => provider.models().some((m) => m.id === "helium" && !m.unavailable);
+  expect(ready()).toBe(true);
+
+  await rm(lock);
+  await provider.refreshModels();
+  expect(ready()).toBe(false);
+  await vi.waitFor(() => expect(launched).toEqual([process.execPath]));
+
+  await writeFile(lock, "");
+  const again = await agent("wait", "helium");
+  expect(idOf(again)).toBe(first);
+  await agent("done", first, "Finished");
+  expect(texts(await untilEnd(session.events[Symbol.asyncIterator]()))).toEqual(["Finished"]);
+  expect(launched).toHaveLength(1);
+  await session.close();
+});
+
+it.runIf(process.platform === "win32")(
+  "really starts an app whose path has spaces",
+  async () => {
+    const dir = join(home, "my apps");
+    await mkdir(dir);
+    const app = join(dir, "app.cmd");
+    await writeFile(app, '@echo started> "%~dp0started.txt"\r\n@exit\r\n');
+    launchMinimized(app);
+    await vi.waitFor(
+      async () => expect(await readFile(join(dir, "started.txt"), "utf8")).toContain("started"),
+      { timeout: 10_000, interval: 100 },
+    );
+  },
+  15_000,
+);
+
 it("offers a model only while freecode listens for it", async () => {
   const provider = adapter();
   const usable = () =>
@@ -168,10 +212,13 @@ it("offers a model only while freecode listens for it", async () => {
 
 it("installs the skill only when the app is there", async () => {
   const elsewhere = join(home, "other");
-  const missing = new FreecodeAdapter({ home: elsewhere, app: join(home, "none.exe") });
+  const missing = new FreecodeAdapter({ home: elsewhere, app: { path: join(home, "none.exe") } });
   expect((await missing.detect()).installed).toBe(false);
   await expect(readdir(elsewhere)).rejects.toThrow();
-  const present = await new FreecodeAdapter({ home: elsewhere, app: process.execPath }).detect();
+  const present = await new FreecodeAdapter({
+    home: elsewhere,
+    app: { path: process.execPath },
+  }).detect();
   expect(present).toMatchObject({ installed: true, issues: [] });
   const skill = join(elsewhere, "skills", "codeden-chat", "SKILL.md");
   expect(await readFile(skill, "utf8")).toContain("name: codeden-chat");

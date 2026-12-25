@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -8,6 +7,7 @@ import type {
   SessionOptions,
 } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession } from "../adapter";
+import { FreecodeApp, type FreecodeAppOptions } from "./app";
 import { FreecodeMailbox } from "./mailbox";
 import { FREECODE_MODEL_IDS, freecodeModelInfos } from "./models";
 import { FREECODE_TIMINGS, FreecodeSession, type FreecodeTimings } from "./session";
@@ -36,8 +36,7 @@ const CAPABILITIES: ProviderCapabilities = {
 export interface FreecodeAdapterOptions {
   /** freecode's own folder (default `~/.freecode`). */
   home?: string;
-  /** The installed app (default: where its installer puts it). */
-  app?: string;
+  app?: FreecodeAppOptions;
   timings?: Partial<FreecodeTimings>;
   /** How often to look which models are being listened for. */
   watchMs?: number;
@@ -46,26 +45,27 @@ export interface FreecodeAdapterOptions {
 /**
  * The freecode desktop app. It has no API or CLI, so its own agent does the talking: a skill
  * CodeDen installs has it wait for CodeDen's messages in a shared folder and write replies back.
- * The user signs in, picks the model and starts it in the app; CodeDen never touches the app's
- * account, windows or ads.
+ * The user signs in, picks the model and starts it in the app. CodeDen opens the app when a
+ * message needs it, and never touches its account, chats or ads.
  */
 export class FreecodeAdapter implements ProviderAdapter {
   readonly id = FREECODE_PROVIDER_ID;
   readonly displayName = "freecode";
   private readonly home: string;
   private readonly mailbox: FreecodeMailbox;
+  private readonly app: FreecodeApp;
   private listening: ReadonlySet<string> = new Set();
   private readonly listeners = new Set<() => void>();
   private timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly options: FreecodeAdapterOptions = {}) {
     this.home = options.home ?? join(homedir(), ".freecode");
-    this.mailbox = new FreecodeMailbox(join(this.home, "codeden"));
+    this.app = new FreecodeApp(options.app);
+    this.mailbox = new FreecodeMailbox(join(this.home, "codeden"), () => this.app.closed());
   }
 
   async detect(): Promise<ProviderStatus> {
-    const app = this.options.app ?? appPath();
-    const installed = app !== null && existsSync(app);
+    const installed = this.app.installed();
     const issues: ProviderStatus["issues"] = [];
     if (installed) {
       await installFreecodeSkill(this.home).catch((error: unknown) => {
@@ -79,7 +79,7 @@ export class FreecodeAdapter implements ProviderAdapter {
       providerId: this.id,
       installed,
       version: null,
-      executablePath: installed ? app : null,
+      executablePath: installed ? this.app.path : null,
       loggedIn: null,
       authMethod: null,
       account: null,
@@ -123,17 +123,9 @@ export class FreecodeAdapter implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
-    return new FreecodeSession(opts, this.mailbox, {
+    return new FreecodeSession(opts, this.mailbox, this.app, {
       ...FREECODE_TIMINGS,
       ...this.options.timings,
     });
   }
-}
-
-function appPath(): string | null {
-  if (process.platform === "win32") {
-    const local = process.env.LOCALAPPDATA;
-    return local ? join(local, "Programs", "freecode", "freecode.exe") : null;
-  }
-  return process.platform === "darwin" ? "/Applications/freecode.app" : null;
 }
