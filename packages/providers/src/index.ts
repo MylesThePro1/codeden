@@ -13,6 +13,7 @@ export {
   modelDataPolicy,
   withDataPolicy,
 } from "./data-policy";
+export * from "./deepai";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
 export * from "./freecode";

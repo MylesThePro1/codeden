@@ -1,0 +1,161 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentEvent, SessionOptions } from "@codeden/contracts";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { DeepaiAdapter } from "../src/deepai/adapter";
+import { deepaiEnv } from "../src/deepai/cli";
+
+let home: string;
+const input = (text: string) => ({ text, attachments: [] });
+const options = (extra: Partial<SessionOptions> = {}): SessionOptions => ({
+  sessionId: "s1",
+  role: "agent",
+  cwd: home,
+  model: "deepai/luna",
+  autonomy: "unrestricted",
+  mcpServers: [],
+  additionalDirectories: [],
+  planMode: false,
+  ...extra,
+});
+
+/** A stand-in for the CLI: it records how it was called, then prints `lines`. */
+async function adapter(lines: object[], tail = ""): Promise<DeepaiAdapter> {
+  const script = join(home, "cli.mjs");
+  await writeFile(
+    script,
+    `import { readFileSync, writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(home, "call.json"))}, JSON.stringify({ args: process.argv.slice(2), stdin: readFileSync(0, "utf8") }));
+for (const line of ${JSON.stringify(lines)}) console.log(JSON.stringify(line));
+${tail}`,
+  );
+  return new DeepaiAdapter({
+    home,
+    cli: { command: { kind: "native", path: process.execPath }, prefix: [script] },
+  });
+}
+const call = async (): Promise<{ args: string[]; stdin: string }> =>
+  JSON.parse(await readFile(join(home, "call.json"), "utf8"));
+
+async function untilEnd(events: AsyncIterator<AgentEvent>): Promise<AgentEvent[]> {
+  const seen: AgentEvent[] = [];
+  for (;;) {
+    const { value, done } = await events.next();
+    if (done) return seen;
+    seen.push(value);
+    if (/^turn\.(completed|failed|interrupted)$/.test(value.type)) return seen;
+  }
+}
+const finished = (events: AgentEvent[]) =>
+  events.flatMap((e) => (e.type === "item.completed" ? [e.item] : []));
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "deepai-"));
+});
+afterEach(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
+
+it("shows the work and the answer, then continues the same thread", async () => {
+  const session = await (
+    await adapter([
+      { type: "start", threadId: null },
+      { type: "tool_start", id: "t1", tool: "command_execution", subject: "git status" },
+      { type: "tool_end", id: "t1", tool: "command_execution", subject: "git status", exitCode: 0 },
+      { type: "tool_start", id: "t2", tool: "file_change", subject: "a.ts" },
+      { type: "tool_end", id: "t2", tool: "file_change", subject: "a.ts", status: "failed" },
+      { type: "message_delta", messageId: "m1", text: "All " },
+      { type: "message_delta", messageId: "m1", text: "done." },
+      { type: "result", status: "completed", threadId: "thread-9" },
+    ])
+  ).openSession(options({ systemPrompt: "Be careful." }));
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input('Fix "it" & 100%'));
+  const seen = await untilEnd(events);
+  expect(finished(seen)).toMatchObject([
+    { kind: "user_message" },
+    { toolKind: "command", command: "git status", exitCode: 0, status: "completed" },
+    { toolKind: "file_edit", changes: [{ path: "a.ts" }], status: "failed" },
+    { kind: "assistant_message", text: "All done." },
+  ]);
+  expect(seen.at(-1)?.type).toBe("turn.completed");
+  expect(session.resumeToken()).toBe("thread-9");
+  const first = await call();
+  expect(first.stdin).toContain("Be careful.");
+  expect(first.stdin).toContain('Fix "it" & 100%');
+  expect(first.args).toEqual(expect.arrayContaining(["full-access", "deepai/luna"]));
+  expect(first.args).not.toContain("--resume");
+
+  await session.send(input("And the title"));
+  await untilEnd(events);
+  const second = await call();
+  expect(second.args.slice(-2)).toEqual(["--resume", "thread-9"]);
+  expect(second.stdin).toBe("And the title");
+  await session.close();
+});
+
+it("reports why the CLI failed, with or without its own result line", async () => {
+  const failing = [
+    await adapter([{ type: "result", status: "usage", threadId: null, error: "No model" }]),
+    "No model",
+    await adapter([], 'console.error("signed out"); process.exitCode = 1;'),
+    "signed out",
+  ] as const;
+  const session = await failing[2].openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Hi"));
+  expect((await untilEnd(events)).at(-1)).toMatchObject({ error: { message: failing[3] } });
+  await session.close();
+
+  const other = await (
+    await adapter([{ type: "result", status: "usage", threadId: null, error: "No model" }])
+  ).openSession(options());
+  const more = other.events[Symbol.asyncIterator]();
+  await other.send(input("Hi"));
+  expect((await untilEnd(more)).at(-1)).toMatchObject({ error: { message: failing[1] } });
+  await other.close();
+});
+
+it("stops a running turn and never lets a read-only session write", async () => {
+  const session = await (await adapter([], "setInterval(() => {}, 1000);")).openSession(
+    options({ readOnly: true }),
+  );
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Look"));
+  await expect.poll(() => call().catch(() => null)).not.toBeNull();
+  await session.interrupt();
+  expect((await untilEnd(events)).at(-1)?.type).toBe("turn.interrupted");
+  expect((await call()).args).toContain("plan");
+  await session.close();
+});
+
+it("offers only the models that cost no credits, and says when nobody is signed in", async () => {
+  await mkdir(join(home, "caches"));
+  await writeFile(
+    join(home, "caches", "deepai.json"),
+    JSON.stringify({
+      version: "1.3.0",
+      auth: { status: "unauthenticated" },
+      models: [
+        { slug: "deepai/luna", name: "Luna", theosPerRequest: "0", isDefault: true },
+        { slug: "deepai/pro", name: "Pro", theosPerRequest: "1" },
+        { slug: "deepai/unknown", name: "Unknown" },
+      ],
+    }),
+  );
+  const deepai = await adapter([]);
+  const status = await deepai.detect();
+  expect(status).toMatchObject({ installed: true, loggedIn: false, version: "1.3.0" });
+  expect(status.issues.map((i) => i.code)).toEqual(["not_logged_in"]);
+  expect(deepai.models()).toMatchObject([{ id: "deepai/luna", free: true, isDefault: true }]);
+});
+
+it("runs the app's binary as its CLI, without CodeDen's own variables", () => {
+  process.env.CODEDEN_SECRET_TEST = "x";
+  try {
+    const env = deepaiEnv(home, { MINE: "1" });
+    expect(env).toMatchObject({ MINE: "1", T3CODE_HOME: home, ELECTRON_RUN_AS_NODE: "1" });
+    expect(env).not.toHaveProperty("CODEDEN_SECRET_TEST");
+  } finally {
+    delete process.env.CODEDEN_SECRET_TEST;
+  }
+});
