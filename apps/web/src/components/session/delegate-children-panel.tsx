@@ -6,7 +6,6 @@ import { EmptyState } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { sessionStatusLabel, statusLabel, usd } from "@/lib/format";
 import { useDelegateChildren } from "@/lib/queries";
-import { cn } from "@/lib/utils";
 
 function cost(child: DelegateChild): string | null {
   const c = child.usage?.costUsd;

@@ -15,7 +15,7 @@ import {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
-import { type AgentProcesses, CLOSE_KILL_MS } from "../util/agent-process";
+import { CLOSE_KILL_MS } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { isOpenCodeTransportFailure, seg } from "./client";
