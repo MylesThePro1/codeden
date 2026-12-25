@@ -249,7 +249,7 @@ export function createApi(ctx: ApiContext) {
         for (const [id, entries] of Object.entries(patch.models?.custom ?? {}))
           if (Array.isArray(entries)) custom[id] = entries as { id: string; label?: string }[];
         const loaded = withCustomModels(s.runner.providers(), custom);
-        if (patch.providers && loaded.length > 0) {
+        if ((patch.providers || patch.factory) && loaded.length > 0) {
           const resolve = <T extends { provider: string; model: string }>(
             entries: T[],
             what: string,
@@ -291,15 +291,21 @@ export function createApi(ctx: ApiContext) {
               throw badRequest(errorMessage(error), "model_not_free");
             }
           };
+          for (const job of ["docs", "reviewer", "scout"] as const) {
+            const entry = patch.factory?.[job];
+            if (entry && Array.isArray(entry.models))
+              entry.models = resolve(entry.models, `${job} model`);
+            checkFree(entry, `${job} default model`, s.settings.get().factory[job]);
+          }
           for (const role of ["orchestrator", "pm", "agent"] as const) {
-            const entry = patch.providers[role];
+            const entry = patch.providers?.[role];
             if (entry && Array.isArray(entry.models))
               entry.models = resolve(entry.models, `${role} model`);
             checkFree(entry, `${role} default model`, s.settings.get().providers[role]);
           }
           const utility = patch.utilityModel;
           checkFree(utility, "Utility model", s.settings.get().utilityModel);
-          const projectModels = patch.providers.projectModels;
+          const projectModels = patch.providers?.projectModels;
           if (projectModels && typeof projectModels === "object") {
             for (const [projectId, lists] of Object.entries(projectModels)) {
               if (!lists || typeof lists !== "object") continue;

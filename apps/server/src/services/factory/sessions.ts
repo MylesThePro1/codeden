@@ -21,11 +21,12 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { type AgentChoice, DEFAULT_MODEL_ID, supportedEffort } from "./agent-choice";
-import type {
-  ProviderAvailability,
-  ProviderCause,
-  ProviderRunnable,
-  Unavailable,
+import {
+  type ProviderAvailability,
+  type ProviderCause,
+  type ProviderRunnable,
+  TURNED_OFF,
+  type Unavailable,
 } from "./availability";
 import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
 import { revertPrompt } from "./prompts-revert";
@@ -56,6 +57,8 @@ type StartOn = {
   model: string | null;
   effort?: ReasoningEffort | null;
   speed?: AgentChoice["speed"];
+  /** Chosen for this job: what it leaves open is the provider's default (`AgentWanted.own`). */
+  own?: boolean;
 };
 
 /**
@@ -122,9 +125,6 @@ export interface FactorySessionsDeps {
   mayStart?: (projectId: string, workKey: string | null) => boolean;
   log?: (message: string) => void;
 }
-
-/** Why a provider turned off in Settings → Providers can't take new work. */
-const TURNED_OFF: Unavailable = { reason: "turned off in Settings", until: null };
 
 /** Starts and stops the factory's agent sessions through the normal session service (§8.2). */
 export class FactorySessions {
@@ -310,7 +310,7 @@ export class FactorySessions {
    */
   private on(
     agent: StartOn,
-  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
+  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed" | "providerDefaults"> {
     const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
     const asked = agent.model === DEFAULT_MODEL_ID ? null : agent.model;
     // Never leave the model to the provider: its own default can be a model it no longer
@@ -323,6 +323,7 @@ export class FactorySessions {
       ...(agent.provider !== "auto" ? { speed } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(agent.own ? { providerDefaults: true } : {}),
     };
   }
 

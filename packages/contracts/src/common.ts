@@ -47,6 +47,13 @@ export type ModelSpeed = z.infer<typeof ModelSpeed>;
 export const ProviderId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 export type ProviderId = z.infer<typeof ProviderId>;
 
+/** A model named by its provider and the provider's model id. */
+export const ModelRef = z.object({
+  provider: ProviderId,
+  model: z.string().min(1),
+});
+export type ModelRef = z.infer<typeof ModelRef>;
+
 /**
  * What kind of failure an agent turn hit, as the provider adapter classified it, so CodeDen can
  * recover by itself where waiting helps:

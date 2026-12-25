@@ -43,7 +43,7 @@ export function assignLanes(request: LaneRequest): Map<string, number> {
   for (const piece of pieces) {
     if (lanes.has(piece.id)) continue;
     const span = hours(piece);
-    const neighbours = placed.filter((other) => other.to > span.from && other.from < span.to);
+    const neighbours = placed.filter((other) => meet(other, span, request.dayMinutes));
     const limit = farthest(piece, request);
     let best = layout.firstLane;
     let bestGap = -1;
@@ -60,11 +60,15 @@ export function assignLanes(request: LaneRequest): Map<string, number> {
   return lanes;
 }
 
-/** The part of the day in which an arc must keep clear of others. */
-function hours(piece: Piece): { from: number; to: number } {
-  const to = piece.end === null ? Math.max(piece.since, piece.from) + AHEAD : piece.end + 12;
-  return { from: piece.from - 25, to };
+/** The part of the turn in which an arc must keep clear of others. */
+function hours({ from, since, end, journey }: Piece): { from: number; to: number } {
+  const to = end === null ? Math.max(journey.goal, since + AHEAD) : journey.at(end) + 12;
+  return { from: from - 25, to };
 }
+
+/** Whether two arcs pass the same part of the sky, also when one of them runs on past midnight. */
+const meet = (a: { from: number; to: number }, b: { from: number; to: number }, day: number) =>
+  [-day, 0, day].some((turn) => a.to + turn > b.from && a.from + turn < b.to);
 
 /** The largest radius at which the arc stays in view for as long as it is expected to be there. */
 function farthest(piece: Piece, { layout, dayMinutes, now, crowd }: LaneRequest): number {
@@ -72,24 +76,32 @@ function farthest(piece: Piece, { layout, dayMinutes, now, crowd }: LaneRequest)
   for (let minute = piece.from; minute <= hours(piece).to; minute += 12) {
     limit = Math.min(limit, reach(layout, (minute / dayMinutes) * TAU));
   }
-  if (piece.end === null) limit = mix(limit, reach(layout, (now / dayMinutes) * TAU), crowd);
+  // Then it has to be in view where its star is, and where that goes when it ships.
+  const ends = [piece.journey.at(now), piece.journey.goal];
+  const seen = Math.min(...ends.map((minute) => reach(layout, (minute / dayMinutes) * TAU)));
+  if (piece.end === null) limit = mix(limit, seen, crowd);
   return Math.max(limit, Math.min(layout.lastLane, layout.firstLane + 60));
 }
 
 export interface Living {
   id: string;
   radius: number;
+  /** Where its star is, and where it will be once it ships. */
+  angle: number;
+  goal: number;
 }
 
 /**
- * The stars of work in flight all stand on one line, at now. Keeps them apart on it and inside the
- * view, moving each as little as possible. Changes `living` in place and returns the gap they got.
+ * Keeps the arcs of work in flight apart and their stars inside the view, moving each as little as
+ * possible. `angle` is now. Changes `living` in place and returns the gap they got.
  */
 export function keepApart(living: Living[], layout: Layout, angle: number): number {
   const clock = 27 + 13 * Math.abs(Math.sin(angle)); // room for the time at the hub's rim
   const inner = layout.hub > 0 ? layout.hub + clock : layout.firstLane;
-  const outer = Math.max(inner + 40, reach(layout, angle));
-  const room = (outer - inner) / Math.max(1, living.length - 1);
+  const outer = ({ angle: at, goal }: Living) =>
+    Math.max(inner + 40, Math.min(reach(layout, at), reach(layout, goal)));
+  const nearest = Math.min(...living.map(outer), layout.far);
+  const room = (nearest - inner) / Math.max(1, living.length - 1);
   const gap = Math.min(layout.laneGap * 0.93, room);
   living.sort((a, b) => a.radius - b.radius);
   let limit = inner;
@@ -97,9 +109,9 @@ export function keepApart(living: Living[], layout: Layout, angle: number): numb
     one.radius = Math.max(one.radius, limit);
     limit = one.radius + gap;
   }
-  limit = outer;
+  limit = layout.far;
   for (const one of [...living].reverse()) {
-    one.radius = Math.min(one.radius, limit);
+    one.radius = Math.min(one.radius, limit, outer(one));
     limit = one.radius - gap;
   }
   return gap;

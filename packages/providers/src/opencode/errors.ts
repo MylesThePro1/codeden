@@ -14,6 +14,8 @@ const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
  */
 const ENDPOINT_DOWN =
   /endpoint (?:is )?unavailable|inference service is overloaded|model is (?:currently )?(?:overloaded|experiencing high demand)/i;
+/** OpenCode's error type when the account behind the model is used up: no balance, no plan left. */
+const NO_QUOTA = "provider.quota";
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /**
@@ -58,15 +60,19 @@ export function classifyOpenCodeError(
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
   if (isModelRetired(text)) return { kind: MODEL_RETIRED.kind };
+  const retryAt =
+    typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
+      ? new Date(now + error.retryAfterMs).toISOString()
+      : undefined;
+  // Before sign-in: its message may speak of an account and where to top it up.
+  if (status === 402 || error.type === NO_QUOTA) {
+    return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
+  }
   // A 403 denying this key access to the model is not a missing sign-in (#62): signing
   // in again will not fix it, so it is fatal (setup guidance), not `auth`.
   if (isAccessDenied(status, text)) return { kind: "fatal" };
   if (isCredentialFailure(status, text)) return { kind: "auth" };
   if (CONTEXT.test(text)) return { kind: "context_full" };
-  const retryAt =
-    typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
-      ? new Date(now + error.retryAfterMs).toISOString()
-      : undefined;
   // Quota wording wins over endpoint wording: a 429 waits for its reset on this model
   // instead of walking the list onto other models.
   if (status === 429 && QUOTA.test(text)) {

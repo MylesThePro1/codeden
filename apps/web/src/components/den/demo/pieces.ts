@@ -106,6 +106,7 @@ export function openingPiece(
       trail: from.trail.map((t) => ({
         step: t.step,
         state: t.state,
+        worked: t.state === "working" || t.state === "checking",
         from: at(t.from),
         to: t.to === null ? null : at(t.to),
       })),

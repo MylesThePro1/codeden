@@ -38,7 +38,7 @@ export function ProjectSettings({ project }: { project: Project }) {
       params={{ section: "providers" }}
       className="underline underline-offset-2 hover:text-foreground"
     >
-      Settings → Providers → Agent sessions
+      Settings → Providers → Coding agents
     </Link>
   );
 
@@ -94,7 +94,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                   close();
                 }}
               >
-                Settings default: Agent sessions in Settings
+                Settings default: Coding agents in Settings
               </PickerFooterChoice>
             )}
           />

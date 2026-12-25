@@ -1,6 +1,6 @@
 import type { AgentEvent, ErrorKind, Item, ItemOf } from "@codeden/contracts";
 import type { AgentNames } from "./collab";
-import { classifyCodexError, codexErrorCode, usageLimitResetsAt } from "./errors";
+import { classifyCodexError, codexErrorCode, resetInMessage, usageLimitResetsAt } from "./errors";
 import { CodexHookRuns } from "./hook-runs";
 import { mapThreadItem, startedItem } from "./items";
 import type { ServerNotification } from "./protocol";
@@ -316,7 +316,10 @@ export class CodexThreadMapper {
     else {
       const info = turn.error?.codexErrorInfo;
       const kind = classifyCodexError(info);
-      const retryAt = kind === "usage_limit" ? usageLimitResetsAt(this.o.limits()) : undefined;
+      const retryAt =
+        kind === "usage_limit"
+          ? (usageLimitResetsAt(this.o.limits()) ?? resetInMessage(turn.error?.message ?? ""))
+          : undefined;
       this.close(
         {
           type: "failed",

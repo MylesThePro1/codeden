@@ -44,7 +44,7 @@ export function StartSession({ project }: { project: Project }) {
     (s) => s.settings.autonomy.default,
     "auto",
   );
-  // Settings → Providers → Agent sessions: provider, model and effort.
+  // Settings → Providers → Coding agents: provider, model and effort.
   const agent = useSnapshotData((s) => s.settings.providers.agent, null);
   const draft = useNewSessionStore((s) => getNewSessionDraft(s, projectId));
   const { setChoice, setWorkKey } = useNewSessionStore.getState();

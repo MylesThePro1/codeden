@@ -12,7 +12,7 @@ Everything that moves in the Den is something that happened: an agent used a too
 - Press **Alt+Shift+D**. Press it again to go back.
 - Search for "Den" in the command palette (**Ctrl/Cmd+K**).
 
-The first time, a short example shows you how it works: you ask for something, answer a question, find the controls, stop the factory and start it again. The example is labelled, and nothing in it is real. Press **Esc** or **Skip the example** to leave it.
+The first time, a short example shows you how it works: you ask for something, answer a question, find the controls, stop the factory, start it again and look at another world. Whatever it is talking about lights up. The example is labelled, and nothing in it is real. Press **Esc** or **Skip the example** to leave it.
 
 **No factory yet?** The Den offers to [build a small one with you](#build-a-small-factory-together), or takes you to the setup of your project.
 
@@ -38,13 +38,13 @@ The Den can look four ways. They show the same facts and do the same things, so 
 | World | What you see | Something needs you | A change ships |
 |---|---|---|---|
 | **Lights out** (the first one you see) | A huge factory hall in the dark, lit only by the work itself. Work rolls down the line towards a great door | It rolls back to you, under an amber lamp | The door opens, with its name in the light |
-| **Exposure** | The day as one long photograph of the night sky. Every piece of work draws an arc through the hours | A star comes down to its question | The arc ends in a fixed star |
+| **Exposure** | The day as one long photograph of the night sky. Every piece of work is a star that travels along its own arc: the further it is, the closer the work is to done | A star comes down to its question | The arc ends in a fixed star |
 | **The sentence** | No picture, only one sentence that says what is happening right now. Press a part of it to read more | The question takes the page | Its title stands in green, then joins the count |
 | **Strings** | An instrument with a string for every piece of work, plucked when its agent does something | A string turns amber and bends to its answers | It rings, green, and says what it was |
 
 Change it with the cog, under **World**, or in **Settings → General → First view**. What you were typing comes along.
 
-**Sound.** Lights out and Strings can be heard. Sound is off until you turn it on with the cog. Your browser remembers it, and stays silent on a later visit until your first click or key.
+**Sound.** Lights out and Strings can be heard. Sound is off until you turn it on with the cog, once for both. Your browser remembers it, and stays silent on a later visit until your first click or key. Exposure and The sentence are silent.
 
 **If a world can't run** in your browser (three of them need WebGL 2), the Den shows The sentence instead and tells you why. The cog says it too, with a way to try your world again. A browser whose graphics stopped twice in a row switches them off for a few minutes; reloading the page brings them back at once.
 
@@ -83,6 +83,8 @@ The controls stay out of sight until you reach for them: move the pointer to an 
 - **Vision,** and the project's page in the full app.
 - The tutorial, and **Show the introduction again**.
 
+**Open full app** is at the top of the panel.
+
 Your choice of first view and world is kept on your CodeDen server, so your phone shows the same as your desk.
 
 ## Go back to the full app
@@ -97,11 +99,13 @@ First it tells you exactly what it will make, and nothing exists until you say y
 
 - a small to-do app in a new folder on your computer,
 - a private repository for it on your GitHub, which you confirm separately,
-- a software factory on that repository, run by your own coding agents, which merges what passes review by itself, with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
+- a software factory on that repository, run by your own coding agents, which merges what passes review by itself. It names who builds and who reviews; **Choose the agents** lets you pick another agent or model for each job, for all your projects. The factory works with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
 
 If something is missing, such as a GitHub sign-in, it helps you with that first.
 
-Then you ask for one small change in your own words, such as "Make it green". You see it become an issue, get built, get reviewed and merge, and your running app picks it up. Next you can turn the lights off: in a dark factory, a scout compares the app with its vision and finds something to improve by itself. You stop the factory and start it again, and see how to get to the full app and back.
+If your agent reaches its usage limit on the way, the Den says until when, and the tutorial goes on by itself after that. If you chose another agent for reviews and only that one is out, the agent that built the change reviews it.
+
+Then you ask for one small change in your own words, such as "Make it green". You see it become an issue, get planned, built and reviewed, and merge. Then you look at it in your running app. Until here you have a software factory, which builds what you ask for. Next you switch it to a dark factory in the settings, or skip that part. A dark factory has a scout, which compares the app with its vision and finds something to improve by itself. You stop the factory and start it again, and see how to get to the full app and back.
 
 At the end you decide what happens to it: keep it running, stop it, remove it from CodeDen, or set up a project of your own. The folder and the repository stay yours whatever you choose.
 

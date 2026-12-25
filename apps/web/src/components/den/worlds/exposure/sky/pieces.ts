@@ -1,11 +1,14 @@
 import type { PipelineStep } from "@codeden/contracts";
 import type { DenState, DenWork, WorkState } from "../../../model/engine";
 import { type Day, minuteOf } from "./day";
+import { type Journey, journeyOf } from "./journey";
 
 /** One stay of a piece of work, in minutes of the day; `to` is null while it lasts. */
 export interface Stay {
   step: PipelineStep;
   state: WorkState;
+  /** An agent has worked in it. The state of the stay that still lasts is only how it is now. */
+  worked: boolean;
   from: number;
   to: number | null;
 }
@@ -22,6 +25,8 @@ export interface Piece {
   /** When it came into the state it is in now. */
   since: number;
   trail: Stay[];
+  /** Its way across the sky: where its star is, and what each stay covers of its arc. */
+  journey: Journey;
 }
 
 export const isOver = (work: DenWork) => work.state === "done" || work.state === "dropped";
@@ -41,18 +46,22 @@ export function piecesOf(state: DenState, day: Day, heldAt: number | null): Piec
       const to = stay.to === null ? null : minuteOf(day, stay.to);
       if (to !== null && to <= 0) continue;
       const start = Math.max(0, minuteOf(day, stay.from));
-      trail.push({ step: stay.step, state: stay.state, from: start, to });
+      trail.push({ step: stay.step, state: stay.state, worked: stay.worked, from: start, to });
     }
-    if (trail.length === 0) trail.push({ step: work.step, state: work.state, from, to: end });
+    if (trail.length === 0)
+      trail.push({ step: work.step, state: work.state, worked: false, from, to: end });
     closeOrHold(trail, work, heldAt);
+    const began = Math.min(from, trail[0]?.from ?? from);
+    const shipped = work.state === "done" ? end : null;
     pieces.push({
       id: work.id,
       work,
       seed: work.seed,
-      from: Math.min(from, trail[0]?.from ?? from),
+      from: began,
       end,
       since: trail.at(-1)?.from ?? from,
       trail,
+      journey: journeyOf({ from: began, trail, shipped, dayMinutes: day.minutes }),
     });
   }
   return pieces;
@@ -67,5 +76,5 @@ function closeOrHold(trail: Stay[], work: DenWork, heldAt: number | null): void 
     return;
   }
   last.to = Math.max(last.from, heldAt);
-  trail.push({ step: work.step, state: "halted", from: last.to, to: null });
+  trail.push({ step: work.step, state: "halted", worked: false, from: last.to, to: null });
 }

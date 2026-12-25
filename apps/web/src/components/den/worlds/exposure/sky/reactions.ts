@@ -1,5 +1,6 @@
 import type { DenEngine, DenWork } from "../../../model/engine";
 import { type Animator, ease, type RunOptions } from "./animator";
+import { arrival } from "./journey";
 import { mix, type Point } from "./math";
 import type { Scout } from "./scout";
 import type { ArcLook, SkyState } from "./sky-state";
@@ -79,11 +80,12 @@ export function reactToEngine(engine: DenEngine, parts: ReactionParts): () => vo
     const flash = (strength: number) =>
       animator.run(460, (u) => (view.flash = strength * (1 - u)), { ease: ease.out });
     if (yours) {
-      // The light runs from your message to this moment, the whole way stays lit, and then the
-      // star is fixed.
+      // The light runs from your message along the whole arc, which stays lit, and then the star
+      // is fixed.
       look.boost = 4;
       const from = Math.max(0, state.minute(work.createdAt));
-      const to = state.minute(work.finishedAt ?? engine.now());
+      const shipped = state.minute(work.finishedAt ?? engine.now());
+      const to = arrival(from, shipped, state.day.minutes);
       change(
         look,
         "pulse",

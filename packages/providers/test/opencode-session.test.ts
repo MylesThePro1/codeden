@@ -5,6 +5,7 @@ import type { AgentEvent, ItemOf, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter, type OpenCodeAdapterOptions } from "../src/opencode/adapter";
+import { classifyOpenCodeError } from "../src/opencode/errors";
 import type { OpenCodeUtilityModel } from "../src/opencode/one-shot";
 import { validateEventStream } from "../src/replay/validate";
 
@@ -626,6 +627,22 @@ describe("OpenCode session", () => {
     const { session } = await open({}, adapter({ databaseRetryDelaysMs: [0] }));
     expect(session.resumeToken()).toMatch(/^ses_/);
     expect(requests(/^\/api\/session$/, "POST")).toHaveLength(1);
+  });
+
+  it("takes an empty balance for a limit, whatever the message talks about", () => {
+    const message =
+      "This model is billed from your balance. Your balance is empty. Add balance at https://example.com/account/auth";
+    for (const error of [
+      { type: "provider.quota", message, status: 402 },
+      { type: "provider.quota", message },
+      { type: "provider.other", message: "Payment required", status: 402 },
+    ])
+      expect(classifyOpenCodeError(error as never)).toEqual({ kind: "usage_limit" });
+    expect(
+      classifyOpenCodeError({ type: "provider.auth", message: "Invalid API key" } as never),
+    ).toEqual({
+      kind: "auth",
+    });
   });
 
   it("switches model and effort for the next turn", async () => {

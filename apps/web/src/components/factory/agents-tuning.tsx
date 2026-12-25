@@ -68,7 +68,7 @@ const EFFORT_NOTE =
 /**
  * Builder, docs builder and reviewer provider, model and reasoning effort (§10.1), from the
  * runner's provider list, each in the same picker as a session's. `Automatic` keeps the defaults:
- * builders on the project's provider, reviewers on a different provider from the builder's;
+ * builders on the project's provider, reviewers on the builder's;
  * docs build like everything else until a docs builder is chosen. Providers that can't run (from
  * the setup checks) say why, and choosing one says what happens until it can.
  */
@@ -93,7 +93,7 @@ export function AgentsTuning({
       <AgentPicker
         label="Builder"
         help="Fixes bugs and builds features."
-        hint={`Automatic: the project's provider and its default model. ${EFFORT_NOTE}`}
+        hint={`Automatic: the project's provider, else the default for coding agents in Settings. ${EFFORT_NOTE}`}
         projectId={projectId}
         provider={value.builderProvider}
         model={value.builderModel}
@@ -120,7 +120,7 @@ export function AgentsTuning({
       <AgentPicker
         label="Docs builder"
         help="Writes docs changes. A cheaper model is often enough."
-        hint={`Builds of docs items (READMEs, guides, comments). Same as builder: they build on the builder's provider, model and effort. Feature and bug builds always use the builder's. ${EFFORT_NOTE}`}
+        hint={`Builds of docs items (READMEs, guides, comments). Same as builder: they build on the builder's provider, model and effort; with the builder on Automatic too, the default for documentation writers in Settings comes first. Feature and bug builds always use the builder's. ${EFFORT_NOTE}`}
         projectId={projectId}
         provider={value.docsBuilderProvider ?? ""}
         model={value.docsBuilderModel}
@@ -325,14 +325,14 @@ export function AgentsTuning({
       </FactoryRow>
       <AgentPicker
         label="Reviewer"
-        help="Checks each pull request. Best on a different provider."
-        hint={`A reviewer on a different provider from the builder gives the most independent review. Automatic: a different provider from the builder's. Providers that aren't signed in, are too old to run or are at their usage limit are skipped. ${EFFORT_NOTE}`}
+        help="Checks each pull request in a session of its own."
+        hint={`Automatic: the default for reviewers in Settings, else the agent that built the change. If you have a second provider, choosing it here gives a more independent review. While it isn't signed in, is too old to run or is at its usage limit, the choice below counts. ${EFFORT_NOTE}`}
         projectId={projectId}
         provider={value.reviewerProvider}
         model={value.reviewerModel}
         effort={value.reviewerEffort}
         speed={value.reviewerSpeed}
-        autoDescription="Automatic: a different provider from the builder's"
+        autoDescription="Automatic: your default for reviewers, or the agent that built the change"
         meanwhile={REVIEWS_MEANWHILE[value.reviewerFallback]}
         onChange={(reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed) =>
           onChange({ ...value, reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed })
@@ -394,6 +394,9 @@ export function AgentPicker({
   autoLabel = "Automatic",
   autoDescription,
   meanwhile,
+  mixed,
+  note,
+  onOpenSetup,
   onChange,
 }: {
   label: string;
@@ -413,6 +416,12 @@ export function AgentPicker({
   autoDescription: string;
   /** What happens while the chosen provider can't run, e.g. "reviews wait". */
   meanwhile: string;
+  /** Shown instead of a choice when the row stands for several that differ. */
+  mixed?: string;
+  /** Under the row, instead of why the chosen provider can't run; null: nothing. */
+  note?: ReactNode;
+  /** Instead of going to the setup page, for an agent that isn't signed in. */
+  onOpenSetup?: () => void;
   onChange: (
     provider: string,
     model: string | null,
@@ -424,7 +433,7 @@ export function AgentPicker({
   const custom = useSnapshotData((s) => s.settings.models.custom, {});
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
   const chosen = providers.find((p) => p.id === provider);
-  const auto = provider === autoValue;
+  const auto = provider === autoValue && !mixed;
   const modelWarning = auto
     ? null
     : factoryModelWarning(
@@ -439,19 +448,26 @@ export function AgentPicker({
       hint={hint}
       fit
       note={
-        <>
-          <ProviderNote provider={chosen} checks={checks} meanwhile={meanwhile} />
-          {modelWarning && <span className="block text-status-waiting">{modelWarning}</span>}
-        </>
+        note === undefined ? (
+          <>
+            <ProviderNote provider={chosen} checks={checks} meanwhile={meanwhile} />
+            {modelWarning && <span className="block text-status-waiting">{modelWarning}</span>}
+          </>
+        ) : (
+          note
+        )
       }
     >
       <ModelPicker
         providers={providers}
         projectId={projectId}
+        onOpenSetup={onOpenSetup}
         align="end"
         effort={effort !== undefined}
-        placeholder={autoLabel}
-        value={auto ? null : { provider, model, effort: effort ?? null, speed: speed ?? null }}
+        placeholder={mixed ?? autoLabel}
+        value={
+          auto || mixed ? null : { provider, model, effort: effort ?? null, speed: speed ?? null }
+        }
         onChange={(next) =>
           onChange(
             next.provider,

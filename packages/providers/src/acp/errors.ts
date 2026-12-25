@@ -7,7 +7,7 @@ const AUTH =
   /\bauth|unauthori[sz]ed|not logged in|log ?in required|sign ?in|api key|credential|forbidden/i;
 const CONTEXT = /context (window|length)|too long|maximum context|prompt is too long|token limit/i;
 const LIMIT =
-  /usage limit|rate limit|quota|too many requests|limit reached|exceeded|out of (credits|requests)/i;
+  /usage limit|rate limit|quota|too many requests|limit reached|exceeded|out of (credits|requests)|payment required|insufficient (balance|credits|funds)|balance is (empty|too low)/i;
 /** One model's endpoint being down, not the agent or its account (#2, #39). */
 const ENDPOINT_DOWN =
   /endpoint (?:is )?unavailable|inference service is overloaded|model is (?:currently )?(?:overloaded|experiencing high demand)/i;

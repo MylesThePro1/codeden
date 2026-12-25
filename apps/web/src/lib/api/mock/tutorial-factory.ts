@@ -110,6 +110,19 @@ export class TutorialFactory {
     this.world.emitDomain({ type: "project.created", sessionId: null, payload: { project } });
   }
 
+  /** It has a repository on GitHub from here on. */
+  connect(owner: string, repo: string): void {
+    const { project } = this;
+    if (!project) return;
+    const remoteUrl = `https://github.com/${owner}/${repo}.git`;
+    const github = { owner, repo, remoteUrl, defaultBranch: "main" };
+    this.world.emitDomain({
+      type: "project.updated",
+      sessionId: null,
+      payload: { project: { ...project, kind: "github", github } as Project },
+    });
+  }
+
   async switchTo(mode: "software_factory" | "dark_factory"): Promise<void> {
     const before = this.world.factory.get(this.projectId);
     const limits = { dailyBudget: { usd: 5 }, autoMerge: true, maxConcurrentSessions: 1 };

@@ -239,7 +239,8 @@ export class Day {
     const over = state === "done" || state === "dropped";
     const last = work.trail.at(-1);
     if (last && last.to === null) last.to = now;
-    if (!over) work.trail.push({ step, state, from: now, to: null });
+    const worked = state === "working" || state === "checking";
+    if (!over) work.trail.push({ step, state, worked, from: now, to: null });
     work.step = step;
     work.state = state;
     work.place = PLACE[step];

@@ -15,6 +15,7 @@ import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/l
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
+import { AgentDefaults } from "./agent-defaults";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
@@ -407,10 +408,11 @@ export function GeneralSettings() {
   );
 }
 
-const roles: { role: Role; label: string; help: string }[] = [
-  { role: "orchestrator", label: "Orchestrator", help: "Your front door across projects." },
-  { role: "pm", label: "Project managers", help: "Triage, planning and follow-up per project." },
-  { role: "agent", label: "Agent sessions", help: "Default for new coding sessions." },
+/** The roles with an ordered model list of their own (`RoleDefaults.models`). */
+const roles: { role: Role; label: string }[] = [
+  { role: "orchestrator", label: "Orchestrator" },
+  { role: "pm", label: "Project managers" },
+  { role: "agent", label: "Coding agents" },
 ];
 
 export function ProviderSettings() {
@@ -438,57 +440,19 @@ export function ProviderSettings() {
       </SettingsSection>
       <SettingsSection
         title="Defaults per role"
-        description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
+        description="The agent and model for each job, in all your projects. A project can choose its own. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
       >
-        {roles.map(({ role, label, help }) => {
-          const current = settings.providers[role];
-          const auto = current.provider === "auto";
-          return (
-            <SettingRow key={role} label={label} help={help} stacked>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="rounded-lg border border-border px-1 py-0.5">
-                  <ModelPicker
-                    providers={providers}
-                    align="end"
-                    placeholder="Auto"
-                    value={
-                      auto
-                        ? null
-                        : {
-                            provider: current.provider,
-                            model: current.model,
-                            effort: current.effort,
-                            speed: current.speed ?? null,
-                          }
-                    }
-                    onChange={(next) => update({ providers: { [role]: next } })}
-                    footer={(close) => (
-                      <PickerFooterChoice
-                        active={auto}
-                        onClick={() => {
-                          update({
-                            providers: {
-                              [role]: { provider: "auto", model: null, effort: null, speed: null },
-                            },
-                          });
-                          close();
-                        }}
-                      >
-                        Auto: the first ready provider and its default model
-                      </PickerFooterChoice>
-                    )}
-                  />
-                </div>
-                <div className="min-w-0 flex-1 basis-64">
-                  <div className="mb-1 text-2xs font-medium text-muted-foreground">
-                    Models in order, tried when this one is limited
-                  </div>
-                  <RoleModelList role={role} providers={providers} />
-                </div>
-              </div>
-            </SettingRow>
-          );
-        })}
+        <AgentDefaults />
+        {roles.map(({ role, label }) => (
+          <SettingRow
+            key={role}
+            label={`${label}: more models`}
+            help="In order, tried when the one above is limited."
+            stacked
+          >
+            <RoleModelList role={role} providers={providers} />
+          </SettingRow>
+        ))}
         <SettingRow
           label="Switch model or provider automatically when one is limited"
           help="When a model hits its usage limit or its endpoint is unavailable, CodeDen retries it at most twice with a visible notice, then moves the role or agent session to the next model in its list (and to another provider when the list runs out), sends your message again and says which full model id it left and joined in the chat (and, for the orchestrator and PMs, in the inbox). The orchestrator and PMs move back once a limit has reset; agent sessions stay on the model they moved to. Off: the turn fails and waits for you."

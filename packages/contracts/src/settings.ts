@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { AcpAgentSettings } from "./acp-agents";
-import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
+import {
+  AutonomyLevel,
+  ModelRef,
+  ModelSpeed,
+  ProviderId,
+  QuietHours,
+  ReasoningEffort,
+  Role,
+} from "./common";
 import { DenSettings } from "./den";
 import { IncomeGoal } from "./income-goal";
 import {
@@ -102,13 +110,6 @@ export const RoleDefaults = z.object({
   models: z.array(RoleModel).default([]),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
-
-/** A model named by its provider and the provider's model id. */
-export const ModelRef = z.object({
-  provider: ProviderId,
-  model: z.string().min(1),
-});
-export type ModelRef = z.infer<typeof ModelRef>;
 
 /** Role model lists overridden for one project (`Settings.providers.projectModels`). */
 export const ProjectRoleModels = z
@@ -438,6 +439,14 @@ export const Settings = z.object({
        * CodeDen can change it.
        */
       checkoutFollows: z.boolean().default(false),
+      /**
+       * Who writes docs, who reviews and who scouts in factories that leave it on Automatic
+       * (`FactoryTuning.docsBuilderProvider`, `reviewerProvider`, `scoutProvider`). `auto`: docs
+       * and reviews by the builder's agent, a scout on the project's. Builders have the default of agent sessions (`providers.agent`).
+       */
+      docs: RoleDefaults.prefault({}),
+      reviewer: RoleDefaults.prefault({}),
+      scout: RoleDefaults.prefault({}),
     })
     .prefault({}),
   /** Policy v2 applies to existing installations as well as new work. */

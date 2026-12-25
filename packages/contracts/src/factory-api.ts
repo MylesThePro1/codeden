@@ -3,6 +3,7 @@ import {
   GitHubIssueRef,
   GitHubPrRef,
   Id,
+  ModelRef,
   ModelSpeed,
   ProviderId,
   ReasoningEffort,
@@ -43,7 +44,6 @@ import {
   SpotCheckPercent,
 } from "./factory-spot-checks";
 import { ProjectCheck } from "./project-config";
-import { ModelRef } from "./settings";
 
 /**
  * The factory loop of software-factory and dark-factory projects (§10.1): work items, merge
@@ -653,8 +653,8 @@ const FactoryTuningFields = z.object({
   /** Speed only on the selected scout model. */
   scoutSpeed: ModelSpeed.nullable().optional(),
   /**
-   * Provider for the independent reviewer. `auto` (the default): a provider other than the
-   * builder's when one is available, which gives the most independent review.
+   * Provider for the independent reviewer. `auto` (the default): the app's default for reviewers
+   * (`Settings.factory.reviewer`), else the builder's. Another one gives a more independent review.
    */
   reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */

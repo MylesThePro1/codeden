@@ -175,7 +175,8 @@ export class Conversation {
         if (line) void this.rise(line, turn);
         this.show(turn);
       } else {
-        this.hang();
+        // It joined the exchange that is on screen, perhaps with a question that needs more room.
+        this.grew(turn);
       }
     }
     this.wakeUp();
@@ -349,11 +350,12 @@ export class Conversation {
     this.hang();
   }
 
-  /** What is being approved is read whole: while it is there, the conversation takes the room. */
-  private makeRoom(): void {
+  /** An open question is read whole: while it is there, the conversation takes the room. Says so. */
+  private makeRoom(): boolean {
     const { log, shown } = this;
     const room = roomFor(log, shown, this.options.sky.layout);
     if (room) for (const turn of this.turns) turn.settleHeight(true);
+    return room;
   }
 
   /** The top of the exchange; for one taller than the view, its end, where it continues. */
@@ -364,7 +366,7 @@ export class Conversation {
 
   /** The exchange on screen got longer or shorter while it is being said. */
   private grew(turn: Turn): void {
-    if (turn === this.shown) this.makeRoom();
+    const resized = turn === this.shown && this.makeRoom();
     const grown = turn.settleHeight(this.options.host.reduced);
     if (turn !== this.shown) return;
     if (grown !== 0 && this.rising > 0) {
@@ -373,7 +375,9 @@ export class Conversation {
       this.options.page.lift.animate(up, { ...timing, fill: "forwards", composite: "add" });
     }
     const beyond = turn.element.offsetHeight > this.log.clientHeight + 2;
-    if (beyond && !this.scroll.browsing) this.scroll.to(this.restingPlace(turn), true);
+    // With another height every exchange has another place, also the one a scroll was on its way to.
+    if ((beyond || resized) && !this.scroll.browsing)
+      this.scroll.to(this.restingPlace(turn), !resized);
     this.hang();
   }
 

@@ -139,6 +139,8 @@
   .sentence-stop {
     --side: 18px;
     --drop: 12px;
+    /* The guide's ring (`pointing.css`): close around the stop, clear of the words. */
+    --around: 4px;
     position: absolute;
     top: -26px;
     left: -26px;

@@ -17,7 +17,7 @@ export function WorldPicker({
   return (
     <fieldset data-testid="den-world-picker">
       <legend className="mb-2 text-sm font-medium">World</legend>
-      <div className="space-y-1">
+      <div className="space-y-1" data-part="worlds">
         {WORLDS.map((w) => (
           <label
             key={w.id}

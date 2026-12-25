@@ -153,6 +153,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   turnLimit?: SharedTurnLimit;
   /** Server log sink for the may-train opt-in audit line (#81); stderr when unset. */
   log?: (message: string) => void;
+  /** The providers the last setup check found installed and signed in; null before the first. */
+  ready?: () => ReadonlySet<string> | null;
 }
 
 /** The default server log sink: stderr, like the utility jobs' warnings. */
@@ -2071,10 +2073,11 @@ export class SessionService {
     }
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
-    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER);
-    const auto = order.find(
+    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).filter(
+      (id) => !disabled.includes(id),
+    );
+    const able = order.filter(
       (id) =>
-        !disabled.includes(id) &&
         // The owner's free-models-only directive: Auto skips a provider with no free model
         // (once the catalog is known), so it lands on one that can actually run.
         (loadedProviders.length === 0 || hasFreeModel(loadedProviders, id)) &&
@@ -2084,14 +2087,16 @@ export class SessionService {
           null,
         ),
     );
+    // One that can work, over the first by name. With none, its error says what is missing.
+    const ready = this.deps.ready?.();
+    const auto = able.find((id) => ready?.has(id)) ?? able[0];
     if (auto) return auto;
-    const enabled = order.filter((id) => !disabled.includes(id));
-    if (enabled.length > 0 && loadedProviders.length > 0) {
+    if (order.length > 0 && loadedProviders.length > 0) {
       // No free model anywhere right now: wait on the provider that serves the free tier, so
       // the retry starts there once one is listed.
-      return enabled.includes(OPENCODE_PROVIDER_ID) ? OPENCODE_PROVIDER_ID : (enabled[0] as string);
+      return order.includes(OPENCODE_PROVIDER_ID) ? OPENCODE_PROVIDER_ID : (order[0] as string);
     }
-    if (project && projectBlocksTraining(project) && enabled.length > 0) {
+    if (project && projectBlocksTraining(project) && order.length > 0) {
       throw conflict(
         `No provider can take ${project.name} yet: every available provider's default model may train on what it is sent, and the project blocks models that may train. Wait for a provider whose default model does not may train, sign in to one, or allow open/free models for this project in Settings → General → Model data use (“Allow open/free models on private projects”).`,
         "model_may_train",
@@ -2168,7 +2173,9 @@ export class SessionService {
             models: [],
           }
         : settings.providers[req.role];
-    const defaults = roleModelDefaults(preset, provider, this.provider(provider));
+    const defaults = req.providerDefaults
+      ? { model: null, effort: null }
+      : roleModelDefaults(preset, provider, this.provider(provider));
     // An automatic choice whose default model may train falls back to the provider's own
     // default (already checked by `resolveProvider`); an explicit model is refused below (#10).
     let model = req.model ?? defaults.model;

@@ -13,6 +13,7 @@ import type { FactoryService } from "./factory-service";
 import { type AgreementDeps, Agreements, type AskingTurn, type Proposal } from "./setup-agreement";
 import { quoted, quotedFolder } from "./setup-card";
 import { unpricedProviders } from "./setup-prices";
+import { workerName, workersOf } from "./who-works";
 
 /**
  * Switching a project's autonomy mode for an agent (§10.1), with the checks of the mode dialog. An
@@ -115,10 +116,33 @@ function uncounted(providers: string[], { budget }: Running): string[] {
   ];
 }
 
+/** Who builds, reviews and scouts, by name. */
+export interface Crew {
+  builder: string;
+  /** Null while nobody can review; the builder's own agent then does. */
+  reviewer: string | null;
+  scout: string | null;
+}
+
+const listed = (words: string[]) =>
+  words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
+
+/** Who does the work, and where that is chosen: nobody should find out afterwards. */
+function crewLine({ builder, reviewer, scout }: Crew, isDark: boolean): string {
+  const jobs = new Map<string, string[]>([[builder, ["builds"]]]);
+  const does = (who: string | null, job: string) => {
+    if (who) jobs.set(who, [...(jobs.get(who) ?? []), job]);
+  };
+  does(reviewer, "reviews");
+  if (isDark) does(scout, "scouts");
+  const by = [...jobs].map(([who, what]) => `${who} ${listed(what)}`);
+  return `${listed(by)}; you can choose other agents and models in Settings under Providers, or for this project alone in its factory settings.`;
+}
+
 function factory(
   { from, to }: ModeChange,
   name: string,
-  unpriced: string[],
+  { unpriced, crew }: Told,
 ): { ask: string; yes: string } {
   const running = isFactoryMode(from.mode);
   const kind = nameOf(to.mode);
@@ -140,6 +164,7 @@ function factory(
         ? `Change how the factory of the project ${name} runs, to a ${kind}?`
         : `Turn on the ${kind} for the project ${name}?`,
       does,
+      ...(crew ? [crewLine(crew, to.mode === "dark_factory")] : []),
       merging,
       `Its daily budget is ${money(to.budget)}. Once that is spent it starts nothing new until the next day; work under way is finished, so a day can cost more.`,
       ...uncounted(unpriced, to),
@@ -150,11 +175,21 @@ function factory(
   };
 }
 
-/** The card the person sees, in the chat and the inbox. `unpriced`: `unpricedProviders`. */
-export function modeQuestion(change: ModeChange, unpriced: string[] = []): Proposal {
+/** What the question tells besides the change. */
+interface Told {
+  /** `unpricedProviders`. */
+  unpriced: string[];
+  crew: Crew | null;
+}
+
+/** The card the person sees, in the chat and the inbox. */
+export function modeQuestion(
+  change: ModeChange,
+  told: Told = { unpriced: [], crew: null },
+): Proposal {
   const { project, from, to } = change;
   const name = quoted(project.name);
-  const { ask, yes } = isFactoryMode(to.mode) ? factory(change, name, unpriced) : assisted(name);
+  const { ask, yes } = isFactoryMode(to.mode) ? factory(change, name, told) : assisted(name);
   return {
     projectId: project.id,
     // With where it starts from: a yes to going up from here says nothing about later.
@@ -192,11 +227,7 @@ export class SetupMode {
   ): Promise<SwitchModeResult> {
     const change = await this.agreements.before(projectId, () => this.plan(projectId, req));
     if (!doesMore(change)) return this.apply(change);
-    const isDark = change.to.mode === "dark_factory";
-    const unpriced = isFactoryMode(change.to.mode)
-      ? unpricedProviders(this.deps.factory.ctx, change.project, isDark, this.deps.prices())
-      : [];
-    const proposal = modeQuestion(change, unpriced);
+    const proposal = modeQuestion(change, this.tell(change));
     const decided = await this.agreements.decide(proposal, turn, signal, async () => {
       // An answer can take a while: what it would do now has to be what they said yes to.
       const current = this.plan(projectId, req);
@@ -207,6 +238,20 @@ export class SetupMode {
       );
     });
     return decided.status === "done" ? decided.value : decided;
+  }
+
+  private tell({ project, to }: ModeChange): Told {
+    if (!isFactoryMode(to.mode)) return { unpriced: [], crew: null };
+    const { ctx } = this.deps.factory;
+    const isDark = to.mode === "dark_factory";
+    const { builds, reviewer, scout } = workersOf(ctx, project);
+    const builder = workerName(ctx, builds[0]);
+    return {
+      unpriced: unpricedProviders(ctx, project, isDark, this.deps.prices()),
+      crew: builder
+        ? { builder, reviewer: workerName(ctx, reviewer), scout: workerName(ctx, scout) }
+        : null,
+    };
   }
 
   /** The change, refused before anyone is asked when it can't go ahead. */

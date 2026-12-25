@@ -8,6 +8,8 @@ export interface WorldEntry {
   line: string;
   /** Whether it draws with WebGL 2; without it the Den falls back to one that doesn't. */
   webgl: boolean;
+  /** Whether it can be heard; the switch is the world's own (`WorldHost.addSetting`). */
+  sound: boolean;
 }
 
 export const WORLDS: WorldEntry[] = [
@@ -16,24 +18,28 @@ export const WORLDS: WorldEntry[] = [
     name: "Lights out",
     line: "A factory in the dark, seen by the light of its own work",
     webgl: true,
+    sound: true,
   },
   {
     id: "exposure",
     name: "Exposure",
     line: "The day as one long photograph of the night sky",
     webgl: true,
+    sound: false,
   },
   {
     id: "sentence",
     name: "The sentence",
     line: "Everything that is happening, in one line",
     webgl: false,
+    sound: false,
   },
   {
     id: "strings",
     name: "Strings",
     line: "An instrument the factory plays",
     webgl: true,
+    sound: true,
   },
 ];
 

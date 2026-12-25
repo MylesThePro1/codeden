@@ -52,6 +52,8 @@ export class Conversation {
     private readonly onChange: () => void,
     /** Somebody scrolled back, or is at the end again. */
     private readonly onLookBack: () => void,
+    /** All the height there is for these words. */
+    private readonly wholeRoom: () => number,
   ) {
     this.log.append(this.list);
     this.log.addEventListener("wheel", this.onWheel, { passive: true });
@@ -67,6 +69,13 @@ export class Conversation {
 
   elementOf(messageId: string): HTMLElement | null {
     return this.shown.get(messageId)?.element ?? null;
+  }
+  heightOf(messageId: string): number {
+    return this.elementOf(messageId)?.offsetHeight ?? 0;
+  }
+  /** A question too long for its place is set smaller. */
+  setSmaller(messageId: string, isSmaller: boolean): void {
+    this.elementOf(messageId)?.classList.toggle("smaller", isSmaller);
   }
   /** Whether a message can be seen without scrolling. */
   isInView(messageId: string): boolean {
@@ -181,7 +190,7 @@ export class Conversation {
     const { messages } = this.engine.state;
     const last = messages.at(-1);
     if (!last) return [];
-    const heightOf = (m: DenMessage) => this.shown.get(m.id)?.element.offsetHeight ?? 0;
+    const heightOf = (m: DenMessage) => this.heightOf(m.id);
     let used = heightOf(last);
     let from = messages.length - 1;
     while (from > 0) {
@@ -201,13 +210,15 @@ export class Conversation {
   /** Lays the last exchange out and moves what was already there to its new place. */
   arrange(animate = true): void {
     const exchange = this.lastExchange();
-    const heightOf = (m: DenMessage) => this.shown.get(m.id)?.element.offsetHeight ?? 0;
+    const heightOf = (m: DenMessage) => this.heightOf(m.id);
     const height = this.scrolledBack
       ? this.room()
       : exchange.reduce((sum, m) => sum + heightOf(m), 0) ||
         (this.list.querySelector<HTMLElement>(".greeting")?.offsetHeight ?? 0);
     const before = this.log.offsetHeight;
-    this.log.style.height = `${Math.min(height, this.room() * 1.35)}px`;
+    const asks = !this.scrolledBack && this.openQuestion() !== null;
+    const most = asks ? Math.max(120, this.wholeRoom()) : this.room() * 1.35;
+    this.log.style.height = `${Math.min(height, most)}px`;
     // Not `scrollHeight`: that grows with words that are still on their way.
     if (!this.scrolledBack) this.log.scrollTop = this.list.offsetHeight - this.log.clientHeight;
 

@@ -37,6 +37,11 @@ export interface DemoEngine extends DenEngine {
   say(text: string, need?: DenNeed): DenMessage;
   /** Settles what a line of `say` asked. */
   close(needId: string, how: string): void;
+  /**
+   * The story waits, while somebody is being shown something: agents keep their hands busy, but
+   * nothing new arrives, ships or asks for attention.
+   */
+  hold(on: boolean): void;
   play(): void;
   pause(): void;
   destroy(): void;
@@ -80,6 +85,7 @@ export function createDemoEngine({
   let scene: DemoSceneId = opening;
   let timer: ReturnType<typeof setInterval> | undefined;
   let wantsToPlay = autostart;
+  let held = false;
 
   /** What each turn ends with: whether someone speaks, and telling whoever renders. */
   function settle(): void {
@@ -92,7 +98,7 @@ export function createDemoEngine({
 
   function advance(seconds: number): void {
     day.real += seconds;
-    if (day.frozen || state.draining) day.extra += seconds;
+    if (day.frozen || state.draining || held) day.extra += seconds;
     else {
       day.show += seconds;
       for (const line of day.dueLines(SCRIPT)) {
@@ -122,6 +128,8 @@ export function createDemoEngine({
   /** The agents' own time: work that finds its way, and what every agent's hands do. */
   function workOn(seconds: number): void {
     day.worked += seconds;
+    // Finishing before a stop is what the person asked for, so that never waits.
+    if (held && !state.draining) for (const p of day.pilots) p.at += seconds;
     const due = day.pilots.filter((p) => p.at <= day.worked).sort((a, b) => a.at - b.at);
     day.pilots = day.pilots.filter((p) => p.at > day.worked);
     for (const { id, to } of due) {
@@ -336,6 +344,9 @@ export function createDemoEngine({
     close(needId, how) {
       day.close(needId, how);
       settle();
+    },
+    hold(on) {
+      held = on;
     },
     play() {
       wantsToPlay = true;

@@ -15,6 +15,8 @@ export interface LessonPage {
   /** Keeps the controls showing, for as long as the lesson is about them. */
   keepControls(on: boolean): void;
   settings(open: boolean): void;
+  /** Turns the sound of the world on screen on; null when it has none, or it is on already. */
+  readonly soundOn: (() => void) | null;
   onWorld(listen: () => void): () => void;
 }
 
@@ -51,39 +53,47 @@ export async function teach(guide: Guide, page: LessonPage): Promise<LessonEnd> 
     await decide(guide, work);
 
     await guide.ask({
-      say: `The controls stay out of sight until you reach for them. ${reachFor(page)}`,
+      say: `There are two controls, and they stay out of sight until you want them. ${reachFor(page)}`,
       again: reachFor(page),
+      point: page.touch ? undefined : "edges",
       options: [{ label: "Show me", press: () => page.keepControls(true) }],
       until: (done) => {
+        // Reaching now is the answer. A hand that was there already saw nothing happen, so it
+        // counts only once the line has been said.
         const look = () => {
           if (page.awake) done();
         };
-        look();
-        return page.onAwake(look);
+        return both(page.onAwake(look), guide.whenSaid(look));
       },
     });
     page.keepControls(true);
+    guide.point("controls");
 
     if (!stopped)
       await guide.ask({
-        say: "One switch stops everything, and the cog holds the rest. Press the switch, or type stop.",
-        again: "Press the switch, or type stop.",
+        say: "There they are. This one stops the whole factory. Press it, or type stop.",
+        again: "Press the one that is lit up, or type stop.",
+        point: "stop",
+        unless: held,
         until: (done) => both(demo.on("stopped", done), demo.on("draining", done)),
       });
     if (held()) await guide.ask(go(guide));
 
     if (!changedWorld && page.canChangeWorld)
       await guide.ask({
-        say: "The same factory can look quite different. Open the cog and pick another world.",
+        say: "The other one is the cog, with all the settings. Open it and pick another world: the same factory, seen another way.",
         again: "Open the cog and pick another world.",
+        point: "worlds",
         options: [{ label: "Open it for me", press: () => page.settings(true) }],
         until: page.onWorld,
       });
+    guide.point(null);
     // The new world comes in first; then the panel makes room for it.
     await guide.pause(1_100);
     page.settings(false);
     page.keepControls(false);
     await guide.pause(500);
+    await listen(guide, page);
     return await finish(guide, page);
   } finally {
     for (const off of offs) off();
@@ -142,6 +152,33 @@ function go(guide: Guide): GuideLine {
   };
 }
 
+/** Sound is off until somebody wants it, and nobody would look for it behind the cog. */
+async function listen(guide: Guide, page: LessonPage): Promise<void> {
+  if (!page.soundOn) return;
+  let decided = () => {};
+  await guide.ask({
+    say: "This world can be heard too: every sound is something your factory does. Shall I turn it on?",
+    again: "Shall I turn the sound on?",
+    options: [
+      {
+        label: "Turn it on",
+        primary: true,
+        press: () => {
+          page.soundOn?.();
+          decided();
+        },
+      },
+      { label: "Keep it quiet", press: () => decided() },
+    ],
+    agree: true,
+    until: (done) => {
+      decided = done;
+      // Another world is another question, and perhaps none.
+      return page.onWorld(done);
+    },
+  });
+}
+
 /** One clear sentence, and then it is real. */
 async function finish(guide: Guide, page: LessonPage): Promise<LessonEnd> {
   let end: LessonEnd = "den";
@@ -184,7 +221,9 @@ function nextIs(names: string[]): string {
 }
 
 const reachFor = (page: LessonPage) =>
-  page.touch ? "Tap an empty part of the screen." : "Move the pointer to an edge, or press Tab.";
+  page.touch
+    ? "Tap an empty part of the screen."
+    : "Move the mouse to any edge of the screen, or press Tab.";
 
 const both = (a: () => void, b: () => void) => () => {
   a();

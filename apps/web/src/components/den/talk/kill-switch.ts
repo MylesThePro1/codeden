@@ -46,6 +46,9 @@ export class KillSwitch {
     if (meaning === this.meaning) return;
     const isFirst = this.meaning === undefined;
     this.meaning = meaning;
+    // For the guide, which lights it up while it stops the factory (`pointing.css`).
+    if (meaning) this.button.dataset.means = meaning;
+    else delete this.button.dataset.means;
     if (meaning !== "start" || isFirst) {
       this.presses.open();
       return;

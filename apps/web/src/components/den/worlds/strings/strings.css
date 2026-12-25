@@ -109,6 +109,12 @@
   .message.greeting {
     color: var(--ink-soft);
   }
+  /* A question that is longer than its place. */
+  .message.smaller {
+    font-size: max(15.5px, 0.76em);
+    line-height: 1.46;
+    letter-spacing: -0.006em;
+  }
   .message .item {
     position: relative;
     padding-left: 1.1em;

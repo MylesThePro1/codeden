@@ -12,6 +12,7 @@ import {
   darkQuestion,
   endQuestion,
   leaveQuestion,
+  lookQuestion,
   offerQuestion,
   placeOf,
   repositoryQuestion,
@@ -60,7 +61,7 @@ function saidAt(m: TutorialMoment, t: Tutorial): Said[] {
     case "repository_created":
       return [
         you(LABELS.create(m.visibility, m.repository)),
-        den(`Done. ${m.repository} is yours, with the first commit in it.`),
+        den(`Done. Your app is on GitHub now, as ${m.repository}.`),
       ];
     case "repository_connected":
       return [you(LABELS.use(m.repository))];
@@ -71,40 +72,66 @@ function saidAt(m: TutorialMoment, t: Tutorial): Said[] {
     case "filed":
       return [
         den(
-          `That is issue #${m.number} on your GitHub now. A factory works from issues, so you can follow all of it there.`,
+          `Your request is issue #${m.number} on GitHub now, and the factory takes it from here. ${settingsOf(t).autoMerge ? "There is nothing for you to do but watch, and I'll tell you what happens at each step." : "I'll tell you what happens at each step, and once it has passed, you merge it."}`,
         ),
       ];
     case "picked_up":
-      return [den("The factory picked it up. An agent reads the app and makes a plan first.")];
+      return [
+        den("First, the plan. An agent reads the app and works out how to make your change."),
+      ];
     case "building":
-      return [den("The plan is made. The agent builds it now, in a copy of its own.")];
+      return [
+        den(
+          "Second, the build. The plan is ready, and the agent makes the change in its own copy of the app, so yours keeps working.",
+        ),
+      ];
     case "reviewing":
       return [
         den(
-          `It is built, as pull request #${m.number}. Another agent reviews it before it may go in.`,
+          `Third, the review. The change is built, as pull request #${m.number}. Another agent checks it before it may go into your app.`,
         ),
       ];
     case "sent_back":
-      return [den("The check found something to fix, so it went back. That is what it is for.")];
+      return [
+        den(
+          "The check found something to fix, so the change goes back to be improved, and is checked again after that. That is what the review is for.",
+        ),
+      ];
     case "merged":
-      return [den("It passed, and it is merged. Your app fetches it now.")];
-    case "live":
-      return [den("Your change is live. Have a look at your app.")];
+      return [
+        den(
+          "It passed, and it is merged: your change is part of the app now. The one running here is fetching it.",
+        ),
+      ];
+    case "looked":
+      return [you(LABELS.looked)];
     case "dropped":
       return [den(`This one won't be built. ${m.reason ? sentence(m.reason) : ""}`.trim())];
     case "dark_on":
-      return [
-        you(LABELS.goDark),
-        den("Nobody has to be here now. The scout is about to read your vision."),
-      ];
+      return [...(m.how === "guide" ? [you(LABELS.goDark)] : []), den(darkNow(m.how))];
     case "dark_skipped":
-      return [you(LABELS.skipDark)];
+      return [
+        you(LABELS.skipDark),
+        den("Then it stays a software factory, and builds only what you ask for."),
+      ];
+    case "dark_off":
+      return [den("You switched it back to a software factory, so there is no scout to wait for.")];
+    case "scout_off":
+      return [
+        den(
+          "Its scout is switched off in the settings, so it won't look by itself. To change that, switch on Look for work by itself there.",
+        ),
+      ];
     case "scouting":
-      return [den("The scout is looking at the app. What it finds becomes an issue, like yours.")];
+      return [
+        den(
+          "The scout is at work. When it finds something, it files an issue, just like the one from you, and the factory builds it the same way.",
+        ),
+      ];
     case "found":
       return [
         den(
-          `It found something by itself: ${withoutBidi(m.title)} (#${m.number}). The factory takes it from here.`,
+          `The scout found something by itself: ${withoutBidi(m.title)}. It is issue #${m.number} now, and the factory plans, builds and checks it, as it did with yours.`,
         ),
       ];
     case "found_nothing":
@@ -133,6 +160,7 @@ function saidAt(m: TutorialMoment, t: Tutorial): Said[] {
     case "offered":
     case "app_made":
     case "app_running":
+    case "live":
     case "stopped":
     case "resumed":
       // Said with the question that follows.
@@ -140,13 +168,20 @@ function saidAt(m: TutorialMoment, t: Tutorial): Said[] {
   }
 }
 
+/** When they switched it themselves, its scout may have looked already by the time it is noticed. */
+function darkNow(how: Extract<TutorialMoment, { kind: "dark_on" }>["how"]): string {
+  const now =
+    how === "before" ? "You have made it a dark factory already" : "It is a dark factory now";
+  const next = how === "guide" ? " It is about to take its first look." : "";
+  return `${now}, and that brings a scout: an agent that holds the app against its vision, and looks for things to improve and to add.${next}`;
+}
+
 /** With the settings it really has, which can be their own. */
 function switchedOn(m: Extract<TutorialMoment, { kind: "factory_on" }>, t: Tutorial): string {
   const limits = m.limits ?? settingsOf(t);
-  const nothingNew = `starts nothing new after ${budgetOf(limits)} in a day`;
-  if (!m.own) return `The factory is on. It works on what you ask for, and ${nothingNew}.`;
   const merges = limits.autoMerge ? "" : ", and you merge what it builds yourself";
-  return `The factory is on, with your settings. It ${nothingNew}${merges}.`;
+  const how = `It builds what you ask for, and nothing else. It starts nothing new after ${budgetOf(limits)} in a day${m.own ? merges : ""}.`;
+  return `Your software factory is on${m.own ? ", with your settings" : ""}. ${how}`;
 }
 
 const APP_LEFT =
@@ -213,8 +248,18 @@ function asksAt(m: TutorialMoment, t: Tutorial): string | null {
     case "dropped":
       return askQuestion("running", true).text;
     case "live":
-      return darkQuestion(t).text;
+      // One that came this far before there was a look of its own went straight on.
+      return t.step === "look" || t.moments.some(({ kind }) => kind === "looked")
+        ? lookQuestion(t).text
+        : darkQuestion(t).text;
+    case "looked":
+      // They had switched it before, so they were never asked.
+      return t.moments.some((later) => later.kind === "dark_on" && later.how === "before")
+        ? null
+        : darkQuestion(t).text;
     case "dark_skipped":
+    case "dark_off":
+    case "scout_off":
     case "found":
     case "found_nothing":
       return stopLine(t);

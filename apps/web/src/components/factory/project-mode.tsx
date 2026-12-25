@@ -1,6 +1,7 @@
 import type { AutonomyMode, Project } from "@codeden/contracts";
 import { Check, Factory, Hand, Moon, Users } from "lucide-react";
 import { useState } from "react";
+import { useAskedMode } from "@/lib/asked-mode";
 import { cn } from "@/lib/utils";
 import { AutonomyDialog, ExperimentalBadge } from "./autonomy-dialog";
 import { MODES } from "./meta";
@@ -11,6 +12,7 @@ const icons = { manual: Hand, assisted: Users, software_factory: Factory, dark_f
 export function ProjectMode({ project }: { project: Project }) {
   const [preview, setPreview] = useState<AutonomyMode | null>(null);
   const current = MODES.find((m) => m.id === project.autonomyMode);
+  const asked = useAskedMode(project.id);
   return (
     <section className="@container space-y-2.5" aria-label="Project mode">
       <h2 className="flex items-center gap-2 text-sm font-medium">
@@ -28,6 +30,7 @@ export function ProjectMode({ project }: { project: Project }) {
               aria-pressed={active}
               aria-haspopup="dialog"
               title={mode.summary}
+              data-asked={asked === mode.id || undefined}
               data-testid={active ? "autonomy-mode-button" : undefined}
               onClick={() => setPreview(mode.id)}
               className={cn(

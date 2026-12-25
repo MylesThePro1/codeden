@@ -591,10 +591,8 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       if (scope === "global") {
         if (on && opts.mode === "drain") throw new Error("Draining is per project");
         if (opts.resumeAfterRestart) throw new Error("Resuming after a restart is per project");
-        const settings = {
-          ...world.snapshot.settings,
-          factory: { ...world.snapshot.settings.factory, killSwitch: on },
-        };
+        const now = world.snapshot.settings;
+        const settings = { ...now, factory: { ...now.factory, killSwitch: on } };
         world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
         world.factory.clear();
         return {

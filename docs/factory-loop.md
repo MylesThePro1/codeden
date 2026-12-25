@@ -86,7 +86,7 @@ Every pull request carries its test results, and screenshots when UI files chang
 
 ### Review
 
-- **The independent reviewer** is a separate agent session, on a different provider from the builder when one is available (see [Reviewers and providers](#reviewers-and-providers)). It checks the pull request against the issue, the spec and the vision. A docs change that touches only documentation (prose and images) skips it; one that also touches config, manifests, lock files, workflows, tests or code does not.
+- **The independent reviewer** is a separate agent session, on the builder's agent unless you chose another one for reviews (see [Reviewers and providers](#reviewers-and-providers)). It checks the pull request against the issue, the spec and the vision. A docs change that touches only documentation (prose and images) skips it; one that also touches config, manifests, lock files, workflows, tests or code does not.
 - **The merge checks** run beside it: protected areas, size, CI, review, owner comment, tests, test results, security and screenshots. CI on the pull request is the authority for the full test suite.
 - **The owner's newest comment wins.** When the repository owner commented on the issue or pull request after the head commit, the owner-comment check fails and the pull request is escalated to you instead of merging: a person is still talking about it. Older comments, and none, pass; a GitHub that can't be read leaves it pending for the next pass.
 - **Revise rounds.** A review that asks for changes, or a failed check, sends the work back to the same builder to fix in the same branch. The reviewer may review up to **3 times** (**Review rounds**), and a failed check gets up to **2 revise rounds** (**Fix rounds**). After that the item stops (see [When things go wrong](#when-things-go-wrong)).
@@ -187,14 +187,14 @@ Within each, what waited longest goes first. **Reviews, fixes and rebases come b
 
 ## Reviewers and providers
 
-**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on a different provider from the builder's: Codex reviews Claude Code's work and Claude Code reviews Codex's, or any other available provider. With only one provider installed, the review runs on it and the item notes that. You can pick a provider, model and effort in the factory **Settings**, under **Agents**.
+**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on the agent you chose for **Reviewers** in **Settings → Providers → Defaults per role**. If that is on Automatic too, the agent that built the change reviews it, in a fresh session that knows nothing of the first. So one provider is enough. If you have a second one, choosing it for reviews gives a more independent opinion. For one project, pick a provider, model and effort in the factory **Settings**, under **Agents**.
 
 **Available** means a provider can take new work now. It isn't when:
 
 - it isn't installed, or the runner doesn't offer it;
 - its CLI is older than CodeDen needs;
 - it's signed out;
-- it's at its usage limit (until the reset, or an hour when the reset time isn't known);
+- it's at its usage limit, or its account has no credit left (until the reset, or 30 minutes when the reset time isn't known);
 - a factory session failed on it because of the provider:
   - **it couldn't sign in** (an expired or revoked login, such as OpenCode's `Request failed: 401`): it's skipped until its login changes. That's when a later check sees a different login (it was signed out and in again, another account, a new expiry), when you press **Check now** on the factory panel or **Retry** a failed run on that provider, or after 6 hours, in case the change can't be seen (an expired token can look the same as a fresh one);
   - its CLI is too old, or the session couldn't start: it's skipped for 30 minutes, then tried again.
@@ -208,6 +208,10 @@ Providers are checked again every few minutes. These skips are kept across a res
 - **Review on the builder's provider and model** (the default), in a fresh session;
 - **Review on any available provider**;
 - **Wait until it is available again**.
+
+With the first setting, a review never goes to another agent that merely happens to be installed: when the builder's is out of action too, it waits for either. Other work goes on meanwhile: that pull request doesn't count toward **PRs open at most**.
+
+A reviewer that fails for another reason is tried once more. If it fails again, that review skips its provider and the same setting decides who takes over. When a review fails for good, the item says on which provider and why, in the provider's own words. **Retry** starts it afresh.
 
 With no provider available at all, the review waits, and the item says until when.
 

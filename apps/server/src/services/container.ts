@@ -595,6 +595,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     turnLimit,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
+    ready: () => {
+      // The checks are about this computer: they say nothing about a remote runner's agents.
+      if (opts.settings.get().worktrees.remoteOnly !== "off") return null;
+      const checks = setup.lastStatus?.checks;
+      return checks
+        ? new Set(
+            checks
+              .filter((c) => c.installed && c.loggedIn && c.fix?.kind !== "upgrade")
+              .map((c) => c.id),
+          )
+        : null;
+    },
   });
   // One set of heavy-build slots per project: session checks and the factory's merge-gate
   // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.

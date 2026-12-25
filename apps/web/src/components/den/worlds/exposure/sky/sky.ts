@@ -36,7 +36,8 @@ export interface SkyHooks {
 /**
  * The living picture: the factory's day as one long exposure of the night sky. Everything in it is a
  * function of the engine's state, its clock and a few timed changes. When nothing changes, nothing
- * is drawn; the sky turns one degree in four minutes, which is a new picture every few seconds.
+ * is drawn; the sky turns one degree in four minutes, which is a new picture every few seconds, or
+ * one a second while the stars of work under way travel on.
  */
 export class Sky {
   readonly state: SkyState;
@@ -230,6 +231,7 @@ export class Sky {
     if (!state.frozen) {
       smoothly = this.turn(step) || smoothly;
       if (this.stale) this.expose(camera);
+      smoothly = state.travel(step.seconds, state.opening || reduced || step.slept) || smoothly;
       smoothly = state.spread(step.seconds, state.opening || reduced) || smoothly;
       smoothly = stepBack(state, this.focus, step) || smoothly;
       moving = this.picture.compose(now, this.palette, reduced) || moving;
@@ -256,7 +258,10 @@ export class Sky {
   private expose(camera: Camera): void {
     const { state } = this;
     state.gather();
-    if (this.fresh) state.spread(0, true);
+    if (this.fresh) {
+      state.travel(0, true);
+      state.spread(0, true);
+    }
     this.fresh = false;
     const stopped: Closed[] =
       state.heldAt === null || state.closing ? [] : [[state.heldAt, FOREVER]];
@@ -347,7 +352,7 @@ export class Sky {
       if (this.currentSignature() !== this.signature) this.stale = true;
     }
     if (this.stale) this.wake(true);
-    if (this.opening || this.pixelsBehind() < VISIBLE_STEP) return;
+    if (this.opening || Math.max(this.pixelsBehind(), state.behind()) < VISIBLE_STEP) return;
     if (host.reduced && now - this.last < 1400) return;
     this.wake(Math.abs(state.clock() - state.view.now) > 0.35);
   };

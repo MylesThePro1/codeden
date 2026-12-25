@@ -6,6 +6,43 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.15.0] - 2026-12-25
+
+### Added
+
+- **Choose who does what.** First-run setup now asks which agent and model does each job: orchestrator, project managers, coding agents, documentation writers, reviewers and scouts. It suggests one for all of them from what you have set up: the newest Opus in Claude Code, else the newest Astra in Codex, else the newest Neon in Antigravity CLI, on high effort. Take it, change every job at once, or change single ones. The same list is in **Settings → Providers → Defaults per role**, and a project can still choose its own.
+- **The tutorial and the factory setup say who works for you.** Both name the agent that builds and the one that reviews before you say yes. In the tutorial, **Choose the agents** changes them on the spot.
+- **Antigravity CLI's models are listed from the start.** CodeDen asks the CLI for them, so you can pick one before your first session.
+
+### Changed
+
+- **One subscription is enough for a factory.** With the reviewer on Automatic, the agent that built a change now also reviews it, in a fresh session. Before, CodeDen looked for a second provider first. If you have one, choose it for **Reviewers** in **Settings → Providers → Defaults per role**, or for one project in its factory settings.
+- **Automatic takes an agent that is ready.** Where nothing is chosen, new sessions start on the first provider that is installed and signed in, instead of the first one by name.
+
+### Fixed
+
+- **Lights out can be heard.** Its sound was so quiet that it got lost on ordinary speakers. The hall now has a deeper, moving air, and every sound in it is much louder.
+- **A review no longer gets stuck when the reviewing agent can't work.** If the agent you chose for reviews is at its usage limit, the agent that built the change reviews it in a fresh session, instead of any other agent that happens to be installed. An agent that keeps failing for another reason is tried twice, then skipped for that review. When nothing helps, the work stops and waits for your **Retry**, instead of starting reviewer after reviewer.
+- **An empty balance counts as a limit.** An agent whose account has no credit left is now recognised and passed over. A usage limit from Codex is also remembered until the time Codex gives.
+- **A failed review says why.** It names the agent and gives the reason in the provider's own words, instead of only "The reviewer session failed 4 times". The Den says that a piece of work is tried again, or which agent it waits for and until when.
+- **Reviewers and scouts run on their own model.** One left on its provider's default no longer takes the model and effort chosen for coding agents.
+
+## [0.14.1] - 2026-12-25
+
+### Changed
+
+- **The Den's first tour shows what it means.** Whatever it talks about lights up: the edges of the screen when it asks you to go there, then the switch that stops the factory, then the cog. It takes one thing at a time, and nothing else happens in the example meanwhile. At the end it offers to turn the sound on.
+- **The tutorial explains what is going on.** Each message says what just happened, what it means and what comes next. After your first change you get time to look at it in your app. Then you switch the project to a dark factory yourself, in the settings, and only after that the tutorial introduces the scout.
+- **In Exposure, work travels.** The star of each piece of work moves along its arc as the work is planned, built, reviewed and merged. It used to move with the time of day, which looked like standing still.
+- **One sound switch for the whole Den.** Turning it on counts for both worlds that can be heard, and in the other two the settings say that they are silent.
+- **Open full app** is now always in view, at the top of the Den's settings.
+
+### Fixed
+
+- **Long questions in the Den show their answers.** In Exposure and Strings, the buttons under a long question could be out of view on a phone or in a small window.
+- **Notices no longer cover the Den's controls** in the bottom corner.
+- **In the Den's example, typing what a button says presses it.** It used to become a new request.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added

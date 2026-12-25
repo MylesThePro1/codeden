@@ -11,6 +11,7 @@ import type {
 } from "@codeden/contracts";
 import { freeModelBlockReason, isNamedOnlyModel, mayAutoPick } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import { projectDefaultProvider } from "../projects/project-config";
 import {
   findModel,
   highestEffort,
@@ -18,7 +19,7 @@ import {
   resolveModelList,
 } from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
-import { type Unavailable, unavailableText } from "./availability";
+import { isAbsent, type Unavailable, unavailableText } from "./availability";
 import type { FactoryContext } from "./context";
 import { trustedIssueLabels } from "./label-trust";
 
@@ -45,6 +46,8 @@ export interface AgentWanted {
   turn?: number;
   /** The label whose builder rule asked for this routing, when one matched; else null/absent. */
   labelRule?: string | null;
+  /** A choice for this very job: what it leaves open isn't filled in from the coding agents'. */
+  own?: boolean;
 }
 
 /** Where a session starts: `auto` lets the session service pick, as it always has. */
@@ -58,6 +61,8 @@ export interface AgentChoice {
    */
   effort: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /** As in `AgentWanted`, while it runs on the provider that was asked for. */
+  own?: boolean;
 }
 
 /** No provider can take new work: the note to show while it waits. */
@@ -137,7 +142,7 @@ export async function chooseBuilderForItem(
   trustedBuilder = false,
 ): Promise<BuilderChoice> {
   const labels = await trustedIssueLabels(ctx, item);
-  const wanted = builderWanted(item, tuning, labels);
+  const wanted = builderFor(ctx, project, item, tuning, labels);
   const choice = chooseAgent(ctx, project, wanted, what, trustedBuilder);
   let next: Omit<BuilderChoice, "fallback" | "failure">;
   if (!wanted.labelRule) {
@@ -150,7 +155,7 @@ export async function chooseBuilderForItem(
     if (routed) {
       next = { choice, wanted, routedLabel: wanted.labelRule, notice: null };
     } else {
-      const fallbackWanted = builderWanted(item, tuning, []);
+      const fallbackWanted = builderFor(ctx, project, item, tuning);
       const fallback = chooseAgent(ctx, project, fallbackWanted, what, trustedBuilder);
       if ("waiting" in fallback) {
         next = { choice: fallback, wanted: fallbackWanted, routedLabel: null, notice: null };
@@ -179,7 +184,65 @@ export async function chooseBuilderForItem(
 }
 
 /**
- * Who builds an item: a matching builder label rule first (the issue's current labels, so a
+ * A factory's own choices, with the app's defaults (`settings.factory`) for the reviewer and the
+ * scout it leaves on Automatic. A default whose provider isn't here any more (turned off, not
+ * installed) counts as Automatic too. For builders see `builderFor`.
+ */
+export function withAgentDefaults(
+  ctx: FactoryContext,
+  projectId: string | undefined,
+  tuning: FactoryTuning,
+): FactoryTuning {
+  const { reviewer, scout } = ctx.settings.get().factory;
+  return {
+    ...tuning,
+    ...(tuning.reviewerProvider === "auto" &&
+      isHere(ctx, projectId, reviewer.provider) && {
+        reviewerProvider: reviewer.provider,
+        reviewerModel: reviewer.model,
+        reviewerEffort: reviewer.effort,
+        reviewerSpeed: reviewer.speed,
+        ...(tuning.reviewerModels.length === 0 && { reviewerModels: reviewer.models }),
+      }),
+    ...(tuning.scoutProvider === "auto" &&
+      isHere(ctx, projectId, scout.provider) && {
+        scoutProvider: scout.provider,
+        scoutModel: scout.model,
+        scoutSpeed: scout.speed,
+      }),
+  };
+}
+
+/** Whether a default names a provider the person has, able to work now or not. */
+function isHere(ctx: FactoryContext, projectId: string | undefined, provider: string): boolean {
+  if (provider === "auto") return false;
+  return !ctx.sessions.unavailable(projectId).some((u) => u.provider === provider && isAbsent(u));
+}
+
+/**
+ * Who builds an item, by the project's choices first. Docs nobody was chosen for, in the project
+ * or for all its builders, go to the app's default for docs. `project`: null for one that doesn't
+ * exist yet. A builder rule for one of the `labels` comes before all of that.
+ */
+export function builderFor(
+  ctx: FactoryContext,
+  project: Project | null,
+  item: Pick<FactoryItem, "type"> & { id?: string },
+  tuning: FactoryTuning,
+  labels: readonly string[] = [],
+): AgentWanted {
+  const wanted = builderWanted(item, tuning, labels);
+  if (item.type !== "docs" || tuning.docsBuilderProvider || wanted.provider !== "auto")
+    return wanted;
+  const { docs } = ctx.settings.get().factory;
+  if (!isHere(ctx, project?.id, docs.provider)) return wanted;
+  return project && projectDefaultProvider(project)
+    ? wanted
+    : { ...docs, turn: item.id ? turnOf(item.id) : undefined, own: true };
+}
+
+/**
+ * Who builds an item by its factory's settings: a matching builder label rule first (the issue's current labels, so a
  * maintainer's correction while queued counts), then docs on the docs builder when one is
  * chosen, the rest on the builder.
  */
@@ -245,13 +308,10 @@ export interface ScoutAgent {
 export function scoutAgent(
   ctx: FactoryContext,
   project: Project,
-  tuning: Pick<FactoryTuning, "scoutProvider" | "scoutModel" | "scoutSpeed">,
+  tuning: FactoryTuning,
 ): ScoutAgent {
-  const wanted = {
-    provider: tuning.scoutProvider,
-    model: tuning.scoutModel,
-    speed: tuning.scoutSpeed,
-  };
+  const { scoutProvider, scoutModel, scoutSpeed } = withAgentDefaults(ctx, project.id, tuning);
+  const wanted = { provider: scoutProvider, model: scoutModel, speed: scoutSpeed, own: true };
   return { wanted, choice: chooseAgent(ctx, project, wanted, "scout") };
 }
 
@@ -367,6 +427,7 @@ export function chooseAgent(
         : model === target.model
           ? target.effort
           : highestEffort(findModel(ctx.sessions.provider(target.provider), model)),
+      ...(wanted.own && target.provider === wanted.provider ? { own: true } : {}),
     };
   }
   const warm = slots.find((s) => s.warm && !s.reason);
