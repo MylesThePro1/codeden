@@ -1,10 +1,12 @@
+import { setUpRunTempDir } from "../../../../scripts/test-temp-dir";
 import { startE2eServer } from "./server";
 
 /**
  * Start one real CodeDen server for the run and hand its URLs to the tests through the
- * environment (workers inherit it). Returns the teardown.
+ * environment (workers inherit it, and the run's own temp folder). Returns the teardown.
  */
 export default async function globalSetup() {
+  setUpRunTempDir();
   const server = await startE2eServer();
   process.env.CODEDEN_E2E_URL = server.url;
   process.env.CODEDEN_E2E_LAUNCH_URL = server.launchUrl;
