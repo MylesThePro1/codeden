@@ -559,6 +559,7 @@ describe("factory API contracts (§10.1)", () => {
       inFlight: 0,
       resumeAfterRestart: false,
       queued: 0,
+      stillRunning: [],
     });
     const res = KillSwitchResponse.parse({
       on: false,

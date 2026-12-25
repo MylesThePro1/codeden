@@ -19,6 +19,7 @@ import {
   sessions,
 } from "../db/schema";
 import { applyFactoryProjection } from "../services/factory/projection";
+import { applyTutorialProjection } from "../services/factory/tutorial/store";
 import {
   applyGithubProjection,
   githubRepoChanged,
@@ -182,7 +183,12 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "factory.item.updated":
     case "factory.digest.created":
     case "factory.lesson.updated":
+    case "factory.request.recorded":
+    case "factory.repository.updated":
       applyFactoryProjection(tx, e);
+      return [];
+    case "tutorial.updated":
+      applyTutorialProjection(tx, e);
       return [];
     case "runner.registered":
     case "runner.deleted":

@@ -11,7 +11,6 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
-import { Switch } from "@/components/ui/switch";
 import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -20,13 +19,14 @@ import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
 import { FactoryPreviewSettingsSection } from "./factory-preview";
+import { FirstViewSettings } from "./first-view";
 import { GroupSharingSettings } from "./group-sharing";
 import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
 import { RoleModelList } from "./role-model-list";
 import { RouterSettings } from "./routers";
-import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
 
@@ -73,19 +73,20 @@ export function GeneralSettings() {
           label={t("settings.appearance.systemUsage")}
           help={t("settings.appearance.systemUsageHelp")}
         >
-          <Switch
+          <RowSwitch
             checked={systemUsage}
             aria-label={t("settings.appearance.showSystemUsage")}
             onCheckedChange={setSystemUsage}
           />
         </SettingRow>
       </SettingsSection>
+      <FirstViewSettings />
       <SettingsSection
         title="Follow-up prompts"
         description="Suggested next prompts appear as chips when a turn completes."
       >
         <SettingRow label="Show follow-up chips">
-          <Switch
+          <RowSwitch
             checked={settings.followups.enabled}
             onCheckedChange={(v) => update({ followups: { enabled: v } })}
           />
@@ -94,7 +95,7 @@ export function GeneralSettings() {
           label="Send on click"
           help="Off: a click fills the composer so you can edit first."
         >
-          <Switch
+          <RowSwitch
             checked={settings.followups.sendOnClick}
             onCheckedChange={(v) => update({ followups: { sendOnClick: v } })}
           />
@@ -185,7 +186,7 @@ export function GeneralSettings() {
           help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
           hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.prFeedback}
             onCheckedChange={(v) => update({ sessions: { prFeedback: v } })}
           />
@@ -205,7 +206,7 @@ export function GeneralSettings() {
           help="Carry on after an overloaded API, a dropped connection or a usage limit."
           hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
@@ -378,7 +379,7 @@ export function GeneralSettings() {
           label="Automations"
           help="Master switch. Each automation is still off until you enable it."
         >
-          <Switch
+          <RowSwitch
             checked={settings.automations.enabled}
             onCheckedChange={(v) => update({ automations: { enabled: v } })}
           />
@@ -492,7 +493,7 @@ export function ProviderSettings() {
           label="Switch model or provider automatically when one is limited"
           help="When a model hits its usage limit or its endpoint is unavailable, CodeDen retries it at most twice with a visible notice, then moves the role or agent session to the next model in its list (and to another provider when the list runs out), sends your message again and says which full model id it left and joined in the chat (and, for the orchestrator and PMs, in the inbox). The orchestrator and PMs move back once a limit has reset; agent sessions stay on the model they moved to. Off: the turn fails and waits for you."
         >
-          <Switch
+          <RowSwitch
             checked={settings.providers.autoSwitchOnLimit}
             onCheckedChange={(v) => update({ providers: { autoSwitchOnLimit: v } })}
           />
@@ -640,7 +641,7 @@ export function UtilitySettings() {
       </SettingRow>
       {jobs.map(([key, label, help]) => (
         <SettingRow key={key} label={label} help={help}>
-          <Switch
+          <RowSwitch
             checked={settings.utilityModel.jobs[key]}
             onCheckedChange={(v) => update({ utilityModel: { jobs: { [key]: v } } })}
           />

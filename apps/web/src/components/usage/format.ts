@@ -102,6 +102,8 @@ export const ROUTE_NAMES: Record<string, string> = {
   blockrun: "BlockRun",
   freepi: "Freepi",
   "vercel-ai-gateway": "Vercel",
+  freecode: "freecode",
+  deepai: "DeepAI Code",
 };
 
 /**
@@ -162,4 +164,6 @@ export const PROVIDER_NAMES: Record<string, string> = {
   grok: "Grok Build",
   kiro: "Kiro CLI",
   pi: "Pi",
+  freecode: "freecode",
+  deepai: "DeepAI Code",
 };

@@ -22,7 +22,7 @@ import { DevServerLease, type LeaseProcess } from "../src/services/app-test/dev-
 import { ArtifactService } from "../src/services/artifacts";
 import { BrowserService } from "../src/services/browser/browser-service";
 import type { Exec } from "../src/services/exec";
-import { listening } from "../src/services/preview/process";
+import { listening } from "../src/services/preview/leftovers";
 import { ProjectService } from "../src/services/projects/project-service";
 import type { RunnerPort } from "../src/services/runner-port";
 import { freezeAppTest } from "../src/services/sessions/checks";
@@ -188,6 +188,7 @@ function createEnv(): Env {
       artifacts,
       browser,
       artifactsDir: join(dir, "artifacts"),
+      home: dir,
     }),
     close: async () => {
       db.close();
@@ -392,19 +393,22 @@ describe("app tests (#96)", () => {
     try {
       let stopped = false;
       const fake: LeaseProcess = {
-        alive: false,
-        run: async (_cwd, _command, output) => {
+        isRunning: false,
+        run: async (_at, _command, output) => {
           output(`http://127.0.0.1:${port}/\n`);
           return 1;
         },
         stop: async () => {
           stopped = true;
+          return { isGone: true, maybe: [] };
         },
       };
       await expect(
         DevServerLease.start({
           config: { command: "node fake.mjs" },
           projectPath: env.dir,
+          projectId: env.project.id,
+          home: env.dir,
           process: fake,
         }),
       ).rejects.toThrow("exited");

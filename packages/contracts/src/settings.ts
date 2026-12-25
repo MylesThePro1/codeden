@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AcpAgentSettings } from "./acp-agents";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
+import { DenSettings } from "./den";
 import { IncomeGoal } from "./income-goal";
 import {
   DEFAULT_ATTACHMENT_LIMIT_MB,
@@ -690,6 +691,8 @@ export const Settings = z.object({
       completedAt: z.iso.datetime().nullable().default(null),
     })
     .prefault({}),
+  /** The Den (§13): which view opens first, its world, and whether it has been introduced. */
+  den: DenSettings.prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
 /** Settings as accepted on input: any subset, defaults fill the rest. */

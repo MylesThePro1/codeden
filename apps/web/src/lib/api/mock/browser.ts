@@ -40,8 +40,12 @@ function createMockBrowser() {
       url: "http://localhost:5173/products?category=Textiles",
       title: "Products · Hearth & Co.",
       active: true,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
     },
   ];
+  let loaded: ReturnType<typeof setTimeout> | undefined;
   let step = 0;
   let nextTab = 1;
   /** Back/forward stacks per tab, so the history buttons behave as on the real browser. */
@@ -78,13 +82,53 @@ function createMockBrowser() {
       emit({ type: "agent", acting: step % 4 < 2 });
       void pushFrame();
     },
+    /** Open `url` in the active tab; the page takes a moment to load, or until `stop`. */
     navigate(url: string) {
+<<<<<<< HEAD
       const tab = active();
       if (!tab) return;
       const h = historyOf(tab.tabId);
       h.past.push(tab.url);
       h.future = [];
       setTabs(tabs.map((t) => (t === tab ? { ...t, url, title: url } : t)));
+||||||| edf40d528
+      const tab = active();
+      if (!tab) return;
+      setTabs(tabs.map((t) => (t === tab ? { ...t, url, title: url } : t)));
+=======
+      const id = active()?.tabId;
+      const change = (to: Partial<BrowserTab>) =>
+        setTabs(tabs.map((t) => (t.tabId === id ? { ...t, ...to } : t)));
+      clearTimeout(loaded);
+      change({ loading: true });
+      loaded = setTimeout(
+        () => change({ url, title: url, loading: false, canGoBack: true, canGoForward: false }),
+        1_200,
+      );
+    },
+    history(action: "back" | "forward" | "reload" | "stop") {
+      clearTimeout(loaded);
+      const moved = action === "back" || action === "forward";
+      setTabs(
+        tabs.map((t) =>
+          t.active
+            ? {
+                ...t,
+                loading: action === "reload",
+                ...(moved
+                  ? { canGoBack: action === "forward", canGoForward: action === "back" }
+                  : {}),
+              }
+            : t,
+        ),
+      );
+      if (action === "reload") {
+        loaded = setTimeout(
+          () => setTabs(tabs.map((t) => (t.active ? { ...t, loading: false } : t))),
+          1_200,
+        );
+      }
+>>>>>>> upstream/main
     },
     history(action: "back" | "forward" | "reload", tabId?: string) {
       const tab = tabId ? tabs.find((t) => t.tabId === tabId) : active();
@@ -99,7 +143,20 @@ function createMockBrowser() {
       return target;
     },
     newTab(url = "about:blank") {
+<<<<<<< HEAD
       const tab = { tabId: `t${++nextTab}`, url, title: url, active: true };
+||||||| edf40d528
+      const tab = { tabId: `t${tabs.length + 1}`, url, title: url, active: true };
+=======
+      const tab = {
+        tabId: `t${tabs.length + 1}`,
+        url,
+        title: url === "about:blank" ? "" : url,
+        active: true,
+        canGoBack: false,
+        canGoForward: false,
+      };
+>>>>>>> upstream/main
       setTabs([...tabs.map((t) => ({ ...t, active: false })), tab]);
       return tab;
     },
@@ -195,7 +252,16 @@ export function mockBrowserApi(): BrowserApi {
       b.navigate(url);
       return ok({ url, status: 200 });
     },
+<<<<<<< HEAD
     history: (_id, action, tabId) => ok({ url: b.history(action, tabId) }),
+||||||| edf40d528
+    history: () => ok({ url: b.tabs()[0]?.url ?? "" }),
+=======
+    history: (_id, action) => {
+      b.history(action);
+      return ok({ url: b.tabs().find((t) => t.active)?.url ?? "" });
+    },
+>>>>>>> upstream/main
     viewport: () => ok(undefined),
     openDevServer: (_id, port, path) =>
       ok({ tab: b.newTab(`http://localhost:${port}${path ?? "/"}`) }),

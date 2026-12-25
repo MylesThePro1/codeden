@@ -40,7 +40,7 @@ export function reportedCost(usage: Usage): number | null {
 }
 
 /** True when a report carries token counts or cost. */
-function hasTokens(usage: Usage): boolean {
+export function hasTokens(usage: Usage): boolean {
   return (
     usage.inputTokens !== undefined ||
     usage.outputTokens !== undefined ||
@@ -115,6 +115,7 @@ export function applyUsageReport(tx: Tx, report: UsageReport): void {
         ...who,
         ...ledgerTokens(usage),
         reportedCostUsd: reportedCost(usage),
+        uncosted: usage.uncosted?.length ? usage.uncosted : null,
         ts: report.ts,
         updatedAt: report.ts,
       };

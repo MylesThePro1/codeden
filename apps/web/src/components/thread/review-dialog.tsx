@@ -22,6 +22,7 @@ import { useClient } from "@/lib/api";
 import { useRecheckSetup, useSession, useSnapshotData } from "@/lib/queries";
 import { useReviewBlocked } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
+import { useUnsaved } from "@/stores/unsaved";
 import { initialHandoffChoice } from "./handoff-dialog";
 
 /**
@@ -120,7 +121,7 @@ function ReviewForm({
     asked,
     initialReviewChoice,
   );
-  const [focus, setFocus] = useState("");
+  const { value: focus, set: setFocus, drop } = useUnsaved(`review:${session.id}`, "");
   const review = useReviewSession(session);
   const blocked = useReviewBlocked(session);
   const recheck = useRecheckSetup();
@@ -134,7 +135,12 @@ function ReviewForm({
         ...continuationRequest(choice),
         ...(focus.trim() ? { focus: focus.trim() } : {}),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          drop();
+          onDone();
+        },
+      },
     );
   };
 

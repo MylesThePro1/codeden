@@ -7,6 +7,7 @@ import { PatchDiff } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
+import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { platform } from "@/lib/platform";
 import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { cn } from "@/lib/utils";
@@ -182,7 +183,14 @@ function FileDiffBody({
         <PatchDiff
           patch={diff.patch}
           options={{
+<<<<<<< HEAD
             theme: syntax,
+||||||| edf40d528
+            theme: { dark: "pierre-dark", light: "pierre-light" },
+=======
+            theme: { dark: "pierre-dark", light: "pierre-light" },
+            unsafeCSS: DIFF_SURFACE_CSS,
+>>>>>>> upstream/main
             themeType: theme,
             diffStyle: "unified",
             overflow: "wrap",

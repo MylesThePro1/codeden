@@ -3,4 +3,4 @@
  * cleanup, so both read a path the same way.
  */
 
-export { matchesGlob, matchingGlobs } from "@codeden/contracts";
+export { matchesGlob, matchingGlobs, normalGlob } from "@codeden/contracts";

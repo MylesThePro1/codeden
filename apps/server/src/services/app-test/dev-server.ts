@@ -2,7 +2,8 @@ import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DevServerConfig } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
-import { listening, localUrl, PreviewProcess } from "../preview/process";
+import { listening } from "../preview/leftovers";
+import { localUrl, PreviewProcess } from "../preview/process";
 
 /** How long a started dev server has to accept connections. */
 const START_TIMEOUT_MS = 30_000;
@@ -14,17 +15,16 @@ export interface DevServerLeaseOptions {
   config: DevServerConfig;
   /** The project folder (the config's `cwd` is relative to it). */
   projectPath: string;
+  projectId: string;
+  /** CodeDen's home, where the server is on record until it is gone (`preview/guard.ts`). */
+  home: string;
   onOutput?: (text: string) => void;
   /** Replace the process runner (tests). */
   process?: LeaseProcess;
 }
 
-/** What a lease needs of a process: run one command, stop it, and say whether it is alive. */
-export interface LeaseProcess {
-  run(cwd: string, command: string, output: (s: string) => void): Promise<number | null>;
-  stop(): Promise<void>;
-  readonly alive: boolean;
-}
+/** What a lease needs of a process: run one command, stop it, and say whether it still runs. */
+export type LeaseProcess = Pick<PreviewProcess, "run" | "stop" | "isRunning">;
 
 /**
  * A dev server an app test started, and only that one: `stop` ends it afterwards. A server
@@ -50,10 +50,10 @@ export class DevServerLease {
         "dev_server_port_in_use",
       );
     }
-    const child = opts.process ?? new PreviewProcess();
+    const child = opts.process ?? new PreviewProcess(opts.home, opts.projectId, () => {});
     let output = "";
     let exited: number | null | undefined;
-    const run = child.run(cwd, config.command, (text) => {
+    const run = child.run({ folder: projectPath, cwd }, config.command, (text) => {
       output = (output + text).slice(-OUTPUT_LIMIT);
       opts.onOutput?.(text);
     });
@@ -77,7 +77,7 @@ export class DevServerLease {
         if (discovered && (await listening(discovered))) {
           // The port can answer because a foreign server holds it while ours just failed to
           // bind (it printed a URL, then exited on EADDRINUSE): never latch onto that one.
-          if (exited !== undefined || !child.alive) {
+          if (exited !== undefined || !child.isRunning) {
             throw new Error(
               `The dev server exited (code ${exited ?? "unknown"}) before it was ready:\n${output.trim()}`,
             );

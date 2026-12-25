@@ -38,7 +38,7 @@ One pass, in order:
 4. **Per-item cap.** With a per-item cap set, work that has spent it stops: its running sessions are stopped and it waits for you (see [Spend per item](#spend-per-item)).
 5. **Move every item one step:** CI watched on the default branch after a merge, builds, reviews and merge checks, then **the merge queue**: every pull request that is ready merges.
 6. **Clean up.** Pull requests replaced by newer ones are closed, and finished work's sessions are archived.
-7. **Budget.** If today's spend reached the daily budget (counted from your last **Reset budget** today, if any), the loop pauses.
+7. **Budget.** If today's spend reached the daily budget (counted from your last **Reset budget** today, if any), the loop pauses. Work that runs past midnight counts on each day for what it used that day.
 8. **Intake.** New issues become work items, and up to 3 per pass are sorted into a pipeline.
 9. **Free agents** get work (see [Agent slots and priority](#agent-slots-and-priority)).
 10. **The scout** (dark factory only) starts a round if one is due.
@@ -241,14 +241,23 @@ Failures outside the work's code never count toward the pause. The factory puts 
 
 Every item shows what it **cost so far** on its Factory view card, its side sheet and its page. The figure covers every session that worked on it (builders, reviewers, integrators, earlier attempts) since it started, from the same ledger and with the same labels as the [usage reports](usage-and-costs.md): "≈" for estimates, "API-equivalent" for a subscription login.
 
-The daily budget only stops new work: work in flight carries on even while the loop is paused. To stop one item from spending the day's budget by itself, set a **per-item cap** (USD and/or tokens) in the factory settings. The cap stops agent turns, not the steps that cost nothing. Each pass, an item in the queue, building or verifying that has spent its cap:
+The daily budget only stops new work: it sees what agents spend while they work, but work in flight carries on even while the loop is paused, so a day can cost more. To stop one item from spending the day's budget by itself, set a **per-item cap** (USD and/or tokens) in the factory settings. The cap stops agent turns, not the steps that cost nothing. Each pass, an item in the queue, building or verifying that has spent its cap:
 
 - has its running sessions stopped;
 - in the queue or building, stops as **stuck** ("Spend cap reached: $5.10 of $5.00 for this item"), in your inbox (a recorded decision in a dark factory). It doesn't count toward the pause;
 - in verification, keeps moving through the steps that start no agent turn: an approved pull request still waits on CI, joins the merge queue, is brought up to date by GitHub and merges. The review is often the turn that goes over, so finished work isn't thrown away. It stops as stuck only before a step that would start an agent turn: a revise round, a review or re-review, a rebase or an integrator;
 - once stopped, gets no more agent turns while it waits: no rebases, integrators or automatic re-reviews. Its note says why.
 
-**Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cap is checked each pass, so an item can go over it by what its sessions spend in one pass. The cards turn amber from 80% of the cap.
+**Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cards turn amber from 80% of the cap.
+
+What the cap can and can't do:
+
+- **It works in the middle of a turn.** Claude Code, Codex and OpenCode report every finished model response, subagents included, and each pass compares the total with the cap. A long turn is stopped within a pass, about 30 seconds.
+- **An item can end up over it**, by what its agents spend in one pass, plus the response each was in the middle of.
+- **Cursor and Antigravity CLI report tokens only when a turn ends.** The cap can't see such a turn while it runs, so it stops the item after it. Choose another builder and reviewer if you need the cap to act sooner.
+- **A cap in USD only sees work that has a price.** Agents on a model without one count as $0; add a price on the Usage page, or set a cap in tokens. While a Claude turn runs its cost is an estimate, which its final cost replaces.
+
+[While an agent works](usage-and-costs.md#while-an-agent-works) has the details for each agent.
 
 ### Resetting today's budget
 

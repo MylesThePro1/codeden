@@ -1,17 +1,21 @@
-import { PCFShadowMap, Scene as ThreeScene, WebGLRenderer } from "three";
+import { NeutralToneMapping, PCFShadowMap, Scene as ThreeScene, WebGLRenderer } from "three";
+import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import type { StoreyFocus } from "../scene/storeys";
-import { CameraRig } from "./camera";
+import { CameraRig, type Inset } from "./camera";
 import { HEAD_Y } from "./crew-geometry";
 import { PREVIEW_KEY } from "./display";
 import type { FigureStatus } from "./figure-look";
 import type { FigureFrame } from "./frames";
 import { bindInput } from "./input";
+import { STOPPED_LIGHT } from "./lights";
 import { BAY_CRATE } from "./props";
 import { FrameQuality } from "./quality";
 import { pickBox, pickFigure, rayAt, type ScreenPoint, screenAnchor } from "./screen";
+import { studioReflections } from "./studio";
 import { FloorWorld, type WorldContent } from "./world";
 
 /**
+<<<<<<< HEAD
  * Floor mode's stage (#420, #476, #8): one WebGL renderer for the world (the Workshop, the
  * Lookout, the crew), its camera and input. It draws continuously only while something
  * animates: at most 30 frames a second for the crew's idle loops, every display frame while the
@@ -20,6 +24,21 @@ import { FloorWorld, type WorldContent } from "./world";
  * lowers the idle rate and the pixel ratio (`quality.ts`), and raises them again once frames are
  * fast. The pixel ratio is capped at 2. Throws when WebGL can't start; calls `onLost` when the
  * context is lost and doesn't come back.
+||||||| edf40d528
+ * Floor mode's stage (#420, #476): one WebGL renderer for the world (the Workshop, the Lookout,
+ * the crew), its camera and input. It draws continuously only while something animates: at
+ * most 30 frames a second for the crew's idle loops, every display frame while the camera moves,
+ * and on demand once nothing does (reduced motion, a stopped factory). Never while the tab is
+ * hidden or the canvas is off screen. The pixel ratio is capped at 2. Throws when WebGL can't
+ * start; calls `onLost` when the context is lost and doesn't come back.
+=======
+ * Floor mode's stage (#420, #476): one WebGL renderer for the world (the Workshop, the Lookout,
+ * the crew), its camera and input. It draws continuously only while something animates: at
+ * most 30 frames a second for the crew's idle loops, every display frame while the camera moves,
+ * and on demand once nothing does (reduced motion, a stopped factory). Never while the page
+ * is hidden or the canvas is off screen. The pixel ratio is capped at 1.75. Throws when WebGL can't
+ * start; calls `onLost` when the context is lost and doesn't come back.
+>>>>>>> upstream/main
  */
 
 export type StageContent = WorldContent;
@@ -43,13 +62,33 @@ export interface StageEvents {
   onHover: (key: string | null, at: { x: number; y: number } | null) => void;
   /** A tap or click on a figure or crate, or on the empty floor (null). */
   onTap: (key: string | null) => void;
-  /** After each frame: where every figure and crate is on screen, and the zoom in px per unit. */
-  onFrame: (figures: readonly ScreenFigure[], pxPerUnit: number, width: number, t: number) => void;
+  /** After each frame: where every figure and crate is on screen. */
+  onFrame: (figures: readonly ScreenFigure[], view: ScreenView, t: number) => void;
+  /** The figure or crate whose label is under a canvas point, if any. */
+  labelAt: (x: number, y: number) => string | null;
 }
 
-const MAX_DPR = 2;
+/** The canvas's size and what panels cover of it, and the zoom in CSS pixels per world unit. */
+export interface ScreenView extends Inset {
+  width: number;
+  height: number;
+  u: number;
+}
+
+/** Edges are smoothed as well, so past this more pixels cost much and show little. */
+const MAX_DPR = 1.75;
 /** How long a lost context may take to come back before the view gives up on it. */
 const RESTORE_MS = 3000;
+<<<<<<< HEAD
+||||||| edf40d528
+/** Idle loops draw at most this often. */
+export const IDLE_FPS = 30;
+=======
+/** Idle loops draw at most this often. */
+export const IDLE_FPS = 30;
+/** Shadows follow walkers at that rate, and a crew that stays at its posts at half of it. */
+const STILL_SHADOW_FPS = 15;
+>>>>>>> upstream/main
 
 export class FloorStage {
   private readonly renderer: WebGLRenderer;
@@ -71,6 +110,7 @@ export class FloorStage {
   private lostTimer = 0;
   private readonly canvas: HTMLCanvasElement;
   private readonly unbind: () => void;
+  private readonly offHidden: () => void;
   private readonly resize: ResizeObserver;
   private readonly intersect: IntersectionObserver | null;
   private viewport = { width: 1, height: 1 };
@@ -80,6 +120,7 @@ export class FloorStage {
   private lastShadow = 0;
   /** How hard to draw now, from the frame times measured (#8). */
   private readonly quality = new FrameQuality();
+  private reflections: ReturnType<typeof studioReflections> | null = null;
   /** The scene changed (data, focus, size): redraw the shadows with the next frame. */
   private shadowsDirty = true;
 
@@ -106,13 +147,17 @@ export class FloorStage {
     this.renderer.shadowMap.enabled = true;
     // Soft: PCF with a blur radius (three folded its soft variant into this one).
     this.renderer.shadowMap.type = PCFShadowMap;
+    // Highlights roll off instead of clipping, and colours below them (the brand's amber, the
+    // providers' tones) stay as they are in the rest of the app.
+    this.renderer.toneMapping = NeutralToneMapping;
+    this.reflect();
     // Shadows follow the crew at its idle rate; a moving camera alone doesn't redraw them.
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.add(this.world.root);
 
     canvas.addEventListener("webglcontextlost", this.lost);
     canvas.addEventListener("webglcontextrestored", this.restored);
-    document.addEventListener("visibilitychange", this.visibility);
+    this.offHidden = onPageHidden(() => this.schedule());
     this.unbind = bindInput(canvas, this.rig, {
       moved: this.invalidate,
       fit: () => this.fit(true),
@@ -138,6 +183,13 @@ export class FloorStage {
     if (import.meta.env.DEV) (globalThis as { __floorStage?: FloorStage }).__floorStage = this;
   }
 
+  /** Renders the studio the scene reflects; again after a lost context, which empties it. */
+  private reflect(): void {
+    this.reflections?.free();
+    this.reflections = studioReflections(this.renderer);
+    this.scene.environment = this.reflections.texture;
+  }
+
   set reduced(on: boolean) {
     this.reducedMotion = on;
     this.rig.reduced = on;
@@ -149,20 +201,22 @@ export class FloorStage {
     this.coarse = on;
   }
 
-  /** Keeps the fit clear of `px` CSS pixels on the left (the open roster), and refits. */
-  setInset(px: number): void {
-    if (this.rig.insetPx === px) return;
-    this.rig.insetPx = px;
+  /** Keeps the fit clear of the panels over the scene, and refits. */
+  setInset(inset: Inset): void {
+    if (this.rig.inset.left === inset.left && this.rig.inset.right === inset.right) return;
+    this.rig.inset = inset;
     if (this.framing) this.fit(true);
   }
 
   /** Shows `content`, rebuilding only what changed. */
   update(content: StageContent): void {
     this.content = content;
-    this.world.update(content, this.clock(), this.reducedMotion);
+    // Moments nobody sees would pile up and all play at once when the tab is back.
+    this.world.update(content, this.clock(), this.reducedMotion || !this.canDraw());
     this.shadowsDirty = true;
+    const { scene, palette } = content;
+    this.scene.environmentIntensity = palette.light.studio * (scene.stopped ? STOPPED_LIGHT : 1);
     this.frame3d(false);
-    const { scene } = content;
     if (this.selected && !scene.agents.some((a) => a.key === this.selected)) this.selected = null;
     this.invalidate();
   }
@@ -186,6 +240,7 @@ export class FloorStage {
     const first = this.framing === "";
     this.framing = key;
     this.rig.setBoxes(boxes);
+    this.rig.setFocus(this.world.crewCentre(this.focus));
     this.rig.fit(!first);
   }
 
@@ -242,8 +297,10 @@ export class FloorStage {
     this.invalidate();
   }
 
-  /** The figure under a canvas point, else the repair bay crate, if any. */
+  /** The figure whose label or body is under a canvas point, else the crate, if any. */
   private pick(x: number, y: number): string | null {
+    const labelled = this.events.labelAt(x, y);
+    if (labelled) return labelled;
     const ray = rayAt(this.rig.camera, this.viewport, x, y);
     const targets = this.world.frames
       .filter((f) => !f.ghost)
@@ -269,7 +326,7 @@ export class FloorStage {
   };
 
   private canDraw(): boolean {
-    return this.onScreen && document.visibilityState === "visible" && !this.lostTimer;
+    return this.onScreen && !pageHidden() && !this.lostTimer;
   }
 
   /** The next frame: now when something changed or the camera moves, else at the idle rate. */
@@ -313,9 +370,17 @@ export class FloorStage {
 
   private drawFrame(): void {
     const t = this.clock();
-    if (this.content) this.world.draw(t, this.reducedMotion, this.selected);
+    if (this.content)
+      this.world.draw(t, this.reducedMotion, this.selected, this.rig.camera.quaternion);
     const now = performance.now();
+<<<<<<< HEAD
     if (this.shadowsDirty || now - this.lastShadow >= 1000 / this.quality.fps - 4) {
+||||||| edf40d528
+    if (this.shadowsDirty || now - this.lastShadow >= 1000 / IDLE_FPS - 4) {
+=======
+    const fps = this.world.motion.busy(t) ? IDLE_FPS : STILL_SHADOW_FPS;
+    if (this.shadowsDirty || now - this.lastShadow >= 1000 / fps - 4) {
+>>>>>>> upstream/main
       this.renderer.shadowMap.needsUpdate = true;
       this.lastShadow = now;
       this.shadowsDirty = false;
@@ -337,7 +402,11 @@ export class FloorStage {
       });
       figures.push({ key: crate.key, status: null, foot, head });
     }
-    this.events.onFrame(figures, this.rig.pxPerUnit(), this.viewport.width, t);
+    this.events.onFrame(
+      figures,
+      { ...this.viewport, ...this.rig.inset, u: this.rig.pxPerUnit() },
+      t,
+    );
   }
 
   private measure(): void {
@@ -350,6 +419,7 @@ export class FloorStage {
     this.invalidate();
   }
 
+<<<<<<< HEAD
   /** Applies the frame-time tier: the pixel ratio first, then the buffer size it multiplies. */
   private applyQuality(): void {
     this.renderer.setPixelRatio(
@@ -365,6 +435,13 @@ export class FloorStage {
     this.schedule();
   };
 
+||||||| edf40d528
+  private readonly visibility = (): void => {
+    this.schedule();
+  };
+
+=======
+>>>>>>> upstream/main
   private readonly lost = (e: Event): void => {
     e.preventDefault();
     cancelAnimationFrame(this.raf);
@@ -376,6 +453,7 @@ export class FloorStage {
   private readonly restored = (): void => {
     window.clearTimeout(this.lostTimer);
     this.lostTimer = 0;
+    this.reflect();
     this.invalidate();
   };
 
@@ -388,10 +466,11 @@ export class FloorStage {
     this.unbind();
     this.resize.disconnect();
     this.intersect?.disconnect();
-    document.removeEventListener("visibilitychange", this.visibility);
+    this.offHidden();
     this.canvas.removeEventListener("webglcontextlost", this.lost);
     this.canvas.removeEventListener("webglcontextrestored", this.restored);
     this.world.dispose();
+    this.reflections?.free();
     this.renderer.dispose();
     // Hand the context back now (browsers allow only a few at once), and drop the canvas.
     this.renderer.forceContextLoss();

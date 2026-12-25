@@ -5,6 +5,7 @@ import type {
   SessionOptions,
 } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
+import type { AgentProcesses } from "../util/agent-process";
 import { type DeepaiCli, defaultDeepaiHome, findDeepaiCli } from "./cli";
 import { readDeepaiState } from "./models";
 import { DeepaiSession } from "./session";
@@ -93,10 +94,10 @@ export class DeepaiAdapter implements ProviderAdapter {
     return () => this.listeners.delete(listener);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const cli = this.cli();
     if (!cli) throw new ProviderSessionError("not_installed", "DeepAI Code is not installed");
-    return new DeepaiSession(opts, cli, this.home);
+    return new DeepaiSession(opts, cli, this.home, processes);
   }
 
   private async load() {

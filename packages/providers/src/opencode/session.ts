@@ -15,6 +15,7 @@ import {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { type AgentProcesses, CLOSE_KILL_MS } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { isOpenCodeTransportFailure, seg } from "./client";
@@ -27,7 +28,7 @@ import {
   toPromptBody,
 } from "./config";
 import { retryOnDatabaseContention } from "./database";
-import { GO_ACTIVE_CODE, type TurnOutcome } from "./errors";
+import type { TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
 import { OpenCodePolicy } from "./policy";
@@ -68,8 +69,6 @@ export interface OpenCodeSessionConfig {
   signal?: AbortSignal;
   /** The user's routers at boot time (`provider.configure`), as custom providers. */
   routers?: () => readonly RouterRuntime[];
-  /** Called when OpenCode refuses a Zen model because the account's OpenCode Go is active. */
-  onGoActive?: () => void;
 }
 
 /**
@@ -125,9 +124,6 @@ export class OpenCodeSession implements ProviderSession {
       ) {
         this.turnPending = false;
         this.armIdleClose();
-      }
-      if (event.type === "turn.failed" && event.error.code === GO_ACTIVE_CODE) {
-        this.config.onGoActive?.();
       }
       this.events.push(event);
       // The turn opens (on OpenCode's execution event or once the prompt is queued, whichever
@@ -355,7 +351,7 @@ export class OpenCodeSession implements ProviderSession {
     this.lease = undefined;
     this.server = undefined;
     if (lease) await lease.release();
-    else await server?.close();
+    else await server?.close(CLOSE_KILL_MS);
   }
 
   // ---------------------------------------------------------------- internals

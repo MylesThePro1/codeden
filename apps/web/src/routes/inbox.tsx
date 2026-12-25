@@ -1,8 +1,9 @@
 import type { InboxItem } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCheck, Inbox } from "lucide-react";
+import { AlertTriangle, CheckCheck } from "lucide-react";
 import { useEffect, useState } from "react";
-import { EmptyState, SectionLabel } from "@/components/common/bits";
+import { EmptyState, SectionHeading } from "@/components/common/bits";
+import { Segmented } from "@/components/common/segmented";
 import { DismissView, useBulkDismiss } from "@/components/inbox/bulk-dismiss";
 import { FactoryQuestionCard } from "@/components/inbox/factory-question-card";
 import { FOCUSED_ENTRY, InboxEntry, inboxEntryId } from "@/components/inbox/inbox-entry";
@@ -52,7 +53,7 @@ function DismissFailedRuns({ items }: { items: InboxItem[] }) {
     <Button
       size="sm"
       variant="ghost"
-      className="ml-auto h-6 px-2 text-2xs text-muted-foreground"
+      className="text-muted-foreground"
       onClick={() => dismiss.mutate(notices)}
       disabled={dismiss.isPending}
     >
@@ -150,9 +151,18 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
   return (
     <>
       <PageHeader
+<<<<<<< HEAD
         icon={<Inbox />}
         title={t("inbox.title")}
         meta={countKnown("all") ? t("inbox.waiting", { count: counts.all }) : t("common.loading")}
+||||||| edf40d528
+        icon={<Inbox />}
+        title="Inbox"
+        meta={countKnown("all") ? `${counts.all} waiting on you` : "Loading…"}
+=======
+        title="Inbox"
+        meta={countKnown("all") ? `${counts.all} waiting on you` : "Loading…"}
+>>>>>>> upstream/main
         actions={
           <>
             <SelectBar selection={selection} view={viewItems} />
@@ -162,6 +172,7 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
       />
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
+<<<<<<< HEAD
           <div className="mb-6 grid grid-cols-2 gap-1 rounded-xl bg-muted/60 p-1 text-[13px] sm:flex sm:w-fit sm:flex-wrap">
             {FILTERS.map((f) => (
               <button
@@ -181,6 +192,35 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
               </button>
             ))}
           </div>
+||||||| edf40d528
+          <div className="mb-6 grid grid-cols-2 gap-1 rounded-xl bg-muted/60 p-1 text-[13px] sm:flex sm:w-fit sm:flex-wrap">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                aria-pressed={filter === f.id}
+                className={cn(
+                  "flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11",
+                  filter === f.id && "bg-card font-medium text-foreground shadow-xs",
+                )}
+              >
+                {f.label}
+                {countKnown(f.id) && (
+                  <span className="text-3xs tabular-nums opacity-70">{counts[f.id]}</span>
+                )}
+              </button>
+            ))}
+          </div>
+=======
+          <Segmented
+            label="Show"
+            className="mb-7"
+            value={filter}
+            onChange={setFilter}
+            segments={FILTERS.map((f) => (countKnown(f.id) ? { ...f, count: counts[f.id] } : f))}
+          />
+>>>>>>> upstream/main
 
           {body === "loading" ? (
             <InboxLoading />
@@ -210,9 +250,17 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
             <div className="space-y-9">
               {showConflicts && (
                 <section>
+<<<<<<< HEAD
                   <SectionLabel className="mb-3">
                     {t("inbox.conflicts", { count: conflictList.length })}
                   </SectionLabel>
+||||||| edf40d528
+                  <SectionLabel className="mb-3">Conflicts · {conflictList.length}</SectionLabel>
+=======
+                  <SectionHeading className="mb-2" count={conflictList.length}>
+                    Already running
+                  </SectionHeading>
+>>>>>>> upstream/main
                   <div className="space-y-4">
                     {conflictList.map((c) => (
                       <div
@@ -229,12 +277,13 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
               )}
               {groups.map((g) => (
                 <section key={g.id}>
-                  <div className="mb-3 flex items-center gap-2">
-                    <SectionLabel>
-                      {g.title} · {g.items.length}
-                    </SectionLabel>
-                    {g.id === "run_failed" && <DismissFailedRuns items={g.items} />}
-                  </div>
+                  <SectionHeading
+                    className="mb-2"
+                    count={g.items.length}
+                    action={g.id === "run_failed" && <DismissFailedRuns items={g.items} />}
+                  >
+                    {g.title}
+                  </SectionHeading>
                   <div className="space-y-5">
                     {g.id === FACTORY_QUESTIONS
                       ? groupFactoryQuestions(g.items).map((q) => (
@@ -260,7 +309,13 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
 
           {resolved.length > 0 && (
             <section className="mt-12">
+<<<<<<< HEAD
               <SectionLabel className="mb-3">{t("inbox.recentlyResolved")}</SectionLabel>
+||||||| edf40d528
+              <SectionLabel className="mb-3">Recently resolved</SectionLabel>
+=======
+              <SectionHeading className="mb-2">Recently resolved</SectionHeading>
+>>>>>>> upstream/main
               <div className="space-y-3">
                 {resolved.map((item) => (
                   <InboxEntry key={item.id} item={item} focused={item.id === focusItemId} />

@@ -56,6 +56,11 @@ interface ComposerState {
   restoreDraft: (sessionId: string, draft: Draft) => void;
   /** Let go of a taken draft's previews once its send succeeded. */
   releaseDraft: (draft: Draft) => void;
+  /** Take what was written along to another draft. */
+  move: (from: string, to: string) => void;
+  /** Files on their way to the server, by draft: their attachment lands in the draft it began in. */
+  uploads: Record<string, number>;
+  countUpload: (sessionId: string, change: 1 | -1) => void;
   setOptions: (sessionId: string, options: Partial<TurnOptions>, fallback: TurnOptions) => void;
   focus: () => void;
 }
@@ -65,6 +70,9 @@ const empty: Draft = { text: "", attachments: [] };
 export function getDraft(state: { drafts: Record<string, Draft> }, sessionId: string): Draft {
   return state.drafts[sessionId] ?? empty;
 }
+
+/** Whether anything was written or attached. */
+export const isWritten = (draft: Draft) => draft.text.trim() !== "" || draft.attachments.length > 0;
 
 const NEW_SESSION_PREFIX = "new:";
 
@@ -147,6 +155,15 @@ export const useComposerStore = create<ComposerState>()(
           };
         }),
       releaseDraft: (draft) => releasePreviews(draft.attachments),
+      move: (from, to) =>
+        set((s) =>
+          from === to ? s : { drafts: { ...s.drafts, [from]: empty, [to]: getDraft(s, from) } },
+        ),
+      uploads: {},
+      countUpload: (sessionId, change) =>
+        set((s) => ({
+          uploads: { ...s.uploads, [sessionId]: (s.uploads[sessionId] ?? 0) + change },
+        })),
       setOptions: (sessionId, options, fallback) =>
         set((s) => ({
           options: {

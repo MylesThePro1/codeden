@@ -1,18 +1,18 @@
-import type { AppTestRun, BrowserInput } from "@codeden/contracts";
+import { type AppTestRun, type BrowserInput } from "@codeden/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe, Loader2, X } from "lucide-react";
+import { Globe, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/bits";
 import { useSettings } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
-import { useClient } from "@/lib/api";
 import { latestAppTestRun } from "@/lib/app-test";
 import { platform } from "@/lib/platform";
-import { cn } from "@/lib/utils";
 import { AppTestResult } from "./browser/app-test-result";
 import { BrowserCanvas } from "./browser/browser-canvas";
-import { BrowserToolbar, DevServerMenu } from "./browser/browser-toolbar";
+import { BrowserTabs } from "./browser/browser-tabs";
+import { BrowserToolbar } from "./browser/browser-toolbar";
+import { DevServerMenu } from "./browser/dev-servers";
 import { NativeBrowserView } from "./browser/native-browser-view";
 import { PageDialogLayer } from "./browser/page-dialog";
 import { usePanelViewport, type ViewportMode } from "./browser/use-panel-viewport";
@@ -98,6 +98,7 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="flex h-full flex-col" data-testid="browser-panel">
+      <BrowserTabs sessionId={sessionId} browser={browser} />
       <BrowserToolbar
         sessionId={sessionId}
         browser={browser}
@@ -107,6 +108,7 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
         onRunAppTest={() => void runAppTest()}
         appTestBusy={appTestBusy}
       />
+<<<<<<< HEAD
       {shownTest && (
         <AppTestResult
           run={shownTest}
@@ -120,6 +122,10 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
       {needsFrames && settings?.desktop.nativeBrowser && (
         <StreamedNotice busy={moving} onMove={() => void moveToApp()} />
       )}
+||||||| edf40d528
+      <BrowserTabs sessionId={sessionId} browser={browser} />
+=======
+>>>>>>> upstream/main
       <div
         ref={measure}
         data-testid="browser-viewport"
@@ -161,6 +167,7 @@ export function BrowserPanel({ sessionId }: { sessionId: string }) {
   );
 }
 
+<<<<<<< HEAD
 /** The desktop window shows a streamed browser: slower, and some pages refuse its clicks. */
 function StreamedNotice({ busy, onMove }: { busy: boolean; onMove: () => void }) {
   return (
@@ -230,6 +237,60 @@ function BrowserTabs({ sessionId, browser }: { sessionId: string; browser: Sessi
   );
 }
 
+||||||| edf40d528
+function BrowserTabs({ sessionId, browser }: { sessionId: string; browser: SessionBrowser }) {
+  const client = useClient();
+  if (browser.tabs.length < 2) return null;
+  return (
+    <div
+      className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-border px-2 scroll-thin"
+      role="tablist"
+      aria-label="Browser tabs"
+    >
+      {browser.tabs.map((t) => (
+        <div
+          key={t.tabId}
+          className={cn(
+            "group flex h-7 max-w-44 min-w-0 items-center gap-1 rounded-t-md border border-b-0 px-2 text-2xs",
+            t.active
+              ? "border-border bg-background text-foreground"
+              : "border-transparent text-muted-foreground hover:bg-accent/50",
+          )}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={t.active}
+            onClick={() =>
+              void browser.run("Couldn't switch tabs", () =>
+                client.browser.activateTab(sessionId, t.tabId),
+              )
+            }
+            className="min-w-0 flex-1 truncate text-left"
+            title={t.url}
+          >
+            {t.title || t.url}
+          </button>
+          <button
+            type="button"
+            aria-label={`Close ${t.title || t.url}`}
+            onClick={() =>
+              void browser.run("Couldn't close the tab", () =>
+                client.browser.closeTab(sessionId, t.tabId),
+              )
+            }
+            className="rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-accent touch:opacity-100"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+=======
+>>>>>>> upstream/main
 function ClosedState({ sessionId, browser }: { sessionId: string; browser: SessionBrowser }) {
   return (
     <div className="flex h-full items-center justify-center" data-testid="browser-closed">

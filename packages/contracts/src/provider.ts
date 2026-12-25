@@ -484,6 +484,14 @@ export const SessionOptions = z.object({
    * listed.
    */
   sharedSkills: z.array(SharedSkillFile).max(50).optional(),
+  /**
+   * The programs the provider starts as MCP servers from its own config, as far as CodeDen reads
+   * it. They belong to the agent, so the runner ends them with it (docs/DESIGN.md §9, *Stopping an
+   * agent*). Their arguments can hold secrets: never log or store them.
+   */
+  toolServers: z
+    .array(z.object({ command: z.string().min(1), args: z.array(z.string()).default([]) }))
+    .optional(),
   /** Extra env vars for the agent process (CodeDen secrets are never included). */
   env: z.record(z.string(), z.string()).optional(),
   /**

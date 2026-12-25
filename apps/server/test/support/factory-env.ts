@@ -379,7 +379,9 @@ export function createFactoryEnv(
         return list[Math.min(n, list.length - 1)] as RunnerCommandResult<"check.run">;
       },
       usage: {
-        spendSince: (_day: string, _projectId?: string, ids?: ReadonlySet<string>) => {
+        spendSince: (_day, projectId, which) => {
+          const spent = repo.list({ projectId }).map((s) => s.id);
+          const ids = which ? new Set(which(spent)) : undefined;
           env.spendFilters.push(ids ? [...ids] : null);
           if (env.ledger.length > 0) {
             const rows = env.ledger.filter((t) => !ids || ids.has(t.sessionId));

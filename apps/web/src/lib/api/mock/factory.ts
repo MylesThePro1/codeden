@@ -21,6 +21,7 @@ import {
   type SpecApproval,
 } from "@codeden/contracts";
 import type { FactoryApi } from "../factory-api";
+import { ApiRequestError } from "../http";
 import { demoHeldFollowUps, withoutHeld } from "./factory-follow-ups";
 import { demoModelScores, demoScorecard } from "./factory-scorecard";
 import {
@@ -434,6 +435,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       sha: action ? "2b0af3d" : null,
       syncedAt: now(),
       localNote: null,
+      note: null,
       plan: action
         ? {
             id: "mock",
@@ -577,7 +579,10 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       const path = project(projectId)?.visionPath ?? ".codeden/VISION.md";
       return { path, exists: true, contents, parsed: parseVision(contents) };
     },
-    async saveVision(projectId, contents) {
+    async saveVision(projectId, contents, expected) {
+      if (expected !== undefined && expected !== (visions.get(projectId) ?? visionDoc)) {
+        throw new ApiRequestError(409, "file_changed", "The file changed since it was loaded");
+      }
       visions.set(projectId, contents);
       const path = project(projectId)?.visionPath ?? ".codeden/VISION.md";
       return { path, exists: true, contents, parsed: parseVision(contents) };
@@ -592,6 +597,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         };
         world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
         world.factory.clear();
+<<<<<<< HEAD
         return {
           on,
           stoppedSessions: [],
@@ -600,6 +606,11 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           resumeAfterRestart: false,
           queued: 0,
         };
+||||||| edf40d528
+        return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+=======
+        return { on, stoppedSessions: [], draining: false, inFlight: 0, stillRunning: [] };
+>>>>>>> upstream/main
       }
       const s = status(scope.projectId);
       // A drain: the work in flight finishes first (the mock keeps it draining until resumed).
@@ -617,6 +628,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           resumeAfterRestart: restart,
           drain: { since: at, inFlight, total: inFlight, deadline, resumeAfterRestart: restart },
         });
+<<<<<<< HEAD
         return {
           on: false,
           stoppedSessions: [],
@@ -625,6 +637,11 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           resumeAfterRestart: restart,
           queued,
         };
+||||||| edf40d528
+        return { on: false, stoppedSessions: [], draining: true, inFlight };
+=======
+        return { on: false, stoppedSessions: [], draining: true, inFlight, stillRunning: [] };
+>>>>>>> upstream/main
       }
       world.factory.set(scope.projectId, {
         ...s,
@@ -640,6 +657,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           sessionId: null,
           payload: { project: { ...p, killSwitch: on } },
         });
+<<<<<<< HEAD
       return {
         on,
         stoppedSessions: [],
@@ -691,6 +709,11 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         queued += waiting;
       }
       return delay({ projects, inFlight, queued });
+||||||| edf40d528
+      return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+=======
+      return { on, stoppedSessions: [], draining: false, inFlight: 0, stillRunning: [] };
+>>>>>>> upstream/main
     },
     async resume(id) {
       const s = status(id);

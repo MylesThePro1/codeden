@@ -15,7 +15,7 @@ import { git, gitText, splitNul } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import { classifyIgnored } from "./ignored";
 import { isManagedWorktreePath, managedRootOf, worktreeRootsOf } from "./trash";
-import { adminEntryOf, forgetWorktree, repairWorktree } from "./worktree-state";
+import { adminEntryOf, repairWorktree } from "./worktree-state";
 
 type Inspect = RunnerCommandOf<"workspace.inspect">;
 type Result = RunnerCommandResult<"workspace.inspect">;
@@ -306,9 +306,9 @@ export async function inspectWorkspace(
       "nested",
     );
   // A half-deleted folder inside CodeDen's storage is an interrupted removal, not a live
-  // checkout: its own stale record is dropped and the removal deletes what is left.
+  // checkout: the removal deletes what is left and drops its record. Not here: the record
+  // still names a detached HEAD and staged changes, which must be pinned first (#439).
   if (info.state === "orphan" && isManagedWorktreePath(home, path, roots)) {
-    await forgetWorktree(repo, path);
     if (!existsSync(root)) return blocked("CodeDen storage is unavailable", "path");
     return missingCheckout(cmd, result);
   }

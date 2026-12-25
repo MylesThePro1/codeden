@@ -4,8 +4,6 @@ import {
   freeStatusOf,
   GO_ON_PI,
   offered,
-  withGoActive,
-  ZEN_WHILE_GO_ACTIVE,
 } from "../src/opencode/models";
 import type { OcModel } from "../src/opencode/protocol";
 
@@ -77,30 +75,15 @@ describe("freeStatusOf (the live catalog's free markers)", () => {
   });
 });
 
-describe("withGoActive", () => {
+describe("offered", () => {
   const info = (id: string, unavailable?: { reason: string }) =>
     ({ id, label: id, efforts: [], ...(unavailable ? { unavailable } : {}) }) as never;
 
-  it("marks every Zen model unavailable once Go is active, and leaves Go models alone", () => {
-    const list = [
-      info("opencode/deepseek-v4.1-flash-free"),
-      info("opencode-go/subq-savant-1.4-free"),
-      info("opencode/iceman-free", { reason: "endpoint down" }),
-    ];
-    expect(withGoActive(list, false)).toEqual(list);
-    const marked = withGoActive(list, true) as { id: string; unavailable?: { reason: string } }[];
-    expect(marked[0]?.unavailable?.reason).toBe(ZEN_WHILE_GO_ACTIVE);
-    expect(marked[1]?.unavailable).toBeUndefined();
-    expect(marked[2]?.unavailable?.reason).toBe("endpoint down");
-  });
-
   it("offers Zen and leaves Go models to Pi", () => {
     const list = [info("opencode/iceman-free"), info("opencode-go/iceman-contributor-free")];
-    const reasons = (goActive: boolean) =>
-      (offered(list, goActive) as { unavailable?: { reason: string } }[]).map(
-        (m) => m.unavailable?.reason,
-      );
-    expect(reasons(false)).toEqual([undefined, GO_ON_PI]);
-    expect(reasons(true)).toEqual([ZEN_WHILE_GO_ACTIVE, GO_ON_PI]);
+    const reasons = (offered(list) as { unavailable?: { reason: string } }[]).map(
+      (m) => m.unavailable?.reason,
+    );
+    expect(reasons).toEqual([undefined, GO_ON_PI]);
   });
 });

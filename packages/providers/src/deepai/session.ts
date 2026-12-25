@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
+import type { AgentProcesses } from "../util/agent-process";
 import { killTree, spawnResolved } from "../util/exec";
 import { type DeepaiCli, deepaiEnv } from "./cli";
 
@@ -46,6 +47,7 @@ export class DeepaiSession implements ProviderSession {
     private readonly opts: SessionOptions,
     private readonly cli: DeepaiCli,
     private readonly home: string,
+    private readonly processes?: AgentProcesses,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
     this.token = opts.resumeToken;
@@ -76,6 +78,7 @@ export class DeepaiSession implements ProviderSession {
       env: deepaiEnv(this.home, this.opts.env),
       stdio: ["pipe", "pipe", "pipe"],
     });
+    this.processes?.watch(child);
     const turn: Turn = { id: randomUUID(), child, stopped: false, ended: Promise.resolve() };
     this.turn = turn;
     turn.ended = this.run(turn, input).then((end) => {

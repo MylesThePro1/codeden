@@ -14,7 +14,10 @@ import {
   SCREENSHOT_INLINE_MAX_BYTES,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { click, screenshot, target, withRef } from "./agent";
+import { aimAt, click, onElement, target } from "./agent";
+import { fill } from "./fill";
+import type { By } from "./looks";
+import { screenshot } from "./screenshot";
 import type { BrowserSession } from "./session";
 
 export interface AppTestOptions {
@@ -80,6 +83,7 @@ interface RunBudget {
 /** Run one step; a failure throws with the bounded detail the run record keeps. */
 async function runStep(
   session: BrowserSession,
+  by: By,
   step: AppTestStep,
   index: number,
   opts: AppTestOptions,
@@ -95,9 +99,7 @@ async function runStep(
       return {};
     case "click": {
       if (step.ref) {
-        // Fresh snapshot: the ref is checked against the page as it is now.
-        await page.ariaSnapshot({ mode: "ai" });
-        const { dialog } = await click(session, step.ref, { tabId });
+        const { dialog } = await click(session, by, step.ref, { tabId });
         if (dialog) {
           throw new CommandError(
             "dialog_open",
@@ -114,8 +116,14 @@ async function runStep(
     }
     case "fill": {
       if (step.ref) {
-        await page.ariaSnapshot({ mode: "ai" });
-        await withRef(page, step.ref, (locator) => locator.fill(step.text, { timeout }));
+        const aimed = await aimAt(session, by, step.ref, tabId);
+        await onElement(session, by, aimed, () =>
+          fill(
+            session.looks.documents,
+            { doc: aimed.aim.doc, node: aimed.node, el: aimed.el },
+            step.text,
+          ),
+        );
       } else {
         await page
           .getByLabel(step.label ?? "")
@@ -165,7 +173,7 @@ async function runStep(
       const path = opts.screenshotDir
         ? join(opts.screenshotDir, `${String(index + 1).padStart(2, "0")}-${step.name}.png`)
         : undefined;
-      const shot = await screenshot(session, path, { tabId });
+      const shot = await screenshot(session, by, path, { tabId });
       if (!path) {
         budget.inlineBytes += shot.bytes;
         if (budget.inlineBytes > SCREENSHOT_INLINE_MAX_BYTES) {
@@ -196,6 +204,7 @@ async function runStep(
  */
 export async function runAppTest(
   session: BrowserSession,
+  by: By,
   url: string | undefined,
   steps: AppTestStep[],
   opts: AppTestOptions = {},
@@ -253,7 +262,7 @@ export async function runAppTest(
       const stepStart = Date.now();
       try {
         const outcome = await withDeadline(
-          runStep(session, step, index, opts, since, timeout, budget),
+          runStep(session, by, step, index, opts, since, timeout, budget),
           timeout,
           `Step ${index + 1} (${step.kind})`,
         );

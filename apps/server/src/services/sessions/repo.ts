@@ -14,6 +14,7 @@ import {
   type Turn,
   type Usage,
   type UserInput,
+  type UserRequestRef,
   type WorkSummary,
   type WorkspaceRequest,
 } from "@codeden/contracts";
@@ -30,6 +31,7 @@ import {
   isNull,
   lt,
   ne,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -85,6 +87,11 @@ export type StoredStartMeta = SessionStartMeta & {
   turnFromUser?: boolean;
   /** `Session.largeContext`, stored here rather than in a column of its own. */
   largeContext?: boolean;
+  /**
+   * With `turnFromUser`, on a PM session: the user's message to the orchestrator which that turn
+   * passes on (`UserInput.askedFor`), when CodeDen knows which.
+   */
+  turnAskedFor?: UserRequestRef | null;
   /**
    * On an orchestrator or PM session: the role's provider setting (`settings.providers.<role>
    * .provider`, `auto` included) the session was started under, or the latest value it was
@@ -270,6 +277,53 @@ export class SessionRepo {
       .limit(1000)
       .all()
       .map(rowToSession);
+  }
+
+  /**
+   * The project's agent sessions that may still have an agent's process, however many newer ones
+   * there are (`list` ends at a thousand): all but those that ended. A failed turn leaves its
+   * process running (#760), and archiving the session ended that (#761).
+   */
+  unended(projectId: string): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.projectId, projectId),
+          eq(sessions.role, "agent"),
+          notInArray(sessions.status, ["stopped", "completed"]),
+          or(ne(sessions.status, "failed"), isNull(sessions.archivedAt)),
+        ),
+      )
+      .all()
+      .map(rowToSession);
+  }
+
+  /** Those of these sessions that are agent sessions of the project whose starter passes `by`. */
+  agentsAmong(
+    projectId: string,
+    ids: readonly string[],
+    by: (s: Pick<Session, "startedBy" | "parentSessionId">) => boolean,
+  ): Set<string> {
+    const out = new Set<string>();
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const rows = this.db
+        .select({
+          id: sessions.id,
+          projectId: sessions.projectId,
+          role: sessions.role,
+          startedBy: sessions.startedBy,
+          parentSessionId: sessions.parentSessionId,
+        })
+        .from(sessions)
+        .where(inArray(sessions.id, ids.slice(i, i + ID_CHUNK)))
+        .all();
+      for (const s of rows) {
+        if (s.projectId === projectId && s.role === "agent" && by(s)) out.add(s.id);
+      }
+    }
+    return out;
   }
 
   /**

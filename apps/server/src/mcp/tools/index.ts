@@ -3,23 +3,25 @@ import { askUser } from "./ask-user";
 import {
   browserClick,
   browserEvaluate,
-  browserLogs,
   browserNavigate,
   browserOpenDevServer,
   browserPress,
-  browserSnapshot,
   browserType,
   browserWait,
 } from "./browser";
 import { browserRunAppTest } from "./browser-app-test";
+import { browserBatch } from "./browser-batch";
 import { browserDialog } from "./browser-dialog";
 import { browserMouse } from "./browser-mouse";
+import { browserFind, browserLogs, browserSnapshot } from "./browser-read";
 import { browserScreenshot } from "./browser-screenshot";
 import { browserSelect } from "./browser-select";
+import { browserHover, browserTabs } from "./browser-tabs";
 import { browserUpload } from "./browser-upload";
 import { delegateChildren, getDelegateChildren, listDelegateChildren } from "./delegate-children";
 import { delegateTask } from "./delegate-task";
 import { factoryTools } from "./factory";
+import { factorySetupTools } from "./factory-setup";
 import { finish } from "./finish";
 import { generateImage } from "./generate-image";
 import { githubTools } from "./github";
@@ -48,13 +50,17 @@ export const allTools: AnyServerTool[] = [
   delegateChildren,
   browserNavigate,
   browserSnapshot,
+  browserFind,
   browserClick,
   browserType,
   browserPress,
+  browserHover,
   browserMouse,
   browserSelect,
   browserUpload,
   browserDialog,
+  browserTabs,
+  browserBatch,
   browserScreenshot,
   browserLogs,
   browserWait,
@@ -69,4 +75,5 @@ export const allTools: AnyServerTool[] = [
   ...wakeupTools,
   ...githubTools,
   ...factoryTools,
+  ...factorySetupTools,
 ];

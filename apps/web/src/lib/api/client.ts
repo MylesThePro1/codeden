@@ -16,6 +16,9 @@ import type {
   CreateProjectResponse,
   DailyControlSummary,
   DelegateChild,
+  DenResumeResult,
+  DenSnapshot,
+  DenStopResult,
   DiffResult,
   DiffScope,
   DisconnectGithubResponse,
@@ -42,6 +45,7 @@ import type {
   LimitedAction,
   LinuxToolchainResponse,
   ListDecisionsResponse,
+  KillSwitchMode,
   LoginCommandResponse,
   LoginToolId,
   MinecraftToolchainResponse,
@@ -115,6 +119,7 @@ import type {
 } from "./feature-apis";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
+import type { TutorialApi } from "./tutorial-api";
 import type { MentionCandidate, OpenTerminalOptions, TerminalChannel } from "./types";
 import type { UpdatesApi } from "./updates-api";
 
@@ -359,6 +364,12 @@ export interface CodeDenClient {
    */
   deleteProjectFolder(projectId: string, confirmation: string): Promise<void>;
   readonly automations: AutomationsApi;
+  /** Every factory project's work today, in one answer (`GET /api/den`, §13). */
+  getDen(): Promise<DenSnapshot>;
+  /** Stops every factory project, each by its own kill switch (`POST /api/den/stop`, §13). */
+  stopDen(mode: KillSwitchMode): Promise<DenStopResult>;
+  /** Starts again what the Den's stop stopped (`POST /api/den/resume`). */
+  resumeDen(): Promise<DenResumeResult>;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
   /**
@@ -368,6 +379,8 @@ export interface CodeDenClient {
   dailyControlSummary(): Promise<DailyControlSummary>;
   listDecisions(projectId?: string): Promise<ListDecisionsResponse>;
   recordDecision(req: RecordDecisionRequest): Promise<RecordDecisionResponse>;
+  /** The factory tutorial in the Den (§13). */
+  readonly tutorial: TutorialApi;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;

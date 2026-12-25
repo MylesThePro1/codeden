@@ -1,6 +1,4 @@
 import {
-  DRAIN_PER_PROJECT,
-  DRAIN_UNAVAILABLE,
   FACTORY_HOLD_LABEL,
   type FactoryAdmitRequest,
   type FactoryAllowLargeChangeRequest,
@@ -55,7 +53,7 @@ import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import { remoteEnv } from "../../execution/limits";
 import type { SettingsStore } from "../../settings-store";
-import { badRequest, conflict, errorMessage, notFound } from "../errors";
+import { conflict, errorMessage, notFound } from "../errors";
 import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
 import type { NoticeDraft } from "../orchestration/notices";
@@ -67,18 +65,19 @@ import { flagAllowList, isAllowListNotice } from "./allow-lists";
 import { ProviderAvailability, type ProviderRunnable, type Unavailable } from "./availability";
 import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
-import type { FactoryContext } from "./context";
-import { assertCanEnter, haltProject } from "./controls";
+import { type FactoryContext, isStopped } from "./context";
+import { assertCanEnter } from "./controls";
 import { setDue } from "./deadlines";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
-import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
+import { drainStatus } from "./drain";
 import { fileFollowUp } from "./follow-ups";
 import { dismissFollowUp } from "./follow-ups-held";
 import type { FactoryGithub } from "./github-port";
 import { holdIssue, issueHeld, releaseIssue } from "./hold";
 import { intakeIssues } from "./intake";
 import { itemCosts } from "./item-cost";
+import { KillSwitches, type StopOptions } from "./kill-switches";
 import { allowLargeChange } from "./large-change";
 import { pendingCiRecheck, settleLegacyCiNotices } from "./legacy-ci";
 import { forgetLesson, keepLessons } from "./lessons";
@@ -179,6 +178,7 @@ export class FactoryService {
   /** Per project, the tick waiting for its turn on the chain (`tick`). */
   private readonly queuedTicks = new Map<string, Promise<FactoryLoop>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly switches: KillSwitches;
   /** Archives finished work's sessions, one at a time, outside the tick chains. */
   readonly archiver: SessionArchiver;
   private interval: NodeJS.Timeout | undefined;
@@ -220,6 +220,11 @@ export class FactoryService {
         log: deps.log,
       }),
       disabled: () => deps.settings.get().providers.disabled,
+      mayStart: (projectId, workKey) => {
+        if (isStopped(this.ctx, projectId)) return false;
+        const left = this.data.loop(projectId)?.stillRunning ?? [];
+        return !left.some((id) => deps.repo.find(id)?.session.workKey === workKey);
+      },
       log: deps.log,
     });
     this.ctx = {
@@ -243,7 +248,7 @@ export class FactoryService {
       upToDateRequired: new Set(),
       mainCi: new MainCiReads(),
       settle: () => wait(deps.options?.settleMs ?? 2_000),
-      setKillSwitch: (projectId, on) => this.writeKillSwitch(projectId, on),
+      setKillSwitch: (projectId, on) => this.switches.write(projectId, on),
       now: deps.options?.now ?? (() => new Date()),
       recheckSoon: (id) => this.soon(id),
       onMerged: (id) => {
@@ -253,6 +258,16 @@ export class FactoryService {
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
       log: deps.log,
     };
+    this.switches = new KillSwitches({
+      ctx: this.ctx,
+      events: deps.store,
+      settings: deps.settings,
+      inbox: deps.inbox,
+      serialize: (projectId, what, run) => this.serialize(projectId, what, run),
+      isBusy: (projectId) => this.chains.has(projectId),
+      soon: (projectId) => this.soon(projectId),
+      log: deps.log,
+    });
   }
 
   /** Why `model` of `provider` can't take new work now (the limited state's resume gate, #89). */
@@ -297,8 +312,9 @@ export class FactoryService {
   tick(projectId: string): Promise<FactoryLoop> {
     const queued = this.queuedTicks.get(projectId);
     if (queued) return queued;
-    const next = this.serialize(projectId, "tick", () => {
+    const next = this.serialize(projectId, "tick", async () => {
       this.queuedTicks.delete(projectId);
+      await this.switches.beforeTick(projectId);
       // Its steps share one read of the project's items.
       return this.data.readOnce(projectId, () =>
         runTick(this.ctx, projectId, { digest: (p, l, day) => this.writeDigest(p, l, day) }),
@@ -485,174 +501,42 @@ export class FactoryService {
   }
 
   /**
-   * The project kill switch. On with `mode: "now"` (the default) stops the loop and every factory
-   * session at once, ending a drain. On with `mode: "drain"` ("Finish current work, then stop",
-   * `drain.ts`) takes on no new work and stops by itself once the work in flight has finished,
-   * or after `drainLimitMin`. Off releases the switch and cancels a drain (Resume).
+   * The project kill switch (`kill-switches.ts`). On with `mode: "now"` (the default) stops the
+   * loop and every factory session at once, ending a drain. On with `mode: "drain"` ("Finish
+   * current work, then stop", `drain.ts`) takes on no new work and stops by itself once the work
+   * in flight has finished, or after `drainLimitMin`. Off releases the switch and cancels a drain.
+   * The last word wins, also over one that still waits behind a tick.
    */
   async setKillSwitch(
     projectId: string,
     on: boolean,
-    opts: {
-      mode?: KillSwitchMode;
-      drainLimitMin?: number | null;
-      resumeAfterRestart?: boolean;
-    } = {},
+    opts: StopOptions = {},
   ): Promise<KillSwitchResponse> {
-    if (opts.resumeAfterRestart && !(on && opts.mode === "drain")) {
-      throw badRequest(
-        "Resuming after a restart goes with finishing current work first (Finish and pause)",
-        RESUME_AFTER_RESTART_NEEDS_DRAIN,
-      );
-    }
-    if (on && opts.mode === "drain")
-      return this.drain(projectId, opts.drainLimitMin, opts.resumeAfterRestart ?? false);
-    this.writeKillSwitch(projectId, on);
-    if (on)
-      return {
-        on,
-        stoppedSessions: await this.halt(projectId),
-        draining: false,
-        inFlight: 0,
-        resumeAfterRestart: false,
-        queued: 0,
-      };
-    const drained = this.deps.inbox.find(drainInboxId(projectId));
-    if (drained?.status === "open") this.deps.inbox.close(drained, "resolved", { note: "resumed" });
-    await this.serialize(projectId, "resume after kill", () => this.resumeAfterKill(projectId));
-    return {
-      on,
-      stoppedSessions: [],
-      draining: false,
-      inFlight: 0,
-      resumeAfterRestart: false,
-      queued: 0,
-    };
+    return on ? this.switches.stop(projectId, opts) : this.switches.release(projectId);
   }
 
-  /**
-   * **Finish and pause** in every factory project (safe restart, #18): each drains its work in
-   * flight, keeps its queue, and resumes by itself when CodeDen next starts. A project that
-   * cannot drain (the global kill switch is on) comes back with a `note` instead.
-   */
-  async finishAndPause(): Promise<FinishAndPauseResponse> {
-    const projects = [];
-    let inFlight = 0;
-    let queued = 0;
-    for (const p of this.deps.projects.list()) {
-      if (!isFactoryMode(p.autonomyMode) || p.archivedAt) continue;
-      try {
-        const res = await this.drain(p.id, undefined, true);
-        projects.push({
-          projectId: p.id,
-          draining: res.draining,
-          inFlight: res.inFlight,
-          queued: res.queued,
-          note: null,
-        });
-        inFlight += res.inFlight;
-        queued += res.queued;
-      } catch (error) {
-        const waiting = this.queuedCount(p.id);
-        projects.push({
-          projectId: p.id,
-          draining: false,
-          inFlight: 0,
-          queued: waiting,
-          note: errorMessage(error),
-        });
-        queued += waiting;
-      }
-    }
-    return { projects, inFlight, queued };
+  /** Every factory finishes its work, then resumes by itself on the next start (#18). */
+  finishAndPause(): Promise<FinishAndPauseResponse> {
+    return this.switches.finishAndPause();
   }
 
-  /** Items waiting in the project's queue (being classified or for a free agent). */
-  private queuedCount(projectId: string): number {
-    return this.data.items(projectId, ["candidate", "backlog"]).length;
+  /** The boot step of safe restart (#18), once per start (`KillSwitches.resumeAfterRestarts`). */
+  resumeAfterRestarts(): Promise<void> {
+    return this.switches.resumeAfterRestarts();
   }
 
-  /**
-   * The boot step of safe restart (#18), once per start: every loop left at **Finish and pause**
-   * resumes — its kill switch (on when its drain finished) released, a drain a PC restart cut
-   * short cancelled, the pause it was in kept — and its saved queue runs again on the next tick.
-   * Queued after `start`'s earlier writers and before the first tick on each project's chain.
-   */
-  async resumeAfterRestarts(): Promise<void> {
-    let projects: ReturnType<FactoryServiceDeps["projects"]["list"]>;
-    try {
-      projects = this.deps.projects.list();
-    } catch (error) {
-      this.deps.log?.(`factory: listing projects: ${errorMessage(error)}`);
-      return;
-    }
-    for (const p of projects) {
-      if (!this.data.loop(p.id)?.resumeAfterRestart) continue;
-      await this.serialize(p.id, "resume after restart", () => this.resumeAfterRestart(p.id)).catch(
-        (error: unknown) =>
-          this.deps.log?.(`factory: resume after restart ${p.id}: ${errorMessage(error)}`),
-      );
-    }
+  /** Whether the project was told to stop by its own switch, also while that still waits. */
+  toldToStop(projectId: string): boolean {
+    return this.switches.toldToStop(projectId);
   }
 
-  private resumeAfterRestart(projectId: string): void {
-    const loop = this.data.loopOrNew(projectId, this.ctx.now());
-    if (!loop.resumeAfterRestart) return;
-    const project = this.deps.projects.get(projectId);
-    const runs = isFactoryMode(project.autonomyMode) && !project.archivedAt;
-    if (runs && project.killSwitch) this.writeKillSwitch(projectId, false);
-    this.data.saveLoop({
-      ...loop,
-      // A pause the loop was in (its budget, failures) survives the restart; it is not the
-      // owner's to lose. Otherwise the loop runs again, as after releasing a kill switch.
-      state: runs && loop.pausedReason ? "paused" : "idle",
-      drain: null,
-      resumeAfterRestart: false,
-    });
-    this.deps.log?.(`factory: ${projectId}: resumed after restart (safe restart)`);
-    this.soon(projectId);
-  }
-
-  /**
-   * The global kill switch (`settings.factory.killSwitch`): stops every project's loop at once.
-   * A drain is per project, so `mode: "drain"` is refused (400 `drain_per_project`). A project
-   * whose drain it cuts short keeps its own switch on, so releasing the global switch leaves it
-   * stopped, as its user asked.
-   */
-  async setGlobalKillSwitch(
+  /** The global kill switch, over every project's loop (`KillSwitches.setGlobal`). */
+  setGlobalKillSwitch(
     on: boolean,
     mode: KillSwitchMode = "now",
     resumeAfterRestart = false,
   ): Promise<KillSwitchResponse> {
-    if (on && mode === "drain") {
-      throw badRequest(
-        "Finishing current work before stopping is per project; the global switch stops every factory now",
-        DRAIN_PER_PROJECT,
-      );
-    }
-    if (resumeAfterRestart) {
-      throw badRequest(
-        "Resuming after a restart is per project; use Finish and pause for every factory at once",
-        DRAIN_PER_PROJECT,
-      );
-    }
-    const settings = this.deps.settings.update({ factory: { killSwitch: on } });
-    this.deps.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
-    const stoppedSessions: string[] = [];
-    for (const p of this.deps.projects.list()) {
-      if (on) {
-        if (this.data.loop(p.id)?.drain) this.writeKillSwitch(p.id, true);
-        stoppedSessions.push(...(await this.halt(p.id)));
-      } else if (!p.killSwitch && this.data.loop(p.id)) this.resumeAfterKill(p.id);
-    }
-    return {
-      on,
-      stoppedSessions,
-      draining: false,
-      inFlight: 0,
-      resumeAfterRestart: false,
-      queued: 0,
-    };
+    return this.switches.setGlobal(on, mode, resumeAfterRestart);
   }
 
   /**
@@ -660,6 +544,7 @@ export class FactoryService {
    * to normal. Runs after the ticks already queued, so a tick in flight never brings either back.
    */
   resume(projectId: string): Promise<FactoryLoop> {
+    this.switches.callOff(projectId);
     const next = this.serialize(projectId, "resume", () => {
       const loop = this.data.loopOrNew(projectId, this.ctx.now());
       // Work whose revert merged goes back to its builder, also when CI never said green.
@@ -1184,102 +1069,6 @@ export class FactoryService {
   }
 
   // ------------------------------------------------------------ internals
-
-  private halt(projectId: string): Promise<string[]> {
-    return haltProject(this.ctx, projectId);
-  }
-
-  /**
-   * Begin a drain, or change the time limit of the one running. With nothing in flight the loop
-   * stops at once. A kill switch that is on already has nothing left to drain (it stays on).
-   * Outside the factory modes, or while the global kill switch is on, there is nothing a drain
-   * could do: 409 `drain_unavailable`, with the reason.
-   */
-  private async drain(
-    projectId: string,
-    limitMin: number | null | undefined,
-    resumeAfterRestart = false,
-  ): Promise<KillSwitchResponse> {
-    const project = this.deps.projects.get(projectId);
-    if (!isFactoryMode(project.autonomyMode)) {
-      throw conflict(
-        "Only the software and dark factory finish their current work before stopping",
-        DRAIN_UNAVAILABLE,
-      );
-    }
-    if (this.deps.settings.get().factory.killSwitch) {
-      throw conflict(
-        "The global kill switch is on: every factory is stopped already",
-        DRAIN_UNAVAILABLE,
-      );
-    }
-    const queued = this.queuedCount(projectId);
-    if (project.killSwitch) {
-      // Everything is stopped already, so there is nothing to drain, but Finish and pause
-      // still saves the queue's restart: the loop resumes by itself when CodeDen next starts.
-      const loop = resumeAfterRestart
-        ? await this.serialize(projectId, "mark restart", () =>
-            this.data.saveLoop({
-              ...this.data.loopOrNew(projectId, this.ctx.now()),
-              resumeAfterRestart: true,
-            }),
-          )
-        : this.data.loop(projectId);
-      return {
-        on: true,
-        stoppedSessions: [],
-        draining: false,
-        inFlight: 0,
-        resumeAfterRestart: loop?.resumeAfterRestart ?? false,
-        queued,
-      };
-    }
-    const res = await this.serialize(projectId, "drain", async () => {
-      const started = await startDrain(this.ctx, projectId, limitMin);
-      // Safe restart (#18): mark the loop before advancing it, so a drain that finishes at
-      // once (nothing in flight) keeps the mark through `finishDrain`'s stopped loop.
-      const marked = resumeAfterRestart
-        ? { ...started.loop, resumeAfterRestart: true }
-        : started.loop;
-      const loop = this.data.saveLoop(await advanceDrain(this.ctx, project, marked));
-      return { loop, stoppedSessions: started.stoppedSessions };
-    });
-    this.soon(projectId);
-    const draining = res.loop.drain !== null;
-    return {
-      on: !draining,
-      stoppedSessions: res.stoppedSessions,
-      draining,
-      inFlight: drainStatus(this.ctx, projectId, res.loop)?.inFlight ?? 0,
-      resumeAfterRestart: res.loop.resumeAfterRestart,
-      queued,
-    };
-  }
-
-  /** Write the project's kill switch (a `project.updated` event) when it changes. */
-  private writeKillSwitch(projectId: string, on: boolean): void {
-    const project = this.deps.projects.get(projectId);
-    if (project.killSwitch === on) return;
-    const next = { ...project, killSwitch: on, updatedAt: new Date().toISOString() } as Project;
-    this.deps.store.append([
-      { type: "project.updated", sessionId: null, payload: { project: next } },
-    ]);
-  }
-
-  /** The switch is off: a stopped loop runs again and a drain is cancelled (a pause stays). */
-  private resumeAfterKill(projectId: string): void {
-    const loop = this.data.loopOrNew(projectId, this.ctx.now());
-    if (
-      loop.state === "stopped" ||
-      loop.state === "draining" ||
-      loop.drain ||
-      loop.resumeAfterRestart
-    ) {
-      const state = loop.state === "paused" ? "paused" : "idle";
-      this.data.saveLoop({ ...loop, state, drain: null, resumeAfterRestart: false });
-    }
-    this.soon(projectId);
-  }
 
   private writeDigest(project: Project, loop: FactoryLoop, day: string): Promise<FactoryDigest> {
     return writeDigest(this.ctx, this.deps.inbox, project, loop, day);

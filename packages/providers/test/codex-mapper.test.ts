@@ -227,6 +227,41 @@ describe("CodexEventMapper", () => {
     });
   });
 
+  it("charges nothing for the report Codex repeats when a thread is resumed or forked", () => {
+    const { events, feed } = setup();
+    const b = (inputTokens: number, outputTokens: number) => ({
+      totalTokens: inputTokens + outputTokens,
+      inputTokens,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      outputTokens,
+      reasoningOutputTokens: 0,
+    });
+    const report = (turnId: string, total: ReturnType<typeof b>, last: ReturnType<typeof b>) =>
+      feed("thread/tokenUsage/updated", {
+        turnId,
+        tokenUsage: { total, last, modelContextWindow: null },
+      });
+    // A new process on an old thread: the report is about a turn an earlier one ran, whose own
+    // figures stand (a forked session never ran it at all).
+    report("turn-before", b(9_000, 900), b(400, 40));
+    expect(events).toEqual([]);
+
+    feed("turn/started", { turn: turn("inProgress") });
+    report(TURN, b(9_100, 910), b(100, 10));
+    report(TURN, b(9_300, 930), b(200, 20));
+    // The process ends mid-turn: every finished response had been reported.
+    const usages = () => events.flatMap((e) => (e.type === "usage.updated" ? [e] : []));
+    expect(usages().map((e) => [e.turnId, e.usage.inputTokens, e.usage.outputTokens])).toEqual([
+      [TURN, 100, 10],
+      [TURN, 300, 30],
+    ]);
+    // Resumed again before the next turn: the same report, which is no news.
+    feed("turn/completed", { turn: turn("completed") });
+    report(TURN, b(9_300, 930), b(200, 20));
+    expect(usages()).toHaveLength(2);
+  });
+
   it("counts cache writes once, not again as uncached input", () => {
     // OpenAI's inputTokens includes cached reads and cache writes; each is billed at its own rate.
     const total = {

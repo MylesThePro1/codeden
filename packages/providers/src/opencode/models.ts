@@ -227,34 +227,14 @@ export function isFreeModelRef(models: readonly OcModel[], ref: OcModelRef): boo
   );
 }
 
-/** Why a Zen model can't run while the account's OpenCode Go subscription is active. */
-export const ZEN_WHILE_GO_ACTIVE =
-  "OpenCode Go is active on this account, so OpenCode Zen models can't run; use its OpenCode Go model";
-
 /** Why OpenCode doesn't offer a Go model. */
 export const GO_ON_PI = "OpenCode Go models run on Pi, which uses less memory";
 
-/**
- * What OpenCode offers: its Go models are left to Pi, and Zen is out while OpenCode refuses it.
- */
-export function offered(models: readonly ModelInfo[], goActive: boolean): ModelInfo[] {
-  return withGoActive(models, goActive).map((m) =>
+/** OpenCode Go models are left to Pi: offered here as unavailable, with the reason. */
+export function offered(models: readonly ModelInfo[]): ModelInfo[] {
+  return models.map((m) =>
     m.id.startsWith("opencode-go/") && !m.unavailable
       ? { ...m, unavailable: { reason: GO_ON_PI } }
-      : m,
-  );
-}
-
-/**
- * The list with every Zen (`opencode/`) model marked unavailable, once OpenCode has said its Go
- * subscription is active: OpenCode refuses each Zen call then, so offering one (or falling back
- * to one) only fails. Models already unavailable keep their own reason.
- */
-export function withGoActive(models: readonly ModelInfo[], goActive: boolean): ModelInfo[] {
-  if (!goActive) return [...models];
-  return models.map((m) =>
-    m.id.startsWith("opencode/") && !m.unavailable
-      ? { ...m, unavailable: { reason: ZEN_WHILE_GO_ACTIVE } }
       : m,
   );
 }

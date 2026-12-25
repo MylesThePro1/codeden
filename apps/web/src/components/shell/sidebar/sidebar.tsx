@@ -1,18 +1,18 @@
+import { SectionLabel } from "@/components/common/bits";
 import {
   Bot,
   ChartColumnBig,
   FolderPlus,
+  House,
   Inbox,
   ListChecks,
   PanelLeftClose,
-  Pin,
   Plus,
   RotateCcw,
   Search,
   Send,
   X,
 } from "lucide-react";
-import { Hotkey, SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -20,16 +20,22 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useT } from "@/lib/i18n";
 import { splitPinned } from "@/lib/project-order";
 import { useSnapshot } from "@/lib/queries";
+import { formatCombo, shortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
 import { Logo } from "../logo";
+import { PROJECTS_HEADING_ID } from "./archive-project-dialog";
+import { DenButton } from "./den-button";
 import { NavRow, rowBase } from "./nav-row";
 import { NewSessionAction } from "./new-session-action";
 import { SortableProjectGroup } from "./project-list";
 import { SidebarFooter } from "./sidebar-footer";
 
-/** Sessions appear under their project. The Inbox collects decisions across projects. */
+/**
+ * The way around: start a session, the places that span every project, then each project with its
+ * active sessions, and what is set up once at the foot.
+ */
 export function Sidebar({ width, onClose }: { width: number | string; onClose?: () => void }) {
   const t = useT();
   const { data, isPending, isError, error, refetch } = useSnapshot();
@@ -50,13 +56,14 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
       className="flex h-full shrink-0 flex-col bg-sidebar text-sidebar-foreground"
     >
       <div className="flex h-[var(--page-bar)] shrink-0 items-center gap-2 pr-2 pl-4">
-        <Logo className="size-[22px]" />
-        <span className="text-base font-semibold tracking-tight">CodeDen</span>
+        <Logo className="size-6" />
+        <span className="mr-auto text-[15px] font-semibold tracking-tight">CodeDen</span>
+        <DenButton />
         {onClose ? (
           <Button
             variant="ghost"
             size="icon-sm"
-            className="ml-auto text-muted-foreground"
+            className="text-muted-foreground"
             onClick={onClose}
             aria-label={t("nav.closeMenu")}
           >
@@ -68,7 +75,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="ml-auto text-muted-foreground"
+                className="text-muted-foreground"
                 onClick={toggleSidebar}
                 aria-label={t("nav.collapse")}
               >
@@ -80,26 +87,14 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         )}
       </div>
 
-      <div className="space-y-2 px-3 pb-2">
+      <div className="px-3 pb-2">
         <NewSessionAction />
-        <button
-          type="button"
-          onClick={() => openPalette(true)}
-          className="flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-background/40 px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors hover:border-input hover:text-foreground pointer-coarse:h-11"
-        >
-          <Search className="size-3.5" />
-          <span>{t("nav.search")}</span>
-          <Hotkey keys="Ctrl K" className="ml-auto" />
-        </button>
       </div>
 
-      <nav className="flex flex-col gap-px px-3">
+      <nav aria-label="Main" className="flex flex-col gap-px px-3">
         <NavRow href="/" link={{ to: "/" }}>
-          <span className="flex size-4 items-center justify-center rounded-[5px] bg-primary/15 text-primary">
-            <Bot className="size-3" />
-          </span>
-          <span className="flex-1 font-medium">{t("nav.orchestrator")}</span>
-          {orchestrator && <StatusDot status={orchestrator.status} />}
+          <House className="size-4 text-muted-foreground" />
+          <span className="flex-1">Home</span>
         </NavRow>
         <NavRow href="/control" link={{ to: "/control" }}>
           <Send className="size-4 text-muted-foreground" />
@@ -111,14 +106,19 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           {inbox.length > 0 && (
             <span
               className={cn(
-                "flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-3xs font-semibold tabular-nums",
-                urgent
-                  ? "bg-status-waiting/15 text-status-waiting"
-                  : "bg-sidebar-accent text-sidebar-foreground",
+                "text-xs tabular-nums",
+                urgent ? "font-semibold text-status-waiting" : "text-muted-foreground",
               )}
             >
               {inbox.length}
             </span>
+          )}
+        </NavRow>
+        <NavRow href="/orchestrator" link={{ to: "/orchestrator" }}>
+          <Bot className="size-4 text-muted-foreground" />
+          <span className="flex-1">{t("nav.orchestrator")}</span>
+          {orchestrator && ["running", "waiting"].includes(orchestrator.status) && (
+            <StatusDot status={orchestrator.status} />
           )}
         </NavRow>
         <NavRow href="/work-queue" link={{ to: "/work-queue" }}>
@@ -129,6 +129,13 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           <ChartColumnBig className="size-4 text-muted-foreground" />
           <span className="flex-1">{t("nav.usage")}</span>
         </NavRow>
+        <button type="button" onClick={() => openPalette(true)} className={rowBase}>
+          <Search className="size-4 text-muted-foreground" />
+          <span className="flex-1 text-left">{t("nav.searchShort")}</span>
+          <span className="text-xs text-muted-foreground pointer-coarse:hidden">
+            {formatCombo(shortcut("palette").combo)}
+          </span>
+        </button>
       </nav>
 
       {/*
@@ -138,9 +145,9 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
       */}
       <ScrollArea
         data-testid="sidebar-projects"
-        className="mt-3 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
+        className="mt-4 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
       >
-        <div className="flex min-w-0 flex-col gap-1 px-3 pb-3">
+        <div className="flex min-w-0 flex-col gap-0.5 px-3 pb-3">
           {!data && isPending && (
             <div
               role="status"
@@ -169,9 +176,8 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
             </div>
           )}
           {pinned.length > 0 && (
-            <section aria-label={t("nav.pinnedProjects")} className="flex flex-col gap-1">
-              <div className="flex h-7 items-center gap-1.5 pt-1 pl-2">
-                <Pin className="size-3 text-muted-foreground/70" />
+      <section aria-label={t("nav.pinnedProjects")} className="flex flex-col gap-0.5">
+              <div className="flex h-7 items-center pl-2.5">
                 <SectionLabel>{t("nav.pinned")}</SectionLabel>
               </div>
               <SortableProjectGroup
@@ -181,9 +187,15 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               />
             </section>
           )}
-          <section aria-label={t("nav.projects")} className="flex flex-col gap-1">
-            <div className={cn("flex h-7 items-center pl-2", pinned.length > 0 && "mt-2")}>
-              <SectionLabel>{t("nav.projects")}</SectionLabel>
+          <section aria-label={t("nav.projects")} className="flex flex-col gap-0.5">
+            <div className={cn("flex h-7 items-center pr-1 pl-2.5", pinned.length > 0 && "mt-3")}>
+              <h2
+                id={PROJECTS_HEADING_ID}
+                tabIndex={-1}
+                className="rounded-sm text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+              >
+                {t("nav.projects")}
+              </h2>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button

@@ -1,4 +1,5 @@
 import { type AppTestRun, AppTestRunRequest } from "@codeden/contracts";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
 
 /** One run as the agent reads it: the verdict, each step, and what to do with the screenshots. */
@@ -31,8 +32,9 @@ export const browserRunAppTest = defineTool({
   roles: ["agent"],
   scope: "session",
   input: AppTestRunRequest,
-  handler: async (input, { services, sessionId }) => {
-    const run = await services.appTest.run(sessionId, input);
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
+    const run = await services.appTest.run(sessionId, input, await browserAgent(ctx));
     return describeAppTestRun(run);
   },
 });

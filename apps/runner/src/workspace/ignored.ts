@@ -153,7 +153,9 @@ export function disposable(entry: string, patterns: readonly string[]): boolean 
     const raw = disposablePattern(pattern);
     const glob = raw.endsWith("/") ? `${raw}**` : raw;
     if (matchesGlob(path, glob)) return true;
-    return directory && glob.endsWith("/**") && matchesGlob(path, glob.slice(0, -3));
+    // A child is tested, not the bare name: `cache` alone would match at any depth, so
+    // `cache/**` would also excuse `src/data/cache/`.
+    return directory && glob.endsWith("/**") && matchesGlob(`${path}/_`, glob);
   });
 }
 

@@ -4,6 +4,7 @@ import { availableParallelism } from "node:os";
 import { createInterface } from "node:readline";
 import { adaptiveStartBudgetMs, StartLatencyWindow, startTimeoutDetail } from "@codeden/contracts";
 import { agentEnv } from "../util/agent-env";
+import type { AgentProcesses } from "../util/agent-process";
 import { killTree, type ResolvedCommand, spawnResolved } from "../util/exec";
 import { OpenCodeClient } from "./client";
 import { HIDDEN_ENV_VARS } from "./plugin";
@@ -83,6 +84,8 @@ export interface OpenCodeServerOptions {
   onStartAttempt?: (attempt: OpenCodeStartAttempt) => void;
   /** Timeout of each HTTP request (prompts return as soon as they are queued). */
   requestTimeoutMs?: number;
+  /** Where the process is followed from its start. */
+  processes?: AgentProcesses | undefined;
 }
 
 /**
@@ -111,6 +114,11 @@ export class OpenCodeServer {
     });
   }
 
+  /** The server process's id. */
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+
   /** Spawn the server and wait for its URL. Rejects (and stops the process) on failure. */
   static async start(exe: ResolvedCommand, opts: OpenCodeServerOptions): Promise<OpenCodeServer> {
     const password = randomBytes(24).toString("base64url");
@@ -129,6 +137,7 @@ export class OpenCodeServer {
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
+    opts.processes?.watch(child);
     child.stdin?.on("error", () => {});
     const began = Date.now();
     const explicit = opts.startTimeoutMs !== undefined || opts.startRetryTimeoutMs !== undefined;
@@ -163,10 +172,6 @@ export class OpenCodeServer {
     return this.exitedFlag;
   }
 
-  get pid(): number | undefined {
-    return this.child.pid;
-  }
-
   /** Called once when the process exits (crash or `close()`). Returns unsubscribe. */
   onExit(listener: (code: number | null, stderrTail: string) => void): () => void {
     this.exitListeners.add(listener);
@@ -177,9 +182,9 @@ export class OpenCodeServer {
    * Stop the server: close stdin (it exits within ~50 ms), then kill the process tree (the
    * user's MCP servers run as its children) if it lingers. Resolves once it has exited.
    */
-  close(): Promise<void> {
+  close(killAfterMs?: number): Promise<void> {
     if (this.exitedFlag) return Promise.resolve();
-    return stop(this.child);
+    return stop(this.child, killAfterMs);
   }
 
   private handleExit(code: number | null): void {
@@ -195,11 +200,11 @@ export class OpenCodeServer {
   }
 }
 
-function stop(child: ChildProcess): Promise<void> {
+function stop(child: ChildProcess, killAfterMs = 1_500): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
-    setTimeout(resolve, 5000).unref();
+    setTimeout(resolve, killAfterMs + 3_500).unref();
   });
   try {
     child.stdin?.end();
@@ -208,7 +213,7 @@ function stop(child: ChildProcess): Promise<void> {
   }
   setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) killTree(child);
-  }, 1500).unref();
+  }, killAfterMs).unref();
   return exited;
 }
 
