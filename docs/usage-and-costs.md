@@ -91,3 +91,5 @@ Budgets are alerts; they don't stop work. To hard-stop autonomous work on spend,
 ## API
 
 The local API (install token as a bearer token) exposes the same data: `GET /api/usage/report?from=YYYY-MM-DD&to=YYYY-MM-DD` (optional `projectId`, `provider`, `model`, `role`), `GET /api/usage/export.csv`, `GET /api/usage/limits`, `GET /api/usage/budgets`, and `GET` / `PUT /api/usage/settings`.
+
+`GET /api/diagnostics` is a read-only counts read-model: sessions per provider, and tool-call latency percentiles (p50, p90, p95) computed only from calls that report a duration, beside the sampled and total call counts and their coverage.

@@ -58,7 +58,7 @@ The first screen checks, in parallel:
 - **GitHub CLI:** installed and signed in.
 - **git:** installed, with your identity set.
 - **Browser:** an installed Edge or Chrome.
-- **Node.js:** version 24 or newer.
+- **Node.js:** version 24.5.0 or newer (the first 24.x with hybrid post-quantum TLS key exchange).
 
 Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `agy login`, `grok login`, `kiro-cli login`, `pi auth login`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy CodeDen found, by its full path.
 

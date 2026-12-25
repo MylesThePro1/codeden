@@ -21,6 +21,7 @@ import { BrowserService } from "./browser/browser-service";
 import { type ChatBridgeOptions, ChatBridgeService } from "./chat-bridge/chat-bridge-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
+import { DiagnosticsService } from "./diagnostics/diagnostics-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
@@ -244,6 +245,8 @@ export interface AppServices {
   systemUsage: SystemUsageSampler;
   /** Bounded graphics-adapter probes for Settings → Hardware and `codeden doctor`. */
   gpu: GpuProbeService;
+  /** Read-only counts and tool latency for `/api/diagnostics`. */
+  diagnostics: DiagnosticsService;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -525,6 +528,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const systemUsage = new SystemUsageSampler();
   // Detection only: the GPU probe never installs a driver or a runtime.
   const gpu = new GpuProbeService({ exec });
+  const diagnostics = new DiagnosticsService(opts.db);
   const turnLimit = new SharedTurnLimit({
     repo: sessionRepo,
     settings: opts.settings,
@@ -668,6 +672,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     activeIntervalMs: opts.github?.activeIntervalMs,
     log: opts.log,
   });
+  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -682,6 +687,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    azure,
     settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
@@ -715,7 +721,6 @@ export function createServices(opts: ServicesOptions): AppServices {
     projects,
     github: github.data,
   });
-  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
   const gitlab = new GitLabService({
     glab: new Glab({ exec }),
@@ -877,7 +882,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
-  const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
+  const previews = new FactoryPreviews(
+    projects,
+    new Checkout(opts.paths.home, exec),
+    () => opts.settings.get().factory,
+  );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
     placement: (project, id, trusted) =>
@@ -1014,6 +1023,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     turnLimit,
     systemUsage,
     gpu,
+    diagnostics,
     queue,
     lifecycle,
     recovery: new SessionRecovery({

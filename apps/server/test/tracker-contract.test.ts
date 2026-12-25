@@ -6,7 +6,7 @@ import { describeTrackerContract } from "./support/tracker-contract";
 // The shared conformance suite (#180): a second tracker backend runs it unchanged.
 describeTrackerContract("GitHub adapter", async () => {
   const env = createGithubEnv();
-  const tracker = env.service.trackers.forProjectId(env.githubProject.id);
+  const tracker = await env.service.trackers.forProjectId(env.githubProject.id);
   if (!tracker) throw new Error("the GitHub project has no tracker");
   return {
     env: {

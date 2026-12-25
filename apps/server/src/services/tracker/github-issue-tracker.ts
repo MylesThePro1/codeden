@@ -1,5 +1,4 @@
 import {
-  type GithubIssue,
   type IssueTracker,
   noTrackerCapabilities,
   type TrackerAuthor,
@@ -12,6 +11,7 @@ import {
 import type { GithubService } from "../github/github-service";
 import { authorAssociation, closingIssueNumbers } from "../github/graphql";
 import { commenters } from "../github/issue-reads";
+import { toTrackerIssue } from "./issue-shape";
 
 /**
  * The `IssueTracker` adapter over GitHub Issues (#180, mirroring upstream #720): every call
@@ -65,13 +65,13 @@ export class GithubIssueTracker implements IssueTracker {
     opts: { state?: "open" | "closed" | "all"; labels?: string[]; limit?: number } = {},
   ): Promise<TrackerIssue[]> {
     const issues = await this.github.listIssues(this.projectId, opts);
-    return issues.map(toTrackerIssue);
+    return issues.map((issue) => toTrackerIssue(issue, "github"));
   }
 
   async getIssue(number: number): Promise<TrackerIssueDetails> {
     const issue = await this.github.getIssue(this.projectId, number);
     return {
-      ...toTrackerIssue(issue),
+      ...toTrackerIssue(issue, "github"),
       recentComments: issue.recentComments.map((c) => ({
         id: c.id,
         author: c.author,
@@ -133,28 +133,4 @@ export class GithubIssueTracker implements IssueTracker {
 /** GitHub's key for an issue: `#12`. */
 function keyOf(number: number): string {
   return `#${number}`;
-}
-
-/** The GitHub projection as the tracker-neutral issue shape. */
-function toTrackerIssue(issue: GithubIssue): TrackerIssue {
-  return {
-    projectId: issue.projectId,
-    tracker: "github",
-    // GitHub's database id isn't in the projection; the key (`#12`) identifies it here.
-    externalId: null,
-    key: keyOf(issue.number),
-    number: issue.number,
-    title: issue.title,
-    state: issue.state,
-    url: issue.url,
-    labels: issue.labels,
-    author: issue.author,
-    body: issue.body,
-    comments: issue.comments,
-    createdAt: issue.createdAt,
-    updatedAt: issue.updatedAt,
-    closedAt: issue.closedAt,
-    stateReason: issue.stateReason ?? null,
-    sessionIds: issue.sessionIds,
-  };
 }

@@ -31,6 +31,7 @@ import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
 import { chatBridgeRoutes } from "./chat-bridge";
 import { controlRoutes } from "./control";
+import { diagnosticsRoutes } from "./diagnostics";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { forgeRoutes } from "./forges";
@@ -163,6 +164,7 @@ export function createApi(ctx: ApiContext) {
       .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage, s.gpu))
       .route("/toolchain", toolchainRoutes(s))
+      .route("/diagnostics", diagnosticsRoutes(s))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())
@@ -187,6 +189,18 @@ export function createApi(ctx: ApiContext) {
             Array.isArray(patch.worktrees))
         )
           throw badRequest("Expected worktree settings.");
+        if (isRemoteRequest(c) && patch.factory && typeof patch.factory === "object") {
+          const current = s.settings.get().factory;
+          for (const key of ["appPreview", "checkoutFollows"] as const) {
+            if (
+              key in patch.factory &&
+              JSON.stringify(patch.factory[key]) !== JSON.stringify(current[key])
+            )
+              throw forbidden(
+                "Manage the factory preview and checkout settings on the computer running CodeDen.",
+              );
+          }
+        }
         if (isRemoteRequest(c) && patch.worktrees) {
           const current = s.settings.get().worktrees;
           for (const key of [

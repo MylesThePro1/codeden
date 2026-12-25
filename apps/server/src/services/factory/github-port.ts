@@ -268,8 +268,8 @@ export class GithubFactoryPort implements FactoryGithub {
   ) {}
 
   /** The project's tracker; issue writes fail loudly when it has none, as GitHub did. */
-  private trackerFor(projectId: string): IssueTracker {
-    const tracker = this.trackers.forProjectId(projectId);
+  private async trackerFor(projectId: string): Promise<IssueTracker> {
+    const tracker = await this.trackers.forProjectId(projectId);
     if (!tracker) throw conflict("This project has no issue tracker", "no_issue_tracker");
     return tracker;
   }
@@ -286,16 +286,16 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async issueAuthor(projectId: string, number: number): Promise<IssueAuthor> {
-    const author = await this.trackerFor(projectId).issueAuthor(number);
+    const tracker = await this.trackerFor(projectId);
+    const author = await tracker.issueAuthor(number);
     return { login: author.login, association: author.association ?? "none" };
   }
 
-  commenters(projectId: string, number: number, opts: { pr: boolean }): Promise<Commenter[]> {
-    const tracker = this.trackers.forProjectId(projectId);
-    if (!tracker) return Promise.resolve([]);
-    return tracker
-      .commenters(number, opts)
-      .then((list) => list.map((c) => ({ login: c.login, association: c.association ?? "none" })));
+  async commenters(projectId: string, number: number, opts: { pr: boolean }): Promise<Commenter[]> {
+    const tracker = await this.trackers.forProjectId(projectId);
+    if (!tracker) return [];
+    const list = await tracker.commenters(number, opts);
+    return list.map((c) => ({ login: c.login, association: c.association ?? "none" }));
   }
 
   isGithubProject(projectId: string): boolean {
@@ -308,7 +308,8 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async createIssue(projectId: string, req: { title: string; body: string; labels: string[] }) {
-    const ref = await this.trackerFor(projectId).createIssue(req);
+    const tracker = await this.trackerFor(projectId);
+    const ref = await tracker.createIssue(req);
     if (ref.number === null) {
       throw new Error(`The issue tracker returned no issue number for ${ref.key}`);
     }
@@ -316,15 +317,18 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async labelIssue(projectId: string, number: number, labels: string[]): Promise<void> {
-    await this.trackerFor(projectId).setLabels(number, { add: labels, remove: [] });
+    const tracker = await this.trackerFor(projectId);
+    await tracker.setLabels(number, { add: labels, remove: [] });
   }
 
   async unlabelIssue(projectId: string, number: number, labels: string[]): Promise<void> {
-    await this.trackerFor(projectId).setLabels(number, { add: [], remove: labels });
+    const tracker = await this.trackerFor(projectId);
+    await tracker.setLabels(number, { add: [], remove: labels });
   }
 
   async comment(projectId: string, number: number, body: string): Promise<void> {
-    await this.trackerFor(projectId).comment(number, body);
+    const tracker = await this.trackerFor(projectId);
+    await tracker.comment(number, body);
   }
 
   async labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]> {
@@ -332,7 +336,8 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   async closeIssue(projectId: string, number: number): Promise<void> {
-    await this.request(() => this.trackerFor(projectId).setStatus(number, "completed"));
+    const tracker = await this.trackerFor(projectId);
+    await this.request(() => tracker.setStatus(number, "completed"));
   }
 
   openIssues(projectId: string): GithubIssue[] {

@@ -72,6 +72,24 @@ const call = async (method: string, path: string, body?: unknown) => {
 };
 
 describe("api routes", () => {
+  it("serves the read-only diagnostics report", async () => {
+    const res = await call("GET", "/diagnostics");
+    expect(res.status).toBe(200);
+    const body = res.json() as {
+      sessionsByProvider: unknown[];
+      toolLatency: Record<string, unknown>;
+    };
+    expect(Array.isArray(body.sessionsByProvider)).toBe(true);
+    expect(body.toolLatency).toMatchObject({
+      sampledCalls: 0,
+      totalCalls: 0,
+      coverage: 0,
+      p50Ms: null,
+      p90Ms: null,
+      p95Ms: null,
+    });
+  });
+
   it("validates bodies and maps service errors", async () => {
     const bad = await call("POST", "/sessions", { projectId: 5 });
     expect(bad.status).toBe(400);
