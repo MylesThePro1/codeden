@@ -15,7 +15,10 @@ import { LABELS } from "./labels";
 export type GuideAct =
   | { do: "answer"; answer: TutorialAnswer }
   /** Opens something beside the question, which stays open. */
-  | { do: "open"; what: "app" | "fix" | "panel" | "settings" | "full_app" | { url: string } }
+  | {
+      do: "open";
+      what: "app" | "agents" | "fix" | "panel" | "settings" | "full_app" | { url: string };
+    }
   /** Starts the factory again, as the Den's own control does. */
   | { do: "resume" }
   /** Ends the tutorial, then says this to the orchestrator as the person's own words. */
@@ -87,11 +90,21 @@ export function settingsQuestion(t: Tutorial): GuideQuestion {
 /** The end of a path, which is enough to find it: "codeden-projects\\little-list". */
 export const placeOf = (path: string) => path.match(/[^\\/]+[\\/][^\\/]+$/)?.[0] ?? path;
 
+/** Who builds and who checks, as the settings are now. */
+function crewLine({ offer: { crew, agents } }: Tutorial): string {
+  if (!crew) {
+    const who = agents.length > 0 ? list(agents) : "Your own coding agent";
+    return `${who} ${agents.length > 1 ? "improve it" : "improves it"}`;
+  }
+  const { builder, reviewer } = crew;
+  return reviewer && reviewer !== builder
+    ? `${builder} builds the changes and ${reviewer} checks them`
+    : `${builder} builds the changes and checks them in a session of its own`;
+}
+
 /** Exactly what the yes is to, before anything exists, in as few words as say it. */
 export function offerQuestion(t: Tutorial): GuideQuestion {
   const { offer } = t;
-  const who = offer.agents.length > 0 ? list(offer.agents) : "Your own coding agent";
-  const improve = offer.agents.length > 1 ? "improve it" : "improves it";
   const { unpriced } = offer;
   // Only said to someone it is about.
   const counted =
@@ -101,10 +114,11 @@ export function offerQuestion(t: Tutorial): GuideQuestion {
   return {
     text: [
       "Shall we build your first factory? A factory is an app with coding agents behind it: you ask for a change, and they plan it, build it and check it.",
-      `Ours is a small to-do app on this computer, in ${placeOf(offer.folder)}, with a private repository on your GitHub. ${who} ${improve}, and what passes review merges by itself. After ${offered(t)} in a day it starts nothing new; finishing what is under way can cost up to about ${usd(offer.overUsd)} more. ${counted}It takes about ${offer.minutes} to ${offer.minutesUpTo} minutes. Nothing exists until you say yes.`,
+      `Ours is a small to-do app on this computer, in ${placeOf(offer.folder)}, with a private repository on your GitHub. ${crewLine(t)}, and what passes review merges by itself. After ${offered(t)} in a day it starts nothing new; finishing what is under way can cost up to about ${usd(offer.overUsd)} more. ${counted}It takes about ${offer.minutes} to ${offer.minutesUpTo} minutes. Nothing exists until you say yes.`,
     ].join("\n\n"),
     options: [
       answer("agree", LABELS.agree, { do: "agree" }, { primary: true }),
+      { id: "agents", label: "Choose the agents", act: { do: "open", what: "agents" } },
       answer("decline", LABELS.decline, { do: "decline" }),
     ],
   };

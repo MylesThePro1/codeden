@@ -345,6 +345,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    ready: () => {
+      // The checks are about this computer: they say nothing about a remote runner's agents.
+      if (opts.settings.get().worktrees.remoteOnly !== "off") return null;
+      const checks = setup.lastStatus?.checks;
+      return checks
+        ? new Set(
+            checks
+              .filter((c) => c.installed && c.loggedIn && c.fix?.kind !== "upgrade")
+              .map((c) => c.id),
+          )
+        : null;
+    },
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,

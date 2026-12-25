@@ -6,7 +6,7 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { builderWanted, chooseAgent } from "./agent-choice";
+import { builderFor, chooseAgent } from "./agent-choice";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
@@ -309,7 +309,7 @@ async function startBuilder(
   const choice = chooseAgent(
     ctx,
     project,
-    builderWanted(item, loop.tuning),
+    builderFor(ctx, project, item, loop.tuning),
     "build",
     item.trust === "trusted" && !!item.issue,
   );

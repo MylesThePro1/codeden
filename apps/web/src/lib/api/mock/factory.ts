@@ -503,7 +503,8 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
     async killSwitch(scope, on, opts = {}) {
       if (scope === "global") {
         if (on && opts.mode === "drain") throw new Error("Draining is per project");
-        const settings = { ...world.snapshot.settings, factory: { killSwitch: on } };
+        const now = world.snapshot.settings;
+        const settings = { ...now, factory: { ...now.factory, killSwitch: on } };
         world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
         world.factory.clear();
         return { on, stoppedSessions: [], draining: false, inFlight: 0, stillRunning: [] };

@@ -59,8 +59,8 @@ function inFlightFacts(ctx: FactoryContext, projectId: string): InFlightFacts {
 /**
  * Whether an item is still in flight: moving through its pipeline (not waiting for a person to
  * merge it or approve its spec), or failed for a reason outside its code while the loop still puts it back by
- * itself, unless that waits on a provider that can't take work (signed out, at its usage limit),
- * which never holds a drain, as it never holds the work-in-progress limit. `queued`: a drain's
+ * itself; unless it, or its review, waits on a provider that can't take work (signed out, at its
+ * usage limit), which never holds a drain, as it never holds the work-in-progress limit. `queued`: a drain's
  * item back in the queue (its builder gone, or rebuilt) is in flight too.
  */
 function stillInFlight(
@@ -73,7 +73,11 @@ function stillInFlight(
   if (item.stage === "building" && specPending(item)) return false;
   // A revert whose CI on the default branch never reported: the user was asked to look.
   if (unverifiedRevert(item)) return false;
-  if (MOVING.includes(item.stage)) return !waitsForPersonsMerge(item, facts.limits);
+  if (MOVING.includes(item.stage))
+    return (
+      !waitsForPersonsMerge(item, facts.limits) &&
+      (item.stage !== "verifying" || awaitedProvider(ctx, item, facts.available) === undefined)
+    );
   // A held one (`hold.ts`) stays parked, so it never holds the drain up.
   if (item.stage === "backlog") return queued && !itemHeld(ctx, item);
   if (item.stage !== "failed" || !recoverable(item)) return false;

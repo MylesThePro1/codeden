@@ -1,10 +1,12 @@
-import type { SetupCommand, TutorialProblem } from "@codeden/contracts";
+import type { SetupCommand, TutorialOffer, TutorialProblem } from "@codeden/contracts";
 import type { Exec } from "../../exec";
 import type { GithubService } from "../../github/github-service";
 import type { SetupService } from "../../setup/setup-service";
 import type { UsageService } from "../../usage/usage-service";
+import type { FactoryContext } from "../context";
 import type { FactoryService } from "../factory-service";
 import { gitLine } from "../setup-git";
+import { workerName, workersOf } from "../who-works";
 import { problem } from "./machine";
 
 /**
@@ -25,17 +27,23 @@ export interface ReadinessDeps {
 }
 
 /**
- * The person's own agents that can work now, by name, and those among them that no price is known
- * for: a budget in dollars alone wouldn't hold them.
+ * The person's own agents that can work now, by name, who of them would do what, and those among
+ * them that no price is known for: a budget in dollars alone wouldn't hold them.
  */
 export async function readyAgents(
   { factory }: Pick<ReadinessDeps, "factory">,
   usage: Pick<UsageService, "settingsResponse">,
-): Promise<{ agents: string[]; unpriced: string[] }> {
+  ctx: FactoryContext,
+): Promise<Pick<TutorialOffer, "agents" | "unpriced" | "crew">> {
   const ready = (await factory.providerChoices()).filter((c) => c.runnable);
   const { settings, bundledPrices } = usage.settingsResponse();
   const priced = new Set([...settings.prices, ...bundledPrices].map((p) => p.provider));
+  const { builds, reviewer, scout } = workersOf(ctx, null);
+  const builder = workerName(ctx, builds[0]);
   return {
+    crew: builder
+      ? { builder, reviewer: workerName(ctx, reviewer), scout: workerName(ctx, scout) }
+      : null,
     agents: ready.map((c) => c.name),
     unpriced: ready.filter((c) => !priced.has(c.id)).map((c) => c.name),
   };

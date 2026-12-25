@@ -1,5 +1,6 @@
 import { AgentEvent } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
+import { resetInMessage } from "../src/codex/errors";
 import { mapThreadItem } from "../src/codex/items";
 import { CodexEventMapper } from "../src/codex/mapper";
 import type { ServerNotification } from "../src/codex/protocol";
@@ -330,6 +331,28 @@ describe("CodexEventMapper", () => {
       type: "turn.failed",
       error: { message: "Boom", detail: "x" },
     });
+  });
+
+  it("tells a usage limit, and when it lifts by Codex's own words", () => {
+    const { events, feed } = setup();
+    feed("turn/started", { turn: turn("inProgress") });
+    feed("turn/completed", {
+      turn: turn("failed", {
+        message:
+          "You’ve hit your usage limit. Try again later or try again at Dec 26th, 2026 11:59 PM.",
+        codexErrorInfo: "usageLimitExceeded",
+        additionalDetails: null,
+        misalignment: null,
+      }),
+    });
+    const retryAt = new Date(2026, 11, 26, 23, 59).toISOString();
+    expect(events.at(-1)).toMatchObject({ error: { kind: "usage_limit", retryAt } });
+    const now = new Date(2026, 11, 25, 15, 0);
+    const at = (said: string) => resetInMessage(`try again at ${said}.`, now);
+    expect(at("3:45 PM")).toBe(new Date(2026, 11, 25, 15, 45).toISOString());
+    // Codex drops the seconds: a time just over isn't tomorrow's.
+    expect(at("3:00 PM")).toBe(new Date(2026, 11, 25, 15, 1).toISOString());
+    expect(at("some time")).toBeUndefined();
   });
 
   it("reports a root turn Codex ended as its own fork point, never one CodeDen closed", () => {

@@ -265,6 +265,14 @@ export const Settings = z.object({
     .object({
       /** Stops every project's factory loop and all factory sessions. */
       killSwitch: z.boolean().default(false),
+      /**
+       * Who writes docs, who reviews and who scouts in factories that leave it on Automatic
+       * (`FactoryTuning.docsBuilderProvider`, `reviewerProvider`, `scoutProvider`). `auto`: docs
+       * and reviews by the builder's agent, a scout on the project's. Builders have the default of agent sessions (`providers.agent`).
+       */
+      docs: RoleDefaults.prefault({}),
+      reviewer: RoleDefaults.prefault({}),
+      scout: RoleDefaults.prefault({}),
     })
     .prefault({}),
   /** Policy v2 applies to existing installations as well as new work. */

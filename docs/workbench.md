@@ -110,7 +110,7 @@ The new session's header shows **Handed off from …** with a link back, and **D
 
 ## Review with another agent
 
-Want a second opinion before you merge? Have another agent review a session's changes, read-only and usually on another provider, the way the software factory reviews its own work. Open the session's **⋯** menu and choose **Review with another agent…**, use **Review this session with another agent…** in the command palette (**Ctrl/Cmd+K**), or click **Review with another agent** under the pull request in the **GitHub** panel.
+Want a second opinion before you merge? Have another agent review a session's changes, read-only and usually on another provider when you have one. Open the session's **⋯** menu and choose **Review with another agent…**, use **Review this session with another agent…** in the command palette (**Ctrl/Cmd+K**), or click **Review with another agent** under the pull request in the **GitHub** panel.
 
 In the dialog, pick the reviewer's provider, model and effort (it starts on another provider that is signed in, when there is one), and optionally say what it should focus on ("The migration and its rollback"). Then choose **Start review on …**. CodeDen starts a new session in the same project:
 

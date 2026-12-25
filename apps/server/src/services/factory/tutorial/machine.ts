@@ -80,6 +80,8 @@ export interface ChangeFacts {
   reason: string | null;
   /** Why no agent can start on it now. */
   waiting: string | null;
+  /** What went wrong outside the change, while the factory tries again by itself. */
+  retrying: string | null;
 }
 
 export interface ScoutFacts {
@@ -182,9 +184,14 @@ const STICKS: ReadonlySet<TutorialProblem["kind"]> = new Set(["setup", "issue", 
 /** Steps in which things go on without the person; in the others the tutorial waits for them. */
 const GOES_ON: ReadonlySet<TutorialStep> = new Set(["switch_on", "change", "scout"]);
 
+/** What needs nobody: the factory carries on as soon as it can. */
+const GOES_ON_BY_ITSELF: ReadonlySet<TutorialProblem["kind"]> = new Set(["waiting", "retrying"]);
+
 /** Whether a step is under way: with something in the way, it goes on once they are back. */
 export const isUnderWay = (t: Tutorial): boolean =>
-  t.status === "active" && GOES_ON.has(t.step) && (!t.problem || t.problem.kind === "waiting");
+  t.status === "active" &&
+  GOES_ON.has(t.step) &&
+  (!t.problem || GOES_ON_BY_ITSELF.has(t.problem.kind));
 
 /** Steps the project's factory works in: from here on its state matters. */
 const RUNNING: ReadonlySet<TutorialStep> = new Set([
@@ -316,7 +323,10 @@ function changeProblem(facts: Facts, work: ChangeFacts, now: Date): TutorialProb
     return app?.running && isLate ? problem("app_behind", app.lag) : null;
   }
   if (work.stage === "stopped") return problem("work", work.reason);
-  return heldUp(facts) ?? (work.waiting ? problem("waiting", work.waiting) : null);
+  const held = heldUp(facts);
+  if (held) return held;
+  if (work.retrying) return problem("retrying", work.retrying);
+  return work.waiting ? problem("waiting", work.waiting) : null;
 }
 
 /** Only the Den's stop takes their own factories with it. */

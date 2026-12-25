@@ -92,6 +92,8 @@ export interface SessionServiceDeps extends RunnerDeps {
    * hasn't reached it yet (#425). Without it, starts trust the record as it is.
    */
   projectChecks?: Pick<ProjectRedetector, "current">;
+  /** The providers the last setup check found installed and signed in; null before the first. */
+  ready?: () => ReadonlySet<string> | null;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -937,9 +939,12 @@ export class SessionService {
     if (configured) return configured;
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
-    const auto = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).find(
+    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).filter(
       (id) => !disabled.includes(id),
     );
+    // One that can work, over the first by name. With none, its error says what is missing.
+    const ready = this.deps.ready?.();
+    const auto = order.find((id) => ready?.has(id)) ?? order[0];
     if (auto) return auto;
     throw badRequest(
       "Every provider is turned off in Settings → Providers. Turn one on to start a session.",
@@ -984,7 +989,9 @@ export class SessionService {
             speed: project.defaultSpeed,
           }
         : settings.providers[req.role];
-    const defaults = roleModelDefaults(preset, provider, this.provider(provider));
+    const defaults = req.providerDefaults
+      ? { model: null, effort: null }
+      : roleModelDefaults(preset, provider, this.provider(provider));
     const autonomy = allowedLevel(
       req.autonomy ?? project?.autonomy ?? settings.autonomy.default,
       req,

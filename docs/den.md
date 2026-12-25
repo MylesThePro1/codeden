@@ -99,9 +99,11 @@ First it tells you exactly what it will make, and nothing exists until you say y
 
 - a small to-do app in a new folder on your computer,
 - a private repository for it on your GitHub, which you confirm separately,
-- a software factory on that repository, run by your own coding agents, which merges what passes review by itself, with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
+- a software factory on that repository, run by your own coding agents, which merges what passes review by itself. It names who builds and who reviews; **Choose the agents** lets you pick another agent or model for each job, for all your projects. The factory works with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
 
 If something is missing, such as a GitHub sign-in, it helps you with that first.
+
+If your agent reaches its usage limit on the way, the Den says until when, and the tutorial goes on by itself after that. If you chose another agent for reviews and only that one is out, the agent that built the change reviews it.
 
 Then you ask for one small change in your own words, such as "Make it green". You see it become an issue, get planned, built and reviewed, and merge. Then you look at it in your running app. Until here you have a software factory, which builds what you ask for. Next you switch it to a dark factory in the settings, or skip that part. A dark factory has a scout, which compares the app with its vision and finds something to improve by itself. You stop the factory and start it again, and see how to get to the full app and back.
 

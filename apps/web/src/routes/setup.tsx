@@ -6,7 +6,16 @@ import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { saveDen } from "@/components/den/welcome/save";
 import { FirstView } from "@/components/on-demand";
+import {
+  AgentRows,
+  choicesOf,
+  forAll,
+  isAllAutomatic,
+  type JobChoices,
+  toSettings,
+} from "@/components/settings/agent-defaults";
 import { useSettings } from "@/components/settings/settings-ui";
+import { useSuggestedAgent } from "@/components/settings/suggested-agent";
 import { ProjectSourcePicker } from "@/components/setup/add-project-dialog";
 import { SetupChecklist, useSetupStatus } from "@/components/setup/checklist";
 import { useClaudeSdkStatus, useInstallClaudeSdk } from "@/components/setup/claude-support";
@@ -20,9 +29,11 @@ import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { stt, tts } from "@/lib/voice/engines";
 
-const STEPS = ["Your agents", "Voice and notifications", "First project", "First view"];
-const PROJECT = 2;
-const VIEW = 3;
+const STEPS = ["Your agents", "Who does what", "Extras", "First project", "First view"];
+const JOBS = 1;
+const EXTRAS = 2;
+const PROJECT = 3;
+const VIEW = 4;
 
 function Extras() {
   const { settings, update } = useSettings();
@@ -92,8 +103,25 @@ export function SetupPage() {
   useEffect(() => {
     if (!waitingForSdk || sdk?.state === "installing") return;
     setWaitingForSdk(false);
-    if (sdk?.state === "ready") setStep(1);
+    if (sdk?.state === "ready") setStep(JOBS);
   }, [waitingForSdk, sdk?.state]);
+  const { settings, update } = useSettings();
+  const suggested = useSuggestedAgent();
+  /** What the person picked here themselves; it counts once they continue. */
+  const [picked, setPicked] = useState<Partial<JobChoices>>({});
+  const saved = choicesOf(settings);
+  // Nobody chose yet. Later, Automatic for everything is somebody's choice.
+  const isOpen = isAllAutomatic(saved) && !settings.setup.completed;
+  const choices: JobChoices = {
+    ...saved,
+    ...(isOpen && suggested ? forAll(suggested.choice) : {}),
+    ...picked,
+  };
+  const save = (chosen: Partial<JobChoices>) => {
+    if (Object.keys(chosen).length > 0) update(toSettings(chosen));
+  };
+  // With nothing to suggest they choose, once at least: Automatic is a choice as well.
+  const mustPick = isOpen && !suggested && Object.keys(picked).length === 0;
   const next = async () => {
     if (
       step === 0 &&
@@ -101,15 +129,16 @@ export function SetupPage() {
       (sdk?.state === "missing" || sdk?.state === "installing")
     ) {
       const started = sdk.state === "missing" ? await installSdk() : sdk;
-      if (started?.state === "ready") setStep(1);
+      if (started?.state === "ready") setStep(JOBS);
       else if (started?.state === "installing") setWaitingForSdk(true);
       return;
     }
+    if (step === JOBS) save(isOpen && suggested ? choices : picked);
     setStep(step + 1);
   };
   const [projectId, setProjectId] = useState<string | null>(null);
   /** Setup is done as soon as nothing is left that it needs; the last step only asks for a taste. */
-  const complete = async () => {
+  const complete = async (chosen: Partial<JobChoices> = {}) => {
     const completedAt = new Date().toISOString();
     // Mirror it right away so "/" doesn't bounce back here while the server catches up.
     queryClient.setQueryData<Snapshot>(snapshotKey, (s) =>
@@ -119,7 +148,11 @@ export function SetupPage() {
       await client.completeSetup();
       // `/setup/complete` saves without a live event; the settings PATCH broadcasts
       // `settings.updated`, so every open tab (and a later snapshot) agrees.
-      const settings = await client.updateSettings({ setup: { completed: true, completedAt } });
+      // What was picked goes with it: a save of its own could still say setup isn't done.
+      const settings = await client.updateSettings({
+        ...toSettings(chosen),
+        setup: { completed: true, completedAt },
+      });
       queryClient.setQueryData<Snapshot>(snapshotKey, (s) => (s ? { ...s, settings } : s));
     } catch (error) {
       toast.error("Setup wasn't saved", {
@@ -138,7 +171,7 @@ export function SetupPage() {
       projectId ? { to: "/projects/$projectId/new", params: { projectId } } : { to: "/" },
     );
   const skip = () => {
-    if (step < VIEW) void complete();
+    if (step < VIEW) void complete(step === JOBS ? picked : {});
     openApp();
   };
   const choose = (home: HomeView) => {
@@ -162,6 +195,9 @@ export function SetupPage() {
       : agents > 0
         ? `${agents === 1 ? "One coding agent is" : `${agents} coding agents are`} ready to use. Nothing to type.`
         : "Sign in to one coding agent and you're ready.",
+    isOpen && suggested
+      ? `We suggest ${suggested.name} for every job, since you have it set up. Change what you like, now or later in Settings.`
+      : "Pick an agent and a model. One can do every job, or you choose for each. You can change this later in Settings.",
     "Optional extras. You can change all of these later in Settings.",
     "Pick a folder with your code, or clone a repository.",
     "Two views of the same work. Pick the one that opens first.",
@@ -204,7 +240,7 @@ export function SetupPage() {
                   type="button"
                   onClick={() => i <= step && setStep(i)}
                   className={cn(
-                    "flex items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs transition-colors",
+                    "flex items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1 text-xs whitespace-nowrap transition-colors",
                     i === step ? "bg-accent text-foreground" : "text-muted-foreground",
                   )}
                 >
@@ -222,13 +258,23 @@ export function SetupPage() {
                   </span>
                   <span className={cn(i !== step && "max-sm:sr-only")}>{label}</span>
                 </button>
-                {i < STEPS.length - 1 && <span className="h-px w-6 bg-border" />}
+                {i < STEPS.length - 1 && <span className="h-px w-3 bg-border" />}
               </li>
             ))}
           </ol>
 
           {step === 0 && <SetupChecklist />}
-          {step === 1 && <Extras />}
+          {step === JOBS && (
+            <div className="divide-y divide-border rounded-xl border border-border bg-card">
+              <AgentRows
+                choices={choices}
+                suggested={suggested}
+                onChange={(next) => setPicked({ ...picked, ...next })}
+                onOpenSetup={() => setStep(0)}
+              />
+            </div>
+          )}
+          {step === EXTRAS && <Extras />}
           {step === PROJECT && <ProjectSourcePicker submitLabel="Add project" onCreated={toView} />}
           {step === VIEW && <FirstView onChoose={choose} />}
         </div>
@@ -240,14 +286,19 @@ export function SetupPage() {
             {step === VIEW ? "Decide later" : "Skip setup"}
           </Button>
           {step < PROJECT ? (
-            <Button disabled={(step === 0 && !ready) || waitingForSdk} onClick={() => void next()}>
+            <Button
+              disabled={(step === 0 && !ready) || (step === JOBS && mustPick) || waitingForSdk}
+              onClick={() => void next()}
+            >
               {waitingForSdk
                 ? "Installing Claude Code support…"
                 : step === 0 && claudeInstalled && sdk?.state === "failed"
                   ? "Continue anyway"
-                  : step === 1 || ready
-                    ? "Continue"
-                    : "Waiting for an agent…"}{" "}
+                  : step === JOBS && mustPick
+                    ? "Pick an agent first"
+                    : step > 0 || ready
+                      ? "Continue"
+                      : "Waiting for an agent…"}{" "}
               {waitingForSdk ? <Loader2 className="animate-spin" /> : <ArrowRight />}
             </Button>
           ) : step === PROJECT ? (

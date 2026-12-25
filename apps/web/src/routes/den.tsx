@@ -18,7 +18,7 @@ import type { LessonEnd } from "@/components/den/welcome/lesson";
 import { useIntroduction } from "@/components/den/welcome/use-introduction";
 import { WorkList } from "@/components/den/work-list";
 import { WorldStage } from "@/components/den/world-stage";
-import { DenIntroduction } from "@/components/on-demand";
+import { AgentDefaultsDialog, DenIntroduction } from "@/components/on-demand";
 import { useClient } from "@/lib/api";
 import { enteredDen, leftDen, pageLeft, rememberHomeView } from "@/lib/home-view";
 import { usePrefersReducedMotion } from "@/lib/motion";
@@ -192,6 +192,13 @@ export function DenPage() {
             <Shelf tutorial={guide.tutorial} onTrouble={(text) => engine.note(text)} />
           )}
           <FixDialog fix={guide.fixing} onClose={guide.closeFix} />
+          {guide.choosing && (
+            <AgentDefaultsDialog
+              open
+              onClose={guide.closeChoosing}
+              jobs={["agent", "docs", "reviewer", "scout"]}
+            />
+          )}
         </>
       ) : (
         <PanelLoading />

@@ -2,7 +2,7 @@ import { clamp, type Vec3 } from "../scene/math";
 import type { Cue, HeldSound, SoundName, SoundPort } from "../scene/sound-port";
 import { Acoustics } from "./acoustics";
 import { EVENTS, HELD, PARTS } from "./entries";
-import { gain, type Voice } from "./parts";
+import { chain, gain, type Voice } from "./parts";
 import { Room } from "./room";
 
 /** Where something is for whoever stands in the hall: how far, and where across, -1 to 1. */
@@ -16,6 +16,12 @@ interface Sounding {
 
 /** Seconds a sound takes to go when it is cut short: too quick to notice, too slow to click. */
 const CUT = 0.025;
+/**
+ * What brings the hall up to where other programs are: a full one is about as loud as Strings, some
+ * 8 dB below music, and its air some 20 dB below that music. Measured at the speakers
+ * (2026-12-25): without it a full hall was 20 dB below music, and its air not to be heard at all.
+ */
+const LOUD = 3.5;
 /** While something asks for you, everything else steps back. */
 const STEP_BACK = { to: 0.42, seconds: 1.5 };
 
@@ -37,12 +43,21 @@ export class HallSound implements SoundPort {
     private readonly ear: Ear,
   ) {
     this.output = gain(context, 1);
-    this.acoustics = new Acoustics(context, this.output);
+    const loud = gain(context, LOUD);
+    // The door and a surge reach it, and nothing passes it.
+    const top = context.createDynamicsCompressor();
+    top.threshold.value = -6;
+    top.knee.value = 4;
+    top.ratio.value = 20;
+    top.attack.value = 0.002;
+    top.release.value = 0.16;
+    chain(loud, top, this.output);
+    this.acoustics = new Acoustics(context, loud);
     this.work = gain(context, 1);
     this.calls = gain(context, 1);
     this.work.connect(this.acoustics.into);
     this.calls.connect(this.acoustics.into);
-    this.air = new Room(context, this.output);
+    this.air = new Room(context, top);
   }
 
   /** A context that hasn't been allowed to run yet would save everything up for later. */

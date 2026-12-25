@@ -9,6 +9,7 @@ import {
 import type { FactoryPreviews } from "../../preview/preview";
 import { scoutAgent } from "../agent-choice";
 import type { FactoryContext } from "../context";
+import { awaitedProvider, providerText } from "../provider-wait";
 import { recoverable } from "../recover";
 import { startsTheApp } from "./app";
 import type { AppFacts, ChangeFacts, Facts, ProjectFacts, ScoutFacts } from "./machine";
@@ -131,8 +132,8 @@ const STAGES: Record<FactoryItem["stage"], ChangeFacts["stage"]> = {
   reverted: "dropped",
 };
 
-/** Notes that say no agent can start: none available, at its limit, or its start failed. */
-const NO_AGENT = /^(Waiting: no |Waiting for \w+ capacity|Build not started)/;
+/** Notes that say no agent can start: none available, the one wanted isn't, or its start failed. */
+const NO_AGENT = /^(Waiting: (no |.+ is )|Waiting for \w+ capacity|Build not started)/;
 
 function changeFacts({ factory }: FactsDeps, projectId: string, issue: number): ChangeFacts | null {
   const item = factory.store
@@ -142,6 +143,11 @@ function changeFacts({ factory }: FactsDeps, projectId: string, issue: number): 
   if (!item) return null;
   // The loop puts it back by itself, so it hasn't stopped.
   const recovers = item.stage === "failed" && recoverable(item);
+  // Though not before its own agent can work again.
+  const awaited = recovers
+    ? awaitedProvider(factory, item, factory.sessions.providers(projectId))
+    : undefined;
+  const note = item.note && NO_AGENT.test(item.note) ? item.note : null;
   const stage = recovers ? (item.pr ? "checking" : "building") : STAGES[item.stage];
   return {
     stage,
@@ -154,7 +160,9 @@ function changeFacts({ factory }: FactsDeps, projectId: string, issue: number): 
     // Asked of GitHub by the service, where the app runs another commit.
     live: false,
     reason: item.reason,
-    waiting: recovers ? item.reason : item.note && NO_AGENT.test(item.note) ? item.note : null,
+    waiting:
+      awaited === undefined ? note : `Waiting for ${providerText(factory, awaited, projectId)}`,
+    retrying: recovers && awaited === undefined ? item.reason : null,
   };
 }
 

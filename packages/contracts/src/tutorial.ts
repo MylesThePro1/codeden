@@ -62,6 +62,14 @@ export const TutorialOffer = z.object({
   minutesUpTo: z.int().positive().default(30),
   /** The person's own agents that would do the work, by name; empty while none is ready. */
   agents: z.array(z.string()),
+  /**
+   * Who of them builds, reviews and scouts, with the model where one was chosen; null while that
+   * isn't known. It follows the settings for as long as the offer stands.
+   */
+  crew: z
+    .object({ builder: z.string(), reviewer: z.string().nullable(), scout: z.string().nullable() })
+    .nullable()
+    .default(null),
 });
 export type TutorialOffer = z.infer<typeof TutorialOffer>;
 
@@ -190,6 +198,8 @@ export const TutorialProblemKind = z.enum([
   "issue",
   /** The person's change stopped: its build or its review failed, or it waits for them. */
   "work",
+  /** An agent failed for a reason outside the change, and the factory tries again by itself. */
+  "retrying",
   /** The factory paused itself: its budget is spent, or too much failed in a row. */
   "budget",
   "paused",

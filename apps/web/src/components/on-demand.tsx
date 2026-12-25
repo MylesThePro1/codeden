@@ -38,6 +38,11 @@ export const DenSettings = lazyComponent(() =>
   import("@/components/den/settings/den-settings").then((m) => m.DenSettings),
 );
 
+/** Who does what, beside the tutorial. */
+export const AgentDefaultsDialog = lazyComponent(() =>
+  import("@/components/settings/agent-defaults").then((m) => m.AgentDefaultsDialog),
+);
+
 /** The Den's introduction, on the scripted engine: once, and when it is asked for again. */
 export const DenIntroduction = lazyComponent(
   () => import("@/components/den/welcome/introduction").then((m) => m.Introduction),

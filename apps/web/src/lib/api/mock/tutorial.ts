@@ -187,6 +187,8 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
   world.subscribe(world.seq, (message) => {
     if (message.type !== "events") return;
     for (const { type, payload } of message.events) {
+      if (type === "settings.updated" && t?.status === "active" && t.step === "offer")
+        queueMicrotask(() => t && save({ offer: { ...t.offer, crew: crew() } }));
       if (type !== "project.updated" || t?.status !== "active") continue;
       const { project } = payload as { project: Project };
       if (project.id !== factory.projectId) continue;
@@ -219,6 +221,23 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
     ...patch,
   });
 
+  /** Who does the work, by the settings as they are. */
+  const crew = (): Tutorial["offer"]["crew"] => {
+    const { providers, factory: jobs } = world.snapshot.settings;
+    const name = (
+      { provider, model }: { provider: string; model: string | null },
+      auto: string,
+    ) => {
+      const known = world.snapshot.runner.providers.find((p) => p.id === provider);
+      if (!known) return auto;
+      const label = model && (known.models.find((m) => m.id === model)?.label ?? model);
+      return label ? `${known.displayName} (${label})` : known.displayName;
+    };
+    const builder = name(providers.agent, "Claude Code");
+    const reviewer = name(jobs.reviewer, builder);
+    return { builder, reviewer, scout: name(jobs.scout, builder) };
+  };
+
   const offer = (): Tutorial => {
     const at = new Date().toISOString();
     return {
@@ -235,6 +254,7 @@ export function mockTutorialApi(world: MockWorld, api: FactoryApi): TutorialApi 
         minutes: 20,
         minutesUpTo: 30,
         agents: ["Claude Code", "Codex"],
+        crew: crew(),
       },
       projectId: null,
       goals: [],

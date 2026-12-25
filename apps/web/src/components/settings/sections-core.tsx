@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_LIMIT_MB, type Role } from "@codeden/contracts";
+import { MAX_ATTACHMENT_LIMIT_MB } from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
@@ -9,6 +9,7 @@ import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
+import { AgentDefaults } from "./agent-defaults";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
@@ -153,15 +154,8 @@ export function GeneralSettings() {
   );
 }
 
-const roles: { role: Role; label: string; help: string }[] = [
-  { role: "orchestrator", label: "Orchestrator", help: "Your front door across projects." },
-  { role: "pm", label: "Project managers", help: "Triage, planning and follow-up per project." },
-  { role: "agent", label: "Agent sessions", help: "Default for new coding sessions." },
-];
-
 export function ProviderSettings() {
   const { settings, update } = useSettings();
-  const providers = useSnapshotData((s) => s.runner.providers, []);
   return (
     <>
       <div id="cli-updates" className="scroll-mt-4">
@@ -169,49 +163,9 @@ export function ProviderSettings() {
       </div>
       <SettingsSection
         title="Defaults per role"
-        description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
+        description="The agent and model for each job, in all your projects. A project can choose its own. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
       >
-        {roles.map(({ role, label, help }) => {
-          const current = settings.providers[role];
-          const auto = current.provider === "auto";
-          return (
-            <SettingRow key={role} label={label} help={help}>
-              <div className="rounded-lg border border-border px-1 py-0.5">
-                <ModelPicker
-                  providers={providers}
-                  align="end"
-                  placeholder="Auto"
-                  value={
-                    auto
-                      ? null
-                      : {
-                          provider: current.provider,
-                          model: current.model,
-                          effort: current.effort,
-                          speed: current.speed ?? null,
-                        }
-                  }
-                  onChange={(next) => update({ providers: { [role]: next } })}
-                  footer={(close) => (
-                    <PickerFooterChoice
-                      active={auto}
-                      onClick={() => {
-                        update({
-                          providers: {
-                            [role]: { provider: "auto", model: null, effort: null, speed: null },
-                          },
-                        });
-                        close();
-                      }}
-                    >
-                      Auto: the first ready provider and its default model
-                    </PickerFooterChoice>
-                  )}
-                />
-              </div>
-            </SettingRow>
-          );
-        })}
+        <AgentDefaults />
         <SettingRow
           label="Switch provider automatically when a limit is hit"
           help="When the orchestrator's or a project manager's provider reaches its usage limit, CodeDen moves them to another ready provider, sends your message again and says so in their chat and the inbox. They move back once the limit has reset. Off: the turn fails and waits for you."

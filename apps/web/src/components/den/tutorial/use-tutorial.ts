@@ -65,6 +65,9 @@ export interface TutorialInDen {
   /** What is being fixed beside the conversation, in a terminal. */
   fixing: TutorialProblem["fix"];
   closeFix: () => void;
+  /** Whether the person is choosing who does the work. */
+  choosing: boolean;
+  closeChoosing: () => void;
 }
 
 /** The tutorial in the Den: its guide in the conversation, and what its answers open. */
@@ -78,6 +81,7 @@ export function useTutorial(
   const { data, isFetched } = useTutorialData();
   const tutorial = data ?? null;
   const [fixing, setFixing] = useState<TutorialProblem["fix"]>(null);
+  const [choosing, setChoosing] = useState(false);
 
   const keep = (next: Tutorial | null) => {
     keepTutorial(queryClient, next);
@@ -91,7 +95,8 @@ export function useTutorial(
       else if (what === "panel") {
         usePicked.setState({ projectId: t.projectId });
         openPanel();
-      } else if (what === "settings") void navigate({ to: "/settings" });
+      } else if (what === "agents") setChoosing(true);
+      else if (what === "settings") void navigate({ to: "/settings" });
       else if (what === "fix") setFixing(t.problem?.fix ?? null);
       else if (what === "app") return openApp(t.appUrl);
       else platform.openExternal(what.url);
@@ -141,7 +146,17 @@ export function useTutorial(
     useAskedModeStore.setState({ projectId, mode: "dark_factory" });
     return () => useAskedModeStore.setState({ projectId: null, mode: null });
   }, [pointed, projectId]);
-  return { engine, tutorial, ready: isFetched, isHere, pointed, fixing, closeFix };
+  return {
+    engine,
+    tutorial,
+    ready: isFetched,
+    isHere,
+    pointed,
+    fixing,
+    closeFix,
+    choosing,
+    closeChoosing: () => setChoosing(false),
+  };
 }
 
 type GuidedOpen = ConstructorParameters<typeof GuidedEngine>[1]["open"];

@@ -59,8 +59,10 @@ export function questionOf(t: Tutorial): OpenQuestion | null {
   return question && { ...question, id: `${id}${about(t)}` };
 }
 
-/** A changed vision, another repository or an app that was stopped is another question. */
+/** Other agents, a changed vision, another repository or an app that was stopped is another question. */
 function about(t: Tutorial): string {
+  if (t.step === "offer")
+    return `~${JSON.stringify([t.offer.crew?.builder, t.offer.crew?.reviewer])}`;
   if (t.step === "vision") return `~${t.goals.length}`;
   if (t.step === "repository") return `~${JSON.stringify(t.connected ?? t.proposal)}`;
   if ((t.step === "ask" || t.step === "look") && t.appStopped) return "~stopped";
@@ -253,6 +255,11 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
           "No agent can start right now. It goes on by itself as soon as one can.",
           detail,
         ),
+        options: [again()],
+      };
+    case "retrying":
+      return {
+        text: because("Something went wrong, and the factory tries again by itself.", detail),
         options: [again()],
       };
     case "stopped":
