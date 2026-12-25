@@ -19,21 +19,38 @@ import {
   type ProviderSession,
   ProviderSessionError,
 } from "@codeden/providers";
+import { AfterStop } from "./after-stop";
+import { AgentRecords } from "./agent-records";
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
 import type { LazyMcpHost } from "./mcp/lazy-host";
+import { expandEnvVars } from "./mcp/resolve-spec";
+import { stopBuildDaemons } from "./process/build-daemons";
+import { endOwn } from "./process/end";
+import { processTable } from "./process/table";
+import { notRunning, SessionAgent } from "./session-agent";
 import { agentSessionOptions } from "./session-env";
+import { isInside } from "./util/paths";
 import { syncSharedSkills } from "./workspace/shared-skills";
+import { isManagedWorktreePath } from "./workspace/trash";
 
 export { CommandError };
 
+interface StopSession {
+  reason?: "stopped" | "runner_exit";
+  /** Without giving the agent a moment to end by itself. */
+  force?: boolean;
+}
+
 interface Hosted {
+  agent: SessionAgent;
   providerId: string;
   session: ProviderSession;
   state: RunnerSessionInfo["state"];
   rootThreadId: string | undefined;
-  cwd: string;
+  /** The last turn on the root thread. */
+  rootTurnId?: string;
   checkpoints: boolean;
   /** Serializes checkpoint writes for this session. */
   checkpointChain: Promise<void>;
@@ -55,17 +72,29 @@ interface Hosted {
   lastActivityAt: number;
   /** Idle this long before suspending (0: never), from its start options or the host default. */
   idleSuspendMs: number;
-  /** Resolves when the pump has ended this session (a rewind waits for it before returning). */
-  done: Promise<void>;
-  resolveDone: () => void;
+  /** Resolves when the session is over: its agent is gone, and that has been told. */
+  over: Promise<void>;
 }
 
 /** A steer during a compaction (the server answers the same when it knows first). */
 const COMPACTING =
   "The conversation is being compacted, so there is no turn to steer. Send the message instead: it waits in the queue and goes once the compaction ends.";
 
+/** A session that is told to start again while its agent ends waits this long for it. */
+const RESTART_WAIT_MS = 10_000;
+
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /** The CodeDen home, whose worktrees belong to their sessions; none do without it. */
+  home?: string;
+  /** Managed workspaces roots beyond `<home>/wt` (#172). */
+  roots?: readonly string[];
+  /** Processes a stop never ends, with all they started: the person's terminals. */
+  spared?: () => Iterable<number>;
+  /** CodeDen's server, never ended either. */
+  server?: () => number | undefined;
+  /** How long an agent gets to end by itself (tests). */
+  graceMs?: number;
   /**
    * The lazy MCP host (#92), loaded on first use (its MCP client SDK must not slow runner start),
    * for providers with `capabilities.mcpLazyStart`: their injected stdio servers are handed to
@@ -113,10 +142,8 @@ export const RUNNER_OPEN_CAP_MS = 480_000;
 
 /** A start still opening: cancellable, and bounded by the open budget. */
 interface Opening {
+  agent: SessionAgent;
   controller: AbortController;
-  /** Resolves when the owning `start()` has settled (success, failure or cancellation). */
-  done: Promise<void>;
-  finish: () => void;
   /** Why it was cancelled, reported with its exit event. */
   cancelReason?: "stopped" | "runner_exit";
   /** The open budget ran out (its abort is the timeout's, not a caller's cancel). */
@@ -142,11 +169,10 @@ const IDLE_SWEEP_MS = 30_000;
 const PUMP_YIELD_EVERY = 64;
 /**
  * Bounds of the start steps around the open (#5): the open has its own watchdog, but shared
- * skills, closing a late session, the baseline checkpoint and the first message had none, so
+ * skills, the baseline checkpoint and the first message had none, so
  * a hung one could hold a start forever. Each stops being waited on; the work keeps running.
  */
 const SHARED_SKILLS_BUDGET_MS = 30_000;
-const CLOSE_BUDGET_MS = 10_000;
 const CHECKPOINT_WAIT_MS = 60_000;
 const SEND_BUDGET_MS = 120_000;
 const TIMED_OUT = Symbol("timed-out");
@@ -166,6 +192,11 @@ export class SessionHost {
    * cancellable (stop/drain/closeAll) and time-bounded, so a hung open frees its start.
    */
   private readonly opening = new Map<string, Opening>();
+  /** Agents that were told to stop, until nothing of them is left. */
+  private readonly stopping = new Map<string, SessionAgent>();
+  /** What stopped agents left. */
+  private readonly after: AfterStop;
+  private readonly records: AgentRecords | undefined;
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
   /** A memory reserve pushed by `runner.configure`, over the constructor's (#99). */
@@ -180,6 +211,8 @@ export class SessionHost {
     private readonly emit: (event: RunnerEvent) => void,
     private readonly opts: SessionHostOptions = {},
   ) {
+    this.after = new AfterStop(emit, (agent) => this.isShared(agent), opts.log);
+    this.records = opts.home === undefined ? undefined : new AgentRecords(opts.home, opts.log);
     const sweepMs = opts.idleSuspendSweepMs ?? IDLE_SWEEP_MS;
     if (sweepMs > 0) {
       this.sweepTimer = setInterval(() => {
@@ -214,9 +247,61 @@ export class SessionHost {
     }));
   }
 
-  /** Working directories of the hosted sessions, by session id. */
-  cwds(): Map<string, string> {
-    return new Map([...this.sessions.entries()].map(([id, h]) => [id, h.cwd]));
+  /** Every agent there is here: of sessions being opened, open, and being stopped. */
+  private agents(): SessionAgent[] {
+    const hosted = [...this.sessions.values()].map((h) => h.agent);
+    return [
+      ...new Set([
+        ...[...this.opening.values()].map((o) => o.agent),
+        ...hosted,
+        ...this.stopping.values(),
+      ]),
+    ];
+  }
+
+  /** The processes of all agents here that still run. */
+  agentPids(): number[] {
+    return pidsOf(this.agents());
+  }
+
+  /** An agent for a session, which knows what ends with it (`process/belongs.ts`). */
+  private agentFor({ sessionId, cwd, toolServers = [], ...options }: SessionOptions): SessionAgent {
+    const { home, roots, log, graceMs, spared, server } = this.opts;
+    const env = { ...process.env, ...options.env };
+    // As the provider does it. What it leaves out is only not recognised, and not ended.
+    const expanded = (text: string) => expandEnvVars(text, env, new Set());
+    const agent: SessionAgent = new SessionAgent(sessionId, cwd, {
+      ...{ log, graceMs, server },
+      isInWorktree: home !== undefined && isManagedWorktreePath(home, cwd, roots),
+      scope: () => (agent.isInWorktree && !this.isShared(agent) ? "worktree" : "agent"),
+      servers: toolServers.map(({ command, args }) => ({
+        command: expanded(command),
+        args: args.map(expanded),
+      })),
+      changed: () => this.saveAgents(),
+      // The same session's next agent too, which may have been started while this one was ended.
+      spared: () => [...(spared?.() ?? []), ...pidsOf(this.agents().filter((a) => a !== agent))],
+    });
+    return agent;
+  }
+
+  private saveAgents(): void {
+    this.records?.save(
+      this.agents().map(({ cwd, isInWorktree, processes }) => ({
+        ...{ cwd, isInWorktree },
+        running: processes.running(),
+      })),
+    );
+  }
+
+  /** Whether another session works in this agent's folder, so what runs there may be its. */
+  private isShared({ sessionId, cwd }: SessionAgent): boolean {
+    return this.agents().some(
+      (other) =>
+        other.sessionId !== sessionId &&
+        !other.isUnwanted &&
+        (isInside(cwd, other.cwd) || isInside(other.cwd, cwd)),
+    );
   }
 
   /** Number of sessions with a running turn. */
@@ -230,6 +315,8 @@ export class SessionHost {
    * conversation twice (one of them with an MCP token the server has retired).
    */
   async start(cmd: RunnerCommandOf<"session.start">): Promise<{ resumeToken: string | null }> {
+    const last = this.sessions.get(cmd.sessionId);
+    if (last?.state === "closing") await Promise.race([last.over, sleep(RESTART_WAIT_MS)]);
     if (this.sessions.has(cmd.sessionId) || this.opening.has(cmd.sessionId)) {
       throw new CommandError("session_exists", `Session ${cmd.sessionId} is already running`);
     }
@@ -247,11 +334,8 @@ export class SessionHost {
     if (!existsSync(cmd.options.cwd)) throw cwdMissing(cmd.options.cwd);
     // Register as opening at once, so a racing second start is refused (`session_exists`)
     // and stop/drain/closeAll can cancel this one while it opens (#114).
-    let finish!: () => void;
-    const done = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const opening: Opening = { controller: new AbortController(), done, finish, timedOut: false };
+    const agent = this.agentFor(cmd.options);
+    const opening: Opening = { agent, controller: new AbortController(), timedOut: false };
     this.opening.set(cmd.sessionId, opening);
     // The server's remaining budget (from its boot begin) normally governs; slightly less
     // of it here, so this runner's step/elapsed verdict lands before the server times out.
@@ -292,15 +376,14 @@ export class SessionHost {
           began,
         );
       } catch (error) {
-        if (error instanceof OpeningEnded && error.kind === "cancelled") {
-          this.emit({
-            kind: "session.process",
-            sessionId: cmd.sessionId,
-            state: "exited",
-            exitCode: 0,
-            reason: opening.cancelReason ?? "stopped",
-          });
-          throw new CommandError("cancelled", error.message);
+        // A stop cancels the open, or ends the agent it was waiting for.
+        // A timed-out open ends its agent too, and must still report as a timeout.
+        if (
+          !opening.timedOut &&
+          (agent.isUnwanted || (error instanceof OpeningEnded && error.kind === "cancelled"))
+        ) {
+          this.emit(exited(cmd.sessionId, opening.cancelReason ?? "stopped"));
+          throw stopped(cmd.sessionId);
         }
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
@@ -314,36 +397,15 @@ export class SessionHost {
         });
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
-      if (opening.controller.signal.aborted) {
-        // Cancelled in the instant the open answered: close it instead of hosting a
-        // session its caller already stopped.
-        await this.bounded(
-          opened.close().catch(() => undefined),
-          CLOSE_BUDGET_MS,
-          "closing",
-        );
-        this.emit({
-          kind: "session.process",
-          sessionId: cmd.sessionId,
-          state: "exited",
-          exitCode: 0,
-          reason: opening.cancelReason ?? "stopped",
-        });
-        throw new CommandError(
-          "cancelled",
-          `Opening ${cmd.sessionId} cancelled (${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })})`,
-        );
-      }
       this.openLatencies.push(Date.now() - began);
-      const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
-      let resolveDone: () => void = () => undefined;
-      const done = new Promise<void>((resolve) => (resolveDone = resolve));
+      const checkpoints = cmd.checkpoints !== false && (await isWorkTree(agent.cwd));
       hosted = {
+        agent,
+        over: Promise.resolve(),
         providerId: cmd.providerId,
         session: opened,
         state: "idle",
         rootThreadId: undefined,
-        cwd: cmd.options.cwd,
         checkpoints,
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
@@ -352,36 +414,26 @@ export class SessionHost {
         suspended: false,
         lastActivityAt: this.now(),
         idleSuspendMs: this.idleSuspendMsFor(cmd.options),
-        done,
-        resolveDone,
       };
-      if (opening.controller.signal.aborted) {
-        await this.bounded(
-          opened.close().catch(() => undefined),
-          CLOSE_BUDGET_MS,
-          "closing",
-        );
-        this.emit({
-          kind: "session.process",
-          sessionId: cmd.sessionId,
-          state: "exited",
-          exitCode: 0,
-          reason: opening.cancelReason ?? "stopped",
-        });
-        throw new CommandError(
-          "cancelled",
-          `Opening ${cmd.sessionId} cancelled (${startTimeoutDetail({ step: "opening", elapsedMs: Date.now() - began, budgetMs, attempt: 1, maxAttempts: 1 })})`,
-        );
-      }
       this.sessions.set(cmd.sessionId, hosted);
+      this.stopping.delete(cmd.sessionId);
+      agent.opened(opened);
     } finally {
       this.opening.delete(cmd.sessionId);
-      opening.finish();
+      agent.opened(this.sessions.get(cmd.sessionId)?.session);
+    }
+    if (agent.isUnwanted) {
+      // Nothing is sent to it: the stop goes on with the session it has now.
+      hosted.over = this.pump(cmd.sessionId, hosted);
+      void this.stop(cmd.sessionId, { reason: opening.cancelReason ?? "stopped" }).catch(
+        () => undefined,
+      );
+      throw stopped(cmd.sessionId);
     }
     const { session, checkpoints } = hosted;
     if (checkpoints) this.checkpoint(cmd.sessionId, hosted, undefined, true);
     this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "ready" });
-    void this.pump(cmd.sessionId, hosted);
+    hosted.over = this.pump(cmd.sessionId, hosted);
     if (cmd.input) {
       // The baseline must capture the tree before the first turn touches it. A slow git
       // never holds the start: the turn goes without it after its budget (the checkpoint
@@ -528,7 +580,7 @@ export class SessionHost {
         attempt: 1,
         maxAttempts: 1,
       });
-    const sessionPromise = adapter.openSession(options, {
+    const sessionPromise = adapter.openSession(options, opening.agent.processes, {
       signal: opening.controller.signal,
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -554,6 +606,8 @@ export class SessionHost {
     try {
       return await Promise.race([sessionPromise, watchdog]);
     } catch (error) {
+      // Nobody will host it, so nothing of its agent may stay.
+      if (opening.timedOut) void opening.agent.stop({ force: true }).catch(() => undefined);
       sessionPromise.then(
         (late) => {
           void late.close().catch(() => undefined);
@@ -583,7 +637,7 @@ export class SessionHost {
       o.cancelReason ??= reason;
       o.controller.abort();
     }
-    await Promise.all(openings.map((o) => o.done));
+    await Promise.all(openings.map((o) => o.agent.stop().catch(() => undefined)));
   }
 
   /**
@@ -595,7 +649,7 @@ export class SessionHost {
     cmd: RunnerCommandOf<"session.send">,
     onDequeued?: (step: string, waitedMs: number) => void,
   ): Promise<void> {
-    const hosted = this.get(cmd.sessionId);
+    const hosted = await this.open(cmd.sessionId);
     // A send reopens a suspended process through the provider's resume path (#99).
     hosted.suspended = false;
     this.touch(hosted);
@@ -643,7 +697,7 @@ export class SessionHost {
   async interrupt(sessionId: string): Promise<void> {
     const hosted = this.get(sessionId);
     this.touch(hosted);
-    await hosted.session.interrupt();
+    await hosted.agent.interrupt();
   }
 
   /**
@@ -651,12 +705,9 @@ export class SessionHost {
    * starts goes out marked `kind: "compact"`, whichever provider runs it.
    */
   async compact(sessionId: string, focus?: string): Promise<void> {
-    const hosted = this.get(sessionId);
-    // Closing for a rewind: report it as not hosted, so the server resumes the rewound copy
-    // and compacts that instead of racing the closing provider process.
-    if (hosted.state === "closing") {
-      throw new CommandError("unknown_session", `Session ${sessionId} is closing`);
-    }
+    // One closing for a rewind answers as not hosted, so the server resumes the rewound copy
+    // and compacts that.
+    const hosted = await this.open(sessionId);
     if (!hosted.session.compact) {
       throw new CommandError("unsupported", "This provider cannot compact a conversation");
     }
@@ -748,48 +799,105 @@ export class SessionHost {
     await hosted.checkpointChain;
     // Wait until the pump has taken the session out of the host map: the server may compact
     // (resume the rewound copy) as soon as this command answers.
-    await Promise.race([hosted.done, sleep(10_000)]);
-  }
-
-  async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
-    const hosted = this.sessions.get(sessionId);
-    if (!hosted) {
-      // Still opening: cancel it instead of answering unknown and letting it host (#114).
-      const opening = this.opening.get(sessionId);
-      if (!opening)
-        throw new CommandError("unknown_session", `Session ${sessionId} is not running`);
-      opening.cancelReason ??= reason;
-      opening.controller.abort();
-      await opening.done;
-      return;
-    }
-    if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
-    hosted.closeReason ??= reason;
-    hosted.state = "closing";
-    try {
-      await hosted.session.close();
-    } finally {
-      // The session's lazy MCP servers end with it (#92) even when close() fails: a host never
-      // loaded has nothing to stop, and no started server is left behind either way.
-      const lazy = this.opts.lazyMcp?.peek();
-      if (lazy) await lazy.release(sessionId).catch(() => undefined);
-    }
-    await hosted.checkpointChain;
+    await Promise.race([hosted.over, sleep(RESTART_WAIT_MS)]);
   }
 
   /**
-   * Write no more checkpoints, including any still queued (#615): another runner took this home
-   * over and may run the same sessions in the same worktrees, so their checkpoint refs are its.
+   * Close a session, also one that is still being opened. Resolves once its agent is gone, and
+   * refuses with `still_running` when it isn't (`SessionAgent.stop`). A program it started that
+   * should have ended and may still run is told in the transcript, and looked for again.
    */
-  stopCheckpoints(): void {
-    this.checkpointsStopped = true;
+  async stop(
+    sessionId: string,
+    { reason = "stopped", force = false }: StopSession = {},
+  ): Promise<void> {
+    const hosted = this.sessions.get(sessionId);
+    const opening = this.opening.get(sessionId);
+    const agent = hosted?.agent ?? opening?.agent ?? this.stopping.get(sessionId);
+    if (!agent) throw notRunning(sessionId);
+    if (hosted) {
+      if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
+      hosted.closeReason ??= reason;
+      hosted.state = "closing";
+    }
+    this.stopping.set(sessionId, agent);
+    const seen = await this.descendants(agent);
+    if (opening) {
+      opening.cancelReason ??= reason;
+      opening.controller.abort();
+    }
+    let remains: Awaited<ReturnType<SessionAgent["stop"]>>;
+    try {
+      remains = await agent.stop({ force });
+    } finally {
+      // The session's lazy MCP servers end with it (#92), also when its agent doesn't.
+      await this.opts.lazyMcp
+        ?.peek()
+        ?.release(sessionId)
+        .catch(() => undefined);
+    }
+    if (seen) void this.endBuildDaemons(agent, seen);
+    if (this.stopping.get(sessionId) === agent) this.stopping.delete(sessionId);
+    // The session of this agent, never the one that a message started again meanwhile.
+    const now = this.sessions.get(sessionId);
+    const own = hosted ?? (now?.agent === agent ? now : undefined);
+    this.after.stopped(agent, remains, own, own?.closeReason === "runner_exit");
+    if (!force) await own?.over;
   }
 
-  async closeAll(): Promise<void> {
-    await this.cancelOpening("runner_exit");
-    await Promise.all(
-      [...this.sessions.keys()].map((id) => this.stop(id, "runner_exit").catch(() => undefined)),
+  /** What a session's own worktree has running under its agent, before a stop cuts it off. */
+  private async descendants(agent: SessionAgent): Promise<ReadonlySet<number> | undefined> {
+    if (!agent.isInWorktree || this.isShared(agent)) return undefined;
+    const roots = new Set(agent.processes.running().map((own) => own.pid));
+    if (roots.size === 0) return undefined;
+    const rows = await processTable().catch(() => []);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const { pid, ppid } of rows) {
+        if (roots.has(pid) || !roots.has(ppid)) continue;
+        roots.add(pid);
+        grew = true;
+      }
+    }
+    return roots;
+  }
+
+  /** Gradle and Kotlin daemons live outside the worktree, so no folder rule ever finds them. */
+  private async endBuildDaemons(agent: SessionAgent, owned: ReadonlySet<number>): Promise<void> {
+    const rows = await processTable().catch(() => []);
+    await stopBuildDaemons({ cwd: agent.cwd, rows, owned, log: this.opts.log }).catch(
+      () => undefined,
     );
+  }
+
+  /**
+   * Another runner took this home over (#615), and may run the same sessions in the same worktrees.
+   * Write no more checkpoints, including any still queued, and no records: they are that one's.
+   */
+  handOver(): void {
+    this.checkpointsStopped = true;
+    this.records?.stop();
+  }
+
+  /** Close every session because the runner goes away. The same ends as with any other stop. */
+  async closeAll({ force = false }: { force?: boolean } = {}): Promise<void> {
+    for (const o of this.opening.values()) {
+      o.cancelReason ??= "runner_exit";
+      o.controller.abort();
+    }
+    // Told all at once, so none keeps what another left in the worktree they share.
+    for (const hosted of this.sessions.values()) hosted.agent.isUnwanted = true;
+    await Promise.all(
+      [...this.sessions.keys(), ...this.opening.keys()].map((id) =>
+        this.stop(id, { reason: "runner_exit", force }).catch(() => undefined),
+      ),
+    );
+    await this.after.cleared();
+  }
+
+  /** End every agent's process right now: another runner may be starting the same sessions. */
+  async endAgentsNow(): Promise<void> {
+    await endOwn(this.agentPids());
   }
 
   /**
@@ -803,7 +911,7 @@ export class SessionHost {
     while (this.running > 0 && Date.now() < deadline) await sleep(100);
     const stuck = [...this.sessions.values()].filter((h) => h.state === "running");
     for (const h of stuck) h.drainInterrupted = true;
-    await Promise.all(stuck.map((h) => h.session.interrupt().catch(() => undefined)));
+    await Promise.all(stuck.map((h) => h.agent.interrupt().catch(() => undefined)));
     const settle = Date.now() + 5_000;
     while (this.running > 0 && Date.now() < settle) await sleep(50);
     await Promise.all([...this.sessions.values()].map((h) => h.checkpointChain));
@@ -898,8 +1006,19 @@ export class SessionHost {
 
   private get(sessionId: string): Hosted {
     const hosted = this.sessions.get(sessionId);
-    if (!hosted) throw new CommandError("unknown_session", `Session ${sessionId} is not running`);
+    if (!hosted) throw notRunning(sessionId);
     return hosted;
+  }
+
+  /**
+   * A session that takes work. One that is ending answers that it isn't running only after its end
+   * was told: whoever asked starts it anew then, and nothing of the old one comes after that.
+   */
+  private async open(sessionId: string): Promise<Hosted> {
+    const hosted = this.get(sessionId);
+    if (hosted.state !== "closing") return hosted;
+    await Promise.race([hosted.over, sleep(RESTART_WAIT_MS)]);
+    throw notRunning(sessionId);
   }
 
   /**
@@ -910,9 +1029,9 @@ export class SessionHost {
     hosted.checkpointChain = hosted.checkpointChain.then(async () => {
       if (this.checkpointsStopped) return;
       try {
-        const index = await nextCheckpointIndex(hosted.cwd, sessionId);
+        const index = await nextCheckpointIndex(hosted.agent.cwd, sessionId);
         if (baseline && index > 0) return;
-        const cp = await createCheckpoint(hosted.cwd, sessionId, index, turnId);
+        const cp = await createCheckpoint(hosted.agent.cwd, sessionId, index, turnId);
         this.emit({
           kind: "checkpoint.created",
           sessionId,
@@ -941,18 +1060,20 @@ export class SessionHost {
         if (++handled % PUMP_YIELD_EVERY === 0) await pumped();
       }
       await hosted.checkpointChain;
+      // Its events end before its agent does, and only then is it over. A runner that goes away
+      // tells at once: the session goes on elsewhere, and nobody would hear it later.
+      if (hosted.closeReason !== "runner_exit") await hosted.agent.processes.gone();
       this.emit({
-        kind: "session.process",
-        sessionId,
-        state: "exited",
-        exitCode: 0,
-        reason: hosted.closeReason ?? "ended",
+        ...exited(sessionId, hosted.closeReason ?? "ended"),
         ...(hosted.closeReason === "runner_exit"
           ? { interruptedTurn: hosted.turnCutOff || hosted.drainInterrupted }
           : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      hosted.state = "closing";
+      const remains = await hosted.agent.stop().catch(() => undefined);
+      if (remains) this.after.stopped(hosted.agent, remains, hosted, false);
       this.emit({
         kind: "session.process",
         sessionId,
@@ -960,8 +1081,7 @@ export class SessionHost {
         error: { code: "provider_crashed", message },
       });
     } finally {
-      this.sessions.delete(sessionId);
-      hosted.resolveDone();
+      if (this.sessions.get(sessionId) === hosted) this.sessions.delete(sessionId);
     }
   }
 
@@ -988,7 +1108,7 @@ export class SessionHost {
       return { ...event, kind: "goal" };
     }
     if (
-      hosted.drainInterrupted &&
+      (hosted.drainInterrupted || hosted.turnCutOff) &&
       event.type === "turn.interrupted" &&
       event.threadId === hosted.rootThreadId
     ) {
@@ -1001,8 +1121,10 @@ export class SessionHost {
     if (event.type === "thread.started" && !event.thread.parentThreadId) {
       hosted.rootThreadId = event.thread.id;
     }
+    hosted.agent.heard(event);
     const onRoot = "threadId" in event && event.threadId === hosted.rootThreadId;
     if (!onRoot) return;
+    if (event.type === "turn.started") hosted.rootTurnId = event.turnId;
     if (event.type === "turn.started" && hosted.state !== "closing") {
       hosted.state = "running";
       hosted.suspended = false;
@@ -1021,6 +1143,17 @@ export class SessionHost {
       if (hosted.checkpoints) this.checkpoint(sessionId, hosted, event.turnId);
     }
   }
+}
+
+const pidsOf = (agents: readonly SessionAgent[]) =>
+  agents.flatMap((agent) => agent.processes.running().map((own) => own.pid));
+
+const stopped = (sessionId: string) =>
+  new CommandError("stopped", `Session ${sessionId} was stopped while it opened`);
+
+function exited(sessionId: string, reason: "stopped" | "ended" | "rewound" | "runner_exit") {
+  const kind = "session.process" as const;
+  return { kind, sessionId, state: "exited" as const, exitCode: 0, reason };
 }
 
 function sleep(ms: number): Promise<void> {

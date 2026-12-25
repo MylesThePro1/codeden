@@ -26,7 +26,7 @@ const TS = "2026-12-15T10:00:00.000Z";
 
 describe("app test executor", () => {
   it("runs every step when they pass", async () => {
-    const result = await runAppTest(sessionWith(visible), "http://localhost:5173/", [
+    const result = await runAppTest(sessionWith(visible), {}, "http://localhost:5173/", [
       { kind: "goto", url: "http://localhost:5173/" },
       { kind: "assertText", text: "Welcome" },
     ]);
@@ -47,7 +47,7 @@ describe("app test executor", () => {
         }),
       }),
     };
-    const result = await runAppTest(sessionWith(page), undefined, [
+    const result = await runAppTest(sessionWith(page), {}, undefined, [
       { kind: "assertText", text: "Missing" },
       { kind: "assertText", text: "Later" },
     ]);
@@ -72,7 +72,7 @@ describe("app test executor", () => {
       ...sessionWith(visible),
       logs: { consoleEntries: () => consoleEntries, networkEntries: () => [] },
     } as unknown as BrowserSession;
-    const result = await runAppTest(session, undefined, [{ kind: "assertNoConsoleErrors" }]);
+    const result = await runAppTest(session, {}, undefined, [{ kind: "assertNoConsoleErrors" }]);
     expect(result.state).toBe("failed");
     expect(result.steps[0]?.detail).toContain("30 console errors");
     expect(result.steps[0]?.detail).toContain("… and 20 more");
@@ -92,7 +92,7 @@ describe("app test executor", () => {
       page: () => page,
       dialogs: { assertNone: () => undefined },
     } as unknown as BrowserSession;
-    const result = await runAppTest(session, undefined, [{ kind: "assertNoConsoleErrors" }]);
+    const result = await runAppTest(session, {}, undefined, [{ kind: "assertNoConsoleErrors" }]);
     expect(result.state).toBe("failed");
     expect(result.steps[0]?.detail).toContain("late failure");
   });
@@ -115,7 +115,7 @@ describe("app test executor", () => {
       ...sessionWith(visible),
       logs: { consoleEntries: () => [], networkEntries: () => network },
     } as unknown as BrowserSession;
-    const result = await runAppTest(session, undefined, [
+    const result = await runAppTest(session, {}, undefined, [
       { kind: "assertStatusBelow", status: 400 },
       { kind: "assertText", text: "Later" },
     ]);
@@ -134,7 +134,7 @@ describe("app test executor", () => {
         throw new Error("net::ERR_CONNECTION_REFUSED");
       },
     } as unknown as BrowserSession;
-    const result = await runAppTest(session, "http://localhost:9/", [
+    const result = await runAppTest(session, {}, "http://localhost:9/", [
       { kind: "assertText", text: "Welcome" },
     ]);
     expect(result.state).toBe("error");

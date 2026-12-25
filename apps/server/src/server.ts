@@ -370,6 +370,8 @@ async function startOwnedServer(
   services.usage.start();
   services.automations.start();
   services.factory.start();
+  services.previews.start();
+  services.tutorial.start();
   services.worktreeCleanup.start();
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
@@ -574,7 +576,10 @@ async function startOwnedServer(
       const redetectorStopped = services.redetector.stop();
       services.usage.stop();
       services.automations.stop();
+      // Before the previews, which it may be starting, and the database, which it reads.
+      const tutorialStopped = services.tutorial.stop();
       services.factory.stop();
+      await tutorialStopped;
       await services.previews.close();
       services.worktreeCleanup.stop();
       services.unwatchedApprovals.stop();

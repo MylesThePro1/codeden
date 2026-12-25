@@ -33,7 +33,9 @@ import {
   WorkType,
 } from "./factory-pipeline";
 import { FactoryFailureKind, FactoryPrEntry } from "./factory-prs";
+import { FactoryRequest } from "./factory-requests";
 import { DEFAULT_FIX_ROUNDS, DEFAULT_REVIEW_ROUNDS, withReviewRounds } from "./factory-reviews";
+import { StartedRepository } from "./factory-setup";
 import {
   DigestSpotChecks,
   FactorySpotChecks,
@@ -818,6 +820,29 @@ export const FactoryLoop = z.object({
   tuning: FactoryTuning.prefault({}),
   /** The drain in progress ("Finish current work, then stop"); null when none runs. */
   drain: FactoryDrain.nullable().default(null),
+  /** When the last drain ended by itself, its work done; null once the factory runs again. */
+  drainedAt: Timestamp.nullable().default(null),
+  /**
+   * When the stop of the Den (`POST /api/den/stop`, §13.1) stopped a factory that ran, so that
+   * starting again from there wakes what it stopped and nothing else. Null while it runs, and from
+   * any stop that is made anywhere else, also one that comes on top of the Den's.
+   */
+  stoppedInDen: Timestamp.nullable().default(null),
+  /**
+   * A drain that was asked for and hasn't begun, because a tick was under way: written down at
+   * once, so that a restart doesn't forget it. `limitMin` as in `KillSwitchRequest`.
+   */
+  drainAsked: z
+    .object({ id: Id, limitMin: z.int().positive().nullable().optional() })
+    .nullable()
+    .default(null),
+  /**
+   * Factory sessions that were told to stop and whose agents aren't gone yet: all of them from the
+   * first moment of a stop, each until the runner says that its agent has ended. One that can't be
+   * stopped is tried again at each tick, also when the factory runs again since, and its work waits
+   * for it.
+   */
+  stillRunning: z.array(Id).default([]),
   /**
    * Safe restart (#18): the owner chose **Finish and pause**, so this loop resumes by itself
    * when CodeDen next starts (it stays stopped/draining until then). Set with the drain and
@@ -963,7 +988,15 @@ export const VisionResponse = z.object({
 export type VisionResponse = z.infer<typeof VisionResponse>;
 
 /** `PUT /api/projects/:id/vision`. */
-export const PutVisionRequest = z.object({ contents: z.string().min(1).max(200_000) });
+export const PutVisionRequest = z.object({
+  contents: z.string().min(1).max(200_000),
+  /**
+   * What the file said when the editor loaded it (null: there was no file). When it says something
+   * else by now, the save is refused with 409 `file_changed` instead of replacing that change.
+   * Left out, it is written whatever is there.
+   */
+  expected: z.string().nullable().optional(),
+});
 export type PutVisionRequest = z.infer<typeof PutVisionRequest>;
 
 // ---------------------------------------------------------------- HTTP shapes
@@ -1056,6 +1089,9 @@ export type KillSwitchRequest = z.infer<typeof KillSwitchRequest>;
 /** What a client sends (`mode` may be left out). */
 export type KillSwitchRequestInit = z.input<typeof KillSwitchRequest>;
 
+/** The inbox item of agents that Stop now couldn't stop: one per project, open until they are gone. */
+export const stillRunningInboxId = (projectId: string) => `inbox:factory-running:${projectId}`;
+
 export const KillSwitchResponse = z.object({
   /** Whether the switch is on now (a drain turns it on only once it has finished). */
   on: z.boolean(),
@@ -1069,6 +1105,8 @@ export const KillSwitchResponse = z.object({
   resumeAfterRestart: z.boolean().default(false),
   /** Items waiting in the queue (being classified or for a free agent), saved across a restart. */
   queued: z.int().nonnegative().default(0),
+  /** Agents that are still at work although they were told to stop. CodeDen keeps trying. */
+  stillRunning: z.array(Id).default([]),
 });
 export type KillSwitchResponse = z.infer<typeof KillSwitchResponse>;
 
@@ -1316,6 +1354,8 @@ export const FactoryStatus = z.object({
    * an agent session, plus every open PR the factory owns (`wip.openPrs` is the factory's).
    */
   openPrs: z.int().nonnegative().default(0),
+  /** Agents still at work although the factory was stopped (`FactoryLoop.stillRunning`). */
+  stillRunning: z.array(Id).default([]),
   /** The work-in-progress limit and how close the factory is to it. */
   wip: FactoryWip.prefault({}),
   /** Waiting: being classified (`candidate`) or for a free agent (`backlog`). */
@@ -1458,4 +1498,8 @@ export const FACTORY_EVENT_PAYLOADS = {
   "factory.digest.created": z.object({ digest: FactoryDigest }),
   /** A lesson recorded, recorded again (`times`) or forgotten (`removedAt`); an upsert. */
   "factory.lesson.updated": z.object({ lesson: FactoryLesson }),
+  /** An issue filed for something the user asked for in the orchestrator's chat. */
+  "factory.request.recorded": z.object({ request: FactoryRequest }),
+  /** The GitHub repository CodeDen is making for a project, one per project; an upsert. */
+  "factory.repository.updated": z.object({ repository: StartedRepository }),
 } as const;

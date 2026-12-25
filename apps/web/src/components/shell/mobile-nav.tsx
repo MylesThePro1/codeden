@@ -53,7 +53,14 @@ export function MobileNavDrawer() {
       >
         <SheetTitle className="sr-only">{t("shell.navigation")}</SheetTitle>
         <SheetDescription className="sr-only">{t("shell.navigationDescription")}</SheetDescription>
-        <Sidebar width="100%" onClose={() => setOpen(false)} />
+        {/* Any link closes it, also one to the page that is open already. */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: listens for its links' clicks */}
+        <div
+          className="contents"
+          onClick={(e) => (e.target as Element).closest("a") && setOpen(false)}
+        >
+          <Sidebar width="100%" onClose={() => setOpen(false)} />
+        </div>
       </SheetContent>
     </Sheet>
   );

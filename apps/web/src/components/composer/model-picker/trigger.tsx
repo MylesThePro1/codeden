@@ -1,8 +1,9 @@
 import type { ModelSpeed, ProviderInfo, ReasoningEffort } from "@codeden/contracts";
 import { ChevronDown, Sparkles, Zap } from "lucide-react";
 import type { ComponentProps } from "react";
-import { ProviderMark } from "@/components/common/bits";
+import { BrandMark, ProviderMark } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
+import { modelIdentity } from "@/lib/model-names";
 import { cn } from "@/lib/utils";
 import { EffortGlyph } from "./effort-glyph";
 import {
@@ -46,6 +47,9 @@ export function PickerTrigger({
   const unlisted =
     modelId === null || modelId === DEFAULT_MODEL_ID ? `${providerId} · Default` : modelId;
   const text = providerId ? (provider ? triggerText(provider, resolved) : unlisted) : placeholder;
+  const identity = resolved.model
+    ? modelIdentity(resolved.model.id, providerId ?? undefined)
+    : null;
   const name = providerId
     ? provider
       ? [provider.displayName, modelName(resolved)].filter(Boolean).join(" ")
@@ -71,7 +75,15 @@ export function PickerTrigger({
     >
       {providerId ? (
         <span className="relative flex shrink-0">
-          <ProviderMark provider={providerId} className="size-3.5 text-[8px]" />
+          {identity?.maker ? (
+            <BrandMark
+              brand={identity.maker.id}
+              label={identity.maker.name}
+              className="size-3.5 text-[8px]"
+            />
+          ) : (
+            <ProviderMark provider={providerId} className="size-3.5 text-[8px]" />
+          )}
           {!ready && (
             <span
               aria-hidden
@@ -82,7 +94,12 @@ export function PickerTrigger({
       ) : (
         <Sparkles className="size-3.5 shrink-0" aria-hidden />
       )}
-      <span className="min-w-0 max-w-44 truncate text-foreground/85">{text}</span>
+      <span className="min-w-0 max-w-44 truncate text-foreground/85">
+        {text}
+        {identity?.service && (
+          <span className="text-muted-foreground"> · {identity.service.name}</span>
+        )}
+      </span>
       {effort && (
         <span className="flex shrink-0 items-center gap-1.5 pl-0.5">
           <EffortGlyph level={levels.indexOf(effort) + 1} of={levels.length} />

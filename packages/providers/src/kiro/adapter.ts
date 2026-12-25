@@ -11,6 +11,7 @@ import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import { unverifiedMessage } from "../util/detect-exe";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
@@ -151,7 +152,7 @@ export class KiroAdapter implements ProviderAdapter {
     return this.catalog.subscribe(listener);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const { command, version } = await this.executable();
     if (version && !isSupportedKiroVersion(version)) {
       throw new ProviderSessionError(
@@ -163,6 +164,7 @@ export class KiroAdapter implements ProviderAdapter {
     const session = new AcpSession(opts, {
       executable: command,
       spec: KIRO_AGENT,
+      ...(processes ? { processes } : {}),
       onSetup: (setup, info) => this.onSetup(setup, info),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs

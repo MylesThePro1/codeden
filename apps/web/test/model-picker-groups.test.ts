@@ -4,7 +4,6 @@ import {
   detailText,
   freeProviders,
   groupRows,
-  shortLabel,
 } from "../src/components/composer/model-picker/groups";
 
 const model = (id: string, over: Partial<ModelInfo> = {}) =>
@@ -46,14 +45,13 @@ it("puts models under the service that runs them, with the resting ones last", (
 });
 
 it("says each thing once", () => {
-  expect(shortLabel("Beam Contributor (Kilo, free)")).toBe("Beam Contributor");
-  expect(shortLabel("Iceman Free")).toBe("Iceman");
-  expect(shortLabel("Nemotron 3.5 (free)")).toBe("Nemotron 3.5");
-  expect(shortLabel("Free")).toBe("Free");
   const pi = provider("pi", "Pi", [
     model("kilo/a", { description: "kilo", contextWindow: 1_048_576 }),
+    model("kilo/nvidia/nemotron-3.5:free", { label: "Nemotron 3.5 (Kilo, free)" }),
   ]);
-  const [row] = rowsOf(pi);
+  const [row, freeRow] = rowsOf(pi);
   expect(row && detailText(row, false)).toBe("1M context");
   expect(row && detailText(row, true)).toBe("Kilo · 1M context");
+  expect(freeRow && detailText(freeRow, true)).toBe("Kilo · Free");
+  expect(freeRow && groupRows([freeRow])[0]?.title).toBe("Kilo");
 });

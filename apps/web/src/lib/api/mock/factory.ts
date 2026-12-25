@@ -21,6 +21,7 @@ import {
   type SpecApproval,
 } from "@codeden/contracts";
 import type { FactoryApi } from "../factory-api";
+import { ApiRequestError } from "../http";
 import { demoHeldFollowUps, withoutHeld } from "./factory-follow-ups";
 import { demoModelScores, demoScorecard } from "./factory-scorecard";
 import {
@@ -434,6 +435,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       sha: action ? "2b0af3d" : null,
       syncedAt: now(),
       localNote: null,
+      note: null,
       plan: action
         ? {
             id: "mock",
@@ -577,7 +579,10 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       const path = project(projectId)?.visionPath ?? ".codeden/VISION.md";
       return { path, exists: true, contents, parsed: parseVision(contents) };
     },
-    async saveVision(projectId, contents) {
+    async saveVision(projectId, contents, expected) {
+      if (expected !== undefined && expected !== (visions.get(projectId) ?? visionDoc)) {
+        throw new ApiRequestError(409, "file_changed", "The file changed since it was loaded");
+      }
       visions.set(projectId, contents);
       const path = project(projectId)?.visionPath ?? ".codeden/VISION.md";
       return { path, exists: true, contents, parsed: parseVision(contents) };
@@ -599,6 +604,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           inFlight: 0,
           resumeAfterRestart: false,
           queued: 0,
+          stillRunning: [],
         };
       }
       const s = status(scope.projectId);
@@ -624,6 +630,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           inFlight,
           resumeAfterRestart: restart,
           queued,
+          stillRunning: [],
         };
       }
       world.factory.set(scope.projectId, {
@@ -647,6 +654,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         inFlight: 0,
         resumeAfterRestart: false,
         queued: 0,
+        stillRunning: [],
       };
     },
     async finishAndPause() {

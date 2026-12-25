@@ -123,6 +123,8 @@ export class FreecodeSession implements ProviderSession {
     const at = { threadId: this.threadId, turnId: turn.id };
     let job: string | undefined;
     this.events.push({ type: "turn.started", ...at });
+    // Once per turn: a window freecode's start left minimized goes off the taskbar (never awaited).
+    void this.app.hideMinimized();
     this.item(turn, { id: randomUUID(), kind: "user_message", status: "completed", input });
     try {
       const history = await this.mailbox.history(this.token);

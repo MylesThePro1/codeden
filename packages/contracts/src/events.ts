@@ -34,6 +34,7 @@ import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "
 import { SendOnceBatch } from "./send-once";
 import { Settings } from "./settings";
 import { TECH_DEBT_EVENT_PAYLOADS } from "./tech-debt";
+import { Tutorial } from "./tutorial";
 import { Checkpoint, QueuedMessage, SetupStep } from "./workbench";
 
 /**
@@ -260,12 +261,16 @@ export const EventEnvelope = z.discriminatedUnion("type", [
    */
   globalEvent("tech_debt.imported", TECH_DEBT_EVENT_PAYLOADS["tech_debt.imported"]),
   globalEvent("tech_debt.finding_updated", TECH_DEBT_EVENT_PAYLOADS["tech_debt.finding_updated"]),
-  // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests and the
-  // lessons its reviewers recorded.
+  // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests, the
+  // lessons its reviewers recorded and the user's requests its issues came from.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),
   globalEvent("factory.item.updated", FACTORY_EVENT_PAYLOADS["factory.item.updated"]),
   globalEvent("factory.digest.created", FACTORY_EVENT_PAYLOADS["factory.digest.created"]),
   globalEvent("factory.lesson.updated", FACTORY_EVENT_PAYLOADS["factory.lesson.updated"]),
+  globalEvent("factory.request.recorded", FACTORY_EVENT_PAYLOADS["factory.request.recorded"]),
+  globalEvent("factory.repository.updated", FACTORY_EVENT_PAYLOADS["factory.repository.updated"]),
+  /** The factory tutorial moved on (§13): the whole of it, an upsert. */
+  globalEvent("tutorial.updated", z.object({ tutorial: Tutorial })),
 ]);
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
 export type EventType = EventEnvelope["type"];

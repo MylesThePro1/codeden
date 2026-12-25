@@ -32,8 +32,8 @@ export interface PlatformBridge {
   requestNotificationPermission(): Promise<NotificationPermission | "unsupported">;
   notify(title: string, opts?: { body?: string; tag?: string; onClick?: () => void }): void;
   openExternal(url: string): void;
-  /** Unread count on the app icon (or the tab title as a fallback). */
-  setBadge(count: number): void;
+  /** Unread count on the app icon (or the tab title as a fallback, after `title`: "CodeDen"). */
+  setBadge(count: number, title?: string): void;
   /** Copies text, also on insecure origins (phones on the LAN); false when it failed. Never rejects. */
   writeClipboard(text: string): Promise<boolean>;
   readClipboardImage(): Promise<Blob | null>;
@@ -42,6 +42,11 @@ export interface PlatformBridge {
   pickFolder(opts?: { title?: string; defaultPath?: string }): Promise<string | null>;
   /** Routes opened from outside the UI (`codeden://` links); returns the unsubscribe. */
   onNavigate(listener: (path: string) => void): () => void;
+  /**
+   * Told when an app window around the page is hidden or shown again, which `document.hidden`
+   * doesn't say there; returns the unsubscribe. Ask `pageHidden` (`page-hidden.ts`), not this.
+   */
+  onWindowShown(listener: (shown: boolean) => void): () => void;
   /** Launch at login is possible on this OS (only meaningful with `osIntegration`). */
   launchAtLoginSupported(): Promise<boolean>;
 }
@@ -87,8 +92,8 @@ export function createWebPlatform(): PlatformBridge {
     openExternal(url) {
       window.open(url, "_blank", "noopener,noreferrer");
     },
-    setBadge(count) {
-      document.title = count > 0 ? `(${count}) ${baseTitle}` : baseTitle;
+    setBadge(count, title = baseTitle) {
+      document.title = count > 0 ? `(${count}) ${title}` : title;
       if (nav?.setAppBadge) void (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge?.());
     },
     writeClipboard: (text) => copyText(text),
@@ -104,6 +109,7 @@ export function createWebPlatform(): PlatformBridge {
     isFocused: () => document.hasFocus() && document.visibilityState === "visible",
     pickFolder: async () => null,
     onNavigate: () => () => {},
+    onWindowShown: () => () => {},
     launchAtLoginSupported: async () => false,
   };
 }

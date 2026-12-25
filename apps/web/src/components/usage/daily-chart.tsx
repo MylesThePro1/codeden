@@ -1,8 +1,9 @@
 import type { UsageDimension, UsageReport } from "@codeden/contracts";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { modelIdentity } from "@/lib/model-names";
 import { useResolvedTheme } from "@/stores/theme";
-import { axisMoney, longDay, modelParts, money, shortDay, tokens } from "./format";
+import { axisMoney, longDay, money, shortDay, tokens } from "./format";
 import { chartConfig, colorSlots, OTHER_COLOR, SERIES_COLORS, seriesVar } from "./palette";
 
 export type ChartMetric = "cost" | "tokens";
@@ -18,8 +19,8 @@ type Row = { day: string } & Record<string, number | string>;
 
 function nameOf(dimension: UsageDimension, label: string): string {
   if (dimension !== "model") return label;
-  const { name, via } = modelParts(label);
-  return via ? `${name} (${via})` : name;
+  const { name, service } = modelIdentity(label);
+  return service ? `${name} (${service.name})` : name;
 }
 
 /** One day has nothing to compare over time, so it is a single bar split by series. */

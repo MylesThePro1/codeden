@@ -118,7 +118,7 @@ describe("runner start path (#114)", () => {
     const started = host.start(startCmd("stopme"));
     await sleep(20);
     await host.stop("stopme");
-    await expect(started).rejects.toMatchObject({ code: "cancelled" });
+    await expect(started).rejects.toMatchObject({ code: "stopped" });
     await sleep(350);
     expect(host.list()).toEqual([]);
     // The session that eventually opened was closed, not hosted.
@@ -132,9 +132,9 @@ describe("runner start path (#114)", () => {
     const b = host.start(startCmd("closeme"));
     await sleep(20);
     await host.drain(1_000);
-    await expect(a).rejects.toMatchObject({ code: "cancelled" });
+    await expect(a).rejects.toMatchObject({ code: "stopped" });
     await host.closeAll();
-    await expect(b).rejects.toMatchObject({ code: "cancelled" });
+    await expect(b).rejects.toMatchObject({ code: "stopped" });
     await sleep(350);
     expect(host.list()).toEqual([]);
   }, 10_000);

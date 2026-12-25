@@ -33,8 +33,9 @@ import {
   type ReviewRange,
   scopeFromKey,
 } from "@/lib/diff-review";
+import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { relatedSessions } from "@/lib/fork-origin";
-import { ageShort } from "@/lib/format";
+import { ageShort, plural } from "@/lib/format";
 import { useSession, useSnapshotData } from "@/lib/queries";
 import { isNotGitRepo } from "@/lib/session-workspace";
 import { useDiffThemes } from "@/lib/theme/diff-theme";
@@ -249,7 +250,7 @@ export function DiffPanel({ sessionId }: { sessionId: string }) {
         </DropdownMenu>
         {files.length > 0 && (
           <span className="text-2xs text-muted-foreground tabular-nums">
-            {files.length} files · <span className="text-diff-add">+{add}</span>{" "}
+            {plural(files.length, "file")} · <span className="text-diff-add">+{add}</span>{" "}
             <span className="text-diff-del">−{del}</span>
           </span>
         )}
@@ -469,6 +470,7 @@ function FilePatch({
           patch={file.patch}
           options={{
             theme: syntax,
+            unsafeCSS: DIFF_SURFACE_CSS,
             themeType: options.theme,
             diffStyle: options.split ? "split" : "unified",
             overflow: options.wrap ? "wrap" : "scroll",

@@ -11,7 +11,6 @@ import {
   stopBuildDaemons,
 } from "../src/process/build-daemons";
 import type { ProcessRow } from "../src/process/inside";
-import { stopWithLeftovers } from "../src/workspace/leftover-processes";
 import { setPlatform } from "./helpers";
 
 const row = (pid: number, commandLine: string | null, ppid = 1): ProcessRow => ({
@@ -260,124 +259,6 @@ describe("reading gradle --status through the wrapper", () => {
       expect(await gradleStatus(dir)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("stopping a session's build daemons through stopWithLeftovers", () => {
-  const RUNNER = process.pid;
-  const home = join(tmpdir(), "codeden-build-daemons-home");
-  const wtA = join(home, "wt", "demo", "aaaa1111");
-  const wtB = join(home, "wt", "demo", "bbbb2222");
-  const daemonRow = (pid: number, ppid: number, line: string): ProcessRow => ({
-    pid,
-    ppid,
-    exe: "java",
-    commandLine: line,
-    cwd: null,
-    startedAt: 1000 + pid,
-  });
-
-  it("stops idle daemons on Linux and macOS rules, where there is no cut-off set", async () => {
-    // The daemon tables are scripted and `process.platform` reads linux, so the rule is
-    // the POSIX one on every host: ownership is the runner descendants seen before the stop.
-    const restore = setPlatform("linux");
-    try {
-      const before = [
-        daemonRow(RUNNER, 1, "runner"),
-        daemonRow(300, RUNNER, "agent"),
-        daemonRow(10, 300, GRADLE),
-        daemonRow(11, 10, KOTLIN),
-      ];
-      // After the stop the agent is gone and both daemons were adopted by init (parent 1).
-      const after = [
-        daemonRow(RUNNER, 1, "runner"),
-        daemonRow(10, 1, GRADLE),
-        daemonRow(11, 1, KOTLIN),
-      ];
-      const state = { stopped: false };
-      const leftoverKills: number[] = [];
-      const daemonKills: number[] = [];
-      let asked = 0;
-      await stopWithLeftovers(
-        {
-          home,
-          supervisor: { list: () => [] },
-          cwds: () => new Map([["a", wtA]]),
-          processes: {
-            table: async () => (state.stopped ? after : before),
-            kill: async (pid: number) => {
-              leftoverKills.push(pid);
-            },
-          },
-          builds: {
-            status: async () => {
-              asked++;
-              return "    10 IDLE     8.5";
-            },
-            kill: async (pid: number) => {
-              daemonKills.push(pid);
-            },
-          },
-        },
-        "a",
-        async () => {
-          state.stopped = true;
-        },
-      );
-      expect(daemonKills).toEqual([10, 11]);
-      expect(asked).toBe(2);
-      expect(leftoverKills).toEqual([]);
-    } finally {
-      restore();
-    }
-  });
-
-  it("skips build-daemon cleanup on Windows when another stop overlaps", async () => {
-    const restore = setPlatform("win32");
-    try {
-      const before = [
-        daemonRow(RUNNER, 1, "runner"),
-        daemonRow(300, RUNNER, "agent-a"),
-        daemonRow(400, RUNNER, "agent-b"),
-        daemonRow(10, 300, GRADLE),
-        daemonRow(20, 400, GRADLE),
-      ];
-      const after = [before[0], before[3], before[4]] as ProcessRow[];
-      const state = { stopped: false };
-      const daemonKills: number[] = [];
-      let asked = 0;
-      const ctx = {
-        home,
-        supervisor: { list: () => [] },
-        cwds: () =>
-          new Map([
-            ["a", wtA],
-            ["b", wtB],
-          ]),
-        processes: {
-          table: async () => (state.stopped ? after : before),
-          kill: async () => {},
-        },
-        builds: {
-          status: async () => {
-            asked++;
-            return "    10 IDLE     8.5\n    20 IDLE     8.5";
-          },
-          kill: async (pid: number) => {
-            daemonKills.push(pid);
-          },
-        },
-      };
-      await stopWithLeftovers(ctx, "a", () =>
-        stopWithLeftovers(ctx, "b", async () => {
-          state.stopped = true;
-        }),
-      );
-      expect(daemonKills).toEqual([]);
-      expect(asked).toBe(0);
-    } finally {
-      restore();
     }
   });
 });

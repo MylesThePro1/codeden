@@ -211,6 +211,8 @@ export interface RewindContext {
   /** The runner hosting the session now (a resume may move it). */
   runnerOf: (sessionId: string) => RunnerPort;
   provider: ProviderInfo | undefined;
+  /** Whether the session was told to stop since (`SessionStops.watch`). */
+  isStopped: () => boolean;
 }
 
 interface SettledCheckpoints {
@@ -508,7 +510,7 @@ export async function performRewind(
     try {
       await applyPendingConfig(repo, runner, repo.get(session.id));
       await startCompaction(
-        { repo, launcher: ctx.launcher, runnerOf },
+        { repo, launcher: ctx.launcher, runnerOf, isStopped: ctx.isStopped },
         repo.get(session.id),
         summarizeMode === "focused" ? req.summarizeFocus : undefined,
       );

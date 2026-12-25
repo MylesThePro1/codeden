@@ -17,6 +17,7 @@ import type {
   UserInput,
 } from "@codeden/contracts";
 import { withDataPolicy } from "./data-policy";
+import type { AgentProcesses } from "./util/agent-process";
 import type { UtilityModel } from "./utility";
 
 /**
@@ -52,11 +53,17 @@ export interface ProviderAdapter {
    */
   onModelsChanged?(listener: () => void): () => void;
   /**
-   * Open a session. `ctx.signal` aborts a still-opening start (#114): an adapter that can
-   * stop its start-up passes it through (OpenCode aborts the serve-ready wait); the runner
-   * bounds the open with its own timeout either way and closes a session that opens late.
+   * `processes`: every process the session starts is followed there from its start, so whoever
+   * opens it can tell when the agent is gone, and end it, also before this resolves. A process
+   * several sessions share is never put there. `ctx.signal` aborts a still-opening start (#114):
+   * an adapter that can stop its start-up passes it through; the runner bounds the open with its
+   * own timeout either way and closes a session that opens late.
    */
-  openSession(opts: SessionOptions, ctx?: { signal?: AbortSignal }): Promise<ProviderSession>;
+  openSession(
+    opts: SessionOptions,
+    processes?: AgentProcesses,
+    ctx?: { signal?: AbortSignal },
+  ): Promise<ProviderSession>;
   /**
    * Copy the conversation behind `resumeToken` into a new one and return the copy's resume
    * token; the original is never written to. Present exactly when `capabilities().fork`.
@@ -159,7 +166,10 @@ export interface ProviderSession {
    * resume token exists yet, or a resume would drop live state the provider can't restore.
    */
   suspend?(): Promise<void>;
-  /** Close the session and end `events`. Idempotent. */
+  /**
+   * Close the session and end `events`. Idempotent. The provider's process ends in its own time
+   * after that: `AgentProcesses` (`openSession`) says when it is gone.
+   */
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */
   resumeToken(): string | undefined;

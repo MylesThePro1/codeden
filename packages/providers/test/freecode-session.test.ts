@@ -156,7 +156,12 @@ it("hands a job on when the app closes under it, and opens the app once", async 
   const lock = join(home, "lockfile");
   await writeFile(lock, "");
   const launched: string[] = [];
-  const app = { path: process.execPath, lock, launch: (path: string) => void launched.push(path) };
+  const app = {
+    path: process.execPath,
+    lock,
+    launch: (path: string) => void launched.push(path),
+    run: async () => "0",
+  };
   const provider = adapter({}, app);
   const session = await provider.openSession(options());
   await session.send(input("Long job"));

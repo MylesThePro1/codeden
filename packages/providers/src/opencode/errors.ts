@@ -17,13 +17,19 @@ const ENDPOINT_DOWN =
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /**
- * OpenCode's error when a Zen (`opencode/`) model is asked for while the account's OpenCode Go
- * subscription is active: no Zen model runs until Go ends, so retrying the same model never
- * works. It is an unavailable endpoint for that model, and the session moves to another.
+ * A Zen (`opencode/`) free model's allowance used up for a while: OpenCode's `FreeLimitGoActiveError`
+ * ("Free usage limit reached…", with `retryAfterMs`), or the plain "OpenCode Go is active…" text it
+ * printed for Zen free models. It is a rate limit on that model, so it waits like any other, and Go
+ * models are unaffected.
  */
-export const GO_ACTIVE_CODE = "opencode_provider_go_active";
+const FREE_ALLOWANCE = /FreeLimit|free usage limit|OpenCode Go is active/i;
+/** How long a free allowance is waited out when OpenCode doesn't say (`retryAfterMs` absent). */
+export const FREE_ALLOWANCE_WAIT_MS = 30 * 60_000;
 
-/** The CodeDen error code of an OpenCode error type (`provider.go_active` → `opencode_provider_go_active`). */
+/** The CodeDen error code of a Zen free-allowance refusal. */
+const FREE_ALLOWANCE_CODE = "opencode_free_allowance";
+
+/** The CodeDen error code of an OpenCode error type (`server_error` → `opencode_server_error`). */
 export function openCodeErrorCode(type: string): string {
   return `opencode_${type.replace(/[^a-z0-9]+/gi, "_")}`;
 }
@@ -46,8 +52,8 @@ export function classifyOpenCodeError(
   if (!error) return { kind: "fatal" };
   // A model, variant or provider OpenCode can't use ("Model unavailable: x/y"): config, not load.
   if (error.type === NO_ROUTE) return { kind: "fatal" };
-  if (error.type && openCodeErrorCode(error.type) === GO_ACTIVE_CODE) {
-    return { kind: "endpoint_unavailable" };
+  if (FREE_ALLOWANCE.test(`${error.type} ${error.message}`)) {
+    return { kind: "usage_limit", retryAt: freeAllowanceRetryAt(error, now) };
   }
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
@@ -83,6 +89,15 @@ export function classifyOpenCodeError(
   return { kind: "fatal" };
 }
 
+/** When a Zen free allowance is back: OpenCode's `retryAfterMs` from now, else the default wait. */
+function freeAllowanceRetryAt(error: OcError, now: number): string {
+  const wait =
+    typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
+      ? error.retryAfterMs
+      : FREE_ALLOWANCE_WAIT_MS;
+  return new Date(now + wait).toISOString();
+}
+
 /** How a CodeDen turn on OpenCode ended. */
 export type TurnOutcome =
   | { type: "completed" }
@@ -108,15 +123,19 @@ export function failure(error: OcError | undefined): TurnOutcome {
   const message = withDatabaseDetail(raw, error);
   const status = error?.status ?? Number(STATUS_IN_MESSAGE.exec(raw)?.[1] ?? 0);
   const accessDenied = error !== undefined && isAccessDenied(status, `${error.type} ${raw}`);
+  const freeAllowance = error !== undefined && FREE_ALLOWANCE.test(`${error.type} ${raw}`);
   return {
     type: "failed",
     code: isModelRetired(`${error?.type ?? ""} ${raw}`)
       ? MODEL_RETIRED.code
-      : error?.type
-        ? openCodeErrorCode(error.type)
-        : "turn_failed",
-    message:
-      error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(raw)
+      : freeAllowance
+        ? FREE_ALLOWANCE_CODE
+        : error?.type
+          ? openCodeErrorCode(error.type)
+          : "turn_failed",
+    message: freeAllowance
+      ? `OpenCode Zen's free allowance is used up; more at ${retryAt ?? "a later time"}`
+      : error?.type === NO_ROUTE && MODEL_UNAVAILABLE.test(raw)
         ? `${message}. OpenCode doesn't list it for this session: set its provider in your global OpenCode config or in the project's opencode.json (a file that isn't valid JSON is left out), then use Refresh models in the model picker`
         : accessDenied
           ? `${message}. The signed-in key does not have access to this model: check this model's access for the key in the provider's settings — \`opencode auth login\` will not fix it.`

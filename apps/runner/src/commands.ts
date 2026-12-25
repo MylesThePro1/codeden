@@ -38,11 +38,7 @@ import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
 import type { HookRunner } from "./workspace/hooks";
 import { cleanupOf } from "./workspace/ignored";
-import {
-  freeWorkspace,
-  removeWithLeftovers,
-  stopWithLeftovers,
-} from "./workspace/leftover-processes";
+import { freeWorkspace, removeWithLeftovers } from "./workspace/leftover-processes";
 import { moveWorkspace } from "./workspace/move";
 import { readProjectConfig } from "./workspace/project-config";
 import { inspectWorkspace } from "./workspace/recovery";
@@ -321,20 +317,12 @@ export async function executeCommand(
     case "session.stop": {
       core.checks.cancel(command.sessionId);
       core.hooks.cancel(command.sessionId);
-      // The session's background trees go with it, explicitly (#86): no orphans for the
-      // leftover sweep to miss on Windows once the provider tree is gone.
+      // Its background trees go with it, explicitly (#86).
       await core.backgrounds.stopSession(command.sessionId);
-      const ctx = {
-        home: core.home,
-        roots: core.worktreeRoots,
-        supervisor: core.supervisor,
-        cwds: () => host.cwds(),
-      };
-      await stopWithLeftovers({ ...ctx, log: core.log }, command.sessionId, async () => {
-        await host.stop(command.sessionId);
-        // The session's browser context (cookies, tabs) ends with the session.
-        await core.browser.closeSession(command.sessionId);
-      });
+      const { sessionId, force = false } = command;
+      await host.stop(sessionId, { force });
+      // The session's browser context (cookies, tabs) ends with the session.
+      await core.browser.closeSession(sessionId);
       return {};
     }
 

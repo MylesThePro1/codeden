@@ -2,6 +2,7 @@ import {
   type FactoryItem,
   type FactoryItemCost,
   type FactoryLoop,
+  type FactoryLoopState,
   type FactoryMergeChecks,
   type FactoryStatus,
   type FactoryWorkItem,
@@ -108,6 +109,20 @@ function mergeChecks(ctx: FactoryContext, i: FactoryItem): FactoryMergeChecks | 
   };
 }
 
+/** The loop's state as people see it: stopped while its own or the global kill switch is on. */
+export function shownLoopState(
+  project: Pick<Project, "killSwitch">,
+  loop: FactoryLoop,
+  globalKill: boolean,
+): FactoryLoopState {
+  return project.killSwitch || globalKill ? "stopped" : loop.state;
+}
+
+/** Today's spend against the budget, as people see it. */
+export function shownSpend(spend: { usd: number; tokens: number }): FactoryStatus["spendToday"] {
+  return { usd: Math.round(spend.usd * 10_000) / 10_000, tokens: spend.tokens };
+}
+
 /** `GET /api/projects/:id/factory`: everything the factory panel shows (§10.1 visibility). */
 export async function buildStatus(ctx: FactoryContext, projectId: string): Promise<FactoryStatus> {
   const project = ctx.projects.get(projectId);
@@ -162,7 +177,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     mode: project.autonomyMode,
     stallReason: diagnoseStall(ctx, project, loop)?.reason,
     experimental: isFactoryMode(project.autonomyMode),
-    loopState: project.killSwitch || globalKill ? "stopped" : loop.state,
+    loopState: shownLoopState(project, loop, globalKill),
     pausedReason: loop.pausedReason,
     killSwitch: project.killSwitch,
     globalKillSwitch: globalKill,
@@ -170,7 +185,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     resumeAfterRestart: loop.resumeAfterRestart,
     limits: project.factoryLimits,
     tuning: loop.tuning,
-    spendToday: { usd: Math.round(spend.usd * 10_000) / 10_000, tokens: spend.tokens },
+    spendToday: shownSpend(spend),
     budgetResetAt: loop.budgetReset?.day === today ? loop.budgetReset.at : null,
     mergesToday: loop.day === today ? loop.mergesToday : 0,
     stats: factoryStats(all, ctx.now()),
@@ -180,6 +195,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     // The factory's own count is never capped by the panel's PR list.
     openPrs: Math.max(open.size, wip.openPrs),
     wip,
+    stillRunning: project.killSwitch || globalKill ? loop.stillRunning : [],
     backlog: waiting.map(toWork),
     inProgress: active.map(toWork),
     mergeChecks: [...active, ...done].flatMap((i) => mergeChecks(ctx, i) ?? []).slice(0, 20),
@@ -199,6 +215,19 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   };
 }
 
+/** The area reviewers of the scout's round, each with whether it is at work. */
+export function scoutLenses(ctx: FactoryContext, loop: FactoryLoop): ScoutStatus["lenses"] {
+  return (loop.scout.round?.lenses ?? []).map((l) => {
+    const s = ctx.repo.find(l.sessionId)?.session;
+    return {
+      area: l.area,
+      sessionId: l.sessionId,
+      reported: l.reported,
+      active: s !== undefined && isBusy(s),
+    };
+  });
+}
+
 /** The scout as the dashboard shows it (`spend`: today's, against the budget). */
 function scoutStatus(
   ctx: FactoryContext,
@@ -209,19 +238,10 @@ function scoutStatus(
   const { scout } = loop;
   const due = nextDiscovery(ctx, loop);
   const round = scout.round;
-  const active = (id: string) => {
-    const s = ctx.repo.find(id)?.session;
-    return s !== undefined && isBusy(s);
-  };
   return {
     phase: round?.phase ?? "idle",
     sessionId: scout.sessionId,
-    lenses: (round?.lenses ?? []).map((l) => ({
-      area: l.area,
-      sessionId: l.sessionId,
-      reported: l.reported,
-      active: active(l.sessionId),
-    })),
+    lenses: scoutLenses(ctx, loop),
     waiting: round?.plan?.pending ?? [],
     findings: round?.findings.length ?? 0,
     filed: round?.filed ?? 0,

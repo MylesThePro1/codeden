@@ -118,7 +118,6 @@ export function InboxEntry({
         )}
         {project && <ProjectTile project={project} />}
         <span>{project?.name ?? "Global"}</span>
-        <span className="text-muted-foreground/40">·</span>
         <span>{ago(item.createdAt)}</span>
         {item.priority === "high" && (
           <span className="rounded-full bg-status-failed/12 px-1.5 text-3xs font-medium text-status-failed">

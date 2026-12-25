@@ -952,7 +952,7 @@ describe("OpenCode shared servers (#170)", () => {
     process.env.FAKE_OPENCODE_URL_DELAY_MS = "300";
     const a = adapter();
     const controller = new AbortController();
-    const cancelled = a.openSession(options({ sessionId: "cancelled" }), {
+    const cancelled = a.openSession(options({ sessionId: "cancelled" }), undefined, {
       signal: controller.signal,
     });
     const kept = a.openSession(options({ sessionId: "kept" }));

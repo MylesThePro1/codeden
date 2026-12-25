@@ -9,10 +9,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { useResolvedTheme } from "@/stores/theme";
 
-/** Diff preview before overwriting a native file (§12.4): a backup is written first. */
+/** Diff preview before a file is overwritten (§12.4). */
 export function SaveDiffDialog({
   open,
   onOpenChange,
@@ -21,6 +22,7 @@ export function SaveDiffDialog({
   after,
   onConfirm,
   saving,
+  replaces = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -29,6 +31,8 @@ export function SaveDiffDialog({
   after: string;
   onConfirm: () => void;
   saving?: boolean;
+  /** The file changed while this was written: say what saving does to that change. */
+  replaces?: boolean;
 }) {
   const theme = useResolvedTheme();
   const syntax = useDiffThemes();
@@ -40,12 +44,19 @@ export function SaveDiffDialog({
           <DialogTitle>Review changes to {name}</DialogTitle>
           <DialogDescription className="font-mono text-2xs">{path}</DialogDescription>
         </DialogHeader>
+        {replaces && (
+          <p className="text-xs text-muted-foreground">
+            The file changed on disk while you were editing. Lines marked as removed are in the file
+            now and go away when you save.
+          </p>
+        )}
         <div className="max-h-[55dvh] overflow-auto rounded-lg border border-border scroll-thin">
           <MultiFileDiff
             oldFile={{ name, contents: before }}
             newFile={{ name, contents: after }}
             options={{
               theme: syntax,
+              unsafeCSS: DIFF_SURFACE_CSS,
               themeType: theme,
               diffStyle: "unified",
               overflow: "wrap",

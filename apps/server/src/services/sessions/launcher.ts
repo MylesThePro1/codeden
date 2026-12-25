@@ -55,6 +55,7 @@ import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { StartAttempt, StartCancelledError, within } from "./start-attempt";
 import { StartSlots } from "./start-slots";
+import { StoppedMeanwhile } from "./stops";
 import { tokenSaverNote } from "./token-saver";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
 
@@ -100,6 +101,8 @@ export interface LauncherDeps extends RunnerDeps {
   allocated?: (path: string) => void;
   sandboxes?: Pick<SandboxService, "wants" | "place" | "release" | "target"> &
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
+  /** The programs a session's provider starts as MCP servers (`SessionOptions.toolServers`). */
+  toolServers?: (session: Session) => SessionOptions["toolServers"];
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
@@ -167,6 +170,8 @@ export interface LaunchOptions {
   fork?: LaunchFork;
   /** Starts tried before this one (a queued retry), for its backoff while the runner is away. */
   attempts?: number;
+  /** Whether it was told to stop since: then no agent is started (`SessionStops.watch`). */
+  isStopped?: () => boolean;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -272,6 +277,8 @@ export class SessionLauncher {
         this.waitForRunner(sessionId, opts, runnerCode);
         return;
       }
+      // Whoever stopped it knows, and nothing went wrong.
+      if (error instanceof StoppedMeanwhile || runnerErrorCode(error) === "stopped") return;
       if (
         !opts.fork &&
         error instanceof ServiceError &&
@@ -596,7 +603,7 @@ export class SessionLauncher {
       const brief = this.pendingBrief(sessionId);
       const input = brief ? withHandoffBrief(brief, opts.input) : opts.input;
       // Stopped while it queued or prepared: never send the start (#114).
-      this.throwIfStopped(sessionId);
+      this.throwIfStopped(sessionId, opts.isStopped);
       const result = await this.open(
         runner,
         {
@@ -613,7 +620,7 @@ export class SessionLauncher {
       );
       // A start that timed out or was stopped while the open answered late changes nothing:
       // its attempt no longer owns the session (#5).
-      this.throwIfStopped(sessionId);
+      this.throwIfStopped(sessionId, opts.isStopped);
       if (attempt.aborted) throw new StartCancelledError("superseded");
       if (brief) this.briefDelivered(sessionId);
       repo.update(sessionId, (s) => ({
@@ -632,7 +639,8 @@ export class SessionLauncher {
    * workspace must never open (#114): checked at the last moment before `session.start`
    * is sent. The runner cancels the same race one step later, while the open is in flight.
    */
-  private throwIfStopped(sessionId: string): void {
+  private throwIfStopped(sessionId: string, isStopped?: () => boolean): void {
+    if (isStopped?.()) throw new StoppedMeanwhile();
     const current = this.deps.repo.find(sessionId)?.session;
     if (current && (current.status === "stopped" || current.archivedAt))
       throw new StartCancelled(sessionId);
@@ -719,9 +727,9 @@ export class SessionLauncher {
    * the project folder in its place. A handoff whose brief no start delivered yet (§9) sends it
    * now, ahead of `input`.
    */
-  async resume(session: Session, input?: UserInput): Promise<void> {
+  async resume(session: Session, input?: UserInput, isStopped?: () => boolean): Promise<void> {
     try {
-      await this.resumeInner(session, input);
+      await this.resumeInner(session, input, isStopped);
     } catch (error) {
       // Stopped while queued/preparing (see `throwIfStopped`): a silent no-open, not a failure.
       if (error instanceof StartCancelled || error instanceof StartCancelledError) return;
@@ -729,14 +737,19 @@ export class SessionLauncher {
     }
   }
 
-  private async resumeInner(session: Session, input?: UserInput): Promise<void> {
+  private async resumeInner(
+    session: Session,
+    input?: UserInput,
+    isStopped?: () => boolean,
+  ): Promise<void> {
     // A start already owns this session: refuse instead of opening it twice, and never report
     // the message as delivered (the caller keeps it).
     if (this.starts.has(session.id))
       throw new ServiceError(409, "session_exists", "The session is already starting");
+    const more = { ...(input ? { input } : {}), ...(isStopped ? { isStopped } : {}) };
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
     if (unprepared) {
-      await this.start(session.id, { ...unprepared, ...(input ? { input } : {}) });
+      await this.start(session.id, { ...unprepared, ...more });
       return;
     }
     // A container session whose start failed has none: it gets one now, never runs elsewhere.
@@ -747,7 +760,7 @@ export class SessionLauncher {
     if (this.deps.sandboxes?.wants(session, project)) {
       await this.start(session.id, {
         workspace: { mode: "worktree" },
-        ...(input ? { input } : {}),
+        ...more,
       });
       return;
     }
@@ -762,12 +775,12 @@ export class SessionLauncher {
       const release = await this.takeStartSlot(runner, attempt);
       const bootBegan = Date.now();
       try {
-        this.throwIfStopped(session.id);
+        this.throwIfStopped(session.id, isStopped);
         attempt.begin("workspace", "restoring the worktree", PREPARE_TIMEOUT_MS);
         const { session: current, setupNote } = await attempt.run(this.restoreWorktree(session));
         const brief = this.pendingBrief(session.id);
         const first = brief ? withHandoffBrief(brief, input) : input;
-        this.throwIfStopped(session.id);
+        this.throwIfStopped(session.id, isStopped);
         const result = await this.open(
           runner,
           current,
@@ -776,7 +789,7 @@ export class SessionLauncher {
           bootBegan,
           attempt,
         );
-        this.throwIfStopped(session.id);
+        this.throwIfStopped(session.id, isStopped);
         if (attempt.aborted) throw new StartCancelledError("superseded");
         if (brief) this.briefDelivered(session.id);
         this.deps.repo.update(session.id, (s) => ({
@@ -1186,6 +1199,7 @@ export class SessionLauncher {
             codedenHome: this.deps.home,
             codedenWorktreeRoots: worktreeRootsOf(this.deps),
             artifactsDir: this.deps.artifacts?.sessionDir(session.id),
+            toolServers: this.deps.toolServers?.(session),
           }),
       mcpServers,
       // A model known to may train (#10, #94) gets no sibling-worktree allowance under the

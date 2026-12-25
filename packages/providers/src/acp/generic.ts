@@ -8,6 +8,7 @@ import {
 } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import { type ResolvedCommand, resolveExecutable } from "../util/exec";
 import type { LocateOptions } from "../util/locate";
 import { DEFAULT_MODEL_ID } from "../util/model";
@@ -152,7 +153,7 @@ export class GenericAcpAdapter implements ProviderAdapter {
     return this.catalog.subscribe(listener);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const executable = this.executable();
     if (!executable) {
       throw new ProviderSessionError(
@@ -164,6 +165,7 @@ export class GenericAcpAdapter implements ProviderAdapter {
     const session = new AcpSession(opts, {
       executable,
       spec: this.spec(),
+      ...(processes ? { processes } : {}),
       onSetup: (setup, info) => this.onSetup(setup, info),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs

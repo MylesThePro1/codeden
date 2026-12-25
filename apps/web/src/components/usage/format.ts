@@ -92,32 +92,6 @@ export function isApiEquivalent(billing: Record<string, BillingMode>): boolean {
   return Object.values(billing).some((b) => b === "subscription");
 }
 
-export const ROUTE_NAMES: Record<string, string> = {
-  opencode: "OpenCode Zen",
-  "opencode-go": "OpenCode Go",
-  nvidia: "NVIDIA",
-  kilo: "Kilo",
-  openrouter: "OpenRouter",
-  google: "Google",
-  blockrun: "BlockRun",
-  freepi: "Freepi",
-  "vercel-ai-gateway": "Vercel",
-};
-
-/**
- * A routed model id as its own name and who serves it: `kilo/nvidia/nemotron-3.5:free` →
- * "nemotron-3.5" via "Kilo". Labels that aren't ids stay whole.
- */
-export function modelParts(label: string): { name: string; via: string | null } {
-  const parts = label.split("/");
-  const first = parts[0] ?? "";
-  if (parts.length < 2 || label.includes(" ")) return { name: label, via: null };
-  return {
-    name: (parts.at(-1) ?? label).replace(/:free$/, ""),
-    via: ROUTE_NAMES[first] ?? first,
-  };
-}
-
 /** "Nov 7" for a YYYY-MM-DD day. */
 export function shortDay(day: string): string {
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
@@ -162,4 +136,6 @@ export const PROVIDER_NAMES: Record<string, string> = {
   grok: "Grok Build",
   kiro: "Kiro CLI",
   pi: "Pi",
+  freecode: "freecode",
+  deepai: "DeepAI Code",
 };

@@ -2,9 +2,10 @@ import type { ModelInfo } from "@codeden/contracts";
 import { Command as CommandPrimitive } from "cmdk";
 import { ArrowRight, Check, Eye, EyeOff, Search, Star, TriangleAlert } from "lucide-react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
-import { ProviderMark } from "@/components/common/bits";
+import { BrandMark, ProviderMark } from "@/components/common/bits";
+import { modelIdentity } from "@/lib/model-names";
 import { cn } from "@/lib/utils";
-import { detailText, type ModelGroup, shortLabel } from "./groups";
+import { detailText, type ModelGroup } from "./groups";
 import { type Availability, type ModelRow, modelAvailability } from "./logic";
 
 /**
@@ -177,8 +178,9 @@ function Row({
 }) {
   const { model, provider } = row;
   const unavailable = modelAvailability(model);
-  const name = shortLabel(model.label);
+  const identity = modelIdentity(model.id, provider.id);
   const detail = detailText(row, service);
+  const title = `${identity.name} (${model.id})`;
   const blockedNote = blocked
     ? " Blocked for this project: it may train on what it is sent (allow open/free models in Settings → General → Model data use to use it)."
     : "";
@@ -188,17 +190,25 @@ function Row({
       onSelect={() => onPick(row)}
       title={`${
         !unavailable.ready
-          ? `${model.label}: ${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\`` : ""}`
+          ? `${title}: ${unavailable.reason}${unavailable.command ? ` — run \`${unavailable.command}\`` : ""}`
           : model.description
-            ? `${model.label}: ${model.description}`
-            : model.label
+            ? `${title}: ${model.description}`
+            : title
       }${blockedNote}`}
       data-checked={selected}
       data-hidden={hidden || undefined}
       data-unavailable={!unavailable.ready || undefined}
       className="group flex min-h-12 py-2 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
     >
-      {service && <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />}
+      {identity.maker ? (
+        <BrandMark
+          brand={identity.maker.id}
+          label={identity.maker.name}
+          className={cn(hidden && "opacity-50")}
+        />
+      ) : (
+        <ProviderMark provider={provider.id} className={cn(hidden && "opacity-50")} />
+      )}
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span
           className={cn(
@@ -206,9 +216,14 @@ function Row({
             (hidden || blocked || !unavailable.ready) && "text-muted-foreground",
           )}
         >
-          {name}
+          {identity.name}
           <span className="sr-only">, {provider.displayName}</span>
         </span>
+        {identity.date && (
+          <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+            {identity.date}
+          </span>
+        )}
         {model.isDefault && provider.models.length > 1 && (
           <span className="shrink-0 rounded border border-border px-1 text-3xs text-muted-foreground">
             Default
@@ -389,7 +404,7 @@ export function ModelList({
           onKeyDown={onKeyDown}
           placeholder="Search models…"
           aria-label="Search models"
-          className="h-full w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground/70"
+          className="h-full w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
         />
       </div>
       <CommandPrimitive.List

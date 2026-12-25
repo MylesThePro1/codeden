@@ -2,7 +2,7 @@ import { mkdir, readdir, rename } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { INSTALL_CACHE_DIR_NAME } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { type EndProcessesOptions, endProcessesInside } from "../process/worktree-processes";
+import { endProcessesInside } from "../process/worktree-processes";
 import { deleteFailed, deleteTree, errorCode, retry } from "./delete-tree";
 
 /**
@@ -112,8 +112,6 @@ export interface TrashOptions {
   log?: (message: string) => void;
   /** Managed workspaces roots beyond `<home>/wt` (#172). */
   roots?: readonly string[];
-  /** Reads the process table and ends process trees (tests). */
-  processes?: Pick<EndProcessesOptions, "table" | "kill">;
   /** Deletes a trashed folder (tests; default `deleteTree`). */
   remove?: (path: string) => Promise<void>;
 }
@@ -146,7 +144,6 @@ async function deleteTrashed(
       removing: true,
       startedBefore: origin.trashedAt,
       log: opts.log,
-      ...opts.processes,
     });
     if (ended.length === 0) throw error;
   }

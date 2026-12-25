@@ -1,5 +1,5 @@
 import { freeModelBlockReason, type ProviderInfo, subProviderOf } from "@codeden/contracts";
-import { ROUTE_NAMES } from "@/components/usage/format";
+import { modelIdentity } from "@/lib/model-names";
 import { type ModelChoice, type ModelRow, modelAvailability, resolveModel } from "./logic";
 
 /** A titled block of the model list. */
@@ -13,17 +13,7 @@ const UNAVAILABLE = ":unavailable";
 
 /** Who serves a row's model: the service inside Pi or OpenCode, else the provider itself. */
 export function serviceOf({ provider, model }: ModelRow): string {
-  const sub = subProviderOf(model.id);
-  return (sub && ROUTE_NAMES[sub]) || (sub && provider.id === "pi" ? sub : provider.displayName);
-}
-
-/** The label without what the list already says: "Beam (Kilo, free)" and "Iceman Free" → the name. */
-export function shortLabel(label: string): string {
-  const name = label
-    .replace(/\s*\((?:[^()]*,\s*)?free\)\s*$/i, "")
-    .replace(/[\s:-]+free$/i, "")
-    .trim();
-  return name || label;
+  return modelIdentity(model.id, provider.id).service?.name ?? provider.displayName;
 }
 
 /** "1M", "131K". */
@@ -37,11 +27,13 @@ export function contextText(tokens: number | undefined): string | null {
 export function detailText(row: ModelRow, service: boolean): string {
   const { model, provider } = row;
   const blocked = model.unavailable?.reason;
+  const { free } = modelIdentity(model.id, provider.id);
   const known = new Set([subProviderOf(model.id), provider.id, provider.displayName, model.label]);
   known.add(`${provider.displayName} API`);
   const about = model.description && !known.has(model.description) ? model.description : null;
   return [
     service ? serviceOf(row) : null,
+    free ? "Free" : null,
     blocked ?? contextText(model.contextWindow),
     blocked ? null : about,
   ]

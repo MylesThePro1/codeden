@@ -1,6 +1,7 @@
 import type { SessionOptions } from "@codeden/contracts";
 import { classifyAcpError } from "../acp/errors";
 import { ProviderSessionError } from "../adapter";
+import type { AgentProcesses } from "../util/agent-process";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import { piEnv } from "./env";
 import { GATE_STATUS_KEY, MCP_CONFIG_ENV } from "./extension";
@@ -9,6 +10,8 @@ import type { PiRecord } from "./protocol";
 import { PiRpc } from "./rpc";
 
 export interface PiProcessConfig {
+  /** Where its processes are followed (`ProviderAdapter.openSession`). */
+  processes?: AgentProcesses;
   /** The installed `pi` to run. */
   executable: ResolvedCommand;
   /** CodeDen's gate extension (approvals and MCP registration). */
@@ -86,6 +89,7 @@ export class PiProcess {
           : {}),
       }),
     });
+    this.config.processes?.watch(child);
     const gate = gatePromise();
     this.gate = gate;
     this.gateReady = false;

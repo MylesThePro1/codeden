@@ -20,6 +20,7 @@ import {
   factoryItems,
   factoryLessons,
   factoryLoops,
+  failedHoldingPr,
 } from "../../db/schema-factory";
 import type { EventStore } from "../../events/store";
 import { ItemReads } from "./item-reads";
@@ -107,6 +108,10 @@ export class FactoryStore {
         tuning: FactoryTuning.parse({}),
         drain: null,
         resumeAfterRestart: false,
+        drainedAt: null,
+        stoppedInDen: null,
+        drainAsked: null,
+        stillRunning: [],
         failedSessionsSweptAt: null,
         holds: [],
         budgetReset: null,
@@ -120,12 +125,21 @@ export class FactoryStore {
    * Save the loop; writes only when something besides its stamps (`lastTickAt`, `updatedAt`)
    * changed. The log is never pruned (§6) and every loop event refreshes the open factory
    * panels, while an idle factory ticks every 30 s. What the scout and its area reviewers
-   * reported in the round since the caller read the loop is kept (`keepScoutReports`).
+   * reported in the round since the caller read the loop is kept (`keepScoutReports`), and so is
+   * what the kill switches wrote down, which only `noteSwitch` writes: a stop never waits for a
+   * tick in flight.
    */
   saveLoop(changed: FactoryLoop): FactoryLoop {
     const current = this.loop(changed.projectId);
     const loop = current
-      ? { ...changed, scout: keepScoutReports(changed.scout, current.scout) }
+      ? {
+          ...changed,
+          scout: keepScoutReports(changed.scout, current.scout),
+          stoppedInDen: current.stoppedInDen,
+          drainAsked: current.drainAsked,
+          stillRunning: current.stillRunning,
+          resumeAfterRestart: current.resumeAfterRestart,
+        }
       : changed;
     if (current && sameLoop(current, loop)) return { ...loop, updatedAt: current.updatedAt };
     const next = { ...loop, updatedAt: new Date().toISOString() };
@@ -133,6 +147,28 @@ export class FactoryStore {
       { type: "factory.loop.updated", sessionId: null, payload: { loop: next } },
     ]);
     return next;
+  }
+
+  /** What the kill switches have to remember (`kill-switches.ts`), written at once. */
+  noteSwitch(
+    projectId: string,
+    note: Partial<
+      Pick<FactoryLoop, "stoppedInDen" | "drainAsked" | "stillRunning" | "resumeAfterRestart">
+    >,
+  ): void {
+    const loop = this.loopOrNew(projectId);
+    if (sameLoop(loop, { ...loop, ...note })) return;
+    const next = { ...loop, ...note, updatedAt: new Date().toISOString() };
+    this.events.append([
+      { type: "factory.loop.updated", sessionId: null, payload: { loop: next } },
+    ]);
+  }
+
+  /** The agent of a session that was told to stop is gone. */
+  noteGone(projectId: string, sessionId: string): void {
+    const { stillRunning } = this.loopOrNew(projectId);
+    if (!stillRunning.includes(sessionId)) return;
+    this.noteSwitch(projectId, { stillRunning: stillRunning.filter((id) => id !== sessionId) });
   }
 
   /**
@@ -290,13 +326,9 @@ export class FactoryStore {
    */
   viewCandidates(projectId: string, failedSince: string, mergedSince: string): FactoryItem[] {
     const field = (path: string) => sql`json_extract(${factoryItems.item}, ${path})`;
-    const failed = and(
-      eq(factoryItems.stage, "failed"),
-      or(
-        sql`${field("$.finishedAt")} >= ${failedSince}`,
-        sql`${field("$.pr.state")} in ('open', 'draft')`,
-        and(sql`${field("$.pr")} is null`, sql`${field("$.rebuiltFrom")} is not null`),
-      ),
+    const failed = or(
+      failedHoldingPr(factoryItems),
+      and(eq(factoryItems.stage, "failed"), sql`${field("$.finishedAt")} >= ${failedSince}`),
     );
     const merged = and(
       eq(factoryItems.stage, "merged"),
@@ -509,6 +541,10 @@ export function upgradeLoop(loop: FactoryLoop): FactoryLoop {
     ...loop,
     discovery: loop.discovery ?? [],
     fastMergeHold: loop.fastMergeHold ?? null,
+    drainedAt: loop.drainedAt ?? null,
+    stoppedInDen: loop.stoppedInDen ?? null,
+    drainAsked: loop.drainAsked ?? null,
+    stillRunning: loop.stillRunning ?? [],
     scout: ScoutState.parse(loop.scout ?? {}),
     // Tuning saved before review rounds existed gets them from its revise-round limit.
     tuning: { ...TUNING_DEFAULTS, ...withReviewRounds(loop.tuning ?? {}) },

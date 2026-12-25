@@ -1,4 +1,5 @@
 import type { UsageDimension, UsageReport } from "@codeden/contracts";
+import { BrandMark } from "@/components/common/bits";
 import {
   Table,
   TableBody,
@@ -7,9 +8,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { modelIdentity } from "@/lib/model-names";
 import { useResolvedTheme } from "@/stores/theme";
 import type { ChartMetric } from "./daily-chart";
-import { modelParts, money, percent, tokens } from "./format";
+import { money, percent, tokens } from "./format";
 import { colorSlots, OTHER_COLOR, SERIES_COLORS } from "./palette";
 
 export const DIMENSION_LABELS: Record<UsageDimension, string> = {
@@ -65,8 +67,9 @@ export function BreakdownTable({
       </TableHeader>
       <TableBody>
         {rows.map((s) => {
-          const { name, via } =
-            dimension === "model" ? modelParts(s.label) : { name: s.label, via: null };
+          const identity = dimension === "model" ? modelIdentity(s.label) : null;
+          const name = identity?.name ?? s.label;
+          const via = identity?.service?.name ?? null;
           const slot = slots.get(s.key);
           const color =
             s.key === "__other" || slot === undefined
@@ -84,8 +87,29 @@ export function BreakdownTable({
               <TableCell className="max-w-72 py-2">
                 <span className="flex items-center gap-2">
                   <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} />
+                  {identity?.maker && (
+                    <BrandMark
+                      brand={identity.maker.id}
+                      label={identity.maker.name}
+                      className="size-3.5"
+                    />
+                  )}
                   <span className="truncate font-medium">{name}</span>
-                  {via && <span className="shrink-0 text-2xs text-muted-foreground">{via}</span>}
+                  {identity?.date && (
+                    <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                      {identity.date}
+                    </span>
+                  )}
+                  {identity?.service && (
+                    <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+                      <BrandMark
+                        brand={identity.service.id}
+                        label={identity.service.name}
+                        className="size-3"
+                      />
+                      {via}
+                    </span>
+                  )}
                 </span>
               </TableCell>
               <TableCell className="py-2">

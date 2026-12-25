@@ -23,16 +23,48 @@ describe("OpenCode endpoint-unavailable errors", () => {
     });
   }
 
-  it("moves a Zen model refused while OpenCode Go is active off that model", () => {
+  it("waits out a Zen free allowance as a rate limit, using OpenCode's retryAfterMs", () => {
+    const error = {
+      type: "FreeLimitGoActiveError",
+      message: "Free usage limit reached. Try again later.",
+      status: 429,
+      retryAfterMs: 90_000,
+    };
+    const now = Date.parse("2026-12-24T12:00:00.000Z");
+    expect(classifyOpenCodeError(error, now)).toEqual({
+      kind: "usage_limit",
+      retryAt: "2026-12-24T12:01:30.000Z",
+    });
+    expect(failure(error)).toMatchObject({
+      type: "failed",
+      kind: "usage_limit",
+      code: "opencode_free_allowance",
+      message: expect.stringMatching(/^OpenCode Zen's free allowance is used up; more at /),
+    });
+    expect(JSON.stringify(failure(error))).not.toMatch(/go active|OpenCode Go/i);
+  });
+
+  it("waits out the plain 'OpenCode Go is active' refusal of a Zen free model as a rate limit", () => {
     const error = {
       type: "provider.go_active",
       message: "OpenCode Go is active. Switch to an OpenCode Go model to keep going.",
     };
-    expect(classifyOpenCodeError(error)).toEqual({ kind: "endpoint_unavailable" });
-    expect(failure(error)).toMatchObject({
-      kind: "endpoint_unavailable",
-      code: "opencode_provider_go_active",
+    const now = Date.parse("2026-12-24T12:00:00.000Z");
+    expect(classifyOpenCodeError(error, now)).toEqual({
+      kind: "usage_limit",
+      retryAt: "2026-12-24T12:30:00.000Z",
     });
+    expect(failure(error)).toMatchObject({ kind: "usage_limit", code: "opencode_free_allowance" });
+  });
+
+  it("waits a default time for a Zen free allowance when OpenCode gives no retryAfterMs", () => {
+    const now = Date.parse("2026-12-24T12:00:00.000Z");
+    expect(
+      classifyOpenCodeError(
+        { type: "FreeLimitGoActiveError", message: "Free usage limit reached", status: 429 },
+        now,
+      ),
+    ).toEqual({ kind: "usage_limit", retryAt: "2026-12-24T12:30:00.000Z" });
   });
 
   it("still classifies auth, quota and ordinary overload failures distinctly", () => {
