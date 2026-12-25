@@ -19,7 +19,7 @@ export function freecodeModel(id: string): { id: string; label: string } {
 
 /** What to do in the app so its agent answers this model's CodeDen chats. */
 export function startHint(id: string): string {
-  return `Open the freecode app, start a chat with ${freecodeModel(id).label} and Full access, and send: "Read the file ${SKILL_FILE} and follow it: listen to CodeDen as ${id}, and keep waiting for messages until I stop you." If that chat already exists, just send it: continue`;
+  return `Open the freecode app, start a chat with ${freecodeModel(id).label} and Full access, and send: "Read the file ${SKILL_FILE} and follow it: listen to CodeDen as ${id}, and keep waiting for messages until I stop you." If that chat already exists, just send it: continue. For more work at once, start more chats the same way, each with its own name: "listen to CodeDen as ${id}, chat name b".`;
 }
 
 /** The model list, with the ones nobody listens for marked as unable to run. */

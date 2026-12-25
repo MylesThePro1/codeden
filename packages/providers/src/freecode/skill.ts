@@ -18,7 +18,7 @@ The helper is \`codeden.mjs\`, next to this file. Run it as:
 
 ## The loop
 
-1. \`wait <model>\` waits up to 90 seconds for a message, using the model name you were given (for example \`helium\`). When it prints \`NO MESSAGE YET\`, run it again. Keep going until the user stops you.
+1. \`wait <model>\` waits up to 90 seconds for a message, using the model name you were given (for example \`helium\`). If you were also given a chat name, add it: \`wait helium a\`. When it prints \`NO MESSAGE YET\`, run it again. Keep going until the user stops you.
 2. It prints a message with an id, a folder and what the user wants. Work only in that folder. Read its \`AGENTS.md\` first if there is one.
 3. While you work, send short updates: \`say <id> "Found the cause, writing a test."\` For long or multi-line text, write it to a temporary file outside the project and use \`say <id> --file <path>\`.
 4. When you are finished, send the full answer with \`done <id> --file <path>\` or \`done <id> "text"\`. If you could not do it, use \`failed <id> "reason"\`.
@@ -42,8 +42,10 @@ import { join } from "node:path";
 const root = process.env.CODEDEN_FREECODE_DIR ?? join(homedir(), ".freecode", "codeden");
 const jobs = join(root, "jobs"), listeners = join(root, "listeners");
 const [command, first, ...rest] = process.argv.slice(2);
+// Which chat took a message, so several chats can answer one model side by side.
+const chat = command === "wait" ? (rest[0] ?? "") : "";
 const stop = (message) => { console.error(message); process.exit(1); };
-if (!/^[\\w.-]+$/.test(first ?? "")) stop("Commands: wait <model>, say <id> <text>, done <id> <text>, failed <id> <text>. Text can be --file <path>.");
+if (!/^[\\w.-]+$/.test(first ?? "")) stop("Commands: wait <model> [chat name], say <id> <text>, done <id> <text>, failed <id> <text>. Text can be --file <path>.");
 mkdirSync(jobs, { recursive: true });
 mkdirSync(listeners, { recursive: true });
 const seen = (model) => writeFileSync(join(listeners, model), "");
@@ -64,12 +66,13 @@ if (command === "wait") {
   for (;;) {
     seen(first);
     const files = readdirSync(jobs);
-    const open = files.filter((f) => f.endsWith(".work.json")).map((f) => read(join(jobs, f))).find((j) => j?.model === first);
+    const open = files.filter((f) => f.endsWith(".work.json")).map((f) => read(join(jobs, f))).find((j) => j?.model === first && (j.by ?? "") === chat);
     if (open) { show(open); process.exit(0); }
     const waiting = files.filter((f) => f.endsWith(".new.json") && fresh(join(jobs, f))).map((f) => read(join(jobs, f)))
       .filter((j) => j?.model === first).sort((a, b) => a.at - b.at);
     for (const job of waiting) {
       try { renameSync(join(jobs, job.id + ".new.json"), join(jobs, job.id + ".work.json")); } catch { continue; }
+      writeFileSync(join(jobs, job.id + ".work.json"), JSON.stringify({ ...job, by: chat }));
       show(job);
       process.exit(0);
     }
