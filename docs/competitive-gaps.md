@@ -514,7 +514,7 @@ vision pipeline of CodeDen's own, and this branch does not invent one.
 
 ### 11. Counts and what is left
 
-- The design rows are filed as fork issue #284, with per-gap acceptance.
+- The design rows are filed as fork issue #284, with per-gap acceptance. The per-gap decisions are recorded in [decisions/284-extensibility-gaps.md](decisions/284-extensibility-gaps.md): the diagnostics read-model is built; the rest are accepted in direction, rejected for now, or left to the owner.
 - Brief items audited: 10, plus the part-2 deep dive (§12) and the connections rows (§10).
 - Claims already equivalent in this base: 4 of 6 in §1 (plus the memory cross-session layer).
 - Real gaps built here: 4 (project skills rail, plugin manifest + loader, post-tool/turn-end

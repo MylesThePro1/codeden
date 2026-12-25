@@ -21,6 +21,7 @@ import { BrowserService } from "./browser/browser-service";
 import { type ChatBridgeOptions, ChatBridgeService } from "./chat-bridge/chat-bridge-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
+import { DiagnosticsService } from "./diagnostics/diagnostics-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
@@ -244,6 +245,8 @@ export interface AppServices {
   systemUsage: SystemUsageSampler;
   /** Bounded graphics-adapter probes for Settings → Hardware and `codeden doctor`. */
   gpu: GpuProbeService;
+  /** Read-only counts and tool latency for `/api/diagnostics`. */
+  diagnostics: DiagnosticsService;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -525,6 +528,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const systemUsage = new SystemUsageSampler();
   // Detection only: the GPU probe never installs a driver or a runtime.
   const gpu = new GpuProbeService({ exec });
+  const diagnostics = new DiagnosticsService(opts.db);
   const turnLimit = new SharedTurnLimit({
     repo: sessionRepo,
     settings: opts.settings,
@@ -1014,6 +1018,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     turnLimit,
     systemUsage,
     gpu,
+    diagnostics,
     queue,
     lifecycle,
     recovery: new SessionRecovery({
