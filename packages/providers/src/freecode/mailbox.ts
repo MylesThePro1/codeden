@@ -38,7 +38,11 @@ export class FreecodeMailbox {
   private readonly jobs: string;
   private readonly chats: string;
 
-  constructor(private readonly root: string) {
+  constructor(
+    private readonly root: string,
+    /** Whether the app is known to be closed, so nothing it left behind counts. */
+    private readonly closed: () => boolean = () => false,
+  ) {
     this.jobs = join(root, "jobs");
     this.chats = join(root, "chats");
   }
@@ -61,6 +65,13 @@ export class FreecodeMailbox {
     );
   }
 
+  /** Put back a message whose agent is gone, for the next one that listens. */
+  async release(id: string): Promise<void> {
+    await rename(join(this.jobs, `${id}.work.json`), join(this.jobs, `${id}.new.json`)).catch(
+      () => undefined,
+    );
+  }
+
   /** Whole reply lines after the first `skip`. */
   async replies(id: string, skip: number): Promise<FreecodeReply[]> {
     const raw = await readFile(join(this.jobs, `${id}.log`), "utf8").catch(() => "");
@@ -80,6 +91,7 @@ export class FreecodeMailbox {
 
   /** Whether an agent in the freecode app waits for this model's messages, or works on one. */
   async listening(model: string, now = Date.now()): Promise<boolean> {
+    if (this.closed()) return false;
     const seen = await stat(join(this.root, "listeners", model)).catch(() => null);
     if (seen && now - seen.mtimeMs < LISTENING_MS) return true;
     for (const file of await readdir(this.jobs).catch(() => [])) {

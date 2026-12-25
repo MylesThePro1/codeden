@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
+import type { FreecodeApp } from "./app";
 import type { FreecodeMailbox } from "./mailbox";
 import { DEFAULT_FREECODE_MODEL, freecodeModel, startHint } from "./models";
 
@@ -37,6 +38,7 @@ export class FreecodeSession implements ProviderSession {
   constructor(
     private readonly opts: SessionOptions,
     private readonly mailbox: FreecodeMailbox,
+    private readonly app: FreecodeApp,
     private readonly timings: FreecodeTimings,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
@@ -99,6 +101,16 @@ export class FreecodeSession implements ProviderSession {
     });
   }
 
+  private warn(turn: Turn, message: string): void {
+    this.item(turn, {
+      id: randomUUID(),
+      kind: "notice",
+      status: "completed",
+      level: "warning",
+      message,
+    });
+  }
+
   /** Run one turn; resolves with the event that ends it. */
   private async run(turn: Turn, input: UserInput): Promise<AgentEvent> {
     const at = { threadId: this.threadId, turnId: turn.id };
@@ -119,13 +131,11 @@ export class FreecodeSession implements ProviderSession {
         text,
       });
       if (!(await this.mailbox.listening(model))) {
-        this.item(turn, {
-          id: randomUUID(),
-          kind: "notice",
-          status: "completed",
-          level: "warning",
-          message: `freecode isn't listening. ${startHint(model)} Your message is waiting.`,
-        });
+        const opened = this.app.open() ? " CodeDen opened it, minimized." : "";
+        this.warn(
+          turn,
+          `freecode isn't listening.${opened} ${startHint(model)} Your message is waiting.`,
+        );
       }
       const outcome = await this.replies(turn, job, model);
       await this.mailbox.remember(this.token, [
@@ -175,6 +185,14 @@ export class FreecodeSession implements ProviderSession {
       if (!claimed && (await this.mailbox.claimed(job))) {
         claimed = true;
         since = Date.now();
+      }
+      if (claimed && this.app.closed()) {
+        // Its agent died with it: the message goes back in the queue instead of waiting forever.
+        claimed = false;
+        since = Date.now();
+        await this.mailbox.release(job);
+        const opened = this.app.open() ? " CodeDen opened it again, minimized." : "";
+        this.warn(turn, `freecode was closed while working on this.${opened} ${startHint(model)}`);
       }
       const quiet = Date.now() - since;
       // Still listening: it is busy with another chat, so this one keeps its place.
