@@ -223,3 +223,19 @@ it("installs the skill only when the app is there", async () => {
   const skill = join(elsewhere, "skills", "codeden-chat", "SKILL.md");
   expect(await readFile(skill, "utf8")).toContain("name: codeden-chat");
 });
+
+it("lets two chats of one model work side by side, each keeping its own message", async () => {
+  const one = await adapter().openSession(options({ sessionId: "p1" }));
+  const two = await adapter().openSession(options({ sessionId: "p2" }));
+  await one.send(input("First job"));
+  const a = await agent("wait", "helium", "a");
+  await two.send(input("Second job"));
+  const b = await agent("wait", "helium", "b");
+  expect(a).toContain("First job");
+  expect(b).toContain("Second job");
+  // Asking again shows a chat its own unfinished message, never the other's.
+  expect(idOf(await agent("wait", "helium", "a"))).toBe(idOf(a));
+  expect(idOf(await agent("wait", "helium", "b"))).toBe(idOf(b));
+  await one.close();
+  await two.close();
+}, 20_000);
