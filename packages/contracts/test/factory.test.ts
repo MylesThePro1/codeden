@@ -45,4 +45,13 @@ describe("autonomy modes and dark factory (§10.1)", () => {
   it("has a global kill switch in settings, off by default", () => {
     expect(Settings.parse({}).factory.killSwitch).toBe(false);
   });
+
+  it("keeps the factory app preview and checkout follow off by default", () => {
+    const factory = Settings.parse({}).factory;
+    expect(factory.appPreview).toBe(false);
+    expect(factory.checkoutFollows).toBe(false);
+    const on = Settings.parse({ factory: { appPreview: true, checkoutFollows: true } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(on)))).toEqual(on);
+    expect(on.factory).toMatchObject({ appPreview: true, checkoutFollows: true });
+  });
 });

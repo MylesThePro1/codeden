@@ -4,12 +4,17 @@ import {
   onGithub,
   type PreviewAction,
   type Project,
+  type Settings,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type Checkout, inside } from "./checkout";
 import { discover } from "./plan";
 import { listening, localUrl, PreviewProcess } from "./process";
+
+/** What a refused start, prepare or refresh says. */
+const PREVIEW_OFF =
+  "App previews are off. Turn on Factory app preview in Settings › General to run merged work on this computer.";
 
 function initial(project: Project): FactoryPreview {
   return {
@@ -42,6 +47,7 @@ class Preview {
   constructor(
     private readonly checkout: Checkout,
     private readonly project: () => Project,
+    private readonly settings: () => Settings["factory"],
   ) {
     this.state = initial(project());
   }
@@ -68,6 +74,7 @@ class Preview {
 
   async act(req: PreviewAction) {
     if (req.action === "stop") return this.stop();
+    if (!this.settings().appPreview) throw conflict(PREVIEW_OFF, "preview_off");
     if (this.pending)
       throw conflict("A sync is already running. Try again shortly.", "preview_busy");
     if (req.action === "start") {
@@ -81,11 +88,12 @@ class Preview {
     this.sync(false, req.action === "refresh");
   }
 
-  sync(background: boolean, restart = false) {
+  /** Runs one sync; the returned promise settles when it (and any queued repeat) is done. */
+  sync(background: boolean, restart = false): Promise<void> | undefined {
     if (this.closed) return;
     if (this.pending) {
       if (background) this.mergedAgain = true;
-      return;
+      return this.pending;
     }
     const launch = !!this.approved;
     if (!background && !launch && this.state.phase === "ready") this.state.plan = null;
@@ -112,6 +120,7 @@ class Preview {
           this.sync(true);
         }
       });
+    return this.pending;
   }
 
   private failed(detail: string) {
@@ -121,6 +130,8 @@ class Preview {
   }
 
   private async update(background: boolean, restart: boolean, generation: number) {
+    // Turned off while running (or asked for by a path that skipped `act`): stop it.
+    if (!this.settings().appPreview) return this.stop();
     const state = this.state;
     const project = this.project();
     if (
@@ -133,7 +144,9 @@ class Preview {
       return this.stop();
     const target = await this.checkout.fetch(project);
     if (generation !== this.generation) return;
-    state.localNote = await this.checkout.syncOriginal(target);
+    state.localNote = this.settings().checkoutFollows
+      ? await this.checkout.syncOriginal(target)
+      : null;
     if (generation !== this.generation) return;
     if (background && !this.approved) return;
     state.syncedAt = new Date().toISOString();
@@ -224,11 +237,12 @@ export class FactoryPreviews {
   constructor(
     private readonly projects: Pick<ProjectService, "get">,
     private readonly checkout: Checkout,
+    private readonly settings: () => Settings["factory"],
   ) {}
   private get(id: string) {
     const found = this.previews.get(id);
     if (found) return found;
-    const preview = new Preview(this.checkout, () => this.projects.get(id));
+    const preview = new Preview(this.checkout, () => this.projects.get(id), this.settings);
     this.previews.set(id, preview);
     return preview;
   }
@@ -241,7 +255,8 @@ export class FactoryPreviews {
     return preview.state;
   }
   merged(id: string) {
-    this.get(id).sync(true);
+    if (!this.settings().appPreview) return;
+    return this.get(id).sync(true);
   }
   async close() {
     await Promise.all([...this.previews.values()].map((p) => p.close()));

@@ -189,6 +189,18 @@ export function createApi(ctx: ApiContext) {
             Array.isArray(patch.worktrees))
         )
           throw badRequest("Expected worktree settings.");
+        if (isRemoteRequest(c) && patch.factory && typeof patch.factory === "object") {
+          const current = s.settings.get().factory;
+          for (const key of ["appPreview", "checkoutFollows"] as const) {
+            if (
+              key in patch.factory &&
+              JSON.stringify(patch.factory[key]) !== JSON.stringify(current[key])
+            )
+              throw forbidden(
+                "Manage the factory preview and checkout settings on the computer running CodeDen.",
+              );
+          }
+        }
         if (isRemoteRequest(c) && patch.worktrees) {
           const current = s.settings.get().worktrees;
           for (const key of [
