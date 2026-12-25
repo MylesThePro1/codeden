@@ -6,7 +6,7 @@ Thanks for helping. CodeDen is plain TypeScript in a pnpm workspace, and most of
 
 ## Development setup
 
-You need **Node.js 24+**, **git**, and **pnpm 10** (`corepack enable` gives you the pinned version).
+You need **Node.js 24.5.0+**, **git**, and **pnpm 10** (`corepack enable` gives you the pinned version).
 
 ```sh
 git clone https://github.com/leonvanzyl/codeden.git
