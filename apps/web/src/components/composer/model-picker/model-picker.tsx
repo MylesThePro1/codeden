@@ -86,6 +86,8 @@ export interface ModelPickerProps {
   /** Open with the model picker shortcut (one picker per screen should set this). */
   shortcut?: boolean;
   align?: "start" | "end";
+  /** Classes for the trigger. */
+  className?: string;
   /** Where to sign an agent in, when that isn't the setup page. */
   onOpenSetup?: () => void;
 }
@@ -113,6 +115,7 @@ export function ModelPicker({
   footer,
   shortcut: listen,
   align = "start",
+  className,
   onOpenSetup,
 }: ModelPickerProps) {
   const navigate = useNavigate();
@@ -340,6 +343,7 @@ export function ModelPicker({
     <Popover open={open} onOpenChange={openPicker}>
       <PopoverTrigger asChild disabled={disabled}>
         <PickerTrigger
+          className={className}
           providerId={shown?.provider ?? null}
           provider={provider}
           resolved={resolved}

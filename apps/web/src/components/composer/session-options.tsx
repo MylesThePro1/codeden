@@ -17,7 +17,7 @@ import { GoalToggle } from "./goal-toggle";
 import { PickerFooterAction } from "./model-picker/footer";
 import { roleSwitchHint } from "./model-picker/logic";
 import { ModelPicker } from "./model-picker/model-picker";
-import { TRIGGER_CLASS } from "./model-picker/trigger";
+import { COMPOSER_TRIGGER_CLASS, TRIGGER_CLASS } from "./model-picker/trigger";
 import { AutonomyPicker, PlanToggle } from "./pickers";
 
 function changeSummary(patch: UpdateSessionRequest): string {
@@ -183,6 +183,7 @@ export function SessionOptions({ session, running }: { session: Session; running
           speed: session.speed ?? null,
         }}
         shortcut
+        className={COMPOSER_TRIGGER_CLASS}
         onChange={(next) => {
           const patch: UpdateSessionRequest = {};
           if (next.model !== session.model) patch.model = next.model;

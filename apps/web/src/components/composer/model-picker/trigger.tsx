@@ -18,6 +18,12 @@ import {
 export const TRIGGER_CLASS =
   "h-7 gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground";
 
+/**
+ * In a composer on a touch screen: a row wraps by its items' full widths, before any shrinks, so a
+ * long model name would push the microphone and Send to a second row. Ask for less, grow into the rest.
+ */
+export const COMPOSER_TRIGGER_CLASS = "touch:max-w-fit touch:grow touch:basis-40";
+
 /** The picker's button: provider mark, model, and the effort as bars plus its name. */
 export function PickerTrigger({
   providerId,

@@ -147,6 +147,18 @@ export function Transcript({
     if (stick.current && total > 0) scrollToEnd();
   }, [total]);
 
+  // And when its own height changes (a phone's keyboard, a composer that grows).
+  // Through the virtualizer: it corrects rows measured meanwhile from the position it knows.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) virtualizer.scrollToEnd();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [virtualizer]);
+
   return (
     <div className={cn("relative min-h-0 flex-1", className)}>
       <div

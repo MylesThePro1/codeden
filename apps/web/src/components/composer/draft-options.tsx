@@ -3,6 +3,7 @@ import { supportsReadOnly } from "@/components/thread/autonomy";
 import { type DraftChoice, pickModel, type ResolvedDraft } from "@/lib/new-session";
 import { ChecksToggle } from "./checks-toggle";
 import { ModelPicker } from "./model-picker/model-picker";
+import { COMPOSER_TRIGGER_CLASS } from "./model-picker/trigger";
 import { AutonomyPicker, PlanToggle } from "./pickers";
 import { WorkspacePicker } from "./workspace-picker";
 
@@ -61,6 +62,7 @@ export function DraftOptions({
           speed: resolved.speed ?? null,
         }}
         shortcut
+        className={COMPOSER_TRIGGER_CLASS}
         onChange={(next) => onChange(pickModel(choice, next))}
       />
       <AutonomyPicker
