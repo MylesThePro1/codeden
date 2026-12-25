@@ -123,13 +123,15 @@ export function askPage(
   };
 }
 
-/** The question itself out of a longer text; all of it is still there, at a reading size. */
+/**
+ * The question itself out of a longer text, or what it opens with when it asks without a question
+ * mark; all of it is still there, at a reading size.
+ */
 function lastQuestion(text: string): string {
   const sentences = text.match(/[^.?!]+[.?!]+/g)?.map((sentence) => sentence.trim()) ?? [];
-  const asked = sentences.findLast(
-    (sentence) => sentence.endsWith("?") && sentence.length <= LONGEST_QUESTION,
-  );
-  return asked ?? "What should it do?";
+  const fitting = sentences.filter((sentence) => sentence.length <= LONGEST_QUESTION);
+  const asked = fitting.findLast((sentence) => sentence.endsWith("?"));
+  return asked ?? fitting[0]?.replace(/\.$/, "") ?? "What should it do?";
 }
 
 /** A question an agent asks in its own words, with answers in its own words: nothing is allowed. */

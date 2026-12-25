@@ -87,10 +87,20 @@ export class TutorialSteps {
         return on("ask", async () =>
           moved(t, this.now(), [{ kind: "asked", text: answer.text }], { step: "change" }),
         );
+      case "looked":
+        return on("look", async () => {
+          const isDark = this.deps.projects.get(projectOf(t)).autonomyMode === "dark_factory";
+          // Nobody is asked to do what they have done already.
+          return isDark
+            ? moved(t, this.now(), [{ kind: "looked" }, { kind: "dark_on", how: "before" }], {
+                step: "scout",
+              })
+            : moved(t, this.now(), [{ kind: "looked" }], { step: "dark" });
+        });
       case "go_dark":
         return on("dark", async () => {
           await this.switchMode(t, "dark_factory");
-          return moved(t, this.now(), [{ kind: "dark_on" }], { step: "scout" });
+          return moved(t, this.now(), [{ kind: "dark_on", how: "guide" }], { step: "scout" });
         });
       case "skip_dark":
         return on("dark", async () => {

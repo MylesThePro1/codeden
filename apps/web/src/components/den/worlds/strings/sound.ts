@@ -1,6 +1,6 @@
 import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import type { DenEngine, DenWork, WorldSetting } from "../../model/engine";
-import { memory } from "./dom";
+import { rememberSound, wantsSound } from "../../model/sound-choice";
 import { clamp } from "./math";
 import type { Space } from "./space";
 import type { Strand } from "./strand";
@@ -26,7 +26,6 @@ const STEP_NOTES: Partial<Record<DenWork["step"], number>> = {
 const REGISTERS = [3, 0, 6];
 /** No two plucks come closer than a hand could play them, in seconds. */
 const CLOSEST = 0.085;
-const REMEMBER_KEY = "codeden.den.strings.sound";
 const GESTURES = ["pointerdown", "keydown"] as const;
 
 /**
@@ -36,7 +35,7 @@ const GESTURES = ["pointerdown", "keydown"] as const;
 export class Sound {
   private synth: Synth | null = null;
   private context: AudioContext | null = null;
-  private on = memory.get(REMEMBER_KEY) === "on";
+  private on = wantsSound();
   private lastPluck = 0;
   private recent: number[] = [];
   private lastTouch = 0;
@@ -84,7 +83,7 @@ export class Sound {
 
   private switch(on: boolean): void {
     this.on = on;
-    memory.set(REMEMBER_KEY, on ? "on" : "off");
+    rememberSound(on);
     this.stopWaiting();
     clearTimeout(this.suspending);
     if (on) {

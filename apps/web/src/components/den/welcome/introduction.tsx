@@ -5,6 +5,7 @@ import { skipFirstVisit } from "../awake";
 import { createDemoEngine } from "../demo/engine";
 import { DenControls } from "../den-controls";
 import type { DenState, WorldHost, WorldSetting } from "../model/engine";
+import { type Pointed, usePointing } from "../pointing";
 import type { Instead } from "../use-world";
 import { WorkList } from "../work-list";
 import { WorldStage, type WorldStageProps } from "../world-stage";
@@ -34,6 +35,8 @@ export function Introduction({ world, factory, ...props }: IntroductionProps) {
   const [controls] = useState(() => document.createElement("div"));
   const [panelOpen, setPanelOpen] = useState(false);
   const [keepControls, setKeepControls] = useState(false);
+  const [pointed, setPointed] = useState<Pointed | null>(null);
+  usePointing(pointed);
   const [worldSettings, setWorldSettings] = useState<WorldSetting[]>([]);
   const host = useRef<WorldHost | null>(null);
   const [onWorldListeners] = useState(() => new Set<() => void>());
@@ -46,6 +49,7 @@ export function Introduction({ world, factory, ...props }: IntroductionProps) {
     factories: props.factories,
     // Without WebGL there is no other world to change to.
     canChangeWorld: props.instead === null || props.instead.back !== null,
+    sound: worldSettings.find((s) => s.id === "sound" && !s.get()),
   }));
   const end = useEffectEvent((how: LessonEnd) => props.onEnd(how));
 
@@ -54,11 +58,12 @@ export function Introduction({ world, factory, ...props }: IntroductionProps) {
     const over = new AbortController();
     const demo = createDemoEngine({ scene: "busy", factory: opening, hello: null, calm: true });
     demo.takeOver();
-    setGuide(new Guide(demo, over.signal));
+    setGuide(new Guide(demo, over.signal, setPointed));
     return () => {
       over.abort(new DOMException("The introduction is over", "AbortError"));
       demo.destroy();
       setGuide(null);
+      setPointed(null);
     };
   }, [opening]);
 
@@ -79,6 +84,10 @@ export function Introduction({ world, factory, ...props }: IntroductionProps) {
       },
       get awake() {
         return host.current?.awake ?? false;
+      },
+      get soundOn() {
+        const { sound } = now();
+        return sound ? () => sound.set(true) : null;
       },
       onAwake: (listen) => host.current?.onAwake(listen) ?? (() => {}),
       keepControls: setKeepControls,

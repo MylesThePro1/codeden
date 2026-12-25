@@ -1,12 +1,15 @@
 import type { Tutorial, TutorialProblem } from "@codeden/contracts";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useClient } from "@/lib/api";
+import { useAskedModeStore } from "@/lib/asked-mode";
 import { usePageHidden } from "@/lib/page-hidden";
 import { platform } from "@/lib/platform";
 import { onLiveEvent } from "@/lib/realtime";
 import type { LiveEngine } from "../live/engine";
+import { usePicked } from "../model/picked-factory";
+import type { Pointed } from "../pointing";
 import { openApp } from "./app-window";
 import { GuidedEngine } from "./guided-engine";
 import { useTutorialStart } from "./start";
@@ -57,13 +60,18 @@ export interface TutorialInDen {
   ready: boolean;
   /** Whether the Den shows it: it goes on, or it ended here and its last words are on screen. */
   isHere: boolean;
+  /** What the guide is talking about, which lights up. */
+  pointed: Pointed | null;
   /** What is being fixed beside the conversation, in a terminal. */
   fixing: TutorialProblem["fix"];
   closeFix: () => void;
 }
 
 /** The tutorial in the Den: its guide in the conversation, and what its answers open. */
-export function useTutorial(inner: LiveEngine, openFullApp: () => void): TutorialInDen {
+export function useTutorial(
+  inner: LiveEngine,
+  { openFullApp, openPanel }: { openFullApp: () => void; openPanel: () => void },
+): TutorialInDen {
   const client = useClient();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -80,7 +88,10 @@ export function useTutorial(inner: LiveEngine, openFullApp: () => void): Tutoria
       keep(await client.tutorial.answer(request)),
     open: (what: Parameters<GuidedOpen>[0], t: Tutorial): string | null => {
       if (what === "full_app") openFullApp();
-      else if (what === "settings") void navigate({ to: "/settings" });
+      else if (what === "panel") {
+        usePicked.setState({ projectId: t.projectId });
+        openPanel();
+      } else if (what === "settings") void navigate({ to: "/settings" });
       else if (what === "fix") setFixing(t.problem?.fix ?? null);
       else if (what === "app") return openApp(t.appUrl);
       else platform.openExternal(what.url);
@@ -121,7 +132,16 @@ export function useTutorial(inner: LiveEngine, openFullApp: () => void): Tutoria
   const isActive = tutorial?.status === "active";
   if (isActive && here !== tutorial.id) setHere(tutorial.id);
   const isHere = isActive || (tutorial?.status === "ended" && here === tutorial.id);
-  return { engine, tutorial, ready: isFetched, isHere, fixing, closeFix };
+  const pointed = useSyncExternalStore(engine.subscribe, () => engine.pointed);
+  // The panel shows the factory it is about, however the person opens it.
+  const projectId = tutorial?.projectId ?? null;
+  useEffect(() => {
+    if (pointed !== "dark") return;
+    usePicked.setState({ projectId });
+    useAskedModeStore.setState({ projectId, mode: "dark_factory" });
+    return () => useAskedModeStore.setState({ projectId: null, mode: null });
+  }, [pointed, projectId]);
+  return { engine, tutorial, ready: isFetched, isHere, pointed, fixing, closeFix };
 }
 
 type GuidedOpen = ConstructorParameters<typeof GuidedEngine>[1]["open"];

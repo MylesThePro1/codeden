@@ -36,6 +36,8 @@ export interface ProjectFacts {
   archived: boolean;
   /** Whether a factory mode is on. */
   factory: boolean;
+  /** Whether that is the dark factory, the one with a scout. */
+  dark: boolean;
   /**
    * Null while it isn't. `in_den`: "go" starts it again. `elsewhere`: by its own switch in the full
    * app. `everywhere`: by the switch for every factory. Those two stand until they are released.
@@ -91,6 +93,8 @@ export interface ScoutFacts {
   found: { title: string; number: number; url: string } | null;
   /** Why it can't start looking now. */
   waiting: string | null;
+  /** It never looks by itself: the person has switched that off. */
+  off: boolean;
 }
 
 export type NewMoment = TutorialMoment extends infer M
@@ -150,13 +154,26 @@ export function filedIssue(t: Tutorial): { number: number; url: string } | null 
   return filed?.kind === "filed" ? { number: filed.number, url: filed.url } : null;
 }
 
-/** When the dark factory was switched on. */
-export const darkSince = (t: Tutorial): string | null => since(t, "dark_on")[0]?.at ?? null;
+/**
+ * Since when what a scout did counts; null while the project is no dark factory. When the person
+ * switched it themselves, that may have been noticed later than it was done, so all of the
+ * project's time counts: it had no scout before.
+ */
+export function darkSince(t: Tutorial): string | null {
+  const on = t.moments.findLast((m) => m.kind === "dark_on" || m.kind === "dark_off");
+  if (on?.kind !== "dark_on") return null;
+  return on.how === "guide" ? on.at : t.createdAt;
+}
 
 /** When the tutorial came to stopping, by whatever came before it. */
 export const stopSince = (t: Tutorial): string | null =>
   t.moments.findLast(
-    ({ kind }) => kind === "found" || kind === "found_nothing" || kind === "dark_skipped",
+    ({ kind }) =>
+      kind === "found" ||
+      kind === "found_nothing" ||
+      kind === "dark_skipped" ||
+      kind === "dark_off" ||
+      kind === "scout_off",
   )?.at ?? null;
 
 /** What only another try of the person's gets past: nothing that happens settles it. */
@@ -173,6 +190,7 @@ export const isUnderWay = (t: Tutorial): boolean =>
 const RUNNING: ReadonlySet<TutorialStep> = new Set([
   "ask",
   "change",
+  "look",
   "dark",
   "scout",
   "stop",
@@ -196,6 +214,9 @@ export function advance(t: Tutorial, facts: Facts, now: Date): Tutorial {
   const connected = elsewhere(t, facts.project?.repository ?? null);
   if (t.step === "repository" && !isDeepStrictEqual(t.connected, connected))
     return { ...current, connected, proposal: null, problem: null };
+  // Switched in the settings, which is what the guide asks for, whatever stood in the way before.
+  if (t.step === "dark" && facts.project?.dark)
+    return moved(current, now, [{ kind: "dark_on", how: "settings" }], { step: "scout" });
   if (t.problem && STICKS.has(t.problem.kind)) return current;
   if (isOnByNow(t) && facts.project && !facts.project.factory)
     return withProblem(current, problem("switched_off"));
@@ -278,7 +299,7 @@ function change(t: Tutorial, facts: Facts, now: Date): Tutorial {
   if (work.stage === "dropped")
     return moved(t, now, [...news, { kind: "dropped", reason: work.reason }], { step: "ask" });
   if (work.stage === "merged" && work.live)
-    return moved(t, now, [...news, { kind: "live" }], { step: "dark" });
+    return moved(t, now, [...news, { kind: "live" }], { step: "look" });
   const next = news.length > 0 ? moved(t, now, news) : t;
   if (work.stage === "merged" && t.appStopped) return withProblem(next, problem("app_stopped"));
   return withProblem(next, changeProblem(facts, work, now));
@@ -315,8 +336,12 @@ function scout(t: Tutorial, facts: Facts, now: Date): Tutorial {
     const { title, number, url } = seen.found;
     return moved(t, now, [...news, { kind: "found", title, number, url }], toStop(facts));
   }
+  // Without a scout there is nothing to wait for.
+  if (facts.project && !facts.project.dark)
+    return moved(t, now, [...news, { kind: "dark_off" }], toStop(facts));
   if (seen?.over)
     return moved(t, now, [...news, { kind: "found_nothing", note: seen.note }], toStop(facts));
+  if (seen?.off) return moved(t, now, [...news, { kind: "scout_off" }], toStop(facts));
   const waits = seen?.waiting ? problem("waiting", seen.waiting) : null;
   return withProblem(news.length > 0 ? moved(t, now, news) : t, heldUp(facts) ?? waits);
 }

@@ -159,12 +159,16 @@ describe("the walk", () => {
     expect(await env.look()).toMatchObject({ step: "change", problem: { kind: "app_behind" } });
     expect(kinds(env.now()).at(-1)).toBe("merged");
     env.app = { ...env.app, sha: "second" };
-    expect(await env.look()).toMatchObject({ step: "dark" });
+    expect(await env.look()).toMatchObject({ step: "look" });
     expect(kinds(env.now()).at(-1)).toBe("live");
-
-    await env.say({ do: "go_dark" });
-    expect(env.server.services.projects.get(projectId).autonomyMode).toBe("dark_factory");
+    // Only once they have seen it comes the dark factory, and they switch it on themselves.
+    expect((await env.say({ do: "looked" })).step).toBe("dark");
+    expect((await env.look()).step).toBe("dark");
+    const { factory, projects } = env.server.services;
+    const { factoryLimits: limits } = projects.get(projectId);
+    await factory.setMode(projectId, { mode: "dark_factory", limits });
     expect((await env.look()).step).toBe("scout");
+    expect(env.now().moments.at(-1)).toMatchObject({ kind: "dark_on", how: "settings" });
     env.server.services.factory.data.createItem({
       projectId,
       workKey: "issue:3",

@@ -94,6 +94,7 @@ function workOf(
     trail: item.trail.map((stay) => ({
       step: stay.step,
       state: stay === last && stay.to === null ? state : stayState(stay),
+      worked: stay.worked,
       from: ms(stay.from),
       to: stay.to ? ms(stay.to) : null,
     })),

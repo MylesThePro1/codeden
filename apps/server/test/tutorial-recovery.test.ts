@@ -226,7 +226,30 @@ describe("the app, stopped by the person", () => {
     expect(env.server.services.previews.act).toHaveBeenCalledWith(id, { action: "prepare" });
     env.runApp();
     env.app = { ...env.app, sha: "second" };
-    expect((await env.look()).step).toBe("dark");
+    expect((await env.look()).step).toBe("look");
+  });
+});
+
+describe("a dark factory the person switched back", () => {
+  it("is not made dark again, whatever they switch on later", async () => {
+    const id = await env.untilAsk();
+    await env.say({ do: "ask", text: "Make it green" });
+    const pr = { number: 2, url: "https://github.com/octo/little-list/pull/2", state: "merged" };
+    const merged = { mergedAt: new Date().toISOString(), mergeSha: "second" };
+    env.takenOn(id)({ stage: "watching", pr: pr as never, ...merged });
+    env.app = { ...env.app, sha: "second" };
+    await env.look();
+    await env.say({ do: "looked" });
+    expect((await env.say({ do: "go_dark" })).step).toBe("scout");
+    const { factory, projects } = env.server.services;
+    const { factoryLimits: limits } = projects.get(id);
+    await factory.setMode(id, { mode: "software_factory", limits });
+    expect(await env.look()).toMatchObject({ step: "stop" });
+    expect(kinds(env.now()).at(-1)).toBe("dark_off");
+    await factory.setMode(id, { mode: "assisted" });
+    expect((await env.look()).problem?.kind).toBe("switched_off");
+    await env.say({ do: "check" });
+    expect(projects.get(id).autonomyMode).toBe("software_factory");
   });
 });
 

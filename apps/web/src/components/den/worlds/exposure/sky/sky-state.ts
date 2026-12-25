@@ -8,6 +8,7 @@ import {
   village,
 } from "./backdrop";
 import { type Day, dayFrom, minuteOf } from "./day";
+import { moves } from "./journey";
 import { assignLanes, fineness, keepApart } from "./lanes";
 import { fromPole, type Layout, layoutFor, toPole } from "./layout";
 import { mix, type Point, smooth, TAU } from "./math";
@@ -21,6 +22,8 @@ export interface ArcLook {
   slot: number;
   /** Its radius as drawn; it eases towards its lane. Null until it has one. */
   radius: number | null;
+  /** How far round its star is drawn; it glides to where its journey has brought it. */
+  head: number | null;
   /** 1 normal, less while another arc is looked at. */
   dim: number;
   /** 0 in the colour of what it is, 1 cooled to silver. */
@@ -41,6 +44,9 @@ export interface ArcLook {
   /** Its last places while it moves by itself. */
   tail: Point[];
 }
+
+/** A star nearer than this to its place, in minutes of the turn, is simply there: a pixel or so. */
+const THERE = 0.6;
 
 /** Below the first number each arc keeps a calm lane; above the second they share the whole sky. */
 const CROWD = [10, 24] as const;
@@ -149,7 +155,12 @@ export class SkyState {
   spread(seconds: number, atOnce: boolean): boolean {
     const living = this.pieces
       .filter((piece) => !isOver(piece.work))
-      .map(({ id }) => ({ id, radius: this.lanes.get(id) ?? this.layout.firstLane }));
+      .map((piece) => ({
+        id: piece.id,
+        radius: this.lanes.get(piece.id) ?? this.layout.firstLane,
+        angle: this.angle(this.headMinute(piece)),
+        goal: this.angle(piece.journey.goal),
+      }));
     const minute = this.opening ? this.clock() : this.view.now;
     this.view.fine = fineness(keepApart(living, this.layout, this.angle(minute)), this.layout);
     let moving = false;
@@ -168,12 +179,58 @@ export class SkyState {
     return moving;
   }
 
+  /** Lets every star go on to where its work is by now. True while one visibly glides. */
+  travel(seconds: number, atOnce: boolean): boolean {
+    let gliding = false;
+    for (const piece of this.pieces) {
+      const look = this.looks.get(piece.id);
+      if (!look) continue;
+      const goal = this.goalOf(piece, this.view.now);
+      const from = look.head;
+      // It sets off once it is there: gathered from a sentence, or flown in from where it was found.
+      if (from !== null && !atOnce && (look.born < 1 || look.flight < 1)) continue;
+      if (from === null || atOnce || Math.abs(goal - from) < THERE) {
+        look.head = goal;
+      } else {
+        look.head = mix(from, goal, 1 - Math.exp(-seconds / 0.55));
+        gliding = true;
+      }
+    }
+    return gliding;
+  }
+
+  /**
+   * Where its star belongs at a minute of the day. It never goes back: while the work waits the
+   * star stands where it is, until the day itself has caught up with it.
+   */
+  private goalOf({ id, work, journey }: Piece, minute: number): number {
+    const at = journey.at(minute);
+    const head = this.looks.get(id)?.head ?? null;
+    if (head === null || this.opening) return at;
+    if (isOver(work) || moves(work.state)) return Math.max(at, head);
+    return work.state === "halted" ? head : Math.max(minute, head);
+  }
+
+  /** How many pixels the star that is furthest behind has to go by now. */
+  behind(): number {
+    const minute = this.clock();
+    let most = 0;
+    for (const piece of this.pieces) {
+      const look = this.looks.get(piece.id);
+      if (piece.end !== null || !look || look.head === null) continue;
+      const way = this.angle(this.goalOf(piece, minute) - look.head);
+      most = Math.max(most, way * (look.radius ?? 0));
+    }
+    return most;
+  }
+
   lookOf(work: DenWork): ArcLook {
     const known = this.looks.get(work.id);
     if (known) return known;
     const look: ArcLook = {
       slot: this.looks.size,
       radius: null,
+      head: null,
       dim: 1,
       cooled: isOver(work) ? 1 : 0,
       pulse: -1,
@@ -200,16 +257,20 @@ export class SkyState {
 
   // ---- places --------------------------------------------------------------------------------
 
-  /** Its place in the sky: at now while it is in flight, where it ended once it is over. */
+  /** Its place in the sky: how far its work has come, and where it ended once it is over. */
   skyPlace(piece: Piece): Point {
     const radius = this.looks.get(piece.id)?.radius ?? this.layout.firstLane;
     return fromPole(this.layout, radius, this.angle(this.headMinute(piece)));
   }
 
+  /** Where its star is on its arc, in minutes of the turn. */
   headMinute(piece: Piece): number {
-    if (piece.end !== null) return piece.end;
-    if (piece.work.state === "halted" && !this.closing) return piece.since;
-    return this.view.now;
+    return this.looks.get(piece.id)?.head ?? piece.journey.at(this.view.now);
+  }
+
+  /** Whether its star still glides to where the work ended. */
+  isArriving(piece: Piece): boolean {
+    return this.goalOf(piece, this.view.now) - this.headMinute(piece) >= THERE;
   }
 
   /** Where it hangs when it needs you: side by side when there are several. */

@@ -25,8 +25,9 @@ const MOST_PIXELS = 1.75;
 const LINE_AT = { wide: 0.61, narrow: 0.66 };
 /** The same while something long has to be read before it can be approved. */
 const LOW_LINE = 0.84;
-/** Kept free above the conversation, in pixels. */
+/** Kept free above the conversation, in pixels; more where the page's own links can stand. */
 const EDGE = 14;
+const LINKS = 46;
 /** State that changed without an event is picked up this much later, at most once. */
 const CATCH_UP_MS = 150;
 const RECONCILE_MS = 2500;
@@ -58,9 +59,18 @@ export const mount: MountWorld = (host) => {
   const wordsMoved = () => {
     if (ready) stage.fit(measureWords(words, space));
   };
-  const conversation = new Conversation(engine, space, host.openLink, wordsMoved, () => {
+  const roomAbove = () => lineY - LINKS - (column.offsetHeight - conversation.log.offsetHeight);
+  const lookedBack = () => {
     if (ready) answers.refresh();
-  });
+  };
+  const conversation: Conversation = new Conversation(
+    engine,
+    space,
+    host.openLink,
+    wordsMoved,
+    lookedBack,
+    () => (ready ? roomAbove() : Number.POSITIVE_INFINITY),
+  );
   /** Amber on the line you write on: what you type there is what is waited for. */
   const lineWaits = () => {
     const need = ready ? answers.need : null;
@@ -87,6 +97,7 @@ export const mount: MountWorld = (host) => {
     conversation,
     onFailed: fail,
     room: () => lineY - EDGE - (column.offsetHeight - answers.element.offsetHeight),
+    roomAbove,
     onTall: (isTall) => {
       if (isTall === isLow) return;
       isLow = isTall;

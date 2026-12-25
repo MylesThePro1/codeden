@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useClient } from "@/lib/api";
+import { useAskedMode } from "@/lib/asked-mode";
 import { factoryKeys, modeErrorText, useFactoryStatus, useVision } from "@/lib/factory";
 import { cn } from "@/lib/utils";
 import { useUnsaved } from "@/stores/unsaved";
@@ -92,6 +93,7 @@ export function AutonomyDialog({
     if (open) setMode(initialMode ?? project.autonomyMode);
   }, [open, initialMode, project.autonomyMode]);
 
+  const asked = useAskedMode(project.id);
   const factory = isFactoryMode(mode);
   const github = project.kind === "github";
   const visionOk = vision.data?.exists ?? false;
@@ -239,6 +241,7 @@ export function AutonomyDialog({
             {factory && dirty ? "Discard changes" : "Cancel"}
           </Button>
           <Button
+            data-asked={asked === mode || undefined}
             disabled={!ready || save.isPending || (same && !factory)}
             onClick={() => save.mutate()}
           >

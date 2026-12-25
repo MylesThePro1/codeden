@@ -1,9 +1,9 @@
 import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import type { WorldSetting } from "../../model/engine";
+import { rememberSound, wantsSound } from "../../model/sound-choice";
 import type { SoundPort } from "./scene/sound-port";
 import type { Ear, HallSound } from "./sound";
 
-const REMEMBER_KEY = "codeden.den.lights.sound";
 const GESTURES = ["pointerdown", "keydown"] as const;
 
 /**
@@ -12,7 +12,7 @@ const GESTURES = ["pointerdown", "keydown"] as const;
  * they are wanted, after a click or a key: before that no browser would let them be heard.
  */
 export class SoundSwitch {
-  private on = remembered();
+  private on = wantsSound();
   private sound: HallSound | null = null;
   private context: AudioContext | null = null;
   private over = false;
@@ -25,7 +25,7 @@ export class SoundSwitch {
     get: () => this.on,
     set: (on) => {
       this.on = on;
-      remember(on);
+      rememberSound(on);
       if (on) void this.start();
       else this.quiet();
     },
@@ -110,20 +110,5 @@ export class SoundSwitch {
     // Browsers keep only a few of these open: this one goes for good.
     void this.context?.close().catch(() => {});
     this.context = null;
-  }
-}
-
-function remembered(): boolean {
-  try {
-    return localStorage.getItem(REMEMBER_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
-function remember(on: boolean): void {
-  try {
-    localStorage.setItem(REMEMBER_KEY, on ? "on" : "off");
-  } catch {
-    // Without storage it is off again next time.
   }
 }

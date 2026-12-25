@@ -1,12 +1,9 @@
 import { isFactoryMode, type Project } from "@codeden/contracts";
 import { cn } from "cn";
-import { create } from "zustand";
 import { MODE_LABEL } from "@/components/factory/meta";
 import { useSnapshotData } from "@/lib/queries";
+import { usePicked } from "../model/picked-factory";
 import { FactorySettings } from "./factory-settings";
-
-/** The factory whose settings are open: kept while the panel changes level, and when it closes. */
-const usePicked = create<{ projectId: string | null }>()(() => ({ projectId: null }));
 
 const noProjects: Project[] = [];
 

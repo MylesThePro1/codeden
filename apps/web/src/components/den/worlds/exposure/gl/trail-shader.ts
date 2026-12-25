@@ -7,7 +7,7 @@ import { GLSL } from "./ground-glsl";
  * Attributes: `aTime` (from, to, radius, slot; slot -1: a background star with its own radius),
  * `aKind` (`ArcKind`, seed, angle at midnight, gain), `aEdge` (how it begins, how it ends,
  * 1: only over a dark site, warmth). The table `uLooks` holds, for each slot, in row 0 dim, cooled,
- * pulse and boost, and in row 1 the radius.
+ * pulse and boost, and in row 1 the radius and how far round its star is.
  */
 export const TRAIL_VERTEX = `${GLSL}
 layout(location = 0) in vec4 aTime;
@@ -24,12 +24,15 @@ out float vAngle;
 void main() {
   gl_Position = vec4(2.0, 2.0, 0.0, 1.0); // out of view until there is something to draw
   int kind = int(aKind.x + 0.5);
-  float to = min(aTime.y, uNow);
-  if (to < aTime.x || (kind == 8 && uNow < aTime.y)) return;
-
   bool background = aTime.w < 0.0;
   int slot = int(aTime.w);
-  float radius = background ? aTime.z : texelFetch(uLooks, ivec2(slot, 1), 0).x;
+  // Another star's trail is as long as the day so far; an arc of work ends at its own star.
+  vec2 place = background ? vec2(aTime.z, uNow) : texelFetch(uLooks, ivec2(slot, 1), 0).xy;
+  float radius = place.x;
+  float head = place.y;
+  float to = min(aTime.y, head);
+  if (to < aTime.x || (kind == 8 && head < aTime.y - 0.6)) return;
+
   vec4 look = background
     ? vec4(uBackground, 1.0, -1.0, 1.0)
     : texelFetch(uLooks, ivec2(slot, 0), 0);
@@ -52,7 +55,7 @@ void main() {
   float r = outer ? (radius + halfWidth) / cos(stepAngle * 0.5) : max(0.0, radius - halfWidth);
   vec2 p = uPole + vec2(-sin(angle), cos(angle)) * r;
   gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
-  vTime = vec4(aTime.x, to, radius, aTime.y > uNow ? 1.0 : 0.0);
+  vTime = vec4(aTime.x, to, radius, aTime.y > head ? 1.0 : 0.0);
   vKind = vec4(aKind.xyz, gain);
   vEdge = aEdge;
   vLook = look;

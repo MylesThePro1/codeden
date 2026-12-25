@@ -7,6 +7,7 @@ import { NoFactory, NotLoaded } from "@/components/den/empty";
 import { useLiveEngine } from "@/components/den/live/use-live-engine";
 import type { WorldSetting } from "@/components/den/model/engine";
 import { troubleText } from "@/components/den/model/trouble";
+import { usePointing } from "@/components/den/pointing";
 import { FixDialog } from "@/components/den/tutorial/fix-dialog";
 import { Shelf } from "@/components/den/tutorial/shelf";
 import { startTutorial } from "@/components/den/tutorial/start";
@@ -23,6 +24,7 @@ import { enteredDen, leftDen, pageLeft, rememberHomeView } from "@/lib/home-view
 import { usePrefersReducedMotion } from "@/lib/motion";
 import { useSnapshot } from "@/lib/queries";
 import { matchesCombo, shortcut } from "@/lib/shortcuts";
+import { useComposerBounds } from "@/lib/toast-placement";
 import { useResolvedTheme } from "@/stores/theme";
 
 /**
@@ -60,7 +62,19 @@ export function DenPage() {
   };
   useDenAttention(openPage);
   const leave = useEffectEvent(openFullApp);
-  const guide = useTutorial(engine, openFullApp);
+  const guide = useTutorial(engine, {
+    openFullApp,
+    // Once the world has put the keyboard back: focus moving elsewhere would close it again.
+    openPanel: () => void setTimeout(() => setPanelOpen(true), 0),
+  });
+  usePointing(introduction.on ? null : guide.pointed);
+  const step = guide.tutorial?.step;
+  const [stepBefore, setStepBefore] = useState(step);
+  if (step !== stepBefore) {
+    setStepBefore(step);
+    // Switched in the panel, as asked: what comes of it is said and seen beside it.
+    if (stepBefore === "dark") setPanelOpen(false);
+  }
 
   useEffect(enteredDen, []);
   useEffect(() => {
@@ -142,6 +156,7 @@ export function DenPage() {
   return (
     <div className="fixed inset-0 overflow-hidden bg-background text-foreground" data-testid="den">
       <h1 className="sr-only">The Den</h1>
+      <Foot />
       {ready && guide.ready ? (
         <>
           <WorldStage
@@ -151,6 +166,7 @@ export function DenPage() {
             reduced={reduced}
             controls={controls}
             panelOpen={panelOpen}
+            keepControls={guide.pointed !== null}
             onSettings={setWorldSettings}
             openFullApp={openFullApp}
             openPage={openPage}
@@ -181,5 +197,14 @@ export function DenPage() {
         <PanelLoading />
       )}
     </div>
+  );
+}
+
+/** Where the worlds have their controls, along the bottom: notices stand above it. */
+function Foot() {
+  const box = useRef<HTMLDivElement>(null);
+  useComposerBounds(box);
+  return (
+    <div ref={box} aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-20" />
   );
 }

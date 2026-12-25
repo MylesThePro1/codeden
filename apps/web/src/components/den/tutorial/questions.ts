@@ -15,7 +15,7 @@ import { LABELS } from "./labels";
 export type GuideAct =
   | { do: "answer"; answer: TutorialAnswer }
   /** Opens something beside the question, which stays open. */
-  | { do: "open"; what: "app" | "fix" | "settings" | "full_app" | { url: string } }
+  | { do: "open"; what: "app" | "fix" | "panel" | "settings" | "full_app" | { url: string } }
   /** Starts the factory again, as the Den's own control does. */
   | { do: "resume" }
   /** Ends the tutorial, then says this to the orchestrator as the person's own words. */
@@ -99,7 +99,10 @@ export function offerQuestion(t: Tutorial): GuideQuestion {
       ? `${list(unpriced)} ${unpriced.length > 1 ? "have no known price, so only their" : "has no known price, so only its"} tokens count. `
       : "";
   return {
-    text: `Shall we build a small factory together? You get a to-do app on this computer, in ${placeOf(offer.folder)}, and a private repository on your GitHub. ${who} ${improve}, and what passes review merges by itself. After ${offered(t)} in a day it starts nothing new; finishing what is under way can cost up to about ${usd(offer.overUsd)} more. ${counted}Plan for about ${offer.minutes} to ${offer.minutesUpTo} minutes. Nothing exists until you say yes.`,
+    text: [
+      "Shall we build your first factory? A factory is an app with coding agents behind it: you ask for a change, and they plan it, build it and check it.",
+      `Ours is a small to-do app on this computer, in ${placeOf(offer.folder)}, with a private repository on your GitHub. ${who} ${improve}, and what passes review merges by itself. After ${offered(t)} in a day it starts nothing new; finishing what is under way can cost up to about ${usd(offer.overUsd)} more. ${counted}It takes about ${offer.minutes} to ${offer.minutesUpTo} minutes. Nothing exists until you say yes.`,
+    ].join("\n\n"),
     options: [
       answer("agree", LABELS.agree, { do: "agree" }, { primary: true }),
       answer("decline", LABELS.decline, { do: "decline" }),
@@ -110,10 +113,10 @@ export function offerQuestion(t: Tutorial): GuideQuestion {
 export function visionQuestion({ goals }: Tutorial): GuideQuestion {
   return {
     text: [
-      "This is the app's vision:",
+      "Every factory works towards a vision: a few goals that say where its app should go. These are the goals of your to-do app:",
       goals.map((goal) => `• ${unseenMarked(goal)}`).join("\n"),
       // Beside the answers, where it is read on a small screen too.
-      "It says where the app should go, and a factory works from it. Keep it, or type a goal of your own.",
+      "Does that look good? If you like, type a goal of your own to add it.",
     ].join("\n\n"),
     options: [answer("keep", LABELS.keepVision, { do: "keep_vision" }, { primary: true })],
     write: (text) => {
@@ -131,7 +134,10 @@ export function repositoryQuestion(p: RepositoryProposal): GuideQuestion {
   const isPrivate = p.visibility === "private";
   const other = isPrivate ? "public" : "private";
   return {
-    text: `Shall I create the ${p.visibility} GitHub repository ${repository} and push the app to it: ${plural(p.commits, "commit")} on ${p.branch}, ${plural(p.files, "file")}? ${isPrivate ? "Only you and people you invite can see it." : "Anyone on the internet can see the code, its history and its issues."} For another name, type it.`,
+    text: [
+      "A factory works through GitHub: what you ask for becomes an issue there, and every change a pull request. So the app needs a repository.",
+      `Shall I create the ${p.visibility} GitHub repository ${repository} and push the app to it: ${plural(p.commits, "commit")} on ${p.branch}, ${plural(p.files, "file")}? ${isPrivate ? "Only you and people you invite can see it." : "Anyone on the internet can see the code, its history and its issues."} For another name, type it.`,
+    ].join("\n\n"),
     options: [
       answer(
         "create",
@@ -168,10 +174,11 @@ export function connectedQuestion({ repository }: { repository: string }): Guide
 const IDEAS = ["Make it green", "Call it Groceries", "Show how many are left"];
 
 const ASK = {
-  running: "Your app is running. Open it, then ask for one small change in your own words.",
-  starting: "Ask for one small change to your app, in your own words.",
+  running:
+    "Your app is running. Open it and have a look around. Then come back and tell me one small thing to change, in your own words.",
+  starting: "Tell me one small thing to change in your app, in your own words.",
   stopped:
-    "You stopped the app. Start it to have a look, or ask for one small change in your own words.",
+    "You stopped the app. Start it to have a look, or tell me one small thing to change, in your own words.",
 };
 
 /** `again`: something was asked for before, and wasn't built. */
@@ -205,11 +212,38 @@ export function waysOut(t: Tutorial): GuideOption[] {
   return [...(begun ? [over] : []), answer("tutorial-leave", LABELS.leave, { do: "leave" })];
 }
 
-export function darkQuestion(t: Tutorial): GuideQuestion {
+/** Their change is in the app: time to see it, before anything else is explained. */
+export function lookQuestion({ appStopped }: Tutorial): GuideQuestion {
   return {
-    text: `That was a software factory: you ask, it builds. In a dark factory nobody has to ask. A scout holds the app against your vision and files its own work, on the same budget of ${budgetOf(settingsOf(t))} a day. Shall we?`,
+    text: "Your change is live. That was one whole round: you asked, and agents planned, built and checked it. Open the app and see how it turned out.",
     options: [
-      answer("dark", LABELS.goDark, { do: "go_dark" }, { primary: true }),
+      appStopped
+        ? startApp(true)
+        : { id: "app", label: "Open the app", primary: true, act: { do: "open", what: "app" } },
+      answer("looked", LABELS.looked, { do: "looked" }),
+    ],
+  };
+}
+
+/** What the other kind of factory does more, and where it is switched. They do it themselves. */
+export function darkQuestion(t: Tutorial): GuideQuestion {
+  const { autoMerge } = settingsOf(t);
+  const merges = autoMerge
+    ? "what passes review still merges by itself"
+    : "you still merge what it builds yourself";
+  return {
+    text: [
+      "So far, nothing happened unless you asked for it: that is a software factory. The other kind also finds work by itself. Shall we make yours a dark factory?",
+      `The budget stays ${budgetOf(settingsOf(t))} a day, and ${merges}. To switch, open the settings behind the cog, choose Dark factory and confirm.`,
+    ].join("\n\n"),
+    options: [
+      {
+        id: "panel",
+        label: "Open the settings",
+        primary: true,
+        act: { do: "open", what: "panel" },
+      },
+      answer("dark", LABELS.goDark, { do: "go_dark" }),
       answer("skip", LABELS.skipDark, { do: "skip_dark" }),
     ],
   };
@@ -217,12 +251,13 @@ export function darkQuestion(t: Tutorial): GuideQuestion {
 
 export function stopLine({ others }: Tutorial): string {
   const all = others.length > 0 ? " It stops every factory in the Den, your own ones too." : "";
-  return `Now the one thing to remember: how to stop it. Move to an edge of the screen, or tap an empty spot, and press stop. Or just type stop.${all} Try it.`;
+  return `One more thing to know: how to stop it all. This switch does it. It stays out of sight until you move the mouse to an edge of the screen, or tap an empty spot.${all} Press it now, or just type stop.`;
 }
 
 export const leaveStopped = answer("leave", LABELS.leaveStopped, { do: "leave_stopped" });
 
-export const STOPPED = "That is all it takes. Its agents have stopped, and it spends nothing now.";
+export const STOPPED =
+  "That is all it takes. Its agents have stopped, and it spends nothing while it is stopped.";
 
 /** The Den's stop, which "go" takes back. Their own factories, stopped along with it, are named. */
 export function stoppedQuestion(others: readonly string[]): GuideQuestion {
@@ -249,13 +284,17 @@ export function stoppedQuestion(others: readonly string[]): GuideQuestion {
 export function leaveQuestion(): GuideQuestion {
   const back = formatCombo(shortcut("den").combo);
   return {
-    text: `The full app is there when you want to steer more: the board, every agent's session, the code and the settings. The way out is behind the cog. ${back} takes you there and back.`,
+    text: `That was the Den: you ask, watch and decide here. Behind it is the full app, with every agent's session, the code, the board and all the settings. You get there with Open full app, behind the cog. ${back} takes you there and back. Would you like to take a look?`,
     options: [
       answer("got-it", LABELS.gotIt, { do: "shown_around" }, { primary: true }),
       { id: "look", label: "Take a look", act: { do: "open", what: "full_app" } },
     ],
   };
 }
+
+/** Whether it is a dark factory by now: the last word on it counts. */
+const isDark = ({ moments }: Tutorial) =>
+  moments.findLast((m) => m.kind === "dark_on" || m.kind === "dark_off")?.kind === "dark_on";
 
 /** What it cost, as far as that is known: a subscription's work has no bill of its own. */
 function costLine({ usd: spent, billing }: NonNullable<Tutorial["cost"]>): string {
@@ -271,13 +310,13 @@ export function endQuestion(t: Tutorial): GuideQuestion {
   const made = t.moments.findLast(
     (m) => m.kind === "repository_created" || m.kind === "repository_connected",
   );
-  const dark = t.moments.some((m) => m.kind === "dark_on");
+  const dark = isDark(t);
   const yours =
     made && "url" in made
       ? ` ${made.url.replace(/^https:\/\//, "")} stays yours, whatever you choose.`
       : "";
   return {
-    text: `That was all of it.${cost ? costLine(cost) : ""}${yours} What shall happen to this one?`,
+    text: `That's the whole tour. You have a factory that builds what you ask for${dark ? " and finds work by itself" : ""}, and you know how to stop it.${cost ? costLine(cost) : ""}${yours} What shall happen to it now?`,
     options: [
       answer(
         "keep",

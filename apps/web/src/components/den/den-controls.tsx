@@ -1,8 +1,9 @@
 import type { DenWorldId } from "@codeden/contracts";
-import { Settings } from "lucide-react";
+import { ArrowUpRight, Settings } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useRoomy } from "@/components/factory-view/hooks";
 import { DenSettings } from "@/components/on-demand";
+import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -37,7 +38,7 @@ export interface DenControlsProps {
  * sound, the factories and the way to the full app. The panel leaves the world in view beside it,
  * so a new world shows at once; on phones it comes up as a sheet. What it holds loads with it.
  */
-export function DenControls({ into, open, onOpenChange, ...panel }: DenControlsProps) {
+export function DenControls({ into, open, onOpenChange, openFullApp, ...panel }: DenControlsProps) {
   const roomy = useRoomy();
   return (
     <Sheet open={open} onOpenChange={onOpenChange} modal={false}>
@@ -47,6 +48,7 @@ export function DenControls({ into, open, onOpenChange, ...panel }: DenControlsP
           aria-label="Settings"
           title="Settings"
           data-testid="den-settings"
+          data-part="cog"
         >
           <Settings aria-hidden className="size-4.5" />
         </SheetTrigger>,
@@ -57,7 +59,13 @@ export function DenControls({ into, open, onOpenChange, ...panel }: DenControlsP
         className="gap-0 overscroll-contain data-[side=bottom]:h-[85dvh] data-[side=bottom]:rounded-t-2xl data-[side=right]:w-[25rem] data-[side=right]:sm:max-w-none"
         data-testid="den-settings-panel"
       >
-        <SheetTitle className="px-5 pt-4 pb-2">Settings</SheetTitle>
+        {/* The way out is always in view, however far the settings below are scrolled. */}
+        <div className="flex items-center justify-between pt-2.5 pr-13 pb-1 pl-5">
+          <SheetTitle>Settings</SheetTitle>
+          <Button variant="ghost" className="h-10" onClick={openFullApp} data-part="full-app">
+            Open full app <ArrowUpRight />
+          </Button>
+        </div>
         <SheetDescription className="sr-only">
           How the Den looks, and how each factory works
         </SheetDescription>

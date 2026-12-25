@@ -136,10 +136,14 @@ export class Tag {
   private get margin(): number {
     return this.given.space.narrow ? 28 : 26;
   }
+  /** The page keeps a few quiet links along the top (the tutorial's, the way out of the example). */
+  private get top(): number {
+    return this.margin + 28;
+  }
 
   /** Written on the string itself, above it or below it, whichever is further from the words. */
   private along(strand: Strand, near: Point, far: Point, words: Box[]): Spot | null {
-    const { element, margin } = this;
+    const { element, margin, top } = this;
     const { space } = this.given;
     element.style.maxWidth = "none";
     element.style.whiteSpace = "nowrap";
@@ -164,7 +168,7 @@ export class Tag {
         const corners = cornersOf(spot);
         const inside = corners.every(
           ({ x, y }) =>
-            x > margin && x < space.width - margin && y > margin && y < space.height - margin,
+            x > margin && x < space.width - margin && y > top && y < space.height - margin,
         );
         if (inside && !overlaps(corners, words, 10)) return spot;
       }
@@ -173,7 +177,7 @@ export class Tag {
 
   /** Too steep or too tight: level, in the open space closest to the string. */
   private level(strand: Strand, near: Point, far: Point, words: Box[]): Spot | null {
-    const { element, margin } = this;
+    const { element, margin, top } = this;
     const { space, it } = this.given;
     element.style.whiteSpace = "normal";
     element.style.maxWidth = `${space.narrow ? space.width - 2 * margin : 340}px`;
@@ -187,7 +191,7 @@ export class Tag {
     for (let i = 0; i <= 14; i++)
       for (let j = 0; j <= 22; j++) {
         const x = lerp(margin, space.width - margin - width, i / 14);
-        const y = lerp(margin, space.height - margin - height, j / 22);
+        const y = lerp(top, space.height - margin - height, j / 22);
         const spot = { x, y, width, height, cos: 1, sin: 0 };
         if (overlaps(cornersOf(spot), words, 14)) continue;
         const box = { left: x, right: x + width, top: y, bottom: y + height };

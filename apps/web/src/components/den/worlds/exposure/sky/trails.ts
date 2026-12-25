@@ -38,7 +38,7 @@ export type Closed = [from: number, to: number];
 export function closedHours(pieces: Piece[], seen: Closed[]): Closed[] {
   const held = pieces.flatMap((piece) =>
     piece.trail
-      .filter((stay) => stay.state === "halted")
+      .filter((stay) => stay.state === "halted" && !stay.worked)
       .map((stay): Closed => [stay.from, stay.to ?? FOREVER]),
   );
   const merged: Closed[] = [];
@@ -93,18 +93,21 @@ function openHours(closed: Closed[]): Closed[] {
 }
 
 function writePiece(piece: Piece, slot: number, put: (values: number[]) => void): void {
-  const { trail, seed, work } = piece;
+  const { trail, seed, work, journey } = piece;
   const strength = work.state === "dropped" ? 0.5 : 1;
   const stretch = (stay: [number, number], kind: ArcKind, gain: number, edges: [Edge, Edge]) =>
     put([...stay, 0, slot, kind, seed, 0, gain, ...edges, 0, 0]);
   let drawing = false;
   trail.forEach((stay, i) => {
-    if (stay.state === "halted" || stay.state === "failed") {
+    const { from, to } = journey.stretches[i] ?? stay;
+    if (!stay.worked && (stay.state === "halted" || stay.state === "failed")) {
       const breaking = stay.state === "failed" && stay.to === null;
-      if (breaking) stretch([stay.from, stay.from], ArcKind.broken, 1, [Edge.open, Edge.open]);
+      if (breaking) stretch([from, from], ArcKind.broken, 1, [Edge.open, Edge.open]);
       drawing = false;
       return;
     }
+    // It stood still all that time, and left no line.
+    if (to !== null && to - from < 0.05) return;
     const kind = kindOf(stay);
     const start = !drawing
       ? Edge.open
@@ -112,11 +115,13 @@ function writePiece(piece: Piece, slot: number, put: (values: number[]) => void)
         ? Edge.knocked
         : Edge.joined;
     const gain = (BRIGHTNESS[kind] ?? 0.7) * strength;
-    stretch([stay.from, stay.to ?? FOREVER], kind, gain, [start, edgeBefore(stay, trail[i + 1])]);
+    const end = stay.state === "failed" ? Edge.broken : edgeBefore(stay, trail[i + 1]);
+    stretch([from, to ?? FOREVER], kind, gain, [start, end]);
     drawing = true;
   });
   if (work.state === "done" && piece.end !== null) {
-    stretch([piece.end, piece.end], ArcKind.shippedStar, 1, [Edge.open, Edge.open]);
+    const place = journey.at(piece.end);
+    stretch([place, place], ArcKind.shippedStar, 1, [Edge.open, Edge.open]);
   }
 }
 

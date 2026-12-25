@@ -57,15 +57,16 @@ export class Picture {
     const then = state.opening
       ? piece.trail.find((stay) => stay.from <= view.now && (stay.to ?? LONG_AGO) > view.now)
       : undefined;
-    if (isOver(piece.work) && !(then && view.now < (piece.end ?? 0))) return false;
+    const arriving = !state.opening && piece.work.state === "done" && state.isArriving(piece);
+    if (isOver(piece.work) && !arriving && !(then && view.now < (piece.end ?? 0))) return false;
     const shown = then ? then.state : state.shownState(piece);
-    const place = then
-      ? state.skyPlace({ ...piece, end: null, since: view.now })
-      : state.placeOf(piece);
+    const place = then ? state.skyPlace(piece) : state.placeOf(piece);
     const down = then ? 0 : look.down;
     const away = !then && (down > 0 || look.flight < 1);
 
-    const head = headOf(shown, down, palette);
+    const head = arriving
+      ? { ...headOf("working", 0, palette), color: palette.shipped }
+      : headOf(shown, down, palette);
     const twinkling = twinkle(look, head, piece.seed, now);
     if (down > 0 && state.asking !== null && state.asking !== piece.id) {
       // Several questions wait: the one on screen is the brightest.
@@ -133,10 +134,11 @@ export class Picture {
     const { state } = this;
     for (const swarm of [...this.swarms]) {
       const look = state.looks.get(swarm.workId);
+      const piece = state.piece(swarm.workId);
       const target = {
         layout: state.layout,
         radius: look?.radius ?? state.layout.firstLane,
-        angle: state.angle(state.view.now),
+        angle: state.angle(piece ? state.headMinute(piece) : state.view.now),
         color: palette.words,
       };
       const arrived = drawSwarm(swarm, target, now, { sky: this.sky, front: this.front });
@@ -191,6 +193,9 @@ export class Picture {
       this.looks[at + 2] = look.pulse;
       this.looks[at + 3] = age < 0 ? 1 : Math.max(look.boost, 1 + 3 * Math.exp(-age / 14));
       this.looks[secondRow + at] = look.radius ?? state.layout.firstLane;
+      // In the opening, an arc whose hour hasn't come yet isn't there at all.
+      const isThere = piece.from <= state.view.now || !state.opening;
+      this.looks[secondRow + at + 1] = isThere ? state.headMinute(piece) : -1;
     }
   }
 }

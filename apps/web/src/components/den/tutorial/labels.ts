@@ -8,8 +8,9 @@ export const LABELS = {
   create: (visibility: RepositoryVisibility, repository: string) =>
     `Create ${visibility} ${repository}`,
   use: (repository: string) => `Use ${repository}`,
-  goDark: "Turn the lights off",
-  skipDark: "Leave them on",
+  looked: "I've had a look",
+  goDark: "Switch it for me",
+  skipDark: "Skip this part",
   startAgain: "Start it again",
   startAllAgain: "Start them all again",
   leaveStopped: "Leave it stopped",

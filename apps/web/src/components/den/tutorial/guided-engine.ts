@@ -5,6 +5,7 @@ import { createEmitter } from "../model/emitter";
 import type { Addressee, DenEngine, DenMessage, DenNeed, DenState } from "../model/engine";
 import { asksToResume, asksToStop, sameWords } from "../model/phrases";
 import { ASKED_AGAIN, isAnswer, questionToRepeat } from "../model/typed";
+import type { Pointed } from "../pointing";
 import { type OpenQuestion, questionOf } from "./asks";
 import { GuideTalk } from "./guide-talk";
 import { asksToLeave, asksToStartOver, optionMeant } from "./phrases";
@@ -108,6 +109,21 @@ export class GuidedEngine implements DenEngine {
         this.take(held);
       }
     }
+  }
+
+  /** The control the guide's last words are about, once they are on screen. */
+  get pointed(): Pointed | null {
+    const t = this.tutorial;
+    if (t?.status !== "active" || t.problem) return null;
+    if (t.step === "stop") {
+      const line = linesOf(t).at(-1);
+      const isChoosing = this.inner.state.messages.some(
+        (m) => m.need?.kind === "stop" && m.answered === null,
+      );
+      return line && this.talk.shownFor(line.id) && !isChoosing ? "stop" : null;
+    }
+    if (!this.asked) return null;
+    return t.step === "dark" ? "dark" : t.step === "leave" ? "full-app" : null;
   }
 
   destroy(): void {

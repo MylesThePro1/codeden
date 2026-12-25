@@ -16,7 +16,9 @@ export interface AnswersOptions {
   onChange: (need: DenNeed | null) => void;
   /** The height there is for the question and its answers, in CSS pixels. */
   room: () => number;
-  /** What is being approved needs more than that, or no longer does. */
+  /** The same for the words of the conversation above them. */
+  roomAbove: () => number;
+  /** What has to be read needs more than that, or no longer does. */
   onTall: (isTall: boolean) => void;
 }
 
@@ -105,10 +107,14 @@ export class Answers {
     this.focusFirst();
   }
 
-  /** What is being approved gets all the room above the line that everything else leaves. */
+  /** What has to be read gets all the room above the line that everything else leaves. */
   fit(): void {
     const { text } = this.answers;
-    if (!text || this.element.hidden) return;
+    if (this.element.hidden) return;
+    if (!text) {
+      this.fitWords();
+      return;
+    }
     const { given, element, detail } = this;
     const others = () => element.offsetHeight - text.element.offsetHeight;
     const isShort = () => text.wanted > given.room() - others();
@@ -117,6 +123,19 @@ export class Answers {
     if (isShort()) detail.classList.add("close");
     if (isShort()) given.onTall(true);
     text.fit(given.room() - others());
+  }
+
+  /** A question in the conversation's own words is seen whole, from its first line to its answers. */
+  private fitWords(): void {
+    const { conversation, roomAbove, onTall } = this.given;
+    const open = conversation.openQuestion();
+    if (!open || !conversation.isShowing(open.message.id)) return;
+    const { id } = open.message;
+    const isShort = () => conversation.heightOf(id) > roomAbove();
+    conversation.setSmaller(id, false);
+    if (isShort()) conversation.setSmaller(id, true);
+    if (isShort()) onTall(true);
+    conversation.arrange(false);
   }
 
   private async choose(need: DenNeed, option: DenOption): Promise<void> {

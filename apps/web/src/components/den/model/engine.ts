@@ -49,8 +49,17 @@ export interface DenWork {
   seed: number;
   createdAt: number;
   finishedAt: number | null;
-  /** Its day, in epoch milliseconds, oldest first. `state` is how it was during the stay. */
-  trail: { step: PipelineStep; state: WorkState; from: number; to: number | null }[];
+  /**
+   * Its day, in epoch milliseconds, oldest first. `state` is how it was during the stay; for the
+   * one it is still in, how it is now. `worked`: an agent has worked in it, whatever it is now.
+   */
+  trail: {
+    step: PipelineStep;
+    state: WorkState;
+    worked: boolean;
+    from: number;
+    to: number | null;
+  }[];
   raw: DenItem;
 }
 

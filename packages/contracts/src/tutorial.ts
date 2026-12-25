@@ -12,9 +12,10 @@ import { BillingMode } from "./usage";
 
 /**
  * The steps, in order. The ones that wait for the person: `offer`, `vision`, `repository`, `ask`,
- * `dark`, `stopped`, `leave` and `end`. The others wait for something to happen: `ready` for what
- * is missing on this computer, `switch_on` for the factory and the app to run, `change` for the
+ * `look`, `dark`, `stopped`, `leave` and `end`. The others wait for something to happen: `ready` for
+ * what is missing on this computer, `switch_on` for the factory and the app to run, `change` for the
  * person's change to be live, `scout` for its first finding, `stop` for the factory to be stopped.
+ * `dark` also ends when the person switches the project to a dark factory in its settings.
  */
 export const TUTORIAL_STEPS = [
   "offer",
@@ -24,6 +25,7 @@ export const TUTORIAL_STEPS = [
   "switch_on",
   "ask",
   "change",
+  "look",
   "dark",
   "scout",
   "stop",
@@ -123,8 +125,18 @@ export const TutorialMoment = z.discriminatedUnion("kind", [
   moment("live", {}),
   /** The change won't be built, with the reason of the agent or the person who said so. */
   moment("dropped", { reason: z.string().nullable() }),
-  moment("dark_on", {}),
+  /** They have had a look at their change in the app. */
+  moment("looked", {}),
+  /**
+   * It is a dark factory now. `how`: the guide switched it for them, they did it themselves in the
+   * settings when they were asked, or they had done so before the guide came to it.
+   */
+  moment("dark_on", { how: z.enum(["guide", "settings", "before"]).default("guide") }),
   moment("dark_skipped", {}),
+  /** Switched back to a software factory before its scout had found anything. */
+  moment("dark_off", {}),
+  /** Its scout is switched off in the settings, so there is no first find to wait for. */
+  moment("scout_off", {}),
   moment("scouting", {}),
   moment("found", { title: z.string(), number: z.int().positive(), url: z.url() }),
   /** The scout's first round ended without an issue; `note` says why when it was cut short. */
@@ -274,6 +286,8 @@ export const TutorialAnswer = z.discriminatedUnion("do", [
   /** Yes to working in the repository the project is connected to already: this one. */
   z.object({ do: z.literal("use_repository"), repository: z.string().min(1) }),
   z.object({ do: z.literal("ask"), text: TutorialAsk }),
+  /** They have seen their change in the app. */
+  z.object({ do: z.literal("looked") }),
   z.object({ do: z.literal("go_dark") }),
   z.object({ do: z.literal("skip_dark") }),
   /** `startOthers`: start their own factories again, which stopped along with it. */
