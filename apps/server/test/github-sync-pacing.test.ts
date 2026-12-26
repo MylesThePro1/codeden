@@ -497,7 +497,7 @@ describe("sync pacing with a counting fake GitHub (#168)", () => {
       client: env.service.client,
       forge: { client: env.service.client },
       store: env.service.data,
-      db: env.db,
+      db: env.db.db,
       events: env.store,
       projects: () => [env.githubProject],
     });
