@@ -181,6 +181,8 @@ export function pickTarget(opts: {
         : undefined;
     if (provider.models.length > 0 && freeModelBlockReason(entry, provider.id) !== null)
       return null;
+    // Free but unable to run now (its service is signed out, nobody answers for it).
+    if (entry?.unavailable) return null;
     const window = entry?.contextWindow;
     if (opts.minContext !== undefined && window !== undefined && window < opts.minContext)
       return null;

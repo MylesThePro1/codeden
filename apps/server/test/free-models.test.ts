@@ -335,6 +335,37 @@ describe("free-models-only enforcement", () => {
     expect(env.repo.find(gone)?.session.provider).toBe("opencode-go");
   });
 
+  it("launcher: a list that was read and came back empty never runs the stored model", async () => {
+    env = createMemoryEnv();
+    const empty = { ...fakeProviderInfo("opencode", []), modelsChecked: true };
+    env.providers = [empty];
+    const model = "opencode/gone";
+    const waits = env.newSession({ provider: "opencode", model, status: "starting" });
+    await env.launcher.launch(waits, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(waits)?.session.status).toBe("queued");
+    expect(env.calls.some((c) => c.name === "session.start")).toBe(false);
+
+    env.providers = [empty, catalog("other")];
+    const moves = env.newSession({ provider: "opencode", model, status: "starting" });
+    await env.launcher.launch(moves, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(moves)?.session).toMatchObject({ provider: "other", model: "free-1" });
+  });
+
+  it("fallback: a free model that can't run now is skipped, listed by name or not", () => {
+    const down = catalog("down");
+    down.models = down.models.map((m) => ({ ...m, unavailable: { reason: "not connected" } }));
+    const pick = (providers: ProviderInfo[]) =>
+      pickTarget({
+        preferred: [{ provider: "down", model: "free-1" }],
+        providers,
+        ready: null,
+        limited: {},
+        now: Date.now(),
+      });
+    expect(pick([down, catalog("up")])).toMatchObject({ provider: "up", model: "free-1" });
+    expect(pick([down])).toBeNull();
+  });
+
   it("launcher: a session on a provider with no free model moves to the free one that exists", async () => {
     env = createMemoryEnv();
     env.providers = [

@@ -1113,7 +1113,9 @@ export class SessionLauncher {
         throw new ServiceError(400, "unknown_model", resolved.message);
       }
     }
-    if (provider.models.length === 0) return current;
+    // An empty list that was really read has no free model: move or wait. One nobody vouches for
+    // can't be judged.
+    if (provider.models.length === 0 && !provider.modelsChecked) return current;
     const target = targetOf(current);
     if ("blocked" in target) {
       // The start queues and retries this (never fails); the message is its waiting reason.
