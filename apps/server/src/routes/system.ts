@@ -224,4 +224,6 @@ export function secretRoutes(s: AppServices) {
     .delete("/:key", async (c) => {
       await s.secrets.delete(keyParam(c.req.param("key")));
       s.images.invalidate();
-      return c.json({ ok: true as con
+      return c.json({ ok: true as const });
+    });
+}
