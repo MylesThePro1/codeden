@@ -72,6 +72,8 @@ export interface SharedTurnLimitDeps {
   settings: TurnLimitSettings;
   /** Free memory and cores when the cached reading is old; the System panel's sampler by default. */
   machine?: () => Promise<TurnMachine>;
+  /** Turns the session's model can run at once now, when its provider reports that (freecode). */
+  parallelTurns?: (session: Session) => number | undefined;
   /** A waiting turn may start now: start it (admission is checked again on the way). */
   onSlot: (sessionId: string) => void;
   /**
@@ -277,7 +279,7 @@ export class SharedTurnLimit {
   private lineFor(session: Session, holders: Holders): boolean {
     return [...this.waiting.keys()].some((id) => {
       const waiter = this.deps.repo.find(id)?.session;
-      if (!waiter || serviceHasRoom(waiter, holders)) return true;
+      if (!waiter || this.serviceHasRoom(waiter, holders)) return true;
       return serviceOf(waiter) === serviceOf(session);
     });
   }
@@ -286,7 +288,7 @@ export class SharedTurnLimit {
   private canTake(session: Session, holders: Holders): boolean {
     const limit = this.limit();
     if (holders.size >= limit) return false;
-    if (!serviceHasRoom(session, holders)) return false;
+    if (!this.serviceHasRoom(session, holders)) return false;
     if (!memoryAllowsTurn(this.machine, holders.size)) return false;
     const mine = [...holders.values()].filter((h) => h.projectId === session.projectId).length;
     // A project holding a slot may not take every one while another project waits.
@@ -294,11 +296,29 @@ export class SharedTurnLimit {
       const otherWaiting = [...this.waiting].some(([id, w]) => {
         if (w.projectId === session.projectId) return false;
         const waiter = this.deps.repo.find(id)?.session;
-        return !waiter || serviceHasRoom(waiter, holders);
+        return !waiter || this.serviceHasRoom(waiter, holders);
       });
       if (otherWaiting) return false;
     }
     return true;
+  }
+
+  /**
+   * Turns the session's service takes at once, if it has a limit of its own. Never below one:
+   * a first freecode turn is what opens the app and says how to start a chat there.
+   */
+  private serviceMax(session: Session): number | undefined {
+    const service = serviceOf(session);
+    if (service && !service.startsWith(FREECODE)) return SERVICE_TURN_LIMITS[service];
+    const parallel = service ? this.deps.parallelTurns?.(session) : undefined;
+    return parallel === undefined ? undefined : Math.max(1, parallel);
+  }
+
+  private serviceHasRoom(session: Session, holders: Holders): boolean {
+    const max = this.serviceMax(session);
+    if (max === undefined) return true;
+    const service = serviceOf(session);
+    return [...holders.values()].filter((h) => h.service === service).length < max;
   }
 
   private wait(session: Session): void {
@@ -319,9 +339,13 @@ export class SharedTurnLimit {
     const place = [...this.waiting.keys()].indexOf(session.id) + 1;
     const limit = this.limit();
     const automatic = this.deps.settings.get().sessions.maxActiveTurns === "auto";
-    const reason =
-      `Waiting for a turn slot (${limit} at a time${automatic ? ", Automatic" : ""}): ` +
-      `place ${place} of ${this.waiting.size}.`;
+    const max = this.serviceMax(session);
+    const full = max !== undefined && !this.serviceHasRoom(session, this.holders());
+    const name = serviceOf(session)?.startsWith(FREECODE) ? "freecode chat" : "Freepi turn";
+    const reason = full
+      ? `Waiting for a free ${name} (${max} at a time). Other agents can go first.`
+      : `Waiting for a turn slot (${limit} at a time${automatic ? ", Automatic" : ""}): ` +
+        `place ${place} of ${this.waiting.size}.`;
     if (waiter.reason === reason && session.workspace?.waiting?.kind === "turn") return;
     waiter.reason = reason;
     this.deps.repo.update(session.id, (s) => ({
@@ -363,8 +387,12 @@ export class SharedTurnLimit {
 
 type Holders = Map<string, { projectId: string | null; service: string | null }>;
 
+const FREECODE = "freecode:";
+
 /** The service with a turn limit of its own that runs this session's model, if any. */
-function serviceOf(session: Pick<Session, "model">): string | null {
+function serviceOf(session: Pick<Session, "provider" | "model">): string | null {
+  // Each freecode chat listens for one model, so each model has its own limit.
+  if (session.provider === "freecode") return `${FREECODE}${session.model ?? ""}`;
   const service = session.model ? subProviderOf(session.model) : null;
   return service && service in SERVICE_TURN_LIMITS ? service : null;
 }
@@ -373,13 +401,6 @@ const holderOf = (session: Session) => ({
   projectId: session.projectId,
   service: serviceOf(session),
 });
-
-function serviceHasRoom(session: Session, holders: Holders): boolean {
-  const service = serviceOf(session);
-  const max = service ? SERVICE_TURN_LIMITS[service] : undefined;
-  if (max === undefined) return true;
-  return [...holders.values()].filter((h) => h.service === service).length < max;
-}
 
 /** Whether a held turn can still resume: not archived, and in a status that starts or waits for one. */
 function resumable(session: Session): boolean {

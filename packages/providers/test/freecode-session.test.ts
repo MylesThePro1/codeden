@@ -315,3 +315,12 @@ it("shows each step the agent takes in the app, and hides the helper's own calls
   await session.close();
   db.close();
 }, 20_000);
+
+it("counts the chats listening for a model", async () => {
+  const waits = [agent("wait", "helium", "a"), agent("wait", "helium", "b")];
+  await Promise.all(waits);
+  const provider = adapter();
+  await provider.refreshModels();
+  const parallel = (id: string) => provider.models().find((m) => m.id === id)?.parallelTurns;
+  expect([parallel("helium"), parallel("deepseek")]).toEqual([2, 0]);
+});

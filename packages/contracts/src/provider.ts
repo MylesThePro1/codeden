@@ -281,6 +281,8 @@ export const ModelInfo = z.object({
    * payloads from before it existed still parse.
    */
   dataPolicy: ModelDataPolicy.prefault(UNKNOWN_MODEL_DATA_POLICY),
+  /** Turns this model can run at once now, where the provider knows (freecode: its open chats). */
+  parallelTurns: z.number().int().nonnegative().optional(),
   /**
    * Why this model cannot run right now, when the provider knows: its sub-provider (the
    * `<providerID>/` prefix of an OpenCode model, #61) has no connected credential, env or
