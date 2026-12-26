@@ -8,6 +8,7 @@ import {
   hookRunItemId,
   hookTimeoutMs,
   type Item,
+  PRE_TOOL_HOOK_NOTICE,
   type Project,
   type ProjectHook,
   type RawEventEnvelope,
@@ -36,8 +37,8 @@ export interface HooksLoopDeps {
  * Event-driven project hooks (§9.1): after a tool call (`post_tool`, filtered by its matcher)
  * and after a root turn (`turn_end`), the project's `.codeden/project.json` commands run in the
  * session's folder on its runner, one at a time per session, each shown as a card in the turn it
- * followed. `pre_tool` and `turn_start` are reserved: the schema accepts them, this loop runs
- * only the two events the slice covers.
+ * followed. `pre_tool` hooks run inside the runner, ahead of the call; this loop only says so
+ * when the session's provider can't enforce them. `turn_start` is reserved.
  *
  * The project's own folder is read, never the session's worktree, so an agent can't add a hook
  * to the session it runs in. Hooks never run for read-only sessions (orchestrator, PM, a
@@ -52,6 +53,8 @@ export class HooksLoop {
   private readonly chains = new Map<string, Promise<void>>();
   /** Counts runs for unique card ids (a hook may run many times in one turn). */
   private runNo = 0;
+  /** Sessions already told that their provider can't enforce `pre_tool` hooks. */
+  private readonly told = new Set<string>();
 
   constructor(private readonly deps: HooksLoopDeps) {}
 
@@ -74,7 +77,10 @@ export class HooksLoop {
     for (const e of events) {
       if (!e.sessionId) continue;
       const sessionId = e.sessionId;
-      if (e.type === "agent.item.completed") {
+      if (e.type === "agent.turn.started") {
+        const event = e.payload as AgentEventOf<"turn.started">;
+        this.enqueue(sessionId, async () => this.warnUnenforced(sessionId, event));
+      } else if (e.type === "agent.item.completed") {
         const event = e.payload as AgentEventOf<"item.completed">;
         if (event.item.kind !== "tool_call") continue;
         const toolName = event.item.toolName;
@@ -96,6 +102,34 @@ export class HooksLoop {
     void next.finally(() => {
       if (this.chains.get(sessionId) === next) this.chains.delete(sessionId);
     });
+  }
+
+  private warnUnenforced(sessionId: string, event: AgentEventOf<"turn.started">): void {
+    if (this.stopped || this.told.has(sessionId)) return;
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session || !hooksAllowed(session) || session.rootThreadId !== event.threadId) return;
+    if (!this.projectHooks(session).some((hook) => hook.event === "pre_tool")) return;
+    const provider = this.deps
+      .runnerOf(sessionId)
+      .providers()
+      .find((p) => p.id === session.provider);
+    if (provider?.capabilities.preToolHooks) return;
+    this.told.add(sessionId);
+    this.deps.store.append([
+      agentEventToNewEvent(sessionId, {
+        type: "item.completed",
+        threadId: event.threadId,
+        turnId: event.turnId,
+        item: {
+          id: `pre-tool-unenforced-${event.turnId}`,
+          kind: "notice",
+          status: "completed",
+          level: "warning",
+          code: PRE_TOOL_HOOK_NOTICE,
+          message: `This project has pre_tool hooks, but ${provider?.displayName ?? session.provider} can't enforce them: its tool calls run without those checks.`,
+        },
+      }),
+    ]);
   }
 
   private async afterTool(

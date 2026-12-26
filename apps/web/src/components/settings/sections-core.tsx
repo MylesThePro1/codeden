@@ -424,6 +424,21 @@ export function ProviderSettings() {
         <CliUpdates />
       </div>
       <SettingsSection
+        title="Workflow skills"
+        description="CodeDen's own skills: plan-first, test-first, debug-root-cause, verify-done and review-own-diff. Agents see one line about each and read a skill only when it applies."
+      >
+        <SettingRow
+          label="Use the workflow skills"
+          help="A skill of the same name in your project or home folder replaces CodeDen's. Changes apply when a session next starts."
+        >
+          <Switch
+            aria-label="Use the workflow skills"
+            checked={settings.workflowSkills.enabled}
+            onCheckedChange={(enabled) => update({ workflowSkills: { enabled } })}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection
         title="Repository agent config"
         description="A repository can carry agent config that changes an agent CLI's permissions, runs hooks and starts MCP servers. Only use it for repositories you trust."
       >

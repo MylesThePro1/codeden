@@ -31,7 +31,7 @@ Legend for the decisions below:
 | 2 | Parent-to-child message bus | **Reject** for now; grouped one-way results stay |
 | 3 | Marketplace without a hosted registry | **Accept, deferred** (constraints recorded) |
 | 4 | Self-improving skills | **Accept, deferred**, staged proposal only |
-| 5 | Blocking `pre_tool` / `turn_start` hooks | **Owner decision**; recommend reject for v1 |
+| 5 | Blocking `pre_tool` / `turn_start` hooks | `pre_tool` **built** where a provider can enforce it; `turn_start` not built |
 | 6 | Load-aware hook timeouts | **Reject** for now; depends on #175 and nothing is retried |
 | 7 | Hard delete of a durable memory entry | **Owner decision**; reject as specified, a purge design is needed |
 | 8 | Mid-session memory recall tool | **Accept, deferred** |
@@ -107,7 +107,9 @@ tool subset is enforced, its state stays visible after the parent's turn.
 
 ### 5. Blocking `pre_tool` / `turn_start` hooks
 
-**Owner decision; the builder recommends rejecting them for v1.**
+**`pre_tool` is built (`docs/competitive-gaps.md` §3); `turn_start` is not.** The concerns below
+shaped it: hooks only add refusals, every block is shown, and a broken hook blocks only when it
+is `required`.
 
 - CodeDen already has exactly one permission model (`docs/DESIGN.md` §11.2): the autonomy
   level plus the risk classifier, with read-only roles and plan mode on top. A blocking hook in
@@ -240,7 +242,7 @@ table and no background sampling.
 ## What is left for the owner
 
 1. Row 1 (subagent runtime): approve the permission model, then file the slice.
-2. Row 5 (`pre_tool` / `turn_start`): decide whether project hooks may ever block a turn.
+2. Row 5 (`turn_start`): decide whether project hooks may ever block a turn.
 3. Row 7 (hard delete): decide the retention/purge policy (projection, events, artifacts).
 4. Row 12 (egress): decide the enforcement scope and the allowlist, or keep it documented.
 5. Rows 3, 4 and 8 are accepted in direction; they need issues, not decisions.

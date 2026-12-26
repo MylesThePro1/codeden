@@ -305,7 +305,8 @@ PR (#105 / #238). Nothing below assumes the missing ones.
 | Provider-native hook editing (Claude's settings files) | `packages/contracts/src/agent-config-hooks.ts:6`; the Settings → Agents hooks tab | Equivalent (CodeDen edits the provider's own file) |
 | CodeDen-owned hooks on agent-loop events | None before this branch | **Built here**: `hooks` in `.codeden/project.json`, `apps/runner/src/workspace/hooks.ts:24`, `apps/server/src/services/sessions/hooks-loop.ts:48` |
 | `post_tool` and `turn_end` command hooks with audit cards | None before | **Built here** |
-| `pre_tool` and `turn_start` | Accepted by the schema for forward compatibility | Design row (reserved, not run) |
+| Blocking `pre_tool` command hooks | None before | **Built here** for Claude Code and Pi (below); other providers say they can't enforce them |
+| `turn_start` | Accepted by the schema for forward compatibility | Design row (reserved, not run) |
 | Timeouts on a load-aware policy | #175 is not in this base (see §1) | Gap, design row |
 | Read-only sessions cannot escalate through a hook | Roles/levels were already read-only in the launcher (`apps/server/src/services/sessions/launcher.ts:713`) | **Built here**: `hooksAllowed` refuses orchestrator/PM, `read_only` autonomy and plan mode |
 
@@ -327,6 +328,25 @@ PR (#105 / #238). Nothing below assumes the missing ones.
 - Tests: `apps/server/test/hooks-loop.test.ts`, `apps/runner/test/hooks.test.ts`,
   `packages/contracts/test/project-config.test.ts`.
 
+#### Blocking `pre_tool` hooks
+
+The command gets `{ event, toolName, input, cwd, sessionId }` as JSON on stdin. Exit 0 lets the
+call go on to the usual permission checks (a hook never skips an approval); exit 2 blocks it and
+gives its bounded stderr to the agent. A hook that can't answer (timeout, start failure, any
+other exit code) only warns, unless it sets `"required": true`, which blocks. Matching hooks run
+in order until one blocks; with none matching nothing is spawned. They are read from the
+project's own folder when the agent starts, run on the runner with the same process rules as
+other hooks, and never run for read-only sessions, plan mode or a call CodeDen already refused.
+
+| Provider | Enforced | Why |
+|---|---|---|
+| Claude Code | Yes | The SDK `PreToolUse` hook sees every call, CodeDen's MCP tools and subagents included |
+| Pi | Yes | CodeDen's gate extension sends every `tool_call` and blocks without an allow |
+| OpenCode | No, not yet | Its plugin `tool.execute.before` could, but CodeDen has no channel from that server to the hook and it is unverified against the real binary |
+| Codex, ACP agents, others | No | They ask CodeDen only about the calls they choose to |
+
+A project with `pre_tool` hooks gets one warning in a session whose provider can't enforce them.
+
 #### Security notes (for the strict review)
 
 - Hooks are project-owner code, like `setup` commands, which already run arbitrary project
@@ -342,8 +362,7 @@ PR (#105 / #238). Nothing below assumes the missing ones.
 
 #### Design rows
 
-- `pre_tool` / `turn_start`: they need a blocking hook protocol (allow/deny, modified input)
-  and a fail-closed rule, which is an owner decision.
+- `turn_start`, and `pre_tool` rewriting a call's input.
 - Load-aware hook timeouts: take them from #175's policy once it lands, not from a local
   factor. Acceptance: a hook's timeout follows the machine's load, and a timed-out hook is
   still never retried.

@@ -56,6 +56,7 @@ import {
   SessionDetail,
   SessionFileContent,
   SessionFileList,
+  SessionLoopResponse,
   SessionSnapshot,
   SessionTranscriptExport,
   Settings,
@@ -183,6 +184,13 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     },
     async interrupt(id) {
       await post(`/sessions/${enc(id)}/interrupt`);
+    },
+    getLoop: (id) => get(`/sessions/${enc(id)}/loop`, (v) => SessionLoopResponse.parse(v).loop),
+    async startLoop(id, request) {
+      await call("PUT", `/sessions/${enc(id)}/loop`, request, (v) => SessionLoopResponse.parse(v));
+    },
+    async stopLoop(id) {
+      await call("DELETE", `/sessions/${enc(id)}/loop`);
     },
     compactSession: (id) =>
       post(`/sessions/${enc(id)}/compact`, {}, (v) => CompactSessionResponse.parse(v)),

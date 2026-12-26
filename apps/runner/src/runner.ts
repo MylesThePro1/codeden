@@ -331,6 +331,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     // The person's terminals, and checks.
     spared: () => supervisor.list().map((p) => p.pid),
     server: () => serverPid(opts.home),
+    preToolGate: (o) => hooks.preToolGate(o.sessionId, o.cwd, o.preToolHooks, o.ciEnv),
     lazyMcp: {
       load: loadLazyMcp,
       peek: () => lazyHost,

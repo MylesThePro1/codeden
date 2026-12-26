@@ -7,6 +7,7 @@ import {
   type AutonomyLevel,
   type ErrorKind,
   oneLineDescription,
+  PRE_TOOL_HOOK_NOTICE,
   type ReasoningEffort,
   type RuntimeResponse,
   type SessionOptions,
@@ -14,7 +15,12 @@ import {
 } from "@codeden/contracts";
 import { classifyAcpError } from "../acp/errors";
 import { type AcpPolicy, policyFor, trustedServers } from "../acp/policy";
-import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
+import {
+  type PreToolGate,
+  type ProviderSession,
+  ProviderSessionError,
+  type SessionConfigChange,
+} from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { interruptWithDeadline } from "../util/interrupt";
@@ -43,6 +49,8 @@ export interface PiSessionConfig
   interruptTimeoutMs?: number;
   /** The context window of a model (CodeDen id), for usage and the context figure. */
   contextWindow?: (model: string | undefined) => number | undefined;
+  /** The project's `pre_tool` hooks (`ProviderAdapter.openSession`). */
+  preTool?: PreToolGate;
 }
 
 /**
@@ -387,6 +395,8 @@ export class PiSession implements ProviderSession {
       ctx: this.mapper.currentTurnId
         ? { threadId: this.mapper.threadId, turnId: this.mapper.currentTurnId }
         : undefined,
+      ...(this.config.preTool ? { preTool: this.config.preTool } : {}),
+      warn: (message) => this.mapper.notice("warning", PRE_TOOL_HOOK_NOTICE, message),
     });
     if (!reply) return; // A fire-and-forget call expects nothing back.
     this.process.current?.answer(request.id, {

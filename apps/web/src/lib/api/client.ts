@@ -74,6 +74,7 @@ import type {
   SessionDetail,
   SessionFileContent,
   SessionFileList,
+  SessionLoop,
   SessionSnapshot,
   SessionSnapshotQuery,
   SessionTranscriptExport,
@@ -83,6 +84,7 @@ import type {
   SlashCommand,
   Snapshot,
   SpeechSummaryResponse,
+  StartLoopRequest,
   StartSessionRequestInit,
   StartSessionResponse,
   StorageCancelResult,
@@ -221,6 +223,10 @@ export interface CodeDenClient {
    */
   uploadAttachment(file: File): Promise<AttachmentUpload>;
   interrupt(sessionId: string): Promise<void>;
+  /** The session's repeating prompt (`/loop`), or null. */
+  getLoop(sessionId: string): Promise<SessionLoop | null>;
+  startLoop(sessionId: string, request: StartLoopRequest): Promise<void>;
+  stopLoop(sessionId: string): Promise<void>;
   /**
    * "Compact now": the provider compacts the conversation as a turn of its own
    * (`ProviderCapabilities.compact`). Rejects with 409 while a turn runs or messages wait.

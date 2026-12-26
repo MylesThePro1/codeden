@@ -1,0 +1,177 @@
+import { parseLoopCommand } from "@codeden/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SessionLoops, type SessionLoopsDeps } from "../src/services/sessions/loop";
+import { createGoalEnv, type GoalEnv, until, user, wait } from "./support/goal-env";
+
+let g: GoalEnv;
+let now: number;
+let stopped: boolean;
+let overBudget: string | null;
+let queued: boolean;
+let loops: SessionLoops;
+
+const minutes = (n: number) => {
+  now += n * 60_000;
+};
+
+function create(overrides: Partial<SessionLoopsDeps> = {}): SessionLoops {
+  const created = new SessionLoops({
+    db: g.env.db.db,
+    store: g.env.store,
+    repo: g.env.repo,
+    project: () => g.env.githubProject,
+    globalStop: () => stopped,
+    send: (id, input) => g.sessions.send(id, { input, whenBusy: "reject" }, "codeden"),
+    hasPendingMessage: (id) => queued || g.sessions.isDelivering(id),
+    overBudget: async () => overBudget,
+    checksRunning: () => false,
+    now: () => new Date(now),
+    ...overrides,
+  });
+  created.start();
+  return created;
+}
+
+/** A session whose first turn has ended. */
+async function idleSession(): Promise<string> {
+  const id = g.newSession();
+  g.turn(id, user("hello"));
+  await until(() => g.env.repo.get(id).status === "idle");
+  return id;
+}
+
+/** Wait for the run's scripted turn to end and the loop to reschedule from it. */
+async function settled(id: string): Promise<void> {
+  await until(() => g.env.repo.get(id).status === "idle");
+  await wait(20);
+}
+
+beforeEach(() => {
+  g = createGoalEnv();
+  now = Date.parse("2026-12-24T10:00:00Z");
+  stopped = false;
+  overBudget = null;
+  queued = false;
+  loops = create();
+});
+
+afterEach(async () => {
+  loops.stop();
+  await g.close();
+});
+
+describe("/loop", () => {
+  it("parses the command", () => {
+    expect(parseLoopCommand("/loop 5m check CI")).toEqual({
+      action: "start",
+      intervalMin: 5,
+      prompt: "check CI",
+    });
+    expect(parseLoopCommand("/loop 2h x")).toMatchObject({ intervalMin: 120 });
+    expect(parseLoopCommand("/loop check CI")).toMatchObject({ intervalMin: 10 });
+    expect(parseLoopCommand("/loop stop")).toEqual({ action: "stop" });
+    expect(parseLoopCommand("/loop 30s x")).toMatchObject({ action: "invalid" });
+    expect(parseLoopCommand("/loop 10m")).toMatchObject({ action: "invalid" });
+    expect(parseLoopCommand("/loop")).toMatchObject({ action: "invalid" });
+    expect(parseLoopCommand("/loops x")).toBeNull();
+  });
+
+  it("runs at once, then a full interval after each turn ends", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "check CI", intervalMin: 5 });
+    expect(g.sends()).toHaveLength(1);
+    expect(g.sends()[0]).toMatchObject({ from: "codeden" });
+    await settled(id);
+    minutes(4);
+    await loops.tick();
+    expect(g.sends()).toHaveLength(1);
+    minutes(1);
+    await loops.tick();
+    expect(g.sends()).toHaveLength(2);
+    expect(loops.get(id)?.runs).toBe(2);
+  });
+
+  it("never interrupts or piles up, and pauses when it must", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "p", intervalMin: 1 });
+    await settled(id);
+    minutes(30);
+    const blocked = async () => {
+      await loops.tick();
+      expect(g.sends()).toHaveLength(1);
+    };
+    queued = true;
+    await blocked();
+    queued = false;
+    stopped = true;
+    await blocked();
+    stopped = false;
+    overBudget = "spent";
+    await blocked();
+    overBudget = null;
+    for (const status of ["running", "waiting", "failed"] as const) {
+      g.env.repo.update(id, (s) => ({ ...s, status }));
+      await blocked();
+    }
+    g.env.repo.update(id, (s) => ({
+      ...s,
+      status: "idle",
+      limited: {
+        turnId: "u1",
+        error: { code: "rate_limit", message: "limit" },
+        since: new Date(now).toISOString(),
+        resetsAt: null,
+        choice: null,
+        snoozedUntil: null,
+      },
+    }));
+    await blocked();
+    g.env.repo.update(id, (s) => ({ ...s, limited: null }));
+    await loops.tick();
+    await loops.tick();
+    expect(g.sends()).toHaveLength(2);
+  });
+
+  it("survives a restart without firing missed runs", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "p", intervalMin: 10 });
+    await settled(id);
+    loops.stop();
+    minutes(120);
+    loops = create();
+    await loops.tick();
+    expect(g.sends()).toHaveLength(1);
+    minutes(10);
+    await loops.tick();
+    expect(g.sends()).toHaveLength(2);
+  });
+
+  it("ends at the run limit, after 24 hours, on archive and on request", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "p", maxRuns: 1 });
+    await settled(id);
+    minutes(10);
+    await loops.tick();
+    expect(loops.get(id)).toBeNull();
+    expect(g.sends()).toHaveLength(1);
+    const notes = () => g.env.repo.rootItems(g.env.repo.get(id), ["notice"]);
+    expect(JSON.stringify(notes())).toContain("maximum number of runs");
+
+    await loops.set(id, { prompt: "p" });
+    await settled(id);
+    minutes(24 * 60);
+    await loops.tick();
+    expect(loops.get(id)).toBeNull();
+
+    await loops.set(id, { prompt: "p" });
+    await settled(id);
+    g.env.repo.update(id, (s) => ({ ...s, archivedAt: new Date(now).toISOString() }));
+    await loops.tick();
+    expect(loops.get(id)).toBeNull();
+
+    g.env.repo.update(id, (s) => ({ ...s, archivedAt: null }));
+    await loops.set(id, { prompt: "p" });
+    expect(loops.end(id, "you stopped it")).toBe(true);
+    expect(loops.end(id, "you stopped it")).toBe(false);
+  });
+});

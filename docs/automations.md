@@ -344,3 +344,7 @@ A triage run stays **running** until the PM reports its decision, and fails if n
 ## Automations and the factory
 
 In **Software factory** and **Dark factory** projects the [factory loop](software-factory.md) owns issue intake. Automations triggered by `issue.opened` or `issue.labeled` whose action is `triage` or `start_session` are recorded as skipped (`factory_intake`) instead, so an issue is never taken on twice. Scheduled automations, `message_pm` automations and manual runs keep working alongside the loop.
+
+## Repeating a prompt in a chat (`/loop`)
+
+Type `/loop 10m <prompt>` in a session's composer to send that prompt to the same chat again and again; `/loop <prompt>` uses 10 minutes, `/loop stop` (or **Stop** above the composer) ends it. The interval is 1 minute to 24 hours, counts from the end of the previous turn, and there is one loop per session. A run never interrupts a turn and never goes ahead of your queued messages; it waits while the session is limited, over the factory budget, waiting for an approval or answer, failed, or a kill switch is on. Runs missed while CodeDen was off are dropped. The loop ends when you stop or archive the session, after 24 hours, after 100 runs, or when the agent calls `end_loop`.
