@@ -10,6 +10,7 @@ import type {
   UsageSource,
   UsageTotals,
 } from "@codeden/contracts";
+import { modelKey } from "./free-prices";
 import { costOf } from "./prices";
 import { atOnce, each, type Job } from "./slices";
 
@@ -33,6 +34,8 @@ export interface PricedRow {
   reportedCostUsd: number | null;
   costUsd: number;
   costSource: CostSource;
+  /** Part of `costUsd` that is only shown and never counts towards a limit (`countedUsd`). */
+  notionalUsd: number;
   /** Some of its tokens have no price and no reported cost: `costUsd` leaves them out. */
   unpriced: boolean;
   ts: string;
@@ -44,7 +47,7 @@ export interface PricedRow {
 
 export type LedgerRow = Omit<
   PricedRow,
-  "costUsd" | "costSource" | "unpriced" | "day" | "shared"
+  "costUsd" | "costSource" | "notionalUsd" | "unpriced" | "day" | "shared"
 > & {
   /** The tokens `reportedCostUsd` doesn't cover, by model, while there are any. */
   uncosted?: SubagentModelUsage[] | null;
@@ -123,13 +126,14 @@ export function priceRow(row: LedgerRow, prices: ModelPrice[], timeZone: string)
 /** Rows inside the query's days and filters. */
 export function* filterRows(rows: PricedRow[], q: UsageQuery): Job<PricedRow[]> {
   const out: PricedRow[] = [];
+  const model = q.model ? modelKey(q.model) : null;
   yield* each(rows, (r) => {
     const wanted =
       r.day >= q.from &&
       r.day <= q.to &&
       (!q.projectId || r.projectId === q.projectId) &&
       (!q.provider || r.provider === q.provider) &&
-      (!q.model || r.model === q.model) &&
+      (!model || modelKey(r.model) === model) &&
       (!q.role || r.role === q.role) &&
       (!q.source || r.source === q.source);
     if (wanted) out.push(r);
@@ -138,6 +142,10 @@ export function* filterRows(rows: PricedRow[], q: UsageQuery): Job<PricedRow[]> 
 }
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/** What a row counts towards budgets and limits. */
+export const countedUsd = (r: { costUsd: number; notionalUsd?: number }): number =>
+  r.costUsd - (r.notionalUsd ?? 0);
 
 export function tokensOf(r: PricedRow): number {
   return r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens;
@@ -171,6 +179,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     reasoningTokens: 0,
     costUsd: 0,
     estimatedCostUsd: 0,
+    notionalCostUsd: 0,
   };
   const turns = new TurnCount();
   const unpriced = new TurnCount();
@@ -183,6 +192,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     t.reasoningTokens += r.reasoningTokens;
     t.costUsd += r.costUsd;
     if (r.costSource === "estimated") t.estimatedCostUsd += r.costUsd;
+    t.notionalCostUsd += r.notionalUsd;
     turns.add(r);
     if (r.unpriced) unpriced.add(r);
     sessions.add(r.sessionId);
@@ -193,6 +203,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     ...t,
     costUsd: round(t.costUsd),
     estimatedCostUsd: round(t.estimatedCostUsd),
+    notionalCostUsd: round(t.notionalCostUsd),
     turns: turns.value,
     unpricedTurns: unpriced.value,
     sessions: sessions.size,
@@ -206,7 +217,7 @@ export function keyOf(r: PricedRow, dim: UsageDimension): string {
     case "provider":
       return r.provider;
     case "model":
-      return r.model;
+      return modelKey(r.model);
     case "project":
       return r.projectId ?? "";
     case "role":

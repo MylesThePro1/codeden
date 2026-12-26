@@ -1,7 +1,7 @@
 import type { UsageSessionRow } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { GitMerge, GitPullRequest } from "lucide-react";
-import { ProviderMark } from "@/components/common/bits";
+import { BrandMark } from "@/components/common/bits";
 import {
   Table,
   TableBody,
@@ -11,6 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ago } from "@/lib/format";
+import { modelIdentity } from "@/lib/model-names";
 import { money, tokens } from "./format";
 
 const SOURCE_LABELS: Record<UsageSessionRow["source"], string> = {
@@ -20,6 +21,20 @@ const SOURCE_LABELS: Record<UsageSessionRow["source"], string> = {
   automation: "Automation",
   factory: "Factory",
 };
+
+/** A model by its own name and maker, whichever service ran it. */
+function ModelName({ model }: { model: string }) {
+  const { name, maker } = modelIdentity(model.replace(/-contributor(?=$|[:-]free$)/i, ""));
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground"
+      title={model}
+    >
+      {maker && <BrandMark brand={maker.id} label={maker.name} className="size-3.5" />}
+      {name}
+    </span>
+  );
+}
 
 /** Sessions ranked by cost, each linking to its transcript. */
 export function TopSessionsTable({
@@ -75,10 +90,7 @@ export function TopSessionsTable({
               </span>
             </TableCell>
             <TableCell className="py-2">
-              <span className="inline-flex items-center gap-1.5 font-mono text-2xs text-muted-foreground">
-                <ProviderMark provider={s.provider} className="size-3.5 text-[8px]" />
-                {s.model}
-              </span>
+              <ModelName model={s.model} />
             </TableCell>
             <TableCell className="py-2 text-muted-foreground">{SOURCE_LABELS[s.source]}</TableCell>
             <TableCell className="py-2 text-right text-muted-foreground tabular-nums">

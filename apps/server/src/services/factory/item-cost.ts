@@ -9,6 +9,7 @@ import {
   isFactorySession,
   type Session,
 } from "@codeden/contracts";
+import { countedUsd } from "../usage/aggregate";
 import type { FactoryContext } from "./context";
 
 /**
@@ -28,6 +29,8 @@ export interface LedgerTurn {
   cacheWriteTokens: number;
   costUsd: number;
   costSource: CostSource;
+  /** Part of `costUsd` that is only shown and never counts towards the cap. */
+  notionalUsd?: number;
   /** Some of its tokens have no price: `costUsd` leaves them out. */
   unpriced?: boolean;
 }
@@ -115,7 +118,7 @@ export function capSpendOf(turns: LedgerTurn[], since: string | null): CapSpend 
   let tokens = 0;
   for (const t of turns) {
     if (since && t.ts < since) continue;
-    usd += t.costUsd;
+    usd += countedUsd(t);
     tokens += tokensOf(t);
   }
   return { usd: round(usd), tokens };

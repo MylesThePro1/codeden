@@ -49,7 +49,10 @@ if (!/^[\\w.-]+$/.test(first ?? "")) stop("Commands: wait <model> [chat name], s
 mkdirSync(jobs, { recursive: true });
 mkdirSync(listeners, { recursive: true });
 const again = (model, name) => 'node "' + process.argv[1] + '" wait ' + (model + " " + name).trim();
-const seen = (model) => writeFileSync(join(listeners, model), "");
+const seen = (model) => {
+  writeFileSync(join(listeners, model), "");
+  writeFileSync(join(listeners, model + "@" + encodeURIComponent(chat)), "");
+};
 // CodeDen touches a waiting message every second; an untouched one was left by a closed CodeDen.
 const fresh = (path) => { try { return Date.now() - statSync(path).mtimeMs < 60_000; } catch { return false; } };
 const read = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };

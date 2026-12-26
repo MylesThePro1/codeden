@@ -1,4 +1,5 @@
 import { CODEDEN_VERSION } from "@codeden/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindow,
@@ -24,8 +25,9 @@ import {
   Terminal,
   Zap,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { SectionLabel } from "@/components/common/bits";
+import { prefetchSection } from "@/components/settings/prefetch";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
 import { AppearanceSettings } from "@/components/settings/sections-appearance";
 import {
@@ -50,7 +52,7 @@ import { StorageSettings } from "@/components/settings/storage";
 import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
 import { ShortcutList } from "@/components/shell/shortcuts";
-import { isMockMode } from "@/lib/api";
+import { isMockMode, useClient } from "@/lib/api";
 import { useCliUpdates } from "@/lib/cli-updates";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { platform } from "@/lib/platform";
@@ -260,6 +262,13 @@ export function SettingsPage({ section }: { section: string }) {
   const t = useT();
   const { count } = useCliUpdates();
   const active = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const prefetch = (id: string) => prefetchSection(queryClient, client, id);
+  // The sections whose answers the server has at hand; those that start a program wait for a hover.
+  useEffect(() => {
+    for (const id of ["providers", "network", "voice"]) prefetchSection(queryClient, client, id);
+  }, [queryClient, client]);
   const navigate = useNavigate();
   const router = useRouter();
   const canGoBack = useCanGoBack();
@@ -317,6 +326,8 @@ export function SettingsPage({ section }: { section: string }) {
                   to="/settings/$section"
                   params={{ section: s.id }}
                   replace
+                  onPointerEnter={() => prefetch(s.id)}
+                  onFocus={() => prefetch(s.id)}
                   aria-current={s.id === active?.id ? "page" : undefined}
                   className={cn(
                     navItem,

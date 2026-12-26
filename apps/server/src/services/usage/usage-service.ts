@@ -24,6 +24,7 @@ import { badRequest } from "../errors";
 import { FILE_RESET_NOTICES, reportFileReset } from "../file-reset-notice";
 import {
   addDays,
+  countedUsd,
   dayKey,
   dayOf,
   dayStart,
@@ -37,6 +38,7 @@ import { backfillUsageLedger } from "./backfill";
 import { BudgetWatch } from "./budget-watch";
 import { DayShares } from "./day-shares";
 import { DayTotals } from "./day-totals";
+import { FREE_PRICES } from "./free-prices";
 import type { LocalUsage } from "./local-usage";
 import { BUNDLED_PRICES } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
@@ -58,14 +60,17 @@ export interface UsageServiceOptions {
   log?: (message: string) => void;
 }
 
+const LOCAL_DELAY_MS = 60_000;
+
 /** Usage and cost reports, budgets and rate-limit alerts (§12.6), over the usage ledger. */
 export class UsageService {
   private readonly shares: DayShares;
-  private readonly totals = new DayTotals((day) => this.rows(day, day));
+  private readonly totals = new DayTotals((day) => this.forLimits(this.rows(day, day)));
   private readonly watch: BudgetWatch;
   private cachedSettings: UsageSettings | undefined;
   /** The day it last was. */
   private latestDay = "";
+  private localTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: UsageServiceOptions) {
     this.shares = new DayShares(opts.db);
@@ -89,9 +94,13 @@ export class UsageService {
     const added = backfillUsageLedger(this.opts.db);
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
     this.watch.start();
+    // Read ahead, once start-up is over, so the Usage page has the other apps when it opens.
+    this.localTimer = setTimeout(() => this.opts.local?.refresh(), LOCAL_DELAY_MS);
+    this.localTimer.unref();
   }
 
   stop(): void {
+    clearTimeout(this.localTimer);
     this.watch.stop();
   }
 
@@ -109,7 +118,7 @@ export class UsageService {
   }
 
   settingsResponse(): UsageSettingsResponse {
-    return { settings: this.settings(), bundledPrices: BUNDLED_PRICES };
+    return { settings: this.settings(), bundledPrices: [...BUNDLED_PRICES, ...FREE_PRICES] };
   }
 
   saveSettings(input: UsageSettingsInit): UsageSettingsResponse {
@@ -237,9 +246,11 @@ export class UsageService {
   ): { usd: number; tokens: number } {
     const rows = this.rows(day, this.today(), projectId);
     const counted = which?.([...new Set(rows.map((r) => r.sessionId))]);
-    const t = totalsOf(counted ? rows.filter((r) => counted.has(r.sessionId)) : rows);
+    const wanted = counted ? rows.filter((r) => counted.has(r.sessionId)) : rows;
+    const t = totalsOf(wanted);
+    const usd = this.forLimits(wanted).reduce((sum, r) => sum + countedUsd(r), 0);
     return {
-      usd: t.costUsd,
+      usd: Math.max(0, round(usd)),
       tokens: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
     };
   }
@@ -255,7 +266,7 @@ export class UsageService {
       const chunk = ids.slice(i, i + SESSION_CHUNK);
       rows.push(...this.turns(inArray(usageLedger.sessionId, chunk)));
     }
-    return rows;
+    return this.forLimits(rows);
   }
 
   /** How each provider is paid for (login detection), for "API-equivalent" figures. */
@@ -292,6 +303,12 @@ export class UsageService {
   }
 
   // ---------------------------------------------------------------- internals
+
+  /** Rows as budgets and limits see them: nothing counts while costs are display only. */
+  private forLimits(rows: PricedRow[]): PricedRow[] {
+    if (!this.settings().costsDisplayOnly) return rows;
+    return rows.map((r) => ({ ...r, notionalUsd: r.costUsd }));
+  }
 
   /** `read` at once, for a day or so. */
   private rows(from: string, to: string, projectId?: string): PricedRow[] {

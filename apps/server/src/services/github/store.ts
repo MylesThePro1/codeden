@@ -1,5 +1,17 @@
 import type { GithubIssue, GithubPr, Session, TechDebtSignals } from "@codeden/contracts";
-import { and, count, desc, eq, inArray, lt, min, or, type SQLWrapper, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  min,
+  or,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
@@ -47,7 +59,25 @@ export class GithubStore {
       .from(githubIssues)
       .where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.number, number)))
       .get();
-    return row ? rowToIssue(row, this.sessionsByIssue(projectId).get(number) ?? []) : undefined;
+    return row
+      ? rowToIssue(row, this.sessionsByIssue(projectId, number).get(number) ?? [])
+      : undefined;
+  }
+
+  /** Numbers of the project's issues closed as completed. */
+  completedIssues(projectId: string): Set<number> {
+    const rows = this.db
+      .select({ number: githubIssues.number })
+      .from(githubIssues)
+      .where(
+        and(
+          eq(githubIssues.projectId, projectId),
+          eq(githubIssues.state, "closed"),
+          eq(githubIssues.stateReason, "completed"),
+        ),
+      )
+      .all();
+    return new Set(rows.map((r) => r.number));
   }
 
   /** `open` includes drafts; `closed` includes merged PRs. */
@@ -353,9 +383,23 @@ export class GithubStore {
     );
   }
 
-  private sessionsByIssue(projectId: string): Map<number, string[]> {
+  /** Session ids by issue. Reads two columns: decoding whole sessions here blocked the server. */
+  private sessionsByIssue(projectId: string, number?: number): Map<number, string[]> {
     const map = new Map<number, string[]>();
-    for (const s of this.projectSessions(projectId)) {
+    const rows = this.db
+      .select({ id: sessions.id, issue: sessions.issue })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.projectId, projectId),
+          isNotNull(sessions.issue),
+          number === undefined
+            ? undefined
+            : sql`json_extract(${sessions.issue}, '$.number') = ${number}`,
+        ),
+      )
+      .all();
+    for (const s of rows) {
       if (!s.issue) continue;
       map.set(s.issue.number, [...(map.get(s.issue.number) ?? []), s.id]);
     }

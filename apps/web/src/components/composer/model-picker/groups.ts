@@ -6,6 +6,8 @@ import { type ModelChoice, type ModelRow, modelAvailability, resolveModel } from
 export interface ModelGroup {
   id: string;
   title: string;
+  /** Brand id the group's heading logo is bundled under (services from lib/model-names.ts). */
+  brand?: string;
   rows: ModelRow[];
 }
 
@@ -51,7 +53,12 @@ export function groupRows(rows: readonly ModelRow[]): ModelGroup[] {
       continue;
     }
     const title = serviceOf(row);
-    const group = groups.get(title) ?? { id: title, title, rows: [] };
+    const group = groups.get(title) ?? {
+      id: title,
+      title,
+      brand: modelIdentity(row.model.id, row.provider.id).service?.id ?? row.provider.id,
+      rows: [],
+    };
     group.rows.push(row);
     groups.set(title, group);
   }

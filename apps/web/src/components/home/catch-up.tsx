@@ -201,7 +201,7 @@ export function CatchUp() {
   const name: NameOf = (id) => (id ? names.get(id) : undefined);
   const agents = data.sessions.filter((s) => s.role === "agent" && !s.archivedAt);
   return (
-    <div className="mx-auto w-full max-w-[46rem] space-y-9 px-5 sm:px-8">
+    <div className="mx-auto w-full max-w-(--start-width) space-y-9 px-3 sm:px-6">
       <NeedsYou name={name} />
       <Working sessions={agents} name={name} />
       <Finished sessions={agents} name={name} />

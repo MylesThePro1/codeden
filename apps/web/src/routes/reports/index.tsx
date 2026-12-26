@@ -1,5 +1,5 @@
 import type { UsageDimension, UsageQuery } from "@codeden/contracts";
-import { ChartColumnBig, Download, Info, X } from "lucide-react";
+import { ChartColumnBig, Download, X } from "lucide-react";
 import { useState } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { useRateLimits, useUsageApi, useUsageReport } from "@/components/usage/a
 import { AutomationSpend } from "@/components/usage/automation-spend";
 import { BudgetsPanel } from "@/components/usage/budgets";
 import type { ChartMetric, DrillTarget } from "@/components/usage/daily-chart";
-import { isApiEquivalent, longDay, shortDay } from "@/components/usage/format";
+import { longDay, shortDay } from "@/components/usage/format";
 import { PricesDialog } from "@/components/usage/prices-dialog";
 import { presetRange, RangePicker, type UsageRange } from "@/components/usage/range-picker";
 import { RateLimitMeters } from "@/components/usage/rate-limits";
@@ -134,17 +134,6 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
               </button>
             ))}
           </div>
-
-          {data && isApiEquivalent(data.billing) && (
-            <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-              <Info className="mt-0.5 size-3.5 shrink-0" />
-              <p>
-                Costs are <span className="font-medium text-foreground">API-equivalent</span>: you
-                use a subscription login, so this is what the same work would cost on API credits,
-                not what you are billed. Figures marked ≈ are estimated from the price table.
-              </p>
-            </div>
-          )}
 
           {!data ? (
             report.isError ? (

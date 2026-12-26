@@ -555,6 +555,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   // Ask providers for their models now, so pickers are right before the first session.
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
+  const stopModelRetries = registry.retryUncheckedModels();
   // Finish deleting worktrees a previous run moved to the trash; it never throws.
   void emptyTrash(opts.home, { log, roots: core.worktreeRoots });
   // Compose projects agents started in worktrees that are gone by now (#704); never throws.
@@ -590,6 +591,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       host.stopIdleSweep();
       removeLock();
       stopProviderUpdates();
+      stopModelRetries();
       const graceful = (async () => {
         await host.closeAll();
         await lazyHost?.closeAll().catch((error: unknown) => log(`lazy MCP: ${String(error)}`));

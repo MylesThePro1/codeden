@@ -1,6 +1,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { acpSecretKey, messageFrom, type Project, type Session } from "@codeden/contracts";
+import {
+  acpSecretKey,
+  listedModel,
+  messageFrom,
+  type Project,
+  type Session,
+} from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -576,6 +582,13 @@ export function createServices(opts: ServicesOptions): AppServices {
           cores: usage.cpu.cores,
         };
       }),
+    parallelTurns: (session) => {
+      const provider = runners
+        .forSession(session.id)
+        .providers()
+        .find((p) => p.id === session.provider);
+      return listedModel(provider, session.model)?.parallelTurns;
+    },
     onSlot: (id) => sessions?.onTurnSlot(id),
     hasWork: (id) => !sessions || sessions.hasPendingTurn(id),
     ...(opts.turnLimit?.retryMs ? { retryMs: opts.turnLimit.retryMs } : {}),

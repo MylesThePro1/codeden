@@ -401,7 +401,8 @@ export class FactoryService {
   // ------------------------------------------------------------ modes, vision, switches
 
   status(projectId: string): Promise<FactoryStatus> {
-    return buildStatus(this.ctx, projectId);
+    // Its parts each list the items: one read serves them all.
+    return this.data.readOnce(projectId, () => buildStatus(this.ctx, projectId));
   }
 
   /** Proof across projects (#30): finished work with its recorded checks and merged-vs-live state. */

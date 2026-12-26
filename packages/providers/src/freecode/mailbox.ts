@@ -91,15 +91,30 @@ export class FreecodeMailbox {
 
   /** Whether an agent in the freecode app waits for this model's messages, or works on one. */
   async listening(model: string, now = Date.now()): Promise<boolean> {
-    if (this.closed()) return false;
-    const seen = await stat(join(this.root, "listeners", model)).catch(() => null);
-    if (seen && now - seen.mtimeMs < LISTENING_MS) return true;
+    return (await this.chatCount(model, now)) > 0;
+  }
+
+  /** How many chats in the app wait for this model's messages or work on one. */
+  async chatCount(model: string, now = Date.now()): Promise<number> {
+    if (this.closed()) return 0;
+    const listeners = join(this.root, "listeners");
+    const fresh = async (name: string) => {
+      const seen = await stat(join(listeners, name)).catch(() => null);
+      return !!seen && now - seen.mtimeMs < LISTENING_MS;
+    };
+    const names = new Set<string>();
+    for (const file of await readdir(listeners).catch(() => [])) {
+      if (file.startsWith(`${model}@`) && (await fresh(file)))
+        names.add(file.slice(model.length + 1));
+    }
     for (const file of await readdir(this.jobs).catch(() => [])) {
       if (!file.endsWith(".work.json")) continue;
-      const job = await readFile(join(this.jobs, file), "utf8").catch(() => "{}");
-      if ((JSON.parse(job) as Partial<FreecodeJob>).model === model) return true;
+      const raw = await readFile(join(this.jobs, file), "utf8").catch(() => "{}");
+      const job = JSON.parse(raw) as Partial<FreecodeJob> & { by?: string };
+      if (job.model === model) names.add(encodeURIComponent(job.by ?? ""));
     }
-    return false;
+    // A chat still on the skill's older helper leaves only the model's own file.
+    return names.size || ((await fresh(model)) ? 1 : 0);
   }
 
   async history(chat: string): Promise<FreecodeMessage[]> {

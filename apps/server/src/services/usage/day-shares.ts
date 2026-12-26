@@ -161,6 +161,7 @@ type Share = Pick<
   | "reasoningTokens"
   | "costUsd"
   | "costSource"
+  | "notionalUsd"
   | "unpriced"
 >;
 
@@ -172,6 +173,7 @@ const NOTHING: Share = {
   reasoningTokens: 0,
   costUsd: 0,
   costSource: "reported",
+  notionalUsd: 0,
   unpriced: false,
 };
 
@@ -186,6 +188,7 @@ function growth(now: Share, before: Share): Share {
     reasoningTokens: now.reasoningTokens - before.reasoningTokens,
     costUsd: Math.round((now.costUsd - before.costUsd) * 1e9) / 1e9,
     costSource: known ? now.costSource : "estimated",
+    notionalUsd: Math.round((now.notionalUsd - before.notionalUsd) * 1e9) / 1e9,
     unpriced: now.unpriced,
   };
 }

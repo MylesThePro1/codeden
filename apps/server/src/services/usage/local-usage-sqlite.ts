@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { yieldNow } from "./local-usage-scan";
 import type { CodeDenLink, Turn } from "./local-usage-turns";
 
 /** Names freecode's model ids are shown under. */
@@ -14,12 +15,28 @@ function openReadOnly(file: string): DatabaseSync {
   return new DatabaseSync(file, { readOnly: true, timeout: 200 });
 }
 
+/** Messages read before the server may answer other requests. */
+const PAGE = 200;
+
+type Row = Record<string, unknown>;
+
+async function* pages(read: (after: string) => Row[]): AsyncGenerator<Row> {
+  let after = "";
+  for (;;) {
+    const rows = read(after);
+    yield* rows;
+    if (rows.length < PAGE) return;
+    after = String(rows.at(-1)?.id);
+    await yieldNow();
+  }
+}
+
 /** Turns of freecode's chats: each completed assistant message in its session's SQLite file. */
-export function readFreecode(
+export async function readFreecode(
   file: string,
   codeden: CodeDenLink,
   names: Record<string, string>,
-): Turn[] {
+): Promise<Turn[]> {
   const db = openReadOnly(file);
   try {
     const folders = new Map<string, string>();
@@ -33,10 +50,15 @@ export function readFreecode(
     }
     const linked = codeden.sessions();
     const turns: Turn[] = [];
-    const messages = db
-      .prepare("select id, session_id, data from session_message where type = 'assistant'")
-      .all();
-    for (const row of messages) {
+    // Only the counts leave the database, never the chat's text.
+    const page = db.prepare(
+      `select id, session_id, json_object(
+           'time', json_extract(data, '$.time'),
+           'model', json_extract(data, '$.model'),
+           'tokens', json_extract(data, '$.tokens')) as data
+         from session_message where type = 'assistant' and id > ? order by id limit ${PAGE}`,
+    );
+    for await (const row of pages((after) => page.all(after))) {
       const d = JSON.parse(String(row.data)) as FreecodeMessage;
       const tokens = d.tokens;
       const completed = d.time?.completed ?? 0;

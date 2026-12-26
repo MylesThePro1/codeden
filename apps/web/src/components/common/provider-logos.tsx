@@ -11,8 +11,8 @@
  * `icons/kiro.svg`). https://github.com/lobehub/lobe-icons
  *
  * Model makers and services (Anthropic, OpenAI, DeepSeek, Kilo, OpenRouter, …): their monochrome
- * marks from @lobehub/icons-static-svg 1.107.0 (`icons/<name>.svg`), path data only. freecode and
- * DeepAI Code: their own app icons, shipped as small PNGs.
+ * marks from @lobehub/icons-static-svg 1.107.0 (`icons/<name>.svg`), path data only. freecode,
+ * DeepAI Code and Freepi: their own app icons, shipped as small PNGs.
  *
  * @license MIT
  * Copyright (c) 2023 LobeHub
@@ -219,6 +219,7 @@ const providerLogos: Readonly<Record<string, ComponentType<LogoProps>>> = {
   kiro: KiroLogo,
   freecode: FreecodeLogo,
   deepai: DeepAILogo,
+  freepi: FreepiLogo,
 };
 
 /**
@@ -284,6 +285,7 @@ const providerTones: Readonly<Record<string, Tone>> = {
   kiro: { l: 0.6, c: 0.16, h: 300 },
   freecode: { l: 0.72, c: 0.11, h: 160 },
   deepai: { l: 0.7, c: 0.12, h: 260 },
+  freepi: { l: 0.7, c: 0.1, h: 30 },
 };
 
 /**
@@ -302,6 +304,10 @@ const freecodeIcon =
 /** The DeepAI Code app icon (from its installed executable, 32px PNG). */
 const deepaiIcon =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAS0SURBVFhH7ZZ9TNVlFMef+87vcrlwRcys6RqzSORNvJeLgCCY9OLLYJMZW2u2XlhB0cxl/VMpxWq1Wc2UZLWVlcwtp0tirZWRvahESc0VtULaIN4E5ILm5fJt5/x4rpcfl8uParW2nu27393ze55zPvc855znJ2IsXvybEtqJf1r/XQCnNXuKYqzT57V7wmnOALG2VYiLyoHD7IVicLPsRg87dCk5vMY+OUdrSVobodIN4LR6EWdbBYshAwaRwoavdhXimvlFmO9YDZsxE0IsQ7TFg4WuNUiIyYfZkMbraZ/W3pwAnBY1pAaRCk/67XjlpYP4uvV79PcPYnhoBB2/dOHI4Y9R82Qdjn90GgP9Q+js7MY7BxrhTtsCIZJnPBJ9ANZsWEQGdjyyG5cu/Q4aExMT/JxpyPd+/zgqK56BVWSGhZgVgEJtFKnY9cQ+NhgIBNgoPckJKzCB8XF1np5yfmzsIn768VfU173LdhzmrGn2IwLQJrNIR372Vly+7A86m20QBI3G95phFStgNayYZlsXAGU1JVbtrno2SP8wdBAQRYIcyojIeRrj/nEUF90Hk0hHXFT4RNQBkIzdLxyYAhAIqI7DDXkE8v2J5lauDK1tXQBU70Kk4I4tj7MxNjzpgMbg4AWcOvktmho/w+lT38HnG7uyLkB5oEJtuLmSKyhcFCICUNZS4rjsOexIju6uPjxc9RyWLCzmdXajm59J121EbU09RkZGeR3lDY09Lx/kPzJnAAlhE5l4/9inbOzDD77E9UvWc24ok465vMxeRE02o6K8e9Dz20AQ+PMT36j2zGpD0wVARomYnCcvLeGwNrzdBIfNw1ntUnLhtF3p+WRYtl0hbkDpxupgHpzr6EJCzGpET7ZsXQDRJg9LESuxeME63Lt1J5x2LxSTm3NDu15q+dJSXJuwFkIk4lBDEwN0nuvGAmd+8M7QBRAfnYd4Rx47s5vcMIhkntcaUOfUJ+VL8yctGB7yoax0G0o2VTFA25kfEKfQBZY1bf8UAHpJlFfFFfC59faeR3Xls1yKdOFoN4cCOExZcEXnor29g51SyT69cz/8fj/fE9TKw+2fBkDX66J5hejrG2RDNU+9CiGS+My1m6Xo7MmBJ7OcHcsy7elRE/Gx7S9ycsrrOgKAevaUMHv3NODokeMoK93OJUSbtRms7snGPCWXHdTtPcQO1c6oQvh8o0hftplbcqxtlghIOSxemEUGjCINitnNR2I2ZPA7AqHqIDGULZsjVF726JQbUnbN1/Yf5iY004dJWACS/PKhnLgxcROK11RAsVCdJzEYiXJDMa5EVUUtxkYvskOCkM47fu5C4uJbEDXDVRwRQIo20l1esr4ab7x+FNseeh633nQ/blv3AP8++UVbMOzU+WTtXxj2YW3B3XyVRyrbWQFIsVYKcyoKcu4KtuTQcMsh51pbziI3606OUiTnugFI/G1gSIXNlIENxQ/y2X7VchZ9vYM4PzCEtjPteOvNYyjfvAMxUVmw0BU8w7mHSjcASSaSUaSwYm05WBRfyKJ/ahKpMIjlU9bOpjkBSJEzqgLqbPLTnBqRTFzt+kj6UwBSlKCh0r7Xo78E8Hfof4A/AFHMD37AF6npAAAAAElFTkSuQmCC";
+
+/** The Freepi icon (the 32px PNG its site serves). */
+const freepiIcon =
+  "data:image/png;base64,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";
 
 function RasterLogo({ src, provider, className }: LogoProps & { src: string; provider: string }) {
   return (
@@ -324,6 +330,11 @@ export function FreecodeLogo({ className }: LogoProps) {
 /** The DeepAI Code app icon. */
 export function DeepAILogo({ className }: LogoProps) {
   return <RasterLogo src={deepaiIcon} provider="deepai" className={className} />;
+}
+
+/** The Freepi icon. */
+export function FreepiLogo({ className }: LogoProps) {
+  return <RasterLogo src={freepiIcon} provider="freepi" className={className} />;
 }
 
 /** A model maker's or service's mark, monochrome so it follows the theme's text colour. */

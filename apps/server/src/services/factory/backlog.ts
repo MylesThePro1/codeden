@@ -11,10 +11,10 @@ import { WAITING_STAGES } from "./store";
  * counts as merged here. Watching starts after the merge. */
 export function issueIndex(ctx: FactoryContext, projectId: string) {
   const index = new Map<number, FactoryItem>();
+  const completed = ctx.github.completedIssues(projectId);
   for (const item of ctx.store.items(projectId)) {
     if (!item.issue || index.has(item.issue.number)) continue;
-    const issue = item.source === "revert" ? null : ctx.github.issue(projectId, item.issue.number);
-    const done = issue?.state === "closed" && issue.stateReason === "completed";
+    const done = item.source !== "revert" && completed.has(item.issue.number);
     index.set(item.issue.number, done ? { ...item, stage: "merged" } : item);
   }
   return index;

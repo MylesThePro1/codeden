@@ -208,6 +208,11 @@ export class FakeFactoryGithub implements FactoryGithub {
     return this.issues.find((i) => i.number === number) ?? null;
   }
 
+  completedIssues(): Set<number> {
+    const done = this.issues.filter((i) => i.state === "closed" && i.stateReason === "completed");
+    return new Set(done.map((i) => i.number));
+  }
+
   prRef(_projectId: string, number: number): GitHubPrRef | null {
     return this.prs.get(number)?.ref ?? null;
   }

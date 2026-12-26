@@ -1,5 +1,5 @@
 import type { UsageDimension, UsageReport } from "@codeden/contracts";
-import { BrandMark } from "@/components/common/bits";
+import { BrandMark, ProviderMark } from "@/components/common/bits";
 import {
   Table,
   TableBody,
@@ -69,7 +69,6 @@ export function BreakdownTable({
         {rows.map((s) => {
           const identity = dimension === "model" ? modelIdentity(s.label) : null;
           const name = identity?.name ?? s.label;
-          const via = identity?.service?.name ?? null;
           const slot = slots.get(s.key);
           const color =
             s.key === "__other" || slot === undefined
@@ -87,6 +86,9 @@ export function BreakdownTable({
               <TableCell className="max-w-72 py-2">
                 <span className="flex items-center gap-2">
                   <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} />
+                  {dimension === "provider" && s.key !== "__other" && (
+                    <ProviderMark provider={s.key} className="size-3.5 text-[8px]" />
+                  )}
                   {identity?.maker && (
                     <BrandMark
                       brand={identity.maker.id}
@@ -98,16 +100,6 @@ export function BreakdownTable({
                   {identity?.date && (
                     <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                       {identity.date}
-                    </span>
-                  )}
-                  {identity?.service && (
-                    <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                      <BrandMark
-                        brand={identity.service.id}
-                        label={identity.service.name}
-                        className="size-3"
-                      />
-                      {via}
                     </span>
                   )}
                 </span>

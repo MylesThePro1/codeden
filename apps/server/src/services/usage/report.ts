@@ -47,10 +47,18 @@ const PROVIDER_LABELS: Record<string, string> = {
   grok: "Grok Build",
   kiro: "Kiro CLI",
   pi: "Pi",
+  freepi: "Freepi",
   fake: "Fake",
   freecode: "freecode",
   deepai: "DeepAI Code",
 };
+
+/** Freepi runs through Pi, and reports show it as a source of its own. */
+function bySource(rows: PricedRow[]): PricedRow[] {
+  return rows.map((r) =>
+    r.provider === "pi" && r.model.startsWith("freepi/") ? { ...r, provider: "freepi" } : r,
+  );
+}
 
 function labeller(dim: UsageDimension, names: ReportNames): (key: string) => string {
   switch (dim) {
@@ -74,12 +82,13 @@ const DIMENSIONS: UsageDimension[] = ["provider", "model", "project", "role", "s
  * range before it. Pure: names, merges and billing come in as lookups.
  */
 export function* buildReport(
-  rows: PricedRow[],
+  priced: PricedRow[],
   q: UsageQuery,
   timezone: string,
   names: ReportNames,
   billing: Record<string, BillingMode>,
 ): Job<UsageReport> {
+  const rows = bySource(priced);
   const days = daysBetween(q.from, q.to);
   const inRange = yield* filterRows(rows, q);
   const previous = yield* filterRows(rows, {
@@ -216,7 +225,7 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export function* toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): Job<string[]> {
   const parts: string[] = [];
   let lines = [CSV_COLUMNS.join(",")];
-  const sorted = (yield* filterRows(rows, q)).sort(
+  const sorted = (yield* filterRows(bySource(rows), q)).sort(
     (a, b) => order(a.ts, b.ts) || order(a.day, b.day),
   );
   yield* each(sorted, (r) => {

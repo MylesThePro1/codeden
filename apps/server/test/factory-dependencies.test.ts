@@ -83,7 +83,9 @@ it("counts an issue closed as completed as done, and one closed as not planned a
   store.updateItem(first.id, (i) => ({ ...i, stage: "rejected" }));
   const waiting = { ...first, id: "waiting", dependsOn: [number] };
   const blocked = (stateReason: string) => {
-    const github = { issue: () => ({ state: "closed", stateReason }) };
+    const github = {
+      completedIssues: () => new Set(stateReason === "completed" ? [number] : []),
+    };
     const ctx = { store, github } as unknown as FactoryContext;
     return blockedBy(waiting, issueIndex(ctx, env.project.id));
   };
