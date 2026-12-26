@@ -82,7 +82,9 @@ export class ProviderRegistry {
    * Ask again, soon and then less often, while a provider's model list could not be read (the
    * computer was busy at start). Returns the stop function.
    */
-  retryUncheckedModels(delaysMs: readonly number[] = [15_000, 30_000, 60_000, 300_000]): () => void {
+  retryUncheckedModels(
+    delaysMs: readonly number[] = [15_000, 30_000, 60_000, 300_000],
+  ): () => void {
     let attempt = 0;
     let stopped = false;
     let timer: NodeJS.Timeout | undefined;

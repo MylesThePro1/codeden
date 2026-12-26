@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ProviderIssue, ProviderStatus } from "@codeden/contracts";
-import { brokenInstallMessage, type DetectExeOptions, lookupForDetect, unverifiedMessage } from "../util/detect-exe";
+import {
+  brokenInstallMessage,
+  type DetectExeOptions,
+  lookupForDetect,
+  unverifiedMessage,
+} from "../util/detect-exe";
 import { type ResolvedCommand, runCommand } from "../util/exec";
 
 export const PI_PROVIDER_ID = "pi";
@@ -177,7 +182,8 @@ export async function detectPi(opts: PiDetectOptions = {}): Promise<ProviderStat
   };
   const help = await runCommand(exe, ["--help"], { timeoutMs });
   if (help.timedOut || help.error) {
-    const why = help.error?.message ?? `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`;
+    const why =
+      help.error?.message ?? `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`;
     issues.push({
       code: "detect_failed",
       message: `Pi could not be checked (${why}). It may be busy; CodeDen checks again.`,
