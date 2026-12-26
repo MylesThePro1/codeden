@@ -1064,13 +1064,39 @@ export class SessionLauncher {
    * (the session keeps its history, branch and task), and a start with no free model anywhere
    * refuses with a named reason so the launcher queues it instead of running a paid one. A
    * move is recorded in `startMeta.modelFallback` (what was asked, where it runs, why), so it
-   * is never silent. This is the last gate before `session.start`, so it covers a new session,
+   * is never silent. Only a list the provider really gave can move a session: while it could not
+   * be read, the start waits the same way. This is the last gate before `session.start`, so it covers a new session,
    * a resume, a retry and every fallback alike.
    */
   private repairModel(runner: RunnerPort, session: Session): Session {
     const provider = runner.providers().find((p) => p.id === session.provider);
     if (!provider) return session;
     let current = session;
+    const project = this.projectOf(session);
+    const targetOf = (s: Session) =>
+      freeSessionTarget(
+        runner.providers(),
+        { provider: s.provider, model: s.model, effort: s.effort },
+        {
+          allow: (p, m) =>
+            (s.role !== "agent" ||
+              s.autonomy !== "read_only" ||
+              p.capabilities.readOnly === true) &&
+            (!projectBlocksTraining(project) || modelTrainingOf(p, m.id) !== "may-train"),
+        },
+      );
+    if (provider.modelsChecked === false) {
+      // The list is old or a placeholder: a model it calls free may run, but one it lacks isn't
+      // known to be gone, so the start waits for a finished check instead of moving for good.
+      const known = targetOf(session);
+      if ("blocked" in known || known.fellBack) {
+        throw new ServiceError(
+          409,
+          "no_free_model",
+          `${provider.displayName}'s model list could not be checked yet, so it is not known whether a free model can run session ${session.id}. CodeDen checks again and starts it automatically; its model is kept.`,
+        );
+      }
+    }
     if (session.model && provider.models.length > 0 && !findModel(provider, session.model)) {
       const resolved = resolveModel([provider], {
         provider: session.provider,
@@ -1088,18 +1114,7 @@ export class SessionLauncher {
       }
     }
     if (provider.models.length === 0) return current;
-    const project = this.projectOf(current);
-    const target = freeSessionTarget(
-      runner.providers(),
-      { provider: current.provider, model: current.model, effort: current.effort },
-      {
-        allow: (p, m) =>
-          (current.role !== "agent" ||
-            current.autonomy !== "read_only" ||
-            p.capabilities.readOnly === true) &&
-          (!projectBlocksTraining(project) || modelTrainingOf(p, m.id) !== "may-train"),
-      },
-    );
+    const target = targetOf(current);
     if ("blocked" in target) {
       // The start queues and retries this (never fails); the message is its waiting reason.
       throw new ServiceError(

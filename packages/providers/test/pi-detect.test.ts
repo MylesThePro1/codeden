@@ -47,6 +47,19 @@ describe("Pi detection", () => {
     expect(status.issues[0]).toMatchObject({ code: "version_unsupported" });
   });
 
+  it("calls a check that timed out 'could not check', never unsupported or not installed", async () => {
+    vi.stubEnv("FAKE_PI_SLOW_HELP", "1");
+    const lookup = { command: fakePi, version: "1.0.0", broken: [] };
+    const slow = await detectPi({ lookup, timeoutMs: 100, auth: auth(true) });
+    expect(slow).toMatchObject({ installed: true, version: "1.0.0", incomplete: true });
+    expect(slow.issues.map((i) => i.code)).toEqual(["detect_failed"]);
+
+    const unverified = [{ path: "/bin/pi", reason: "did not answer `--version` within 15s" }];
+    const wedged = await detectPi({ lookup: { version: null, broken: [], unverified } });
+    expect(wedged).toMatchObject({ installed: true, incomplete: true });
+    expect(wedged.issues.map((i) => i.code)).toEqual(["detect_failed"]);
+  });
+
   it("reports a signed-in copy", async () => {
     const status = await detectPi({ executable: fakePi, auth: auth(true) });
     expect(status).toMatchObject({

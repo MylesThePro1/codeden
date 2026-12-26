@@ -109,6 +109,10 @@ export class PiAdapter implements ProviderAdapter {
     return this.catalog.list();
   }
 
+  modelsChecked(): boolean {
+    return this.catalog.checked();
+  }
+
   onModelsChanged(listener: () => void): () => void {
     return this.catalog.subscribe(listener);
   }
@@ -119,6 +123,7 @@ export class PiAdapter implements ProviderAdapter {
     try {
       exe = (await this.executable()).command;
     } catch {
+      this.catalog.checkFailed();
       return;
     }
     if (
@@ -136,7 +141,7 @@ export class PiAdapter implements ProviderAdapter {
 
   /** `get_state` + `get_available_models` on a process that never runs a turn, then closed. */
   private async queryModels(exe: ResolvedCommand): Promise<void> {
-    const timeoutMs = this.options.probeTimeoutMs ?? 30_000;
+    const timeoutMs = this.options.probeTimeoutMs ?? 60_000;
     const child = spawnResolved(exe, ["--mode", "rpc", "--no-session", "--no-approve"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: piEnv(),
@@ -160,6 +165,7 @@ export class PiAdapter implements ProviderAdapter {
       await Promise.race([query, timeout]);
     } catch {
       // Keep the last good list (or the fallback): a refresh never throws.
+      this.catalog.checkFailed();
     } finally {
       clearTimeout(timer);
       await rpc.close();

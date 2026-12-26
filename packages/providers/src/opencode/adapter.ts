@@ -166,6 +166,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return this.catalog.list();
   }
 
+  modelsChecked(): boolean {
+    return this.catalog.checked();
+  }
+
   onModelsChanged(listener: () => void): () => void {
     return this.catalog.subscribe(listener);
   }
@@ -178,7 +182,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async refreshModels(opts: RefreshModelsOptions = {}): Promise<void> {
     await this.located();
     const exe = this.executable();
-    if (!exe) return;
+    if (!exe) {
+      this.catalog.checkFailed();
+      return;
+    }
     if (
       opts.maxAgeMs !== undefined &&
       !this.probing &&
@@ -300,7 +307,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
   /** Keep the last real list; without one, say why only the configured default is offered. */
   private discoveryFailed(note: string): void {
     if (!this.listed) {
-      this.catalog.set(offered(fallbackOpenCodeModels(note)));
+      this.catalog.setPlaceholder(offered(fallbackOpenCodeModels(note)));
+    } else {
+      this.catalog.checkFailed();
     }
   }
 }
