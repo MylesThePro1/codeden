@@ -39,7 +39,8 @@ export function orchestrationRoutes(s: AppServices) {
       c.json<RoleSessionResponse>({ session: await o.roles.ensure("orchestrator", null) }),
     )
     .post("/orchestrator/messages", jsonBody(RoleMessageRequest), async (c) => {
-      const { input, whenBusy } = c.req.valid("json");
+      const { input, whenBusy, about } = c.req.valid("json");
+      o.lookingAt(about ?? null);
       const body: RoleMessageResponse = await o.sendToRole("orchestrator", null, input, whenBusy);
       return c.json(body);
     })

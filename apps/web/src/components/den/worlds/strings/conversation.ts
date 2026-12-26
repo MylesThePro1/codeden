@@ -65,6 +65,7 @@ export class Conversation {
     clearTimeout(this.dimming);
     clearTimeout(this.returning);
     clearTimeout(this.showing);
+    for (const { prose } of this.shown.values()) prose?.destroy();
   }
 
   elementOf(messageId: string): HTMLElement | null {
@@ -90,6 +91,7 @@ export class Conversation {
   /** Replaces everything: the state was reset. */
   fill(): void {
     this.list.replaceChildren();
+    for (const { prose } of this.shown.values()) prose?.destroy();
     this.shown.clear();
     this.places.clear();
     this.inView.clear();
@@ -123,12 +125,27 @@ export class Conversation {
   private create(message: DenMessage): void {
     const element = make("div", `message ${message.from}`);
     // A person's own words are shown as they typed them; they may become a string.
-    const prose = message.from === "den" ? new Prose(element, this.openLink) : null;
+    const prose =
+      message.from === "den" ? new Prose(element, this.openLink, this.onDocument) : null;
     if (prose) prose.update(message);
     else element.textContent = message.text;
     this.shown.set(message.id, { element, prose });
     this.list.append(element);
   }
+
+  private readonly onDocument = {
+    resized: () => this.arrange(false),
+    /** Opened, it is read from its beginning, like something that was scrolled back to. */
+    toggled: (block: HTMLElement) => {
+      this.scrolledBack = this.list.offsetHeight > this.room() + 4;
+      this.wake();
+      this.arrange(false);
+      if (this.scrolledBack)
+        this.log.scrollTop +=
+          block.getBoundingClientRect().top - this.log.getBoundingClientRect().top - 24;
+      this.onLookBack();
+    },
+  };
 
   /** Older messages, before the ones that are here. What is being read keeps its place. */
   putBefore(messages: DenMessage[]): void {
@@ -275,7 +292,16 @@ export class Conversation {
       range.selectNodeContents(element);
       // Where it will be once it has stopped moving.
       const moving = this.placeOf(element) - element.getBoundingClientRect().top;
-      for (const rect of range.getClientRects()) {
+      // A document is one shape, whatever is in it and however much of that shows.
+      const isSplit = element.querySelector(":scope > .document") !== null;
+      const shapes = isSplit
+        ? [...element.children].flatMap((part) => {
+            if (part.matches(".document")) return [part.getBoundingClientRect()];
+            range.selectNodeContents(part);
+            return [...range.getClientRects()];
+          })
+        : range.getClientRects();
+      for (const rect of shapes) {
         const placed = new DOMRect(rect.x, rect.y + moving, rect.width, rect.height);
         if (placed.width > 1 && placed.bottom > top) rects.push(placed);
       }

@@ -124,8 +124,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       return get(`/sessions/${enc(id)}/snapshot${qs}`, (v) => SessionSnapshot.parse(v));
     },
     getDen: () => get("/den", (v) => DenSnapshot.parse(v)),
-    stopDen: (mode) => post("/den/stop", { mode }, (v) => DenStopResult.parse(v)),
-    resumeDen: () => post("/den/resume", {}, (v) => DenResumeResult.parse(v)),
+    stopDen: (mode, projectId) =>
+      post("/den/stop", { mode, projectId }, (v) => DenStopResult.parse(v)),
+    resumeDen: (projectId) => post("/den/resume", { projectId }, (v) => DenResumeResult.parse(v)),
     subscribe: (fromSeq, onMessage) => socket.subscribe(fromSeq, onMessage),
     watchSession: (id, fromSeq, onMessage) => socket.watch(id, fromSeq, onMessage),
     onConnectionChange: (listener) => socket.onState(listener),

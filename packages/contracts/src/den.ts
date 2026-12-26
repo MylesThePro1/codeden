@@ -86,6 +86,7 @@ export const DenProject = z.object({
       findings: z.int().nonnegative(),
     })
     .nullable(),
+  mergedToday: z.int().nonnegative().default(0),
   spendToday: z.object({ tokens: z.int().nonnegative(), usd: z.number().nonnegative() }),
   dailyBudget: z.object({
     tokens: z.int().positive().optional(),
@@ -110,8 +111,11 @@ export const DenSnapshot = z.object({
 });
 export type DenSnapshot = z.infer<typeof DenSnapshot>;
 
-/** `POST /api/den/stop`: stop every factory project, each by its own kill switch. */
-export const DenStopRequest = z.object({ mode: KillSwitchMode });
+/**
+ * `POST /api/den/stop`: stop every factory project, each by its own kill switch; with `projectId`,
+ * only the one the Den shows.
+ */
+export const DenStopRequest = z.object({ mode: KillSwitchMode, projectId: Id.optional() });
 export type DenStopRequest = z.infer<typeof DenStopRequest>;
 
 /** What the kill switches answered, together. */
@@ -127,6 +131,10 @@ export const DenStopResult = z.object({
   stillRunning: z.array(z.object({ id: Id, name: z.string(), sessions: z.array(Id) })),
 });
 export type DenStopResult = z.infer<typeof DenStopResult>;
+
+/** `POST /api/den/resume`: the same, for one project or all of them. */
+export const DenResumeRequest = z.object({ projectId: Id.optional() });
+export type DenResumeRequest = z.infer<typeof DenResumeRequest>;
 
 /**
  * `POST /api/den/resume`: starts what the Den's stop stopped. A stop that was made anywhere else,

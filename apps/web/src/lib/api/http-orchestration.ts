@@ -42,8 +42,8 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
   return {
     ensure: (role, projectId) =>
       post(rolePath(role, projectId), {}, (v) => RoleSessionResponse.parse(v).session),
-    send: (role, projectId, input, whenBusy = "queue") =>
-      post(`${rolePath(role, projectId)}/messages`, { input, whenBusy }, (v) =>
+    send: (role, projectId, input, whenBusy = "queue", about) =>
+      post(`${rolePath(role, projectId)}/messages`, { input, whenBusy, about }, (v) =>
         RoleMessageResponse.parse(v),
       ),
     startFresh: (role, projectId, sessionId) =>

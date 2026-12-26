@@ -233,6 +233,10 @@ export class Conversation {
         numberButton: this.options.numberButton,
         openLink: this.options.host.openLink,
         resized: () => this.grew(turn),
+        toggled: () => {
+          turn.settleHeight(true);
+          this.hang();
+        },
       });
       turn.addSpeech(speech);
       if (message.text) turn.setThinking(false);
@@ -341,7 +345,9 @@ export class Conversation {
     for (const other of this.turns) {
       const here = other === turn;
       other.element.classList.toggle("here", here);
-      const ways = other.element.querySelectorAll<HTMLElement>(".number, a:not([aria-hidden])");
+      const ways = other.element.querySelectorAll<HTMLElement>(
+        ".number, a:not([aria-hidden]), .den-document button:not([aria-hidden])",
+      );
       for (const way of ways) way.tabIndex = here ? 0 : -1;
     }
     this.makeRoom();

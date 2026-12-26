@@ -17,7 +17,7 @@ import { sameWords } from "../model/phrases";
 import { plural } from "../model/words";
 import { allowedBy, READABLE } from "./approvals";
 import { plainText } from "./plain";
-import { whichStop } from "./sayings";
+import { type OnlyOne, whichStop } from "./sayings";
 
 /**
  * What waits on the person, with its real choices, and the call each of them makes: the same ones
@@ -355,12 +355,12 @@ function specAsk(
 export const STOP_LABELS = { drain: "Finish, then stop", now: "Stop now" };
 
 /** The kill switch's question: which of its two ways to stop. */
-export function stopNeed(inFlight: number, id: string): DenNeed {
+export function stopNeed(inFlight: number, id: string, one: OnlyOne | null = null): DenNeed {
   return {
     id,
     kind: "stop",
     workId: null,
-    question: whichStop(inFlight),
+    question: whichStop(inFlight, one),
     detail: null,
     options: [
       { id: "drain", label: STOP_LABELS.drain, primary: true },

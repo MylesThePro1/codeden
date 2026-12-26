@@ -5,6 +5,7 @@ import type {
   PipelineStep,
   WorkType,
 } from "@codeden/contracts";
+import type { DenDocument } from "./documents";
 
 /**
  * What a world of the Den draws from (§13). There are two engines behind this one interface: the
@@ -106,6 +107,8 @@ export interface DenMessage {
   links?: readonly DenLink[];
   /** The same as it was written, for a world that shows lists, code and links as such. */
   markdown?: string;
+  /** The texts of their own in it, in order; `DOCUMENT` holds their places in `text`. */
+  documents?: readonly DenDocument[];
   streaming: boolean;
   at: number;
   /** What it asks, shown with its options until `answered` says how it was settled. */

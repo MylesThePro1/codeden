@@ -1,3 +1,4 @@
+import { wholeText } from "../../model/documents";
 import type { DenMessage } from "../../model/engine";
 import { THINKING } from "./compose";
 import type { Director } from "./director";
@@ -70,7 +71,7 @@ export class Talk {
     const { director } = this;
     if (this.den !== message) return;
     const isLong = readReply(message).body !== null;
-    let stay = readingTime(message.text) + (this.you ? 500 : 0);
+    let stay = readingTime(wholeText(message)) + (this.you ? 500 : 0);
     if (isLong) stay = Math.max(LONG_MS, stay * 1.4);
     // A question that waits shortens the pause after a reply, not the reply.
     else if (director.composer.asking) stay = Math.min(stay, 4000);

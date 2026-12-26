@@ -2,7 +2,7 @@
 
 The Den is a second way to use CodeDen, for people who would rather hand work over than steer it. You talk to the orchestrator, and your factories work around that one conversation, full screen. Say what you want, and you see it become a piece of work, get built, get checked and ship.
 
-It shows your **factory** projects: the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself, and every other page of CodeDen, stay in the full app. Both views show the same projects and the same orchestrator, and you can switch whenever you like.
+It shows your **factory** projects, all of them at once or [the one you choose](#one-factory-or-all-of-them): the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself, and every other page of CodeDen, stay in the full app. Both views show the same projects and the same orchestrator, and you can switch whenever you like.
 
 Everything that moves in the Den is something that happened: an agent used a tool, a check passed, a change merged. When nothing happens, nothing moves.
 
@@ -29,7 +29,20 @@ Just type. Your message goes to the orchestrator, the same one as in the full ap
 
 Links to your own repositories open at once. Any other address in a reply is shown to you before it opens.
 
+What it writes as a text of its own, such as a draft of your vision or a command to run, stands in a block with its title: **Show all** opens it, **Copy** takes it along.
+
 If the orchestrator can't answer, the Den says why and what helps: its agent has reached a usage limit, is signed out, or lost its connection.
+
+## One factory, or all of them
+
+Move the pointer to an edge, and beside the stop and the cog stands what the Den shows. Press it for your factories, each with how it is right now, and pick one: the world, the numbers and the settings are then only about that one. Or type **switch to** and its name, and **show all factories** for everything at once.
+
+- **What you ask for** is about the factory on screen, unless you name another one.
+- **Stop** and **go** are for the factory on screen, and the Den says when others carry on. **Stop everything** stops all of them.
+- **Questions of your other factories** still come up, with the name of their project, so nothing waits unseen.
+- **New project** starts one with you: the orchestrator asks what it is about, writes its vision with you and sets up its factory. The Den goes there as soon as it is on.
+
+Each browser remembers what it showed.
 
 ## The four worlds
 
@@ -72,14 +85,14 @@ You can stop your factories at any moment:
    - **Finish, then stop** starts nothing new and stops once the work in progress is done.
    - **Stop now** stops every agent at once. Work without a pull request goes back in the queue, and open pull requests stay open. If an agent can't be stopped, the Den says which one, with a link to it, and CodeDen keeps trying. Until it is gone nothing else starts on its work, and the Den doesn't say that everything has stopped.
 
-This stops every factory the Den shows. Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) in the full app.
+This stops every factory the Den shows: all of them, or only [the one you chose](#one-factory-or-all-of-them). Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) in the full app.
 
 ## Settings
 
 The controls stay out of sight until you reach for them: move the pointer to an edge, tap an empty spot or press **Tab**. The **cog** then opens a panel beside the world:
 
 - **World,** and the sound of worlds that have one.
-- **Your factories.** For each: its mode, the daily budget, how many agents work at once, whether it merges by itself and, in a dark factory, whether it looks for work by itself. **All settings** has the rest. The mode is confirmed in its own window; the rest changes when you press **Save**, and what you haven't saved is still there when you open the panel again.
+- **Your factories.** While the Den shows all of them, choose whose settings you see; otherwise they are those of the factory on screen. For each: its mode, the daily budget, how many agents work at once, whether it merges by itself and, in a dark factory, whether it looks for work by itself. **All settings** has the rest. The mode is confirmed in its own window; the rest changes when you press **Save**, and what you haven't saved is still there when you open the panel again.
 - **Vision,** and the project's page in the full app.
 - The tutorial, and **Show the introduction again**.
 

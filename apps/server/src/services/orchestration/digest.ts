@@ -226,13 +226,19 @@ export function renderProjectDigest(
   );
 }
 
-/** The orchestrator's digest: every project rolled up. */
+/** The orchestrator's digest: every project rolled up. `shown`: the one the person looks at. */
 export function renderOverviewDigest(
   o: Overview,
   now = Date.now(),
   timeZone = machineTimezone(),
+  shown: string | null = null,
 ): string {
   const lines: string[] = [];
+  const open = o.projects.find((p) => p.project.id === shown)?.project;
+  if (open)
+    lines.push(
+      `The user has ${quote(neutralizeTags(open.name))} (${open.id}) open: what they ask without naming another project, or a new one, is about it.`,
+    );
   if (o.projects.length === 0) lines.push("No projects yet.");
   for (const p of o.projects) {
     lines.push(`## ${p.project.name} (${p.project.id})`);

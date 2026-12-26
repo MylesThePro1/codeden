@@ -128,13 +128,13 @@
     height: 1px;
     background: currentColor;
   }
-  .message div + div {
+  .message > div + div {
     margin-top: 0.4em;
   }
   .message strong {
     font-weight: 550;
   }
-  .message code,
+  .message code:not(.den-document *),
   .message .code {
     font-family: "Geist Mono Variable", ui-monospace, monospace;
     font-size: 0.84em;

@@ -20,6 +20,7 @@ export interface Spoken {
   links?: DenMessage["links"];
   /** What the orchestrator wrote, before it became `text` and `links`. */
   markdown?: string;
+  documents?: DenMessage["documents"];
   streaming: boolean;
   /** When its turn started (what the person said) or ended (what was answered). */
   at: number;

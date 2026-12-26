@@ -1,3 +1,4 @@
+import type { DenProject } from "@codeden/contracts";
 import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import { createEmitter } from "../model/emitter";
 import { emptyState } from "../model/empty-state";
@@ -9,7 +10,7 @@ import type {
   DenOption,
   DenState,
 } from "../model/engine";
-import { asksToResume, asksToStop, stopChoice } from "../model/phrases";
+import { asksToResume, asksToSee, asksToStop, asksToStopAll, stopChoice } from "../model/phrases";
 import { ASKED_AGAIN, SETTLED } from "../model/typed";
 import { asksOf } from "./asks";
 import { Conversation } from "./conversation";
@@ -21,7 +22,8 @@ import { Picture } from "./picture";
 import type { LiveActions, LiveData } from "./ports";
 import { Questions } from "./questions";
 import { reasonFor } from "./reach";
-import { CUT_SHORT, DRAINED, type Said, STOPPING } from "./sayings";
+import { cutShortLine, drainedLine, type OnlyOne, type Said, STOPPING } from "./sayings";
+import { inScope } from "./scope";
 import { isSpeaking, spokenIn } from "./transcript";
 
 /** A conversation whose last words are older than this opens with how things stand now. */
@@ -37,7 +39,14 @@ export class LiveEngine implements DenEngine {
   private readonly questions: Questions;
   private data: LiveData | null = null;
   private orchestratorId: string | null = null;
-  private readonly news = new News(this.talk, this.state, () => this.now());
+  private readonly news = new News(
+    this.talk,
+    this.state,
+    () => this.now(),
+    () => this.data?.snapshot.projects ?? [],
+  );
+  /** "Stop everything" was said while one factory is shown: the open question is about all. */
+  private stopsAll = false;
   /** The factories as they were last seen finishing their work before they stop. */
   private drain: Facts | null = null;
   private inTurn = false;
@@ -94,6 +103,9 @@ export class LiveEngine implements DenEngine {
     const cutOff = this.state.offline;
     const back = cutOff && !data.offline && data.snapshot !== this.data?.snapshot;
     const unseen = pageHidden();
+    // Another factory is shown from now on: a new picture, and nothing in it has just happened.
+    const moved = !first && data.scope !== this.data?.scope;
+    if (moved) this.drain = null;
     const late = this.catchingUp && !unseen && data.snapshot !== this.data?.snapshot;
     if (late) this.catchingUp = false;
     const take = () => {
@@ -107,8 +119,8 @@ export class LiveEngine implements DenEngine {
       this.questions.askNext();
     };
     this.state.offline = data.offline || (cutOff && !back);
-    if (first || cutOff || unseen || late) {
-      const changed = this.emitter.silently(take);
+    if (first || cutOff || unseen || late || moved) {
+      const changed = this.emitter.silently(take) || moved;
       if (unseen) this.missed ||= changed;
       else if (changed && !first) this.emitter.emit("reset", {});
     } else take();
@@ -119,6 +131,7 @@ export class LiveEngine implements DenEngine {
     const { data: was } = this;
     return (
       was?.snapshot !== data.snapshot ||
+      was.scope !== data.scope ||
       was.requests !== data.requests ||
       was.specs !== data.specs ||
       was.managers !== data.managers ||
@@ -143,6 +156,7 @@ export class LiveEngine implements DenEngine {
 
   private takeFacts(data: LiveData): void {
     const { snapshot } = data;
+    const shown = inScope(snapshot, data.scope);
     const isStoppedHere = this.switches.asked === "stop";
     if (snapshot !== this.data?.snapshot) {
       this.skew = Date.parse(snapshot.now) - Date.now();
@@ -150,13 +164,16 @@ export class LiveEngine implements DenEngine {
     }
     const asks = asksOf(data);
     const { queue } = this.questions;
-    queue.replace(asks.all, this.now());
+    // What waits in another factory is asked as well, without a place in this picture.
+    const here = new Set<string | null>(shown.items.map((i) => i.id));
+    const all = asks.all.map((n) => (here.has(n.workId) ? n : { ...n, workId: null }));
+    queue.replace(all, this.now());
     // An answer given here counts at once; the server's snapshot follows.
     const needs = new Map([...asks.ofWork].filter(([, n]) => queue.find(n.id)));
     const was = this.picture.facts;
     const next = holdPlaces(
       was,
-      factsOf(snapshot, {
+      factsOf(shown, {
         needs,
         messageOf: ({ sessionId, itemId }) =>
           sessionId === this.orchestratorId
@@ -169,9 +186,9 @@ export class LiveEngine implements DenEngine {
     if (!this.drain || next.draining) return;
     // Told once the last agent has stopped, or not at all when it was called off.
     if (next.stopped) {
-      if (drainedOut(this.drain, next)) this.talk.say(DRAINED);
+      if (drainedOut(this.drain, next)) this.talk.say(drainedLine(this.onlyOne));
       // What stopped it from here says so itself.
-      else if (!isStoppedHere) this.talk.say(CUT_SHORT);
+      else if (!isStoppedHere) this.talk.say(cutShortLine(this.onlyOne));
     } else if (next.projects.every((p) => p.loopState === "stopped") && !isStoppedHere) return;
     this.drain = null;
   }
@@ -214,18 +231,39 @@ export class LiveEngine implements DenEngine {
 
   // ---- stopping and starting -----------------------------------------------------------------
 
-  askStop(): void {
+  /** The factory that is shown, when there are others besides it. */
+  private get onlyOne(): (OnlyOne & { id: string }) | null {
+    const projects = this.data?.snapshot.projects ?? [];
+    const one = projects.length > 1 ? projects.find((p) => p.id === this.data?.scope) : undefined;
+    if (!one) return null;
+    const isRunning = (p: DenProject) => !p.killSwitch && p.loopState !== "stopped";
+    return {
+      id: one.id,
+      name: one.name,
+      othersRun: projects.some((p) => p !== one && isRunning(p)),
+    };
+  }
+
+  /** `all`: every factory, although one is shown. */
+  askStop(all = false): void {
     if (this.talk.asking("stop")) return;
+    this.stopsAll = all;
+    const one = all ? null : this.onlyOne;
     // Only when that is sure: a picture that may be old never keeps anyone from stopping.
     const { stopped, offline } = this.state;
-    if (stopped && !offline && this.switches.asked !== "go") {
+    if (stopped && !offline && this.switches.asked !== "go" && !(all && this.onlyOne)) {
       this.talk.say(
         "It's already stopped. Say go when you want it to carry on. If you stopped it in the full app, start it there.",
       );
       this.settle();
       return;
     }
-    const need = stopNeed(this.state.today.inFlight, `stop-${this.now()}`);
+    // How much is in flight elsewhere isn't in this picture, so it isn't counted.
+    const inFlight = all && this.onlyOne ? 1 : this.state.today.inFlight;
+    const need = stopNeed(inFlight, `stop-${this.now()}`, one);
+    if (all && this.onlyOne)
+      need.question =
+        "Shall I let the work in flight in all your factories finish first, or stop right now?";
     this.talk.say(need.question, need);
     this.settle();
   }
@@ -243,13 +281,15 @@ export class LiveEngine implements DenEngine {
     if (how === "now" && isWorking && !offline && this.switches.asked !== "stop")
       this.talk.say(STOPPING);
     this.settle();
-    await this.switches.stop(how);
+    const one = this.stopsAll ? null : this.onlyOne;
+    this.stopsAll = false;
+    await this.switches.stop(how, one);
   }
 
   async resume(): Promise<void> {
     this.dismissStop();
     this.settle();
-    await this.switches.resume();
+    await this.switches.resume(this.onlyOne?.id ?? null);
   }
 
   /** What came of the switches. A stop question that is open meanwhile stays the last thing said. */
@@ -289,11 +329,19 @@ export class LiveEngine implements DenEngine {
     const stop = this.talk.asking("stop");
     const isForStop = stop?.need?.id === needId;
     const how = stop && (isForStop || asksToStop(text)) ? stopChoice(text, isForStop) : null;
-    if (how) return this.stop(how, text);
+    if (how) {
+      this.stopsAll ||= asksToStopAll(text);
+      return this.stop(how, text);
+    }
     if (asksToStop(text)) {
       this.dismissStop();
       this.talk.hear(text);
-      return this.askStop();
+      return this.askStop(asksToStopAll(text));
+    }
+    const wanted = asksToSee(text, this.data?.snapshot.projects ?? []);
+    if (wanted !== undefined && needId === null) {
+      this.actions.show(wanted);
+      return;
     }
     const need = needId === null || isForStop ? undefined : this.questions.queue.find(needId);
     if (needId !== null && !isForStop && !need) throw new Error(SETTLED);

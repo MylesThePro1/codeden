@@ -1,4 +1,5 @@
 import { withoutBidi } from "@codeden/contracts";
+import { sameDocuments } from "../model/documents";
 import type { DenEmitter } from "../model/emitter";
 import type { DenLink, DenMessage, DenNeed, DenState } from "../model/engine";
 import type { Spoken } from "./transcript";
@@ -81,10 +82,13 @@ export class Conversation {
     this.grow(message, s);
   }
 
-  private grow(message: DenMessage, { text, streaming, links, markdown }: Spoken): void {
+  private grow(message: DenMessage, spoken: Spoken): void {
+    const { text, streaming, links, markdown, documents } = spoken;
     if (message.from === "you") return;
     if (markdown !== undefined) message.markdown = markdown;
     if (links) message.links = links;
+    const isMore = !sameDocuments(message.documents, documents);
+    if (documents) message.documents = documents;
     if (text !== message.text) {
       const grew = text.startsWith(message.text);
       const delta = grew ? text.slice(message.text.length) : "";
@@ -92,7 +96,7 @@ export class Conversation {
       if (grew) this.emitter.emit("delta", { message, delta });
       // Words that were already shown changed: show the message as it is now.
       else this.emitter.emit("reset", {});
-    }
+    } else if (isMore) this.emitter.emit("delta", { message, delta: "" });
     if (!message.streaming || streaming) return;
     message.streaming = false;
     this.emitter.emit("said", { message });

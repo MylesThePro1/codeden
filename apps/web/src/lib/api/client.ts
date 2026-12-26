@@ -288,10 +288,10 @@ export interface CodeDenClient {
   readonly automations: AutomationsApi;
   /** Every factory project's work today, in one answer (`GET /api/den`, §13). */
   getDen(): Promise<DenSnapshot>;
-  /** Stops every factory project, each by its own kill switch (`POST /api/den/stop`, §13). */
-  stopDen(mode: KillSwitchMode): Promise<DenStopResult>;
-  /** Starts again what the Den's stop stopped (`POST /api/den/resume`). */
-  resumeDen(): Promise<DenResumeResult>;
+  /** Stops every factory project, or only this one (`POST /api/den/stop`, §13). */
+  stopDen(mode: KillSwitchMode, projectId?: string): Promise<DenStopResult>;
+  /** Starts again what the Den's stop stopped, or only this one (`POST /api/den/resume`). */
+  resumeDen(projectId?: string): Promise<DenResumeResult>;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
   /** The factory tutorial in the Den (§13). */

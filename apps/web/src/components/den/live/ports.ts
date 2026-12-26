@@ -12,9 +12,14 @@ export interface LiveActions {
   send(text: string): Promise<void>;
   /** An answer, by the same calls as the full app's cards. */
   call(call: Exclude<NeedCall, { do: "open" }>): Promise<void>;
-  /** Every factory project's kill switch, and back. Neither throws: what failed is in the result. */
-  stop(how: "drain" | "now"): Promise<StopResult>;
-  resume(): Promise<ResumeResult>;
+  /**
+   * The kill switch of every factory project, or of the one that is given, and back. Neither
+   * throws: what failed is in the result.
+   */
+  stop(how: "drain" | "now", projectId: string | null): Promise<StopResult>;
+  resume(projectId: string | null): Promise<ResumeResult>;
+  /** Shows one factory, or all of them. */
+  show(projectId: string | null): void;
   open(page: DenPage): void;
   loadEarlier(): void;
   /** Something was settled here: read the snapshot again. */
@@ -24,6 +29,8 @@ export interface LiveActions {
 /** Everything the server has said, as of now. */
 export interface LiveData extends Omit<AskSources, "snapshot"> {
   snapshot: DenSnapshot;
+  /** The one factory that is shown, by id; null: all of them. `snapshot` always has all. */
+  scope: string | null;
   /** Undefined until the orchestrator has a conversation. */
   transcript: TranscriptState | undefined;
   /** What waits for the person and is only asked in the full app (`elsewhere.ts`). */

@@ -1,3 +1,4 @@
+import type { DenProject } from "@codeden/contracts";
 import type { DenState } from "../model/engine";
 import type { Conversation } from "./conversation";
 import type { LiveActions, LiveData } from "./ports";
@@ -43,12 +44,14 @@ export class News {
     private readonly talk: Conversation,
     private readonly state: DenState,
     private readonly now: () => number,
+    /** Every factory, whichever is shown: a pause is told of wherever it is. */
+    private readonly everyone: () => readonly DenProject[],
   ) {}
 
   /** The first words of a visit: how everything stands. */
   open({ elsewhere, isStuck }: Heard): void {
     const { projects } = this.state;
-    const paused = pausedOf(projects);
+    const paused = pausedOf(this.everyone());
     const running = stillRunningIn(projects);
     if (running.length > 0) this.running = { since: this.now(), isTold: isStuck };
     const isMore = elsewhere.length > 0;
@@ -69,9 +72,9 @@ export class News {
     if (this.talk.asking("need") || this.talk.asking("stop")) return;
     this.tellRunning(isStuck);
     // While it is stopped nobody can tell whether the pause is over.
-    for (const { id, loopState } of this.state.projects)
+    for (const { id, loopState } of this.everyone())
       if (loopState !== "paused" && loopState !== "stopped") this.paused.delete(id);
-    const paused = pausedOf(this.state.projects).filter((p) => this.paused.get(p.id) !== p.reason);
+    const paused = pausedOf(this.everyone()).filter((p) => this.paused.get(p.id) !== p.reason);
     if (paused.length > 0) this.talk.point(together(...paused.map((p) => pausedLine(p))));
     this.know(paused);
     const isNews = elsewhere.some((i) => !this.elsewhere.has(i.id));
@@ -83,18 +86,18 @@ export class News {
   heeding({ stop, resume, refresh }: Pick<LiveActions, "stop" | "resume" | "refresh">) {
     return {
       refresh,
-      stop: async (how: "drain" | "now") => {
+      stop: async (how: "drain" | "now", projectId: string | null) => {
         this.stopping += 1;
         try {
-          const result = await stop(how);
+          const result = await stop(how, projectId);
           if (result.stillRunning.length > 0) this.running = { since: this.now(), isTold: true };
           return result;
         } finally {
           this.stopping -= 1;
         }
       },
-      resume: async () => {
-        const result = await resume();
+      resume: async (projectId: string | null) => {
+        const result = await resume(projectId);
         this.know(result.paused);
         return result;
       },

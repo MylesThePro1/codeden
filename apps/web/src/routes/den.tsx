@@ -2,17 +2,20 @@ import { type DenWorldId, isFactoryMode } from "@codeden/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { PanelLoading, ReloadPrompt } from "@/components/common/lazy-component";
+import { Arrival } from "@/components/den/arrival";
 import { DenControls } from "@/components/den/den-controls";
 import { NoFactory, NotLoaded } from "@/components/den/empty";
 import { useLiveEngine } from "@/components/den/live/use-live-engine";
 import type { WorldSetting } from "@/components/den/model/engine";
 import { troubleText } from "@/components/den/model/trouble";
 import { usePointing } from "@/components/den/pointing";
+import { ProjectMenu } from "@/components/den/project-menu";
 import { FixDialog } from "@/components/den/tutorial/fix-dialog";
 import { Shelf } from "@/components/den/tutorial/shelf";
 import { startTutorial } from "@/components/den/tutorial/start";
-import { useTutorial } from "@/components/den/tutorial/use-tutorial";
+import { useTutorial, useTutorialData } from "@/components/den/tutorial/use-tutorial";
 import { useDenAttention } from "@/components/den/use-den-attention";
+import { useFactoryShown } from "@/components/den/use-factory-shown";
 import { useWorld } from "@/components/den/use-world";
 import type { LessonEnd } from "@/components/den/welcome/lesson";
 import { useIntroduction } from "@/components/den/welcome/use-introduction";
@@ -20,6 +23,7 @@ import { WorkList } from "@/components/den/work-list";
 import { WorldStage } from "@/components/den/world-stage";
 import { AgentDefaultsDialog, DenIntroduction } from "@/components/on-demand";
 import { useClient } from "@/lib/api";
+import { useDen } from "@/lib/den";
 import { enteredDen, leftDen, pageLeft, rememberHomeView } from "@/lib/home-view";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import { useSnapshot } from "@/lib/queries";
@@ -28,7 +32,8 @@ import { useComposerBounds } from "@/lib/toast-placement";
 import { useResolvedTheme } from "@/stores/theme";
 
 /**
- * The Den (§13): every factory project at once, full screen, around the orchestrator's chat. The
+ * The Den (§13): every factory project, or the one that is chosen, full screen, around the
+ * orchestrator's chat. The
  * chosen world draws it; this page gives it the data, the one settings cog and a way out, and
  * steps in when a world can't run here.
  */
@@ -36,11 +41,19 @@ export function DenPage() {
   const client = useClient();
   const router = useRouter();
   const { data: app } = useSnapshot();
-  const { engine, ready, error, factories } = useLiveEngine();
+  const { data: tutorial } = useTutorialData();
+  const den = useDen();
+  const { scope, show, place } = useFactoryShown(den.data, tutorial?.status === "active");
+  const { engine, ready, error, factories, snapshot } = useLiveEngine({
+    den,
+    scope,
+    show,
+  });
   const theme = useResolvedTheme();
   const reduced = usePrefersReducedMotion();
-  const [controls] = useState(() => document.createElement("div"));
+  const [controls] = useState(controlsElement);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [worldSettings, setWorldSettings] = useState<WorldSetting[]>([]);
   const settings = app?.settings;
   const introduction = useIntroduction(settings);
@@ -52,6 +65,12 @@ export function DenPage() {
   const shown = useWorld(settings?.den.world, saveWorld);
   const { world, instead, outdated, choose, onFailed } = shown;
 
+  /** The same conversation as when it is typed: the orchestrator asks what it needs to know. */
+  const newProject = () => {
+    engine.send("I want to start a new project.", "orchestrator").catch((reason: unknown) => {
+      engine.note(troubleText("I couldn't start that.", reason));
+    });
+  };
   const openFullApp = () => {
     if (introduction.on) introduction.end();
     openPage(pageLeft());
@@ -166,13 +185,23 @@ export function DenPage() {
             reduced={reduced}
             controls={controls}
             panelOpen={panelOpen}
-            keepControls={guide.pointed !== null}
+            keepControls={guide.pointed !== null || menuOpen}
             onSettings={setWorldSettings}
             openFullApp={openFullApp}
             openPage={openPage}
             onFailed={onFailed}
           />
           <WorkList engine={engine} />
+          {snapshot && !guide.isHere && (
+            <ProjectMenu
+              into={controls}
+              snapshot={snapshot}
+              projectId={scope}
+              onShow={show}
+              onNew={newProject}
+              onOpenChange={setMenuOpen}
+            />
+          )}
           <DenControls
             into={controls}
             open={panelOpen}
@@ -187,7 +216,9 @@ export function DenPage() {
               introduction.replay();
             }}
             closePanel={() => setPanelOpen(false)}
+            factory={scope}
           />
+          <Arrival place={place} reduced={reduced} />
           {guide.tutorial && (
             <Shelf tutorial={guide.tutorial} onTrouble={(text) => engine.note(text)} />
           )}
@@ -205,6 +236,13 @@ export function DenPage() {
       )}
     </div>
   );
+}
+
+/** Holds the factory menu and the cog; every world places it where it belongs. */
+function controlsElement(): HTMLElement {
+  const element = document.createElement("div");
+  element.className = "flex items-center gap-1";
+  return element;
 }
 
 /** Where the worlds have their controls, along the bottom: notices stand above it. */

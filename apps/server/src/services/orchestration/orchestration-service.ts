@@ -274,6 +274,12 @@ export class OrchestrationService {
     return tz && isValidTimezone(tz) ? tz : machineTimezone();
   }
 
+  /** The project the person had in front of them when they last wrote to the orchestrator. */
+  private shown: string | null = null;
+  lookingAt(projectId: string | null): void {
+    this.shown = projectId;
+  }
+
   /** The digest text for a role session's next turn. */
   digestFor(session: Session): string {
     if (session.role === "pm" && session.projectId) {
@@ -287,6 +293,7 @@ export class OrchestrationService {
       { ...this.overview(), pmMessages: [] },
       Date.now(),
       this.timezone(),
+      this.shown,
     );
   }
 

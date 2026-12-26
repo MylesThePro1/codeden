@@ -122,17 +122,26 @@ function greeting(now: number): string {
   return hour < 12 ? "Good morning" : "Good afternoon";
 }
 
-export function whichStop(inFlight: number): string {
-  if (inFlight === 0) return "Nothing is in flight right now. Shall I stop the factory?";
+/** The one factory that is meant, while there are others. */
+export interface OnlyOne {
+  name: string;
+  /** Whether others go on. */
+  othersRun: boolean;
+}
+
+export function whichStop(inFlight: number, one: OnlyOne | null = null): string {
+  const where = one ? ` in ${withoutBidi(one.name)}` : "";
+  if (inFlight === 0)
+    return `Nothing is in flight${where} right now. Shall I stop ${one ? "it" : "the factory"}?`;
   const pieces = inFlight === 1 ? "one piece" : `${words(inFlight)} pieces`;
-  return `Shall I let the ${pieces} of work in flight finish first, or stop right now?`;
+  return `Shall I let the ${pieces} of work in flight${where} finish first, or stop right now?`;
 }
 
 /** What the kill switches answered, or that nobody did, so nobody knows what they did. */
 export type StopResult = DenStopResult & { unreachable: boolean };
 export type ResumeResult = DenResumeResult & { unreachable: boolean };
 
-export function stoppedLine(result: StopResult): Said {
+export function stoppedLine(result: StopResult, one: OnlyOne | null = null): Said {
   const { halted, inFlight, draining, failed, stillRunning, unreachable } = result;
   if (unreachable)
     return only(
@@ -142,15 +151,20 @@ export function stoppedLine(result: StopResult): Said {
     return only(`${list(failed)} didn't stop. Try again, or use the kill switch in the full app.`);
   if (draining)
     return only(
-      `Nothing new will start. I'll stop when the ${words(inFlight)} in flight ${inFlight === 1 ? "is" : "are"} done.`,
+      `Nothing new will start${one ? ` in ${one.name}` : ""}. I'll stop ${one ? "it " : ""}when the ${words(inFlight)} in flight ${inFlight === 1 ? "is" : "are"} done.${carryOn(one)}`,
     );
   if (stillRunning.length > 0) return exceptLine(stillRunning);
-  if (halted === 0) return only("Everything has stopped.");
+  const stopped = `${one ? one.name : "Everything"} has stopped.`;
+  if (halted === 0) return only(`${stopped}${carryOn(one)}`);
   const agents = halted === 1 ? "One agent was" : `${words(halted, true)} agents were`;
   return only(
-    `Everything has stopped. ${agents} at work; what they were building goes back to the queue, and open pull requests stay open.`,
+    `${stopped} ${agents} at work; what they were building goes back to the queue, and open pull requests stay open.${carryOn(one)}`,
   );
 }
+
+/** Said, because "stop" sounds like all of them. */
+const carryOn = (one: OnlyOne | null): string =>
+  one?.othersRun ? " Your other factories carry on." : "";
 
 /** Said at once: what came of it follows when the last agent is gone. */
 export const STOPPING = "Nothing new will start, and the agents at work are being stopped.";
@@ -197,9 +211,11 @@ export function exceptLine(running: StillRunning): Said {
 /** After `exceptLine`, once it is true without the exception. */
 export const LAST_STOPPED = "The last agent has stopped too, so now everything stands still.";
 
-export const DRAINED = "The work in flight is done, and everything has stopped.";
+export const drainedLine = (one: OnlyOne | null): string =>
+  `The work in flight is done, and ${one ? one.name : "everything"} has stopped.`;
 /** A drain that somebody cut short, somewhere else than here. */
-export const CUT_SHORT = "Everything has stopped, before the work in flight was done.";
+export const cutShortLine = (one: OnlyOne | null): string =>
+  `${one ? one.name : "Everything"} has stopped, before the work in flight was done.`;
 
 export function resumedLine(result: ResumeResult): Said {
   const { running, paused, stayed, failed, unreachable } = result;

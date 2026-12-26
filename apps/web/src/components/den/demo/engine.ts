@@ -35,6 +35,8 @@ export interface DemoEngine extends DenEngine {
   raise(workId: string, need: StoryNeed, text: string): void;
   /** The orchestrator says a line of the caller's, such as one of the introduction's. */
   say(text: string, need?: DenNeed): DenMessage;
+  /** The same in Markdown, written and read the way a real reply is. */
+  sayMarkdown(markdown: string): void;
   /** Settles what a line of `say` asked. */
   close(needId: string, how: string): void;
   /**
@@ -340,6 +342,10 @@ export function createDemoEngine({
       const message = day.say(text, need ?? null);
       settle();
       return message;
+    },
+    sayMarkdown(markdown) {
+      day.sayMarkdown(markdown);
+      settle();
     },
     close(needId, how) {
       day.close(needId, how);

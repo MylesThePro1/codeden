@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAgentActivity } from "@/components/factory-view/floor/use-activity";
 import { useRoleSession } from "@/components/orchestration/role-chat";
 import { type CodeDenClient, useClient } from "@/lib/api";
-import { useDen } from "@/lib/den";
+import type { useDen } from "@/lib/den";
 import { platform } from "@/lib/platform";
 import { useEarlierTurns, useSnapshot, useTranscript } from "@/lib/queries";
 import { useConnectionStore } from "@/stores/connection";
@@ -86,14 +86,24 @@ export interface LiveDen {
   error: Error | null;
   /** How many projects are factories; undefined until that is known. */
   factories: number | undefined;
+  /** All of them, whichever is shown. */
+  snapshot: DenSnapshot | undefined;
 }
 
 /** CodeDen's real data, for as long as the Den is on screen (§13). */
-export function useLiveEngine(): LiveDen {
+export function useLiveEngine({
+  den,
+  scope,
+  show,
+}: {
+  den: ReturnType<typeof useDen>;
+  /** The one factory to show, by id; null: all of them. */
+  scope: string | null;
+  show: (projectId: string | null) => void;
+}): LiveDen {
   const client = useClient();
   const navigate = useNavigate();
   const { data: app } = useSnapshot();
-  const den = useDen();
   const snapshot = den.data;
   const refetch = den.refetch;
   const cutOff = useCutOff();
@@ -127,11 +137,12 @@ export function useLiveEngine(): LiveDen {
 
   const actions = {
     send: async (text: string) => {
-      await client.orchestration.send("orchestrator", null, { text });
+      await client.orchestration.send("orchestrator", null, { text }, "queue", scope ?? undefined);
     },
     call: (call: Exclude<NeedCall, { do: "open" }>) => settle(client, call),
-    stop: (how: "drain" | "now") => stopFactories(client, how),
-    resume: () => resumeFactories(client),
+    stop: (how: "drain" | "now", projectId: string | null) => stopFactories(client, how, projectId),
+    resume: (projectId: string | null) => resumeFactories(client, projectId),
+    show,
     open: (page: DenPage) => {
       if (page.kind === "url") platform.openExternal(page.url);
       else if (page.kind === "session")
@@ -167,12 +178,13 @@ export function useLiveEngine(): LiveDen {
     if (!ready || !snapshot || engine.destroyed) return;
     const chatOf = { orchestratorId, transcript };
     const said = { elsewhere, isStuck, offline };
-    engine.update({ snapshot, requests, specs, managers, ...said, ...chatOf });
+    engine.update({ snapshot, scope, requests, specs, managers, ...said, ...chatOf });
     setShown(engine);
   }, [
     engine,
     ready,
     snapshot,
+    scope,
     requests,
     specs,
     managers,
@@ -203,6 +215,7 @@ export function useLiveEngine(): LiveDen {
     ready: shown === engine,
     error: den.error,
     factories: snapshot?.projects.length,
+    snapshot,
   };
 }
 
@@ -211,8 +224,9 @@ function newEngine(latest: { actions: ConstructorParameters<typeof LiveEngine>[0
   return new LiveEngine({
     send: (text) => latest.actions.send(text),
     call: (call) => latest.actions.call(call),
-    stop: (how) => latest.actions.stop(how),
-    resume: () => latest.actions.resume(),
+    stop: (how, projectId) => latest.actions.stop(how, projectId),
+    resume: (projectId) => latest.actions.resume(projectId),
+    show: (projectId) => latest.actions.show(projectId),
     open: (page) => latest.actions.open(page),
     loadEarlier: () => latest.actions.loadEarlier(),
     refresh: () => latest.actions.refresh(),
