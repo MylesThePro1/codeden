@@ -10,6 +10,7 @@ import {
 } from "./common";
 import { SharedSkillFile } from "./group-sharing";
 import { ApprovalDecider, ApprovalDecision } from "./items";
+import { ProjectHook } from "./project-config";
 
 /**
  * What a provider can do (§7.1). The UI and orchestration read these flags and never branch
@@ -55,6 +56,8 @@ export const ProviderCapabilities = z.object({
    * a running turn keeps its autonomy and the change applies from the next turn.
    */
   liveAutonomy: z.boolean().optional(),
+  /** A project's `pre_tool` hooks can block every one of the agent's tool calls before it runs. */
+  preToolHooks: z.boolean().optional(),
   /**
    * The `read_only` permission level is enforced natively: no file edits, no writing shell
    * commands, no commits or pushes (§11.2). When false (or absent), sessions on this provider
@@ -486,6 +489,8 @@ export const SessionOptions = z.object({
    */
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
+  /** The project's `pre_tool` hooks, as its own folder had them when the agent started. */
+  preToolHooks: z.array(ProjectHook).optional(),
   /**
    * Skills the session gets besides the project's own: its project groups' (see
    * `ProjectGroup.sharing`). Before the provider opens, the runner writes each one into the

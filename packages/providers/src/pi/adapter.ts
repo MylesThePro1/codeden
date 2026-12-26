@@ -7,7 +7,12 @@ import type {
   ProviderStatus,
   SessionOptions,
 } from "@codeden/contracts";
-import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
+import type {
+  PreToolGate,
+  ProviderAdapter,
+  ProviderSession,
+  RefreshModelsOptions,
+} from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import type { AgentProcesses } from "../util/agent-process";
@@ -41,6 +46,7 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   steer: true,
   interrupt: true,
   approvals: true,
+  preToolHooks: true,
   userQuestions: false,
   subagents: false,
   rollback: false,
@@ -177,13 +183,18 @@ export class PiAdapter implements ProviderAdapter {
     return this.utility;
   }
 
-  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
+  async openSession(
+    opts: SessionOptions,
+    processes?: AgentProcesses,
+    ctx?: { preTool?: PreToolGate },
+  ): Promise<ProviderSession> {
     const { command } = await this.executable();
     // CodeDen's home holds this session's files and the gate, so the user's Pi list stays theirs.
     const home = opts.codedenHome ?? path.join(tmpdir(), "codeden-pi");
     const session = new PiSession(opts, {
       executable: command,
       ...(processes ? { processes } : {}),
+      ...(ctx?.preTool ? { preTool: ctx.preTool } : {}),
       extensionPath: gateExtensionPath(),
       sessionDir: path.join(home, "pi", "sessions"),
       systemPrompt: () => opts.systemPrompt,

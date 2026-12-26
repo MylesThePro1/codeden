@@ -262,6 +262,7 @@ async function startOwnedServer(
     idleSuspendMemoryReserveMiB: () => settings.get().sessions.providerIdleSuspendMemoryReserveMiB,
     // The user's ACP agents, read afresh at each handshake and pushed again when they change.
     acpAgents: () => settings.get().providers.acpAgents,
+    turnedOff: () => settings.get().providers,
     worktreeRoots: () => resolveWorktrees(paths.home, settings.get().worktrees.directory).roots,
     installCache: () => settings.get().worktrees.installCache,
     // The user's routers, read afresh at each handshake and after each change (their keys

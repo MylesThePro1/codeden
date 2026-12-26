@@ -24,6 +24,10 @@ export interface RunShellOptions {
   /** Kill the process tree after this long. Default 30 minutes. */
   timeoutMs?: number;
   onOutput?: (chunk: string) => void;
+  /** Also told what arrives on stderr. */
+  onStderr?: (chunk: string) => void;
+  /** Written to the command's stdin, which is then closed; without it stdin is empty. */
+  input?: string;
   label?: string;
   /** Kill the process tree when this aborts; the result says `cancelled`. */
   signal?: AbortSignal;
@@ -110,9 +114,12 @@ export class ProcessSupervisor {
         cwd: opts.cwd,
         shell: true,
         env: { ...childEnv(), ...opts.env },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
         label: opts.label ?? command,
       });
+      // A command may exit without reading it: the broken pipe is not a failure.
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(opts.input);
       if (child.pid !== undefined) opts.onSpawn?.(child.pid, life);
       let timedOut = false;
       let cancelled = false;
@@ -167,6 +174,7 @@ export class ProcessSupervisor {
       const onData = (data: Buffer) => opts.onOutput?.(data.toString("utf8"));
       child.stdout?.on("data", onData);
       child.stderr?.on("data", onData);
+      child.stderr?.on("data", (data: Buffer) => opts.onStderr?.(data.toString("utf8")));
       child.once("error", (error) => {
         opts.onOutput?.(`${error.message}\n`);
         settle();

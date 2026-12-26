@@ -1,4 +1,4 @@
-import type { Session } from "@codeden/contracts";
+import type { Session, SlashCommand } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useClient } from "@/lib/api";
@@ -18,6 +18,12 @@ export type SuggestionSource =
   | { kind: "project"; projectId: string; provider: string | null };
 
 const THREAD_SUGGESTION_LIMIT = 8;
+
+const LOOP_COMMAND: SlashCommand = {
+  name: "loop",
+  description: "Repeat a prompt here: /loop 10m <prompt>, /loop stop",
+  kind: "command",
+};
 
 /** Suggestions for the active `@`, `@thread` or `/` trigger at the caret. */
 export function useSuggestions(source: SuggestionSource, text: string, caret: number) {
@@ -108,7 +114,11 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
         resolveInsert: async () => threadAttachBlockFor(await client.getSessionSnapshot(s.id), s),
       }));
     }
-    return rankCommands(commands.data ?? [], trigger.query).map((c) => ({
+    // `/loop` is CodeDen's own, for a session that exists, and wins over a provider's.
+    const list = commands.data ?? [];
+    const all =
+      source.kind === "session" ? [LOOP_COMMAND, ...list.filter((c) => c.name !== "loop")] : list;
+    return rankCommands(all, trigger.query).map((c) => ({
       id: c.name,
       label: `/${c.name}`,
       description: c.description,

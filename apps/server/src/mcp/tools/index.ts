@@ -20,6 +20,7 @@ import { browserHover, browserTabs } from "./browser-tabs";
 import { browserUpload } from "./browser-upload";
 import { delegateChildren, getDelegateChildren, listDelegateChildren } from "./delegate-children";
 import { delegateTask } from "./delegate-task";
+import { endLoop } from "./end-loop";
 import { factoryTools } from "./factory";
 import { factorySetupTools } from "./factory-setup";
 import { finish } from "./finish";
@@ -41,6 +42,7 @@ export const allTools: AnyServerTool[] = [
   shareToChat,
   suggestFollowups,
   finish,
+  endLoop,
   runBackground,
   backgroundPoll,
   backgroundStop,

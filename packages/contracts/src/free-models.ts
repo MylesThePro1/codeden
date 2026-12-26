@@ -177,6 +177,43 @@ export function freeModels(providers: readonly ProviderInfo[]): FreeModel[] {
   );
 }
 
+/** Why a model whose provider or service the user turned off can't take new work. */
+export const TURNED_OFF_REASON = "turned off in Settings";
+
+/** The `settings.providers.servicesOff` entry for one service inside a provider. */
+export const serviceKey = (providerId: string, service: string) => `${providerId}/${service}`;
+
+/**
+ * `providers` with every model the user turned off (its provider, or its service inside one)
+ * marked unavailable, so whatever picks a model from the list passes it over.
+ */
+export function withTurnedOff(
+  providers: readonly ProviderInfo[],
+  off: { disabled: readonly string[]; servicesOff: readonly string[] },
+): ProviderInfo[] {
+  return providers.map((provider) => {
+    const all = off.disabled.includes(provider.id);
+    const isOff = (model: ModelInfo) => {
+      const service = subProviderOf(model.id);
+      return all || (!!service && off.servicesOff.includes(serviceKey(provider.id, service)));
+    };
+    if (!provider.models.some(isOff)) return provider;
+    return {
+      ...provider,
+      models: provider.models.map((m) =>
+        isOff(m) && !m.unavailable ? { ...m, unavailable: { reason: TURNED_OFF_REASON } } : m,
+      ),
+    };
+  });
+}
+
+/** `model` as its provider lists it, without the user's own switch (`withTurnedOff`). */
+export function ignoringTurnedOff(model: ModelInfo): ModelInfo {
+  return model.unavailable?.reason === TURNED_OFF_REASON
+    ? { ...model, unavailable: undefined }
+    : model;
+}
+
 /** How one model reference matched inside one provider's own list. */
 export type ListedModelMatch =
   | { kind: "matched"; model: ModelInfo }

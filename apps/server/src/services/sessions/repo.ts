@@ -72,13 +72,25 @@ export interface PendingStart {
  */
 export type StoredStartMeta = SessionStartMeta & {
   pending?: PendingStart | null;
+  /** The session's repeating prompt (`/loop`, `SessionLoops`). */
+  loop?: import("@codeden/contracts").SessionLoop;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;
   /**
    * Per-PR watch state for the opt-in PR watch (`PrWatchService`, #93): notice keys already
    * recorded (so a restart never re-wakes a transition), whether the watch stopped (PR
-   * merged or closed), and whether a conflict is currently open.
+   * merged or closed), whether a conflict is open, and the wakes since the last push.
    */
-  prWatch?: Record<string, { keys: string[]; stopped?: boolean; conflictOpen?: boolean }>;
+  prWatch?: Record<
+    string,
+    {
+      keys: string[];
+      stopped?: boolean;
+      conflictOpen?: boolean;
+      head?: string;
+      wakes?: number;
+      capped?: boolean;
+    }
+  >;
   /**
    * Whether the turn this role session's last accepted delivery started carries the user's
    * request (false while a delivery is in flight), so a turn that outlives a server restart

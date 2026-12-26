@@ -41,6 +41,15 @@ describe("Settings.providers.disabled", () => {
   });
 });
 
+describe("Settings.providers.servicesOff", () => {
+  it("starts empty, round-trips services and rejects malformed ones", () => {
+    expect(defaultSettings().providers.servicesOff).toEqual([]);
+    const parsed = Settings.parse({ providers: { servicesOff: ["pi/freepi"] } });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(() => Settings.parse({ providers: { servicesOff: ["freepi"] } })).toThrow();
+  });
+});
+
 describe("Settings.providers.repositoryAgentConfig", () => {
   it("defaults to off, and round-trips the person's allowance", () => {
     expect(defaultSettings().providers.repositoryAgentConfig).toBe(false);

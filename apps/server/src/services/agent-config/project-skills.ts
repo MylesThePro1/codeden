@@ -53,7 +53,7 @@ export function description(text: string): string {
 }
 
 /** Skill folders under a skills root (`<root>/<name>/SKILL.md`), sorted by name. */
-function skillsIn(root: string): ProjectSkill[] {
+export function skillsIn(root: string): ProjectSkill[] {
   if (!existsSync(root)) return [];
   let names: string[];
   try {
@@ -92,7 +92,11 @@ export function listProjectSkills(root: string): ProjectSkill[] {
 /** A skill's text, bounded (`PROJECT_SKILL_MAX_CHARS`), or null when it isn't listed. */
 export function readProjectSkill(root: string, name: string): string | null {
   const skill = listProjectSkills(root).find((s) => s.name === name);
-  if (!skill) return null;
+  return skill ? readSkillText(skill) : null;
+}
+
+/** A listed skill's text, bounded, or null when its file can't be read. */
+export function readSkillText(skill: ProjectSkill): string | null {
   try {
     return readFileSync(skill.file, "utf8").slice(0, PROJECT_SKILL_MAX_CHARS);
   } catch {
@@ -133,10 +137,15 @@ const SLASH = /^\s*\/([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s+([\s\S]*))?$/;
  * project skills win over a provider skill of the same name: the name is in `.codeden/skills`.
  */
 export function expandProjectSkill(root: string, input: UserInput): UserInput {
+  return expandSkill(input, (name) => readProjectSkill(root, name));
+}
+
+/** `input` with its `/name` replaced by the text `read` returns for it; unchanged on null. */
+export function expandSkill(input: UserInput, read: (name: string) => string | null): UserInput {
   const match = SLASH.exec(input.text);
   const name = match?.[1];
   if (!name) return input;
-  const content = readProjectSkill(root, name);
+  const content = read(name);
   if (content === null) return input;
   return { ...input, text: projectSkillPrompt(name, content, match?.[2] ?? "") };
 }

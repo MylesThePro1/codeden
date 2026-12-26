@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderInfo, RunnerCommandName, RunnerCommandOf } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -45,5 +46,30 @@ describe("repository agent config sent to a session", () => {
     expect(launcher.sessionOptions(session).allowRepositoryAgentConfig).toBeUndefined();
     allowed = true;
     expect(launcher.sessionOptions(session).allowRepositoryAgentConfig).toBe(true);
+  });
+});
+
+describe("tool rules sent to a session", () => {
+  const rule = { event: "pre_tool", command: "guard", required: true };
+  const write = (text: string) => {
+    mkdirSync(join(env.githubProject.path, ".codeden"), { recursive: true });
+    writeFileSync(join(env.githubProject.path, ".codeden", "project.json"), text);
+  };
+
+  it("sends valid rules and refuses to start when they can't be read", () => {
+    const session = env.addSession({ provider: "fake", autonomy: "auto" });
+    write(JSON.stringify({ hooks: [rule] }));
+    expect(launcher.sessionOptions(session).preToolHooks).toEqual([rule]);
+    for (const broken of [
+      `{ "hooks": [${JSON.stringify(rule)}], }`,
+      JSON.stringify({ hooks: [rule], checks: 5 }),
+      JSON.stringify({ hooks: [{ ...rule, event: "pre-tool" }] }),
+    ]) {
+      write(broken);
+      expect(() => launcher.sessionOptions(session)).toThrow(/tool rules can't be read/);
+    }
+    // A mistake in a file without rules keeps today's behaviour.
+    write(JSON.stringify({ checks: 5 }));
+    expect(launcher.sessionOptions(session).preToolHooks).toBeUndefined();
   });
 });

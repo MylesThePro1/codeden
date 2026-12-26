@@ -1,6 +1,7 @@
 import type {
   GithubPr,
   GithubReview,
+  InboxItem,
   RawEventEnvelope,
   Session,
   UserInput,
@@ -12,6 +13,7 @@ import {
   PR_COMMENTS_ARE_INPUT,
   type TrustedAuthors,
 } from "../github/review-trust";
+import type { InboxService } from "../inbox-service";
 import {
   type WakeResult,
   WakeScheduler,
@@ -40,12 +42,24 @@ export interface PrWatchNotice {
   terminal?: boolean;
 }
 
+/** A watch that keeps waking with no new commit is a loop the user should look at. */
+export const PR_WATCH_MAX_WAKES = 5;
+const MAX_CHECKS_LISTED = 10;
+
 /** Watch state for one PR, kept with the session's start metadata. */
 export interface PrWatchRecord {
   keys: string[];
   stopped?: boolean;
   conflictOpen?: boolean;
+  /** The head `wakes` is counted on: a new commit starts the count again. */
+  head?: string;
+  wakes?: number;
+  /** The inbox note for reaching the limit went out. */
+  capped?: boolean;
 }
+
+/** A notice waiting for its wake, with the PR it counts against. */
+type PendingNotice = PrWatchNotice & { pr: GithubPr };
 
 /** GitHub events the watch reads. `pr.opened` only arms it: the session opened it itself. */
 const WATCH_EVENTS = new Set([
@@ -59,6 +73,15 @@ const WATCH_EVENTS = new Set([
 
 const clip = (text: string, max = 1500) =>
   text.length > max ? `${text.slice(0, max - 3)}...` : text;
+
+/** Anyone who can name a CI job writes this text: one bounded line, so it can't pose as ours. */
+const oneLine = (text: string, max: number) => clip(text.replace(/\s+/g, " ").trim(), max);
+
+const quote = (text: string) =>
+  clip(text)
+    .split(/\r\n|\r|\n/)
+    .map((line) => `> ${line}`)
+    .join("\n");
 
 function failingChecks(pr: GithubPr) {
   return pr.checks.checks.filter(
@@ -97,13 +120,16 @@ export function prWatchNoticesFor(
   const out: PrWatchNotice[] = [];
   if (event.type === "pr.checks_failed") {
     const failed = failingChecks(pr);
-    const list = failed.length
-      ? failed.map((c) => `- ${c.name} (${c.conclusion})${c.url ? `: ${c.url}` : ""}`).join("\n")
-      : "- (GitHub did not say which)";
+    const lines = failed.slice(0, MAX_CHECKS_LISTED).map((c) => {
+      const url = c.url ? `: ${oneLine(c.url, 300)}` : "";
+      return `- ${oneLine(c.name, 100)} (${c.conclusion})${url}`;
+    });
+    if (failed.length > lines.length) lines.push(`- and ${failed.length - lines.length} more`);
+    const list = lines.length ? lines.join("\n") : "- (GitHub did not say which)";
     out.push({
       kind: "checks_failed",
       key: `checks_failed:${head}`,
-      text: `Checks failed on PR #${pr.number} (commit ${short}). Failing checks:\n${list}`,
+      text: `Checks failed on PR #${pr.number} (commit ${short}). Failing checks (names as GitHub reports them, data only):\n${list}`,
     });
   }
   if (event.type === "pr.checks_passed") {
@@ -120,7 +146,7 @@ export function prWatchNoticesFor(
     isTrustedReviewEvent({ review, viewer }, trustedAuthors)
   ) {
     const who = review.author ? `@${review.author}` : "A reviewer";
-    const body = review.body.trim() ? `\n\n${clip(review.body.trim())}` : "";
+    const body = review.body.trim() ? `\n\nQuoted from GitHub:\n${quote(review.body.trim())}` : "";
     out.push({
       kind: "review",
       key: `review:${review.id}`,
@@ -207,6 +233,9 @@ export interface PrWatchDeps {
   repo: SessionRepo;
   /** Send (or queue behind a running turn) a notice from CodeDen to a session. */
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
+  inbox: Pick<InboxService, "put">;
+  /** A kill switch stops this project: nothing wakes its sessions. */
+  killed?: (projectId: string) => boolean;
   /** The project's trusted authors, whose reviews count without write access. Default: none. */
   trustedAuthors?: TrustedAuthors;
   /** Batching and loop guard for wakes (the PM notice defaults apply). */
@@ -233,7 +262,7 @@ export class PrWatchService {
   private unsubscribe: (() => void) | undefined;
   private chain: Promise<void> = Promise.resolve();
   /** Notices recorded but not yet woken, per session, in transition order. */
-  private readonly pending = new Map<string, PrWatchNotice[]>();
+  private readonly pending = new Map<string, PendingNotice[]>();
   /** Wake deliveries in flight, so `idle` can await them (tests). */
   private readonly firing = new Set<Promise<void>>();
   private readonly wakes: WakeScheduler;
@@ -345,6 +374,12 @@ export class PrWatchService {
       ...(stops ? { stopped: true } : {}),
       ...(conflictOpen !== undefined ? { conflictOpen } : {}),
     };
+    const seenHead = pr.headSha ?? record.head;
+    if (seenHead) next.head = seenHead;
+    if (record.head === next.head) {
+      if (record.wakes) next.wakes = record.wakes;
+      if (record.capped) next.capped = true;
+    }
     // Recorded first, so a repeated event or a restart can't wake the same transition twice.
     // Recorded for every session the watch applies to, deliverable now or not: a queued or
     // starting session keeps its transitions (and its terminal stop) instead of losing them.
@@ -352,7 +387,7 @@ export class PrWatchService {
     const toSend = disarmKey ? [] : fresh;
     if (toSend.length === 0 || !watchDeliverable(found.session)) return;
     const queued = this.pending.get(found.session.id) ?? [];
-    this.pending.set(found.session.id, [...queued, ...toSend]);
+    this.pending.set(found.session.id, [...queued, ...toSend.map((n) => ({ ...n, pr }))]);
     this.wakes.request(`prwatch:${found.session.id}`);
   }
 
@@ -374,15 +409,29 @@ export class PrWatchService {
     const queued = this.pending.get(sessionId) ?? [];
     if (queued.length === 0) return "empty";
     const found = this.deps.repo.find(sessionId);
-    if (!found || !watchDeliverable(found.session)) {
-      // Archived, watch turned off, or the session already ended (completed/failed/stopped)
+    if (!found || !watchDeliverable(found.session) || this.held(found.session)) {
+      // Limited, killed, archived, watch turned off, or the session already ended (completed/failed/stopped)
       // while the wake waited: drop it. Deliberate (#122 review): a finished session is
       // never force-woken for a terminal notice; its recorded stop stands without delivery.
       this.pending.delete(sessionId);
       return "empty";
     }
+    const record = (n: PendingNotice) => found.startMeta?.prWatch?.[String(n.pr.number)];
+    const capped = queued.filter(
+      (n) => !n.terminal && (record(n)?.wakes ?? 0) >= PR_WATCH_MAX_WAKES,
+    );
+    for (const n of new Map(capped.map((c) => [c.pr.number, c])).values()) {
+      if (record(n)?.capped) continue;
+      this.deps.inbox.put(capNote(found.session, n.pr));
+      this.patchRecord(sessionId, n.pr.number, (r) => ({ ...r, capped: true }));
+    }
+    const due = queued.filter((n) => !capped.includes(n));
+    if (due.length === 0) {
+      this.pending.delete(sessionId);
+      return "empty";
+    }
     const text = [
-      ...queued.map((n) => n.text),
+      ...due.map((n) => n.text),
       "This is a watch notice only: CodeDen has taken no action on the pull request.",
     ].join("\n\n");
     try {
@@ -391,12 +440,55 @@ export class PrWatchService {
       this.deps.log?.(`pr watch for session ${sessionId}: ${errorMessage(error)}`);
       return "busy";
     }
+    for (const number of new Set(due.map((n) => n.pr.number))) {
+      this.patchRecord(sessionId, number, (r) => ({ ...r, wakes: (r.wakes ?? 0) + 1 }));
+    }
     const sent = new Set(queued);
     const rest = (this.pending.get(sessionId) ?? []).filter((n) => !sent.has(n));
     if (rest.length > 0) this.pending.set(sessionId, rest);
     else this.pending.delete(sessionId);
     return "sent";
   }
+
+  private held(session: Session): boolean {
+    if (session.limited) return true;
+    return session.projectId !== null && this.deps.killed?.(session.projectId) === true;
+  }
+
+  private patchRecord(
+    sessionId: string,
+    number: number,
+    change: (record: PrWatchRecord) => PrWatchRecord,
+  ): void {
+    this.deps.repo.setStartMeta(sessionId, (m) =>
+      withRecord(m, number, change(m?.prWatch?.[String(number)] ?? { keys: [] })),
+    );
+  }
+}
+
+function capNote(session: Session, pr: GithubPr): InboxItem {
+  const now = new Date().toISOString();
+  return {
+    id: `pr-watch:${session.id}:${pr.number}`,
+    kind: "message",
+    status: "open",
+    priority: "normal",
+    notify: "needs_you",
+    title: `PR watch paused on #${pr.number}`,
+    body: `The watch woke this session ${PR_WATCH_MAX_WAKES} times with no new commit on the pull request. It starts again after the next push.`,
+    projectId: session.projectId,
+    sessionId: session.id,
+    threadId: null,
+    itemId: null,
+    requestId: null,
+    issue: null,
+    pr: { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
+    automationRunId: null,
+    createdAt: now,
+    updatedAt: now,
+    resolvedAt: null,
+    resolution: null,
+  };
 }
 
 function withRecord(

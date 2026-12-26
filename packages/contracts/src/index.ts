@@ -72,6 +72,7 @@ export * from "./issue-tracker";
 export * from "./item-delta";
 export * from "./items";
 export * from "./linux-toolchain";
+export * from "./loop";
 export * from "./mcp-status";
 export * from "./memory";
 export * from "./merge-fix";

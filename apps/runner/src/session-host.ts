@@ -14,6 +14,7 @@ import {
   startTimeoutDetail,
 } from "@codeden/contracts";
 import {
+  type PreToolGate,
   type ProviderAdapter,
   type ProviderRegistry,
   type ProviderSession,
@@ -85,6 +86,8 @@ const RESTART_WAIT_MS = 10_000;
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /** The session's `pre_tool` hooks, for providers that can stop a tool call. */
+  preToolGate?: (options: SessionOptions) => PreToolGate | undefined;
   /** The CodeDen home, whose worktrees belong to their sessions; none do without it. */
   home?: string;
   /** Managed workspaces roots beyond `<home>/wt` (#172). */
@@ -580,8 +583,10 @@ export class SessionHost {
         attempt: 1,
         maxAttempts: 1,
       });
+    const preTool = this.opts.preToolGate?.(options);
     const sessionPromise = adapter.openSession(options, opening.agent.processes, {
       signal: opening.controller.signal,
+      ...(preTool ? { preTool } : {}),
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const watchdog = new Promise<never>((_resolve, reject) => {

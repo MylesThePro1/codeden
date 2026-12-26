@@ -331,3 +331,77 @@ describe("Claude plan mode", () => {
     expect(sdk.modes).toEqual(["plan", "acceptEdits"]);
   });
 });
+
+describe("Claude pre_tool hooks", () => {
+  function withGate(
+    verdict: { blocked?: string; warnings: string[] },
+    autonomy: SessionOptions["autonomy"] = "supervised",
+  ) {
+    const sdk = stubSdk();
+    const calls: unknown[] = [];
+    const events: AgentEvent[] = [];
+    const session = new ClaudeSession(
+      {
+        ...base,
+        planMode: false,
+        autonomy,
+        preToolHooks: [{ event: "pre_tool", command: "guard", timeoutSec: 600 }],
+      },
+      {
+        executable: { kind: "native", path: "/bin/claude" } as never,
+        query: sdk.query,
+        notesRoots: [plans],
+        preTool: async (call) => {
+          calls.push(call);
+          return verdict;
+        },
+      },
+    );
+    sessions.push(session);
+    void (async () => {
+      for await (const e of session.events) events.push(e);
+    })();
+    const matcher = (sdk.launches[0] as Options).hooks?.PreToolUse?.[0];
+    const hook = matcher?.hooks[0] as HookCallback;
+    const run = async () =>
+      (
+        (await hook(
+          {
+            hook_event_name: "PreToolUse",
+            tool_name: "Bash",
+            tool_input: { command: "npm test" },
+            cwd,
+          } as never,
+          "t",
+          { signal: new AbortController().signal },
+        )) as { hookSpecificOutput?: Record<string, string> }
+      ).hookSpecificOutput;
+    return { run, calls, events, matcher };
+  }
+
+  it("lets an allowed call go on to its approval, and outlasts the hook's timeout", async () => {
+    const { run, matcher } = withGate({ warnings: [] });
+    expect((await run())?.permissionDecision).toBe("ask");
+    expect(matcher?.timeout).toBeGreaterThan(600);
+  });
+
+  it("denies a blocked call with the reason and shows the warning", async () => {
+    const { run, events } = withGate({ blocked: "nope", warnings: ["hook warned"] });
+    expect(await run()).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: "nope",
+    });
+    await settle();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        item: expect.objectContaining({ kind: "notice", message: "hook warned" }),
+      }),
+    );
+  });
+
+  it("runs no hook in a read-only session", async () => {
+    const { run, calls } = withGate({ warnings: [] }, "read_only");
+    await run();
+    expect(calls).toEqual([]);
+  });
+});

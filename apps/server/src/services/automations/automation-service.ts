@@ -56,6 +56,8 @@ export interface AutomationServiceDeps {
   /** Clock (tests). */
   now?: () => Date;
   scheduler?: { graceMs?: number; maxWaitMs?: number };
+  /** Ticked by the scheduler too (`/loop`). */
+  loops?: import("./scheduler").SchedulerDeps["also"];
   rescanMs?: number;
   /** Downloads for imports from a link (tests script it); public addresses only otherwise. */
   fetch?: typeof fetch;
@@ -146,6 +148,7 @@ export class AutomationService implements AutomationPort {
       skipped: (pair) => this.recordPmSkip(pair),
       now: this.now,
       ...deps.scheduler,
+      also: deps.loops,
       log: deps.log,
     });
   }

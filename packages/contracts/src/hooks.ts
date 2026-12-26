@@ -7,6 +7,9 @@ export const HOOK_OUTPUT_LIMIT = 4_000;
 /** `NoticeItem.code` of a hook run's card in the transcript; its `data` is `HookRunData`. */
 export const HOOK_RUN_NOTICE = "hook_run";
 
+/** `NoticeItem.code` of a warning about the project's `pre_tool` hooks. */
+export const PRE_TOOL_HOOK_NOTICE = "pre_tool_hook";
+
 /** The id of a hook run's card: `runId` is unique per run (a hook may run many times a turn). */
 export function hookRunItemId(turnId: string, runId: string): string {
   return `hook-${turnId}-${runId}`;

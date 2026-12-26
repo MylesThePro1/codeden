@@ -19,6 +19,7 @@ import {
   type RewindSessionResponse,
   SendMessageRequest,
   type SessionTranscriptExport,
+  StartLoopRequest,
   StartSessionRequest,
   SteerRequest,
   ThreadItemsQuery,
@@ -87,6 +88,8 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         return c.json({ ok: true as const });
       })
       .post("/:id/interrupt", async (c) => {
+        // The composer's Stop: ended first, so a failed interrupt can't leave it repeating.
+        s.loops.end(c.req.param("id"), "you stopped the session");
         await s.sessions.interrupt(c.req.param("id"));
         return c.json({ ok: true as const });
       })
@@ -115,7 +118,19 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         await s.sessions.respond(c.req.param("id"), c.req.valid("json"));
         return c.json({ ok: true as const });
       })
-      .post("/:id/stop", async (c) => c.json(await s.sessions.stop(c.req.param("id"))))
+      .post("/:id/stop", async (c) => {
+        s.loops.end(c.req.param("id"), "you stopped the session");
+        return c.json(await s.sessions.stop(c.req.param("id")));
+      })
+      // The session's repeating prompt (`/loop`).
+      .get("/:id/loop", (c) => c.json({ loop: s.loops.get(c.req.param("id")) }))
+      .put("/:id/loop", jsonBody(StartLoopRequest), async (c) =>
+        c.json({ loop: await s.loops.set(c.req.param("id"), c.req.valid("json")) }),
+      )
+      .delete("/:id/loop", (c) => {
+        s.loops.end(c.req.param("id"), "you stopped it");
+        return c.json({ loop: null });
+      })
       // The limited state's choices (#89): snooze / resume at reset / resume now / stop.
       .post("/:id/limited", jsonBody(LimitedActionRequest), async (c) =>
         c.json(await s.limited.choose(c.req.param("id"), c.req.valid("json").action)),

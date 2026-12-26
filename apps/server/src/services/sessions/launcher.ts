@@ -3,6 +3,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
   adaptiveStartBudgetMs,
+  ignoringTurnedOff,
   type McpServerConfig,
   type Project,
   projectBlocksTraining,
@@ -23,18 +24,20 @@ import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import { linkedComponent } from "../../paths";
 import { projectSkillsNote } from "../agent-config/project-skills";
+import { workflowSkillsNote } from "../agent-config/workflow-skills";
 import type { ArtifactService } from "../artifacts";
 import type { DecisionsService } from "../decisions";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectGroupsService } from "../orchestration/project-groups";
-import { readProjectConfig } from "../projects/project-config";
+import { readProjectConfig, unreadableToolRules } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, freeSessionTarget, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
 import {
   clonesWorkspaces,
+  isRemoteRunner,
   type RunnerDeps,
   type RunnerPort,
   runnerErrorCode,
@@ -110,6 +113,8 @@ export interface LauncherDeps extends RunnerDeps {
    * (`Settings.providers.repositoryAgentConfig`); absent means no.
    */
   repositoryAgentConfig?: () => boolean;
+  /** The user's home folder, when the bundled workflow skills are on; absent or null: off. */
+  workflowSkillsHome?: () => string | null;
   /**
    * A project's durable memory note (#84), read at session start so a new session recalls what
    * earlier sessions in the same project approved; null (or absent) starts it as before.
@@ -219,6 +224,21 @@ class StartCancelled extends Error {
  * it was neither hosted nor being opened (those answer `session_exists`), and this open failed.
  */
 const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
+
+/** `pre_tool` hooks come from the project's own folder, never a worktree (like `post_tool`). */
+function preToolHooksOf(session: Session, project: Project | null) {
+  if (session.role !== "agent" || !project) return {};
+  const problems = unreadableToolRules(project.path);
+  if (problems) {
+    throw new ServiceError(
+      400,
+      "tool_rules_unreadable",
+      `This project's tool rules can't be read, so the session was not started without them. Fix .codeden/project.json in ${project.path}, then try again: ${problems.join("; ")}`,
+    );
+  }
+  const hooks = readProjectConfig(project.path)?.hooks.filter((h) => h.event === "pre_tool");
+  return hooks?.length ? { preToolHooks: hooks } : {};
+}
 
 /**
  * Starts sessions on their runner (the one in `sessions.runnerId`, else the home runner):
@@ -1073,9 +1093,20 @@ export class SessionLauncher {
     if (!provider) return session;
     let current = session;
     const project = this.projectOf(session);
+    // Turning a source off stops new work on it; a session that already worked there stays.
+    const keepsSource = this.deps.repo.turnCount(session.id) > 0;
+    const own = findModel(provider, session.model)?.id;
+    const catalog = runner.providers().map((p) =>
+      keepsSource && p.id === session.provider
+        ? {
+            ...p,
+            models: p.models.map((m) => (m.id === own ? ignoringTurnedOff(m) : m)),
+          }
+        : p,
+    );
     const targetOf = (s: Session) =>
       freeSessionTarget(
-        runner.providers(),
+        catalog,
         { provider: s.provider, model: s.model, effort: s.effort },
         {
           allow: (p, m) =>
@@ -1113,7 +1144,9 @@ export class SessionLauncher {
         throw new ServiceError(400, "unknown_model", resolved.message);
       }
     }
-    if (provider.models.length === 0) return current;
+    // An empty list that was really read has no free model: move or wait. One nobody vouches for
+    // can't be judged.
+    if (provider.models.length === 0 && !provider.modelsChecked) return current;
     const target = targetOf(current);
     if ("blocked" in target) {
       // The start queues and retries this (never fails); the message is its waiting reason.
@@ -1217,6 +1250,7 @@ export class SessionLauncher {
             toolServers: this.deps.toolServers?.(session),
           }),
       mcpServers,
+      ...preToolHooksOf(session, project),
       // A model known to may train (#10, #94) gets no sibling-worktree allowance under the
       // home: sent with the session so its policy can withdraw it (see `inWorktrees`).
       ...(this.modelMayTrain(session) ? { modelMayTrain: true } : {}),
@@ -1281,7 +1315,9 @@ export class SessionLauncher {
       session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
         ? repoMapNote(session.cwd)
         : null;
-    const withMemory = [base, memory, skills, map].filter(Boolean).join("\n\n");
+    const withMemory = [base, memory, skills, this.workflowNote(session, project), map]
+      .filter(Boolean)
+      .join("\n\n");
     const decisions = this.decisionsPrompt(session.projectId);
     const withDecisions = decisions ? `${withMemory}\n\n${decisions}` : withMemory;
     const settings = this.deps.tokenSaver?.();
@@ -1292,6 +1328,27 @@ export class SessionLauncher {
     if (!provider?.capabilities.systemPrompt) return withDecisions;
     const note = tokenSaverNote(tokenSaverLevel(settings, session.role, session.projectId));
     return note ? `${withDecisions}\n\n${note}` : withDecisions;
+  }
+
+  /**
+   * The bundled workflow skills' index, for agent sessions that can read this machine's files.
+   * A group's shared skill of the same name replaces the bundled one.
+   */
+  private workflowNote(session: Session, project: Project | null): string | null {
+    const home = this.deps.workflowSkillsHome?.();
+    if (!home || session.role !== "agent") return null;
+    const runner = runnerForSession(this.deps, session.id);
+    if (clonesWorkspaces(runner) || isRemoteRunner(runner)) return null;
+    const shared = project
+      ? (this.deps.groups?.().sharedSkillsFor(project.id, {
+          modelMayTrain: this.modelMayTrain(session),
+        }) ?? [])
+      : [];
+    return workflowSkillsNote(
+      session.cwd,
+      home,
+      shared.map((s) => s.name),
+    );
   }
 
   /**
