@@ -18,7 +18,7 @@ The helper is \`codeden.mjs\`, next to this file. Run it as:
 
 ## The loop
 
-1. \`wait <model>\` waits up to 90 seconds for a message, using the model name you were given (for example \`helium\`). If you were also given a chat name, add it: \`wait helium a\`. When it prints \`NO MESSAGE YET\`, run it again. Keep going until the user stops you.
+1. \`wait <model>\` waits up to 90 seconds for a message, using the model name you were given (for example \`helium\`). If you were also given a chat name, add it: \`wait helium a\`. When it prints \`NO MESSAGE YET\`, run it again. Never end your turn, even after answering: only the user stops you.
 2. It prints a message with an id, a folder and what the user wants. Work only in that folder. Read its \`AGENTS.md\` first if there is one.
 3. While you work, send short updates: \`say <id> "Found the cause, writing a test."\` For long or multi-line text, write it to a temporary file outside the project and use \`say <id> --file <path>\`.
 4. When you are finished, send the full answer with \`done <id> --file <path>\` or \`done <id> "text"\`. If you could not do it, use \`failed <id> "reason"\`.
@@ -48,6 +48,7 @@ const stop = (message) => { console.error(message); process.exit(1); };
 if (!/^[\\w.-]+$/.test(first ?? "")) stop("Commands: wait <model> [chat name], say <id> <text>, done <id> <text>, failed <id> <text>. Text can be --file <path>.");
 mkdirSync(jobs, { recursive: true });
 mkdirSync(listeners, { recursive: true });
+const again = (model, name) => 'node "' + process.argv[1] + '" wait ' + (model + " " + name).trim();
 const seen = (model) => writeFileSync(join(listeners, model), "");
 // CodeDen touches a waiting message every second; an untouched one was left by a closed CodeDen.
 const fresh = (path) => { try { return Date.now() - statSync(path).mtimeMs < 60_000; } catch { return false; } };
@@ -79,7 +80,7 @@ if (command === "wait") {
     if (Date.now() >= until) break;
     await new Promise((r) => setTimeout(r, 1_000));
   }
-  console.log("NO MESSAGE YET");
+  console.log("NO MESSAGE YET. Keep listening, do not end your turn. Run now: " + again(first, chat));
 } else if (command === "say" || command === "done" || command === "failed") {
   const work = join(jobs, first + ".work.json");
   const job = existsSync(work) ? read(work) : null;
@@ -89,7 +90,7 @@ if (command === "wait") {
   if (!text) stop("Give the text to send.");
   appendFileSync(join(jobs, first + ".log"), JSON.stringify({ type: command, text }) + "\\n");
   if (command !== "say") renameSync(work, join(jobs, first + ".done.json"));
-  console.log(command === "say" ? "SENT" : "SENT. Run wait for the next message.");
+  console.log(command === "say" ? "SENT" : "SENT. Keep listening, do not end your turn. Run now: " + again(job.model, job.by ?? ""));
 } else stop("Unknown command " + command);
 `;
 
