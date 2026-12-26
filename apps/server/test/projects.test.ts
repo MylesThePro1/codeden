@@ -250,6 +250,13 @@ describe("runTool", () => {
     expect(result).toMatchObject({ notFound: true, code: null });
   });
 
+  it("asks for messages in English and keeps the person's character set", async () => {
+    const show = "const e = process.env; [e.LC_ALL, e.LC_MESSAGES, e.LC_CTYPE].join()";
+    const env = { LC_ALL: "it_IT.UTF-8", LC_MESSAGES: "it_IT.UTF-8", LC_CTYPE: "C" };
+    const { stdout } = await runTool(process.execPath, ["-p", show], { env });
+    expect(stdout.trim()).toBe(",C,it_IT.UTF-8");
+  });
+
   it("finds a tool in its known install locations when PATH lacks it, like the setup checks", () => {
     // An app started from the Dock: gh is in Homebrew's folder, which is not on PATH.
     const win = process.platform === "win32";

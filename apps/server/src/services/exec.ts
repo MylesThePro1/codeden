@@ -121,6 +121,17 @@ export function mergeEnv(
   return out;
 }
 
+/**
+ * Messages in English, since some are matched (git's, `LocalGit`). Not `LC_ALL=C`, which would
+ * also take the character set away from what the tool starts, such as a commit hook that prints a
+ * file's name. `LC_ALL` wins over `LC_MESSAGES`, so it goes and leaves its character set behind.
+ * Plain `C` exists everywhere (`C.UTF-8` doesn't on older macOS) and makes gettext skip `LANGUAGE`.
+ */
+function englishMessages(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const charset = env.LC_ALL ? { LC_CTYPE: env.LC_ALL } : {};
+  return { ...charset, LC_ALL: undefined, LC_MESSAGES: "C" };
+}
+
 /** `cmd.exe`, found without relying on PATH (which callers may override). */
 function comspec(): string {
   const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
@@ -155,6 +166,7 @@ export const runTool: Exec = (command, args, opts = {}) => {
       cwd: opts.cwd,
       // No prompts and no Git Credential Manager sign-in windows from background git.
       env: mergeEnv(env, {
+        ...englishMessages(env),
         NO_COLOR: "1",
         FORCE_COLOR: "0",
         GIT_TERMINAL_PROMPT: "0",
