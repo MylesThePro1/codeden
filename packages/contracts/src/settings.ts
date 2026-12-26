@@ -630,6 +630,8 @@ export const Settings = z.object({
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** The bundled workflow skills (plan, test first, debug, verify, review). */
+  workflowSkills: z.object({ enabled: z.boolean().default(true) }).prefault({}),
   /** The pre-compaction memory flush (#84); off until the owner turns it on. */
   memoryFlush: MemoryFlushSettings.prefault({}),
   /** Transcript search (§13): the searches the user saved to re-run. */

@@ -47,6 +47,7 @@ import { projectSkillCommands } from "./project-skills";
 import { withReferences } from "./references";
 import { AgentConfigSkills } from "./skills-service";
 import { loadedClaudeCommands, mergeSlashCommands, skillCommand } from "./slash-commands";
+import { workflowSkillCommands } from "./workflow-skills";
 
 export interface AgentConfigServiceDeps {
   /** User home (`~`); tests point it at a temp folder. */
@@ -69,6 +70,8 @@ export interface AgentConfigServiceDeps {
    * of a path the runner reported.
    */
   isRemote?: (sessionId: string) => boolean;
+  /** The user's home folder, when the bundled workflow skills are on; absent or null: off. */
+  workflowSkillsHome?: () => string | null;
 }
 
 /** Compares paths as the file system does: case-insensitively on Windows and macOS. */
@@ -279,7 +282,11 @@ export class AgentConfigService {
     const home = this.deps.home;
     // CodeDen's own project skills work on every provider (they expand in the server), after
     // the provider's, so a provider-native skill of the same name keeps routing to it.
-    const project = projectSkillCommands(cwd);
+    const userHome = this.deps.workflowSkillsHome?.();
+    const project = [
+      ...projectSkillCommands(cwd),
+      ...(userHome ? workflowSkillCommands(cwd, userHome) : []),
+    ];
     if (provider === "opencode") {
       return [...loadedOpenCodeCommands(home, cwd, gitRoot), ...project];
     }

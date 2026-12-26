@@ -48,6 +48,7 @@ import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import { expandProjectSkill } from "../agent-config/project-skills";
+import { expandWorkflowSkill } from "../agent-config/workflow-skills";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
@@ -113,6 +114,8 @@ import { runsAnew, SessionStops, StoppedMeanwhile } from "./stops";
 import { isTurnLimitError, type SharedTurnLimit, turnLimitError } from "./turn-limit";
 
 export interface SessionServiceDeps extends RunnerDeps {
+  /** The user's home folder, when the bundled workflow skills are on; absent or null: off. */
+  workflowSkillsHome?: () => string | null;
   repo: SessionRepo;
   /** The event log: a rewind's divider notice is written into the turn it landed on. */
   store: EventStore;
@@ -1703,10 +1706,14 @@ export class SessionService {
    * tried as the fallback (the `/` menu lists its skills there too).
    */
   private projectSkillInput(session: Session, input: UserInput): UserInput {
-    const expanded = expandProjectSkill(session.cwd, input);
-    if (expanded !== input || !session.projectId) return expanded;
-    const project = this.deps.projects.get(session.projectId);
-    return project ? expandProjectSkill(project.path, input) : input;
+    let expanded = expandProjectSkill(session.cwd, input);
+    const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    if (expanded === input && project) expanded = expandProjectSkill(project.path, input);
+    const home = this.deps.workflowSkillsHome?.();
+    if (expanded !== input || !home) return expanded;
+    // A remote session's cwd isn't on this machine: look for overrides in the project's folder.
+    const cwd = project && !existsSync(session.cwd) ? project.path : session.cwd;
+    return expandWorkflowSkill(cwd, home, input);
   }
 
   /**

@@ -20,6 +20,20 @@ import { withDataPolicy } from "./data-policy";
 import type { AgentProcesses } from "./util/agent-process";
 import type { UtilityModel } from "./utility";
 
+/** What the project's `pre_tool` hooks said about one tool call. */
+export interface PreToolVerdict {
+  /** Set: the call must not run, and this is what the agent is told. */
+  blocked?: string;
+  /** Hooks that could not answer, for the user. */
+  warnings: string[];
+}
+
+/** Runs the project's matching `pre_tool` hooks before a tool call. Never rejects. */
+export type PreToolGate = (
+  call: { toolName: string; input: unknown },
+  signal?: AbortSignal,
+) => Promise<PreToolVerdict>;
+
 /**
  * A provider adapter (§7.1), loaded by the runner. One instance per provider; it opens any
  * number of sessions. Adapters translate provider-native protocols into `AgentEvent`s and
@@ -62,7 +76,7 @@ export interface ProviderAdapter {
   openSession(
     opts: SessionOptions,
     processes?: AgentProcesses,
-    ctx?: { signal?: AbortSignal },
+    ctx?: { signal?: AbortSignal; preTool?: PreToolGate },
   ): Promise<ProviderSession>;
   /**
    * Copy the conversation behind `resumeToken` into a new one and return the copy's resume

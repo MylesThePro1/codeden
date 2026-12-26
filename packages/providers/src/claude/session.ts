@@ -9,15 +9,23 @@ import type {
 import {
   type AgentEvent,
   type AutonomyLevel,
+  hookTimeoutMs,
   type ItemOf,
+  PRE_TOOL_HOOK_NOTICE,
   PROVIDER_SUSPENDED_MESSAGE,
   PROVIDER_SUSPENDED_NOTICE,
+  type ProjectHook,
   type RuntimeResponse,
   redactSecrets,
   type SessionOptions,
   type UserInput,
 } from "@codeden/contracts";
-import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
+import {
+  type PreToolGate,
+  type ProviderSession,
+  ProviderSessionError,
+  type SessionConfigChange,
+} from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import type { AgentProcesses } from "../util/agent-process";
@@ -59,8 +67,15 @@ const TRANSCRIPT_EVERY_MS = 30_000;
 /** Claude Code's built-in command that compacts the conversation. */
 const COMPACT_COMMAND = "/compact";
 
+/** Longer than every hook running out its own timeout, one after the other. */
+function preToolBudgetSec(hooks: readonly ProjectHook[] = []): number {
+  return hooks.reduce((sum, hook) => sum + hookTimeoutMs(hook) / 1000, 60);
+}
+
 export interface ClaudeSessionConfig {
   executable: ResolvedCommand;
+  /** The project's `pre_tool` hooks (`ProviderAdapter.openSession`). */
+  preTool?: PreToolGate;
   /** Called with the CLI's model list once a session is initialized. */
   onModels?: (models: Awaited<ReturnType<Query["supportedModels"]>>) => void;
   /** Where the processes it starts are followed (`ProviderAdapter.openSession`). */
@@ -108,6 +123,7 @@ export class ClaudeSession implements ProviderSession {
   private readonly liveBackgroundTasks = new Set<string>();
   /** The shell's current directory from the latest PreToolUse hook, for relative paths. */
   private readonly shell: ShellState = {};
+  private preToolWarnings = 0;
   /** Current autonomy: a query restarted after the CLI exits starts with it. */
   private autonomy: AutonomyLevel;
   private readonly choices: SessionConfigChange = {};
@@ -453,12 +469,37 @@ export class ClaudeSession implements ProviderSession {
     });
   }
 
+  private async runPreTool(
+    call: { toolName: string; input: unknown },
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    // A session that may write nothing runs no project command either.
+    if (this.policy.level === "read_only" || this.planMode) return undefined;
+    const verdict = await this.config.preTool?.(call, signal);
+    for (const message of verdict?.warnings ?? []) {
+      const turnId = this.mapper.turnId ?? "session";
+      this.mapper.item({ threadId: this.mapper.rootThreadId, turnId }, "item.completed", {
+        id: `pre-tool-${Date.now().toString(36)}-${++this.preToolWarnings}`,
+        kind: "notice",
+        status: "completed",
+        level: "warning",
+        code: PRE_TOOL_HOOK_NOTICE,
+        message,
+      });
+    }
+    return verdict?.blocked;
+  }
+
   private ensureQuery(): AsyncQueue<SDKUserMessage> {
     if (this.q && this.prompts) return this.prompts;
     const prompts = new AsyncQueue<SDKUserMessage>();
     const abort = new AbortController();
-    const preToolUse = policyHook(this.policy, this.shell, (approval) =>
-      this.recordAutoApproval(approval),
+    const { preTool } = this.config;
+    const preToolUse = policyHook(
+      this.policy,
+      this.shell,
+      (approval) => this.recordAutoApproval(approval),
+      preTool && ((toolName, input, signal) => this.runPreTool({ toolName, input }, signal)),
     );
     let q: Query;
     try {
@@ -477,7 +518,15 @@ export class ClaudeSession implements ProviderSession {
           },
           executable: this.config.executable,
           canUseTool: this.canUseTool,
-          hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
+          hooks: {
+            PreToolUse: [
+              {
+                hooks: [preToolUse],
+                // The SDK lets a call through when its callback times out: outlast the hooks.
+                ...(preTool ? { timeout: preToolBudgetSec(this.opts.preToolHooks) } : {}),
+              },
+            ],
+          },
           abortController: abort,
           resume: this.resumeToken(),
           mcpConfigFile: this.mcpConfig.file(),

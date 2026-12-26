@@ -542,3 +542,31 @@ describe("Pi sessions", () => {
     expect(adapter.models()[1]).toMatchObject({ efforts: ["minimal", "low", "medium", "high"] });
   });
 });
+
+describe("Pi pre_tool hooks", () => {
+  const gate = { toolCallId: "tc1", toolName: "bash", input: { command: "git status" } };
+
+  it.each([
+    [undefined, "allow_once"],
+    ["nope", "deny"],
+  ])("answers Pi's gate with the hook's verdict (blocked: %s)", async (blocked, decision) => {
+    const calls: unknown[] = [];
+    const session = await new PiAdapter({ executable: fakePi }).openSession(
+      options(toolTurn(gate)),
+      undefined,
+      {
+        preTool: async (call) => {
+          calls.push(call);
+          return { ...(blocked ? { blocked } : {}), warnings: ["hook warned"] };
+        },
+      },
+    );
+    sessions.push(session);
+    const events = await new Reader(session).turn("go");
+    expect(calls).toEqual([{ toolName: "bash", input: gate.input }]);
+    expect(completedOf(events, "notice")).toContainEqual(
+      expect.objectContaining({ message: "hook warned" }),
+    );
+    expect(JSON.stringify(logged())).toContain(decision);
+  });
+});

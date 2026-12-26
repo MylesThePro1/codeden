@@ -182,3 +182,11 @@ CodeDen adds two things to every agent session and never writes them into your f
 
 - its **MCP server** (`codeden`), with the tools for the session's role, passed to the provider at start-up;
 - a short **system-prompt section** explaining those tools (report progress, ask the user, open a PR, attach evidence, suggest follow-ups, finish).
+
+### Workflow skills
+
+CodeDen ships five skills for agent sessions, so any model works in a disciplined order: `plan-first`, `test-first`, `debug-root-cause`, `verify-done` and `review-own-diff` (`apps/server/templates/workflow-skills/`). They work like [project skills](#skills) under `.codeden/skills`: the system prompt carries only each name and one-line description (under about 250 tokens in all), the agent reads a skill's file when it applies, and `/<name>` in the composer expands it.
+
+- A skill or command of the same name in the project, in your home folder (`~/.claude`, `~/.agents`, `~/.codex`, `~/.opencode`, `~/.pi`) or shared by a project group replaces CodeDen's.
+- Turn the pack off with **Settings → Providers → Workflow skills** (`workflowSkills.enabled`). It applies when a session next starts.
+- A session on a remote or sandbox runner can't read this machine's files, so it gets no index; `/<name>` still works there.

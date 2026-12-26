@@ -1,5 +1,5 @@
-import type { Session, UserInputInit } from "@codeden/contracts";
-import { useMutation } from "@tanstack/react-query";
+import { parseLoopCommand, type Session, type UserInputInit } from "@codeden/contracts";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowUp, ListPlus, Square, Zap } from "lucide-react";
 import { type KeyboardEvent, memo, type ReactNode, useId, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import {
   isSendKey,
 } from "./composer-box";
 import { insertNewlineOnAltEnter } from "./composer-newline.fork";
+import { LoopLine } from "./loop-line";
 import { SessionOptions } from "./session-options";
 import {
   type Suggestion,
@@ -259,12 +260,20 @@ export const SessionComposer = memo(function SessionComposer({
   const archived = useProjectArchived(session.projectId);
   const { releaseDraft, restoreDraft, setText, takeDraft } = useComposerStore.getState();
   const provider = providers.find((p) => p.id === session.provider);
+  const queryClient = useQueryClient();
 
   // The draft leaves the composer at submit time, but its attachment previews are only
   // released once the send succeeds: a failed send puts the whole draft back.
   const send = useMutation({
-    mutationFn: ({ sendMode, input }: { sendMode: SendMode; input: UserInputInit }) =>
-      sendToSession(client, session, input, sendMode),
+    mutationFn: async ({ sendMode, input }: { sendMode: SendMode; input: UserInputInit }) => {
+      const loop = parseLoopCommand(input.text);
+      if (!loop) return sendToSession(client, session, input, sendMode);
+      if (loop.action === "invalid") throw new Error(loop.message);
+      if (input.attachments?.length) throw new Error("/loop repeats text only.");
+      if (loop.action === "stop") await client.stopLoop(session.id);
+      else await client.startLoop(session.id, loop);
+      await queryClient.invalidateQueries({ queryKey: ["loop", session.id] });
+    },
     onMutate: () => ({ draft: takeDraft(session.id) }),
     onSuccess: (_d, { sendMode }, context) => {
       releaseDraft(context.draft);
@@ -298,23 +307,26 @@ export const SessionComposer = memo(function SessionComposer({
   }
 
   return (
-    <Composer
-      draftKey={session.id}
-      source={{ kind: "session", sessionId: session.id }}
-      placeholder={
-        session.status === "waiting" && running
-          ? t("composer.queueWhileWaiting")
-          : running
-            ? t("composer.queueOrSteer")
-            : t(composerPlaceholderKeys[session.role])
-      }
-      options={<SessionOptions session={session} running={running} />}
-      running={running}
-      stoppable={checking}
-      canSteer={provider?.capabilities.steer ?? false}
-      sending={send.isPending}
-      onSend={(input, sendMode) => send.mutate({ sendMode, input })}
-      onStop={() => stop.mutate()}
-    />
+    <>
+      <LoopLine session={session} />
+      <Composer
+        draftKey={session.id}
+        source={{ kind: "session", sessionId: session.id }}
+        placeholder={
+          session.status === "waiting" && running
+            ? t("composer.queueWhileWaiting")
+            : running
+              ? t("composer.queueOrSteer")
+              : t(composerPlaceholderKeys[session.role])
+        }
+        options={<SessionOptions session={session} running={running} />}
+        running={running}
+        stoppable={checking}
+        canSteer={provider?.capabilities.steer ?? false}
+        sending={send.isPending}
+        onSend={(input, sendMode) => send.mutate({ sendMode, input })}
+        onStop={() => stop.mutate()}
+      />
+    </>
   );
 });
