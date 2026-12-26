@@ -7,6 +7,7 @@ import { KEY_VARIABLE, type ThemeTokens, type ThemeVariable } from "./tokens";
 /** Surfaces that keep their lightness step from the page when the background changes. */
 const SURFACES: ThemeVariable[] = [
   "card",
+  "field",
   "popover",
   "secondary",
   "muted",
@@ -95,6 +96,7 @@ export function customTokens(
     t.primary = o.primary;
     t["sidebar-primary"] = o.primary;
     t["chart-1"] = o.primary;
+    t["primary-text"] = o.primary;
     t["primary-foreground"] = ink;
     t["sidebar-primary-foreground"] = ink;
     t.ring = withAlphaOf(o.primary, base.ring);
@@ -111,6 +113,9 @@ export function customTokens(
     const value = o[key];
     if (!value) continue;
     t[KEY_VARIABLE[key]] = value;
+    if (key === "waiting") t["status-waiting-text"] = value;
+    if (key === "running") t["chart-2-text"] = value;
+    if (key === "failed") t["chart-5-text"] = value;
     for (const v of STATUS_FOLLOWERS[key] ?? []) t[v] = value;
   }
   return t;

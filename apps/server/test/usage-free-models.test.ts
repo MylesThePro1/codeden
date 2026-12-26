@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
 import { capSpendOf } from "../src/services/factory/item-cost";
-import { findFreePrice } from "../src/services/usage/free-prices";
+import { filterRows, seriesOf } from "../src/services/usage/aggregate";
+import { findFreePrice, modelKey } from "../src/services/usage/free-prices";
 import { costOf, findPrice } from "../src/services/usage/prices";
 import { UsageService } from "../src/services/usage/usage-service";
 import { sampleSession } from "./helpers";
@@ -52,6 +53,60 @@ describe("the list price of a free model", () => {
   it("is not given to a paid provider or a model nothing calls free", () => {
     expect(findFreePrice("claude", "claude-haiku-5-5")).toBeNull();
     expect(findFreePrice("opencode", "acme/paid-1")).toBeNull();
+  });
+});
+
+describe("the same model through several services", () => {
+  it.each([
+    ["opencode-go/beam-contributor", "beam"],
+    ["kilo/reflection/beam-contributor:free", "beam"],
+    ["opencode/muse-ember-1.1-free", "muse-ember-1.1"],
+    ["DeepSeek V4.1 Flash", "deepseek-v4.1-flash"],
+    ["freepi/deepseek-v4.1-flash", "deepseek-v4.1-flash"],
+    ["nvidia/nvidia/nemotron-3.5-lightning-30b-a3b", "nemotron-3.5-lightning"],
+    ["claude-opus-5-6", "claude-opus-5-6"],
+    ["groq/qwen-3-32b", "qwen-3-32b"],
+  ])("%s counts as %s", (model, key) => {
+    expect(modelKey(model)).toBe(key);
+  });
+
+  it("is one row in the model ranking, and picking it keeps every service", () => {
+    const day = "2026-12-25";
+    const used = (provider: string, model: string, sessionId: string) =>
+      ({
+        ...row(provider, model),
+        ts: `${day}T10:00:00.000Z`,
+        day,
+        sessionId,
+        turnId: sessionId,
+        source: "user",
+        role: "agent",
+        costUsd: 1,
+        notionalUsd: 1,
+        costSource: "estimated",
+        reasoningTokens: 0,
+      }) as never;
+    const rows = [
+      used("freecode", "DeepSeek V4.1 Flash", "a"),
+      used("pi", "freepi/deepseek-v4.1-flash", "b"),
+      used("opencode", "opencode/muse-ember-1.1-free", "c"),
+    ];
+    const finish = <T>(job: Generator<unknown, T>): T => {
+      let step = job.next();
+      while (!step.done) step = job.next();
+      return step.value;
+    };
+    const series = finish(seriesOf(rows, [day], "model", (k) => k) as never) as {
+      key: string;
+      costUsd: number;
+      sessions: number;
+    }[];
+    expect(series.map((s) => [s.key, s.costUsd, s.sessions])).toEqual([
+      ["deepseek-v4.1-flash", 2, 2],
+      ["muse-ember-1.1", 1, 1],
+    ]);
+    const picked = { from: day, to: day, model: "deepseek-v4.1-flash" };
+    expect(finish(filterRows(rows, picked as never) as never)).toHaveLength(2);
   });
 });
 
