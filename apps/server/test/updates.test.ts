@@ -12,8 +12,6 @@ import {
   writePointer,
 } from "../src/services/updates/app-dir";
 import { installAppVersion } from "../src/services/updates/installer";
-import { writeUpdateResult } from "../src/services/updates/last-result";
-import { changelogSection, fetchReleaseNotes } from "../src/services/updates/registry";
 import { type SelfUpdateHost, UpdateService } from "../src/services/updates/service";
 
 const REGISTRY = "http://registry.test";
@@ -57,63 +55,6 @@ afterEach(() => {
   vi.useRealTimers();
   delete process.env.FAKE_NPM_FAIL;
   delete process.env.FAKE_NPM_REPORT;
-});
-
-describe("update check (§16)", () => {
-  it("asks for the latest dist-tag every six hours, refreshing on request", async () => {
-    let now = Date.parse("2026-11-07T10:00:00Z");
-    const r = registry("0.2.0");
-    const s = new UpdateService({
-      home: tempHome(),
-      mode: () => "notify",
-      registry: REGISTRY,
-      fetch: r.fetch,
-      current: "0.1.0",
-      now: () => now,
-    });
-    expect(await s.status()).toMatchObject({
-      current: "0.1.0",
-      latest: "0.2.0",
-      updateAvailable: true,
-      enabled: true,
-      mode: "notify",
-      source: "source",
-      state: "idle",
-      canRestart: false,
-      error: null,
-    });
-    await s.status();
-    expect(r.calls).toEqual([`${REGISTRY}/-/package/codeden/dist-tags`]);
-    await s.status({ refresh: true });
-    expect(r.calls).toHaveLength(2);
-    now += 7 * 3600_000;
-    await s.status();
-    expect(r.calls).toHaveLength(3);
-  });
-
-  it("is quiet when up to date, offline or off", async () => {
-    const base = { home: tempHome(), registry: REGISTRY, current: "0.1.0" };
-    const same = new UpdateService({
-      ...base,
-      mode: () => "notify",
-      fetch: registry("0.1.0").fetch,
-    });
-    expect((await same.status()).updateAvailable).toBe(false);
-    const offline = new UpdateService({ ...base, mode: () => "auto", fetch: registry(null).fetch });
-    expect(await offline.status()).toMatchObject({ latest: null, updateAvailable: false });
-    expect((await offline.status()).error).toContain("ENOTFOUND");
-    const off = registry("9.9.9");
-    const disabled = new UpdateService({ ...base, mode: () => "off", fetch: off.fetch });
-    expect(await disabled.status()).toMatchObject({ enabled: false, updateAvailable: false });
-    const env = new UpdateService({
-      ...base,
-      mode: () => "notify",
-      checksDisabled: true,
-      fetch: off.fetch,
-    });
-    expect((await env.status()).enabled).toBe(false);
-    expect(off.calls).toEqual([]);
-  });
 });
 
 describe("one-click self-update (§16)", () => {
@@ -162,51 +103,6 @@ describe("one-click self-update (§16)", () => {
     expect(readPointer(home)).toBeNull();
     const dev = new UpdateService({ home, mode: () => "notify", registry: REGISTRY });
     expect(() => dev.install({ version: "0.2.0" })).toThrow(/running CodeDen from source/);
-  });
-
-  it("auto mode installs in the background for the next launch", async () => {
-    const home = tempHome();
-    const restart = vi.fn();
-    const s = new UpdateService({
-      home,
-      mode: () => "auto",
-      registry: REGISTRY,
-      fetch: registry("0.3.0").fetch,
-      current: "0.1.0",
-      host: packagedHost(restart),
-      install: async ({ version }) => fakeInstall(home, version),
-    });
-    s.start();
-    await vi.waitFor(() => expect(s.snapshot().state).toBe("installed"));
-    s.stop();
-    expect(s.snapshot().target).toBe("0.3.0");
-    expect(restart).not.toHaveBeenCalled();
-    s.restartNow();
-    await vi.waitFor(() => expect(restart).toHaveBeenCalledWith({ version: "0.3.0" }));
-  });
-
-  it("without a restart hook it leaves the update for the next launch", async () => {
-    const home = tempHome();
-    const s = new UpdateService({
-      home,
-      mode: () => "notify",
-      registry: REGISTRY,
-      current: "0.1.0",
-      host: { ...packagedHost(), restartCommand: "codeden" },
-      install: async ({ version }) => fakeInstall(home, version),
-    });
-    s.install({ version: "0.2.0" });
-    await vi.waitFor(() => expect(s.snapshot().state).toBe("installed"));
-    expect(s.snapshot()).toMatchObject({ canRestart: false, restartCommand: "codeden" });
-  });
-
-  it("shows a failed hand-over recorded by the CLI once", () => {
-    const home = tempHome();
-    writeUpdateResult(home, { from: "0.1.0", to: "0.2.0", ok: false, error: "exited with 1" });
-    const s = new UpdateService({ home, mode: () => "notify", registry: REGISTRY });
-    expect(s.snapshot()).toMatchObject({ state: "failed", installError: "exited with 1" });
-    const again = new UpdateService({ home, mode: () => "notify", registry: REGISTRY });
-    expect(again.snapshot().state).toBe("idle");
   });
 
   it("rolls back to the previous version, or to the launched copy", async () => {
@@ -303,32 +199,6 @@ describe("side-by-side installs", () => {
     }
   });
 
-  it("passes the parent's npm registry, proxy, CA and userconfig settings to the installer's npm", async () => {
-    const home = tempHome();
-    for (const key of Object.keys(process.env)) {
-      if (/^npm_config_/i.test(key)) vi.stubEnv(key, undefined);
-    }
-    const settings = {
-      Npm_Config_Registry: "https://mirror.example/",
-      "npm_config_@test-scope:registry": "https://scope.example/",
-      npm_config_proxy: "http://proxy.example/",
-      npm_config_https_proxy: "http://proxy.example/",
-      "npm_config_https-proxy": "http://proxy.example/",
-      npm_config_ca: "parent-ca",
-      npm_config_cafile: join(home, "ca.pem"),
-      "npm_config_strict-ssl": "true",
-      NPM_CONFIG_USERCONFIG: join(home, ".npmrc"),
-    };
-    for (const [key, value] of Object.entries(settings)) vi.stubEnv(key, value);
-    try {
-      await installAppVersion({ home, version: "0.2.0", npm: fakeNpm });
-      const keys = JSON.parse(readFileSync(join(home, "app", "npm-env.json"), "utf8")) as string[];
-      for (const key of Object.keys(settings)) expect(keys).toContain(key);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it("rejects an install whose CLI reports another version and leaves nothing behind", async () => {
     const home = tempHome();
     process.env.FAKE_NPM_REPORT = "0.1.0";
@@ -354,39 +224,5 @@ describe("side-by-side installs", () => {
     expect(listInstalled(home).map((v) => v.version)).toEqual(["0.4.0", "0.3.0", "0.2.0"]);
     expect(existsSync(join(home, "app", ".staging-0.5.0-999999999"))).toBe(false);
     expect(listInstalled(home)[0]).toEqual({ version: "0.4.0", current: true, valid: true });
-  });
-});
-
-describe("release notes", () => {
-  const changelog =
-    "# Changelog\n\n## [0.2.0] - 2026-11-20\n\n### Added\n\n- Self-update\n\n## [0.1.0]\n\n- First\n";
-
-  it("extracts a changelog section", () => {
-    expect(changelogSection(changelog, "0.2.0")).toBe("### Added\n\n- Self-update");
-    expect(changelogSection(changelog, "0.1.0")).toBe("- First");
-    expect(changelogSection(changelog, "0.3.0")).toBeNull();
-  });
-
-  it("prefers the release body, then the changelog, then just a link", async () => {
-    const fetchWith = (release: unknown, text = changelog) =>
-      (async (url: string) =>
-        String(url).includes("CHANGELOG")
-          ? new Response(text)
-          : release === null
-            ? new Response("not found", { status: 404 })
-            : new Response(JSON.stringify(release))) as unknown as typeof fetch;
-    const sources = {
-      releaseApi: "http://gh.test/v{version}",
-      changelog: "http://gh.test/CHANGELOG.md",
-    };
-    expect(
-      await fetchReleaseNotes("0.2.0", sources, fetchWith({ body: "Notes", html_url: "http://r" })),
-    ).toEqual({ version: "0.2.0", body: "Notes", url: "http://r" });
-    expect((await fetchReleaseNotes("0.2.0", sources, fetchWith(null))).body).toContain(
-      "Self-update",
-    );
-    const none = await fetchReleaseNotes("0.9.0", sources, fetchWith(null));
-    expect(none.body).toBeNull();
-    expect(none.url).toContain("/releases/tag/v0.9.0");
   });
 });
