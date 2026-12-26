@@ -30,7 +30,7 @@ import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectGroupsService } from "../orchestration/project-groups";
-import { readProjectConfig } from "../projects/project-config";
+import { readProjectConfig, unreadableToolRules } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import { findModel, freeSessionTarget, resolveModel } from "../providers/model-choice";
 import { modelTrainingOf } from "../providers/model-data-policy";
@@ -227,6 +227,14 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
 /** `pre_tool` hooks come from the project's own folder, never a worktree (like `post_tool`). */
 function preToolHooksOf(session: Session, project: Project | null) {
   if (session.role !== "agent" || !project) return {};
+  const problems = unreadableToolRules(project.path);
+  if (problems) {
+    throw new ServiceError(
+      400,
+      "tool_rules_unreadable",
+      `This project's tool rules can't be read, so the session was not started without them. Fix .codeden/project.json in ${project.path}, then try again: ${problems.join("; ")}`,
+    );
+  }
   const hooks = readProjectConfig(project.path)?.hooks.filter((h) => h.event === "pre_tool");
   return hooks?.length ? { preToolHooks: hooks } : {};
 }

@@ -26,7 +26,7 @@ function gateWith(hooks: ProjectHook[], result: Partial<RunShellResult> = {}, st
       return { exitCode: 0, timedOut: false, ...result };
     },
   } as never;
-  const gate = new HookRunner(supervisor, {}).preToolGate("s1", cwd, hooks);
+  const gate = new HookRunner(supervisor, {}).preToolGate("s1", cwd, hooks, false, "/main");
   return { gate, calls };
 }
 
@@ -42,6 +42,7 @@ describe("pre_tool gate", () => {
       cwd,
       sessionId: "s1",
     });
+    expect(calls[0]?.env).toEqual({ CODEDEN_PROJECT_DIR: "/main" });
   });
 
   it("blocks on exit 2 with a bounded stderr as the reason", async () => {

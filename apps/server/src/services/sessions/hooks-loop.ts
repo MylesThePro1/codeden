@@ -16,7 +16,7 @@ import {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
-import { readProjectConfig } from "../projects/project-config";
+import { readProjectConfig, unreadableToolRules } from "../projects/project-config";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "./repo";
 
@@ -108,7 +108,11 @@ export class HooksLoop {
     if (this.stopped || this.told.has(sessionId)) return;
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session || !hooksAllowed(session) || session.rootThreadId !== event.threadId) return;
-    if (!this.projectHooks(session).some((hook) => hook.event === "pre_tool")) return;
+    const project = session.projectId ? this.deps.project(session.projectId) : undefined;
+    const mayHaveRules =
+      this.projectHooks(session).some((hook) => hook.event === "pre_tool") ||
+      (project && unreadableToolRules(project.path) !== null);
+    if (!mayHaveRules) return;
     const provider = this.deps
       .runnerOf(sessionId)
       .providers()

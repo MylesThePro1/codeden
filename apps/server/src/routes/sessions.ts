@@ -88,6 +88,8 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         return c.json({ ok: true as const });
       })
       .post("/:id/interrupt", async (c) => {
+        // The composer's Stop: ended first, so a failed interrupt can't leave it repeating.
+        s.loops.end(c.req.param("id"), "you stopped the session");
         await s.sessions.interrupt(c.req.param("id"));
         return c.json({ ok: true as const });
       })

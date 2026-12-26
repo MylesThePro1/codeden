@@ -78,12 +78,15 @@ export class HookRunner {
    * The session's `pre_tool` hooks as a gate its provider asks before a tool call, or undefined
    * when it has none. Matching hooks run in order until one blocks. Exit 2 blocks; a hook that
    * can't answer (timeout, start failure, another exit code) blocks only when `required`.
+   * `CODEDEN_PROJECT_DIR` names the project's own folder, so a rule can run a script the agent
+   * can't edit in its worktree.
    */
   preToolGate(
     sessionId: string,
     cwd: string,
     hooks: readonly ProjectHook[] = [],
     ciEnv?: boolean,
+    projectDir?: string,
   ): PreToolGate | undefined {
     const preTool = hooks.filter((hook) => hook.event === "pre_tool");
     if (preTool.length === 0) return undefined;
@@ -106,7 +109,10 @@ export class HookRunner {
             const result = await this.supervisor.runShell(hook.command, {
               cwd,
               timeoutMs: hookTimeoutMs(hook),
-              env: ciEnv === false ? {} : { CI: this.env.CI || "true" },
+              env: {
+                ...(ciEnv === false ? {} : { CI: this.env.CI || "true" }),
+                ...(projectDir ? { CODEDEN_PROJECT_DIR: projectDir } : {}),
+              },
               label: `hook: ${hook.command}`,
               signal: abort.signal,
               endTree: true,

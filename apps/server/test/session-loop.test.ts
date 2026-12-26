@@ -1,5 +1,7 @@
 import { type ProviderInfo, parseLoopCommand } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { sessionRoutes } from "../src/routes/sessions";
+import type { AppServices } from "../src/services/container";
 import { conflict } from "../src/services/errors";
 import { SessionLoops, type SessionLoopsDeps } from "../src/services/sessions/loop";
 import { createGoalEnv, type GoalEnv, until, user, wait } from "./support/goal-env";
@@ -257,6 +259,23 @@ describe("/loop", () => {
     g.env.repo.update(id, (s) => ({ ...s, status: "idle" }));
     await until(() => loops.get(id) === null);
   });
+
+  it.each(["interrupt", "stop"])(
+    "ends on the user's Stop (%s) and never fires again",
+    async (path) => {
+      const id = await idleSession();
+      await loops.set(id, { prompt: "p", intervalMin: 1 });
+      await settled(id);
+      const end = async () => g.env.repo.update(id, (s) => ({ ...s, status: "interrupted" }));
+      const services = { loops, sessions: { interrupt: end, stop: end } } as unknown as AppServices;
+      const res = await sessionRoutes(services, "t").request(`/${id}/${path}`, { method: "POST" });
+      expect(res.status).toBe(200);
+      minutes(5);
+      await loops.tick();
+      expect(loops.get(id)).toBeNull();
+      expect(g.sends()).toHaveLength(1);
+    },
+  );
 
   it("survives a restart without firing missed runs", async () => {
     const id = await idleSession();

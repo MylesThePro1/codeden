@@ -338,6 +338,15 @@ in order until one blocks; with none matching nothing is spawned. They are read 
 project's own folder when the agent starts, run on the runner with the same process rules as
 other hooks, and never run for read-only sessions, plan mode or a call CodeDen already refused.
 
+The command runs in the session's folder, where the agent can edit files. Keep a rule's script in
+the project's own folder and call it through `CODEDEN_PROJECT_DIR`, the path of that folder:
+`node "$CODEDEN_PROJECT_DIR/rules/check.js"` (`%CODEDEN_PROJECT_DIR%` on Windows), with
+`"required": true`. The variable is not set in sandboxes that work in their own clone. It gives no
+protection to a session that works directly in the project's folder.
+
+If `.codeden/project.json` is invalid and may hold `pre_tool` rules, agent sessions refuse to start
+and say what to fix.
+
 | Provider | Enforced | Why |
 |---|---|---|
 | Claude Code | Yes | The SDK `PreToolUse` hook sees every call, CodeDen's MCP tools and subagents included |
