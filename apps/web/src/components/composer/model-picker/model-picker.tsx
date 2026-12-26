@@ -401,6 +401,7 @@ export function ModelPicker({
                   }}
                   rows={rows}
                   groups={groups}
+                  availability={tab?.kind === "provider" ? tab.availability : undefined}
                   selectedKey={selectedKey}
                   highlight={highlight}
                   onHighlight={setHighlight}

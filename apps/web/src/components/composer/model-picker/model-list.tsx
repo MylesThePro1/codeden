@@ -306,6 +306,7 @@ export function ModelList({
   onQueryChange,
   rows,
   groups,
+  availability,
   selectedKey,
   highlight,
   onHighlight,
@@ -330,6 +331,8 @@ export function ModelList({
   rows: ModelRow[];
   /** The same rows under headings; without it they show as one list that names each service. */
   groups?: ModelGroup[];
+  /** Readiness shown on each group heading: the service's own state first, then this tab's. */
+  availability?: Availability;
   selectedKey: string | null;
   highlight: string;
   onHighlight: (key: string) => void;
@@ -421,12 +424,22 @@ export function ModelList({
             <CommandPrimitive.Group
               key={group.id}
               heading={
-                <span className="flex items-baseline justify-between gap-2">
-                  {group.title}
-                  <span className="font-normal tabular-nums">{group.rows.length}</span>
+                <span className="flex items-center gap-2">
+                  <BrandMark
+                    brand={group.brand ?? group.id}
+                    label={group.title}
+                    className="size-4"
+                  />
+                  <span>{group.title}</span>
+                  {availability && !availability.ready && (
+                    <span className="text-3xs font-normal text-status-waiting">
+                      {availability.reason}
+                    </span>
+                  )}
+                  <span className="ml-auto font-normal tabular-nums">{group.rows.length}</span>
                 </span>
               }
-              className="border-border not-first:mt-2 not-first:border-t not-first:pt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
+              className="sticky top-0 z-10 bg-popover border-border not-first:mt-2 not-first:border-t not-first:pt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               {group.rows.map((row) => renderRow(row, false))}
             </CommandPrimitive.Group>
