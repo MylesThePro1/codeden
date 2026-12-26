@@ -6,6 +6,7 @@ import type {
   NewEvent,
   Project,
 } from "@codeden/contracts";
+import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import { diffIssue, diffPr } from "../github/diff";
@@ -19,6 +20,7 @@ import {
   STAGGER_WINDOW_MS,
   SYNC_TICK_MS,
 } from "../github/pacing";
+import { branchesOf, sessionLinks, sessionOfPr } from "../github/session-links";
 import type { GithubStore, SyncState } from "../github/store";
 import { rateLimitPause } from "../github/sync";
 import {
@@ -39,6 +41,7 @@ import {
 export interface BitbucketSyncDeps {
   client: BitbucketClient;
   store: GithubStore;
+  db: Db;
   events: EventStore;
   /** Projects to sync (only `bitbucket` projects that are not archived are used). */
   projects: () => Project[];
@@ -304,7 +307,7 @@ export class BitbucketSync {
     }
     const byId = new Map<number, BbPullRequest>();
     for (const pr of [...open, ...ended]) byId.set(pr.id, pr);
-    const sessionBranches = this.sessionBranches(projectId);
+    const sessionBranches = branchesOf(sessionLinks(this.deps.db, projectId));
     const out: GithubPr[] = [];
     let fetched = 0;
     for (const raw of byId.values()) {
@@ -358,25 +361,15 @@ export class BitbucketSync {
   ): GithubPr {
     let sessionId = prev?.sessionId ?? null;
     if (!sessionId && raw.source?.branch?.name && sessionBranches.has(raw.source.branch.name)) {
-      const session = this.deps.store
-        .projectSessions(projectId)
-        .filter((s) => s.branch === raw.source?.branch?.name || s.pr?.number === raw.id)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      sessionId = session?.id ?? null;
+      const links = sessionLinks(this.deps.db, projectId);
+      sessionId = sessionOfPr(links, raw.source.branch.name, raw.id);
     }
     return toForgePr(projectId, raw, sessionId, checks, webBase);
   }
 
-  private sessionBranches(projectId: string): Set<string> {
-    const branches = new Set<string>();
-    for (const s of this.deps.store.projectSessions(projectId))
-      if (s.branch) branches.add(s.branch);
-    return branches;
-  }
-
   private hasActiveSessionPr(projectId: string): boolean {
     const ended = new Set(["completed", "failed", "stopped"]);
-    const sessions = new Map(this.deps.store.projectSessions(projectId).map((s) => [s.id, s]));
+    const sessions = new Map(sessionLinks(this.deps.db, projectId).map((s) => [s.id, s]));
     return this.deps.store.prs(projectId, "open").some((pr) => {
       const session = pr.sessionId ? sessions.get(pr.sessionId) : undefined;
       return session !== undefined && !ended.has(session.status);

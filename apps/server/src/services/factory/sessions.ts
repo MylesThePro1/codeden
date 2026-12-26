@@ -162,7 +162,7 @@ export class FactorySessions {
 
   /** A project's agent sessions still in the sidebar, newest first. */
   agents(projectId: string): Session[] {
-    return this.deps.repo.list({ projectId, role: "agent" }).filter((s) => !s.archivedAt);
+    return this.deps.repo.openAgents(projectId);
   }
 
   placement(project: import("@codeden/contracts").Project, provider: string, trusted: boolean) {
