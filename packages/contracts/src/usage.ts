@@ -106,6 +106,11 @@ export const UsageSettings = z.object({
   /** Price overrides and additions; they win over the bundled table for the same model. */
   prices: z.array(ModelPrice).default([]),
   budgets: z.array(UsageBudget).default([]),
+  /**
+   * Costs are only shown: nothing in USD counts towards budgets or factory limits (token limits
+   * still do). For setups where no model bills per token.
+   */
+  costsDisplayOnly: z.boolean().default(false),
   /** Raise an inbox item when a rate-limit window reaches this percentage. */
   rateLimitWarnPercent: z.int().min(1).max(100).default(85),
   /** IANA timezone that days and months are counted in; the machine's when null. */
@@ -140,6 +145,8 @@ export const UsageTotals = z.object({
   costUsd: z.number().nonnegative(),
   /** Part of `costUsd` that is estimated rather than reported. */
   estimatedCostUsd: z.number().nonnegative(),
+  /** Part of `costUsd` nobody pays: free models at the price an API would charge. */
+  notionalCostUsd: z.number().nonnegative().default(0),
   /** Turns with tokens that have no price and no reported cost, if only for one of its models. */
   unpricedTurns: z.int().nonnegative(),
   turns: z.int().nonnegative(),

@@ -154,7 +154,8 @@ export function PricesDialog() {
           <DialogDescription>
             USD per million tokens. Estimated costs use these when a provider reports no cost (Codex
             always, Claude never). List prices are bundled with the date they were checked; your
-            overrides win.
+            overrides win. Free models show what an API would charge for the same work, averaged
+            over the services that sell them; that is never counted as spend.
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-3 gap-2 rounded-lg border border-border p-3 text-xs md:grid-cols-7">
