@@ -89,10 +89,10 @@ export function BreakdownTable({
                   {dimension === "provider" && s.key !== "__other" && (
                     <ProviderMark provider={s.key} className="size-3.5 text-[8px]" />
                   )}
-                  {identity?.maker && (
+                  {identity?.mark && (
                     <BrandMark
-                      brand={identity.maker.id}
-                      label={identity.maker.name}
+                      brand={identity.mark.id}
+                      label={identity.mark.name}
                       className="size-3.5"
                     />
                   )}

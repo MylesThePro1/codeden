@@ -29,4 +29,9 @@ describe("provider logos", () => {
       }
     },
   );
+
+  it.each(["reflection", "subquadratic"])("draws %s's own mark", (id) => {
+    const { container } = render(<BrandMark brand={id} label={id} />);
+    expect(container.querySelector(`svg[data-brand-logo="${id}"] path`)).not.toBeNull();
+  });
 });

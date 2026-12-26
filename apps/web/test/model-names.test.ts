@@ -11,6 +11,10 @@ type Case = [
 ];
 
 const cases: Case[] = [
+  ["opencode-go/beam-contributor", "Beam Contributor", "Reflection AI", "OpenCode Go"],
+  ["kilo/reflection/beam-contributor", "Beam Contributor", "Reflection AI", "Kilo"],
+  ["opencode/subq-savant-1.4-free", "SubQ Savant 1.4", "Subquadratic", "OpenCode Zen", true],
+  ["opencode/iceman-free", "Iceman", null, "OpenCode Zen", true],
   ["opencode-go/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek", "OpenCode Go"],
   ["freepi/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek", "Freepi"],
   ["kilo/nvidia/nemotron-3.5:free", "Nemotron 3.5", "NVIDIA", "Kilo", true],
@@ -51,15 +55,15 @@ const cases: Case[] = [
   ["moonshot/kimi-k3.1-pro-fast", "Kimi K3.1 Pro Fast", "Moonshot", null],
   ["kimi-k3.1-pro", "Kimi K3.1 Pro", "Moonshot", null],
   ["openrouter/auto", "Auto", null, "OpenRouter"],
-  ["kilo/beam-contributor:free", "Beam Contributor", null, "Kilo", true],
-  ["beam-contributor", "Beam Contributor", null, null],
+  ["kilo/beam-contributor:free", "Beam Contributor", "Reflection AI", "Kilo", true],
+  ["beam-contributor", "Beam Contributor", "Reflection AI", null],
   ["composer-2", "Composer 2", null, null],
   ["anthropic/claude-opus-5-5", "Claude Opus 5.5", "Anthropic", null],
   ["mystery", "Mystery", null, null],
   ["vercel-ai-gateway/openai/gpt-6.1-sol", "GPT 6.1 Sol", "OpenAI", "Vercel"],
   ["blockrun/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek", "BlockRun"],
   ["default", "Default", null, null],
-  ["subq-savant-1.4-free", "Subq Savant 1.4", null, null, true],
+  ["subq-savant-1.4-free", "SubQ Savant 1.4", "Subquadratic", null, true],
   ["sonnet", "Sonnet", "Anthropic", null],
   ["kilo/x-unknown-maker-7b:free", "X Unknown Maker 7B", null, "Kilo", true],
 ];
@@ -79,6 +83,7 @@ it("keeps the raw id for an id with a space in it", () => {
     name: "Claude Opus 5.6",
     maker: null,
     service: null,
+    mark: null,
     free: false,
     date: null,
     raw: "Claude Opus 5.6",
@@ -89,4 +94,9 @@ it("never puts a free flag into the name", () => {
   for (const id of ["kilo/a:free", "x-free", "iceman-free", "y_free"]) {
     expect(modelIdentity(id).name).not.toMatch(/free/i);
   }
+});
+
+it("shows the service's logo when nobody has said who made the model", () => {
+  expect(modelIdentity("opencode-go/iceman-contributor").mark?.id).toBe("opencode-go");
+  expect(modelIdentity("opencode-go/beam-contributor").mark?.id).toBe("reflection");
 });
