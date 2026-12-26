@@ -11,6 +11,7 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
+import { Switch } from "@/components/ui/switch";
 import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
