@@ -10,6 +10,7 @@ import {
   parseGradleDaemonStatus,
   stopBuildDaemons,
 } from "../src/process/build-daemons";
+import type { ProcessRow } from "../src/process/inside";
 import { setPlatform } from "./helpers";
 
 const row = (pid: number, commandLine: string | null, ppid = 1): ProcessRow => ({
