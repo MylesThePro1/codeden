@@ -1,5 +1,7 @@
 import {
+  FREECODE_DEFAULT_MODEL,
   FREEPI_SUBPROVIDER,
+  freecodeStartPrompt,
   freeModelBlockReason,
   freeModels,
   type ModelInfo,
@@ -11,12 +13,16 @@ import {
   serviceKey,
   withTurnedOff,
 } from "@codeden/contracts";
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
 import { BrandMark } from "@/components/common/bits";
 import { InfoHint } from "@/components/common/info-hint";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useUsageReport } from "@/components/usage/api";
 import { localToday, tokens } from "@/components/usage/format";
+import { copyWithFeedback } from "@/lib/copy";
 import { modelIdentity } from "@/lib/model-names";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -35,6 +41,8 @@ interface FreeAgent {
   perChat?: boolean;
   /** Usage counts it on its own. */
   usage?: boolean;
+  /** Text a button copies for the user to send in the agent's own app (freecode: its start message). */
+  copyPrompt?: string;
 }
 
 const AGENTS: readonly FreeAgent[] = [
@@ -45,6 +53,7 @@ const AGENTS: readonly FreeAgent[] = [
     connect: "Open freecode and start a chat that listens to CodeDen.",
     perChat: true,
     usage: true,
+    copyPrompt: freecodeStartPrompt(FREECODE_DEFAULT_MODEL),
   },
   {
     id: FREEPI_SUBPROVIDER,
@@ -117,6 +126,26 @@ function parallelText(agent: FreeAgent, models: readonly ModelInfo[]): string {
   return "No limit of its own";
 }
 
+/** A short button that copies text to the clipboard and confirms with a tick. */
+function CopyPromptButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      data-testid="copy-start-prompt"
+      onClick={() =>
+        void copyWithFeedback(text, "Prompt copied. Send it in the freecode chat.").then((ok) =>
+          setCopied(ok),
+        )
+      }
+    >
+      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+      {copied ? "Copied" : "Copy prompt"}
+    </Button>
+  );
+}
+
 function FreeAgentRow({
   agent,
   provider,
@@ -168,9 +197,10 @@ function FreeAgentRow({
           </span>
         </div>
         {!connected && !checking && (
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span>{agent.connect}</span>
             {steps && <InfoHint label={`Connect ${agent.name}`}>{steps}</InfoHint>}
+            {agent.copyPrompt && <CopyPromptButton text={agent.copyPrompt} />}
           </div>
         )}
         {providerOff && agent.service && (
