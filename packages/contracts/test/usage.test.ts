@@ -17,6 +17,7 @@ const totals = {
   reasoningTokens: 5,
   costUsd: 0.12,
   estimatedCostUsd: 0,
+  notionalCostUsd: 0,
   unpricedTurns: 0,
   turns: 1,
   sessions: 1,
@@ -28,6 +29,7 @@ describe("usage contracts", () => {
     expect(UsageSettings.parse({})).toEqual({
       prices: [],
       budgets: [],
+      costsDisplayOnly: false,
       rateLimitWarnPercent: 85,
       timezone: null,
     });

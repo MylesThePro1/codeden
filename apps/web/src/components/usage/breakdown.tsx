@@ -1,5 +1,5 @@
 import type { UsageDimension, UsageReport } from "@codeden/contracts";
-import { BrandMark } from "@/components/common/bits";
+import { BrandMark, ProviderMark } from "@/components/common/bits";
 import {
   Table,
   TableBody,
@@ -87,6 +87,9 @@ export function BreakdownTable({
               <TableCell className="max-w-72 py-2">
                 <span className="flex items-center gap-2">
                   <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} />
+                  {dimension === "provider" && s.key !== "__other" && (
+                    <ProviderMark provider={s.key} className="size-3.5 text-[8px]" />
+                  )}
                   {identity?.maker && (
                     <BrandMark
                       brand={identity.maker.id}

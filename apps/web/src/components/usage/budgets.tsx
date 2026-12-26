@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useBudgets, useSaveUsageSettings, useUsageSettings } from "./api";
@@ -141,6 +142,27 @@ export function BudgetsPanel() {
         Crossing the alert level or the limit puts an item in your inbox and sends a notification.
         Factory limits enforce the same figures.
       </p>
+      <label className="mt-3 flex items-start gap-2 text-xs" htmlFor="costs-display-only">
+        <Switch
+          id="costs-display-only"
+          checked={current?.costsDisplayOnly ?? false}
+          disabled={!current || save.isPending}
+          onCheckedChange={(on) =>
+            current &&
+            persist(
+              { ...current, costsDisplayOnly: on },
+              on ? "Costs are display only" : "Costs count towards limits",
+            )
+          }
+        />
+        <span>
+          Costs are display only
+          <span className="block text-2xs text-muted-foreground">
+            For setups where nothing bills per token. No figure in USD reaches a budget or a factory
+            limit; token limits still count.
+          </span>
+        </span>
+      </label>
       {budgets.data && list.length === 0 && !adding && (
         <p className="py-4 text-xs text-muted-foreground">No budgets yet.</p>
       )}

@@ -9,6 +9,7 @@ import type {
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
+import { findFreePrice } from "./free-prices";
 import { costOf, findPrice } from "./prices";
 
 /** The session a subagent ran in: its provider, and the model its runs use unless they say. */
@@ -46,7 +47,11 @@ export function priceSubagent(
       cacheWriteTokens: u.cacheWriteTokens,
       reasoningTokens: u.reasoningTokens ?? 0,
     };
-    const { unpriced: _part, ...cost } = costOf(
+    const {
+      unpriced: _part,
+      notionalUsd: _shown,
+      ...cost
+    } = costOf(
       {
         ...u,
         provider: session.provider,
@@ -55,7 +60,9 @@ export function priceSubagent(
       },
       overrides,
     );
-    const label = findPrice(session.provider, model, overrides)?.label;
+    const label = (
+      findPrice(session.provider, model, overrides) ?? findFreePrice(session.provider, model)
+    )?.label;
     return { model, ...(label ? { label } : {}), ...tokens, ...cost };
   });
   const costUsd = models.reduce((sum, m) => sum + m.costUsd, 0);

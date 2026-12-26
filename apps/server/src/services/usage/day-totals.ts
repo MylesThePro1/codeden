@@ -1,4 +1,4 @@
-import type { PricedRow } from "./aggregate";
+import { countedUsd, type PricedRow } from "./aggregate";
 
 /** USD spent on one local day, by project (null: work of no project). */
 type DaySpend = ReadonlyMap<string | null, number>;
@@ -56,7 +56,7 @@ export class DayTotals {
     if (known) return known;
     const spend = new Map<string | null, number>();
     for (const r of this.read(day)) {
-      spend.set(r.projectId, (spend.get(r.projectId) ?? 0) + r.costUsd);
+      spend.set(r.projectId, (spend.get(r.projectId) ?? 0) + countedUsd(r));
     }
     if (day < today) {
       if (this.past.size >= KEPT_DAYS) this.past.delete(this.past.keys().next().value as string);

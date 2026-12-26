@@ -138,6 +138,8 @@ export function BrandMark({
         <BrandLogo brand={brand} className="size-full" />
       </LogoTile>
     );
+  // A service that is also a provider (Freepi, DeepAI Code) has its logo there.
+  if (providerLogo(brand)) return <ProviderMark provider={brand} className={className} />;
   return <Monogram id={brand} letter={label.charAt(0)} className={className} />;
 }
 

@@ -1,4 +1,5 @@
 import type { CostSource, ModelPrice, SubagentModelUsage, TokenCounts } from "@codeden/contracts";
+import { findFreePrice } from "./free-prices";
 
 const ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing";
 const OPENAI = "https://developers.openai.com/api/docs/pricing";
@@ -264,6 +265,8 @@ export interface CostRow extends PricedTokens {
 export interface Cost {
   costUsd: number;
   costSource: CostSource;
+  /** Part of `costUsd` that is only shown, as nobody pays it: free models at list price. */
+  notionalUsd: number;
   /** Some of the tokens have no price and no reported cost, so `costUsd` leaves them out. */
   unpriced: boolean;
 }
@@ -275,12 +278,31 @@ export interface Cost {
  */
 export function costOf(row: CostRow, overrides: ModelPrice[] = []): Cost {
   if (row.uncosted?.length) return costOfParts(row, row.uncosted, overrides);
-  if (row.reportedCostUsd !== null)
-    return { costUsd: row.reportedCostUsd, costSource: "reported", unpriced: false };
-  const price = findPrice(row.provider, row.model, overrides);
-  if (price) return { costUsd: priceTokens(row, price), costSource: "estimated", unpriced: false };
   const used = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
-  return { costUsd: 0, costSource: "unpriced", unpriced: used > 0 };
+  // Some services report $0 for a free model's work.
+  const free = !row.reportedCostUsd && used > 0 ? findFreePrice(row.provider, row.model) : null;
+  if (row.reportedCostUsd !== null && !free)
+    return {
+      costUsd: row.reportedCostUsd,
+      costSource: "reported",
+      notionalUsd: 0,
+      unpriced: false,
+    };
+  const listed = findPrice(row.provider, row.model, overrides);
+  const price =
+    row.reportedCostUsd === null || (listed && overrides.includes(listed)) ? listed : null;
+  if (price)
+    return {
+      costUsd: priceTokens(row, price),
+      costSource: "estimated",
+      notionalUsd: 0,
+      unpriced: false,
+    };
+  if (free) {
+    const usd = priceTokens(row, free);
+    return { costUsd: usd, costSource: "estimated", notionalUsd: usd, unpriced: false };
+  }
+  return { costUsd: 0, costSource: "unpriced", notionalUsd: 0, unpriced: used > 0 };
 }
 
 function costOfParts(row: CostRow, uncosted: SubagentModelUsage[], overrides: ModelPrice[]): Cost {
@@ -316,6 +338,7 @@ function costOfParts(row: CostRow, uncosted: SubagentModelUsage[], overrides: Mo
   return {
     costUsd: usd9(parts.reduce((sum, p) => sum + p.costUsd, 0)),
     costSource: parts.every((p) => p.costSource === "unpriced") ? "unpriced" : "estimated",
+    notionalUsd: usd9(parts.reduce((sum, p) => sum + p.notionalUsd, 0)),
     unpriced: parts.some((p) => p.unpriced),
   };
 }

@@ -44,7 +44,8 @@ export function UsageTotals({ report }: { report: UsageReport }) {
   const t = report.totals;
   const p = report.previousTotals;
   const estimated = t.estimatedCostUsd > 0;
-  const apiEquivalent = isApiEquivalent(report.billing);
+  const hasFree = t.notionalCostUsd > 0;
+  const apiEquivalent = isApiEquivalent(report.billing) || hasFree;
   const perDay = t.costUsd / Math.max(1, report.days.length);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -56,9 +57,9 @@ export function UsageTotals({ report }: { report: UsageReport }) {
             {apiEquivalent && (
               <span
                 className="rounded border border-border px-1 text-3xs"
-                title="You use a subscription login: this is what the same work would cost on API credits, not your bill."
+                title="What the same work would cost on API credits, not your bill: you use a subscription login or free models."
               >
-                subscription
+                not a bill
               </span>
             )}
           </>
@@ -66,9 +67,11 @@ export function UsageTotals({ report }: { report: UsageReport }) {
         value={money(t.costUsd, estimated)}
         delta={trend(t.costUsd, p.costUsd)}
         sub={
-          estimated
-            ? `${money(perDay)}/day · ${money(t.estimatedCostUsd)} estimated`
-            : `${money(perDay)} a day on average`
+          hasFree
+            ? `${money(perDay)}/day · ${money(t.notionalCostUsd)} on free models`
+            : estimated
+              ? `${money(perDay)}/day · ${money(t.estimatedCostUsd)} estimated`
+              : `${money(perDay)} a day on average`
         }
       />
       <Tile

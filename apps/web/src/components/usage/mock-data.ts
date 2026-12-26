@@ -59,6 +59,7 @@ function totals(cost: number): UsageTotals {
     reasoningTokens: Math.round(cost * 6_000),
     costUsd: cost,
     estimatedCostUsd: cost * 0.2,
+    notionalCostUsd: 0,
     unpricedTurns: 0,
     turns: Math.round(cost * 3),
     sessions: Math.round(cost / 2),
@@ -135,7 +136,13 @@ export function mockReport(q: UsageQuery): UsageReport {
   };
 }
 
-let settings: UsageSettings = { prices: [], budgets: [], rateLimitWarnPercent: 85, timezone: null };
+let settings: UsageSettings = {
+  prices: [],
+  budgets: [],
+  rateLimitWarnPercent: 85,
+  costsDisplayOnly: false,
+  timezone: null,
+};
 
 export const mockUsageApi: UsageApi = {
   report: async (q) => mockReport(q),
