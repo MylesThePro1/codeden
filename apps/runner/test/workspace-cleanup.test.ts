@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, toNamespacedPath } from "node:path";
 import type { ProjectCleanup } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
@@ -7,7 +7,7 @@ import { classifyIgnored, disposable as disposableEntry } from "../src/workspace
 import { freeWorkspace, removeWithLeftovers } from "../src/workspace/leftover-processes";
 import { checkExpected, inspectWorkspace, recoverCheckout } from "../src/workspace/recovery";
 import { removeWorkspace } from "../src/workspace/removal";
-import { emptyTrash } from "../src/workspace/trash";
+import { emptyTrash, trashDir } from "../src/workspace/trash";
 import { prepareWorkspace } from "../src/workspace/worktree";
 import { makeRepo, removeDir, sh, tempDir, write } from "./helpers";
 
@@ -202,6 +202,62 @@ describe("ignored files before removal", () => {
     expect(result.blocker).not.toContain("node_modules");
     expect(result.blockerCode).toBe("ignored_files");
   });
+
+  it("releases an ignored lockfile only beside a tracked one of another package manager", async () => {
+    const { repo, home, ctx } = setup(undefined, "bun.lock\n");
+    write(repo, "package-lock.json", "{}\n");
+    write(repo, "tool/package.json", "{}\n");
+    sh(repo, "add", "-A");
+    sh(repo, "commit", "-q", "-m", "npm project");
+    const wt = await prepareWorkspace(prepare("sess-lock", repo), ctx);
+    write(wt.cwd, "bun.lock", "{}");
+    expect((await classifyIgnored(wt.cwd, [])).known).toEqual(["bun.lock"]);
+    const free = await inspectWorkspace(inspect(repo, wt.cwd, wt.branch), home);
+    expect(free.blocker).toBeNull();
+
+    // No tracked lockfile in this folder: it may be the only record of the versions in use.
+    write(wt.cwd, "tool/bun.lock", "{}");
+    expect((await classifyIgnored(wt.cwd, [])).unknown).toEqual(["tool/bun.lock"]);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "saves and removes a worktree holding files with Windows reserved names, losing no other",
+    async () => {
+      const { repo, home, ctx } = setup();
+      const wt = await prepareWorkspace(prepare("sess-nul", repo), ctx);
+      write(wt.cwd, "draft.txt", "keep me\n");
+      write(wt.cwd, "null.txt", "keep me too\n");
+      for (const name of ["nul", "README-dir/aux"]) {
+        mkdirSync(dirname(join(wt.cwd, name)), { recursive: true });
+        writeFileSync(toNamespacedPath(join(wt.cwd, name)), "stray output\n");
+      }
+
+      const saved = await inspectWorkspace(
+        inspect(repo, wt.cwd, wt.branch, { reserve: "save" }),
+        home,
+      );
+      expect(saved.blocker).toBeNull();
+      expect(saved.releaseReason).toContain("nul");
+      expect(saved.releaseReason).toContain("README-dir/aux");
+      const tree = saved.recovery?.tree ?? "";
+      expect(sh(repo, "ls-tree", "-r", "--name-only", tree).trim().split(/\r?\n/)).toEqual([
+        ".gitignore",
+        "README.md",
+        "draft.txt",
+        "null.txt",
+      ]);
+
+      const removed = await removeWith(
+        remove(repo, wt.cwd, { expected: saved.recovery }),
+        home,
+        [],
+      );
+      expect(removed.removed).toBe(true);
+      await emptyTrash(home);
+      expect(existsSync(wt.cwd)).toBe(false);
+      expect(readdirSync(trashDir(home))).toEqual([]);
+    },
+  );
 
   it("only treats a whole ignored build folder as disposable, never a file inside a tracked one", async () => {
     const { repo, home, ctx } = setup(undefined, "build/\ndist/\n");

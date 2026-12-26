@@ -377,7 +377,11 @@ export class RunnerClient {
             new RunnerCommandError(
               "timeout",
               `Runner command ${command.name} timed out (${sendTimeoutDetail({
-                step: pending.progress?.step ?? "waiting",
+                // Only a send waits its turn on the runner and says when it begins; any other
+                // command begins as soon as the runner gets it.
+                step:
+                  pending.progress?.step ??
+                  (command.name === "session.send" ? "waiting" : "running"),
                 elapsedMs: elapsed,
                 budgetMs: armedMs,
                 ...(pending.progress ? { waitedMs: pending.progress.waitedMs } : {}),
