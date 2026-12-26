@@ -84,7 +84,7 @@ const AGENTS: readonly FreeAgent[] = [
 ];
 
 /** The agent's free models, as its provider lists them now. */
-export function freeAgentModels(
+function freeAgentModels(
   agent: Pick<FreeAgent, "service">,
   provider: ProviderInfo | undefined,
 ): ModelInfo[] {
