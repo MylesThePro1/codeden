@@ -17,6 +17,8 @@ export interface PiApprovalDeps {
   ctx: ItemCtx | undefined;
   /** The project's `pre_tool` hooks. */
   preTool?: PreToolGate;
+  /** Ends a running hook when the turn is interrupted. */
+  signal?: AbortSignal;
   /** Tells the user about a hook that could not answer. */
   warn?: (message: string) => void;
 }
@@ -39,9 +41,12 @@ export async function decideToolCall(
   let decision = deps.policy.decide(state);
   // Hooks only ever add a refusal, and run no command for a call that is already refused.
   if (deps.preTool && decision.kind !== "deny" && deps.policy.level !== "read_only") {
-    const verdict = await deps.preTool({ toolName: call.toolName, input: call.input });
+    const verdict = await deps.preTool({ toolName: call.toolName, input: call.input }, deps.signal);
     for (const message of verdict.warnings) deps.warn?.(message);
-    if (verdict.blocked) decision = { kind: "deny", message: verdict.blocked };
+    // Decided again: the permission level may have been tightened while a hook ran.
+    decision = verdict.blocked
+      ? { kind: "deny", message: verdict.blocked }
+      : deps.policy.decide(state);
   }
   const item = approvalItem(state, decision, deps, `tool-${call.toolCallId}`);
   if (decision.kind === "allow") {

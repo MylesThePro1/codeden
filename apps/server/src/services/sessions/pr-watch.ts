@@ -374,12 +374,13 @@ export class PrWatchService {
       ...(stops ? { stopped: true } : {}),
       ...(conflictOpen !== undefined ? { conflictOpen } : {}),
     };
-    // Recorded first, so a repeated event or a restart can't wake the same transition twice.
-    if (pr.headSha) next.head = pr.headSha;
+    const seenHead = pr.headSha ?? record.head;
+    if (seenHead) next.head = seenHead;
     if (record.head === next.head) {
       if (record.wakes) next.wakes = record.wakes;
       if (record.capped) next.capped = true;
     }
+    // Recorded first, so a repeated event or a restart can't wake the same transition twice.
     // Recorded for every session the watch applies to, deliverable now or not: a queued or
     // starting session keeps its transitions (and its terminal stop) instead of losing them.
     this.deps.repo.setStartMeta(found.session.id, (m) => withRecord(m, pr.number, next));

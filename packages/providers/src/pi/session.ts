@@ -234,11 +234,16 @@ export class PiSession implements ProviderSession {
   }
 
   /** `abort`: Pi ends the run and answers once it is idle. A Stop that never settles ends the turn. */
+  /** Ends the `pre_tool` hooks still running for an interrupted turn. */
+  private preToolAbort = new AbortController();
+
   async interrupt(): Promise<void> {
     const turnId = this.mapper.currentTurnId;
     if (!turnId) return;
     this.interrupted = true;
     this.broker.cancelAll();
+    this.preToolAbort.abort();
+    this.preToolAbort = new AbortController();
     const rpc = this.process.current;
     if (!rpc) {
       this.mapper.endTurn({ type: "interrupted", reason: "user" });
@@ -395,7 +400,9 @@ export class PiSession implements ProviderSession {
       ctx: this.mapper.currentTurnId
         ? { threadId: this.mapper.threadId, turnId: this.mapper.currentTurnId }
         : undefined,
-      ...(this.config.preTool ? { preTool: this.config.preTool } : {}),
+      ...(this.config.preTool
+        ? { preTool: this.config.preTool, signal: this.preToolAbort.signal }
+        : {}),
       warn: (message) => this.mapper.notice("warning", PRE_TOOL_HOOK_NOTICE, message),
     });
     if (!reply) return; // A fire-and-forget call expects nothing back.

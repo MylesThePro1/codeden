@@ -78,7 +78,13 @@ export class SessionLoops {
     const at = this.now().toISOString();
     const loop = { prompt, intervalMin, maxRuns, runs: 0, startedAt: at, nextRunAt: at };
     this.save(sessionId, loop);
-    await this.run(sessionId, loop);
+    try {
+      await this.run(sessionId, loop);
+    } catch (error) {
+      // The caller is told it failed, so nothing may keep repeating behind it.
+      this.save(sessionId, undefined);
+      throw error;
+    }
     return this.get(sessionId) ?? loop;
   }
 
@@ -211,7 +217,7 @@ export class SessionLoops {
         threadId,
         turnId: turn.id,
         item: {
-          id: `loop-end-${turn.id}`,
+          id: `loop-end-${turn.id}-${this.now().getTime().toString(36)}`,
           kind: "notice",
           status: "completed",
           level: "info",

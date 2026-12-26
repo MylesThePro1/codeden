@@ -46,7 +46,9 @@ export function policyHook(
     // hook that lets a call through never skips its approval.
     const denied =
       policy.denial(name, toolInput, shell.dir) ??
-      (await projectHooks?.(name, toolInput, options?.signal));
+      (await projectHooks?.(name, toolInput, options?.signal)) ??
+      // Again: the permission level may have been tightened while a hook ran.
+      (projectHooks && policy.denial(name, toolInput, shell.dir));
     if (denied) {
       return {
         hookSpecificOutput: {
