@@ -8,6 +8,7 @@ import {
   Bot,
   Cpu,
   Gamepad2,
+  Gift,
   GitPullRequest,
   Hammer,
   HardDrive,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { SectionLabel } from "@/components/common/bits";
+import { FreeAgentsSettings } from "@/components/settings/free-agents";
 import { prefetchSection } from "@/components/settings/prefetch";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
 import { AppearanceSettings } from "@/components/settings/sections-appearance";
@@ -151,6 +153,12 @@ const GROUPS: { label: string; sections: Section[] }[] = [
         labelKey: "settings.section.providers",
         icon: Bot,
         render: () => <ProviderSettings />,
+      },
+      {
+        id: "free-agents",
+        labelKey: "settings.section.freeAgents",
+        icon: Gift,
+        render: () => <FreeAgentsSettings />,
       },
       {
         id: "autonomy",

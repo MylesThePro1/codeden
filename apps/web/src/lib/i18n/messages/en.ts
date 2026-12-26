@@ -71,6 +71,7 @@ export const en = {
   "settings.section.game": "Game toolchain",
   "settings.section.storage": "Storage & runners",
   "settings.section.providers": "Providers",
+  "settings.section.freeAgents": "Free agents",
   "settings.section.autonomy": "Autonomy",
   "settings.section.github": "GitHub",
   "settings.section.voice": "Voice",

@@ -73,6 +73,7 @@ export const ptBR: Partial<Messages> = {
   "settings.section.hardware": "Hardware",
   "settings.section.storage": "Armazenamento e runners",
   "settings.section.providers": "Provedores",
+  "settings.section.freeAgents": "Agentes gratuitos",
   "settings.section.autonomy": "Autonomia",
   "settings.section.github": "GitHub",
   "settings.section.voice": "Voz",

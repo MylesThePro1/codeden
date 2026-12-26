@@ -3,6 +3,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
   adaptiveStartBudgetMs,
+  ignoringTurnedOff,
   type McpServerConfig,
   type Project,
   projectBlocksTraining,
@@ -1092,9 +1093,20 @@ export class SessionLauncher {
     if (!provider) return session;
     let current = session;
     const project = this.projectOf(session);
+    // Turning a source off stops new work on it; a session that already worked there stays.
+    const keepsSource = this.deps.repo.turnCount(session.id) > 0;
+    const own = findModel(provider, session.model)?.id;
+    const catalog = runner.providers().map((p) =>
+      keepsSource && p.id === session.provider
+        ? {
+            ...p,
+            models: p.models.map((m) => (m.id === own ? ignoringTurnedOff(m) : m)),
+          }
+        : p,
+    );
     const targetOf = (s: Session) =>
       freeSessionTarget(
-        runner.providers(),
+        catalog,
         { provider: s.provider, model: s.model, effort: s.effort },
         {
           allow: (p, m) =>
@@ -1132,7 +1144,9 @@ export class SessionLauncher {
         throw new ServiceError(400, "unknown_model", resolved.message);
       }
     }
-    if (provider.models.length === 0) return current;
+    // An empty list that was really read has no free model: move or wait. One nobody vouches for
+    // can't be judged.
+    if (provider.models.length === 0 && !provider.modelsChecked) return current;
     const target = targetOf(current);
     if ("blocked" in target) {
       // The start queues and retries this (never fails); the message is its waiting reason.

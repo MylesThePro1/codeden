@@ -18,6 +18,7 @@ import {
   type Session,
   type StartSessionRequest,
   type StartSessionResponse,
+  withTurnedOff,
 } from "@codeden/contracts";
 import { vi } from "vitest";
 import { type Database, openDatabase } from "../../src/db/client";
@@ -318,17 +319,20 @@ export function createFactoryEnv(
   env.sessions = sessions;
   const runner = {
     providers: () =>
-      env.providers.map(
-        (id) =>
-          ({
-            id,
-            displayName: id,
-            models: env.models[id] ?? [],
-            capabilities: {
-              modelSpeed: env.models[id]?.some((m) => m.speeds?.length),
-              ...env.capabilities[id],
-            },
-          }) as ProviderInfo,
+      withTurnedOff(
+        env.providers.map(
+          (id) =>
+            ({
+              id,
+              displayName: id,
+              models: env.models[id] ?? [],
+              capabilities: {
+                modelSpeed: env.models[id]?.some((m) => m.speeds?.length),
+                ...env.capabilities[id],
+              },
+            }) as ProviderInfo,
+        ),
+        settings.get().providers,
       ),
     isConnected: () => true,
     // Provider detection: installed and signed in unless a test says otherwise.
