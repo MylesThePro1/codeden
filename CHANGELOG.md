@@ -6,6 +6,19 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.17.0] - 2026-12-26
+
+### Added
+
+- **Switch between your factories in the Den.** Beside the stop and the cog you now choose which factory the Den shows, or all of them, and see how each one is doing. The world, the settings, what you ask for and **Stop** are then about that one. You can also type "switch to" and its name.
+- **Start a new project from the Den.** **New project** in the same menu sets one up with you, and the Den goes to its factory as soon as it is on.
+
+### Fixed
+
+- **Drafts and code read well in the Den.** What the orchestrator writes as a document, such as a draft of your vision, showed its raw Markdown marks. It now stands in a block of its own, with its title, that you can open and copy, in all four worlds. Lists whose lines wrap are lists again too.
+- **The Den's settings say whose they are.** With several factories the panel could show another one than you had just set up, without telling you. It now names the factory, marks the one you chose, and opens on the newest one that runs.
+- **The desktop app gives a slow computer time to start.** It waited one minute for its server and then gave up, which the first start after installing or updating could take, most of all the Intel version on an Apple silicon Mac. It now waits three minutes.
+
 ## [0.16.0] - 2026-12-26
 
 ### Added
