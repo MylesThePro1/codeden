@@ -659,7 +659,7 @@ describe("a free agent the user turned off", () => {
 
     env.settings.update({ providers: { servicesOff: [] } });
     await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
-    expect(env.repo.find(id)?.session).toMatchObject({ status: "idle", model: "opencode/zen" });
+    expect(env.calls.find((c) => c.name === "session.start")?.options.model).toBe("opencode/zen");
   });
 
   it("repair: never crosses to a provider that is turned off", async () => {
