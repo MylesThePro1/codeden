@@ -94,6 +94,7 @@ import { HooksLoop } from "./sessions/hooks-loop";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
+import { SessionLoops } from "./sessions/loop";
 import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
@@ -355,6 +356,8 @@ export interface AppServices {
   hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
+  /** Repeating prompts (`/loop`). */
+  loops: SessionLoops;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
   backgrounds: BackgroundCommands;
   /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
@@ -477,7 +480,9 @@ export function createServices(opts: ServicesOptions): AppServices {
     undefined,
     () => resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
   );
+  const workflowSkillsHome = () => (opts.settings.get().workflowSkills.enabled ? userHome : null);
   const agentConfig = new AgentConfigService({
+    workflowSkillsHome,
     home: userHome,
     projects,
     repo: sessionRepo,
@@ -490,6 +495,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
   });
   const launcher = new SessionLauncher({
+    workflowSkillsHome,
     decisions,
     allocated: (path) => {
       meter.invalidate(path);
@@ -589,6 +595,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions = new SessionService({
+    workflowSkillsHome,
     repo: sessionRepo,
     store: opts.store,
     projects,
@@ -811,7 +818,33 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.localTts,
     log: opts.log,
   });
+  const loops: SessionLoops = new SessionLoops({
+    db: opts.db,
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    provider: (session) =>
+      runners
+        .forSession(session.id)
+        .providers()
+        .find((p) => p.id === session.provider),
+    globalStop: () => opts.settings.get().factory.killSwitch,
+    send: (id, input) => sessions.send(id, { input, whenBusy: "reject" }, "codeden"),
+    hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    dropQueued: (id, text) => sessions.dropQueuedText(id, "codeden", text),
+    overBudget: (session) => factoryOverBudget(session),
+    checksRunning: (id) => checksLoop.isRunning(id),
+    now: opts.automations?.now,
+    log: opts.log,
+  });
   const automations = new AutomationService({
+    loops,
     db: opts.db,
     store: opts.store,
     settings: opts.settings,
@@ -977,6 +1010,20 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  // A factory session's goal stops with the project's daily factory budget (#85):
+  // the same spend and limits the factory loop pauses on.
+  const factoryOverBudget = async (session: Session) => {
+    if (!session.projectId || !isFactorySession(session)) return null;
+    let project: Project;
+    try {
+      project = projects.get(session.projectId);
+    } catch {
+      return null;
+    }
+    if (!project.factoryLimits) return null;
+    const status = await factory.status(session.projectId);
+    return budgetExceeded(status.spendToday, project.factoryLimits);
+  };
   const goalLoop = new GoalLoop({
     db: opts.db,
     store: opts.store,
@@ -995,20 +1042,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
     // Verify waits for the checks loop's fresh run instead of judging the previous one.
     checksRunning: (id) => checksLoop.isRunning(id),
-    // A factory session's goal stops with the project's daily factory budget (#85):
-    // the same spend and limits the factory loop pauses on.
-    factoryOverBudget: async (session) => {
-      if (!session.projectId || !isFactorySession(session)) return null;
-      let project: Project;
-      try {
-        project = projects.get(session.projectId);
-      } catch {
-        return null;
-      }
-      if (!project.factoryLimits) return null;
-      const status = await factory.status(session.projectId);
-      return budgetExceeded(status.spendToday, project.factoryLimits);
-    },
+    factoryOverBudget,
     log: opts.log,
   });
   const factorySetup = new FactorySetupService({
@@ -1242,6 +1276,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     prWatch: new PrWatchService({
       store: opts.store,
       repo: sessionRepo,
+      inbox,
+      killed: (id) => opts.settings.get().factory.killSwitch || projects.get(id).killSwitch,
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       trustedAuthors,
       log: opts.log,
@@ -1253,6 +1289,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     buildLanes,
     hooksLoop,
     goalLoop,
+    loops,
     backgrounds,
     delegate,
     autoRetry: new AutoRetry({

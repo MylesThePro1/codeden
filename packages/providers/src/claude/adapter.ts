@@ -8,6 +8,7 @@ import type {
 import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 import {
   type ForkConversationOptions,
+  type PreToolGate,
   type ProviderAdapter,
   type ProviderSession,
   type RefreshModelsOptions,
@@ -49,6 +50,7 @@ const capabilities: ProviderCapabilities = {
   skillDirs: [".claude/skills"],
   // CodeDen's policy gates every tool call, so a change applies from the next one.
   liveAutonomy: true,
+  preToolHooks: true,
   readOnly: true,
   compact: true,
   // A root turn's end records its fork point, so a conversation can be rewound through it.
@@ -182,7 +184,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     return this.refreshing;
   }
 
-  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
+  async openSession(
+    opts: SessionOptions,
+    processes?: AgentProcesses,
+    ctx?: { preTool?: PreToolGate },
+  ): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("Claude Code is not installed (no `claude` on PATH)");
@@ -191,6 +197,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       executable,
       query,
       ...(processes ? { processes } : {}),
+      ...(ctx?.preTool ? { preTool: ctx.preTool } : {}),
       ...(getSubagentMessages ? { getSubagentMessages } : {}),
       // Every session start reports the list of the `claude` it runs: the cheapest refresh.
       onModels: (models) => {

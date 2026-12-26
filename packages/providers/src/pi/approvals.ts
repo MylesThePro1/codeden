@@ -1,5 +1,6 @@
 import { approvalItem } from "../acp/approvals";
 import type { AcpPolicy } from "../acp/policy";
+import type { PreToolGate } from "../adapter";
 import type { ApprovalBroker, ItemCtx } from "../approvals";
 import type { PiApprovalAnswer } from "./extension";
 import { mcpTarget, type PiToolCall, toolStateOf } from "./items";
@@ -14,6 +15,12 @@ export interface PiApprovalDeps {
   trustedServers: readonly string[];
   /** The turn the call belongs to; absent means nothing can wait for an answer. */
   ctx: ItemCtx | undefined;
+  /** The project's `pre_tool` hooks. */
+  preTool?: PreToolGate;
+  /** Ends a running hook when the turn is interrupted. */
+  signal?: AbortSignal;
+  /** Tells the user about a hook that could not answer. */
+  warn?: (message: string) => void;
 }
 
 const ALLOW: PiApprovalAnswer = { decision: "allow_once" };
@@ -31,7 +38,16 @@ export async function decideToolCall(
   deps: PiApprovalDeps,
 ): Promise<PiApprovalAnswer> {
   const state = toolStateOf(call, deps.mcpServers);
-  const decision = deps.policy.decide(state);
+  let decision = deps.policy.decide(state);
+  // Hooks only ever add a refusal, and run no command for a call that is already refused.
+  if (deps.preTool && decision.kind !== "deny" && deps.policy.level !== "read_only") {
+    const verdict = await deps.preTool({ toolName: call.toolName, input: call.input }, deps.signal);
+    for (const message of verdict.warnings) deps.warn?.(message);
+    // Decided again: the permission level may have been tightened while a hook ran.
+    decision = verdict.blocked
+      ? { kind: "deny", message: verdict.blocked }
+      : deps.policy.decide(state);
+  }
   const item = approvalItem(state, decision, deps, `tool-${call.toolCallId}`);
   if (decision.kind === "allow") {
     if (deps.ctx && !isTrustedCall(call, deps)) {

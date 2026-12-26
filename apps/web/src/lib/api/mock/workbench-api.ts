@@ -100,6 +100,9 @@ type WorkbenchApi = Pick<
   | "listFiles"
   | "readFile"
   | "searchMentions"
+  | "getLoop"
+  | "startLoop"
+  | "stopLoop"
   | "listSlashCommands"
   | "searchProjectMentions"
   | "listProjectSlashCommands"
@@ -898,6 +901,9 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       return delay({ path, content, sizeBytes: content.length, binary: false, truncated: false });
     },
     searchMentions: (_sessionId, query) => delay(mentionHits(query), 40),
+    getLoop: () => delay(null, 20),
+    startLoop: () => delay(undefined, 20),
+    stopLoop: () => delay(undefined, 20),
     listSlashCommands: () => delay(slashCommands, 20),
     searchProjectMentions: (_projectId, query) => delay(mentionHits(query), 40),
     listProjectSlashCommands: () => delay(slashCommands, 20),

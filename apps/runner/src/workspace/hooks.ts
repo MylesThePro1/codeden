@@ -1,9 +1,14 @@
 import { existsSync } from "node:fs";
 import {
   HOOK_OUTPUT_LIMIT,
+  hookMatches,
+  hookTimeoutMs,
+  type ProjectHook,
   type RunnerCommandOf,
   type RunnerCommandResult,
+  trimHookOutput,
 } from "@codeden/contracts";
+import type { PreToolGate } from "@codeden/providers";
 import { CommandError } from "../errors";
 import { cwdMissing } from "../git/exec";
 import type { ProcessSupervisor } from "../process/supervisor";
@@ -23,6 +28,8 @@ import type { ProcessSupervisor } from "../process/supervisor";
  */
 export class HookRunner {
   private readonly running = new Map<string, AbortController>();
+  /** `pre_tool` runs: several may wait at once, one per parallel tool call. */
+  private readonly gating = new Map<string, Set<AbortController>>();
 
   constructor(
     private readonly supervisor: ProcessSupervisor,
@@ -67,16 +74,97 @@ export class HookRunner {
     }
   }
 
+  /**
+   * The session's `pre_tool` hooks as a gate its provider asks before a tool call, or undefined
+   * when it has none. Matching hooks run in order until one blocks. Exit 2 blocks; a hook that
+   * can't answer (timeout, start failure, another exit code) blocks only when `required`.
+   * `CODEDEN_PROJECT_DIR` names the project's own folder, so a rule can run a script the agent
+   * can't edit in its worktree.
+   */
+  preToolGate(
+    sessionId: string,
+    cwd: string,
+    hooks: readonly ProjectHook[] = [],
+    ciEnv?: boolean,
+    projectDir?: string,
+  ): PreToolGate | undefined {
+    const preTool = hooks.filter((hook) => hook.event === "pre_tool");
+    if (preTool.length === 0) return undefined;
+    return async (call, signal) => {
+      const warnings: string[] = [];
+      const matching = preTool.filter((hook) => hookMatches(hook, call.toolName));
+      if (matching.length === 0) return { warnings };
+      const input = JSON.stringify({ event: "pre_tool", ...call, cwd, sessionId });
+      const abort = new AbortController();
+      const onAbort = () => abort.abort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) abort.abort();
+      const runs = this.gating.get(sessionId) ?? new Set();
+      this.gating.set(sessionId, runs.add(abort));
+      try {
+        for (const hook of matching) {
+          let stderr = "";
+          let failure: string | undefined;
+          try {
+            const result = await this.supervisor.runShell(hook.command, {
+              cwd,
+              timeoutMs: hookTimeoutMs(hook),
+              env: {
+                ...(ciEnv === false ? {} : { CI: this.env.CI || "true" }),
+                ...(projectDir ? { CODEDEN_PROJECT_DIR: projectDir } : {}),
+              },
+              label: `hook: ${hook.command}`,
+              signal: abort.signal,
+              endTree: true,
+              input,
+              onStderr: (chunk) => {
+                // More than is kept, so the trim still has the start of the reason.
+                stderr = (stderr + chunk).slice(-16 * HOOK_OUTPUT_LIMIT);
+              },
+            });
+            if (result.cancelled) {
+              return { blocked: "The pre_tool hook was cancelled before it answered", warnings };
+            }
+            if (result.timedOut) failure = `timed out after ${hookTimeoutMs(hook) / 1000}s`;
+            else if (result.exitCode === 2) {
+              const reason = trimHookOutput(stderr).output || "no reason given";
+              warnings.push(`pre_tool hook \`${hook.command}\` blocked ${call.toolName}`);
+              return {
+                blocked: `Blocked by pre_tool hook \`${hook.command}\`: ${reason}`,
+                warnings,
+              };
+            } else if (result.exitCode === null) failure = "could not start";
+            else if (result.exitCode !== 0) failure = `failed (exit ${result.exitCode})`;
+          } catch (error) {
+            failure = `could not start: ${error instanceof Error ? error.message : String(error)}`;
+          }
+          if (!failure) continue;
+          const what = `pre_tool hook \`${hook.command}\` ${failure}`;
+          if (hook.required) {
+            warnings.push(`Required ${what}; ${call.toolName} was blocked`);
+            return { blocked: `Blocked: required ${what}`, warnings };
+          }
+          warnings.push(`The ${what}; ${call.toolName} was not blocked by it`);
+        }
+        return { warnings };
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+        runs.delete(abort);
+        if (runs.size === 0) this.gating.delete(sessionId);
+      }
+    };
+  }
+
   /** Whether a hook runs for this session now (idle suspension must not cut under it). */
   isBusy(sessionId: string): boolean {
     return this.running.has(sessionId);
   }
 
-  /** Kill the session's running hook; false when none runs. */
+  /** Kill the session's running hooks; false when none runs. */
   cancel(sessionId: string): boolean {
-    const abort = this.running.get(sessionId);
-    if (!abort) return false;
-    abort.abort();
-    return true;
+    const running = this.running.get(sessionId);
+    const all = [...(this.gating.get(sessionId) ?? []), ...(running ? [running] : [])];
+    for (const abort of all) abort.abort();
+    return all.length > 0;
   }
 }

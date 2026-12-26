@@ -67,8 +67,9 @@ export const MAX_PROJECT_HOOKS = 20;
 
 /**
  * One event-driven project hook (§9.1): a command CodeDen runs in the session's folder when
- * the event happens. This slice runs `post_tool` and `turn_end` only; `pre_tool` and
- * `turn_start` are accepted so a config that names them stays valid, but they do not run yet.
+ * the event happens. `post_tool` and `turn_end` run on every provider; `pre_tool` can block a
+ * call only where the provider has `capabilities.preToolHooks`. `turn_start` is accepted so a
+ * config that names it stays valid, but it does not run yet.
  */
 export const ProjectHook = z
   .object({
@@ -76,12 +77,17 @@ export const ProjectHook = z
     /** Shell command, run in the session's working directory. */
     command: z.string().trim().min(1).max(2000),
     /**
-     * `post_tool` only: run for tool calls whose `toolName` matches exactly
+     * `pre_tool` and `post_tool`: run for tool calls whose `toolName` matches exactly
      * (case-insensitive), e.g. `Edit` or `mcp__codeden__finish`. Absent: every tool call.
      */
     matcher: z.string().trim().min(1).max(100).optional(),
     /** Kill the command after this many seconds. Default `HOOK_DEFAULT_TIMEOUT_SEC`. */
     timeoutSec: z.int().min(1).max(HOOK_MAX_TIMEOUT_SEC).optional(),
+    /**
+     * `pre_tool` only: also block the call when the hook can't answer (it times out, fails to
+     * start or exits with anything but 0 or 2). Otherwise that is only a warning.
+     */
+    required: z.boolean().optional(),
   })
   .strict();
 export type ProjectHook = z.infer<typeof ProjectHook>;
@@ -91,7 +97,7 @@ export function hookTimeoutMs(hook: ProjectHook): number {
   return (hook.timeoutSec ?? HOOK_DEFAULT_TIMEOUT_SEC) * 1000;
 }
 
-/** Whether a `post_tool` hook runs for a tool call named `toolName`. */
+/** Whether a `pre_tool` or `post_tool` hook runs for a tool call named `toolName`. */
 export function hookMatches(hook: ProjectHook, toolName: string): boolean {
   return !hook.matcher || hook.matcher.toLowerCase() === toolName.toLowerCase();
 }
@@ -433,7 +439,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`gradleBuildCache\`: \`true\` turns on Gradle's build cache for the project's checks and setup (false by default).
 - \`sccache\`: \`true\` uses \`sccache\` as the Rust compiler wrapper when it is installed (false by default).
 - \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
-- \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`post_tool\` (after a tool call; \`matcher\` filters by tool name), \`turn_end\` (after a root turn), and \`pre_tool\`/\`turn_start\` (accepted, not run yet). At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
+- \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`pre_tool\` (before a tool call: the command gets \`{ event, toolName, input, cwd, sessionId }\` as JSON on stdin; exit 0 lets the call go on to the usual permission checks, exit 2 blocks it and gives its stderr to the agent; a timeout, start failure or other exit code only warns unless the hook sets \`"required": true\`; enforced on Claude Code and Pi only, and other providers say so in the session; read when the agent starts; the command runs in the session's folder, so call its script through the \`CODEDEN_PROJECT_DIR\` environment variable, the project's own folder, where the agent's worktree edits can't change it), \`post_tool\` (after a tool call), \`turn_end\` (after a root turn) and \`turn_start\` (accepted, not run yet). \`matcher\` filters \`pre_tool\` and \`post_tool\` by tool name. At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
 - \`cleanup\`: what CodeDen may clean up in a worktree before removing it: \`{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }\`. \`teardown\` commands run in the worktree (each bounded to ${CLEANUP_TEARDOWN_TIMEOUT_SEC} s, at most ${MAX_PROJECT_TEARDOWN}) and their output is recorded; \`disposable\` globs (at most ${MAX_PROJECT_DISPOSABLE}, relative to the worktree root) mark ignored files that are safe to delete with it. They never match tracked files and never reach outside the worktree. Known build and cache folders (\`node_modules\`, \`dist\`, \`.venv\`, \`__pycache__\`, \`.pytest_cache\`, \`target\`, \`.gradle\` and the like) need no glob.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`

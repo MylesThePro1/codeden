@@ -25,6 +25,8 @@ export interface SchedulerDeps {
   /** Longest timer wait, so clock changes and sleep are noticed (default 60 s). */
   maxWaitMs?: number;
   log?: (message: string) => void;
+  /** Other repeating work that shares this timer (`/loop`), ticked at least every `maxWaitMs`. */
+  also?: { start(): void; stop(): void; tick(): Promise<void> };
 }
 
 const key = (automationId: string, projectId: string) => `${automationId}\u0000${projectId}`;
@@ -45,11 +47,13 @@ export class CronScheduler {
 
   start(): void {
     this.stopped = false;
+    this.deps.also?.start();
     this.refresh();
   }
 
   stop(): void {
     this.stopped = true;
+    this.deps.also?.stop();
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
   }
@@ -115,6 +119,8 @@ export class CronScheduler {
         }
       }
     } finally {
+      // Not awaited: a slow send must not hold the cron schedules back.
+      void this.deps.also?.tick();
       this.ticking = false;
       this.arm();
     }

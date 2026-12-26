@@ -29,6 +29,22 @@ export function readProjectConfig(projectPath: string): ProjectConfigFile | null
 }
 
 /**
+ * What is wrong with a project file that can't be used but may hold `pre_tool` rules, or null.
+ * Its rules can't be read, so nobody may assume there are none.
+ */
+export function unreadableToolRules(projectPath: string): string[] | null {
+  const { config, problems } = inspectProjectConfig(projectPath);
+  if (config || problems.length === 0) return null;
+  try {
+    const raw = readFileSync(join(projectPath, ".codeden", "project.json"), "utf8");
+    // Loose on purpose: a misspelt event is one of the mistakes that make the file invalid.
+    return /pre.{0,2}tool|"required"/i.test(raw) ? problems : null;
+  } catch {
+    return problems;
+  }
+}
+
+/**
  * The provider new sessions in a project default to: the project's own setting, else the
  * repository's `.codeden/project.json` `defaultProvider`, else null (role default / auto).
  */
