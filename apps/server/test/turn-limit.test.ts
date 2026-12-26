@@ -89,6 +89,7 @@ function limiter(
     freeBytes?: number;
     cores?: number;
     hasWork?: (id: string) => boolean;
+    parallelTurns?: () => number;
   } = {},
 ) {
   const started: string[] = [];
@@ -100,6 +101,7 @@ function limiter(
       freeBytes: opts.freeBytes ?? 8 * GiB,
       cores: opts.cores ?? 8,
     }),
+    ...(opts.parallelTurns ? { parallelTurns: opts.parallelTurns } : {}),
     ...(opts.hasWork ? { hasWork: opts.hasWork } : {}),
     onSlot: (id) => {
       started.push(id);
@@ -336,5 +338,24 @@ describe("a service with its own turn limit", () => {
     expect(limit.admit(get(repo, "f6"))).toBe(false);
     limit.release("f1");
     expect(started).toEqual(["f5"]);
+  });
+
+  it("holds freecode turns to its open chats, leaving the slots to other agents", () => {
+    const ids = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"];
+    const repo = new FakeRepo(
+      ...ids.map((id) => session(id, { provider: "freecode", model: "deepseek" })),
+      session("other"),
+    );
+    let chats = 3;
+    const { limit, started } = limiter(repo, { limit: 7, parallelTurns: () => chats });
+    expect(ids.map((id) => limit.admit(get(repo, id)))).toEqual([
+      ...[true, true, true],
+      ...[false, false, false, false],
+    ]);
+    expect(limit.reason("c4")).toContain("free freecode chat (3 at a time)");
+    expect(limit.admit(get(repo, "other"))).toBe(true);
+    chats = 4;
+    limit.pump();
+    expect(started).toEqual(["c4"]);
   });
 });

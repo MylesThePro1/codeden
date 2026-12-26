@@ -23,13 +23,14 @@ export function startHint(id: string): string {
 }
 
 /** The model list, with the ones nobody listens for marked as unable to run. */
-export function freecodeModelInfos(listening: ReadonlySet<string>): ModelInfo[] {
+export function freecodeModelInfos(listening: ReadonlyMap<string, number>): ModelInfo[] {
   return MODELS.map((m) => ({
     ...m,
     efforts: [],
     isDefault: m.id === DEFAULT_FREECODE_MODEL,
     free: true,
     dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+    parallelTurns: listening.get(m.id) ?? 0,
     ...(listening.has(m.id) ? {} : { unavailable: { reason: startHint(m.id) } }),
   }));
 }
