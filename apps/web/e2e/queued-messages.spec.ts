@@ -131,5 +131,5 @@ test("messages sent during a turn wait in the tray, can be edited or deleted, th
 test("the orchestrator and PM chats show the tray too", async ({ page }) => {
   const project = await projectId(page);
   await trayInRoleChat(page, `${env("CODEDEN_E2E_URL")}/projects/${project}/pm`, "PM");
-  await trayInRoleChat(page, `${env("CODEDEN_E2E_URL")}/`, "Orchestrator");
+  await trayInRoleChat(page, `${env("CODEDEN_E2E_URL")}/orchestrator`, "Orchestrator");
 });

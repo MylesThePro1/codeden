@@ -7,6 +7,7 @@ import type {
   SetupCheck,
 } from "@codeden/contracts";
 import { isFreeModel } from "@codeden/contracts";
+import { modelIdentity } from "@/lib/model-names";
 import { aliasFor, DEFAULT_MODEL_ID } from "./alias";
 
 /**
@@ -92,7 +93,8 @@ export function resolveModel(
 export function modelName(resolved: ResolvedModel): string | null {
   if (resolved.missing) return resolved.missing;
   if (!resolved.model) return null;
-  return resolved.followsDefault ? `Default (${resolved.model.label})` : resolved.model.label;
+  const name = modelIdentity(resolved.model.id).name;
+  return resolved.followsDefault ? `Default (${name})` : name;
 }
 
 /** Effort levels the picker should offer for a model (none when the provider has no effort). */

@@ -40,8 +40,12 @@ function createMockBrowser() {
       url: "http://localhost:5173/products?category=Textiles",
       title: "Products · Hearth & Co.",
       active: true,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
     },
   ];
+  let loaded: ReturnType<typeof setTimeout> | undefined;
   let step = 0;
   let nextTab = 1;
   /** Back/forward stacks per tab, so the history buttons behave as on the real browser. */
@@ -50,6 +54,10 @@ function createMockBrowser() {
     const found = histories.get(tabId) ?? { past: [], future: [] };
     histories.set(tabId, found);
     return found;
+  };
+  const stackFlags = (tabId: string) => {
+    const h = historyOf(tabId);
+    return { canGoBack: h.past.length > 0, canGoForward: h.future.length > 0 };
   };
   const listeners = new Set<(m: BrowserServerMessage) => void>();
   const emit = (m: BrowserServerMessage) => {
@@ -78,28 +86,56 @@ function createMockBrowser() {
       emit({ type: "agent", acting: step % 4 < 2 });
       void pushFrame();
     },
+    /** Open `url` in the active tab; the page takes a moment to load, or until `stop`. */
     navigate(url: string) {
       const tab = active();
       if (!tab) return;
-      const h = historyOf(tab.tabId);
-      h.past.push(tab.url);
-      h.future = [];
-      setTabs(tabs.map((t) => (t === tab ? { ...t, url, title: url } : t)));
+      const id = tab.tabId;
+      const change = (to: Partial<BrowserTab>) =>
+        setTabs(tabs.map((t) => (t.tabId === id ? { ...t, ...to } : t)));
+      clearTimeout(loaded);
+      change({ loading: true });
+      loaded = setTimeout(() => {
+        const h = historyOf(id);
+        h.past.push(tab.url);
+        h.future = [];
+        change({ url, title: url, loading: false, ...stackFlags(id) });
+      }, 1_200);
     },
-    history(action: "back" | "forward" | "reload", tabId?: string) {
+    /** Back, forward, reload or stop on a tab (the active one unless named). Returns its address. */
+    history(action: "back" | "forward" | "reload" | "stop", tabId?: string): string {
+      clearTimeout(loaded);
       const tab = tabId ? tabs.find((t) => t.tabId === tabId) : active();
       if (!tab) return "";
-      if (action === "reload") return tab.url;
-      const h = historyOf(tab.tabId);
-      const target = action === "back" ? h.past.pop() : h.future.shift();
-      if (!target) return tab.url;
-      if (action === "back") h.future.unshift(tab.url);
-      else h.past.push(tab.url);
-      setTabs(tabs.map((t) => (t === tab ? { ...t, url: target, title: target } : t)));
-      return target;
+      const id = tab.tabId;
+      const set = (to: Partial<BrowserTab>) =>
+        setTabs(tabs.map((t) => (t.tabId === id ? { ...t, ...to } : t)));
+      if (action === "back" || action === "forward") {
+        const h = historyOf(id);
+        const target = action === "back" ? h.past.pop() : h.future.shift();
+        if (!target) return tab.url;
+        if (action === "back") h.future.unshift(tab.url);
+        else h.past.push(tab.url);
+        set({ url: target, title: target, loading: false, ...stackFlags(id) });
+        return target;
+      }
+      if (action === "reload") {
+        set({ loading: true });
+        loaded = setTimeout(() => set({ loading: false }), 1_200);
+      } else {
+        set({ loading: false });
+      }
+      return tab.url;
     },
     newTab(url = "about:blank") {
-      const tab = { tabId: `t${++nextTab}`, url, title: url, active: true };
+      const tab = {
+        tabId: `t${++nextTab}`,
+        url,
+        title: url === "about:blank" ? "" : url,
+        active: true,
+        canGoBack: false,
+        canGoForward: false,
+      };
       setTabs([...tabs.map((t) => ({ ...t, active: false })), tab]);
       return tab;
     },

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import type { AgentEvent, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -155,7 +156,12 @@ it("hands a job on when the app closes under it, and opens the app once", async 
   const lock = join(home, "lockfile");
   await writeFile(lock, "");
   const launched: string[] = [];
-  const app = { path: process.execPath, lock, launch: (path: string) => void launched.push(path) };
+  const app = {
+    path: process.execPath,
+    lock,
+    launch: (path: string) => void launched.push(path),
+    run: async () => "0",
+  };
   const provider = adapter({}, app);
   const session = await provider.openSession(options());
   await session.send(input("Long job"));
@@ -238,4 +244,74 @@ it("lets two chats of one model work side by side, each keeping its own message"
   expect(idOf(await agent("wait", "helium", "b"))).toBe(idOf(b));
   await one.close();
   await two.close();
+}, 20_000);
+
+it("shows each step the agent takes in the app, and hides the helper's own calls", async () => {
+  const folder = join(home, "native", "data", "opencode");
+  await mkdir(folder, { recursive: true });
+  const db = new DatabaseSync(join(folder, "opencode.db"));
+  db.exec(`pragma journal_mode = wal;
+    create table session_message (id text primary key, data text);
+    create table session_part (message_id text, session_id text, ordinal integer, type text,
+      time_created integer, time_updated integer, data text, primary key (message_id, ordinal));`);
+  let clock = Date.now();
+  const message = (id: string, written: boolean) =>
+    db
+      .prepare("insert or replace into session_message values (?, ?)")
+      .run(id, JSON.stringify({ time: written ? { streamed: 1 } : {} }));
+  const part = (id: string, ordinal: number, data: { type: string }, chat = "chat") =>
+    db
+      .prepare("insert or replace into session_part values (?, ?, ?, ?, ?, ?, ?)")
+      .run(id, chat, ordinal, data.type, ++clock, clock, JSON.stringify(data));
+  const shell = (command: string, status: string, text = "", exit = 0) => ({
+    type: "tool",
+    name: "shell",
+    state: { status, input: { command }, content: [{ type: "text", text }], metadata: { exit } },
+  });
+
+  const session = await adapter().openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  const waiting = agent("wait", "helium");
+  await session.send(input("Fix the title"));
+  const shown = await waiting;
+  const id = idOf(shown);
+  message("m0", true);
+  part("m0", 0, { type: "text", text: "Earlier work." } as { type: string });
+  part("m0", 1, shell("node codeden.mjs wait helium", "completed", shown));
+  message("m1", true);
+  part("m1", 0, { type: "text", text: "Running the tests." } as { type: string });
+  part("m1", 1, shell("pnpm test", "running"));
+  part("m1", 2, shell("ls", "completed"), "another chat");
+
+  const until = async (test: (e: AgentEvent) => boolean): Promise<AgentEvent> => {
+    for (;;) {
+      const { value } = await events.next();
+      if (test(value)) return value;
+    }
+  };
+  const text = await until(
+    (e) => e.type === "item.completed" && e.item.kind === "assistant_message",
+  );
+  expect(text).toMatchObject({ item: { kind: "assistant_message", text: "Running the tests." } });
+  const running = await until((e) => e.type === "item.started");
+  expect(running).toMatchObject({ item: { toolKind: "command", command: "pnpm test" } });
+  part("m1", 1, shell("pnpm test", "completed", "1 failed", 1));
+  const ended = await until((e) => e.type === "item.completed" && e.item.kind === "tool_call");
+  expect(ended).toMatchObject({
+    item: { status: "failed", exitCode: 1, output: { text: "1 failed" } },
+  });
+  expect(JSON.stringify(ended)).toContain(JSON.stringify(running).match(/"id":"([^"]+)"/)?.[1]);
+
+  message("m2", false);
+  part("m2", 0, { type: "text", text: "All" } as { type: string });
+  await new Promise((r) => setTimeout(r, 100));
+  message("m2", true);
+  part("m2", 0, { type: "text", text: "All fixed." } as { type: string });
+  part("m2", 1, shell(`node "x/codeden.mjs" done ${id} "All fixed."`, "running"));
+  await agent("done", id, "All fixed.");
+  const rest = await untilEnd(events);
+  expect(texts(rest)).toEqual(["All fixed."]);
+  expect(rest.filter((e) => e.type.startsWith("item."))).toHaveLength(1);
+  await session.close();
+  db.close();
 }, 20_000);

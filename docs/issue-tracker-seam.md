@@ -5,6 +5,11 @@ upstream [leonvanzyl/codeden#720]. Upstream [#699] is the full-seam reference im
 this fork evaluated it in [#217]. Nothing here is posted upstream: the fork keeps its own
 issues and PRs.
 
+Since Phase 1 landed, the Azure DevOps work-item adapter ([#265],
+`apps/server/src/services/tracker/azure-issue-tracker.ts`) runs the same shared contract
+suite as the GitHub adapter, with the registry resolving it from a project's Azure `origin`.
+The projection half of Phase 2 (`tracker_issues`, a project tracker setting) is still ahead.
+
 ## 1. Why
 
 CodeDen assumes a project's issues live in GitHub Issues, on the same repository as its pull
@@ -156,12 +161,15 @@ interface IssueTracker {
 }
 
 interface TrackerRegistry {
-  forProject(project: { id: string }): IssueTracker | null;
-  forProjectId(projectId: string): IssueTracker | null;
+  forProject(project: { id: string }): Promise<IssueTracker | null>;
+  forProjectId(projectId: string): Promise<IssueTracker | null>;
 }
 ```
 
 `null` means the project has no reachable tracker: callers skip issue work, nothing throws.
+Resolution is async because a project's forge may not be stored on it: Azure projects keep
+`kind: "local"` with an Azure `origin`, so the registry reads the folder's git remote once and
+caches the adapter.
 
 ### Capabilities
 
@@ -325,5 +333,6 @@ end-to-end test. Phase 3 adds the itsaplan adapter to the same contract suite.
 
 [#180]: https://github.com/MylesThePro1/codeden/issues/180
 [#217]: https://github.com/MylesThePro1/codeden/issues/217
+[#265]: https://github.com/MylesThePro1/codeden/issues/265
 [#699]: https://github.com/leonvanzyl/codeden/pull/699
 [leonvanzyl/codeden#720]: https://github.com/leonvanzyl/codeden/issues/720

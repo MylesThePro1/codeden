@@ -1,0 +1,169 @@
+import type { Exec, ExecResult } from "../../src/services/exec";
+import type {
+  AzureWorkItemCommentRaw,
+  AzureWorkItemRaw,
+  AzureWorkItemStateRaw,
+} from "../../src/services/forges/azure/rows";
+
+/** One request the fake Azure DevOps received, for auth and shape assertions. */
+export interface AzureCall {
+  url: string;
+  method: string;
+  authorization: string | null;
+  contentType: string | null;
+  body: string | null;
+}
+
+export const AZURE_PAT = "azure-pat-secret-value";
+export const AZURE_ORIGIN = "https://dev.azure.com/acme/Widgets/_git/widgets";
+export const AZURE_VIEWER = "Ada Lovelace";
+
+const ok = (stdout: string): ExecResult => ({
+  code: 0,
+  stdout,
+  stderr: "",
+  notFound: false,
+  timedOut: false,
+  path: null,
+});
+
+/**
+ * `git remote get-url origin` for the fake projects: a string answers every folder, a
+ * function answers per folder path (null: no remote).
+ */
+export function azureExec(origin: string | null | ((cwd: string) => string | null)): Exec {
+  return async (command, args, opts) => {
+    if (command !== "git" || !args.includes("remote")) {
+      return { ...ok(""), code: 128, stderr: "not a git command" };
+    }
+    const cwd = args[args.indexOf("-C") + 1] ?? opts?.cwd ?? "";
+    const url = typeof origin === "function" ? origin(cwd) : origin;
+    return url ? ok(`${url}\n`) : { ...ok(""), code: 128, stderr: "no remote" };
+  };
+}
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+const DEFAULT_STATES: AzureWorkItemStateRaw[] = [
+  { name: "New", category: "Proposed" },
+  { name: "Active", category: "InProgress" },
+  { name: "Resolved", category: "Resolved" },
+  { name: "Closed", category: "Completed" },
+  { name: "Removed", category: "Removed" },
+];
+
+/**
+ * A small stateful Azure DevOps: work items, comments and states behind the REST paths the
+ * tracker adapter uses. It records every call so a test can check the PAT never leaves the
+ * Authorization header.
+ */
+export function fakeAzure(opts: { viewer?: string; states?: AzureWorkItemStateRaw[] } = {}) {
+  const viewer = opts.viewer ?? AZURE_VIEWER;
+  const items = new Map<number, AzureWorkItemRaw>();
+  const comments = new Map<number, AzureWorkItemCommentRaw[]>();
+  const calls: AzureCall[] = [];
+  let nextItem = 100;
+  let nextComment = 1;
+  const now = () => new Date().toISOString();
+
+  const itemUrl = (id: number) => `https://dev.azure.com/acme/Widgets/_workitems/edit/${id}`;
+
+  const apply = (item: AzureWorkItemRaw, ops: Array<{ path?: string; value?: unknown }>) => {
+    item.fields ??= {};
+    for (const op of ops) {
+      const field = op.path?.replace(/^\/fields\//, "");
+      if (field) item.fields[field] = op.value;
+    }
+    item.fields["System.ChangedDate"] = now();
+  };
+
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method ?? "GET";
+    const headers = new Headers(init?.headers);
+    const body = typeof init?.body === "string" ? init.body : null;
+    calls.push({
+      url,
+      method,
+      authorization: headers.get("authorization"),
+      contentType: headers.get("content-type"),
+      body,
+    });
+
+    if (/_apis\/connectionData/i.test(url)) {
+      return json({ authenticatedUser: { providerDisplayName: viewer } });
+    }
+    if (/_apis\/wit\/wiql/i.test(url)) {
+      return json({ workItems: [...items.keys()].map((id) => ({ id })) });
+    }
+    if (/_apis\/wit\/workitems\/\$task/i.test(url)) {
+      const id = nextItem++;
+      const item: AzureWorkItemRaw = {
+        id,
+        fields: {
+          "System.Title": "Work item",
+          "System.State": "New",
+          "System.WorkItemType": "Task",
+          "System.CreatedBy": { displayName: viewer },
+          "System.CreatedDate": now(),
+          "System.ChangedDate": now(),
+        },
+        _links: { html: { href: itemUrl(id) } },
+      };
+      apply(item, JSON.parse(body ?? "[]") as Array<{ path?: string; value?: unknown }>);
+      items.set(id, item);
+      return json(item);
+    }
+    const states = /_apis\/wit\/workitemtypes\/([^/?]+)\/states/i.exec(url);
+    if (states) {
+      return json({ value: opts.states ?? DEFAULT_STATES });
+    }
+    const comment = /_apis\/wit\/workitems\/(\d+)\/comments/i.exec(url);
+    if (comment) {
+      const id = Number(comment[1]);
+      if (!items.has(id)) return json({ message: "not found" }, 404);
+      const list = comments.get(id) ?? [];
+      if (method === "POST") {
+        const commentId = nextComment++;
+        const made: AzureWorkItemCommentRaw = {
+          id: commentId,
+          text: (JSON.parse(body ?? "{}") as { text?: string }).text ?? "",
+          createdBy: { displayName: viewer },
+          createdDate: now(),
+          _links: {
+            self: { href: `${itemUrl(id)}#comment-${commentId}` },
+          },
+        };
+        list.push(made);
+        comments.set(id, list);
+        return json(made);
+      }
+      return json({ comments: list, count: list.length });
+    }
+    const list = /_apis\/wit\/workitems(?:\?|$)/i.exec(url);
+    if (list) {
+      const ids = (new URL(url).searchParams.get("ids") ?? "")
+        .split(",")
+        .map(Number)
+        .filter((id) => items.has(id));
+      return json({ value: ids.map((id) => items.get(id)) });
+    }
+    const one = /_apis\/wit\/workitems\/(\d+)(?:[/?]|$)/i.exec(url);
+    if (one) {
+      const id = Number(one[1]);
+      const item = items.get(id);
+      if (!item) return json({ message: "not found" }, 404);
+      if (method === "PATCH") {
+        apply(item, JSON.parse(body ?? "[]") as Array<{ path?: string; value?: unknown }>);
+      }
+      return json(item);
+    }
+    return json({ value: [] });
+  }) as typeof fetch;
+
+  return { fetch: fetchImpl as typeof fetch, calls, items, comments };
+}

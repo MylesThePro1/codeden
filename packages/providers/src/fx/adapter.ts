@@ -11,6 +11,7 @@ import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import { unverifiedMessage } from "../util/detect-exe";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
@@ -130,11 +131,12 @@ export class FxAdapter implements ProviderAdapter {
     return this.catalog.subscribe(listener);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const executable = await this.executable();
     const session = new AcpSession(opts, {
       executable,
       spec: FX_AGENT,
+      ...(processes ? { processes } : {}),
       onSetup: (setup, info) => this.onSetup(setup, info),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs

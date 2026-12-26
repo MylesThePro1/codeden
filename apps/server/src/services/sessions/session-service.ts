@@ -109,6 +109,7 @@ import { planReview } from "./review";
 import { performRewind, rewindPreview, rewindRefusal } from "./rewind";
 import { sweepStalledStarts as sweepStarts } from "./start-progress";
 import { startWorkspace } from "./start-workspace";
+import { runsAnew, SessionStops, StoppedMeanwhile } from "./stops";
 import { isTurnLimitError, type SharedTurnLimit, turnLimitError } from "./turn-limit";
 
 export interface SessionServiceDeps extends RunnerDeps {
@@ -152,6 +153,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   turnLimit?: SharedTurnLimit;
   /** Server log sink for the may-train opt-in audit line (#81); stderr when unset. */
   log?: (message: string) => void;
+  /** The providers the last setup check found installed and signed in; null before the first. */
+  ready?: () => ReadonlySet<string> | null;
 }
 
 /** The default server log sink: stderr, like the utility jobs' warnings. */
@@ -171,6 +174,12 @@ export interface CheckRuns {
 export interface BackgroundRuns {
   /** Kill the session's background trees for a Stop; true when any were running. */
   stopForInterrupt(sessionId: string): Promise<boolean>;
+}
+
+interface StopOptions {
+  sure?: boolean;
+  force?: boolean;
+  timeoutMs?: number;
 }
 
 const BUSY = new Set(["running", "waiting"]);
@@ -224,6 +233,7 @@ export class SessionService {
   private reconciling = false;
   /** Sessions whose missing worktree is being recreated: one attempt, never two at once. */
   private readonly recovering = new Set<string>();
+  private readonly stops = new SessionStops();
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.holds = new OutboxHolds({
@@ -713,6 +723,13 @@ export class SessionService {
     req: SendMessageRequest,
     from: QueueSender = "user",
   ): Promise<SendMessageResponse> {
+    // A session that is being stopped takes it once that is over, with a new agent. Told to stop
+    // again meanwhile, it takes nothing: the last word was to stop.
+    const isStopped = this.stops.watch(id);
+    if (req.whenBusy !== "reject" && !this.retiring.has(id)) {
+      await this.stops.over(id);
+      if (isStopped()) throw new StoppedMeanwhile();
+    }
     let session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
     // A newer session holds the role: this one stays archived (§8.1).
@@ -772,7 +789,7 @@ export class SessionService {
     // Same as above: a message that may fall back to the queue keeps its stored form.
     const input = this.storable(session, req.input);
     try {
-      await this.sendNow(session, input, from);
+      await this.sendNow(session, input, from, isStopped);
     } catch (error) {
       // No shared turn slot yet: the message waits in the queue, in its place, and goes when
       // one frees (the session already says why and where).
@@ -902,11 +919,13 @@ export class SessionService {
     const turnLimit = this.deps.turnLimit;
     if (turnLimit && !turnLimit.admit(session)) throw turnLimitError(turnLimit.reason(id));
     this.delivering.add(id);
+    const isStopped = this.stops.watch(id);
     try {
-      await startCompaction(
-        { repo: this.deps.repo, launcher: this.deps.launcher, runnerOf: (s) => this.runnerOf(s) },
-        session,
-      );
+      await this.stops.over(id);
+      if (isStopped()) throw new StoppedMeanwhile();
+      const { repo, launcher } = this.deps;
+      const runnerOf = (s: string) => this.runnerOf(s);
+      await startCompaction({ repo, launcher, runnerOf, isStopped }, repo.get(id));
     } finally {
       this.delivering.delete(id);
       this.deps.turnLimit?.release(id);
@@ -963,6 +982,7 @@ export class SessionService {
           launcher: this.deps.launcher,
           runnerOf: (s) => this.runnerOf(s),
           provider,
+          isStopped: this.stops.watch(id),
         },
         session,
         req,
@@ -984,6 +1004,7 @@ export class SessionService {
         launcher: this.deps.launcher,
         runnerOf: (s) => this.runnerOf(s),
         provider: this.provider(session.provider, id),
+        isStopped: this.stops.watch(id),
       },
       session,
       turnId,
@@ -1025,9 +1046,15 @@ export class SessionService {
   /**
    * Stop a session: drop its queued messages, end its provider process, revoke its MCP tokens
    * and expire its open approvals and questions (cancelled, never approved, #29). A session
-   * that already finished (completed, failed) keeps its status.
+   * that already finished (completed, failed) keeps its status. `sure`: only when the runner says
+   * that its agent is gone, so a runner that can't be asked is a failure too. `force`: ends the
+   * agent's process without waiting for it.
    */
-  async stop(id: string): Promise<Session> {
+  stop(id: string, opts: StopOptions = {}): Promise<Session> {
+    return this.stops.run(id, () => this.end(id, opts));
+  }
+
+  private async end(id: string, opts: StopOptions): Promise<Session> {
     const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
     this.holds.release(id);
@@ -1035,11 +1062,14 @@ export class SessionService {
     this.deps.launcher.cancel?.(id, "stopped");
     if (session.status !== "queued" && session.status !== "created") {
       try {
-        await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);
+        await this.runnerOf(id).request(
+          { name: "session.stop", sessionId: id, ...(opts.force ? { force: true } : {}) },
+          opts.timeoutMs ?? 15_000,
+        );
       } catch (error) {
         const code = runnerErrorCode(error);
-        if (code !== "unknown_session" && code !== "runner_unavailable")
-          throw toServiceError(error);
+        const isAway = code === "runner_unavailable" && !opts.sure;
+        if (code !== "unknown_session" && !isAway) throw toServiceError(error);
       }
     }
     // The provider process is gone, so its tokens go too (§8.3), whatever status the session
@@ -1168,6 +1198,8 @@ export class SessionService {
         this.deps.outbox.restore(next);
         return;
       }
+      // Stopped on the way: a stop drops what is queued, and this was a moment ago.
+      if (error instanceof ServiceError && error.code === "stopped") return;
       if (isTurnRunningError(error)) {
         this.deps.outbox.restore(next);
         // A turn the server did not know about runs on the runner: say so, so its end (not an
@@ -1599,9 +1631,15 @@ export class SessionService {
 
   /**
    * Start a turn. Marks the session `delivering` before anything is awaited; messages queued
-   * meanwhile are delivered once it is settled again (`flushIfSettled`).
+   * meanwhile are delivered once it is settled again (`flushIfSettled`). `isStopped` tells whether
+   * the session was told to stop since the message was sent.
    */
-  private async sendNow(session: Session, raw: UserInput, from: QueueSender): Promise<void> {
+  private async sendNow(
+    session: Session,
+    raw: UserInput,
+    from: QueueSender,
+    isStopped = this.stops.watch(session.id),
+  ): Promise<void> {
     // Warn before sending to a model that newly may train (#10): refused here, before the runner.
     const newlyTraining = this.newlyMayTrain(session);
     if (newlyTraining) {
@@ -1645,7 +1683,7 @@ export class SessionService {
       const expanded = this.projectSkillInput(session, raw);
       const decorated = this.inputDecorator?.(session, expanded, from) ?? { input: expanded };
       try {
-        await this.deliver(session, this.forRunner(session, decorated.input));
+        await this.deliver(session, this.forRunner(session, decorated.input), isStopped);
       } catch (error) {
         decorated.failed?.(error);
         throw error;
@@ -1757,7 +1795,14 @@ export class SessionService {
   }
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
-  private async deliver(session: Session, input: UserInput): Promise<void> {
+  private async deliver(
+    session: Session,
+    input: UserInput,
+    isStopped: () => boolean,
+  ): Promise<void> {
+    await this.stops.over(session.id);
+    if (isStopped()) throw new StoppedMeanwhile();
+    session = this.deps.repo.get(session.id);
     const sandboxes = this.deps.sandboxes;
     sandboxes?.assertPlacement?.(session);
     if (session.worktreeRemovedAt && session.workspace?.backup)
@@ -1789,7 +1834,7 @@ export class SessionService {
       // Cleanup removed the worktree (§9), or a container session's start failed and took its
       // container with it: make it again, then resume through the provider.
       if (session.worktreeRemovedAt || this.needsSandbox(session)) {
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
+        await this.deps.launcher.resume(this.deps.repo.get(session.id), input, isStopped);
         return;
       }
       // A new turn on a runner draining for a restart keeps it from ever emptying (it waits out
@@ -1806,7 +1851,8 @@ export class SessionService {
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
+        runsAnew(this.deps.repo, session.id, isStopped);
+        await this.deps.launcher.resume(this.deps.repo.get(session.id), input, isStopped);
       }
     } catch (error) {
       // The runner answered too late (or the link dropped), but the turn this input started
@@ -1884,11 +1930,12 @@ export class SessionService {
     if (this.launching.has(id)) return;
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
+    const isStopped = this.stops.watch(id);
     // Recorded before the launch runs: its admission (synchronous) must already see a launch
     // pending, or the turn limit drops the start it is admitting (#459).
     const launch = Promise.withResolvers<void>();
     this.launching.set(id, launch.promise);
-    this.launchAdmitted(id, prepared, workspace, fork, attempts)
+    this.launchAdmitted(id, prepared, workspace, isStopped, fork, attempts)
       .finally(() => this.launching.delete(id))
       .then(launch.resolve, launch.reject);
   }
@@ -1901,6 +1948,7 @@ export class SessionService {
     id: string,
     input: UserInput | undefined,
     workspace: WorkspaceRequest,
+    isStopped: () => boolean,
     fork?: LaunchFork,
     attempts?: number,
   ): Promise<void> {
@@ -1914,6 +1962,7 @@ export class SessionService {
       await this.deps.launcher.launch(id, {
         input,
         workspace,
+        isStopped,
         ...(fork ? { fork } : {}),
         ...(attempts ? { attempts } : {}),
       });
@@ -2024,10 +2073,11 @@ export class SessionService {
     }
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
-    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER);
-    const auto = order.find(
+    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).filter(
+      (id) => !disabled.includes(id),
+    );
+    const able = order.filter(
       (id) =>
-        !disabled.includes(id) &&
         // The owner's free-models-only directive: Auto skips a provider with no free model
         // (once the catalog is known), so it lands on one that can actually run.
         (loadedProviders.length === 0 || hasFreeModel(loadedProviders, id)) &&
@@ -2037,14 +2087,16 @@ export class SessionService {
           null,
         ),
     );
+    // One that can work, over the first by name. With none, its error says what is missing.
+    const ready = this.deps.ready?.();
+    const auto = able.find((id) => ready?.has(id)) ?? able[0];
     if (auto) return auto;
-    const enabled = order.filter((id) => !disabled.includes(id));
-    if (enabled.length > 0 && loadedProviders.length > 0) {
+    if (order.length > 0 && loadedProviders.length > 0) {
       // No free model anywhere right now: wait on the provider that serves the free tier, so
       // the retry starts there once one is listed.
-      return enabled.includes(OPENCODE_PROVIDER_ID) ? OPENCODE_PROVIDER_ID : (enabled[0] as string);
+      return order.includes(OPENCODE_PROVIDER_ID) ? OPENCODE_PROVIDER_ID : (order[0] as string);
     }
-    if (project && projectBlocksTraining(project) && enabled.length > 0) {
+    if (project && projectBlocksTraining(project) && order.length > 0) {
       throw conflict(
         `No provider can take ${project.name} yet: every available provider's default model may train on what it is sent, and the project blocks models that may train. Wait for a provider whose default model does not may train, sign in to one, or allow open/free models for this project in Settings → General → Model data use (“Allow open/free models on private projects”).`,
         "model_may_train",
@@ -2121,7 +2173,9 @@ export class SessionService {
             models: [],
           }
         : settings.providers[req.role];
-    const defaults = roleModelDefaults(preset, provider, this.provider(provider));
+    const defaults = req.providerDefaults
+      ? { model: null, effort: null }
+      : roleModelDefaults(preset, provider, this.provider(provider));
     // An automatic choice whose default model may train falls back to the provider's own
     // default (already checked by `resolveProvider`); an explicit model is refused below (#10).
     let model = req.model ?? defaults.model;

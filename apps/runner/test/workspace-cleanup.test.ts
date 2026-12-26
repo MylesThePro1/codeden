@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ProjectCleanup } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
-import { classifyIgnored } from "../src/workspace/ignored";
+import { classifyIgnored, disposable as disposableEntry } from "../src/workspace/ignored";
 import { freeWorkspace, removeWithLeftovers } from "../src/workspace/leftover-processes";
 import { checkExpected, inspectWorkspace, recoverCheckout } from "../src/workspace/recovery";
 import { removeWorkspace } from "../src/workspace/removal";
@@ -89,7 +89,6 @@ async function removeWith(command: ReturnType<typeof remove>, home: string, logs
     supervisor: new ProcessSupervisor(),
     terminals: { closeUnder: async () => undefined } as never,
     docker: null,
-    processes: { table: async () => [], kill: async () => undefined },
     log: (message) => logs.push(message),
   });
 }
@@ -157,6 +156,8 @@ describe("ignored files before removal", () => {
     const classified = await classifyIgnored(wt.cwd, disposable);
     expect(classified.disposable).toEqual(expect.arrayContaining(["cache/", "logs/"]));
     expect(classified.unknown).toEqual([]);
+    // Anchored patterns stay anchored: a folder of the same name deeper down is not excused.
+    expect(disposableEntry("src/cache/", disposable)).toBe(false);
 
     const inspected = await inspectWorkspace(
       inspect(repo, wt.cwd, wt.branch, { reserve: "clean" }),
@@ -417,6 +418,10 @@ describe("a checkout that can be repaired", () => {
   it("ends a managed half-removed orphan as removed, not a permanent refusal (#440)", async () => {
     const { repo, home, ctx } = setup();
     const wt = await prepareWorkspace(prepare("sess-half-orphan", repo), ctx);
+    // A commit only this checkout names: its record must survive until it is pinned.
+    sh(wt.cwd, "checkout", "-q", "--detach");
+    sh(wt.cwd, "commit", "-q", "--allow-empty", "-m", "detached work");
+    const detached = sh(wt.cwd, "rev-parse", "HEAD");
     halfDelete(wt.cwd);
 
     const inspected = await inspectWorkspace(
@@ -438,6 +443,9 @@ describe("a checkout that can be repaired", () => {
       ),
     ).resolves.toMatchObject({ removed: true });
     expect(existsSync(wt.cwd)).toBe(false);
+    sh(repo, "reflog", "expire", "--expire=now", "--all");
+    sh(repo, "gc", "--prune=now");
+    expect(sh(repo, "cat-file", "-t", detached)).toBe("commit");
   });
 
   it("pins the admin HEAD and index of a missing checkout before dropping it (#439)", async () => {

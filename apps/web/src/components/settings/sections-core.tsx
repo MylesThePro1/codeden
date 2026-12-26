@@ -11,21 +11,23 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { FinishAndPauseButton, KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY, AUTONOMY_LEVELS, isUnrestricted } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
-import { Switch } from "@/components/ui/switch";
 import { LANGUAGES, type Language, markLanguageChosen, useI18n, useT } from "@/lib/i18n";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
+import { AgentDefaults } from "./agent-defaults";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
+import { FactoryPreviewSettingsSection } from "./factory-preview";
+import { FirstViewSettings } from "./first-view";
 import { GroupSharingSettings } from "./group-sharing";
 import { ModelDataPolicySettings } from "./model-data-policy";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
 import { RoleModelList } from "./role-model-list";
 import { RouterSettings } from "./routers";
-import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
 import { UpdateModeSetting } from "./update-mode";
 
@@ -72,19 +74,20 @@ export function GeneralSettings() {
           label={t("settings.appearance.systemUsage")}
           help={t("settings.appearance.systemUsageHelp")}
         >
-          <Switch
+          <RowSwitch
             checked={systemUsage}
             aria-label={t("settings.appearance.showSystemUsage")}
             onCheckedChange={setSystemUsage}
           />
         </SettingRow>
       </SettingsSection>
+      <FirstViewSettings />
       <SettingsSection
         title="Follow-up prompts"
         description="Suggested next prompts appear as chips when a turn completes."
       >
         <SettingRow label="Show follow-up chips">
-          <Switch
+          <RowSwitch
             checked={settings.followups.enabled}
             onCheckedChange={(v) => update({ followups: { enabled: v } })}
           />
@@ -93,7 +96,7 @@ export function GeneralSettings() {
           label="Send on click"
           help="Off: a click fills the composer so you can edit first."
         >
-          <Switch
+          <RowSwitch
             checked={settings.followups.sendOnClick}
             onCheckedChange={(v) => update({ followups: { sendOnClick: v } })}
           />
@@ -184,7 +187,7 @@ export function GeneralSettings() {
           help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
           hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.prFeedback}
             onCheckedChange={(v) => update({ sessions: { prFeedback: v } })}
           />
@@ -194,7 +197,7 @@ export function GeneralSettings() {
           help="When a merge is attempted and GitHub reports conflicts, start a fixer session instead of failing."
           hint="Clicking Merge on a conflicting pull request (or a merge GitHub refuses for conflicts) starts its one fixer agent session, or rejoins the session already on its branch: it merges the base branch, resolves the conflicts, runs the checks and pushes. It never merges the pull request itself. Every dispatch starts an agent session, so it costs provider usage like any other turn. The factory's own conflict repair is part of its merge checks and is unaffected."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.autoMergeFix}
             onCheckedChange={(v) => update({ sessions: { autoMergeFix: v } })}
           />
@@ -204,7 +207,7 @@ export function GeneralSettings() {
           help="Carry on after an overloaded API, a dropped connection or a usage limit."
           hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
@@ -328,7 +331,7 @@ export function GeneralSettings() {
           help="Also compact a session after it sits idle, instead of waiting for its next turn."
           hint="Off by default: a summary nobody returns to still costs tokens, and the cost lands in usage like any turn. With a threshold above, an idle session compacts only once it is over it; without one, any idle session with a reported context qualifies. A message on its way always takes over."
         >
-          <Switch
+          <RowSwitch
             checked={settings.sessions.autoCompact.idleMinutes != null}
             onCheckedChange={(v) =>
               update({
@@ -377,7 +380,7 @@ export function GeneralSettings() {
           label="Automations"
           help="Master switch. Each automation is still off until you enable it."
         >
-          <Switch
+          <RowSwitch
             checked={settings.automations.enabled}
             onCheckedChange={(v) => update({ automations: { enabled: v } })}
           />
@@ -400,14 +403,16 @@ export function GeneralSettings() {
         </SettingRow>
         <UpdateModeSetting />
       </SettingsSection>
+      <FactoryPreviewSettingsSection />
     </>
   );
 }
 
-const roles: { role: Role; label: string; help: string }[] = [
-  { role: "orchestrator", label: "Orchestrator", help: "Your front door across projects." },
-  { role: "pm", label: "Project managers", help: "Triage, planning and follow-up per project." },
-  { role: "agent", label: "Agent sessions", help: "Default for new coding sessions." },
+/** The roles with an ordered model list of their own (`RoleDefaults.models`). */
+const roles: { role: Role; label: string }[] = [
+  { role: "orchestrator", label: "Orchestrator" },
+  { role: "pm", label: "Project managers" },
+  { role: "agent", label: "Coding agents" },
 ];
 
 export function ProviderSettings() {
@@ -426,7 +431,7 @@ export function ProviderSettings() {
           label="Use a repository's own agent config"
           help="Off: a session doesn't start in a workspace that has .agents/settings.json, .agents/hooks.json or .agents/mcp_config.json, and says which files it found. On: the agent CLI reads them."
         >
-          <Switch
+          <RowSwitch
             aria-label="Use a repository's own agent config"
             checked={settings.providers.repositoryAgentConfig}
             onCheckedChange={(v) => update({ providers: { repositoryAgentConfig: v } })}
@@ -435,62 +440,24 @@ export function ProviderSettings() {
       </SettingsSection>
       <SettingsSection
         title="Defaults per role"
-        description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
+        description="The agent and model for each job, in all your projects. A project can choose its own. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
       >
-        {roles.map(({ role, label, help }) => {
-          const current = settings.providers[role];
-          const auto = current.provider === "auto";
-          return (
-            <SettingRow key={role} label={label} help={help} stacked>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="rounded-lg border border-border px-1 py-0.5">
-                  <ModelPicker
-                    providers={providers}
-                    align="end"
-                    placeholder="Auto"
-                    value={
-                      auto
-                        ? null
-                        : {
-                            provider: current.provider,
-                            model: current.model,
-                            effort: current.effort,
-                            speed: current.speed ?? null,
-                          }
-                    }
-                    onChange={(next) => update({ providers: { [role]: next } })}
-                    footer={(close) => (
-                      <PickerFooterChoice
-                        active={auto}
-                        onClick={() => {
-                          update({
-                            providers: {
-                              [role]: { provider: "auto", model: null, effort: null, speed: null },
-                            },
-                          });
-                          close();
-                        }}
-                      >
-                        Auto: the first ready provider and its default model
-                      </PickerFooterChoice>
-                    )}
-                  />
-                </div>
-                <div className="min-w-0 flex-1 basis-64">
-                  <div className="mb-1 text-2xs font-medium text-muted-foreground">
-                    Models in order, tried when this one is limited
-                  </div>
-                  <RoleModelList role={role} providers={providers} />
-                </div>
-              </div>
-            </SettingRow>
-          );
-        })}
+        <AgentDefaults />
+        {roles.map(({ role, label }) => (
+          <SettingRow
+            key={role}
+            label={`${label}: more models`}
+            help="In order, tried when the one above is limited."
+            stacked
+          >
+            <RoleModelList role={role} providers={providers} />
+          </SettingRow>
+        ))}
         <SettingRow
           label="Switch model or provider automatically when one is limited"
           help="When a model hits its usage limit or its endpoint is unavailable, CodeDen retries it at most twice with a visible notice, then moves the role or agent session to the next model in its list (and to another provider when the list runs out), sends your message again and says which full model id it left and joined in the chat (and, for the orchestrator and PMs, in the inbox). The orchestrator and PMs move back once a limit has reset; agent sessions stay on the model they moved to. Off: the turn fails and waits for you."
         >
-          <Switch
+          <RowSwitch
             checked={settings.providers.autoSwitchOnLimit}
             onCheckedChange={(v) => update({ providers: { autoSwitchOnLimit: v } })}
           />
@@ -499,7 +466,7 @@ export function ProviderSettings() {
           label="Switch back up when a higher model is healthy again"
           help="A model that hit its usage limit or stayed unavailable is benched, then checked with a cheap probe (never a real turn) once its cooldown expires — growing longer each time it still fails. When a higher model in the list answers again, CodeDen moves the session back up to it between turns, after at least five minutes on the current model, and says why in the chat. A model that may train is still never chosen for a project that blocks it. Off: no probing and no switching back up this way; a role still returns once a usage limit resets."
         >
-          <Switch
+          <RowSwitch
             checked={settings.providers.autoHealthSwitch}
             onCheckedChange={(v) => update({ providers: { autoHealthSwitch: v } })}
           />
@@ -638,7 +605,7 @@ export function UtilitySettings() {
       </SettingRow>
       {jobs.map(([key, label, help]) => (
         <SettingRow key={key} label={label} help={help}>
-          <Switch
+          <RowSwitch
             checked={settings.utilityModel.jobs[key]}
             onCheckedChange={(v) => update({ utilityModel: { jobs: { [key]: v } } })}
           />

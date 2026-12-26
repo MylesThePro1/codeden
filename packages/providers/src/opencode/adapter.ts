@@ -9,6 +9,7 @@ import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../
 import { withDataPolicy } from "../data-policy";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated } from "../util/locate";
 import type { UtilityModel } from "../utility";
@@ -98,19 +99,12 @@ export interface OpenCodeAdapterOptions {
   requestTimeoutMs?: number;
 }
 
-/** How long Zen models are left alone after OpenCode refused one. */
-const GO_ACTIVE_MS = 30 * 60_000;
-
 /** OpenCode through shared `opencode serve` servers, over its v2 HTTP API (§7.2, issue #170). */
 export class OpenCodeAdapter implements ProviderAdapter {
   readonly id = OPENCODE_PROVIDER_ID;
   readonly displayName = "OpenCode";
   private readonly catalog = new ModelCatalog(fallbackOpenCodeModels());
   private listed = false;
-  /** The last list OpenCode reported, before the OpenCode Go rule is applied. */
-  private reported: ModelInfo[] = fallbackOpenCodeModels();
-  /** Zen is left alone until then: OpenCode refused it because the account's Go is active. */
-  private goActiveUntil = 0;
   private readonly freshness = new ModelFreshness();
   private probing: Promise<OpenCodeProbe> | undefined;
   /** One utility model per adapter, so its shared server serves every small job. */
@@ -205,36 +199,20 @@ export class OpenCodeAdapter implements ProviderAdapter {
     // Per-project lists bypass `providerInfo`, so they carry the data-use label (#10) here.
     return {
       ...listed,
-      models: withDataPolicy(OPENCODE_PROVIDER_ID, offered(listed.models, this.goActive())),
+      models: withDataPolicy(OPENCODE_PROVIDER_ID, offered(listed.models)),
     };
-  }
-
-  private goActive(): boolean {
-    return Date.now() < this.goActiveUntil;
-  }
-
-  /**
-   * OpenCode refused a Zen model because the account's OpenCode Go is active: every Zen
-   * model is listed unavailable for a while, so new sessions, fallbacks and switches go
-   * elsewhere. Refusals come and go: the first model list after that offers Zen again.
-   */
-  private noteGoActive(): void {
-    if (this.goActive()) return;
-    this.goActiveUntil = Date.now() + GO_ACTIVE_MS;
-    this.catalog.set(offered(this.reported, true));
-    this.projectLists.clear();
   }
 
   async openSession(
     opts: SessionOptions,
+    _processes?: AgentProcesses,
     ctx?: { signal?: AbortSignal },
   ): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("OpenCode is not installed (no `opencode` on PATH)");
     // The project's own list when one was made: it holds the models its config adds.
-    const listFor = () =>
-      offered(this.projectLists.cached(opts.projectDir) ?? this.catalog.list(), this.goActive());
+    const listFor = () => offered(this.projectLists.cached(opts.projectDir) ?? this.catalog.list());
     const session = new OpenCodeSession(opts, {
       executable,
       servers: this.servers,
@@ -250,7 +228,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
         return list.find((m) => m.id === id)?.contextWindow;
       },
       routers: () => this.routers,
-      onGoActive: () => this.noteGoActive(),
       ...(this.options.databaseRetryDelaysMs
         ? { databaseRetryDelaysMs: this.options.databaseRetryDelaysMs }
         : {}),
@@ -315,8 +292,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private setModels(models: ModelInfo[], from: ResolvedCommand): void {
     this.listed = true;
     this.freshness.confirm(executableFingerprint(from));
-    this.reported = models;
-    this.catalog.set(offered(models, this.goActive()));
+    this.catalog.set(offered(models));
     // A sign-in or a new provider changes every project's list too.
     this.projectLists.clear();
   }
@@ -324,8 +300,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   /** Keep the last real list; without one, say why only the configured default is offered. */
   private discoveryFailed(note: string): void {
     if (!this.listed) {
-      this.reported = fallbackOpenCodeModels(note);
-      this.catalog.set(offered(this.reported, false));
+      this.catalog.set(offered(fallbackOpenCodeModels(note)));
     }
   }
 }

@@ -52,12 +52,16 @@ A **scout** periodically compares the app with your vision and asks agents to in
 
 The project manager uses your vision to answer routine questions and records its decisions. You still choose whether to enable auto-merge. Changes to protected files always need human review.
 
+### One conversation, your factories around it
+
+**The Den** is a full-screen view for when you'd rather hand work over than steer it. You talk to the orchestrator, and see what you asked for being built, checked and shipped around your words. It can look four ways, from a factory hall lit only by its own work to a single sentence that is always true. [Meet the Den](docs/den.md)
+
 ### Try a factory
 
-Both modes are **experimental**. Start with a test repository.
+Both modes are **experimental**. Start with a test repository, or let the Den [build a small app with you](docs/den.md#build-a-small-factory-together). You can also ask the orchestrator to [set a factory up with you](docs/software-factory.md#set-one-up-with-the-orchestrator), or do it yourself:
 
 1. Sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login` and open your GitHub project in CodeDen.
-2. Write the project's goals under **Vision**. Both modes need this before they can start.
+2. Write the project's goals under **Instructions → Vision**. Both modes need this before they can start.
 3. In the project header, choose **Software factory** or **Dark factory**. Set a daily budget, limit how many agents work at once and choose which files to protect.
 
 Projects start in **Assisted** mode. Once a factory is running, you can stop it with the **Kill switch**.
@@ -87,6 +91,7 @@ To keep the factory running when you close the desktop, start [a self-hosted ser
 
 - [Review changes, undo edits and hand work to another agent](docs/workbench.md)
 - [Coordinate projects with the orchestrator and project managers](docs/orchestration.md)
+- [Watch your factories and talk to them in the Den](docs/den.md)
 - [Schedule automations](docs/automations.md) · [Connect GitHub](docs/github.md) · [Configure agents](docs/agent-config.md)
 - [Track usage and costs](docs/usage-and-costs.md) · [Use voice and images](docs/voice-and-images.md) · [Connect your phone](docs/remote-access.md)
 - [Build games: engines, DCC, middleware and the headless pipeline](docs/game-toolchain.md)

@@ -10,6 +10,9 @@ import {
   CreateProjectResponse,
   DailyControlSummary,
   DelegateChild,
+  DenResumeResult,
+  DenSnapshot,
+  DenStopResult,
   DiffResult,
   DisconnectGithubResponse,
   DismissInboxResponse,
@@ -89,6 +92,7 @@ import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
 import { openTerminalSocket } from "./terminal-channel";
+import { httpTutorialApi } from "./tutorial-api";
 import type { MentionCandidate } from "./types";
 import { httpUpdatesApi } from "./updates-api";
 
@@ -139,6 +143,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/sessions/${enc(id)}/snapshot${qs}`, (v) => SessionSnapshot.parse(v));
     },
+    getDen: () => get("/den", (v) => DenSnapshot.parse(v)),
+    stopDen: (mode) => post("/den/stop", { mode }, (v) => DenStopResult.parse(v)),
+    resumeDen: () => post("/den/resume", {}, (v) => DenResumeResult.parse(v)),
     subscribe: (fromSeq, onMessage) => socket.subscribe(fromSeq, onMessage),
     watchSession: (id, fromSeq, onMessage) => socket.watch(id, fromSeq, onMessage),
     onConnectionChange: (listener) => socket.onState(listener),
@@ -294,6 +301,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       post("/control/decisions", RecordDecisionRequest.parse(req), (v) =>
         RecordDecisionResponse.parse(v),
       ),
+    tutorial: httpTutorialApi(http),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),

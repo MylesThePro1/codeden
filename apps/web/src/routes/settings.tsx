@@ -25,6 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { SectionLabel } from "@/components/common/bits";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
 import { AppearanceSettings } from "@/components/settings/sections-appearance";
 import {
@@ -86,127 +87,169 @@ function About() {
   );
 }
 
-const SECTIONS: {
+interface Section {
   id: string;
   labelKey: MessageKey;
   icon: LucideIcon;
   render: () => ReactNode;
-}[] = [
+}
+
+/** Grouped by what you came to change; phones show the same groups in the picker. */
+const GROUPS: { label: string; sections: Section[] }[] = [
   {
-    id: "general",
-    labelKey: "settings.section.general",
-    icon: Settings2,
-    render: () => <GeneralSettings />,
+    label: "CodeDen",
+    sections: [
+      {
+        id: "general",
+        labelKey: "settings.section.general",
+        icon: Settings2,
+        render: () => <GeneralSettings />,
+      },
+      {
+        id: "appearance",
+        labelKey: "settings.appearance.title",
+        icon: Palette,
+        render: () => <AppearanceSettings />,
+      },
+      {
+        id: "notifications",
+        labelKey: "settings.section.notifications",
+        icon: Bell,
+        render: () => <NotificationSettings />,
+      },
+      {
+        id: "voice",
+        labelKey: "settings.section.voice",
+        icon: Mic,
+        render: () => <VoiceSettings />,
+      },
+      {
+        id: "shortcuts",
+        labelKey: "settings.section.shortcuts",
+        icon: Keyboard,
+        render: () => <ShortcutList />,
+      },
+      ...(platform.capabilities.osIntegration
+        ? [
+            {
+              id: "desktop",
+              labelKey: "settings.section.desktop" as const,
+              icon: AppWindow,
+              render: () => <DesktopSettings />,
+            },
+          ]
+        : []),
+    ],
   },
   {
-    id: "appearance",
-    labelKey: "settings.appearance.title",
-    icon: Palette,
-    render: () => <AppearanceSettings />,
+    label: "Agents",
+    sections: [
+      {
+        id: "providers",
+        labelKey: "settings.section.providers",
+        icon: Bot,
+        render: () => <ProviderSettings />,
+      },
+      {
+        id: "autonomy",
+        labelKey: "settings.section.autonomy",
+        icon: ShieldCheck,
+        render: () => <AutonomySettings />,
+      },
+      {
+        id: "utility",
+        labelKey: "settings.section.utility",
+        icon: Cpu,
+        render: () => <UtilitySettings />,
+      },
+      {
+        id: "images",
+        labelKey: "settings.section.images",
+        icon: ImageIcon,
+        render: () => <ImageSettings />,
+      },
+    ],
   },
   {
-    id: "minecraft",
-    labelKey: "settings.section.minecraft",
-    icon: Blocks,
-    render: () => <MinecraftToolchainSettings />,
+    label: "Connections",
+    sections: [
+      {
+        id: "github",
+        labelKey: "settings.section.github",
+        icon: GitPullRequest,
+        render: () => <GithubSettings />,
+      },
+      {
+        id: "network",
+        labelKey: "settings.section.network",
+        icon: Smartphone,
+        render: () => <NetworkSettings />,
+      },
+    ],
   },
   {
-    id: "linux",
-    labelKey: "settings.section.linux",
-    icon: Terminal,
-    render: () => <LinuxToolchainSettings />,
+    label: "This machine",
+    sections: [
+      {
+        id: "storage",
+        labelKey: "settings.section.storage",
+        icon: HardDrive,
+        render: () => <StorageSettings />,
+      },
+      {
+        id: "hardware",
+        labelKey: "settings.section.hardware",
+        icon: Zap,
+        render: () => <HardwareSettings />,
+      },
+      {
+        id: "minecraft",
+        labelKey: "settings.section.minecraft",
+        icon: Blocks,
+        render: () => <MinecraftToolchainSettings />,
+      },
+      {
+        id: "linux",
+        labelKey: "settings.section.linux",
+        icon: Terminal,
+        render: () => <LinuxToolchainSettings />,
+      },
+      {
+        id: "ios",
+        labelKey: "settings.section.ios",
+        icon: Hammer,
+        render: () => <IosToolchainSettings />,
+      },
+      {
+        id: "android",
+        labelKey: "settings.section.android",
+        icon: Smartphone,
+        render: () => <AndroidToolchainSettings />,
+      },
+      {
+        id: "game",
+        labelKey: "settings.section.game",
+        icon: Gamepad2,
+        render: () => <GameToolchainSettings />,
+      },
+    ],
   },
   {
-    id: "ios",
-    labelKey: "settings.section.ios",
-    icon: Hammer,
-    render: () => <IosToolchainSettings />,
+    label: "Help",
+    sections: [
+      {
+        id: "about",
+        labelKey: "settings.section.about",
+        icon: Info,
+        render: () => <About />,
+      },
+    ],
   },
-  {
-    id: "android",
-    labelKey: "settings.section.android",
-    icon: Smartphone,
-    render: () => <AndroidToolchainSettings />,
-  },
-  {
-    id: "hardware",
-    labelKey: "settings.section.hardware",
-    icon: Zap,
-    render: () => <HardwareSettings />,
-  },
-  {
-    id: "game",
-    labelKey: "settings.section.game",
-    icon: Gamepad2,
-    render: () => <GameToolchainSettings />,
-  },
-  {
-    id: "storage",
-    labelKey: "settings.section.storage",
-    icon: HardDrive,
-    render: () => <StorageSettings />,
-  },
-  {
-    id: "providers",
-    labelKey: "settings.section.providers",
-    icon: Bot,
-    render: () => <ProviderSettings />,
-  },
-  {
-    id: "autonomy",
-    labelKey: "settings.section.autonomy",
-    icon: ShieldCheck,
-    render: () => <AutonomySettings />,
-  },
-  {
-    id: "github",
-    labelKey: "settings.section.github",
-    icon: GitPullRequest,
-    render: () => <GithubSettings />,
-  },
-  { id: "voice", labelKey: "settings.section.voice", icon: Mic, render: () => <VoiceSettings /> },
-  {
-    id: "images",
-    labelKey: "settings.section.images",
-    icon: ImageIcon,
-    render: () => <ImageSettings />,
-  },
-  {
-    id: "utility",
-    labelKey: "settings.section.utility",
-    icon: Cpu,
-    render: () => <UtilitySettings />,
-  },
-  {
-    id: "notifications",
-    labelKey: "settings.section.notifications",
-    icon: Bell,
-    render: () => <NotificationSettings />,
-  },
-  {
-    id: "network",
-    labelKey: "settings.section.network",
-    icon: Smartphone,
-    render: () => <NetworkSettings />,
-  },
-  ...(platform.capabilities.osIntegration
-    ? [
-        {
-          id: "desktop",
-          labelKey: "settings.section.desktop" as const,
-          icon: AppWindow,
-          render: () => <DesktopSettings />,
-        },
-      ]
-    : []),
-  {
-    id: "shortcuts",
-    labelKey: "settings.section.shortcuts",
-    icon: Keyboard,
-    render: () => <ShortcutList />,
-  },
-  { id: "about", labelKey: "settings.section.about", icon: Info, render: () => <About /> },
 ];
+const SECTIONS = GROUPS.flatMap((g) => g.sections);
+
+const navItem =
+  "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-10";
 
 /**
  * Settings with a left section nav. Switching sections replaces the history entry, so Settings
@@ -248,49 +291,57 @@ export function SettingsPage({ section }: { section: string }) {
           }
           data-testid="settings-section-picker"
         >
-          {SECTIONS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {t(s.labelKey)}
-              {s.id === "providers" ? updates(count) : ""}
-            </option>
+          {GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.sections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {t(s.labelKey)}
+                  {s.id === "providers" ? updates(count) : ""}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav className="hidden min-h-0 w-56 shrink-0 space-y-0.5 overflow-y-auto scroll-thin border-r border-border p-3 md:block">
-          {SECTIONS.map((s) => (
-            <Link
-              key={s.id}
-              to="/settings/$section"
-              params={{ section: s.id }}
-              replace
-              className={cn(
-                "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground pointer-coarse:h-10",
-                s.id === active?.id && "bg-accent text-foreground",
+        <nav
+          aria-label="Settings sections"
+          className="hidden w-60 shrink-0 space-y-5 overflow-y-auto px-3 py-4 scroll-thin md:block"
+        >
+          {GROUPS.map((g) => (
+            <div key={g.label} className="space-y-0.5">
+              <SectionLabel className="px-2.5 pb-1">{g.label}</SectionLabel>
+              {g.sections.map((s) => (
+                <Link
+                  key={s.id}
+                  to="/settings/$section"
+                  params={{ section: s.id }}
+                  replace
+                  aria-current={s.id === active?.id ? "page" : undefined}
+                  className={cn(
+                    navItem,
+                    s.id === active?.id && "bg-accent font-medium text-foreground hover:bg-accent",
+                  )}
+                >
+                  <s.icon className={cn("size-4", s.id === active?.id && "text-primary")} />
+                  {t(s.labelKey)}
+                  {s.id === "providers" && count > 0 && (
+                    <span className="ml-auto text-xs text-status-waiting">{updates(count)}</span>
+                  )}
+                </Link>
+              ))}
+              {g.label === "Agents" && (
+                <Link to="/agents" className={navItem}>
+                  <SlidersHorizontal className="size-4" /> {t("settings.agentConfig")}
+                </Link>
               )}
-            >
-              <s.icon className={cn("size-4", s.id === active?.id && "text-primary")} />
-              {t(s.labelKey)}
-              {s.id === "providers" && count > 0 && (
-                <span className="ml-auto rounded-full bg-primary/10 px-1.5 text-2xs font-medium text-primary">
-                  {count}
-                </span>
+              {g.label === "Help" && (
+                <Link to="/setup" className={navItem}>
+                  <Sparkles className="size-4" /> {t("settings.firstRun")}
+                </Link>
               )}
-            </Link>
+            </div>
           ))}
-          <div className="my-2 h-px bg-border" />
-          <Link
-            to="/agents"
-            className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          >
-            <SlidersHorizontal className="size-4" /> {t("settings.agentConfig")}
-          </Link>
-          <Link
-            to="/setup"
-            className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          >
-            <Sparkles className="size-4" /> {t("settings.firstRun")}
-          </Link>
         </nav>
         <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
           <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8 sm:py-8">

@@ -639,7 +639,8 @@ describe("lazy MCP through the session host (#92)", () => {
       await rpc(lazy, "conv2", "fixture", token, "tools/call", { name: "pid" });
       const pid = lazy.pidOf("conv2", "fixture");
       expect(isAlive(pid ?? -1)).toBe(true);
-      await expect(host.stop("conv2")).rejects.toThrow("close blew up");
+      // A provider that fails to close no longer fails the stop: its agent is ended anyway.
+      await host.stop("conv2");
       // Despite the close failure, the lazy server was released and stopped: no orphan.
       expect(lazy.pidOf("conv2", "fixture")).toBeNull();
       await waitUntil(() => !isAlive(pid ?? -1), 30_000);

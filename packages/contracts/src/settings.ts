@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { AcpAgentSettings } from "./acp-agents";
-import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort, Role } from "./common";
+import {
+  AutonomyLevel,
+  ModelRef,
+  ModelSpeed,
+  ProviderId,
+  QuietHours,
+  ReasoningEffort,
+  Role,
+} from "./common";
+import { DenSettings } from "./den";
 import { IncomeGoal } from "./income-goal";
 import {
   DEFAULT_ATTACHMENT_LIMIT_MB,
@@ -101,13 +110,6 @@ export const RoleDefaults = z.object({
   models: z.array(RoleModel).default([]),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
-
-/** A model named by its provider and the provider's model id. */
-export const ModelRef = z.object({
-  provider: ProviderId,
-  model: z.string().min(1),
-});
-export type ModelRef = z.infer<typeof ModelRef>;
 
 /** Role model lists overridden for one project (`Settings.providers.projectModels`). */
 export const ProjectRoleModels = z
@@ -422,6 +424,29 @@ export const Settings = z.object({
     .object({
       /** Stops every project's factory loop and all factory sessions. */
       killSwitch: z.boolean().default(false),
+      /**
+       * Run the factory's app preview on this computer: after a factory merge the merged
+       * default branch is fetched into a separate preview copy, and once a person reviews and
+       * starts its launch commands the app runs locally. Off by default: a merge fetches
+       * nothing for the preview and it can't be started or refreshed (stopping is always
+       * allowed). Only the computer running CodeDen can change it.
+       */
+      appPreview: z.boolean().default(false),
+      /**
+       * Whether the factory's app preview also fast-forwards this computer's own checkout of
+       * the default branch to the merged commit, when it is clean and on that branch. Off by
+       * default: only the preview's own copy follows the merges. Only the computer running
+       * CodeDen can change it.
+       */
+      checkoutFollows: z.boolean().default(false),
+      /**
+       * Who writes docs, who reviews and who scouts in factories that leave it on Automatic
+       * (`FactoryTuning.docsBuilderProvider`, `reviewerProvider`, `scoutProvider`). `auto`: docs
+       * and reviews by the builder's agent, a scout on the project's. Builders have the default of agent sessions (`providers.agent`).
+       */
+      docs: RoleDefaults.prefault({}),
+      reviewer: RoleDefaults.prefault({}),
+      scout: RoleDefaults.prefault({}),
     })
     .prefault({}),
   /** Policy v2 applies to existing installations as well as new work. */
@@ -675,6 +700,8 @@ export const Settings = z.object({
       completedAt: z.iso.datetime().nullable().default(null),
     })
     .prefault({}),
+  /** The Den (§13): which view opens first, its world, and whether it has been introduced. */
+  den: DenSettings.prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
 /** Settings as accepted on input: any subset, defaults fill the rest. */

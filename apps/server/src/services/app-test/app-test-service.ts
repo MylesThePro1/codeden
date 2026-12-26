@@ -16,7 +16,7 @@ import type { Db } from "../../db/client";
 import { appTestRuns } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import type { ArtifactService } from "../artifacts";
-import type { BrowserService } from "../browser/browser-service";
+import type { BrowserAgent, BrowserService } from "../browser/browser-service";
 import { badRequest, conflict, errorMessage } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { isRemoteRunner, type RunnerDeps, runnerForSession } from "../runner-port";
@@ -32,6 +32,8 @@ export interface AppTestServiceDeps extends RunnerDeps {
   browser: BrowserService;
   /** Root of the artifacts folder (screenshots come back through it). */
   artifactsDir: string;
+  /** CodeDen's home folder. */
+  home: string;
   log?: (message: string) => void;
 }
 
@@ -63,7 +65,11 @@ export class AppTestService {
 
   constructor(private readonly deps: AppTestServiceDeps) {}
 
-  async run(sessionId: string, request: AppTestRunRequest = {}): Promise<AppTestRun> {
+  async run(
+    sessionId: string,
+    request: AppTestRunRequest = {},
+    by: BrowserAgent = { agent: "app-test" },
+  ): Promise<AppTestRun> {
     const session = this.deps.repo.get(sessionId);
     if (!session.projectId) throw badRequest("The session has no project", "no_project");
     const project = this.deps.projects.get(session.projectId);
@@ -98,6 +104,8 @@ export class AppTestService {
         lease = await DevServerLease.start({
           config: dev,
           projectPath: project.path,
+          projectId: project.id,
+          home: this.deps.home,
         });
         url = lease.url;
       }
@@ -108,6 +116,7 @@ export class AppTestService {
       const result = await this.deps.browser.agentCommand(
         {
           name: "browser.appTest",
+          ...by,
           sessionId,
           url,
           steps,

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  AzureCommentRequest,
   AzureConnection,
+  AzureCreateIssueRequest,
   AzureDevOpsRepo,
+  AzureIssueListQuery,
   AzureListQuery,
   AzurePullRequestsResponse,
+  AzureUpdateIssueRequest,
   ForgeRemote,
   forgeRepoLabel,
   parseAzureDevOpsRemote,
@@ -95,5 +99,19 @@ describe("forge remotes", () => {
     ).toMatchObject({ configured: false });
     expect(AzureListQuery.parse({})).toEqual({ state: "open", limit: 50 });
     expect(AzurePullRequestsResponse.safeParse({ repo, prs: [] }).success).toBe(true);
+    expect(AzureIssueListQuery.parse({ labels: "bug, perf", limit: "5" })).toEqual({
+      state: "open",
+      labels: "bug, perf",
+      limit: 5,
+    });
+    expect(AzureCreateIssueRequest.parse({ title: "Slow login" })).toEqual({
+      title: "Slow login",
+      body: "",
+      labels: [],
+    });
+    expect(AzureCommentRequest.safeParse({ body: "" }).success).toBe(false);
+    expect(AzureUpdateIssueRequest.parse({ status: "completed" })).toEqual({
+      status: "completed",
+    });
   });
 });

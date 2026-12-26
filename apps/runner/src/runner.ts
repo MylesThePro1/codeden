@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type AcpAgentSetting,
   CODEDEN_VERSION,
@@ -41,6 +42,7 @@ import { LinkMcpUpstream } from "./mcp/link-upstream";
 import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy";
 import { McpToolCache } from "./mcp/tool-cache";
 import { ProcessSupervisor } from "./process/supervisor";
+import { serverPid } from "./process/worktree-processes";
 import { TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
 import { BackgroundRegistry } from "./workspace/background";
@@ -123,6 +125,8 @@ const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 const DEFAULT_DRAIN_TIMEOUT = 5 * 60_000;
 const LOCK_CHECK_MS = 5_000;
 const CLOSE_GRACE_MS = 10_000;
+/** And this long to be closed by force. */
+const FORCED_CLOSE_MS = 5_000;
 /** A runner told to shut down by the server exits after this long, whatever still hangs (#703). */
 const SHUTDOWN_BACKSTOP_MS = 60_000;
 /**
@@ -322,6 +326,11 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const backgrounds = new BackgroundRegistry(supervisor, emit);
   const host = new SessionHost(registry, emit, {
     log,
+    home: opts.home,
+    roots: resolveWorktreesDir({ home: opts.home }).roots,
+    // The person's terminals, and checks.
+    spared: () => supervisor.list().map((p) => p.pid),
+    server: () => serverPid(opts.home),
     lazyMcp: {
       load: loadLazyMcp,
       peek: () => lazyHost,
@@ -372,7 +381,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     superseded = true;
     stopped = true;
     journal.handOver();
-    host.stopCheckpoints();
+    host.handOver();
     for (const conn of connections) conn.close("replaced by another runner");
   };
 
@@ -590,9 +599,11 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));
       })();
-      // A session that never finishes closing must not keep the runner alive (#588): its
-      // processes are ended below with everything else. A replaced runner ends them at once
-      // (#615): the new runner may be running the same sessions in the same worktrees.
+      // A replaced runner ends its agents at once (#615): the new runner may be running the same
+      // sessions in the same worktrees.
+      if (superseded) await host.endAgentsNow();
+      // A session that never finishes closing must not keep the runner alive (#588): its agent is
+      // ended below, with what goes with it (`process/belongs.ts`) as far as that is quick.
       const graceMs = superseded ? 0 : (opts.closeGraceMs ?? CLOSE_GRACE_MS);
       let timer: NodeJS.Timeout | undefined;
       const late = await Promise.race([
@@ -611,7 +622,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       if (late && !superseded) {
         log(`sessions did not close within ${graceMs} ms; ending their processes`);
       }
-      await supervisor.killAll(opts.sweepDescendants ?? false);
+      if (late) await Promise.race([host.closeAll({ force: true }), delay(FORCED_CLOSE_MS)]);
+      await supervisor.killAll(opts.sweepDescendants ?? false, host.agentPids());
       for (const conn of connections) conn.close("runner stopping");
       wss.close();
       await new Promise<void>((resolve) => {

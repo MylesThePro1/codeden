@@ -5,7 +5,7 @@ import {
   type SetupCheck,
 } from "@codeden/contracts";
 import { ArrowRightLeft, Loader2 } from "lucide-react";
-import { useState } from "react";
+
 import {
   type Availability,
   type ModelChoice,
@@ -21,6 +21,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { useRecheckSetup, useSession } from "@/lib/queries";
 import { useHandoffBlocked, useHandoffSession } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
+import { useUnsaved } from "@/stores/unsaved";
 
 /**
  * The provider and model a handoff starts with: the one asked for, else the first other
@@ -106,7 +107,7 @@ function HandoffForm({
     asked,
     initialHandoffChoice,
   );
-  const [note, setNote] = useState("");
+  const { value: note, set: setNote, drop } = useUnsaved(`handoff:${session.id}`, "");
   const handoff = useHandoffSession(session);
   const blocked = useHandoffBlocked(session);
   const recheck = useRecheckSetup();
@@ -119,7 +120,12 @@ function HandoffForm({
         ...continuationRequest(choice),
         ...(note.trim() ? { note: note.trim() } : {}),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          drop();
+          onDone();
+        },
+      },
     );
   };
 

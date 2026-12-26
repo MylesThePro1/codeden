@@ -10,6 +10,7 @@ import type {
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import type { UtilityModel } from "../utility";
@@ -170,12 +171,13 @@ export class PiAdapter implements ProviderAdapter {
     return this.utility;
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const { command } = await this.executable();
     // CodeDen's home holds this session's files and the gate, so the user's Pi list stays theirs.
     const home = opts.codedenHome ?? path.join(tmpdir(), "codeden-pi");
     const session = new PiSession(opts, {
       executable: command,
+      ...(processes ? { processes } : {}),
       extensionPath: gateExtensionPath(),
       sessionDir: path.join(home, "pi", "sessions"),
       systemPrompt: () => opts.systemPrompt,

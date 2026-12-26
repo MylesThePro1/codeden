@@ -35,6 +35,21 @@ export interface Unavailable {
   until: string | null;
 }
 
+const NOT_INSTALLED = "not installed";
+/** No copy that runs: found but broken, or detection named no reason. */
+const BROKEN = "installed but broken";
+const NOT_READY = "not ready";
+/** Its service is fine, but none of its models can take factory work now (limits, free, policy). */
+export const NO_USABLE_MODEL: Unavailable = {
+  reason: "without a model that can run now (at its limit, not free or not allowed here)",
+  until: null,
+};
+/** Why a provider turned off in Settings → Providers can't take new work. */
+export const TURNED_OFF: Unavailable = { reason: "turned off in Settings", until: null };
+/** Whether the person doesn't have or want the provider at all: nothing is waiting for it. */
+export const isAbsent = ({ reason }: Unavailable) =>
+  [NOT_INSTALLED, BROKEN, NOT_READY, TURNED_OFF.reason].includes(reason);
+
 /** Whether a provider can run new work now and, when it can't, why and what fixes it. */
 export interface ProviderRunnable {
   runnable: boolean;
@@ -455,10 +470,10 @@ export class ProviderAvailability {
       const found = issue("not_installed", "broken_install");
       return because(
         found?.code === "broken_install"
-          ? "installed but broken"
+          ? BROKEN
           : found?.code === "not_installed"
-            ? "not installed"
-            : "not ready",
+            ? NOT_INSTALLED
+            : NOT_READY,
         found,
       );
     }

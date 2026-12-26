@@ -34,6 +34,9 @@ const FATAL_REASONS = new Set([
   "malformed_tool_use_exhausted",
 ]);
 
+/** The assistant error of an account without credit: nothing runs until somebody pays. */
+const NO_CREDIT = "billing_error";
+
 /** Claude Code's usage limit cut the turn off. */
 const LIMIT_REASONS = new Set(["blocking_limit", "rapid_refill_breaker"]);
 
@@ -68,6 +71,7 @@ export function classifyResult(msg: Raw, signals: TurnErrorSignals): ErrorKind {
   if (isAccessDenied(status, text)) return "fatal";
   if (status === 401) return "auth";
   if (reason && LIMIT_REASONS.has(reason)) return "usage_limit";
+  if (error === NO_CREDIT || status === 402) return "usage_limit";
   if (error === "rate_limit" || status === 429) {
     // A rejected usage window is a usage limit; otherwise it is short-lived throttling.
     return signals.rejectedResetsAt ? "usage_limit" : "transient";

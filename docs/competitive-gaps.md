@@ -514,7 +514,7 @@ vision pipeline of CodeDen's own, and this branch does not invent one.
 
 ### 11. Counts and what is left
 
-- The design rows are filed as fork issue #284, with per-gap acceptance.
+- The design rows are filed as fork issue #284, with per-gap acceptance. The per-gap decisions are recorded in [decisions/284-extensibility-gaps.md](decisions/284-extensibility-gaps.md): the diagnostics read-model is built; the rest are accepted in direction, rejected for now, or left to the owner.
 - Brief items audited: 10, plus the part-2 deep dive (§12) and the connections rows (§10).
 - Claims already equivalent in this base: 4 of 6 in §1 (plus the memory cross-session layer).
 - Real gaps built here: 4 (project skills rail, plugin manifest + loader, post-tool/turn-end
@@ -740,16 +740,15 @@ loop ([software-factory.md](software-factory.md)).
 
 GitHub and Bitbucket Cloud are wired into the product today (`docs/DESIGN.md:547` predates
 Bitbucket), and the project model has those two forge kinds plus `local`. The issue-tracker
-seam is being designed in
-[#180](https://github.com/MylesThePro1/codeden/issues/180) (upstream #720), with
-[#217](https://github.com/MylesThePro1/codeden/issues/217) evaluating upstream #699. Its design:
-one `IssueTracker` port per tracker with capability flags, a `TrackerRegistry`, a shared
-`TrackerSync` turning changes into the same `issue.*` events, PRs/checks/reviews staying
-GitHub-specific, and an additive migration (`github_issues` → `tracker_issues`, a nullable
-`projects.tracker`). That seam is not in this worktree (`rg IssueTracker` finds nothing), so
-this slice deliberately does not change the project kind.
+seam has since landed
+([#180](https://github.com/MylesThePro1/codeden/issues/180), upstream #720; #346): one
+`IssueTracker` port per tracker with capability flags, a `TrackerRegistry`, and
+PRs/checks/reviews staying with the code host. Its Phase 2 projection (`tracker_issues`, a
+nullable `projects.tracker`) is still ahead. Azure work items now plug into that seam
+([#265](https://github.com/MylesThePro1/codeden/issues/265)), but the project kind still stays
+`local`.
 
-#### The slice built here (read-only)
+#### The slice built here
 
 - **Detection** (`packages/contracts/src/forges.ts`, wired into
   `apps/server/src/services/projects/detect.ts`): `dev.azure.com`, legacy
@@ -768,19 +767,29 @@ this slice deliberately does not change the project kind.
 - **Read path** (`service.ts`, `rows.ts`): repositories, pull requests with builds rolled up
   as checks, work items as issues, and a builds summary, returned in the existing
   `GithubPr`/`GithubIssue`/`GithubChecksSummary` shapes so the seam can adopt them.
+- **Work-item tracker** (`apps/server/src/services/tracker/azure-issue-tracker.ts`): the Azure
+  adapter of the `IssueTracker` seam, resolved by `TrackerRegistry` from the project's
+  `origin` remote. It reads, creates, comments on, tags and closes work items; its capability
+  flags are honest (labels, comments, state reasons and native PR linking on; hierarchy,
+  phases, dependencies, checklists and priority off). Work-item writes use Azure JSON Patch
+  and the same PAT-bearing client.
 - **Routes**: `GET /api/forges/azure/status`, `/projects/:id` (detected remote),
-  `/projects/:id/repositories`, `/pull-requests`, `/work-items`, `/builds`
+  `/projects/:id/repositories`, `/pull-requests`, `/work-items`, `/builds`, plus the
+  tracker-backed `/projects/:id/issues` list, read, create, comment and update
   (`apps/server/src/routes/forges.ts`).
 - **Tests**: `packages/contracts/test/forges.test.ts` (URL forms, credentials stripped,
   round-trips) and `apps/server/test/azure-devops.test.ts` (fake Azure fixtures: PAT header
   and URL, not-connected before and after a 401, rate limit, PR/build/issue mapping, on-prem URL
-  building).
+  building). `apps/server/test/azure-tracker.test.ts` runs the shared `IssueTracker` contract
+  suite against the Azure adapter, checks registry resolution and that the PAT stays in the
+  Authorization header.
 
 #### Named capability gaps (Phase 2, [#265](https://github.com/MylesThePro1/codeden/issues/265))
 
 - No background sync or database projection: reads are live per request and are gone on restart.
 - No UI: a project with only an Azure remote still looks local-only; the routes have no web views.
-- No write paths: PR create/comment/merge, work-item create/label, evidence attach.
+- PR write paths are missing: PR create/comment/merge and evidence attach. Work-item writes go
+  through the tracker adapter, but PR comments are not read as tracker commenters.
 - No PR files/diff, review threads, or closing links; PR commits and linked issues are empty,
   work-item bodies stay raw HTML and their comment count is 0 (the revision is not a count).
 - No proactive rate-limit pacing (GitHub has `pacing.ts`); Azure failures surface per request.

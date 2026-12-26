@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CircleDot, MessageSquare, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { PrBadge, SectionLabel } from "@/components/common/bits";
+import { PrBadge, rowList, SectionHeading } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -47,7 +47,7 @@ function PrRow({
       <ReviewDecisionBadge decision={pr.reviewDecision} />
       <ChecksBadge checks={pr.checks} />
       {pr.sessionId && (
-        <span className="rounded-full border border-primary/30 px-1.5 py-px text-3xs text-primary">
+        <span className="rounded-full bg-muted px-2 py-px text-2xs text-foreground/85">
           session
         </span>
       )}
@@ -90,7 +90,7 @@ function IssueRow({ issue }: { issue: GithubIssue }) {
         <Link
           to="/sessions/$sessionId"
           params={{ sessionId: issue.sessionIds[0] }}
-          className="inline-flex items-center gap-0.5 text-3xs text-primary hover:underline"
+          className="inline-flex items-center gap-0.5 text-3xs link"
         >
           Session <ArrowUpRight className="size-3" />
         </Link>
@@ -101,7 +101,7 @@ function IssueRow({ issue }: { issue: GithubIssue }) {
 
 function ListBox({ children, empty }: { children: React.ReactNode[]; empty: string }) {
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+    <div className={rowList}>
       {children.length > 0 ? (
         children
       ) : (
@@ -209,7 +209,7 @@ export function ProjectGithub({ project }: { project: Project }) {
         </Button>
       </div>
       <section>
-        <SectionLabel className="mb-2">Pull requests · {prs.data?.prs.length ?? 0}</SectionLabel>
+        <SectionHeading count={prs.data?.prs.length ?? 0}>Pull requests</SectionHeading>
         {prs.isLoading ? (
           <Skeleton className="h-24 rounded-xl" />
         ) : (
@@ -226,7 +226,7 @@ export function ProjectGithub({ project }: { project: Project }) {
         )}
       </section>
       <section>
-        <SectionLabel className="mb-2">Issues · {issues.data?.issues.length ?? 0}</SectionLabel>
+        <SectionHeading count={issues.data?.issues.length ?? 0}>Issues</SectionHeading>
         {issues.isLoading ? (
           <Skeleton className="h-24 rounded-xl" />
         ) : (

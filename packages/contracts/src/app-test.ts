@@ -244,6 +244,8 @@ export const AppTestCommands = [
     steps: z.array(AppTestStep).min(1).max(APP_TEST_MAX_STEPS),
     timeoutMs: z.int().min(1).max(APP_TEST_MAX_RUN_TIMEOUT_MS).optional(),
     screenshotDir: z.string().min(1).max(4_000).optional(),
+    /** Whose element refs the steps use (`BrowserAgentFields`). */
+    agent: z.string().min(1).max(200).optional(),
   }),
 ] as const;
 

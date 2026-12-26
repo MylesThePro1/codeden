@@ -8,6 +8,7 @@ import { noSandboxes, type SandboxService } from "../execution/sandboxes";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
+import { questionItem } from "../mcp/tools/shared/session-items";
 import type { HomePaths } from "../paths";
 import { resolveWorktrees } from "../paths";
 import type { SettingsStore } from "../settings-store";
@@ -21,13 +22,20 @@ import { BrowserService } from "./browser/browser-service";
 import { type ChatBridgeOptions, ChatBridgeService } from "./chat-bridge/chat-bridge-service";
 import { DecisionsService } from "./decisions";
 import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-service";
+import { DenService } from "./den/den-service";
+import { DenSwitches } from "./den/switches";
+import { DiagnosticsService } from "./diagnostics/diagnostics-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { budgetExceeded } from "./factory/policy";
 import { runnerAudit, runnerCheck } from "./factory/runner-audit";
+import { FactorySetupService } from "./factory/setup-guide";
+import { StartedRepositories } from "./factory/setup-record";
 import { isFactorySession } from "./factory/starter";
+import { TutorialStore } from "./factory/tutorial/store";
+import { TutorialService } from "./factory/tutorial/tutorial-service";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { AzureDevOpsService, type AzureDevOpsServiceDeps } from "./forges/azure/service";
@@ -111,6 +119,7 @@ import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
 import { UploadStore } from "./uploads";
 import { billingFromSetup } from "./usage/billing";
+import { codeDenLink, LocalUsage } from "./usage/local-usage";
 import { UsageService } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { DictationHints } from "./voice/hints/dictation-hints";
@@ -244,6 +253,8 @@ export interface AppServices {
   systemUsage: SystemUsageSampler;
   /** Bounded graphics-adapter probes for Settings → Hardware and `codeden doctor`. */
   gpu: GpuProbeService;
+  /** Read-only counts and tool latency for `/api/diagnostics`. */
+  diagnostics: DiagnosticsService;
   /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
@@ -298,12 +309,19 @@ export interface AppServices {
   bitbucket: BitbucketService;
   /** GitLab through glab (read-only first slice): connection, detection and on-demand sync. */
   gitlab: GitLabService;
+  /** Every factory project's work today, for the Den (§13). */
+  den: DenService;
+  denSwitches: DenSwitches;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
   factory: FactoryService;
+  /** Setting a project up as a factory: vision, first commit, GitHub repository, mode (§10.1). */
+  factorySetup: FactorySetupService;
+  /** The factory tutorial in the Den (§13). */
+  tutorial: TutorialService;
   previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
@@ -370,11 +388,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     hosts: () => opts.settings.get().gitea.hosts,
     fetch: opts.github?.fetch,
   });
+  const projectsDir = opts.projectsDir ?? join(userHome, "codeden-projects");
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
-    projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
+    projectsDir,
     gitea: (remoteUrl) => gitea.match(remoteUrl),
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
@@ -452,6 +471,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     undefined,
     () => resolveWorktrees(opts.paths.home, opts.settings.get().worktrees.directory).roots,
   );
+  const agentConfig = new AgentConfigService({
+    home: userHome,
+    projects,
+    repo: sessionRepo,
+    backupDir: join(opts.paths.backups, "agent-config"),
+    disabledHooksFile: opts.paths.disabledHooks,
+    // The proxy the session's own runner gave its agent; MCP tests stay on the home runner.
+    mcpProxyUrl: (sessionId) => runners.forSession(sessionId).mcpProxyUrl(),
+    runner: opts.runner,
+    reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
+    isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
+  });
   const launcher = new SessionLauncher({
     decisions,
     allocated: (path) => {
@@ -511,6 +542,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       }
       return Object.keys(values).length ? values : undefined;
     },
+    toolServers: (session) => agentConfig.toolServers(session),
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -525,6 +557,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const systemUsage = new SystemUsageSampler();
   // Detection only: the GPU probe never installs a driver or a runtime.
   const gpu = new GpuProbeService({ exec });
+  const diagnostics = new DiagnosticsService(opts.db);
   const turnLimit = new SharedTurnLimit({
     repo: sessionRepo,
     settings: opts.settings,
@@ -562,6 +595,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     turnLimit,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
+    ready: () => {
+      // The checks are about this computer: they say nothing about a remote runner's agents.
+      if (opts.settings.get().worktrees.remoteOnly !== "off") return null;
+      const checks = setup.lastStatus?.checks;
+      return checks
+        ? new Set(
+            checks
+              .filter((c) => c.installed && c.loggedIn && c.fix?.kind !== "upgrade")
+              .map((c) => c.id),
+          )
+        : null;
+    },
   });
   // One set of heavy-build slots per project: session checks and the factory's merge-gate
   // checks count against the same `maxConcurrentBuilds` lanes, read from the project's folder.
@@ -668,6 +713,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     activeIntervalMs: opts.github?.activeIntervalMs,
     log: opts.log,
   });
+  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,
@@ -682,6 +728,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     home: opts.paths.home,
     git: gitBroker,
     bitbucket,
+    azure,
     settings: opts.settings,
     // Merge-fix fixer sessions go through the normal session rails (#130).
     mergeFixSessions: {
@@ -715,7 +762,6 @@ export function createServices(opts: ServicesOptions): AppServices {
     projects,
     github: github.data,
   });
-  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
   // GitLab owns no credentials here: every call is a glab process, signed in by glab itself.
   const gitlab = new GitLabService({
     glab: new Glab({ exec }),
@@ -766,9 +812,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.automations,
     log: opts.log,
   });
+  const local = new LocalUsage({
+    cacheFile: join(opts.paths.home, "usage-local-cache.json"),
+    codeden: codeDenLink(opts.db),
+    log: opts.log,
+  });
   const usage = new UsageService({
     db: opts.db,
     store: opts.store,
+    local,
     settingsFile: join(opts.paths.home, "usage-settings.json"),
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
@@ -877,7 +929,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
-  const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
+  const previews = new FactoryPreviews(
+    projects,
+    new Checkout(opts.paths.home, exec),
+    () => opts.settings.get().factory,
+  );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
     placement: (project, id, trusted) =>
@@ -940,6 +996,46 @@ export function createServices(opts: ServicesOptions): AppServices {
       const status = await factory.status(session.projectId);
       return budgetExceeded(status.spendToday, project.factoryLimits);
     },
+    log: opts.log,
+  });
+  const factorySetup = new FactorySetupService({
+    exec,
+    projects,
+    redetector,
+    github,
+    factory,
+    questions,
+    question: (sessionId, requestId) => questionItem(opts.db, sessionId, requestId),
+    globalStop: () => opts.settings.get().factory.killSwitch,
+    signInCommand: () => setup.loginCommand("gh").command,
+    home: opts.paths.home,
+    projectsDir,
+    prices: () => usage.settings().prices,
+    started: new StartedRepositories(opts.db, opts.store),
+  });
+  const globalStop = () => opts.settings.get().factory.killSwitch;
+  const signInCommand = () => setup.loginCommand("gh").command;
+  const tutorial = new TutorialService({
+    tutorials: new TutorialStore(opts.db, opts.store),
+    events: opts.store,
+    store: opts.store,
+    readiness: {
+      exec,
+      home: opts.paths.home,
+      setup,
+      github,
+      factory,
+      signInCommand,
+      globalStop,
+    },
+    setup: factorySetup,
+    service: factory,
+    factory: factory.ctx,
+    projects,
+    github,
+    previews,
+    usage,
+    projectsDir,
     log: opts.log,
   });
   const unwatchedApprovals = new UnwatchedApprovals({
@@ -1014,6 +1110,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     turnLimit,
     systemUsage,
     gpu,
+    diagnostics,
     queue,
     lifecycle,
     recovery: new SessionRecovery({
@@ -1049,6 +1146,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       artifacts,
       browser,
       artifactsDir: opts.paths.artifacts,
+      home: opts.paths.home,
       log: opts.log,
     }),
     updates: createUpdates(opts),
@@ -1095,6 +1193,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     claudeSdk,
     usage,
     factory,
+    factorySetup,
+    tutorial,
+    den: new DenService({ db: opts.db, factory: factory.ctx }),
+    denSwitches: new DenSwitches(factory),
     previews,
     worktreeCleanup,
     unwatchedApprovals,
@@ -1167,18 +1269,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       home: userHome,
       backupDir: join(opts.paths.backups, "files"),
     }),
-    agentConfig: new AgentConfigService({
-      home: userHome,
-      projects,
-      repo: sessionRepo,
-      backupDir: join(opts.paths.backups, "agent-config"),
-      disabledHooksFile: opts.paths.disabledHooks,
-      // The proxy the session's own runner gave its agent; MCP tests stay on the home runner.
-      mcpProxyUrl: (sessionId) => runners.forSession(sessionId).mcpProxyUrl(),
-      runner: opts.runner,
-      reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
-      isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
-    }),
+    agentConfig,
     github,
     techDebt,
     azure,

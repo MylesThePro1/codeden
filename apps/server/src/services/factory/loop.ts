@@ -11,7 +11,8 @@ import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
 import { closedIssueOf, settleClosedIssues } from "./closed-issues";
-import { budgetSpend, type FactoryContext, visionOf } from "./context";
+import { budgetSpend, type FactoryContext, isStopped, visionOf } from "./context";
+import { releasedLoop, stoppedLoop } from "./controls";
 import { settleDueWarnings, warnDueSoon } from "./deadlines";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
@@ -68,13 +69,12 @@ export async function runTick(
   const project = ctx.projects.get(projectId);
   const now = ctx.now();
   let loop = ctx.store.loopOrNew(projectId, now);
-  const killed = project.killSwitch || ctx.settings.get().factory.killSwitch;
   if (!isFactoryMode(project.autonomyMode) || project.archivedAt) {
     if (loop.state !== "idle" && loop.state !== "stopped") loop = { ...loop, state: "idle" };
     return save(ctx, { ...loop, drain: null }, now);
   }
-  if (killed) return save(ctx, { ...loop, state: "stopped", drain: null }, now);
-  if (loop.state === "stopped") loop = { ...loop, state: "idle" };
+  if (isStopped(ctx, projectId)) return save(ctx, stoppedLoop(loop), now);
+  if (loop.state === "stopped") loop = releasedLoop(loop);
 
   // Day rollover: digest for the day that ended, fresh counters; a budget pause ends, and so
   // does a reset of an earlier day's budget (one made today, before this tick, stays).
@@ -155,6 +155,9 @@ export async function runTick(
   // Due warnings of finished or cleared work are resolved here (also while paused, where the
   // in-flight work above may have finished); raising new ones waits until the loop is moving.
   settleDueWarnings(ctx, projectId);
+  // What was said about stopping while the steps above ran counts from here on.
+  if (isStopped(ctx, projectId)) return save(ctx, stoppedLoop(loop), now);
+  if (loop.drain && !ctx.store.loop(projectId)?.drain) loop = releasedLoop(loop);
   // A drain whose work is all done stops the loop here (also while paused).
   if (loop.drain) {
     loop = await advanceDrain(ctx, project, loop);

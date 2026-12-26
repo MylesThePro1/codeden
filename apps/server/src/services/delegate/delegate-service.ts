@@ -467,7 +467,6 @@ export class DelegateService {
     const members = this.childrenOf(parentId, group).filter((m) => m.record.state !== "delivered");
     const done = members.filter((m) => m.record.state === "done");
     if (done.length === 0) return;
-    const running = members.filter((m) => m.record.state === "running");
     const declared = this.declaredSize(members, done);
     if (declared !== undefined && done.length >= declared) {
       void this.deliver(parentId, group, done, null).catch((err) => this.logErr(parentId, err));

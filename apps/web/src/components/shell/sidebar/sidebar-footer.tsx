@@ -41,6 +41,26 @@ function IconButton({
   );
 }
 
+/** Problems with the connection to the server or the runner; nothing while all is well. */
+export function ConnectionStatus({ compact = false }: { compact?: boolean }) {
+  const runner = useConnectionStore((s) => s.runner);
+  const socket = useConnectionStore((s) => s.socket);
+  const status = runnerStatusText(socket, runner);
+  if (!status) return null;
+  return (
+    <div
+      role="status"
+      title={status.detail}
+      className="flex min-h-8 min-w-0 items-center gap-2.5 px-2.5 text-xs text-muted-foreground"
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <StatusDot tone={status.tone} />
+      </span>
+      <span className={compact ? "sr-only" : "truncate"}>{status.label}</span>
+    </div>
+  );
+}
+
 /** Use the same enabled providers and sign-in checks as the picker. */
 function ProviderStatus({ count }: { count: number }) {
   const t = useT();
@@ -96,6 +116,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
 
   return (
     <>
+      <ConnectionStatus compact={compact} />
       {!compact && <ProviderStatus count={count} />}
       <div
         className={cn(

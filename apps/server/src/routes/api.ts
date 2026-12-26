@@ -31,6 +31,8 @@ import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
 import { chatBridgeRoutes } from "./chat-bridge";
 import { controlRoutes } from "./control";
+import { denRoutes } from "./den";
+import { diagnosticsRoutes } from "./diagnostics";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { forgeRoutes } from "./forges";
@@ -53,6 +55,7 @@ import { artifactRoutes, fileRoutes, providerRoutes, secretRoutes, setupRoutes }
 import { systemUsageRoutes } from "./system-usage";
 import { terminalRunRoutes } from "./terminal-run.fork";
 import { toolchainRoutes } from "./toolchain";
+import { tutorialRoutes } from "./tutorial";
 import { updateRoutes } from "./updates";
 import { usageRoutes } from "./usage";
 import { errorResponse, queryOf } from "./validate";
@@ -130,6 +133,8 @@ export function createApi(ctx: ApiContext) {
       .route("/projects", projectGitlabRoutes(s))
       .route("/projects", projectFactoryRoutes(s))
       .route("/factory", factoryRoutes(s))
+      .route("/den", denRoutes(s))
+      .route("/tutorial", tutorialRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
       .route("/forges", forgeRoutes(s))
@@ -163,6 +168,7 @@ export function createApi(ctx: ApiContext) {
       .route("/model-providers", modelProviderRoutes(s))
       .route("/system", systemUsageRoutes(s.systemUsage, s.gpu))
       .route("/toolchain", toolchainRoutes(s))
+      .route("/diagnostics", diagnosticsRoutes(s))
       .route("/updates", updateRoutes(s))
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())
@@ -187,6 +193,18 @@ export function createApi(ctx: ApiContext) {
             Array.isArray(patch.worktrees))
         )
           throw badRequest("Expected worktree settings.");
+        if (isRemoteRequest(c) && patch.factory && typeof patch.factory === "object") {
+          const current = s.settings.get().factory;
+          for (const key of ["appPreview", "checkoutFollows"] as const) {
+            if (
+              key in patch.factory &&
+              JSON.stringify(patch.factory[key]) !== JSON.stringify(current[key])
+            )
+              throw forbidden(
+                "Manage the factory preview and checkout settings on the computer running CodeDen.",
+              );
+          }
+        }
         if (isRemoteRequest(c) && patch.worktrees) {
           const current = s.settings.get().worktrees;
           for (const key of [
@@ -231,7 +249,7 @@ export function createApi(ctx: ApiContext) {
         for (const [id, entries] of Object.entries(patch.models?.custom ?? {}))
           if (Array.isArray(entries)) custom[id] = entries as { id: string; label?: string }[];
         const loaded = withCustomModels(s.runner.providers(), custom);
-        if (patch.providers && loaded.length > 0) {
+        if ((patch.providers || patch.factory) && loaded.length > 0) {
           const resolve = <T extends { provider: string; model: string }>(
             entries: T[],
             what: string,
@@ -273,15 +291,21 @@ export function createApi(ctx: ApiContext) {
               throw badRequest(errorMessage(error), "model_not_free");
             }
           };
+          for (const job of ["docs", "reviewer", "scout"] as const) {
+            const entry = patch.factory?.[job];
+            if (entry && Array.isArray(entry.models))
+              entry.models = resolve(entry.models, `${job} model`);
+            checkFree(entry, `${job} default model`, s.settings.get().factory[job]);
+          }
           for (const role of ["orchestrator", "pm", "agent"] as const) {
-            const entry = patch.providers[role];
+            const entry = patch.providers?.[role];
             if (entry && Array.isArray(entry.models))
               entry.models = resolve(entry.models, `${role} model`);
             checkFree(entry, `${role} default model`, s.settings.get().providers[role]);
           }
           const utility = patch.utilityModel;
           checkFree(utility, "Utility model", s.settings.get().utilityModel);
-          const projectModels = patch.providers.projectModels;
+          const projectModels = patch.providers?.projectModels;
           if (projectModels && typeof projectModels === "object") {
             for (const [projectId, lists] of Object.entries(projectModels)) {
               if (!lists || typeof lists !== "object") continue;
