@@ -74,6 +74,8 @@ export function useFavoriteModels(): {
 export function useHiddenModels(): {
   hidden: HiddenModels;
   toggle: (providerId: string, modelId: string) => void;
+  /** Hide or show several of a provider's models at once. */
+  setHidden: (providerId: string, modelIds: readonly string[], hide: boolean) => void;
 } {
   const { models, current, save } = useModelsSettings();
   const toggle = (providerId: string, modelId: string) => {
@@ -103,7 +105,16 @@ export function useHiddenModels(): {
       },
     });
   };
-  return { hidden: models.hidden, toggle };
+  const setHidden = (providerId: string, modelIds: readonly string[], hide: boolean) => {
+    const now = current();
+    const rest = (now.hidden[providerId] ?? []).filter((id) => !modelIds.includes(id));
+    const ids = hide ? [...rest, ...modelIds] : rest;
+    save(
+      { ...now, hidden: { ...now.hidden, [providerId]: ids } },
+      { models: { hidden: { [providerId]: ids } } },
+    );
+  };
+  return { hidden: models.hidden, toggle, setHidden };
 }
 
 /** Model ids the user added (`models.custom`), by provider. */
