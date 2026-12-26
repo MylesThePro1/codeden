@@ -68,7 +68,14 @@ export class InboxService {
   }
 
   counts(): InboxCounts {
-    const open = this.list();
+    // The two columns counted, over the rows `list` returns: the badge asks often.
+    const open = this.db
+      .select({ projectId: inboxItems.projectId, kind: inboxItems.kind })
+      .from(inboxItems)
+      .where(matching({}))
+      .orderBy(desc(inboxItems.createdAt))
+      .limit(1000)
+      .all() as Array<Pick<InboxItem, "projectId" | "kind">>;
     const byProject: Record<string, number> = {};
     const byKind: InboxCounts["byKind"] = {};
     for (const item of open) {

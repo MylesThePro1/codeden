@@ -85,6 +85,7 @@ function createEnv(): Env {
     client,
     forge: { client, gitea: forges },
     store: data,
+    db,
     events: store,
     projects: () => [project],
   });

@@ -195,6 +195,7 @@ export class GithubService {
       client: this.client,
       forge: this.forgeSource,
       store: this.data,
+      db: deps.db,
       events: deps.store,
       projects: () => deps.projects.list(),
       idleIntervalMs: deps.idleIntervalMs,
