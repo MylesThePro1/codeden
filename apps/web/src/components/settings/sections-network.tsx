@@ -4,6 +4,7 @@ import { Copy, LogOut, Monitor, Smartphone, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { QrCode } from "@/components/common/qr-code";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { ago } from "@/lib/format";
@@ -161,7 +162,13 @@ export function NetworkSettings() {
       </SettingsSection>
     );
   }
-  if (!status) return null;
+  if (!status) {
+    return (
+      <SettingsSection title="Network access">
+        <Skeleton className="m-4 h-24" />
+      </SettingsSection>
+    );
+  }
   const remote = status.remote;
   const addresses = status.enabled ? status.addresses : status.candidates;
 

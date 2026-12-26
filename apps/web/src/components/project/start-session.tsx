@@ -28,7 +28,7 @@ const STARTERS = [
   },
 ];
 
-const column = "mx-auto w-full max-w-[46rem] px-3 pb-2 sm:px-6";
+const column = "mx-auto w-full max-w-(--start-width) px-3 pb-2 sm:px-6";
 
 /**
  * Starts a session in a project (§13): the session composer over the project's draft, with what
@@ -65,7 +65,7 @@ export function StartSession({ project }: { project: Project }) {
   const empty = useComposerStore((s) => getDraft(s, key).text.trim() === "");
 
   return (
-    <div className="flex shrink-0 flex-col">
+    <div className="flex shrink-0 flex-col [--thread-width:var(--start-width)]">
       {start.conflict && (
         <div className={column}>
           <ConflictCard
@@ -129,7 +129,7 @@ export function StartSession({ project }: { project: Project }) {
         sending={start.sending}
         onSend={(input) => start.send(input)}
       />
-      <div className="mx-auto w-full max-w-[46rem] space-y-1 px-5 text-[13px] text-muted-foreground sm:px-8">
+      <div className="mx-auto w-full max-w-(--start-width) space-y-1 px-3 text-[13px] text-muted-foreground sm:px-6">
         {workKey && (
           <p className="flex items-center gap-1.5 text-xs">
             <KeyRound className="size-3 shrink-0" aria-hidden />

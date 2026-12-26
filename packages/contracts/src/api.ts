@@ -935,6 +935,8 @@ export const SetupStatus = z.object({
   checks: z.array(SetupCheck),
   /** Changes worth a warning (expiring login, logged-out CLI). */
   warnings: z.array(z.object({ id: SetupToolId, message: z.string() })),
+  /** This is the last result; a new check is running, so ask again shortly. */
+  rechecking: z.boolean().optional(),
 });
 export type SetupStatus = z.infer<typeof SetupStatus>;
 

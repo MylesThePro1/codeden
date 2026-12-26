@@ -79,3 +79,17 @@ createRoot(document.getElementById("root") as HTMLElement).render(
 // The markdown renderer (Streamdown, its parsers and Shiki) stays out of the entry: fetch it
 // as soon as the first render is under way, so transcripts rarely wait for it.
 setTimeout(() => void preloadMarkdown(), 0);
+
+// Pages people open from anywhere: fetch their code once the app has settled, so the first
+// click doesn't wait for it (a touch screen has no hover to preload on). A failed fetch is
+// asked for again on opening.
+setTimeout(() => {
+  const preload = () => {
+    void router
+      .preloadRoute({ to: "/settings/$section", params: { section: "general" } })
+      .catch(() => undefined);
+    void router.preloadRoute({ to: "/inbox" }).catch(() => undefined);
+  };
+  if ("requestIdleCallback" in window) window.requestIdleCallback(preload, { timeout: 5000 });
+  else preload();
+}, 2000);

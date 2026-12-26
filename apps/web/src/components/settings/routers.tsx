@@ -15,10 +15,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { SettingRow, SettingsSection } from "./settings-ui";
 
-const routersKey = ["routers"] as const;
+export const routersKey = ["routers"] as const;
 
 /** "12 models", "no models yet", and the last discovery error under it. */
 function ModelSummary({ router }: { router: RouterView }) {
@@ -287,6 +288,7 @@ export function RouterSettings() {
       {(routers.data?.routers ?? []).map((router) => (
         <RouterRow key={`${router.id}:${router.baseUrl}:${router.modelsAt}`} router={router} />
       ))}
+      {routers.isPending && <Skeleton className="m-4 h-8" />}
       {routers.data && routers.data.routers.length === 0 && (
         <SettingRow label="No routers yet" help="Add one below.">
           <span />
