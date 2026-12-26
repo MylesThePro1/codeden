@@ -1,4 +1,4 @@
-import { parseLoopCommand, type ProviderInfo } from "@codeden/contracts";
+import { type ProviderInfo, parseLoopCommand } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { conflict } from "../src/services/errors";
 import { SessionLoops, type SessionLoopsDeps } from "../src/services/sessions/loop";
