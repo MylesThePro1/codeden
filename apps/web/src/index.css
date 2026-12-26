@@ -176,7 +176,7 @@
   --chart-3: oklch(0.72 0.14 155);
   --chart-4: oklch(0.7 0.15 300);
   --chart-5: oklch(0.7 0.17 25);
-  --chart-2-text: var(--chart-2);
+  --chart-2-text: oklch(0.7 0.12 230);
   --chart-4-text: oklch(0.75 0.13 300);
   --chart-5-text: oklch(0.74 0.15 25);
 
