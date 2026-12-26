@@ -30,6 +30,8 @@ interface FreeAgent {
   /** It is one service inside that provider: its models start with `<service>/`. */
   service?: string;
   connect: string;
+  /** It runs one turn in each chat left open in its app. */
+  perChat?: boolean;
   /** Usage counts it on its own. */
   usage?: boolean;
 }
@@ -40,6 +42,7 @@ const AGENTS: readonly FreeAgent[] = [
     name: "freecode",
     provider: "freecode",
     connect: "Open freecode and start a chat that listens to CodeDen.",
+    perChat: true,
     usage: true,
   },
   {
@@ -95,9 +98,10 @@ export function freeAgentModels(
 function parallelText(agent: FreeAgent, models: readonly ModelInfo[]): string {
   const limit = SERVICE_TURN_LIMITS[agent.id];
   if (limit) return `${limit} at once`;
-  // A provider that counts what can run now (freecode: its open chats).
-  if (models.some((m) => m.parallelTurns !== undefined))
-    return `${models.reduce((n, m) => n + (m.parallelTurns ?? 0), 0)} at once now, one per open chat`;
+  if (agent.perChat) {
+    const chats = models.reduce((n, m) => n + (m.parallelTurns ?? 0), 0);
+    return `One per open chat, ${chats} open now`;
+  }
   return "No limit of its own";
 }
 
