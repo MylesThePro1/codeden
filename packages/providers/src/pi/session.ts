@@ -233,10 +233,10 @@ export class PiSession implements ProviderSession {
     }
   }
 
-  /** `abort`: Pi ends the run and answers once it is idle. A Stop that never settles ends the turn. */
   /** Ends the `pre_tool` hooks still running for an interrupted turn. */
   private preToolAbort = new AbortController();
 
+  /** `abort`: Pi ends the run and answers once it is idle. A Stop that never settles ends the turn. */
   async interrupt(): Promise<void> {
     const turnId = this.mapper.currentTurnId;
     if (!turnId) return;

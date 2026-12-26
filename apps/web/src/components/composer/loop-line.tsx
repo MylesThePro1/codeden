@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useClient } from "@/lib/api";
 
-/** "Repeats every 10 min, next at 3:40 PM. Stop", while the session has a `/loop`. */
+/** "Repeats every 10 min, 3 of 100 runs done, next at 3:40 PM. Stop", while the session has a `/loop`. */
 export function LoopLine({ session }: { session: Session }) {
   const client = useClient();
   const { data: loop, refetch } = useQuery({
@@ -22,9 +22,11 @@ export function LoopLine({ session }: { session: Session }) {
     hour: "numeric",
     minute: "2-digit",
   });
+  const due = Date.parse(loop.nextRunAt) <= Date.now();
   return (
     <p className="mx-auto w-full max-w-(--thread-width) px-4 pb-1 text-xs text-muted-foreground sm:px-7">
-      Repeats every {loop.intervalMin} min, next at {next}.{" "}
+      Repeats every {loop.intervalMin} min, {loop.runs} of {loop.maxRuns} runs done,{" "}
+      {due ? "next when this session is ready" : `next at ${next}`}.{" "}
       <button
         type="button"
         className="underline underline-offset-2 hover:text-foreground"

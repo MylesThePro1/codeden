@@ -6,7 +6,7 @@ import {
   type Session,
   type UserInput,
 } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunnerPort } from "../src/services/runner-port";
 import { PrFeedbackService } from "../src/services/sessions/pr-feedback";
 import {
@@ -731,13 +731,15 @@ describe("PR watch limits", () => {
 
   it("stops after five wakes without a push, notes it once, and resumes after a push", async () => {
     const session = await watchedSessionWithPr();
-    for (let i = 0; i < 4; i++) {
+    const put = vi.spyOn(env.inbox, "put");
+    for (let i = 0; i < 8; i++) {
       await conflict("CONFLICTING");
       await conflict("MERGEABLE");
     }
     expect(sent).toHaveLength(5);
     const notes = () => env.inbox.list().filter((n) => n.id === `pr-watch:${session.id}:1`);
     expect(notes()).toHaveLength(1);
+    expect(put).toHaveBeenCalledTimes(1);
     expect(notes()[0]?.title).toBe("PR watch paused on #1");
 
     failChecks("sha-2");

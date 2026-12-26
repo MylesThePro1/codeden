@@ -1,5 +1,6 @@
-import { parseLoopCommand } from "@codeden/contracts";
+import { parseLoopCommand, type ProviderInfo } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { conflict } from "../src/services/errors";
 import { SessionLoops, type SessionLoopsDeps } from "../src/services/sessions/loop";
 import { createGoalEnv, type GoalEnv, until, user, wait } from "./support/goal-env";
 
@@ -9,6 +10,8 @@ let stopped: boolean;
 let overBudget: string | null;
 let queued: boolean;
 let loops: SessionLoops;
+let free: boolean | undefined;
+let modelsChecked: boolean;
 
 const minutes = (n: number) => {
   now += n * 60_000;
@@ -20,6 +23,12 @@ function create(overrides: Partial<SessionLoopsDeps> = {}): SessionLoops {
     store: g.env.store,
     repo: g.env.repo,
     project: () => g.env.githubProject,
+    provider: (session) =>
+      ({
+        id: session.provider,
+        modelsChecked,
+        models: [{ id: session.model ?? "m-1", label: "M", efforts: [], isDefault: true, free }],
+      }) as unknown as ProviderInfo,
     globalStop: () => stopped,
     send: (id, input) => g.sessions.send(id, { input, whenBusy: "reject" }, "codeden"),
     hasPendingMessage: (id) => queued || g.sessions.isDelivering(id),
@@ -52,6 +61,8 @@ beforeEach(() => {
   stopped = false;
   overBudget = null;
   queued = false;
+  free = true;
+  modelsChecked = true;
   loops = create();
 });
 
@@ -74,6 +85,13 @@ describe("/loop", () => {
     expect(parseLoopCommand("/loop 10m")).toMatchObject({ action: "invalid" });
     expect(parseLoopCommand("/loop")).toMatchObject({ action: "invalid" });
     expect(parseLoopCommand("/loops x")).toBeNull();
+    expect(parseLoopCommand("/loop 5m --paid big-1 check CI")).toEqual({
+      action: "start",
+      intervalMin: 5,
+      prompt: "check CI",
+      paidModel: "big-1",
+    });
+    expect(parseLoopCommand("/loop --paid big-1")).toMatchObject({ action: "invalid" });
   });
 
   it("runs at once, then a full interval after each turn ends", async () => {
@@ -130,6 +148,93 @@ describe("/loop", () => {
     await loops.tick();
     await loops.tick();
     expect(g.sends()).toHaveLength(2);
+  });
+
+  it("never sends a second run while one is being sent, and a replaced loop stays replaced", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "old", intervalMin: 1 });
+    await settled(id);
+    loops.stop();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    loops = create({
+      overBudget: async () => {
+        await gate;
+        return null;
+      },
+    });
+    minutes(2);
+    const ticks = [loops.tick(), loops.tick()];
+    const replaced = loops.set(id, { prompt: "new", intervalMin: 7 });
+    release();
+    await Promise.all([...ticks, replaced]);
+    expect(g.sends()).toHaveLength(1);
+    expect(loops.get(id)).toMatchObject({ prompt: "new", intervalMin: 7, runs: 0 });
+    await Promise.all([loops.tick(), loops.tick()]);
+    expect(g.sends()).toHaveLength(2);
+    expect(g.sends()[1]?.text).toContain("new");
+  });
+
+  it("only runs on a free model unless the user named the paid one", async () => {
+    const id = await idleSession();
+    g.env.repo.update(id, (s) => ({ ...s, model: "big-1" }));
+    for (const paid of [false, undefined]) {
+      free = paid;
+      await expect(loops.set(id, { prompt: "p" })).rejects.toThrow(/only use free models/);
+    }
+    await expect(loops.set(id, { prompt: "p", paidModel: "other" })).rejects.toThrow(/not other/);
+    expect(loops.get(id)).toBeNull();
+    expect(g.sends()).toHaveLength(0);
+
+    await loops.set(id, { prompt: "p", intervalMin: 1, paidModel: "big-1" });
+    expect(g.sends()).toHaveLength(1);
+    await settled(id);
+    // The name covers that model only: another paid one ends the loop.
+    g.env.repo.update(id, (s) => ({ ...s, model: "big-2" }));
+    minutes(1);
+    await loops.tick();
+    expect(loops.get(id)).toBeNull();
+    expect(g.sends()).toHaveLength(1);
+  });
+
+  it("waits while the model list is unchecked, and ends when the model turns paid", async () => {
+    const id = await idleSession();
+    modelsChecked = false;
+    await loops.set(id, { prompt: "p", intervalMin: 1 });
+    expect(g.sends()).toHaveLength(0);
+    modelsChecked = true;
+    await loops.tick();
+    expect(g.sends()).toHaveLength(1);
+    await settled(id);
+    free = false;
+    minutes(1);
+    await loops.tick();
+    expect(g.sends()).toHaveLength(1);
+    expect(loops.get(id)).toBeNull();
+  });
+
+  it("ends after three sends in a row fail, but not when the session was only busy", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "p", intervalMin: 1 });
+    await settled(id);
+    loops.stop();
+    let error: Error = conflict("busy", "session_busy");
+    loops = create({ send: () => Promise.reject(error) });
+    const fail = async (times: number) => {
+      for (let i = 0; i < times; i++) {
+        minutes(1);
+        await loops.tick();
+      }
+    };
+    await fail(5);
+    expect(loops.get(id)?.runs).toBe(1);
+    error = new Error("offline");
+    await fail(2);
+    expect(loops.get(id)?.failures).toBe(2);
+    await fail(1);
+    expect(loops.get(id)).toBeNull();
   });
 
   it("survives a restart without firing missed runs", async () => {

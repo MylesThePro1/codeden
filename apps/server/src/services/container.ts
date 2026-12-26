@@ -829,6 +829,11 @@ export function createServices(opts: ServicesOptions): AppServices {
         return undefined;
       }
     },
+    provider: (session) =>
+      runners
+        .forSession(session.id)
+        .providers()
+        .find((p) => p.id === session.provider),
     globalStop: () => opts.settings.get().factory.killSwitch,
     send: (id, input) => sessions.send(id, { input, whenBusy: "reject" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),

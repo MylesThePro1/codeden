@@ -1,8 +1,11 @@
 import {
   type AgentEventOf,
   agentEventToNewEvent,
+  freeModelBlockReason,
   LOOP_MAX_AGE_MS,
+  LOOP_MAX_FAILURES,
   type Project,
+  type ProviderInfo,
   type RawEventEnvelope,
   type Session,
   type SessionLoop,
@@ -14,7 +17,8 @@ import type { Db } from "../../db/client";
 import { items, sessions, turns } from "../../db/schema";
 import { turnsNewestFirst } from "../../db/turn-order";
 import type { EventStore } from "../../events/store";
-import { conflict, errorMessage } from "../errors";
+import { conflict, errorMessage, ServiceError } from "../errors";
+import { findModel } from "../providers/model-choice";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
 export interface SessionLoopsDeps {
@@ -22,6 +26,8 @@ export interface SessionLoopsDeps {
   store: EventStore;
   repo: SessionRepo;
   project: (projectId: string) => Project | undefined;
+  /** The session's provider as its runner lists it now. */
+  provider: (session: Session) => ProviderInfo | undefined;
   /** The global kill switch. */
   globalStop: () => boolean;
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
@@ -74,9 +80,19 @@ export class SessionLoops {
     if (session.archivedAt || session.status === "stopped") {
       throw conflict("Send a message to resume this session first", "loop_session_ended");
     }
-    const { prompt, intervalMin, maxRuns } = StartLoopRequest.parse(request);
+    const { prompt, intervalMin, maxRuns, paidModel } = StartLoopRequest.parse(request);
+    const model = this.modelVerdict(session, paidModel);
+    if (model === "paid") throw conflict(this.paidMessage(session, paidModel), "loop_paid_model");
     const at = this.now().toISOString();
-    const loop = { prompt, intervalMin, maxRuns, runs: 0, startedAt: at, nextRunAt: at };
+    const loop: SessionLoop = {
+      prompt,
+      intervalMin,
+      maxRuns,
+      runs: 0,
+      startedAt: at,
+      nextRunAt: at,
+      ...(paidModel ? { paidModel } : {}),
+    };
     this.save(sessionId, loop);
     try {
       await this.run(sessionId, loop);
@@ -101,7 +117,10 @@ export class SessionLoops {
   }
 
   async tick(): Promise<void> {
-    for (const [id, loop] of this.all()) {
+    for (const [id] of this.all()) {
+      // Read again: it may have been stopped or replaced while another session's run was sent.
+      const loop = this.get(id);
+      if (!loop) continue;
       try {
         await this.run(id, loop);
       } catch (error) {
@@ -123,20 +142,36 @@ export class SessionLoops {
     if (Date.parse(loop.nextRunAt) > now) return;
     if (loop.runs >= loop.maxRuns)
       return void this.end(id, "it reached its maximum number of runs");
+    if (this.modelVerdict(session, loop.paidModel) === "paid") {
+      return void this.end(
+        id,
+        `${session.model ?? "the session's model"} is a paid model, and repeating prompts only use free ones`,
+      );
+    }
     this.sending.add(id);
     try {
-      if ((await this.deps.overBudget(session)) || !this.canSend(id)) return;
+      const overBudget = await this.deps.overBudget(session);
+      if (overBudget || !this.isCurrent(id, loop) || !this.canSend(id, loop)) return;
       // Counted before the send, so a restart in between cannot send it twice.
-      this.save(id, { ...this.after(loop), runs: loop.runs + 1 });
+      const { failures = 0, ...counted } = { ...this.after(loop), runs: loop.runs + 1 };
+      this.save(id, counted);
       try {
         await this.deps.send(id, {
-          text: `${loop.prompt}\n\n(Repeats every ${loop.intervalMin} min. When nothing is left to do, call end_loop.)`,
+          text: `${loop.prompt}\n\n(Repeats every ${loop.intervalMin} min.${session.role === "agent" ? " When nothing is left to do, call end_loop." : ""})`,
           attachments: [],
           from: "codeden",
         });
       } catch (error) {
         const current = this.get(id);
-        if (current) this.save(id, { ...current, runs: loop.runs });
+        if (current && this.isCurrent(id, loop)) {
+          // Refused because the session just got busy: not a failure, only a later run.
+          const busy = error instanceof ServiceError && error.status === 409;
+          const failed = busy ? failures : failures + 1;
+          this.save(id, { ...current, runs: loop.runs, ...(failed ? { failures: failed } : {}) });
+          if (failed >= LOOP_MAX_FAILURES) {
+            this.end(id, `it could not be sent ${failed} times in a row`);
+          }
+        }
         throw error;
       }
     } finally {
@@ -144,12 +179,39 @@ export class SessionLoops {
     }
   }
 
+  /** Whether `loop` is still the session's loop, not stopped or replaced meanwhile. */
+  private isCurrent(id: string, loop: SessionLoop): boolean {
+    const current = this.get(id);
+    return current?.startedAt === loop.startedAt && current.prompt === loop.prompt;
+  }
+
+  /**
+   * `paid`: listed and not free, and not the model the user named. `unknown`: the list can't
+   * tell yet, so a run waits instead of guessing.
+   */
+  private modelVerdict(session: Session, paidModel?: string): "ok" | "paid" | "unknown" {
+    const provider = this.deps.provider(session);
+    const model = findModel(provider, session.model);
+    if (paidModel && [session.model, model?.id].includes(paidModel)) return "ok";
+    if (!provider || !model || provider.modelsChecked === false) return "unknown";
+    if (model.free !== true) return "paid";
+    return freeModelBlockReason(model, provider.id) === null ? "ok" : "unknown";
+  }
+
+  private paidMessage(session: Session, paidModel?: string): string {
+    const name = findModel(this.deps.provider(session), session.model)?.id ?? session.model;
+    return paidModel
+      ? `This session runs on ${name}, not ${paidModel}. Name the model it runs on, or switch to a free one.`
+      : `Repeating prompts only use free models, and this session runs on ${name}. Switch to a free model, or name it: /loop 10m --paid ${name} <prompt>`;
+  }
+
   /** Read again right before sending: the budget check yields. */
-  private canSend(id: string): boolean {
+  private canSend(id: string, loop: SessionLoop): boolean {
     const session = this.deps.repo.find(id)?.session;
-    if (!session || !this.get(id) || session.archivedAt || session.limited) return false;
+    if (!session || session.archivedAt || session.limited) return false;
     if (!READY.has(session.status) || session.goal?.state === "verifying") return false;
     if (this.deps.hasPendingMessage(id) || this.deps.checksRunning(id)) return false;
+    if (this.modelVerdict(session, loop.paidModel) !== "ok") return false;
     if (this.deps.globalStop()) return false;
     if (session.projectId && this.deps.project(session.projectId)?.killSwitch) return false;
     return !this.deps.db
