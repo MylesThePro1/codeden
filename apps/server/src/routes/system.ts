@@ -44,7 +44,11 @@ export function setupRoutes(s: AppServices) {
       return c.json(await s.cliUpdates.install(c.req.valid("json")));
     })
     .get("/status", queryOf(z.object({ refresh: z.enum(["1", "true"]).optional() })), async (c) =>
-      c.json(await s.setup.status({ refresh: c.req.valid("query").refresh !== undefined })),
+      c.json(
+        c.req.valid("query").refresh !== undefined
+          ? await s.setup.status({ refresh: true })
+          : await s.setup.quickStatus(),
+      ),
     )
     .post("/login/:tool", (c) => {
       const tool = LoginToolId.safeParse(c.req.param("tool"));
@@ -220,6 +224,4 @@ export function secretRoutes(s: AppServices) {
     .delete("/:key", async (c) => {
       await s.secrets.delete(keyParam(c.req.param("key")));
       s.images.invalidate();
-      return c.json({ ok: true as const });
-    });
-}
+      return c.json({ ok: true as con

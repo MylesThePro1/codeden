@@ -591,3 +591,21 @@ describe("installed but broken, and the resolved sign-in command", () => {
     });
   });
 });
+
+describe("quickStatus", () => {
+  it("answers with the last result while an old one is checked again", async () => {
+    let now = Date.parse("2026-01-01T00:00:00Z");
+    const setup = service({}, { now: () => now, cacheMs: 1000 });
+    const first = await setup.quickStatus();
+    expect(first.rechecking).toBeUndefined();
+
+    now += 5000;
+    const old = await setup.quickStatus();
+    expect(old).toMatchObject({ checkedAt: first.checkedAt, rechecking: true });
+    await setup.status();
+
+    const next = await setup.quickStatus();
+    expect(next.checkedAt).not.toBe(first.checkedAt);
+    expect(next.rechecking).toBeUndefined();
+  });
+});

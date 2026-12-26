@@ -106,6 +106,22 @@ export class SetupService {
     return this.running;
   }
 
+  /**
+   * The last result at once, even an old one, which is then checked again in the background
+   * (`rechecking`). Only the very first call waits: a check can take as long as its slowest CLI.
+   */
+  async quickStatus(): Promise<SetupStatus> {
+    const last = this.cached;
+    const next = this.status();
+    if (!last || !this.running) return next;
+    void next.catch(() => undefined);
+    return {
+      ...last,
+      setupCompleted: this.deps.settings.get().setup.completed,
+      rechecking: true,
+    };
+  }
+
   /** Persist that the user finished the checklist. */
   complete(): SetupStatus["setupCompleted"] {
     this.deps.settings.update({

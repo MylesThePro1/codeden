@@ -54,6 +54,8 @@ export function useSetupStatus(opts: { staleTime?: number } = {}) {
   return useQuery({
     queryKey: setupKey,
     queryFn: () => client.getSetupStatus(),
+    // The server answers with its last result while it checks again: come back for the new one.
+    refetchInterval: (q) => (q.state.data?.rechecking ? 3000 : false),
     ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),
   });
 }
