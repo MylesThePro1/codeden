@@ -15,6 +15,8 @@ export class OpenCodeHttpError extends Error {
     readonly status: number,
     message: string,
     readonly body?: unknown,
+    /** The request ran out of its own time (a busy machine), rather than being refused. */
+    readonly timedOut = false,
   ) {
     super(message);
     this.name = "OpenCodeHttpError";
@@ -44,8 +46,9 @@ export class OpenCodeClient {
     return this.request<T>("POST", path, body ?? {}, signal);
   }
 
-  put<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>("PUT", path, body ?? {});
+  /** `timeoutMs` replaces the client's own deadline for this request. */
+  put<T>(path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+    return this.request<T>("PUT", path, body ?? {}, undefined, timeoutMs);
   }
 
   patch<T>(path: string, body: unknown): Promise<T> {
@@ -57,8 +60,14 @@ export class OpenCodeClient {
   }
 
   /** Send a request; resolves with the parsed JSON body (`undefined` for 204). */
-  async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const timeout = AbortSignal.timeout(this.timeoutMs);
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    timeoutMs = this.timeoutMs,
+  ): Promise<T> {
+    const timeout = AbortSignal.timeout(timeoutMs);
     let res: Response;
     try {
       res = await fetch(this.baseUrl + path, {
@@ -72,7 +81,12 @@ export class OpenCodeClient {
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      throw new OpenCodeHttpError(0, `${method} ${path} failed: ${reason}`);
+      throw new OpenCodeHttpError(
+        0,
+        `${method} ${path} failed: ${reason}`,
+        undefined,
+        timeout.aborted && !signal?.aborted,
+      );
     }
     const text = await res.text();
     let json: unknown;

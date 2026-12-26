@@ -166,6 +166,16 @@ describe("a runner command's deadline (#280)", () => {
     await outcome;
   });
 
+  it("never calls a command that has no queue waiting", async () => {
+    await connect();
+    vi.useFakeTimers();
+    const request = client?.request({ name: "workspace.remove", repoPath: "/r", path: "/w" }, 300);
+    if (!request) throw new Error("no request");
+    const outcome = expect(request).rejects.toThrow(/workspace\.remove timed out \(step=running/);
+    await vi.advanceTimersByTimeAsync(300);
+    await outcome;
+  });
+
   it("stops waiting at once when the caller aborts, instead of holding the deadline", async () => {
     await connect();
     vi.useFakeTimers();

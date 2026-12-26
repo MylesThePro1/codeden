@@ -107,6 +107,13 @@ export const RETRY_DELAYS_MS: readonly number[] = [2_000, 6_000];
  * `cleanup_failed` item says so, instead of retrying every sweep forever.
  */
 export const REMOVAL_MAX_RUNS = 3;
+/**
+ * Runs that ran out of time before the automatic ones stop. A timeout says the machine is busy,
+ * not that the removal can't work, so it has its own, longer bound and leaves the attempts be.
+ */
+const REMOVAL_MAX_TIMEOUTS = 8;
+/** The longest wait between runs that ran out of time. */
+const TIMEOUT_RETRY_CAP_MS = 60 * 60_000;
 /** First wait before retrying a failed removal; it doubles per run (jittered, #175). */
 export const SWEEP_RETRY_BASE_MS = 5 * 60_000;
 /** Each wait is spread by ±this share, so sessions failing together don't retry together. */
@@ -178,6 +185,13 @@ function blockerOf(error: unknown): WorktreeRemovalBlocker | undefined {
     default:
       return undefined;
   }
+}
+
+/** Whether the automatic runs of a failing removal are used up. */
+function exhausted(cleanup?: { attempts: number; timeouts?: number }): boolean {
+  return (
+    (cleanup?.attempts ?? 0) >= REMOVAL_MAX_RUNS || (cleanup?.timeouts ?? 0) >= REMOVAL_MAX_TIMEOUTS
+  );
 }
 
 /** What the owner can do about each blocker, in one action. */
@@ -589,7 +603,7 @@ export class WorktreeCleanup {
       if (failing?.kept) return outcome("failed", failing.kept);
       if (failing?.permanent)
         return outcome("failed", failing.lastError ?? "Worktree removal failed");
-      if ((failing?.attempts ?? 0) >= REMOVAL_MAX_RUNS)
+      if (exhausted(failing))
         return outcome("failed", failing?.lastError ?? "Worktree removal failed");
       if (failing?.nextRetryAt && this.now().getTime() < Date.parse(failing.nextRetryAt))
         return outcome("failed", failing.lastError ?? "Worktree removal failed");
@@ -636,9 +650,7 @@ export class WorktreeCleanup {
     const controller = new AbortController();
     this.removalAbort.set(id, controller);
     try {
-      const baseAttempts = opts.manual
-        ? 0
-        : (this.deps.repo.get(id).workspace?.cleanup?.attempts ?? 0);
+      const before = opts.manual ? undefined : this.deps.repo.get(id).workspace?.cleanup;
       for (let attempt = 0; ; attempt++) {
         const result = await this.tryRemove(id, opts, controller.signal);
         if (!result.failure) return result.outcome;
@@ -657,10 +669,15 @@ export class WorktreeCleanup {
         // would fail the same way and only grow the history.
         const permanent = PERMANENT.has(runnerErrorCode(error) ?? "");
         const blocker = blockerOf(error);
-        const attempts = baseAttempts + 1;
+        const ranOut = blocker === "timeout";
+        const attempts = (before?.attempts ?? 0) + (ranOut ? 0 : 1);
+        const timeouts = (before?.timeouts ?? 0) + (ranOut ? 1 : 0);
+        const wait = ranOut
+          ? Math.min(TIMEOUT_RETRY_CAP_MS, this.retryDelay(timeouts))
+          : this.retryDelay(attempts);
         const nextRetryAt =
-          !permanent && attempts < REMOVAL_MAX_RUNS
-            ? new Date(this.now().getTime() + this.retryDelay(attempts)).toISOString()
+          !permanent && !exhausted({ attempts, timeouts })
+            ? new Date(this.now().getTime() + wait).toISOString()
             : undefined;
         this.writeQuietly(`record failed removal for ${id}`, () =>
           this.deps.repo.workspaceUpdate([id], (s) => ({
@@ -669,6 +686,7 @@ export class WorktreeCleanup {
               ...s.workspace,
               cleanup: {
                 attempts,
+                ...(timeouts > 0 ? { timeouts } : {}),
                 ...(nextRetryAt ? { nextRetryAt } : {}),
                 lastError: message,
                 ...(permanent ? { permanent: true } : {}),
@@ -679,6 +697,7 @@ export class WorktreeCleanup {
         );
         this.reportFailure(session, message, {
           attempts,
+          ...(ranOut ? { timeouts } : {}),
           nextRetryAt,
           permanent,
           manual: opts.manual,
@@ -923,8 +942,7 @@ export class WorktreeCleanup {
   private deferSaturated(id: string): void {
     const now = this.now();
     const cleanup = this.deps.repo.get(id).workspace?.cleanup;
-    if (cleanup?.cancelled || cleanup?.permanent || (cleanup?.attempts ?? 0) >= REMOVAL_MAX_RUNS)
-      return;
+    if (cleanup?.cancelled || cleanup?.permanent || exhausted(cleanup)) return;
     if (cleanup?.nextRetryAt && Date.parse(cleanup.nextRetryAt) > now.getTime()) return;
     const nextRetryAt = new Date(
       now.getTime() + (this.deps.saturationDeferMs ?? SATURATION_DEFER_MS),
@@ -1241,6 +1259,8 @@ export class WorktreeCleanup {
     message: string,
     state: {
       attempts: number;
+      /** Set when this run ran out of time: how many have. */
+      timeouts?: number;
       nextRetryAt?: string;
       permanent?: boolean;
       manual?: boolean;
@@ -1248,11 +1268,15 @@ export class WorktreeCleanup {
     },
   ): void {
     const action = state.blocker ? BLOCKER_ACTION[state.blocker] : undefined;
+    const runs = state.timeouts ?? state.attempts;
+    const failed = state.timeouts
+      ? "The computer was too busy to finish in time."
+      : `Attempt ${state.attempts} of ${REMOVAL_MAX_RUNS} failed.`;
     const schedule = state.permanent
       ? `Retrying won't clear this. ${action ?? "Fix what the message names (or move the files out), then Retry now. Release anyway deletes the worktree as it is, and Cancel stops automatic retries."}`
       : state.nextRetryAt
         ? `CodeDen will try again at ${state.nextRetryAt} unless you cancel it below.${action ? ` ${action}` : ""}`
-        : `Automatic retries have stopped after ${state.attempts} attempt${state.attempts === 1 ? "" : "s"}.${action ? ` ${action}` : ""}`;
+        : `Automatic retries have stopped after ${runs} attempt${runs === 1 ? "" : "s"}.${action ? ` ${action}` : ""}`;
     this.putCleanupItem(
       session,
       {
@@ -1260,14 +1284,14 @@ export class WorktreeCleanup {
         body: `${message}\n\n${
           state.permanent
             ? schedule
-            : `Attempt ${state.attempts} of ${REMOVAL_MAX_RUNS} failed. ${schedule}${
+            : `${failed} ${schedule}${
                 action
                   ? ""
                   : " Use Retry now to try again immediately, or Cancel to stop automatic retries."
               }`
         }`,
         notify: "failure",
-        attempts: state.attempts,
+        attempts: runs,
         permanent: state.permanent,
       },
       { reopenDismissed: state.manual === true },

@@ -9,6 +9,15 @@ import { splitModelId } from "./models";
 import type { PiRecord } from "./protocol";
 import { PiRpc } from "./rpc";
 
+/**
+ * Time Pi gets to start and load the gate. On a machine at full load a healthy Pi takes far
+ * longer than its usual few seconds; still well inside the runner's own budget for an open.
+ */
+export const PI_START_TIMEOUT_MS = 120_000;
+
+/** What an older Pi says about the options CodeDen starts it with. */
+const OPTION_REFUSED = /(?:unknown|unrecognized|invalid|unexpected) (?:option|argument|flag|mode)/i;
+
 export interface PiProcessConfig {
   /** Where its processes are followed (`ProviderAdapter.openSession`). */
   processes?: AgentProcesses;
@@ -116,7 +125,10 @@ export class PiProcess {
     return rpc;
   }
 
-  /** A process that died while starting: a login problem when its output says so, else setup. */
+  /**
+   * A process that died while starting: a login problem or a Pi too old for CodeDen's options
+   * (`setup`) only when its output says so, else a failure that another start can get past.
+   */
   private startError(code: number | null, stderrTail: string): ProviderSessionError {
     const text = stderrTail.trim();
     const kind = classifyAcpError(new Error(text));
@@ -131,7 +143,7 @@ export class PiProcess {
     return new ProviderSessionError(
       "gate_missing",
       `Pi exited (code ${code ?? "unknown"}) before it loaded CodeDen's permission gate${why}`,
-      "setup",
+      OPTION_REFUSED.test(text) ? "setup" : "transient",
     );
   }
 
@@ -149,18 +161,19 @@ export class PiProcess {
 
   /**
    * Refuse a session Pi started without CodeDen's gate: a tool call would otherwise run without
-   * an approval, which is worse than no session at all.
+   * an approval, which is worse than no session at all. Running out of time says the machine is
+   * busy, not that Pi is too old (`detectPi` checks that), so the start can be tried again.
    */
   private async waitForGate(ready: Promise<void>, rpc: PiRpc): Promise<void> {
-    const timeoutMs = this.config.startTimeoutMs ?? 30_000;
+    const timeoutMs = this.config.startTimeoutMs ?? PI_START_TIMEOUT_MS;
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(
           new ProviderSessionError(
-            "gate_missing",
-            `Pi did not load CodeDen's permission gate within ${Math.round(timeoutMs / 1000)}s, so its tool calls could not be approved`,
-            "setup",
+            "gate_timeout",
+            `Pi did not load CodeDen's permission gate within ${Math.round(timeoutMs / 1000)}s, so its tool calls could not be approved. The computer may be busy; try again`,
+            "transient",
           ),
         );
       }, timeoutMs);

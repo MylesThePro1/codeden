@@ -268,80 +268,77 @@ function harness(
 const MIN = 60_000;
 
 describe("worktree removal (#128)", () => {
-  it("stops retrying a removal whose runner always times out, and says so honestly", async () => {
+  it("stops retrying a removal that keeps failing, and says so honestly", async () => {
     const h = harness();
     h.repo.add(session());
     h.runner.handler = script(async () => {
-      throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+      throw new RunnerError("git_failed", "git worktree list failed");
     });
 
-    // One manual run: bounded in-call retries, then a failure with a scheduled next retry.
-    const first = await h.cleanup.removeWorktree("s1", { force: false });
-    expect(first.status).toBe("failed");
-    expect(first.message).toContain("timed out");
-    // A command timeout is not retried in-call: one five-minute deadline per run, at most.
-    const afterFirst = h.runner.removeCalls;
-    expect(afterFirst).toBe(1);
-    expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeTruthy();
-
-    // The sweep does not retry before the scheduled time...
+    await h.cleanup.removeWorktree("s1", { force: false });
+    expect(h.runner.removeCalls).toBe(1);
+    // The sweep does not retry before the scheduled time, does when due, then stops for good.
     await h.cleanup.sweep();
-    expect(h.runner.removeCalls).toBe(afterFirst);
-
-    // ...does retry when due, with backoff, and then stops for good.
+    expect(h.runner.removeCalls).toBe(1);
     h.clock.now += 5 * MIN;
     await h.cleanup.sweep();
-    expect(h.runner.removeCalls).toBeGreaterThan(afterFirst);
     h.clock.now += 15 * MIN;
     await h.cleanup.sweep();
-    const exhaustedCalls = h.runner.removeCalls;
     h.clock.now += 24 * 60 * MIN;
     await h.cleanup.sweep();
-    await h.cleanup.sweep();
-    expect(h.runner.removeCalls).toBe(exhaustedCalls);
-    expect(exhaustedCalls).toBe(3);
-
+    expect(h.runner.removeCalls).toBe(3);
     const persisted = h.repo.get("s1").workspace?.cleanup;
     expect(persisted?.attempts).toBe(3);
     expect(persisted?.nextRetryAt).toBeUndefined();
-    expect(persisted?.lastError).toContain("timed out");
-
     const item = [...h.inbox.items.values()][0];
     expect(item?.kind).toBe("cleanup_failed");
-    expect(item?.body).not.toContain("every five minutes");
-    expect(item?.body).not.toContain("archive the session again");
-    expect(item?.body).toContain("timed out");
+    expect(item?.body).toContain("Automatic retries have stopped after 3 attempts");
     expect(item?.attempts).toBe(3);
   });
 
-  it("treats a git timeout during removal as transient, within the bounded runs (#175)", async () => {
-    const h = harness();
-    h.repo.add(session());
-    h.runner.handler = script(async () => {
-      throw new RunnerError("git_timeout", "git worktree remove timed out after 60 s");
-    });
+  it.each([
+    ["timeout", 1],
+    ["git_timeout", 3],
+  ])(
+    "backs off a removal that ran out of time (%s) without spending an attempt",
+    async (code, calls) => {
+      const h = harness({ sweepRetryDelaysMs: undefined, random: () => 0.5 });
+      h.repo.add(session());
+      h.runner.handler = script(async () => {
+        throw new RunnerError(code, "Runner command workspace.remove timed out");
+      });
 
-    // One run: the in-call retries try it again instead of reporting it as definitive...
-    const first = await h.cleanup.removeWorktree("s1", { force: false });
-    expect(first.status).toBe("failed");
-    expect(first.message).toContain("git worktree remove");
-    expect(h.runner.removeCalls).toBeGreaterThan(1);
-    expect(h.runner.removeCalls).toBeLessThanOrEqual(3);
-    // ...and it is persisted as attempt 1 with a scheduled next run.
-    expect(h.repo.get("s1").workspace?.cleanup?.attempts).toBe(1);
-    expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeTruthy();
+      const first = await h.cleanup.removeWorktree("s1", { force: false });
+      expect(first.status).toBe("failed");
+      // A command timeout is not retried in-call: one five-minute deadline per run, at most.
+      expect(h.runner.removeCalls).toBe(calls);
+      expect(h.repo.get("s1").workspace?.cleanup).toMatchObject({ attempts: 0, timeouts: 1 });
+      await h.cleanup.sweep();
+      expect(h.runner.removeCalls).toBe(calls);
 
-    // The sweep retries at the scheduled times, then stops after the bound.
-    h.clock.now += 5 * MIN;
-    await h.cleanup.sweep();
-    h.clock.now += 15 * MIN;
-    await h.cleanup.sweep();
-    expect(h.repo.get("s1").workspace?.cleanup?.attempts).toBe(3);
-    const bounded = h.runner.removeCalls;
-    h.clock.now += 24 * 60 * MIN;
-    await h.cleanup.sweep();
-    expect(h.runner.removeCalls).toBe(bounded);
-  });
+      // Four busy runs, waiting longer each time, would have used up the three attempts.
+      const waits: number[] = [];
+      const due = () => Date.parse(h.repo.get("s1").workspace?.cleanup?.nextRetryAt ?? "");
+      for (let run = 2; run <= 4; run++) {
+        waits.push(due() - h.clock.now);
+        h.clock.now = due();
+        await h.cleanup.sweep();
+      }
+      expect(waits[1]).toBeGreaterThan(waits[0] ?? 0);
+      expect(waits[2]).toBeGreaterThan(waits[1] ?? 0);
+      expect(h.repo.get("s1").workspace?.cleanup).toMatchObject({ attempts: 0, timeouts: 4 });
+      expect([...h.inbox.items.values()][0]?.body).toContain("too busy to finish in time");
+
+      // Still bounded: a runner that never answers is not asked for ever.
+      for (let run = 0; run < 12; run++) {
+        h.clock.now += 2 * 60 * MIN;
+        await h.cleanup.sweep();
+      }
+      expect(h.runner.removeCalls).toBe(8 * calls);
+      expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeUndefined();
+      expect([...h.inbox.items.values()][0]?.body).toContain("stopped after 8 attempts");
+    },
+  );
 
   it("completes a removal that timed out once in git, on its in-call retry (#175)", async () => {
     const h = harness();
@@ -375,7 +372,7 @@ describe("worktree removal (#128)", () => {
     const start = h.clock.now;
     await h.cleanup.removeWorktree("s1", { force: false });
     const afterFirst = h.repo.get("s1").workspace?.cleanup;
-    expect(afterFirst?.attempts).toBe(1);
+    expect(afterFirst?.timeouts).toBe(1);
     expect(Date.parse(afterFirst?.nextRetryAt ?? "") - start).toBe(1_200);
 
     // Due, but the runner is busy starting sessions: deferred without a runner call or attempt.
@@ -385,7 +382,7 @@ describe("worktree removal (#128)", () => {
     await h.cleanup.sweep();
     expect(h.runner.removeCalls).toBe(calls);
     const deferred = h.repo.get("s1").workspace?.cleanup;
-    expect(deferred?.attempts).toBe(1);
+    expect(deferred?.timeouts).toBe(1);
     expect(Date.parse(deferred?.nextRetryAt ?? "") - h.clock.now).toBe(500);
 
     // Once it is free again, the next run doubles the wait (4 s, +20%).
@@ -393,7 +390,7 @@ describe("worktree removal (#128)", () => {
     h.cleanup.deps.saturated = () => false;
     await h.cleanup.sweep();
     const second = h.repo.get("s1").workspace?.cleanup;
-    expect(second?.attempts).toBe(2);
+    expect(second?.timeouts).toBe(2);
     expect(Date.parse(second?.nextRetryAt ?? "") - h.clock.now).toBe(4_800);
   });
 
@@ -518,7 +515,7 @@ describe("worktree removal (#128)", () => {
     const h = harness();
     h.repo.add(session());
     h.runner.handler = script(async () => {
-      throw new RunnerError("timeout", "Runner command workspace.remove timed out");
+      throw new RunnerError("git_failed", "git worktree list failed");
     });
     await h.cleanup.removeWorktree("s1", { force: false });
     h.clock.now += 5 * MIN;
