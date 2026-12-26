@@ -87,6 +87,8 @@ export async function scanClaudeProjects(
   root: string,
   previous: ClaudeScan,
   onError: (file: string, error: unknown) => void,
+  /** Called after each file that was read, with everything read so far. */
+  onFile?: (scan: ClaudeScan) => void,
 ): Promise<ClaudeScan> {
   let names: string[];
   try {
@@ -113,6 +115,7 @@ export async function scanClaudeProjects(
     try {
       const end = await readLines(file, from, (line) => ingest(line, scan, sessionIx, modelIx));
       scan.files[file] = end;
+      onFile?.(scan);
     } catch (error) {
       onError(file, error);
     }

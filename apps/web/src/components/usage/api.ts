@@ -79,6 +79,8 @@ export function useUsageReport(q: UsageQuery | null) {
     enabled: q !== null,
     placeholderData: (prev) => prev,
     staleTime: 30_000,
+    // Other apps' usage is read in the background and arrives after the first report.
+    refetchInterval: 60_000,
   });
 }
 

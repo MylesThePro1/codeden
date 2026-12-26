@@ -58,6 +58,8 @@ export interface UsageServiceOptions {
   log?: (message: string) => void;
 }
 
+const LOCAL_DELAY_MS = 60_000;
+
 /** Usage and cost reports, budgets and rate-limit alerts (§12.6), over the usage ledger. */
 export class UsageService {
   private readonly shares: DayShares;
@@ -66,6 +68,7 @@ export class UsageService {
   private cachedSettings: UsageSettings | undefined;
   /** The day it last was. */
   private latestDay = "";
+  private localTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: UsageServiceOptions) {
     this.shares = new DayShares(opts.db);
@@ -89,9 +92,13 @@ export class UsageService {
     const added = backfillUsageLedger(this.opts.db);
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
     this.watch.start();
+    // Read ahead, once start-up is over, so the Usage page has the other apps when it opens.
+    this.localTimer = setTimeout(() => this.opts.local?.refresh(), LOCAL_DELAY_MS);
+    this.localTimer.unref();
   }
 
   stop(): void {
+    clearTimeout(this.localTimer);
     this.watch.stop();
   }
 
