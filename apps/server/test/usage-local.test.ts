@@ -5,9 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
-import type { LedgerRow } from "../src/services/usage/aggregate";
+import type { LedgerRow, PricedRow } from "../src/services/usage/aggregate";
 import { LocalUsage } from "../src/services/usage/local-usage";
 import type { CodeDenLink } from "../src/services/usage/local-usage-turns";
+import { buildReport } from "../src/services/usage/report";
+import { inSlices } from "../src/services/usage/slices";
 import { UsageService } from "../src/services/usage/usage-service";
 
 let dir: string;
@@ -276,6 +278,51 @@ describe("the report", () => {
     expect(report.totals.outputTokens).toBe(1000);
     expect(usage.spendSince("2026-12-01")).toEqual({ usd: 0, tokens: 0 });
     expect((await usage.projectSpend("nope")).last7Usd).toBe(0);
+  });
+});
+
+describe("Freepi", () => {
+  const row = (model: string, outputTokens: number) =>
+    ({
+      sessionId: model,
+      turnId: "t",
+      projectId: null,
+      provider: "pi",
+      model,
+      role: "agent",
+      source: "user",
+      automationId: null,
+      kind: "work",
+      inputTokens: 1,
+      outputTokens,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      reportedCostUsd: null,
+      ts: "2026-12-20T10:00:00.000Z",
+      day: "2026-12-20",
+      costUsd: 0,
+      costSource: "estimated",
+    }) as unknown as PricedRow;
+
+  it("is a source of its own, and can be picked", async () => {
+    const rows = [row("freepi/deepseek-v4.1-flash", 5), row("opencode-go/beam", 7)];
+    const names = {
+      project: () => null,
+      automation: () => null,
+      session: () => null,
+      merged: () => false,
+    };
+    const range = { from: "2026-12-20", to: "2026-12-20" };
+    const all = await inSlices(buildReport(rows, range, "UTC", names, {}));
+    expect(all.series.provider.map((s) => [s.label, s.tokens]).sort()).toEqual([
+      ["Freepi", 6],
+      ["Pi", 8],
+    ]);
+    const one = await inSlices(
+      buildReport(rows, { ...range, provider: "freepi" }, "UTC", names, {}),
+    );
+    expect(one.totals.outputTokens).toBe(5);
   });
 });
 

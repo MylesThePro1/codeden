@@ -34,6 +34,9 @@ interface Cache {
   names: Record<string, string>;
 }
 
+/** How often a long first read shows and keeps what it has so far. */
+const PROGRESS_MS = 20_000;
+
 const APPS = {
   freecode: join(".freecode", "native", "data", "opencode", "opencode.db"),
   deepai: join(".deepai-code", "userdata", "statev2.sqlite"),
@@ -93,14 +96,24 @@ export class LocalUsage {
     this.lastStart = this.now();
     try {
       this.skip = new Set(this.opts.codeden.sessions().keys());
+      // The small databases first: the first read of Claude's transcripts can take minutes.
+      for (const [app, relative] of Object.entries(APPS)) {
+        await this.readApp(app, join(this.home, relative));
+      }
+      this.rebuild();
+      let shown = this.now();
       this.cache.claude = await scanClaudeProjects(
         join(this.home, ".claude", "projects"),
         this.cache.claude,
         (file, error) => this.once(file, error),
+        (partial) => {
+          if (this.now() - shown < PROGRESS_MS) return;
+          this.cache.claude = partial;
+          this.rebuild();
+          this.save();
+          shown = this.now();
+        },
       );
-      for (const [app, relative] of Object.entries(APPS)) {
-        this.readApp(app, join(this.home, relative));
-      }
       this.rebuild();
       this.save();
     } catch (error) {
@@ -108,7 +121,7 @@ export class LocalUsage {
     }
   }
 
-  private readApp(app: string, file: string): void {
+  private async readApp(app: string, file: string): Promise<void> {
     if (!existsSync(file)) {
       delete this.cache.apps[app];
       return;
@@ -116,7 +129,7 @@ export class LocalUsage {
     try {
       const turns: Turn[] =
         app === "freecode"
-          ? readFreecode(file, this.opts.codeden, this.cache.names)
+          ? await readFreecode(file, this.opts.codeden, this.cache.names)
           : readDeepai(file, this.opts.codeden, this.cache.names);
       this.cache.apps[app] = groupTurns(turns);
     } catch (error) {
