@@ -10,7 +10,7 @@ import type {
   WorkspaceBlockerCode,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { snapshotTree } from "../git/checkpoints";
+import { snapshotTree, snapshotWorkingTree } from "../git/checkpoints";
 import { git, gitText, splitNul } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import { classifyIgnored } from "./ignored";
@@ -380,7 +380,14 @@ export async function inspectWorkspace(
   await pin(repo, id, recovery.head);
   if (inspected.changes) {
     recovery.index = await gitText(path, ["write-tree"]);
-    recovery.tree = await snapshotTree(path);
+    const saved = await snapshotWorkingTree(path);
+    recovery.tree = saved.tree;
+    if (saved.skipped.length > 0) {
+      const note = `left out of the recovery point, as Git can't read a file with a Windows reserved name: ${names(saved.skipped)}`;
+      inspected.releaseReason = inspected.releaseReason
+        ? `${inspected.releaseReason}; ${note}`
+        : note;
+    }
     await pin(repo, id, recovery.index);
     await pin(repo, id, recovery.tree);
   }

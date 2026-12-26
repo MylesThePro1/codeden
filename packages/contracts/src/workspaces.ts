@@ -159,6 +159,8 @@ export const WorkspaceState = z.object({
   cleanup: z
     .object({
       attempts: z.int().nonnegative(),
+      /** Runs that ran out of time on a busy machine: backed off, and not in `attempts`. */
+      timeouts: z.int().nonnegative().optional(),
       nextRetryAt: z.iso.datetime().optional(),
       lastError: z.string().optional(),
       cancelled: z.boolean().optional(),

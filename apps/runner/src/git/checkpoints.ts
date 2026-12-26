@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import type { DiffFileStat } from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { diffTrees, parseNameStatus } from "./diff";
-import { git, gitText } from "./exec";
+import { git, gitText, splitNul } from "./exec";
 
 /** Root of all checkpoint refs. */
 export const CHECKPOINT_ROOT = "refs/codeden/checkpoints";
@@ -57,12 +57,45 @@ async function copyIndex(realIndex: string, tmp: string): Promise<void> {
   await utimes(tmp, atime, mtime);
 }
 
+/** A path with a Windows device name in it, such as `nul` or `logs/con.txt`. */
+const RESERVED_NAME =
+  /(?:^|\/)(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?:[ .:][^/]*)?(?:\/|$)/i;
+
+const isReservedName = (path: string): boolean => RESERVED_NAME.test(path);
+
+/**
+ * Untracked files Git can't read because Windows takes their name for a device (a shell
+ * redirect to `nul` leaves one), which fails a whole `git add`. Each is tried by itself, so one
+ * Git can read is never left out, and a file with any other name never is.
+ */
+async function unreadableReserved(top: string, env: Record<string, string>): Promise<string[]> {
+  if (process.platform !== "win32") return [];
+  const out = await git(top, ["ls-files", "-z", "--others", "--exclude-standard"]);
+  const unreadable: string[] = [];
+  for (const path of splitNul(out.stdout).filter(isReservedName)) {
+    try {
+      await git(top, ["add", "--", path], { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } });
+    } catch (error) {
+      if (!(error instanceof CommandError) || error.code !== "git_failed") throw error;
+      unreadable.push(path);
+    }
+  }
+  return unreadable;
+}
+
 /**
  * Write the full working tree (tracked + untracked, minus ignored files) as a tree object
  * using a temporary index seeded from a copy of the real one (for its stat cache). The
  * user's index, HEAD and branch are never modified.
  */
 export async function snapshotTree(cwd: string): Promise<string> {
+  return (await snapshotWorkingTree(cwd)).tree;
+}
+
+/** `snapshotTree`, with the untracked files it had to leave out (`unreadableReserved`). */
+export async function snapshotWorkingTree(
+  cwd: string,
+): Promise<{ tree: string; skipped: string[] }> {
   const top = await topLevel(cwd);
   const realIndex = await gitText(top, [
     "rev-parse",
@@ -74,8 +107,21 @@ export async function snapshotTree(cwd: string): Promise<string> {
   try {
     await copyIndex(realIndex, tmp);
     const env = { GIT_INDEX_FILE: tmp };
-    await git(top, ["add", "-A", "--", "."], { env, timeoutMs: 10 * 60_000 });
-    return await gitText(top, ["write-tree"], { env });
+    const add = (exclude: readonly string[]) =>
+      git(top, ["add", "-A", "--", ".", ...exclude.map((p) => `:(top,exclude,literal)${p}`)], {
+        env,
+        timeoutMs: 10 * 60_000,
+      });
+    let skipped: string[] = [];
+    try {
+      await add([]);
+    } catch (error) {
+      if (!(error instanceof CommandError) || error.code !== "git_failed") throw error;
+      skipped = await unreadableReserved(top, env);
+      if (skipped.length === 0) throw error;
+      await add(skipped);
+    }
+    return { tree: await gitText(top, ["write-tree"], { env }), skipped };
   } finally {
     await rm(tmp, { force: true });
     await rm(`${tmp}.lock`, { force: true });

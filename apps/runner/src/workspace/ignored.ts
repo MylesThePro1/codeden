@@ -87,6 +87,22 @@ export const KNOWN_BUILD_DIRS: ReadonlySet<string> = new Set([
 const KNOWN_CACHE_FILE =
   /(?:\.(?:pyc|pyo|class|o|obj|tsbuildinfo|eslintcache|log)|\.egg-info)$|^(?:\.DS_Store|Thumbs\.db|next-env\.d\.ts)$/i;
 
+/** Lockfiles the JavaScript package managers write from `package.json`. */
+const JS_LOCKFILES = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
+
+/**
+ * An ignored lockfile next to a tracked one of another package manager: the project locks its
+ * dependencies with the tracked one, and an install with the other tool writes this one again.
+ * Without a tracked one beside it, it may be the only record of the versions in use.
+ */
+function strayLockfile(entry: string, tracked: ReadonlySet<string>): boolean {
+  const at = entry.lastIndexOf("/") + 1;
+  return (
+    JS_LOCKFILES.includes(entry.slice(at)) &&
+    JS_LOCKFILES.some((name) => tracked.has(entry.slice(0, at) + name))
+  );
+}
+
 /** Larger files are never compared, so they count as possibly the only copy. */
 const COPY_LIMIT = 16 * 1024 * 1024;
 
@@ -202,7 +218,7 @@ export async function classifyIgnored(
   const result: IgnoredFiles = { known: [], disposable: [], unknown: [] };
   for (const entry of entries) {
     if (tracked.has(entry)) continue;
-    if (known(entry)) result.known.push(entry);
+    if (known(entry) || strayLockfile(entry, tracked)) result.known.push(entry);
     else if (disposable(entry, patterns)) result.disposable.push(entry);
     else if (main && !entry.endsWith("/") && (await sameFile(join(cwd, entry), join(main, entry))))
       result.disposable.push(entry);

@@ -73,17 +73,30 @@ export function runtimeMcpConfig(server: McpServerConfig): Record<string, unknow
  * session adds its own after opening.
  */
 export async function registerSessionMcp(
-  client: OpenCodeClient,
+  client: Pick<OpenCodeClient, "put">,
   directory: string,
   servers: readonly McpServerConfig[],
 ): Promise<void> {
   for (const server of servers) {
-    await client.put(
-      `/api/experimental/mcp/${encodeURIComponent(mcpName(server.name))}?${locationQuery(directory)}`,
-      { config: runtimeMcpConfig(server) },
-    );
+    const put = (timeoutMs?: number) =>
+      client.put(
+        `/api/experimental/mcp/${encodeURIComponent(mcpName(server.name))}?${locationQuery(directory)}`,
+        { config: runtimeMcpConfig(server) },
+        timeoutMs,
+      );
+    try {
+      await put();
+    } catch (error) {
+      if (!(error instanceof OpenCodeHttpError) || !error.timedOut) throw error;
+      // The first request at a directory also loads it, which a busy machine can stretch past
+      // the usual deadline. Registering the same server again replaces it, so asking is safe.
+      await put(MCP_RETRY_TIMEOUT_MS);
+    }
   }
 }
+
+/** The deadline of the one retry after an MCP registration ran out of time. */
+export const MCP_RETRY_TIMEOUT_MS = 90_000;
 
 /**
  * Whether an MCP registration failed because this OpenCode has no runtime MCP route (an

@@ -434,17 +434,33 @@ describe("Pi sessions", () => {
     expect(validateEventStream(reader.all)).toEqual([]);
   });
 
-  it("refuses to run when Pi starts without CodeDen's gate", async () => {
+  it("refuses to run without CodeDen's gate, as a slow start that can be tried again", async () => {
     const adapter = new PiAdapter({ executable: fakePi, startTimeoutMs: 300 });
     const session = await adapter
       .openSession(options(answerTurn(), { env: { FAKE_PI_NO_GATE: "1" } }))
       .catch((error: unknown) => error);
     expect(session).toMatchObject({
       name: "ProviderSessionError",
-      code: "gate_missing",
-      kind: "setup",
+      code: "gate_timeout",
+      kind: "transient",
     });
   });
+
+  it.each([
+    ["error: unknown option '--extension'", "setup"],
+    ["FATAL: out of memory", "transient"],
+  ])(
+    "calls an exit before the gate too old only when Pi refused an option: %s",
+    async (stderr, kind) => {
+      const script = join(dir, "exiting-pi.mjs");
+      writeFileSync(script, `console.error(${JSON.stringify(stderr)}); process.exitCode = 1;`);
+      const adapter = new PiAdapter({
+        executable: { kind: "node-script", path: process.execPath, script },
+      });
+      const error = await adapter.openSession(options(answerTurn())).catch((e: unknown) => e);
+      expect(error).toMatchObject({ name: "ProviderSessionError", kind });
+    },
+  );
 
   it("resumes Pi's own session file", async () => {
     const token = "/tmp/codeden-pi/earlier.jsonl";
