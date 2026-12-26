@@ -10,6 +10,7 @@ import type {
   UsageSource,
   UsageTotals,
 } from "@codeden/contracts";
+import { modelKey } from "./free-prices";
 import { costOf } from "./prices";
 import { atOnce, each, type Job } from "./slices";
 
@@ -125,13 +126,14 @@ export function priceRow(row: LedgerRow, prices: ModelPrice[], timeZone: string)
 /** Rows inside the query's days and filters. */
 export function* filterRows(rows: PricedRow[], q: UsageQuery): Job<PricedRow[]> {
   const out: PricedRow[] = [];
+  const model = q.model ? modelKey(q.model) : null;
   yield* each(rows, (r) => {
     const wanted =
       r.day >= q.from &&
       r.day <= q.to &&
       (!q.projectId || r.projectId === q.projectId) &&
       (!q.provider || r.provider === q.provider) &&
-      (!q.model || r.model === q.model) &&
+      (!model || modelKey(r.model) === model) &&
       (!q.role || r.role === q.role) &&
       (!q.source || r.source === q.source);
     if (wanted) out.push(r);
@@ -215,7 +217,7 @@ export function keyOf(r: PricedRow, dim: UsageDimension): string {
     case "provider":
       return r.provider;
     case "model":
-      return r.model;
+      return modelKey(r.model);
     case "project":
       return r.projectId ?? "";
     case "role":

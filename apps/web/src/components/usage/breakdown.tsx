@@ -69,7 +69,6 @@ export function BreakdownTable({
         {rows.map((s) => {
           const identity = dimension === "model" ? modelIdentity(s.label) : null;
           const name = identity?.name ?? s.label;
-          const via = identity?.service?.name ?? null;
           const slot = slots.get(s.key);
           const color =
             s.key === "__other" || slot === undefined
@@ -101,16 +100,6 @@ export function BreakdownTable({
                   {identity?.date && (
                     <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                       {identity.date}
-                    </span>
-                  )}
-                  {identity?.service && (
-                    <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                      <BrandMark
-                        brand={identity.service.id}
-                        label={identity.service.name}
-                        className="size-3"
-                      />
-                      {via}
                     </span>
                   )}
                 </span>

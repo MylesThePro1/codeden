@@ -84,6 +84,28 @@ const PRICED_PROVIDERS = new Set(["claude", "codex"]);
 const FREE_ID =
   /(?::free|-free|-contributor)$|(?:^|\/)(?:big-pickle|tidepool|laguna|iceman)|^freepi\//;
 
+/** Other ids some services list a model under. */
+const CODENAMES: Record<string, string> = {
+  "gemini-neon": "gemini-helium",
+  "mimo-2.6-flash": "mimo-v2.6-flash",
+};
+
+/**
+ * A model's id without the service and tier it was used through, so the same model counts as one
+ * wherever it ran: `opencode-go/beam-contributor`, `kilo/reflection/beam:free` and `Beam` are `beam`.
+ */
+export function modelKey(model: string): string {
+  const id = model.trim().toLowerCase();
+  const name = (id.split("/").at(-1) || id)
+    .replace(/[:_-]free$/, "")
+    .replace(/-contributor$/, "")
+    .replace(/\s+/g, "-");
+  // Some services add the size: `nemotron-3.5-lightning-30b-a3b` is `nemotron-3.5-lightning`.
+  const unsized = name.replace(/-\d+b(?:-a\d+b)?$/, "");
+  if (BY_LENGTH.some((p) => p.model === unsized)) return unsized;
+  return CODENAMES[name] ?? (name || model);
+}
+
 /**
  * The list price a model served for free would have, or null when nothing says it is one: ids are
  * matched without their service and tier (`opencode-go/subq-savant-1.4-free`, `kilo/…:free`).
@@ -91,11 +113,7 @@ const FREE_ID =
 export function findFreePrice(provider: string, model: string): ModelPrice | null {
   if (PRICED_PROVIDERS.has(provider)) return null;
   const id = model.trim().toLowerCase();
-  const name = (id.split("/").at(-1) ?? id)
-    .replace(/:free$/, "")
-    .replace(/-free$/, "")
-    .replace(/-contributor$/, "")
-    .replace(/\s+/g, "-");
+  const name = modelKey(model);
   const known = BY_LENGTH.find((p) => name === p.model || name.startsWith(`${p.model}-`));
   if (known) return known;
   return FREE_PROVIDERS.has(provider) || FREE_ID.test(id) ? TYPICAL : null;
