@@ -6,8 +6,8 @@ import type {
   RunnerCommandName,
   RunnerCommandOf,
   RunnerCommandResult,
-  withTurnedOff,
 } from "@codeden/contracts";
+import { withTurnedOff } from "@codeden/contracts";
 import type { RunnerClient, RunnerRequestOptions } from "../runner/client";
 import { ServiceError } from "./errors";
 
