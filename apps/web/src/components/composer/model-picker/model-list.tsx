@@ -425,11 +425,9 @@ export function ModelList({
               key={group.id}
               heading={
                 <span className="flex items-center gap-2">
-                  <BrandMark
-                    brand={group.brand ?? group.id}
-                    label={group.title}
-                    className="size-4"
-                  />
+                  {group.brand && (
+                    <BrandMark brand={group.brand} label={group.title} className="size-4" />
+                  )}
                   <span>{group.title}</span>
                   {availability && !availability.ready && (
                     <span className="text-3xs font-normal text-status-waiting">
@@ -439,7 +437,7 @@ export function ModelList({
                   <span className="ml-auto font-normal tabular-nums">{group.rows.length}</span>
                 </span>
               }
-              className="sticky top-0 z-10 bg-popover border-border not-first:mt-2 not-first:border-t not-first:pt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
+              className="border-border not-first:mt-2 not-first:border-t not-first:pt-2 [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               {group.rows.map((row) => renderRow(row, false))}
             </CommandPrimitive.Group>

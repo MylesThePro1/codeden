@@ -64,15 +64,7 @@ export function groupRows(rows: readonly ModelRow[]): ModelGroup[] {
   }
   const out = [...groups.values()];
   if (resting.length)
-    out.push({
-      id: UNAVAILABLE,
-      title: "Not available right now",
-      brand: resting[0]
-        ? (modelIdentity(resting[0].model.id, resting[0].provider.id).service?.id ??
-          resting[0].provider.id)
-        : undefined,
-      rows: resting,
-    });
+    out.push({ id: UNAVAILABLE, title: "Not available right now", rows: resting });
   return out;
 }
 
