@@ -7,6 +7,7 @@ import type {
   RunnerRecord,
   RunnerRecordState,
   RunnerStream,
+  Settings,
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
@@ -65,6 +66,8 @@ export interface RunnerHubOptions {
   idleSuspendMemoryReserveMiB?: () => number | undefined;
   /** The user's registered ACP agents, pushed to each runner on connect and on change. */
   acpAgents?: () => readonly AcpAgentSetting[];
+  /** What the user turned off (`settings.providers`), read each time a port lists its providers. */
+  turnedOff?: () => Pick<Settings["providers"], "disabled" | "servicesOff">;
   /** Managed workspaces roots (#172), pushed to the home runner only. */
   worktreeRoots?: () => readonly string[] | undefined;
   /** Install-cache settings, pushed to every runner and when the worktree settings change. */
@@ -117,7 +120,7 @@ export class RunnerHub implements RunnerRouter {
   private closed = false;
 
   constructor(private readonly opts: RunnerHubOptions) {
-    this.homePort = runnerPort(() => this.homeClient());
+    this.homePort = runnerPort(() => this.homeClient(), undefined, undefined, opts.turnedOff);
   }
 
   /**
@@ -193,7 +196,11 @@ export class RunnerHub implements RunnerRouter {
     const remote = record.home
       ? undefined
       : () => ({ platform: client.hostInfo?.platform, backend: client.hostInfo?.backend });
-    this.entries.set(spec.id, { spec, client, port: runnerPort(() => client, describe, remote) });
+    this.entries.set(spec.id, {
+      spec,
+      client,
+      port: runnerPort(() => client, describe, remote, this.opts.turnedOff),
+    });
     return client;
   }
 

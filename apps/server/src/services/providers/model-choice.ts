@@ -1,6 +1,7 @@
 import {
   freeModelBlockReason,
   hasFreeModel,
+  ignoringTurnedOff,
   type ModelInfo,
   nextFreeModel,
   type ProviderInfo,
@@ -72,10 +73,12 @@ export function resolveModelList<T extends { provider: string; model: string }>(
  * Throws an error with `code` `unknown_model` or `model_not_free`, which routes turn into 400s.
  */
 export function assertFreeModel(
-  providers: readonly ProviderInfo[],
+  loaded: readonly ProviderInfo[],
   input: { provider: string; model: string | null },
   what = "Model",
 ): void {
+  // A model the user turned off can still be saved: it is skipped until it is on again.
+  const providers = loaded.map((p) => ({ ...p, models: p.models.map(ignoringTurnedOff) }));
   const provider = providers.find((p) => p.id === input.provider);
   if (!provider) return;
   const model = input.model;

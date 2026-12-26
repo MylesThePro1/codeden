@@ -1,5 +1,5 @@
-import { nextFreeModel, type ProviderInfo, Settings } from "@codeden/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { nextFreeModel, type ProviderInfo, Settings, withTurnedOff } from "@codeden/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { chooseAgent } from "../src/services/factory/agent-choice";
 import { pickTarget } from "../src/services/orchestration/role-fallback";
 import {
@@ -600,5 +600,109 @@ describe("free-models-only enforcement", () => {
     if (res.status !== "started") return;
     await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
+  });
+});
+
+describe("a free agent the user turned off", () => {
+  const free = (id: string, isDefault = false) => ({
+    id,
+    label: id,
+    efforts: [],
+    free: true,
+    isDefault,
+    dataPolicy: policy,
+  });
+  /** OpenCode with a Zen default and a Go model beside it. */
+  const opencode = () =>
+    fakeProviderInfo("opencode", [free("opencode/zen", true), free("opencode-go/go")]);
+  const zenOff = { disabled: [], servicesOff: ["opencode/opencode"] };
+  const bothOff = { disabled: [], servicesOff: ["opencode/opencode", "opencode/opencode-go"] };
+  const start = (e: MemoryEnv) =>
+    e.sessions.start({
+      projectId: e.env.githubProject.id,
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "new: switched off",
+      workspace: { mode: "repo_root" },
+    });
+
+  it("role default: a new session starts on what is still on", async () => {
+    env = createMemoryEnv();
+    env.providers = [opencode()];
+    env.settings.update({
+      providers: { ...zenOff, agent: { provider: "opencode", model: "opencode/zen" } },
+    });
+    const res = await start(env);
+    if (res.status !== "started") throw new Error(res.status);
+    await env.launcher.launch(res.sessionId, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(res.sessionId)?.session.model).toBe("opencode-go/go");
+    expect(env.calls.find((c) => c.name === "session.start")?.options.model).toBe("opencode-go/go");
+  });
+
+  it("role default: a provider with everything off gives way to another", async () => {
+    env = createMemoryEnv();
+    env.providers = [opencode(), catalog("other")];
+    env.settings.update({ providers: { ...bothOff, agent: { provider: "opencode" } } });
+    const res = await start(env);
+    if (res.status !== "started") throw new Error(res.status);
+    expect(env.repo.find(res.sessionId)?.session.provider).toBe("other");
+  });
+
+  it("last source off: a session waits, then starts once it is on again", async () => {
+    env = createMemoryEnv();
+    env.providers = [opencode()];
+    env.settings.update({ providers: bothOff });
+    const id = env.newSession({ provider: "opencode", model: "opencode/zen", status: "starting" });
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(id)?.session).toMatchObject({ status: "queued", model: "opencode/zen" });
+    expect(env.calls.some((c) => c.name === "session.start")).toBe(false);
+
+    env.settings.update({ providers: { servicesOff: [] } });
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(id)?.session).toMatchObject({ status: "idle", model: "opencode/zen" });
+  });
+
+  it("repair: never crosses to a provider that is turned off", async () => {
+    env = createMemoryEnv();
+    env.providers = [fakeProviderInfo("opencode", []), catalog("off"), catalog("on")];
+    env.providers[0] = { ...(env.providers[0] as ProviderInfo), modelsChecked: true };
+    env.settings.update({ providers: { disabled: ["off"] } });
+    const id = env.newSession({ provider: "opencode", model: "opencode/zen", status: "starting" });
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(id)?.session.provider).toBe("on");
+  });
+
+  it("a session that already worked there reopens on its own model", async () => {
+    env = createMemoryEnv();
+    env.providers = [opencode()];
+    const id = env.newSession({ provider: "opencode", model: "opencode/zen", status: "starting" });
+    vi.spyOn(env.repo, "turnCount").mockReturnValue(1);
+    env.settings.update({ providers: bothOff });
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    expect(env.calls.find((c) => c.name === "session.start")?.options.model).toBe("opencode/zen");
+  });
+
+  it("limit fallback, helpers and memory: only what is on is picked, named or not", () => {
+    const pick = (off: typeof zenOff) =>
+      pickTarget({
+        preferred: [{ provider: "opencode", model: "opencode/zen" }],
+        providers: withTurnedOff([opencode()], off),
+        ready: null,
+        limited: {},
+        now: Date.now(),
+      });
+    expect(pick(zenOff)).toMatchObject({ model: "opencode-go/go" });
+    expect(pick(bothOff)).toBeNull();
+    // Utility jobs and memory notes both resolve their model with `nextFreeModel`.
+    const ask = { provider: "opencode", model: "opencode/zen" };
+    expect(nextFreeModel(withTurnedOff([opencode()], zenOff), ask)).toMatchObject({
+      model: "opencode-go/go",
+    });
+    expect(nextFreeModel(withTurnedOff([opencode()], bothOff), ask).ok).toBe(false);
+  });
+
+  it("settings: a list naming one can still be saved", () => {
+    const list = [{ provider: "opencode", model: "opencode/zen" }];
+    expect(resolveFreeModelList(withTurnedOff([opencode()], bothOff), list)).toEqual(list);
   });
 });

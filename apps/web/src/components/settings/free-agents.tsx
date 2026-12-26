@@ -1,18 +1,19 @@
 import {
   FREEPI_SUBPROVIDER,
   freeModelBlockReason,
+  freeModels,
   type ModelInfo,
   OPENCODE_PROVIDER_ID,
   PI_PROVIDER_ID,
   type ProviderInfo,
   SERVICE_TURN_LIMITS,
   type SetupCheck,
+  serviceKey,
+  withTurnedOff,
 } from "@codeden/contracts";
 import { BrandMark } from "@/components/common/bits";
 import { InfoHint } from "@/components/common/info-hint";
-import { isHidden } from "@/components/composer/model-picker/hidden";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
-import { useHiddenModels } from "@/components/composer/model-picker/use-model-settings";
 import { Switch } from "@/components/ui/switch";
 import { useUsageReport } from "@/components/usage/api";
 import { localToday, tokens } from "@/components/usage/format";
@@ -95,6 +96,17 @@ function freeAgentModels(
   );
 }
 
+/** Whether new work may use the agent, by the user's switches. */
+function isOn(
+  agent: FreeAgent,
+  off: { disabled: readonly string[]; servicesOff: readonly string[] },
+): boolean {
+  return (
+    !off.disabled.includes(agent.provider) &&
+    !(agent.service && off.servicesOff.includes(serviceKey(agent.provider, agent.service)))
+  );
+}
+
 function parallelText(agent: FreeAgent, models: readonly ModelInfo[]): string {
   const limit = SERVICE_TURN_LIMITS[agent.id];
   if (limit) return `${limit} at once`;
@@ -119,26 +131,21 @@ function FreeAgentRow({
   today: { turns: number; tokens: number } | null;
 }) {
   const { settings, update } = useSettings();
-  const { hidden, setHidden } = useHiddenModels();
   const models = freeAgentModels(agent, provider);
   const running = models.filter((m) => !m.unavailable);
   const availability = providerAvailability(agent.provider, checks);
   const connected = availability.ready && running.length > 0;
-  const disabled = settings.providers.disabled;
+  const { disabled, servicesOff } = settings.providers;
   const providerOff = disabled.includes(agent.provider);
-  const ids = models.map((m) => m.id);
-  const on =
-    !providerOff &&
-    (!agent.service || ids.length === 0 || ids.some((id) => !isHidden(hidden, agent.provider, id)));
+  const on = isOn(agent, settings.providers);
   const steps = models.find((m) => m.unavailable)?.unavailable?.reason;
   const setOn = (next: boolean) => {
-    if (agent.service) return setHidden(agent.provider, ids, !next);
+    const flip = (list: readonly string[], key: string) =>
+      next ? list.filter((k) => k !== key) : [...list, key];
     update({
-      providers: {
-        disabled: next
-          ? disabled.filter((id) => id !== agent.provider)
-          : [...disabled, agent.provider],
-      },
+      providers: agent.service
+        ? { servicesOff: flip(servicesOff, serviceKey(agent.provider, agent.service)) }
+        : { disabled: flip(disabled, agent.provider) },
     });
   };
   return (
@@ -198,8 +205,8 @@ function FreeAgentRow({
       </div>
       <Switch
         checked={on}
-        disabled={agent.service ? providerOff || ids.length === 0 : !provider}
-        aria-label={agent.service ? `Show ${agent.name} in the model picker` : `Use ${agent.name}`}
+        disabled={Boolean(agent.service) && providerOff}
+        aria-label={`Use ${agent.name}`}
         onCheckedChange={setOn}
       />
     </div>
@@ -210,14 +217,26 @@ function FreeAgentRow({
 export function FreeAgentsSettings() {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const checks = useSetupStatus({ staleTime: 60_000 });
+  const { settings } = useSettings();
+  const off = settings.providers;
+  // Something could run on its own before the switches, and nothing can now.
+  const stopped =
+    freeModels(providers).length > 0 && freeModels(withTurnedOff(providers, off)).length === 0;
   const day = localToday();
   const usage = useUsageReport({ from: day, to: day });
   return (
     <SettingsSection
       title="Free agents"
       description="Every free coding agent CodeDen can use, and whether it is connected."
-      hint="Turning off freecode or DeepAI Code stops new work on it. The others run inside OpenCode or Pi, so turning one off only hides its models from the model picker. To stop them completely, turn off OpenCode or Pi in Providers."
+      hint="Turning one off stops all new work on it: your own sessions, role defaults, fallbacks and the factory. Sessions already working on it can finish. Freepi and Kilo are only used where you choose one of their models."
     >
+      {stopped && (
+        <p role="status" className="px-4 py-3 text-xs text-status-waiting">
+          {AGENTS.some((a) => isOn(a, off))
+            ? "Nothing that is on can be picked automatically. New sessions wait unless you choose a model for them."
+            : "Every free agent is off. New sessions wait until you turn one on."}
+        </p>
+      )}
       {AGENTS.map((agent) => {
         const spent = usage.data?.series.provider.find((s) => s.key === agent.id);
         return (

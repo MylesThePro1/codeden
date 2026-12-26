@@ -46,6 +46,25 @@ describe("factory model fallback", () => {
     expect(env.starts.map((r) => [r.provider, r.model])).toEqual([["opencode", "oc-live"]]);
   });
 
+  it("never builds on a service or provider the user turned off, and waits when none is left", async () => {
+    env = createFactoryEnv({ providers: ["opencode", "freecode"] });
+    env.models.opencode = [model("opencode/zen", { isDefault: true }), model("opencode-go/go")];
+    env.models.freecode = [model("deepseek", { isDefault: true })];
+    const all = ["opencode/opencode", "opencode/opencode-go"];
+    env.settings.update({ providers: { disabled: ["freecode"], servicesOff: all } });
+    const s = steps();
+    s.enable("software_factory", {
+      tuning: { builderProvider: "opencode", builderModel: "opencode/zen" },
+    });
+    s.backlogItem();
+    await s.tick();
+    expect(env.starts).toHaveLength(0);
+
+    env.settings.update({ providers: { servicesOff: ["opencode/opencode"] } });
+    await s.tick();
+    expect(env.starts.map((r) => [r.provider, r.model])).toEqual([["opencode", "opencode-go/go"]]);
+  });
+
   it("starts on the OpenCode Go free model when OpenCode's own models are paid or unknown", async () => {
     env = createFactoryEnv({ providers: ["opencode"] });
     env.capabilities.opencode = { projectModels: true };

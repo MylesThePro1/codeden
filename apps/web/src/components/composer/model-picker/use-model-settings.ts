@@ -6,6 +6,7 @@ import type {
   SettingsPatch,
   Snapshot,
 } from "@codeden/contracts";
+import { withTurnedOff } from "@codeden/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toast } from "sonner";
@@ -74,8 +75,6 @@ export function useFavoriteModels(): {
 export function useHiddenModels(): {
   hidden: HiddenModels;
   toggle: (providerId: string, modelId: string) => void;
-  /** Hide or show several of a provider's models at once. */
-  setHidden: (providerId: string, modelIds: readonly string[], hide: boolean) => void;
 } {
   const { models, current, save } = useModelsSettings();
   const toggle = (providerId: string, modelId: string) => {
@@ -105,16 +104,7 @@ export function useHiddenModels(): {
       },
     });
   };
-  const setHidden = (providerId: string, modelIds: readonly string[], hide: boolean) => {
-    const now = current();
-    const rest = (now.hidden[providerId] ?? []).filter((id) => !modelIds.includes(id));
-    const ids = hide ? [...rest, ...modelIds] : rest;
-    save(
-      { ...now, hidden: { ...now.hidden, [providerId]: ids } },
-      { models: { hidden: { [providerId]: ids } } },
-    );
-  };
-  return { hidden: models.hidden, toggle, setHidden };
+  return { hidden: models.hidden, toggle };
 }
 
 /** Model ids the user added (`models.custom`), by provider. */
@@ -138,7 +128,8 @@ const NO_IDS: string[] = [];
 
 /**
  * `providers` without the ones turned off in Settings → Providers (`settings.providers.disabled`),
- * so nothing offers them for new work. `keep` (a provider already chosen, such as a started
+ * so nothing offers them for new work; a service turned off inside one (`servicesOff`) has its
+ * models marked unavailable. `keep` (a provider already chosen, such as a started
  * session's) stays even when it is turned off.
  */
 export function useEnabledProviders(
@@ -146,11 +137,13 @@ export function useEnabledProviders(
   keep?: string | null,
 ): ProviderInfo[] {
   const disabled = useSnapshotData((s) => s.settings.providers.disabled, NO_IDS);
+  const servicesOff = useSnapshotData((s) => s.settings.providers.servicesOff, NO_IDS);
   return useMemo(
     () =>
-      disabled.length === 0
-        ? providers
-        : providers.filter((p) => p.id === keep || !disabled.includes(p.id)),
-    [providers, disabled, keep],
+      withTurnedOff(
+        providers.filter((p) => p.id === keep || !disabled.includes(p.id)),
+        { disabled: NO_IDS, servicesOff },
+      ),
+    [providers, disabled, servicesOff, keep],
   );
 }

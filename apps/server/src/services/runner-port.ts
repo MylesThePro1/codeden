@@ -6,6 +6,7 @@ import type {
   RunnerCommandName,
   RunnerCommandOf,
   RunnerCommandResult,
+  withTurnedOff,
 } from "@codeden/contracts";
 import type { RunnerClient, RunnerRequestOptions } from "../runner/client";
 import { ServiceError } from "./errors";
@@ -221,6 +222,7 @@ export function runnerPort(
   get: () => RunnerClient | undefined,
   describe?: () => string,
   remote?: () => RunnerPlacement,
+  turnedOff?: () => Parameters<typeof withTurnedOff>[1],
 ): RunnerPort {
   return {
     ...(describe ? { describe } : {}),
@@ -228,7 +230,11 @@ export function runnerPort(
     isConnected: () => get()?.status.state === "connected",
     isDraining: () => get()?.status.state === "draining",
     runnerId: () => get()?.status.runnerId ?? null,
-    providers: () => get()?.status.providers ?? [],
+    // Every automatic pick reads its models here, so what is turned off is left out once.
+    providers: () => {
+      const providers = get()?.status.providers ?? [];
+      return turnedOff ? withTurnedOff(providers, turnedOff()) : providers;
+    },
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
     pushWorktreeRoots: () => get()?.pushWorktreeRoots() ?? Promise.resolve(),
     waitForConnection: async (timeoutMs) => {

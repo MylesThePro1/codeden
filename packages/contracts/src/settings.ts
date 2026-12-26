@@ -214,6 +214,12 @@ export const Settings = z.object({
        */
       disabled: z.array(ProviderId).default(["antigravity"]),
       /**
+       * Services inside a provider the user turned off in Settings → Free agents, as
+       * `<provider>/<service>` (`pi/freepi`, `opencode/opencode-go`): the models whose id starts
+       * with `<service>/`. Like `disabled`, new work never lands on them.
+       */
+      servicesOff: z.array(z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/)).default([]),
+      /**
        * Whether an agent CLI may use a repository's own agent config (`.agents/settings.json`,
        * `.agents/hooks.json`, `.agents/mcp_config.json`): those can change its permissions, run
        * hooks and start MCP servers, and anyone who can commit to the repository chooses them.

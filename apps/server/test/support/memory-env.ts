@@ -8,6 +8,7 @@ import {
   type RunnerCommandOf,
   type TurnKind,
   type UserInput,
+  withTurnedOff,
 } from "@codeden/contracts";
 import { McpTokenStore } from "../../src/mcp/tokens";
 import { type MemoryOneShotCall, MemoryService } from "../../src/services/memory/memory-service";
@@ -247,7 +248,7 @@ export function createMemoryEnv(): MemoryEnv {
   const runner = {
     isConnected: () => true,
     runnerId: () => "r1",
-    providers: () => out.providers,
+    providers: () => withTurnedOff(out.providers, settings.get().providers),
     mcpProxyUrl: () => null,
     waitForConnection: async () => true,
     request: (async (command: Command) => {
@@ -269,7 +270,7 @@ export function createMemoryEnv(): MemoryEnv {
     repo: env.repo,
     projects,
     settings: () => settings.get(),
-    providers: () => out.providers,
+    providers: () => withTurnedOff(out.providers, settings.get().providers),
     inbox: env.inbox,
     oneShot: {
       oneShot: async (providerId, req) => {
