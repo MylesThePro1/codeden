@@ -32,8 +32,8 @@ describe("reads on hot paths", () => {
     env.gh.addPr("codeden/task-2", { body: "Two" });
     const whole = vi.spyOn(env.service.data, "projectSessions");
     const decode = vi.spyOn(rows, "rowToSession");
-    await env.service.sync.syncNow("p-gh");
-    await env.service.sync.syncNow("p-gh");
+    await env.service.syncNow("p-gh");
+    await env.service.syncNow("p-gh");
     expect(env.service.data.prs("p-gh")).toHaveLength(2);
     expect(whole).not.toHaveBeenCalled();
     expect(decode).not.toHaveBeenCalled();
