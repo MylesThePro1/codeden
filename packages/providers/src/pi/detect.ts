@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ProviderIssue, ProviderStatus } from "@codeden/contracts";
-import { brokenInstallMessage, type DetectExeOptions, lookupForDetect } from "../util/detect-exe";
+import { brokenInstallMessage, type DetectExeOptions, lookupForDetect, unverifiedMessage } from "../util/detect-exe";
 import { type ResolvedCommand, runCommand } from "../util/exec";
 
 export const PI_PROVIDER_ID = "pi";
@@ -141,6 +141,18 @@ export async function detectPi(opts: PiDetectOptions = {}): Promise<ProviderStat
   const broken = lookup.broken.length > 0 ? { broken: lookup.broken } : {};
   const exe = lookup.command;
   if (!exe) {
+    // Found on disk but its check timed out: present, with the real failure (#123).
+    if (lookup.unverified?.length) {
+      issues.push({ code: "detect_failed", message: unverifiedMessage("Pi", lookup.unverified) });
+      return {
+        ...status,
+        ...broken,
+        installed: true,
+        incomplete: true,
+        executablePath: lookup.unverified[0]?.path ?? null,
+        issues,
+      };
+    }
     issues.push(
       lookup.broken.length > 0
         ? {
@@ -163,7 +175,15 @@ export async function detectPi(opts: PiDetectOptions = {}): Promise<ProviderStat
     version: lookup.version,
     executablePath: exe.kind === "node-script" ? exe.script : exe.path,
   };
-  const help = await runCommand(exe, ["--help"], { timeoutMs: Math.min(timeoutMs, 5_000) });
+  const help = await runCommand(exe, ["--help"], { timeoutMs });
+  if (help.timedOut || help.error) {
+    const why = help.error?.message ?? `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`;
+    issues.push({
+      code: "detect_failed",
+      message: `Pi could not be checked (${why}). It may be busy; CodeDen checks again.`,
+    });
+    return { ...found, incomplete: true, issues };
+  }
   const helpText = `${help.stdout}\n${help.stderr}`;
   if (help.code !== 0 || !/--mode\b/.test(helpText) || !/--extension\b/.test(helpText)) {
     issues.push({

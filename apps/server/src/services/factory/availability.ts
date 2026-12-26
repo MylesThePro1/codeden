@@ -1,6 +1,6 @@
 import type { ProviderIssue, ProviderStatus, RateLimitWindow } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import type { RunnerPort } from "../runner-port";
+import { DETECT_TIMEOUT_MS, type RunnerPort } from "../runner-port";
 import { providerLoginCommand } from "../setup/tool-lookup";
 import {
   backoffKey,
@@ -229,7 +229,7 @@ export class ProviderAvailability {
     try {
       const res = await this.deps.runner.request(
         { name: "provider.detect", refreshModels: false },
-        60_000,
+        DETECT_TIMEOUT_MS,
       );
       const next = new Map(res.statuses.map((s) => [s.providerId, s]));
       // A login that differs from the last detection's: the provider was signed in (again).
