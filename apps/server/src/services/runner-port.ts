@@ -169,19 +169,22 @@ export function toServiceError(error: unknown): ServiceError {
   return new ServiceError(502, code, message);
 }
 
+/** Every provider's CLI starts a few times in a row; a busy computer needs minutes for that. */
+export const DETECT_TIMEOUT_MS = 150_000;
+
 /**
  * Ask a connected runner to re-detect its providers, which also refreshes their model lists
  * (they come back as a runner status update). Fire and forget; failures are only logged.
  */
 export function redetectProviders(runner: RunnerPort, log?: (message: string) => void): void {
   if (!runner.isConnected()) return;
-  runner.request({ name: "provider.detect" }, 60_000).catch((error: unknown) => {
+  runner.request({ name: "provider.detect" }, DETECT_TIMEOUT_MS).catch((error: unknown) => {
     log?.(`runner: provider re-detect failed: ${error instanceof Error ? error.message : error}`);
   });
 }
 
-/** Model discovery starts a provider CLI (up to 30 s); detection runs first. */
-const REFRESH_MODELS_TIMEOUT_MS = 90_000;
+/** Model discovery starts a provider CLI (up to 60 s); detection runs first. */
+const REFRESH_MODELS_TIMEOUT_MS = 150_000;
 
 /**
  * "Refresh models": re-detect one provider and wait until it has listed its models again.

@@ -6,6 +6,8 @@
   --page-bar: 3.5rem;
   /* The chat column grows with the window; on narrow panes w-full still shrinks it. */
   --thread-width: clamp(46rem, 62vw, 80rem);
+  /* The start page: its message box and everything below share this one column. */
+  --start-width: clamp(46rem, 50vw, 56rem);
 }
 [data-density="compact"] {
   --nav-row: 2rem;

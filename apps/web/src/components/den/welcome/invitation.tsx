@@ -68,7 +68,7 @@ export function Invitation({
   return (
     <section
       aria-labelledby="den-invitation"
-      className="relative mx-auto w-full max-w-[46rem] px-3 sm:px-6"
+      className="relative mx-auto w-full max-w-(--start-width) px-3 sm:px-6"
       data-testid="den-invitation"
     >
       <div className="relative h-[25rem] sm:h-[17.5rem]">

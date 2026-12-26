@@ -11,6 +11,7 @@ function copy(m: ModelInfo): ModelInfo {
  */
 export class ModelCatalog {
   private models: ModelInfo[];
+  private isChecked = false;
   private readonly listeners = new Set<() => void>();
 
   constructor(fallback: ModelInfo[]) {
@@ -22,10 +23,38 @@ export class ModelCatalog {
     return this.models.map(copy);
   }
 
-  /** Replace the list. Returns false (and notifies nobody) when nothing changed. */
+  /** Whether the latest read of the list succeeded (`ProviderInfo.modelsChecked`). */
+  checked(): boolean {
+    return this.isChecked;
+  }
+
+  /** The provider could not be asked: the list stays, but may be out of date. */
+  checkFailed(): void {
+    if (!this.isChecked) return;
+    this.isChecked = false;
+    this.notify();
+  }
+
+  /** Show a stand-in list: nothing the provider reported. */
+  setPlaceholder(models: ModelInfo[]): void {
+    this.replace(models, false);
+  }
+
+  /** Replace the list with what the provider reported. Returns false (and notifies nobody) when nothing changed. */
   set(models: ModelInfo[]): boolean {
-    if (JSON.stringify(models) === JSON.stringify(this.models)) return false;
-    this.models = models.map(copy);
+    return this.replace(models, true);
+  }
+
+  private replace(models: ModelInfo[], checked: boolean): boolean {
+    const same = JSON.stringify(models) === JSON.stringify(this.models);
+    if (same && checked === this.isChecked) return false;
+    this.isChecked = checked;
+    if (!same) this.models = models.map(copy);
+    this.notify();
+    return true;
+  }
+
+  private notify(): void {
     for (const listener of this.listeners) {
       try {
         listener();
@@ -33,7 +62,6 @@ export class ModelCatalog {
         // A failing listener must not stop the others or the caller.
       }
     }
-    return true;
   }
 
   /** Call `listener` after every change. Returns the unsubscribe function. */

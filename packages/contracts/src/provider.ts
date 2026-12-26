@@ -281,6 +281,8 @@ export const ModelInfo = z.object({
    * payloads from before it existed still parse.
    */
   dataPolicy: ModelDataPolicy.prefault(UNKNOWN_MODEL_DATA_POLICY),
+  /** Turns this model can run at once now, where the provider knows (freecode: its open chats). */
+  parallelTurns: z.number().int().nonnegative().optional(),
   /**
    * Why this model cannot run right now, when the provider knows: its sub-provider (the
    * `<providerID>/` prefix of an OpenCode model, #61) has no connected credential, env or
@@ -315,6 +317,12 @@ export const ProviderInfo = z.object({
   displayName: z.string(),
   capabilities: ProviderCapabilities,
   models: z.array(ModelInfo).default([]),
+  /**
+   * False when the latest attempt to read the list didn't finish (or none has yet): `models` is
+   * then the last good list or a placeholder, so a model missing from it is not known to be
+   * gone. Absent from runners and adapters that don't track it, whose list is taken as it is.
+   */
+  modelsChecked: z.boolean().optional(),
 });
 export type ProviderInfo = z.infer<typeof ProviderInfo>;
 
@@ -388,6 +396,8 @@ export const ProviderStatus = z.object({
    */
   loginFingerprint: z.string().optional(),
   issues: z.array(ProviderIssue).default([]),
+  /** True when a check timed out: the result says "could not check", nothing about the tool. */
+  incomplete: z.boolean().optional(),
   /** Copies that were found but do not run, skipped in favour of a working one (if any). */
   broken: z.array(BrokenExecutable).optional(),
   checkedAt: Timestamp,

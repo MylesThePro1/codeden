@@ -417,6 +417,26 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  /**
+   * A project's agent sessions that aren't archived, newest first. The filter is in the query:
+   * archived ones pile up, and decoding them only to drop them blocked the server.
+   */
+  openAgents(projectId: string): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.projectId, projectId),
+          eq(sessions.role, "agent"),
+          isNull(sessions.archivedAt),
+        ),
+      )
+      .orderBy(desc(sessions.createdAt))
+      .all()
+      .map(rowToSession);
+  }
+
   /** Queued sessions, oldest first. */
   queued(): Session[] {
     return this.db

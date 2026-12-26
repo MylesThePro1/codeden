@@ -300,6 +300,41 @@ describe("free-models-only enforcement", () => {
     expect(env.env.inbox.list({ projectId: env.env.githubProject.id })).toHaveLength(0);
   });
 
+  it("launcher: an unchecked model list keeps the session's model and waits, then a good one decides", async () => {
+    env = createMemoryEnv();
+    const other = fakeProviderInfo("opencode-go", [
+      { id: "subq-savant-1.4-free", label: "SubQ", efforts: [], free: true, dataPolicy: policy },
+    ]);
+    const placeholder = { id: "default", label: "Default", efforts: [], dataPolicy: policy };
+    const free = { id: "opencode/x-free", label: "X", efforts: [], free: true, dataPolicy: policy };
+    env.providers = [
+      { ...fakeProviderInfo("opencode", [placeholder]), modelsChecked: false },
+      other,
+    ];
+    const id = env.newSession({ provider: "opencode", model: free.id, status: "starting" });
+    await env.launcher.launch(id, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(id)?.session).toMatchObject({
+      provider: "opencode",
+      model: free.id,
+      status: "queued",
+    });
+
+    // The last good list calls its model free: it runs, though the latest check failed.
+    env.providers = [{ ...fakeProviderInfo("opencode", [free]), modelsChecked: false }, other];
+    const listed = env.newSession({ provider: "opencode", model: free.id, status: "starting" });
+    await env.launcher.launch(listed, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(listed)?.session).toMatchObject({ model: free.id, status: "idle" });
+
+    // A good list that lacks the model moves the session, as before.
+    env.providers = [
+      { ...fakeProviderInfo("opencode", [placeholder]), modelsChecked: true },
+      other,
+    ];
+    const gone = env.newSession({ provider: "opencode", model: free.id, status: "starting" });
+    await env.launcher.launch(gone, { workspace: { mode: "repo_root" } });
+    expect(env.repo.find(gone)?.session.provider).toBe("opencode-go");
+  });
+
   it("launcher: a session on a provider with no free model moves to the free one that exists", async () => {
     env = createMemoryEnv();
     env.providers = [

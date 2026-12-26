@@ -55,7 +55,7 @@ export class FreecodeAdapter implements ProviderAdapter {
   private readonly home: string;
   private readonly mailbox: FreecodeMailbox;
   private readonly app: FreecodeApp;
-  private listening: ReadonlySet<string> = new Set();
+  private listening: ReadonlyMap<string, number> = new Map();
   private readonly listeners = new Set<() => void>();
   private timer: NodeJS.Timeout | undefined;
 
@@ -100,9 +100,13 @@ export class FreecodeAdapter implements ProviderAdapter {
   }
 
   async refreshModels(): Promise<void> {
-    const now = new Set<string>();
-    for (const id of FREECODE_MODEL_IDS) if (await this.mailbox.listening(id)) now.add(id);
-    const same = now.size === this.listening.size && [...now].every((m) => this.listening.has(m));
+    const now = new Map<string, number>();
+    for (const id of FREECODE_MODEL_IDS) {
+      const chats = await this.mailbox.chatCount(id);
+      if (chats > 0) now.set(id, chats);
+    }
+    const same =
+      now.size === this.listening.size && [...now].every(([m, n]) => this.listening.get(m) === n);
     if (same) return;
     this.listening = now;
     for (const listener of this.listeners) listener();

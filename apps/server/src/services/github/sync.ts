@@ -6,6 +6,7 @@ import {
   type NewEvent,
   type Project,
 } from "@codeden/contracts";
+import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
@@ -25,6 +26,7 @@ import {
   STAGGER_WINDOW_MS,
   SYNC_TICK_MS,
 } from "./pacing";
+import { branchesOf, type SessionLink, sessionLinks, sessionOfPr } from "./session-links";
 import type { GithubStore, SyncState } from "./store";
 
 export interface GithubSyncDeps {
@@ -32,6 +34,7 @@ export interface GithubSyncDeps {
   /** The forge of each project's repository: GitHub, or Gitea behind the same shapes. */
   forge: ForgeSource;
   store: GithubStore;
+  db: Db;
   events: EventStore;
   /** Projects to sync (only `github` projects that are not archived are used). */
   projects: () => Project[];
@@ -273,7 +276,8 @@ export class GithubSync {
       repo,
       listed.filter((i) => i.pull_request).map((i) => i.number),
     );
-    const prs = prNodes.map(({ node }) => this.prOf(projectId, node, undefined));
+    const links = sessionLinks(this.deps.db, projectId);
+    const prs = prNodes.map(({ node }) => this.prOf(projectId, node, undefined, links));
     // The import itself is silent, but a PR that already belongs to a session (one started
     // on its head branch before the import) gets a `pr.updated`, so the session's PR link
     // and its review inbox item follow as they would for a PR opened later.
@@ -346,8 +350,9 @@ export class GithubSync {
 
     const open = this.deps.store.prs(projectId, "open");
     const refresh = new Set(changedPrs);
-    const sessionBranches = this.sessionBranches(projectId);
-    const sessions = new Map(this.deps.store.projectSessions(projectId).map((s) => [s.id, s]));
+    const links = sessionLinks(this.deps.db, projectId);
+    const sessionBranches = branchesOf(links);
+    const sessions = new Map(links.map((s) => [s.id, s]));
     const pace = this.pace();
     for (const pr of open) {
       if (changedPrs.has(pr.number)) continue; // the listing changed it: always refresh
@@ -370,9 +375,11 @@ export class GithubSync {
     }
     if (refresh.size > 0) {
       const fetched = await forge.pullRequests(repo, [...refresh]);
+      // Read again: sessions may have started while the pull requests were fetched.
+      const links = sessionLinks(this.deps.db, projectId);
       for (const { node, viewer } of fetched) {
         const prev = this.deps.store.pr(projectId, node.number);
-        const next = this.prOf(projectId, node, prev);
+        const next = this.prOf(projectId, node, prev, links);
         events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer }));
       }
     }
@@ -411,24 +418,14 @@ export class GithubSync {
   }
 
   /** Map a PR and link it to its session: kept from before, or the session on its branch. */
-  private prOf(projectId: string, node: GqlPullRequest, prev: GithubPr | undefined): GithubPr {
-    let sessionId = prev?.sessionId ?? null;
-    if (!sessionId) {
-      const owner = this.deps.store
-        .projectSessions(projectId)
-        .filter((s) => s.branch === node.headRefName || s.pr?.number === node.number)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      sessionId = owner?.id ?? null;
-    }
+  private prOf(
+    projectId: string,
+    node: GqlPullRequest,
+    prev: GithubPr | undefined,
+    links: readonly SessionLink[],
+  ): GithubPr {
+    const sessionId = prev?.sessionId || sessionOfPr(links, node.headRefName, node.number);
     return GithubPr.parse(toGithubPr(projectId, node, sessionId));
-  }
-
-  /** Branches of the project's sessions (to link PRs opened on them). */
-  private sessionBranches(projectId: string): Set<string> {
-    const branches = new Set<string>();
-    for (const s of this.deps.store.projectSessions(projectId))
-      if (s.branch) branches.add(s.branch);
-    return branches;
   }
 
   /**
@@ -442,7 +439,7 @@ export class GithubSync {
   }
 
   private hasActiveSessionPr(projectId: string): boolean {
-    const sessions = new Map(this.deps.store.projectSessions(projectId).map((s) => [s.id, s]));
+    const sessions = new Map(sessionLinks(this.deps.db, projectId).map((s) => [s.id, s]));
     return this.deps.store.prs(projectId, "open").some((pr) => {
       const session = pr.sessionId ? sessions.get(pr.sessionId) : undefined;
       return session !== undefined && !ENDED.has(session.status);

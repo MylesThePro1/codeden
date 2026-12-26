@@ -35,6 +35,8 @@ export interface ProviderAdapter {
   capabilities(): ProviderCapabilities;
   /** Models the provider offers (the last known list; see `refreshModels`). */
   models(): ModelInfo[];
+  /** `ProviderInfo.modelsChecked`. Optional: without it the list is taken as it is. */
+  modelsChecked?(): boolean;
   /**
    * Ask the provider for its current model list, without a session or a turn, and keep it for
    * `models()`. Optional. Must not throw: on failure `models()` keeps its last good list, or
@@ -221,6 +223,7 @@ export function providerInfo(adapter: ProviderAdapter): ProviderInfo {
     displayName: adapter.displayName,
     capabilities: adapter.capabilities(),
     models: withDataPolicy(adapter.id, adapter.models()),
+    ...(adapter.modelsChecked ? { modelsChecked: adapter.modelsChecked() } : {}),
   };
 }
 

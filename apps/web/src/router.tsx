@@ -492,8 +492,11 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
-  // A page whose chunk takes longer than a second (a slow link) shows a spinner meanwhile.
+  // A page whose chunk isn't there yet shows a spinner meanwhile.
   defaultPendingComponent: PanelLoading,
+  // Say so soon, and never hold a page back once it is there.
+  defaultPendingMs: 200,
+  defaultPendingMinMs: 0,
   defaultErrorComponent: RouteError,
 });
 

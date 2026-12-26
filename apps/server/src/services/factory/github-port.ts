@@ -153,6 +153,8 @@ export interface FactoryGithub {
   openIssues(projectId: string): GithubIssue[];
   /** One issue from the projection (open or closed); null when it was never synced. */
   issue(projectId: string, number: number): GithubIssue | null;
+  /** Numbers of the issues closed as completed, in one read. */
+  completedIssues(projectId: string): Set<number>;
   /** A PR as last synced (projection, no API call); null when unknown. */
   prRef(projectId: string, number: number): GitHubPrRef | null;
   /**
@@ -346,6 +348,10 @@ export class GithubFactoryPort implements FactoryGithub {
 
   issue(projectId: string, number: number): GithubIssue | null {
     return this.github.data.issue(projectId, number) ?? null;
+  }
+
+  completedIssues(projectId: string): Set<number> {
+    return this.github.data.completedIssues(projectId);
   }
 
   prRef(projectId: string, number: number): GitHubPrRef | null {

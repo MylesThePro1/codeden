@@ -136,6 +136,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   grok: "Grok Build",
   kiro: "Kiro CLI",
   pi: "Pi",
+  freepi: "Freepi",
   freecode: "freecode",
   deepai: "DeepAI Code",
 };

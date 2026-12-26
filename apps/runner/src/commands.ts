@@ -150,7 +150,7 @@ export async function executeCommand(
       const adapters = command.providerId
         ? registry.list().filter((a) => a.id === command.providerId)
         : registry.list();
-      const statuses = await Promise.all(adapters.map((a) => a.detect()));
+      const statuses = await Promise.all(adapters.map((a) => registry.detect(a)));
       // A periodic availability check (the factory) only wants to know who is signed in.
       if (command.refreshModels === false) return { statuses };
       // A re-detect (after an install or a login, or "Refresh models") also refreshes model
