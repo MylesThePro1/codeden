@@ -32,11 +32,16 @@ export interface SessionLoopsDeps {
   globalStop: () => boolean;
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
   hasPendingMessage: (sessionId: string) => boolean;
+  /** Take CodeDen's own queued messages with this text out of the queue. */
+  dropQueued: (sessionId: string, text: string) => void;
   overBudget: (session: Session) => Promise<string | null>;
   checksRunning: (sessionId: string) => boolean;
   now?: () => Date;
   log?: (message: string) => void;
 }
+
+const loopText = (loop: SessionLoop, role: Session["role"]) =>
+  `${loop.prompt}\n\n(Repeats every ${loop.intervalMin} min.${role === "agent" ? " When nothing is left to do, call end_loop." : ""})`;
 
 /** Statuses a new turn can start in without interrupting or restarting anything. */
 const READY = new Set<Session["status"]>(["idle", "completed", "interrupted"]);
@@ -83,6 +88,8 @@ export class SessionLoops {
     const { prompt, intervalMin, maxRuns, paidModel } = StartLoopRequest.parse(request);
     const model = this.modelVerdict(session, paidModel);
     if (model === "paid") throw conflict(this.paidMessage(session, paidModel), "loop_paid_model");
+    const previous = this.get(sessionId);
+    if (previous) this.deps.dropQueued(sessionId, loopText(previous, session.role));
     const at = this.now().toISOString();
     const loop: SessionLoop = {
       prompt,
@@ -109,6 +116,9 @@ export class SessionLoops {
     const loop = this.get(sessionId);
     if (!loop) return false;
     this.save(sessionId, undefined);
+    // A run that ended up in the queue must not go after the stop.
+    const role = this.deps.repo.find(sessionId)?.session.role;
+    if (role) this.deps.dropQueued(sessionId, loopText(loop, role));
     this.note(
       sessionId,
       `Repeat ended after ${loop.runs} run${loop.runs === 1 ? "" : "s"}: ${reason}.`,
@@ -157,7 +167,7 @@ export class SessionLoops {
       this.save(id, counted);
       try {
         await this.deps.send(id, {
-          text: `${loop.prompt}\n\n(Repeats every ${loop.intervalMin} min.${session.role === "agent" ? " When nothing is left to do, call end_loop." : ""})`,
+          text: loopText(loop, session.role),
           attachments: [],
           from: "codeden",
         });
@@ -234,6 +244,14 @@ export class SessionLoops {
 
   private onEvents(events: RawEventEnvelope[]): void {
     for (const e of events) {
+      if (e.sessionId && e.type === "session.updated") {
+        // Seen here and not only on a tick, so a session resumed right away doesn't keep its loop.
+        const { session } = e.payload as { session: Session };
+        if ((session.status === "stopped" || session.archivedAt) && this.get(session.id)) {
+          const why = session.archivedAt ? "archived" : "stopped";
+          setImmediate(() => this.end(session.id, `the session was ${why}`));
+        }
+      }
       if (!e.sessionId || e.type !== "agent.turn.completed") continue;
       const id = e.sessionId;
       const { threadId } = e.payload as AgentEventOf<"turn.completed">;

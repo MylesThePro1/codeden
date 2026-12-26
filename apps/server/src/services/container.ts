@@ -837,6 +837,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     globalStop: () => opts.settings.get().factory.killSwitch,
     send: (id, input) => sessions.send(id, { input, whenBusy: "reject" }, "codeden"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    dropQueued: (id, text) => sessions.dropQueuedText(id, "codeden", text),
     overBudget: (session) => factoryOverBudget(session),
     checksRunning: (id) => checksLoop.isRunning(id),
     now: opts.automations?.now,

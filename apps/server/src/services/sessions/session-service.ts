@@ -1581,6 +1581,13 @@ export class SessionService {
     return mine.length;
   }
 
+  /** Take `from`'s queued messages with exactly this text out of the queue. */
+  dropQueuedText(id: string, from: QueueSender, text: string): void {
+    for (const m of this.deps.outbox.list(id)) {
+      if (m.from === from && m.input.text === text) this.deps.outbox.remove(m, "dropped");
+    }
+  }
+
   // ---------------------------------------------------------------- internals
 
   /** Whether a busy status has something real behind it: a running turn or an open request. */

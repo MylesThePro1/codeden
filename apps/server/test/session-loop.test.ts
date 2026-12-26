@@ -32,6 +32,7 @@ function create(overrides: Partial<SessionLoopsDeps> = {}): SessionLoops {
     globalStop: () => stopped,
     send: (id, input) => g.sessions.send(id, { input, whenBusy: "reject" }, "codeden"),
     hasPendingMessage: (id) => queued || g.sessions.isDelivering(id),
+    dropQueued: (id, text) => g.sessions.dropQueuedText(id, "codeden", text),
     overBudget: async () => overBudget,
     checksRunning: () => false,
     now: () => new Date(now),
@@ -235,6 +236,26 @@ describe("/loop", () => {
     expect(loops.get(id)?.failures).toBe(2);
     await fail(1);
     expect(loops.get(id)).toBeNull();
+  });
+
+  it("leaves nothing behind when stopped: no queued run, no loop on a resumed session", async () => {
+    const id = await idleSession();
+    await loops.set(id, { prompt: "p", intervalMin: 1 });
+    await settled(id);
+    const text = g.sends()[0]?.text ?? "";
+    g.env.repo.update(id, (s) => ({ ...s, status: "running" }));
+    await g.sessions.send(id, { input: user(text), whenBusy: "queue" }, "codeden");
+    await g.sessions.send(id, { input: user("mine"), whenBusy: "queue" });
+    loops.end(id, "you stopped it");
+    expect(g.sessions.dropQueued(id, "codeden")).toBe(0);
+    expect(g.sessions.dropQueued(id, "user")).toBe(1);
+
+    g.env.repo.update(id, (s) => ({ ...s, status: "idle" }));
+    await loops.set(id, { prompt: "p", intervalMin: 1 });
+    await settled(id);
+    g.env.repo.update(id, (s) => ({ ...s, status: "stopped" }));
+    g.env.repo.update(id, (s) => ({ ...s, status: "idle" }));
+    await until(() => loops.get(id) === null);
   });
 
   it("survives a restart without firing missed runs", async () => {
