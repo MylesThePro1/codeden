@@ -34,8 +34,8 @@ it("names a routed id by its model and who serves it, free as a flag", () => {
 it("shares free models by tokens, largest first, without a cost column", () => {
   render(<BreakdownTable report={free} dimension="model" metric="tokens" />);
   const rows = screen.getAllByRole("row").map((r) => r.textContent);
-  expect(rows[1]).toContain("Nemotron 3.5 Lightning 30B A3BNVIDIA75%");
-  expect(rows[2]).toContain("Nemotron 3.5 LightningKilo25%");
+  expect(rows[1]).toContain("Nemotron 3.5 Lightning 30B A3B75%");
+  expect(rows[2]).toContain("Nemotron 3.5 Lightning25%");
   expect(screen.queryByText("Cost")).toBeNull();
 });
 

@@ -200,10 +200,10 @@ function Row({
       data-unavailable={!unavailable.ready || undefined}
       className="group flex min-h-12 py-2 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none hover:bg-accent/60 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
     >
-      {identity.maker ? (
+      {identity.mark ? (
         <BrandMark
-          brand={identity.maker.id}
-          label={identity.maker.name}
+          brand={identity.mark.id}
+          label={identity.mark.name}
           className={cn(hidden && "opacity-50")}
         />
       ) : (

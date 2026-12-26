@@ -10,6 +10,8 @@ export interface ModelIdentity {
   maker: Brand | null;
   /** The service that runs the model when it is routed through one (OpenCode Go, Kilo…). */
   service: Brand | null;
+  /** Whose logo to show: the maker, or the service for a model whose maker is secret (Iceman). */
+  mark: Brand | null;
   /** A free model: `:free`, `-free`, or freecode's own free route. */
   free: boolean;
   /** A date the id carries, for a quiet suffix: "Dec 14, 2026", or "Dec 14" without a year. */
@@ -32,6 +34,8 @@ const MAKER_NAMES: Readonly<Record<string, string>> = {
   xiaomi: "Xiaomi MiMo",
   xai: "xAI",
   moonshot: "Moonshot",
+  reflection: "Reflection AI",
+  subquadratic: "Subquadratic",
 };
 
 /** Vendor segments inside an id (`z-ai/glm-5.3`) and the maker each one stands for. */
@@ -56,6 +60,10 @@ const VENDORS: Readonly<Record<string, string>> = {
   "x-ai": "xai",
   moonshot: "moonshot",
   moonshotai: "moonshot",
+  reflection: "reflection",
+  "reflection-ai": "reflection",
+  subquadratic: "subquadratic",
+  subq: "subquadratic",
 };
 
 const SERVICE_NAMES: Readonly<Record<string, string>> = {
@@ -97,6 +105,8 @@ const FAMILIES: Readonly<Record<string, string>> = {
   grok: "xai",
   kimi: "moonshot",
   moonshot: "moonshot",
+  beam: "reflection",
+  subq: "subquadratic",
 };
 
 /** Codenames the providers still list under, with the name they are sold as. */
@@ -113,6 +123,7 @@ const WORDS: Readonly<Record<string, string>> = {
   mimo: "MiMo",
   minimax: "MiniMax",
   deepseek: "DeepSeek",
+  subq: "SubQ",
   xai: "xAI",
   ai: "AI",
   hy: "HY",
@@ -185,7 +196,7 @@ export function modelIdentity(id: string, providerId?: string): ModelIdentity {
   const raw = id;
   let rest = id.trim();
   if (/\s/.test(rest))
-    return { name: rest, maker: null, service: null, free: false, date: null, raw };
+    return { name: rest, maker: null, service: null, mark: null, free: false, date: null, raw };
 
   let free = false;
   if (/[:_-]free$/i.test(rest)) {
@@ -212,6 +223,7 @@ export function modelIdentity(id: string, providerId?: string): ModelIdentity {
       name: FREECODE_FREE_NAME,
       maker: brandOf("deepseek"),
       service,
+      mark: brandOf("deepseek"),
       free: true,
       date: null,
       raw,
@@ -225,5 +237,5 @@ export function modelIdentity(id: string, providerId?: string): ModelIdentity {
   const family = FAMILIES[dated.base.match(/^[a-z]+/)?.[0] ?? ""];
   maker ??= family ? brandOf(family) : null;
 
-  return { name, maker, service, free, date: dated.date, raw };
+  return { name, maker, service, mark: maker ?? service, free, date: dated.date, raw };
 }
