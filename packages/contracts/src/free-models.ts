@@ -27,6 +27,12 @@ export const OPENCODE_PROVIDER_ID = "opencode";
 /** The Pi provider id: it reaches OpenCode Go, and any other provider set up in Pi, over their APIs. */
 export const PI_PROVIDER_ID = "pi";
 
+/** The Freebuff app: a person has to send every message in it. */
+export const FREEBUFF_PROVIDER_ID = "freebuff";
+
+/** Capy: its free plan may not cover commercial work, so a person decides what runs on it. */
+export const CAPY_PROVIDER_ID = "capy";
+
 /** Pi's sub-provider for OpenRouter, whose free models are the ids ending in `:free`. */
 export const OPENROUTER_SUBPROVIDER = "openrouter";
 const OPENROUTER_FREE_SUFFIX = ":free";
@@ -140,9 +146,12 @@ export function freeModelBlockReason(
  * Whether `model` runs only when it is chosen by name: on Pi, every free model outside OpenCode
  * Go. Free accounts elsewhere have a small daily allowance, so a selection that picks "any free
  * model" would spend it on routine work and leave none for the role that names one as backup.
+ * Freebuff waits for a person and Capy limits what its free plan is for, so nothing lands on
+ * either by itself.
  * It also means a provider added to Pi's `models.json` is never used until someone asks for it.
  */
 export function isNamedOnlyModel(model: Pick<ModelInfo, "id">, providerId?: string): boolean {
+  if (providerId === FREEBUFF_PROVIDER_ID || providerId === CAPY_PROVIDER_ID) return true;
   return providerId === PI_PROVIDER_ID && subProviderOf(model.id) !== PI_AUTO_SUBPROVIDER;
 }
 

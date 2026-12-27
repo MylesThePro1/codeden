@@ -6,6 +6,7 @@ import { ClaudeAdapter } from "./claude/adapter";
 import { CodexAdapter } from "./codex/adapter";
 import { CursorAdapter } from "./cursor/adapter";
 import { DeepaiAdapter } from "./deepai/adapter";
+import { FreebuffAdapter } from "./freebuff/adapter";
 import { FreecodeAdapter } from "./freecode/adapter";
 import { FxAdapter } from "./fx/adapter";
 import { GrokAdapter } from "./grok/adapter";
@@ -139,7 +140,7 @@ export class ProviderRegistry {
   }
 }
 
-/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, fx, Kiro CLI, Pi, Grok Build, freecode, DeepAI Code). */
+/** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, fx, Kiro CLI, Pi, Grok Build, freecode, DeepAI Code, Freebuff). */
 export function builtinProviders(): ProviderAdapter[] {
   return [
     new ClaudeAdapter(),
@@ -154,6 +155,7 @@ export function builtinProviders(): ProviderAdapter[] {
     new GrokAdapter(),
     new FreecodeAdapter(),
     new DeepaiAdapter(),
+    new FreebuffAdapter(),
   ];
 }
 
@@ -165,7 +167,7 @@ export function defaultProviderRegistry(): ProviderRegistry {
   return defaultRegistry;
 }
 
-/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `fx`, `kiro`, `pi`, `grok`, `freecode`, `deepai`). */
+/** A built-in provider by id (`claude`, `codex`, `opencode`, `cursor`, `antigravity`, `fx`, `kiro`, `pi`, `grok`, `freecode`, `deepai`, `freebuff`). */
 export function getProvider(id: string): ProviderAdapter | undefined {
   return defaultProviderRegistry().get(id);
 }

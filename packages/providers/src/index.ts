@@ -2,9 +2,9 @@
 export * from "./acp";
 export * from "./adapter";
 export * from "./antigravity";
-export * from "./capy";
 export { ApprovalBroker, type ItemCtx } from "./approvals";
 export * from "./async-queue";
+export * from "./capy";
 export * from "./claude";
 export * from "./codex";
 export * from "./cursor";
@@ -17,6 +17,7 @@ export {
 export * from "./deepai";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
+export * from "./freebuff";
 export * from "./freecode";
 export * from "./fx";
 export * from "./grok";

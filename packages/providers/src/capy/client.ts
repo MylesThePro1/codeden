@@ -182,19 +182,24 @@ export class CapyClient {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      // Capy writes CRLF line endings; the frame parser only knows LF.
-      // A pair split over two chunks is why the whole buffer is converted, not the chunk.
-      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-      while (buffer.indexOf("\n\n") >= 0) {
-        const idx = buffer.indexOf("\n\n");
-        const chunk = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        const evt = parseSse(chunk);
-        if (evt) yield evt;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        // Capy writes CRLF line endings; the frame parser only knows LF.
+        // A pair split over two chunks is why the whole buffer is converted, not the chunk.
+        buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+        while (buffer.indexOf("\n\n") >= 0) {
+          const idx = buffer.indexOf("\n\n");
+          const chunk = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const evt = parseSse(chunk);
+          if (evt) yield evt;
+        }
       }
+    } finally {
+      // The stream outlives a run: whoever stops reading must also hang up.
+      await reader.cancel().catch(() => undefined);
     }
   }
 }

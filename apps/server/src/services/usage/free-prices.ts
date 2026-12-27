@@ -78,7 +78,7 @@ const TYPICAL: ModelPrice = {
 export const FREE_PRICES: ModelPrice[] = [...FREE_LIST, TYPICAL];
 
 /** Providers whose every model is free to use. */
-const FREE_PROVIDERS = new Set(["freecode", "freepi", "deepai"]);
+const FREE_PROVIDERS = new Set(["freecode", "freepi", "deepai", "freebuff"]);
 /** Providers with a price table of their own: they bill what they serve. */
 const PRICED_PROVIDERS = new Set(["claude", "codex"]);
 const FREE_ID =

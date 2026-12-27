@@ -221,8 +221,6 @@ describe("Capy client", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-
 /** Capy's side of a chat: one thread whose stream the test writes to. */
 async function capyThread() {
   const streams: ServerResponse[] = [];

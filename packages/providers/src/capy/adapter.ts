@@ -1,18 +1,18 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type {
-  ModelInfo,
-  ProviderCapabilities,
-  ProviderStatus,
-  SessionOptions,
+import {
+  CAPY_PROVIDER_ID,
+  type ModelInfo,
+  type ProviderCapabilities,
+  type ProviderStatus,
+  type SessionOptions,
 } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { CapyClient } from "./client";
 import { capyModels } from "./models";
 import { CapySession } from "./session";
 
-export const CAPY_PROVIDER_ID = "capy";
 export const CAPY_DISPLAY_NAME = "Capy";
 
 /**

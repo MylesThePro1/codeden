@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
+import { toolOutput } from "../util/text";
 import {
   CapyApiError,
   type CapyClient,
@@ -10,7 +11,6 @@ import {
   CapyUnauthorizedError,
 } from "./client";
 import { CAPY_MODEL_ID } from "./models";
-import { toolOutput } from "../util/text";
 
 export interface CapyTimings {
   /** Wait before opening a stream that ended early again. */
@@ -149,7 +149,9 @@ export class CapySession implements ProviderSession {
     const modelId = this.model ?? CAPY_MODEL_ID;
     if (this.capyId) return (await this.client.sendMessage(this.capyId, message, modelId)).id;
     const thread = await this.client.createThread({
-      message: this.opts.systemPrompt ? `${withoutTools(this.opts.systemPrompt)}\n\n${message}` : message,
+      message: this.opts.systemPrompt
+        ? `${withoutTools(this.opts.systemPrompt)}\n\n${message}`
+        : message,
       modelId,
       deviceId: this.deviceId,
       workspaceRoot: this.opts.cwd,
@@ -195,7 +197,8 @@ export class CapySession implements ProviderSession {
             if (data.phase === "end" && working) return undefined;
           } else if (frame.event === "status" && data.threadId === capyId) {
             if (data.status === "working") working = true;
-            if (data.status === "failed") return "The Capy thread failed. Open it in Capy to see why.";
+            if (data.status === "failed")
+              return "The Capy thread failed. Open it in Capy to see why.";
             if (data.status === "idle" && working) return undefined;
           }
         }
@@ -220,7 +223,8 @@ export class CapySession implements ProviderSession {
     const key = `${turn.id}:${id}`;
     const said = text(data.text);
     if (data.source === "assistant") {
-      if (said) this.item(turn, { id: key, kind: "assistant_message", status: "completed", text: said });
+      if (said)
+        this.item(turn, { id: key, kind: "assistant_message", status: "completed", text: said });
       return;
     }
     const name = text(data.tool) || "tool";
