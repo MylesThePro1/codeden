@@ -1,4 +1,5 @@
 import {
+  FREEBUFF_PROVIDER_ID,
   FREECODE_DEFAULT_MODEL,
   FREEPI_SUBPROVIDER,
   freecodeStartPrompt,
@@ -49,6 +50,8 @@ interface FreeAgent {
   connect: string;
   /** It runs one turn in each chat left open in its app. */
   perChat?: boolean;
+  /** Shown instead of how many turns it runs at once. */
+  parallel?: string;
   /** Usage counts it on its own. */
   usage?: boolean;
   /** Text a button copies for the user to send in the agent's own app (freecode: its start message). */
@@ -79,6 +82,14 @@ const AGENTS: readonly FreeAgent[] = [
     name: "DeepAI Code",
     provider: "deepai",
     connect: "Install the DeepAI Code app and sign in.",
+    usage: true,
+  },
+  {
+    id: "freebuff",
+    name: "Freebuff",
+    provider: FREEBUFF_PROVIDER_ID,
+    connect: "Install the Freebuff app and sign in.",
+    parallel: "You send each message in Freebuff; CodeDen shows the answer",
     usage: true,
   },
   {
@@ -128,6 +139,7 @@ function isOn(
 }
 
 function parallelText(agent: FreeAgent, models: readonly ModelInfo[]): string {
+  if (agent.parallel) return agent.parallel;
   const limit = SERVICE_TURN_LIMITS[agent.id];
   if (limit) return `${limit} at once`;
   if (agent.perChat) {
@@ -340,7 +352,7 @@ function FreebuffChats() {
 
   return (
     <SettingsSection
-      title="Freebuff (read only)"
+      title="Freebuff chats"
       description="Chats read from Freebuff's local database. CodeDen never controls Freebuff."
     >
       <div className="px-4 py-3 text-xs text-muted-foreground space-y-2">

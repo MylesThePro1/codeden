@@ -138,6 +138,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   pi: "Pi",
   freepi: "Freepi",
   freecode: "freecode",
+  freebuff: "Freebuff",
   deepai: "DeepAI Code",
   free: "Free models",
 };

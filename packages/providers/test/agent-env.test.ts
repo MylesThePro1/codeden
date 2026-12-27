@@ -148,8 +148,8 @@ describe("agent session environment", () => {
     expect(Object.keys(SPAWN_ENV).sort()).toEqual(
       builtinProviders()
         .map((p) => p.id)
-        // freecode starts no process; DeepAI Code's CLI needs Electron's switch (its own test).
-        .filter((id) => id !== "freecode" && id !== "deepai")
+        // freecode and Freebuff start no process; DeepAI Code's CLI needs Electron's switch (its own test).
+        .filter((id) => !["freecode", "freebuff", "deepai"].includes(id))
         .sort(),
     );
   });
