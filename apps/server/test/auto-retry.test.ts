@@ -346,6 +346,7 @@ describe("AutoRetry", () => {
   });
 
   it("waits for a usage limit to reset", async () => {
+    settings = { ...settings, providers: { ...settings.providers, autoSwitchOnLimit: false } };
     const id = newSession();
     const resets = new Date(Date.now() + 300).toISOString();
     const turnId = failTurn(id, usage(resets));
@@ -407,6 +408,7 @@ describe("AutoRetry", () => {
   });
 
   it("goes Limited with no reset time when a usage limit gives none", async () => {
+    settings = { ...settings, providers: { ...settings.providers, autoSwitchOnLimit: false } };
     const id = newSession();
     const turnId = failTurn(id, { message: "limit hit", kind: "usage_limit" });
     await until(() => env.repo.get(id).limited?.turnId === turnId);

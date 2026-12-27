@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type ConflictRecord,
+  type ErrorInfo,
   type InboxItem,
   isActiveSession,
   messageFrom,
@@ -93,6 +94,11 @@ export interface OrchestrationDeps {
   timezone?: () => string;
   /** Ids of the providers ready for new work (installed, signed in), for a role's fallback. */
   readyProviders?: () => Promise<string[]>;
+  /** Enter the Limited state when no model and no reset time are available (#502). */
+  enterLimited?: (
+    sessionId: string,
+    entry: { turnId: string; error: ErrorInfo; cause: "no_reset"; retries: number },
+  ) => void;
   /** The global per-model health registry (#80); without it, no probing or switching up. */
   modelHealth?: import("./model-health").ModelHealth;
   /** A cheap health probe of one target (#80), wired from the runner in `container.ts`. */
@@ -145,6 +151,7 @@ export class OrchestrationService {
     });
     this.limits = new RoleLimitSwitch({
       ...deps,
+      enterLimited: deps.enterLimited,
       roles: this.roles,
       ready: deps.readyProviders,
       health: deps.modelHealth,
