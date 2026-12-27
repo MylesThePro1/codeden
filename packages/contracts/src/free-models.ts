@@ -112,13 +112,15 @@ export function isFreeModel(model: Pick<ModelInfo, "free"> | null | undefined): 
  * guesses: an unstated free status blocks, and so does a known-dead model. The sub-provider
  * checks apply to the providers that serve several (OpenCode, and Pi).
  */
-export type ApprovedPaidModels = readonly string[] | { approvedPaidModels?: readonly string[] } | undefined;
+export type ApprovedPaidModels =
+  readonly string[] | { approvedPaidModels?: readonly string[] } | undefined;
 
 /** Normalize the various ways callers pass the approved paid-model list. */
 export function normalizeApprovedPaidModels(input: ApprovedPaidModels): readonly string[] {
   if (!input) return [];
-  if (Array.isArray(input)) return input;
-  return input.approvedPaidModels ?? [];
+  return "approvedPaidModels" in input
+    ? (input.approvedPaidModels ?? [])
+    : (input as readonly string[]);
 }
 
 /** Whether `model` is an owner-approved paid OpenCode Go model. */
@@ -132,7 +134,8 @@ export function isApprovedPaidModel(
   if (!approved.includes(model.id)) return false;
   const sub = subProviderOf(model.id);
   if (sub !== "opencode-go") return false;
-  if (providerId && providerId !== OPENCODE_PROVIDER_ID && providerId !== PI_PROVIDER_ID) return false;
+  if (providerId && providerId !== OPENCODE_PROVIDER_ID && providerId !== PI_PROVIDER_ID)
+    return false;
   return true;
 }
 
@@ -327,7 +330,10 @@ export type FreeModelResolution = ({ ok: true } & FreeModelChoice) | { ok: false
 export function nextFreeModel(
   providers: readonly ProviderInfo[],
   wanted: { provider: string; model?: string | null },
-  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean; approvedPaidModels?: ApprovedPaidModels } = {},
+  opts: {
+    allow?: (provider: ProviderInfo, model: ModelInfo) => boolean;
+    approvedPaidModels?: ApprovedPaidModels;
+  } = {},
 ): FreeModelResolution {
   const provider = providers.find((p) => p.id === wanted.provider);
   if (!provider) return { ok: false, reason: `provider ${wanted.provider} is not loaded` };
@@ -400,7 +406,10 @@ export function hasFreeModel(providers: readonly ProviderInfo[], providerId: str
 export function freeProvider(
   providers: readonly ProviderInfo[],
   wanted: string,
-  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean; approvedPaidModels?: ApprovedPaidModels } = {},
+  opts: {
+    allow?: (provider: ProviderInfo, model: ModelInfo) => boolean;
+    approvedPaidModels?: ApprovedPaidModels;
+  } = {},
 ): string | undefined {
   const offersFree = (provider: ProviderInfo) =>
     provider.models.length > 0 &&

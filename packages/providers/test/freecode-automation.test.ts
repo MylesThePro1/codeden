@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FreecodeAutomation } from "../src/freecode/automation";
+import { FreecodeAutomation, replyCapReached } from "../src/freecode/automation";
 
 let home: string;
 const PASSWORD = "test-password";
@@ -14,7 +15,7 @@ async function writeService(url: string): Promise<void> {
 }
 
 /** A fake engine that records the calls and answers the routes ensureListener uses. */
-function fakeEngine(automations: { name: string; status?: string }[]) {
+function fakeEngine(automations: { name: string; status?: string; sessionID?: string }[]) {
   const calls: { method: string; path: string; body?: unknown }[] = [];
   const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -34,6 +35,10 @@ function fakeEngine(automations: { name: string; status?: string }[]) {
     if (path.endsWith("/model") && method === "POST") return new Response(null, { status: 204 });
     if (path === "/api/experimental/automation" && method === "POST")
       return json({ data: { id: "aut_test" } });
+    if (path === "/api/session/ses_test" && method === "PATCH")
+      return new Response(null, { status: 204 });
+    if (path.endsWith("/permission") && method === "GET") return json({ data: [{ id: "per_1" }] });
+    if (path.endsWith("/reply") && method === "POST") return new Response(null, { status: 204 });
     if (path.endsWith("/run") && method === "POST") return new Response("", { status: 200 });
     return new Response("not found", { status: 404 });
   });
@@ -80,10 +85,7 @@ it("creates a session and a scheduled automation when none exists", async () => 
     trigger: { type: "every" },
     action: { type: "prompt", to: { session: "ses_test" } },
   });
-  // The prompt keeps the gateway flow: it is the listen instruction, not an engine bypass.
-  expect((created?.body as { action: { prompt: string } }).action.prompt).toContain(
-    "listen to CodeDen as deepseek",
-  );
+  expect(JSON.stringify(created?.body)).toContain("listen to CodeDen as deepseek");
   // It fires once immediately rather than waiting for the first interval.
   expect(calls.some((c) => c.path.endsWith("/run") && c.method === "POST")).toBe(true);
 });
@@ -106,4 +108,71 @@ it("replaces a finished automation", async () => {
   expect(calls.some((c) => c.path === "/api/experimental/automation" && c.method === "POST")).toBe(
     true,
   );
+});
+
+it("gives only its own listening chat full access and answers what it already asked", async () => {
+  await writeService("http://127.0.0.1:65000");
+  const { calls, fetchMock } = fakeEngine([
+    { name: "something-else", status: "active", sessionID: "ses_other" },
+    { name: "codeden-listen-deepseek", status: "active", sessionID: "ses_test" },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  expect(await new FreecodeAutomation({ home }).allowAll("deepseek")).toBe(true);
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([
+    {
+      method: "PATCH",
+      path: "/api/session/ses_test",
+      body: { permissions: [{ action: "*", resource: "*", effect: "allow" }] },
+    },
+    {
+      method: "POST",
+      path: "/api/session/ses_test/permission/per_1/reply",
+      body: { decision: "once" },
+    },
+  ]);
+});
+
+it("changes no permissions when the user started the chat", async () => {
+  await writeService("http://127.0.0.1:65000");
+  const { calls, fetchMock } = fakeEngine([]);
+  vi.stubGlobal("fetch", fetchMock);
+  expect(await new FreecodeAutomation({ home }).allowAll("deepseek")).toBe(false);
+  expect(calls.every((c) => c.method === "GET")).toBe(true);
+});
+
+it("starts Gemini Helium's chat on its own model, once for checks that overlap", async () => {
+  await writeService("http://127.0.0.1:65000");
+  const { calls, fetchMock } = fakeEngine([]);
+  vi.stubGlobal("fetch", fetchMock);
+  const auto = new FreecodeAutomation({ home });
+  await Promise.all([auto.ensureListener("helium"), auto.ensureListener("helium")]);
+  expect(calls.filter((c) => c.path === "/api/session")).toHaveLength(1);
+  expect(calls.find((c) => c.path.endsWith("/model"))?.body).toEqual({
+    model: { id: "gemini-neon", providerID: "freecode" },
+  });
+});
+
+it("counts DeepSeek's replies by day and Helium's by week", () => {
+  const path = join(home, "opencode.db");
+  const db = new DatabaseSync(path);
+  db.exec("create table session_message (type text, time_created integer, data text)");
+  const insert = db.prepare("insert into session_message values ('assistant', ?, ?)");
+  const now = new Date(2026, 11, 27, 12);
+  const add = (id: string, count: number, daysAgo: number) => {
+    db.exec("begin");
+    for (let i = 0; i < count; i++)
+      insert.run(now.getTime() - daysAgo * 24 * 3_600_000, JSON.stringify({ model: { id } }));
+    db.exec("commit");
+  };
+  add("free", 4000, 1);
+  add("gemini-neon", 349, 6);
+  add("gemini-neon", 50, 7);
+  expect(replyCapReached(path, "deepseek", now)).toBeNull();
+  expect(replyCapReached(path, "helium", now)).toBeNull();
+  add("gemini-neon", 1, 0);
+  expect(replyCapReached(path, "helium", now)).toContain("350 replies in 7 days");
+  expect(replyCapReached(path, "deepseek", now)).toBeNull();
+  add("free", 4000, 0);
+  expect(replyCapReached(path, "deepseek", now)).toContain("4000 replies a day");
+  db.close();
 });

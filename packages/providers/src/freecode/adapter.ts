@@ -9,7 +9,7 @@ import type {
 import { FREECODE_DEFAULT_MODEL } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession } from "../adapter";
 import { FreecodeApp, type FreecodeAppOptions } from "./app";
-import { FreecodeAutomation } from "./automation";
+import { AUTO_LISTEN_MODELS, FreecodeAutomation } from "./automation";
 import { FreecodeMailbox } from "./mailbox";
 import { FREECODE_MODEL_IDS, freecodeModelInfos } from "./models";
 import { FREECODE_TIMINGS, FreecodeSession, type FreecodeTimings } from "./session";
@@ -43,8 +43,8 @@ export interface FreecodeAdapterOptions {
   /** How often to look which models are being listened for. */
   watchMs?: number;
   /**
-   * Keep the default model's chat listening automatically, through freecode's own scheduled
-   * automation (ads/limits/usage untouched). Default true; pass false to leave starting the
+   * Keep one chat per model listening automatically, through freecode's own scheduled
+   * automation. Default true; pass false to leave starting the
    * chat to the user.
    */
   autoListen?: boolean;
@@ -88,7 +88,7 @@ export class FreecodeAdapter implements ProviderAdapter {
       // Keep the default model listening on its own, through freecode's scheduled automation.
       // Only acts when the app is running (its engine is reachable) and nothing is set up yet.
       if (this.options.autoListen !== false && !this.app.closed()) {
-        await this.automation.ensureListener(FREECODE_DEFAULT_MODEL).catch(() => undefined);
+        for (const model of AUTO_LISTEN_MODELS) await this.automation.ensureListener(model);
       }
     }
     return {
@@ -143,6 +143,9 @@ export class FreecodeAdapter implements ProviderAdapter {
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
+    if (opts.autonomy === "unrestricted" || opts.autonomy === "full") {
+      await this.automation.allowAll(opts.model ?? FREECODE_DEFAULT_MODEL);
+    }
     const timings = { ...FREECODE_TIMINGS, ...this.options.timings };
     const database = join(this.home, "native", "data", "opencode", "opencode.db");
     return new FreecodeSession(opts, this.mailbox, this.app, timings, database);
