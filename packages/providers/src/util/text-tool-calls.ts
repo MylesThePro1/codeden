@@ -56,6 +56,13 @@ const INLINE_CODE = /(`+)[^`]*?\1/g;
 const DSML_TAG =
   /<[\u200B-\u200D\u2060\uFEFF]?(\/?)\uFF5CDSML\uFF5C\s*(\/?)\s*(calls|function_calls|tool_calls|invoke(?:\s+name\s*=\s*"[^"]+")?)\s*>/g;
 
+/**
+ * The closing tag of a call or plan written in other loose forms (`</invoke>`, `</read>`, often
+ * with a zero-width space after `<`). Freepi's model ends a turn this way without having done it.
+ */
+const LOOSE_CLOSE =
+  /<[\u200B-\u200D\u2060\uFEFF]?\/(?:invoke|function|codemode|freepi_plan|bash|read|write|edit|grep|find|ls)>$/;
+
 /** [start, end) ranges of Markdown code: fenced blocks (an unclosed one runs to the end) and inline spans. */
 function codeRanges(text: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
@@ -116,10 +123,16 @@ export function splitTextToolCalls(text: string): { prose: string; calls: TextTo
   return calls.length ? { prose: prose.trim(), calls } : { prose: text, calls: [] };
 }
 
+/** Whether the tag closed at the end of `text` was also opened at the start of a line. */
+function looseOpens(text: string, close: string): boolean {
+  const name = close.replace(/[^a-z_]/g, "");
+  return new RegExp(`^ {0,3}<[\\u200B-\\u200D\\u2060\\uFEFF]?${name}\\b`, "m").test(text);
+}
+
 /**
  * Whether a reply ends with a tool call the model wrote instead of making. Recognizes the
- * `<tool_call>` form and DeepSeek's fullwidth-bar DSML call markers; code and quoted examples
- * never trigger it. This only detects text: it never interprets or runs the described call.
+ * `<tool_call>` form, DeepSeek's fullwidth-bar DSML call markers and loose closing tags on the last
+ * line; code and quoted examples never trigger it. This only detects text: it never interprets or runs the described call.
  */
 export function hasTextToolCallAtEnd(text: string): boolean {
   const { calls } = splitTextToolCalls(text);
@@ -127,6 +140,16 @@ export function hasTextToolCallAtEnd(text: string): boolean {
   if (lastCall && text.trimEnd().endsWith(lastCall.raw)) return true;
 
   const code = codeRanges(text);
+  const trimmed = text.trimEnd();
+  const loose = LOOSE_CLOSE.exec(trimmed);
+  if (
+    loose &&
+    !code.some(([from, to]) => loose.index >= from && loose.index < to) &&
+    !/^(?: {4}|\t| {0,3}>)/.test(trimmed.slice(trimmed.lastIndexOf("\n") + 1)) &&
+    looseOpens(trimmed, loose[0])
+  ) {
+    return true;
+  }
   const tags = [...text.matchAll(DSML_TAG)].flatMap((match) => {
     const start = match.index;
     const raw = match[0];

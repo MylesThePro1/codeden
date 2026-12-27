@@ -131,4 +131,24 @@ describe("splitTextToolCalls", () => {
     expect(item).toMatchObject({ status: "failed", toolName: "finish" });
     expect(item.output?.text).toBe(finishAsText);
   });
+
+  it("notices calls and plans written with loose tags at the end of a reply", () => {
+    for (const text of [
+      'Next.\n<\u200bbash>cd "E:/x" && node a.mjs<\u200b/bash>',
+      '<read">\n<path>a.ts</path>\n</read>',
+      "<\u200bfreepi_plan>\nNext: push the branch.\n<\u200b/freepi_plan>\n",
+      '<invoke>\n<name>bash</name>\n<parameter name="command">ls</parameter>\n</invoke>',
+    ]) {
+      expect(hasTextToolCallAtEnd(text)).toBe(true);
+    }
+    for (const text of [
+      "```\n<bash>ls</bash>\n```",
+      "Use `<bash>ls</bash>`",
+      "> <bash>ls</bash>",
+      "The page is missing its </read>",
+      "<freepi_plan>\nNext: push.\n</freepi_plan>\n\nThe work is done.",
+    ]) {
+      expect(hasTextToolCallAtEnd(text)).toBe(false);
+    }
+  });
 });
