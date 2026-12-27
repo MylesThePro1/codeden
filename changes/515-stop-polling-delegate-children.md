@@ -1,0 +1,4 @@
+- Stop polling the delegate children query once every child is delivered (`state === "delivered"`)
+- Restart polling if a new child appears (any child with `state !== "delivered"`)
+- This reduces unnecessary API calls when no delegate children are active
+- Query interval changes from fixed 3000ms to dynamic: 3000ms while children are active, `false` (stop polling) when all are delivered
