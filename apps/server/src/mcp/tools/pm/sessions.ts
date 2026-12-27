@@ -10,6 +10,7 @@ import {
   WorkKey,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { errorMessage } from "../../../services/errors";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, compactSession, compactWork, projectFor } from "../shared/helpers";
 import { describeProviderParam, fallbackProvider } from "../shared/provider-choices";
@@ -165,7 +166,7 @@ export const startSession = defineTool({
 export const messageSession = defineTool({
   name: "message_session",
   description:
-    "Send a message to one of this project's agent sessions (follow-up, correction, answer). Queued while it is busy unless whenBusy is 'steer' (inject into the running turn).",
+    "Send a message to one of this project's agent sessions (follow-up, correction, answer). While it is busy the message interrupts by default (whenBusy 'now'): it joins the running turn, or ends the turn and goes next where the provider cannot take one mid-turn. Use 'queue' only for a separate next task that can wait.",
   roles: ["pm"],
   scope: "project",
   annotations: {
@@ -178,7 +179,7 @@ export const messageSession = defineTool({
   input: z.object({
     sessionId: z.string().min(1),
     text: z.string().min(1).max(50_000),
-    whenBusy: z.enum(["queue", "steer"]).optional(),
+    whenBusy: z.enum(["now", "queue", "steer"]).optional(),
   }),
   handler: async ({ sessionId, text, whenBusy }, { services, projectId }) => {
     const session = agentSessionOf(services, sessionId, projectId);
@@ -186,11 +187,23 @@ export const messageSession = defineTool({
       session.id,
       {
         input: messageFrom("pm", text),
-        whenBusy: whenBusy ?? "queue",
+        whenBusy: whenBusy === "steer" ? "steer" : "queue",
       },
       "pm",
     );
-    return `Message ${res.status}.`;
+    if (res.status !== "queued" || (whenBusy ?? "now") !== "now") return `Message ${res.status}.`;
+    // Only a running turn is interrupted: a session that waits for a slot or a login keeps its queue.
+    const busy = ["running", "waiting"].includes(services.sessionRepo.get(session.id).status);
+    const queued = services.queue.list(session.id).messages.at(-1);
+    if (!busy || !queued) return "Message queued.";
+    try {
+      return `Message ${(await services.queue.sendNow(session.id, queued.id)).status}.`;
+    } catch (error) {
+      // Delivered between the two calls, or put back in the queue: the message is not lost.
+      const sent = !services.queue.list(session.id).messages.some((m) => m.id === queued.id);
+      if (sent) return "Message sent.";
+      return `Message queued (${errorMessage(error)}).`;
+    }
   },
 });
 
