@@ -89,6 +89,36 @@ it("shows updates and the answer in the chat, and gives the next message the his
   await later.close();
 });
 
+it("opens a pull request for CodeDen's own branch, never for the user's checkout", async () => {
+  const published: string[][] = [];
+  const publishing = new FreecodeAdapter({
+    home,
+    app: { path: null, lock: null },
+    timings: { pollMs: 20 },
+    publish: async (...args) => {
+      published.push(args);
+      return "https://github.com/o/r/pull/7";
+    },
+  });
+  const body = join(home, "body.md");
+  await writeFile(body, "What changed.\n");
+  const open = async (extra: Partial<SessionOptions>) => {
+    const session = await publishing.openSession(options(extra));
+    const events = session.events[Symbol.asyncIterator]();
+    await session.send(input("Do it"));
+    const id = idOf(await agent("wait", "helium"));
+    const said = await agent("pr", id, "fix: it", "--file", body);
+    await agent("done", id, "Done.");
+    await untilEnd(events);
+    await session.close();
+    return said;
+  };
+  expect(await open({ ownBranch: "work" })).toContain("OPENED https://github.com/o/r/pull/7");
+  expect(published).toEqual([[home, "work", "fix: it", "What changed."]]);
+  expect(await open({ sessionId: "s2" })).toContain("NOT OPENED");
+  expect(published).toHaveLength(1);
+});
+
 it("stops the agent when the user stops the turn", async () => {
   const session = await adapter().openSession(options());
   const events = session.events[Symbol.asyncIterator]();

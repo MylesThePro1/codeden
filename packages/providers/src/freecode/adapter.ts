@@ -12,6 +12,7 @@ import { FreecodeApp, type FreecodeAppOptions } from "./app";
 import { AUTO_LISTEN_MODELS, FreecodeAutomation } from "./automation";
 import { FreecodeMailbox } from "./mailbox";
 import { FREECODE_MODEL_IDS, freecodeModelInfos } from "./models";
+import type { PublishPullRequest } from "./publish";
 import { FREECODE_TIMINGS, FreecodeSession, type FreecodeTimings } from "./session";
 import { installFreecodeSkill } from "./skill";
 
@@ -40,6 +41,8 @@ export interface FreecodeAdapterOptions {
   home?: string;
   app?: FreecodeAppOptions;
   timings?: Partial<FreecodeTimings>;
+  /** How a pull request is opened (default: `git push` and `gh`). */
+  publish?: PublishPullRequest;
   /** How often to look which models are being listened for. */
   watchMs?: number;
   /**
@@ -148,6 +151,13 @@ export class FreecodeAdapter implements ProviderAdapter {
     }
     const timings = { ...FREECODE_TIMINGS, ...this.options.timings };
     const database = join(this.home, "native", "data", "opencode", "opencode.db");
-    return new FreecodeSession(opts, this.mailbox, this.app, timings, database);
+    return new FreecodeSession(
+      opts,
+      this.mailbox,
+      this.app,
+      timings,
+      database,
+      this.options.publish,
+    );
   }
 }

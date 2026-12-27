@@ -3,8 +3,9 @@ import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contr
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
 import type { FreecodeApp } from "./app";
-import type { FreecodeMailbox } from "./mailbox";
+import type { FreecodeMailbox, FreecodeReply } from "./mailbox";
 import { DEFAULT_FREECODE_MODEL, freecodeModel, startHint } from "./models";
+import { type PublishPullRequest, publishWithGh } from "./publish";
 import { FreecodeTranscript } from "./transcript";
 
 export interface FreecodeTimings {
@@ -43,6 +44,7 @@ export class FreecodeSession implements ProviderSession {
     private readonly timings: FreecodeTimings,
     /** Where the app keeps its chats. */
     private readonly database: string,
+    private readonly publish: PublishPullRequest = publishWithGh,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
     this.token = opts.resumeToken ?? opts.sessionId;
@@ -182,6 +184,30 @@ export class FreecodeSession implements ProviderSession {
     }
   }
 
+  /** Only for a branch of CodeDen's own, so a chat can't publish the user's checkout. */
+  private async openPullRequest(turn: Turn, job: string, reply: FreecodeReply): Promise<void> {
+    const { ownBranch, cwd, planMode } = this.opts;
+    let result: string;
+    if (!ownBranch || planMode) {
+      result = "NOT OPENED: this chat has no branch of its own to publish.";
+    } else {
+      try {
+        const url = await this.publish(cwd, ownBranch, reply.title ?? ownBranch, reply.text);
+        result = `OPENED ${url}`;
+      } catch (error) {
+        result = `NOT OPENED: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    this.item(turn, {
+      id: randomUUID(),
+      kind: "notice",
+      status: "completed",
+      level: result.startsWith("OPENED") ? "info" : "warning",
+      message: result.startsWith("OPENED") ? `Pull request ${result.slice(7)}` : result,
+    });
+    await this.mailbox.published(job, result);
+  }
+
   /** Show the agent's work and what it sends, as they come. */
   private async follow(
     turn: Turn,
@@ -210,6 +236,11 @@ export class FreecodeSession implements ProviderSession {
       for (const reply of replies) {
         count++;
         since = Date.now();
+        if (reply.type === "pr") {
+          await this.openPullRequest(turn, job, reply);
+          since = Date.now();
+          continue;
+        }
         if (reply.type === "failed") return { said, end: ["freecode_failed", reply.text, "fatal"] };
         said.push(reply.text);
         if (reply.text !== written) {
@@ -253,7 +284,7 @@ export class FreecodeSession implements ProviderSession {
 }
 
 function withoutTools(systemPrompt: string): string {
-  return `${systemPrompt}\n\nYou run in the freecode app, so CodeDen's own tools named above are not available to you. Use git and gh instead, and report progress with the helper.`;
+  return `${systemPrompt}\n\nYou run in the freecode app, so CodeDen's own tools named above are not available to you. Commit with git, open the pull request with the helper's \`pr\` command (\`gh\` is not signed in there), and report progress with the helper.`;
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {

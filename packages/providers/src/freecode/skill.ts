@@ -21,8 +21,9 @@ The helper is \`codeden.mjs\`, next to this file. Run it as:
 1. Run \`wait <model>\` with your shell tool and \`background: true\`, using the model name you were given (for example \`helium\`). If you were also given a chat name, add it: \`wait helium a\`. Then end your turn. The command ends when a message arrives, and that wakes this chat with its output. Don't check on it, don't start a second one, and don't wait in the foreground.
 2. The output is a message with an id, a folder and what the user wants. Work only in that folder. Read its \`AGENTS.md\` first if there is one.
 3. While you work, send short updates: \`say <id> "Found the cause, writing a test."\` For long or multi-line text, write it to a temporary file outside the project and use \`say <id> --file <path>\`.
-4. When you are finished, send the full answer with \`done <id> --file <path>\` or \`done <id> "text"\`. If you could not do it, use \`failed <id> "reason"\`.
-5. Go back to step 1: start \`wait\` in the background again, then end your turn. If it printed \`NO MESSAGE YET\`, do the same.
+4. To open a pull request, commit, then run \`pr <id> "title" --file <description file>\`. CodeDen pushes the branch, opens it and prints its address. Don't use \`gh\` for this: it isn't signed in here.
+5. When you are finished, send the full answer with \`done <id> --file <path>\` or \`done <id> "text"\`. If you could not do it, use \`failed <id> "reason"\`.
+6. Go back to step 1: start \`wait\` in the background again, then end your turn. If it printed \`NO MESSAGE YET\`, do the same.
 
 If a command prints \`STOPPED\`, the user cancelled that message: stop working on it and go back to step 1.
 
@@ -35,7 +36,7 @@ If a command prints \`STOPPED\`, the user cancelled that message: stop working o
 - Never read, print or commit passwords, keys, tokens or \`.env\` files.
 `;
 
-const HELPER = `import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+const HELPER = `import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -45,7 +46,7 @@ const [command, first, ...rest] = process.argv.slice(2);
 // Which chat took a message, so several chats can answer one model side by side.
 const chat = command === "wait" ? (rest[0] ?? "") : "";
 const stop = (message) => { console.error(message); process.exit(1); };
-if (!/^[\\w.-]+$/.test(first ?? "")) stop("Commands: wait <model> [chat name], say <id> <text>, done <id> <text>, failed <id> <text>. Text can be --file <path>.");
+if (!/^[\\w.-]+$/.test(first ?? "")) stop("Commands: wait <model> [chat name], say <id> <text>, done <id> <text>, failed <id> <text>, pr <id> <title> --file <path>. Text can be --file <path>.");
 mkdirSync(jobs, { recursive: true });
 mkdirSync(listeners, { recursive: true });
 const again = (model, name) => 'node "' + process.argv[1] + '" wait ' + (model + " " + name).trim();
@@ -101,6 +102,25 @@ if (command === "wait") {
   appendFileSync(join(jobs, first + ".log"), JSON.stringify({ type: command, text }) + "\\n");
   if (command !== "say") renameSync(work, join(jobs, first + ".done.json"));
   console.log(command === "say" ? "SENT" : "SENT." + LISTEN + again(job.model, job.by ?? ""));
+} else if (command === "pr") {
+  const work = join(jobs, first + ".work.json");
+  const job = existsSync(work) ? read(work) : null;
+  if (!job) { console.log("STOPPED"); process.exit(0); }
+  seen(job.model);
+  const title = (rest[0] ?? "").trim();
+  if (!title || title === "--file") stop('Give a title: pr <id> "title" --file <description file>');
+  const text = (rest[1] === "--file" ? readFileSync(rest[2] ?? stop("Give the file path."), "utf8") : rest.slice(1).join(" ")).trim();
+  const result = join(jobs, first + ".pr");
+  rmSync(result, { force: true });
+  appendFileSync(join(jobs, first + ".log"), JSON.stringify({ type: "pr", title, text }) + "\\n");
+  const until = Date.now() + 4 * 60_000;
+  while (!existsSync(result)) {
+    if (!existsSync(work)) { console.log("STOPPED"); process.exit(0); }
+    if (Date.now() >= until) stop("CodeDen didn't answer. Say in your report that no pull request was opened.");
+    seen(job.model);
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  console.log(readFileSync(result, "utf8"));
 } else stop("Unknown command " + command);
 `;
 
