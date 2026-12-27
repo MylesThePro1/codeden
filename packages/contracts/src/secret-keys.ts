@@ -19,6 +19,8 @@ export const SecretKey = z.enum([
   "bitbucket.token",
   /** Gitea/Forgejo API token, when no Gitea CLI login supplies one (never logged). */
   "gitea.token",
+  /** Capy API token (capy_...), created in Capy settings; sent as a bearer token, never logged. */
+  "capy.apiKey",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

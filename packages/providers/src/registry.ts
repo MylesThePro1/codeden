@@ -1,6 +1,7 @@
 import type { ProviderInfo, ProviderStatus } from "@codeden/contracts";
 import { type ProviderAdapter, providerInfo, type RefreshModelsOptions } from "./adapter";
 import { AntigravityAdapter } from "./antigravity/adapter";
+import { CapyAdapter } from "./capy/adapter";
 import { ClaudeAdapter } from "./claude/adapter";
 import { CodexAdapter } from "./codex/adapter";
 import { CursorAdapter } from "./cursor/adapter";
@@ -146,6 +147,7 @@ export function builtinProviders(): ProviderAdapter[] {
     new OpenCodeAdapter(),
     new CursorAdapter(),
     new AntigravityAdapter(),
+    new CapyAdapter(),
     new FxAdapter(),
     new KiroAdapter(),
     new PiAdapter(),

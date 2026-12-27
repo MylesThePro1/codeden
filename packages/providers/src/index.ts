@@ -2,6 +2,7 @@
 export * from "./acp";
 export * from "./adapter";
 export * from "./antigravity";
+export * from "./capy";
 export { ApprovalBroker, type ItemCtx } from "./approvals";
 export * from "./async-queue";
 export * from "./claude";
