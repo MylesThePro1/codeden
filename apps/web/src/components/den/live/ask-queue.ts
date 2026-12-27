@@ -45,10 +45,13 @@ export class AskQueue {
     return this.settling.has(id);
   }
 
-  /** The next thing to ask. With others behind it, it can be put off, so none is held up. */
+  /**
+   * The next thing to ask: what the orchestrator itself asks first, because the person is talking to
+   * it, and then the oldest. With others behind it, it can be put off, so none is held up.
+   */
   next(now: number): LiveNeed | undefined {
     const due = this.waiting.filter((n) => !n.loading && (this.later.get(n.id) ?? 0) < now);
-    const [next] = due;
+    const next = due.find((n) => n.asker === null) ?? due[0];
     return next && this.offered(next, due.length > 1);
   }
 

@@ -100,13 +100,20 @@ export interface LiveDen {
 export function useLiveEngine({
   den,
   scope,
+  newSince,
   show,
+  startNew,
+  leaveNew,
   open,
 }: {
   den: ReturnType<typeof useDen>;
   /** The one factory to show, by id; null: all of them. */
   scope: string | null;
   show: (projectId: string | null) => void;
+  /** Since when a new project is being set up (`model/scope.ts`), and the ways in and out. */
+  newSince: number | null;
+  startNew: (now: () => number) => void;
+  leaveNew: () => void;
   /** Shows what an option opens. */
   open: (page: DenPage, need: LiveNeed, engine: LiveEngine) => void;
 }): LiveDen {
@@ -145,12 +152,15 @@ export function useLiveEngine({
 
   const actions = {
     send: async (text: string) => {
-      await client.orchestration.send("orchestrator", null, { text }, "queue", scope ?? undefined);
+      const shown = newSince !== null ? { newProject: true } : scope ? { about: scope } : {};
+      await client.orchestration.send("orchestrator", null, { text }, "queue", shown);
     },
     call: (call: SettlingCall) => settle(client, call),
     stop: (how: "drain" | "now", projectId: string | null) => stopFactories(client, how, projectId),
     resume: (projectId: string | null) => resumeFactories(client, projectId),
     show,
+    startNew: () => startNew(engine.now),
+    leaveNew,
     open: (page: DenPage, need: LiveNeed) => open(page, need, engine),
     loadEarlier: earlier.load,
     refresh: () => void refetch(),
@@ -177,13 +187,14 @@ export function useLiveEngine({
     if (!ready || !snapshot || engine.destroyed) return;
     const chatOf = { orchestratorId, transcript };
     const said = { elsewhere, isStuck, offline };
-    engine.update({ snapshot, scope, requests, specs, managers, ...said, ...chatOf });
+    engine.update({ snapshot, scope, newSince, requests, specs, managers, ...said, ...chatOf });
     setShown(engine);
   }, [
     engine,
     ready,
     snapshot,
     scope,
+    newSince,
     requests,
     specs,
     managers,
@@ -226,6 +237,8 @@ function newEngine(latest: { actions: ConstructorParameters<typeof LiveEngine>[0
     stop: (how, projectId) => latest.actions.stop(how, projectId),
     resume: (projectId) => latest.actions.resume(projectId),
     show: (projectId) => latest.actions.show(projectId),
+    startNew: () => latest.actions.startNew(),
+    leaveNew: () => latest.actions.leaveNew(),
     open: (page, need) => latest.actions.open(page, need),
     loadEarlier: () => latest.actions.loadEarlier(),
     refresh: () => latest.actions.refresh(),

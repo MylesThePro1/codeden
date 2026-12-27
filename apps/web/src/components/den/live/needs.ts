@@ -54,6 +54,8 @@ export interface LiveNeed extends DenNeed {
   said: string;
   /** Whose question it is, for the window it is answered in; null when the orchestrator asks. */
   asker: string | null;
+  /** The project it belongs to; null for the orchestrator's own. */
+  projectId: string | null;
   /** Since when it waits, in epoch milliseconds: the oldest is asked first. */
   since: number;
   /** Its content is still being read: it isn't asked before that. */
@@ -90,7 +92,7 @@ export interface OpenSpec {
 /** More choices than this don't fit a conversation. */
 const MAX_OPTIONS = 5;
 
-type Ask = Omit<LiveNeed, "id" | "since" | "workId" | "kind" | "asker">;
+type Ask = Omit<LiveNeed, "id" | "since" | "workId" | "kind" | "asker" | "projectId">;
 
 /** What to say about the work a request is for, or whose session asks. */
 export interface Asker {
@@ -118,6 +120,7 @@ export function requestNeed(
     kind,
     workId,
     asker: asker.itself ? null : asker.name,
+    projectId: asker.itself ? null : inbox.projectId,
     since: Date.parse(inbox.createdAt),
   };
   const sessionId = inbox.sessionId ?? "";
@@ -287,6 +290,7 @@ export function workNeed(
     kind,
     workId: item.id,
     asker: name,
+    projectId: item.projectId,
     since: Date.parse(item.finishedAt ?? stay?.from ?? item.createdAt),
     detail: item.reason ? plainText(item.reason) : null,
     freeText: false,
@@ -399,6 +403,26 @@ function specAsk(
           },
   };
 }
+
+/** What a new project is asked first. Any words answer it, and they go to the orchestrator. */
+export const NEW_PROJECT: LiveNeed = {
+  id: "new-project",
+  kind: "question",
+  workId: null,
+  asker: null,
+  projectId: null,
+  question: "What would you like to build?",
+  said: "What would you like to build?",
+  detail: "A sentence or two is enough. I'll ask what else I need to know.",
+  takesAll: true,
+  hint: "For example, a game where you build with blocks",
+  options: [{ id: "leave", label: "Not now" }],
+  calls: {},
+  freeText: true,
+  write: null,
+  since: 0,
+  loading: false,
+};
 
 export const STOP_LABELS = { drain: "Finish, then stop", now: "Stop now" };
 

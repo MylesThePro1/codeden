@@ -9,7 +9,6 @@ import type { HomeView } from "@codeden/contracts";
 const HOME_KEY = "codeden.home";
 const LEFT_KEY = "codeden.den.left";
 const PAGE_KEY = "codeden.den.from";
-const STARTING_KEY = "codeden.den.starting";
 
 /** The page this load of CodeDen began on, until it has been used. */
 let opening = typeof window !== "undefined" && window.location.pathname === "/";
@@ -46,14 +45,6 @@ export function rememberPage(href: string): void {
 
 /** Where the full app was left, or Home. */
 export const pageLeft = () => read(session, PAGE_KEY) ?? "/";
-
-/**
- * Whether the first project is being set up in the Den's conversation, before there is a factory to
- * show. Kept for this tab, so a reload goes on with it.
- */
-export const isStartingFirst = () => read(session, STARTING_KEY) !== null;
-export const rememberStartingFirst = (isStarting: boolean): void =>
-  write(session, STARTING_KEY, isStarting ? "1" : null);
 
 /** The person asked for the full app from the Den. */
 export function leftDen(): void {

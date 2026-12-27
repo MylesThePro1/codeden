@@ -39,8 +39,8 @@ Move the pointer to an edge, and beside the stop and the cog stands what the Den
 
 - **What you ask for** is about the factory on screen, unless you name another one.
 - **Stop** and **go** are for the factory on screen, and the Den says when others carry on. **Stop everything** stops all of them.
-- **Questions of your other factories** still come up, with the name of their project, so nothing waits unseen.
-- **New project** starts one with you: the orchestrator asks what it is about, writes its vision with you and sets up its factory. The Den goes there as soon as it is on.
+- **Your other factories** don't interrupt. When one of them has something for you, its name stands small and amber in the corner ("draw needs you"). Press it to go there.
+- **New project** (or type it) gives you a clear page and asks what you would like to build. Say it in your own words. The orchestrator asks what else it needs to know, writes the vision with you and sets up the factory, and the Den goes there as soon as it is on. Until then nothing about your other projects comes up. **Not now**, or any factory in the menu, takes you back.
 
 Each browser remembers what it showed.
 
@@ -66,7 +66,7 @@ Change it with the cog, under **World**, or in **Settings → General → First 
 Questions, approvals, pull requests to merge and work that got stuck come into the conversation, one at a time, with their answers. Whatever waits for you is amber, and nothing else is.
 
 - **Pick an answer,** or type it. If the field says "Or in your own words", what you type is the answer. If the question is settled while you type, or another one takes its place, your words stay in the field and nothing is answered.
-- **Ask something first.** A sentence that ends in a question mark goes to the orchestrator. The open question comes back after the reply.
+- **Ask something first.** A sentence that ends in a question mark goes to the orchestrator. The reply stays until you have had time to read it, and longer when it asks you something. Then the open question comes back.
 - **Later** puts it off for half an hour when other things wait behind it.
 - **Approvals** take the button or its exact words, never just "yes". You see exactly what would run, change or be reached, and last, in quotes, the reason that was given for it. What has no room in the conversation, such as a whole file, a plan or a pull request, opens in a window over the world, with its answers right below it. **Esc** closes it, and the question still waits.
 
@@ -103,6 +103,8 @@ The controls stay out of sight until you reach for them: move the pointer to an 
 - The tutorial, and **Show the introduction again**.
 
 **Open full app** is at the top of the panel.
+
+**A new version of CodeDen** shows as a small **Update** in the top corner. Press it to see what is new and to install it. CodeDen restarts by itself, and your agents carry on.
 
 Your choice of first view and world is kept on your CodeDen server, so your phone shows the same as your desk.
 

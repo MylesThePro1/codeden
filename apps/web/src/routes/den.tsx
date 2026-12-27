@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { PanelLoading, ReloadPrompt } from "@/components/common/lazy-component";
 import { Arrival } from "@/components/den/arrival";
 import { DenControls } from "@/components/den/den-controls";
+import { DenUpdate } from "@/components/den/den-update";
 import { NoFactory, NotLoaded } from "@/components/den/empty";
 import { useLiveEngine } from "@/components/den/live/use-live-engine";
 import type { World, WorldSetting } from "@/components/den/model/engine";
@@ -16,6 +17,7 @@ import { useTutorial, useTutorialData } from "@/components/den/tutorial/use-tuto
 import { useDenAttention } from "@/components/den/use-den-attention";
 import { useFactoryShown } from "@/components/den/use-factory-shown";
 import { useWorld } from "@/components/den/use-world";
+import { WaitingElsewhere } from "@/components/den/waiting-elsewhere";
 import type { LessonEnd } from "@/components/den/welcome/lesson";
 import { useIntroduction } from "@/components/den/welcome/use-introduction";
 import { type DenWindowState, useDenWindow } from "@/components/den/window/use-window";
@@ -24,13 +26,7 @@ import { WorldStage } from "@/components/den/world-stage";
 import { AgentDefaultsDialog, DenIntroduction, DenWindow } from "@/components/on-demand";
 import { useClient } from "@/lib/api";
 import { useDen } from "@/lib/den";
-import {
-  enteredDen,
-  isStartingFirst,
-  pageLeft,
-  rememberHomeView,
-  rememberStartingFirst,
-} from "@/lib/home-view";
+import { enteredDen, pageLeft, rememberHomeView } from "@/lib/home-view";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import { useSnapshot } from "@/lib/queries";
 import { matchesCombo, shortcut } from "@/lib/shortcuts";
@@ -68,11 +64,15 @@ function Den({
   const { data: app } = useSnapshot();
   const { data: tutorial } = useTutorialData();
   const den = useDen();
-  const { scope, show, place } = useFactoryShown(den.data, tutorial?.status === "active");
+  const shownFactory = useFactoryShown(den.data, tutorial?.status === "active");
+  const { scope, newSince, show, startNew, leaveNew, place } = shownFactory;
   const { engine, ready, error, factories, snapshot } = useLiveEngine({
     den,
     scope,
+    newSince,
     show,
+    startNew,
+    leaveNew,
     open: openPage,
   });
   const theme = useResolvedTheme();
@@ -91,18 +91,7 @@ function Den({
   const shown = useWorld(settings?.den.world, saveWorld);
   const { world, instead, outdated, choose, onFailed } = shown;
 
-  /** Without a factory yet, the conversation that sets up the first one. */
-  const [isStarting, setStarting] = useState(isStartingFirst);
-  /** The same conversation as when it is typed: the orchestrator asks what it needs to know. */
-  const newProject = () => {
-    if (!factories) {
-      rememberStartingFirst(true);
-      setStarting(true);
-    }
-    engine.send("I want to start a new project.", "orchestrator").catch((reason: unknown) => {
-      engine.note(troubleText("I couldn't start that.", reason));
-    });
-  };
+  const newProject = () => startNew(engine.now);
   const openFullApp = () => {
     if (introduction.on) introduction.end();
     leaveFor(pageLeft());
@@ -153,11 +142,8 @@ function Den({
   // introduction says it in its own.
   const why = instead?.why ?? null;
   const told = useRef<string | null>(null);
-  const hasWorld = factories !== 0 || guide.isHere || isStarting;
+  const hasWorld = factories !== 0 || guide.isHere || newSince !== null;
   const isOpen = ready && guide.ready && !introduction.on && hasWorld;
-  useEffect(() => {
-    if (factories) rememberStartingFirst(false);
-  }, [factories]);
   useEffect(() => {
     if (why === null) told.current = null;
     if (why === null || !isOpen || told.current === why) return;
@@ -208,7 +194,12 @@ function Den({
   }
   // The tutorial and a new project build the first factory right here.
   if (!hasWorld)
-    return <NoFactory onLeave={openFullApp} onNew={newProject} onTutorial={startTutorial} />;
+    return (
+      <>
+        <NoFactory onLeave={openFullApp} onNew={newProject} onTutorial={startTutorial} />
+        <DenUpdate />
+      </>
+    );
   if (!ready && error) return <NotLoaded error={error} onLeave={openFullApp} />;
   return (
     <div className="fixed inset-0 overflow-hidden bg-background text-foreground" data-testid="den">
@@ -233,11 +224,13 @@ function Den({
             }}
           />
           <WorkList engine={engine} />
+          {!guide.isHere && <WaitingElsewhere engine={engine} onShow={show} />}
           {snapshot && !guide.isHere && (
             <ProjectMenu
               into={controls}
               snapshot={snapshot}
               projectId={scope}
+              isNew={newSince !== null}
               onShow={show}
               onNew={newProject}
               onOpenChange={setMenuOpen}
@@ -259,6 +252,7 @@ function Den({
             closePanel={() => setPanelOpen(false)}
             factory={scope}
           />
+          <DenUpdate />
           <Arrival place={place} reduced={reduced} />
           {guide.tutorial && (
             <Shelf tutorial={guide.tutorial} onTrouble={(text) => engine.note(text)} />

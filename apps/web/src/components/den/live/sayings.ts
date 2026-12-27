@@ -84,9 +84,14 @@ export function elsewhereLine(waiting: readonly InboxItem[]): Said {
 
 /**
  * How things stand, for an opening without a conversation from the last while. `isMoreElsewhere`:
- * something waits for the person that the Den doesn't ask about.
+ * something waits for the person that the Den doesn't ask about. It begins with a greeting, or with
+ * where they have just gone.
  */
-export function statusLine(state: DenState, isMoreElsewhere = false): string {
+export function statusLine(
+  state: DenState,
+  isMoreElsewhere = false,
+  opener = greeting(state.now),
+): string {
   const { merged, working, needsYou, queued } = state.today;
   const shipped =
     merged > 0
@@ -113,7 +118,7 @@ export function statusLine(state: DenState, isMoreElsewhere = false): string {
     ...(asked > 0 || pauses === 0 ? [waiting] : []),
   ]);
   const next = working === 0 && queued > 0 ? ` ${words(queued, true)} waiting to start.` : "";
-  return `${greeting(state.now)}. ${sentence[0]?.toUpperCase()}${sentence.slice(1)}.${next}`;
+  return `${opener}. ${sentence[0]?.toUpperCase()}${sentence.slice(1)}.${next}`;
 }
 
 function greeting(now: number): string {

@@ -24,6 +24,8 @@ export interface Spoken {
   streaming: boolean;
   /** When its turn started (what the person said) or ended (what was answered). */
   at: number;
+  /** When its turn started, whoever said it. */
+  begunAt: number;
 }
 
 /**
@@ -60,6 +62,7 @@ const failure = (turn: TurnState): Spoken => ({
   ...failedLine(turn.error),
   streaming: false,
   at: Date.parse(turn.completedAt ?? turn.startedAt),
+  begunAt: Date.parse(turn.startedAt),
 });
 
 function spokenItem(transcript: TranscriptState, { item, turnId }: ItemEntry): Spoken[] {
@@ -72,14 +75,19 @@ function spokenItem(transcript: TranscriptState, { item, turnId }: ItemEntry): S
     if (wake) return [];
     const files = item.input.attachments.length;
     const said = text || (files > 0 ? `(${plural(files, "attachment")})` : "");
-    return said ? [{ id: item.id, from: "you", text: said, streaming: false, at: started }] : [];
+    if (!said) return [];
+    return [
+      { id: item.id, from: "you", text: said, streaming: false, at: started, begunAt: started },
+    ];
   }
   if (item.kind !== "assistant_message") return [];
   const streaming = item.status === "in_progress";
   const reply = readReply(item.text, streaming);
   if (!reply.text && !streaming) return [];
   const at = turn?.completedAt ? Date.parse(turn.completedAt) : started;
-  return [{ id: item.id, from: "den", ...reply, markdown: item.text, streaming, at }];
+  return [
+    { id: item.id, from: "den", ...reply, markdown: item.text, streaming, at, begunAt: started },
+  ];
 }
 
 /** Whether the orchestrator is in a turn: thinking, working or writing. */

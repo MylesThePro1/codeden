@@ -20,6 +20,9 @@ export interface LiveActions {
   resume(projectId: string | null): Promise<ResumeResult>;
   /** Shows one factory, or all of them. */
   show(projectId: string | null): void;
+  /** Begins with a new project, on a page of its own; and back from there. */
+  startNew(): void;
+  leaveNew(): void;
   /** Shows it in the Den's window, for the question it belongs to. */
   open(page: DenPage, need: LiveNeed): void;
   loadEarlier(): void;
@@ -32,6 +35,8 @@ export interface LiveData extends Omit<AskSources, "snapshot"> {
   snapshot: DenSnapshot;
   /** The one factory that is shown, by id; null: all of them. `snapshot` always has all. */
   scope: string | null;
+  /** Since when a new project is being set up, on the server's clock; null: none is. */
+  newSince: number | null;
   /** Undefined until the orchestrator has a conversation. */
   transcript: TranscriptState | undefined;
   /** What waits for the person and isn't asked in the conversation (`elsewhere.ts`). */

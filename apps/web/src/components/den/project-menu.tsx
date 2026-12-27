@@ -13,6 +13,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { plural } from "./model/words";
 
+/** No factory's row is chosen, and not the one for all of them. */
+const NONE = "none";
+
 type Lamp = "needs" | "working" | "off" | "quiet";
 interface Factory {
   id: string;
@@ -58,6 +61,7 @@ export function ProjectMenu({
   into,
   snapshot,
   projectId,
+  isNew,
   onShow,
   onNew,
   onOpenChange,
@@ -67,14 +71,16 @@ export function ProjectMenu({
   snapshot: DenSnapshot;
   /** The one that is shown; null: all of them. */
   projectId: string | null;
+  /** None of them: a new project is being set up. */
+  isNew: boolean;
   onShow: (projectId: string | null) => void;
   onNew: () => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const factories = factoriesOf(snapshot);
   const only = factories.length === 1 ? factories[0] : undefined;
-  const shown = only ?? factories.find((f) => f.id === projectId);
-  const name = shown?.name ?? "All factories";
+  const shown = isNew ? undefined : (only ?? factories.find((f) => f.id === projectId));
+  const name = isNew ? "New project" : (shown?.name ?? "All factories");
   return createPortal(
     <DropdownMenu modal={false} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -96,7 +102,7 @@ export function ProjectMenu({
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <DropdownMenuRadioGroup
-          value={shown?.id ?? ""}
+          value={isNew ? NONE : (shown?.id ?? "")}
           onValueChange={(id) => onShow(id === "" ? null : id)}
         >
           {factories.map((f) => (
@@ -105,7 +111,7 @@ export function ProjectMenu({
             </Row>
           ))}
           {!only && (
-            <Row value="" name="All factories" line="Everything at once" isShown={!shown}>
+            <Row value="" name="All factories" line="Everything at once" isShown={!shown && !isNew}>
               <span aria-hidden className="grid grid-cols-2 gap-0.75">
                 {["a", "b", "c", "d"].map((dot) => (
                   <span key={dot} className="size-1 rounded-full bg-current opacity-50" />

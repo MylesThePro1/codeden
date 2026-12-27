@@ -1,7 +1,7 @@
 import { withoutBidi } from "@codeden/contracts";
 import { sameDocuments } from "../model/documents";
 import type { DenEmitter } from "../model/emitter";
-import type { DenLink, DenMessage, DenNeed, DenState } from "../model/engine";
+import type { DenEvents, DenLink, DenMessage, DenNeed, DenState } from "../model/engine";
 import type { Spoken } from "./transcript";
 
 /**
@@ -14,6 +14,10 @@ export class Conversation {
   private byItem = new Map<string, DenMessage>();
   /** Sent, and not yet back from the server as an item of the transcript. */
   private sent: DenMessage[] = [];
+  /** What is on screen begins here; null: with the first message there is. */
+  private since: number | null = null;
+  /** What was said before that, kept up to date out of sight. */
+  private before: DenMessage[] = [];
   private ids = 0;
 
   constructor(
@@ -39,7 +43,26 @@ export class Conversation {
   /** Starts over with another chat. What was sent before its first turn belongs to the new one. */
   clear(): void {
     this.messages = [...this.sent];
+    this.before = [];
     this.byItem.clear();
+  }
+
+  /**
+   * Turns to a fresh page, on which only what is said from `since` on is shown; null brings back
+   * everything, with that page at its end if anybody wrote on it. Nothing is told of it: the state
+   * is another one, so whoever calls says that it was replaced.
+   */
+  turnTo(since: number | null): void {
+    if (since === this.since) return;
+    const all = [...this.before, ...(this.hasBegun ? this.messages : [])];
+    this.since = since;
+    this.before = since === null ? [] : all.filter((m) => m.at < since);
+    this.messages = since === null ? all : all.filter((m) => m.at >= since);
+  }
+
+  /** Whether the person has said anything on the page that is shown. */
+  get hasBegun(): boolean {
+    return this.since === null || this.messages.some((m) => m.from === "you");
   }
 
   /** Whether something the person sent hasn't shown up in the orchestrator's chat yet. */
@@ -56,18 +79,28 @@ export class Conversation {
   follow(spoken: Spoken[]): void {
     const firstKnown = spoken.findIndex((s) => this.byItem.has(s.id));
     const earlier: DenMessage[] = [];
+    const { since } = this;
+    // The page goes on from the first thing on it: an answer to what was said before stays there,
+    // however late it comes, and one to what was said here comes here.
+    let isHere = since === null;
     spoken.forEach((s, i) => {
       const known = this.byItem.get(s.id) ?? this.claimSent(s);
+      isHere ||= known ? this.messages.includes(known) : s.begunAt >= (since ?? 0);
       if (known) this.grow(known, s);
       else if (i < firstKnown) earlier.push(this.make(s));
-      else this.arrive(s);
+      else if (isHere) this.arrive(s);
+      else this.before = [...this.before, this.make(s)];
     });
     if (earlier.length === 0) return;
+    if (since !== null) {
+      this.before = [...earlier, ...this.before];
+      return;
+    }
     this.messages = [...earlier, ...this.messages];
     this.emitter.emit("earlier", { messages: earlier });
   }
 
-  private make(s: Spoken): DenMessage {
+  private make({ begunAt: _, ...s }: Spoken): DenMessage {
     const message: DenMessage = { ...s, need: null, answered: null };
     this.byItem.set(s.id, message);
     return message;
@@ -75,8 +108,10 @@ export class Conversation {
 
   private arrive(s: Spoken): void {
     // Told as it came: first empty, then its words, so every world shows them the same way.
-    const { id, from, at } = s;
-    const message = this.make(from === "you" ? s : { id, from, at, text: "", streaming: true });
+    const { id, from, at, begunAt } = s;
+    const message = this.make(
+      from === "you" ? s : { id, from, at, begunAt, text: "", streaming: true },
+    );
     this.messages = [...this.messages, message];
     this.emitter.emit("message", { message });
     this.grow(message, s);
@@ -93,13 +128,19 @@ export class Conversation {
       const grew = text.startsWith(message.text);
       const delta = grew ? text.slice(message.text.length) : "";
       message.text = text;
-      if (grew) this.emitter.emit("delta", { message, delta });
+      if (grew) this.tell("delta", { message, delta });
       // Words that were already shown changed: show the message as it is now.
-      else this.emitter.emit("reset", {});
-    } else if (isMore) this.emitter.emit("delta", { message, delta: "" });
+      else if (this.messages.includes(message)) this.emitter.emit("reset", {});
+    } else if (isMore) this.tell("delta", { message, delta: "" });
     if (!message.streaming || streaming) return;
     message.streaming = false;
-    this.emitter.emit("said", { message });
+    this.tell("said", { message });
+  }
+
+  /** Tells of a message, unless it isn't on the page that is shown. */
+  private tell<K extends "delta" | "said">(name: K, event: DenEvents[K]): void {
+    if (this.since === null || this.messages.includes(event.message))
+      this.emitter.emit(name, event);
   }
 
   /** The message this one was shown as when it was sent, before the server had it. */
@@ -154,6 +195,7 @@ export class Conversation {
   takeBack(message: DenMessage): void {
     this.sent = this.sent.filter((m) => m !== message);
     this.messages = this.messages.filter((m) => m !== message);
+    this.before = this.before.filter((m) => m !== message);
   }
 
   /** The open question about stopping, or about something that waits on the person. */

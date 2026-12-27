@@ -89,6 +89,10 @@ export interface DenNeed {
   options: DenOption[];
   /** Whether typing an answer in your own words settles it too. */
   freeText: boolean;
+  /** What the message field says while it is asked; without it, that own words answer it too. */
+  hint?: string;
+  /** Whatever is typed is for it, also what was begun before it came up: nothing else is open. */
+  takesAll?: boolean;
 }
 
 /** A link in a message: the words from `start` to `end` of its text lead to `href`. */

@@ -77,6 +77,8 @@ export function askPage(
   const total = options.reduce((sum, option) => sum + option.label.length, 0);
   const isList =
     isApproval(need) ||
+    // One choice beside the person's own words is a way out, not the answer.
+    (need.freeText && options.length === 1) ||
     options.length > 3 ||
     options.some((option) => option.hint || option.label.length > LONGEST_LABEL) ||
     question.length + total > LONGEST_QUESTION + 40;

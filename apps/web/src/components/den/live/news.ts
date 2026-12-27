@@ -48,8 +48,8 @@ export class News {
     private readonly everyone: () => readonly DenProject[],
   ) {}
 
-  /** The first words of a visit: how everything stands. */
-  open({ elsewhere, isStuck }: Heard): void {
+  /** The first words of a visit, or at the factory somebody went to: how everything stands. */
+  open({ elsewhere, isStuck }: Heard, opener?: string): void {
     const { projects } = this.state;
     const paused = pausedOf(this.everyone());
     const running = stillRunningIn(projects);
@@ -58,7 +58,7 @@ export class News {
     const stop = isStuck ? exceptLine(running) : only(toGoLine(running));
     this.talk.point(
       together(
-        running.length > 0 ? stop : only(statusLine(this.state, isMore)),
+        running.length > 0 ? stop : only(statusLine(this.state, isMore, opener)),
         ...paused.map((p) => pausedLine(p)),
         ...(isMore ? [elsewhereLine(elsewhere)] : []),
       ),

@@ -226,16 +226,26 @@ export function renderProjectDigest(
   );
 }
 
-/** The orchestrator's digest: every project rolled up. `shown`: the one the person looks at. */
+/** What the person has in front of them in the Den: one project, or one that is only being set up. */
+export interface ShownInDen {
+  projectId: string | null;
+  isNew: boolean;
+}
+
+/** The orchestrator's digest: every project rolled up. `shown`: what the person looks at. */
 export function renderOverviewDigest(
   o: Overview,
   now = Date.now(),
   timeZone = machineTimezone(),
-  shown: string | null = null,
+  shown: ShownInDen = { projectId: null, isNew: false },
 ): string {
   const lines: string[] = [];
-  const open = o.projects.find((p) => p.project.id === shown)?.project;
-  if (open)
+  const open = o.projects.find((p) => p.project.id === shown.projectId)?.project;
+  if (shown.isNew)
+    lines.push(
+      "The user pressed New project: what they write is about a project that is only being set up, from what it should be to its first change (factory_guide `setup`). Leave the projects below out of it, besides the one you create for this, unless they bring one up.",
+    );
+  else if (open)
     lines.push(
       `The user has ${quote(neutralizeTags(open.name))} (${open.id}) open: what they ask without naming another project, or a new one, is about it.`,
     );

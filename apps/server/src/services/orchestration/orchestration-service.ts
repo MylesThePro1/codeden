@@ -37,6 +37,7 @@ import {
   dayAgo,
   renderOverviewDigest,
   renderProjectDigest,
+  type ShownInDen,
   sharedWork,
 } from "./digest";
 import { deriveGithubNotices, GITHUB_NOTICE_EVENTS } from "./github-notices";
@@ -275,9 +276,9 @@ export class OrchestrationService {
   }
 
   /** The project the person had in front of them when they last wrote to the orchestrator. */
-  private shown: string | null = null;
-  lookingAt(projectId: string | null): void {
-    this.shown = projectId;
+  private shown: ShownInDen = { projectId: null, isNew: false };
+  lookingAt(shown: ShownInDen): void {
+    this.shown = shown;
   }
 
   /** The digest text for a role session's next turn. */

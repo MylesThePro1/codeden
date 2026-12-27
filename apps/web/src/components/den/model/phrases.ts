@@ -83,6 +83,12 @@ export function asksToSee(
   return factories.find((f) => bare(f.name) === name)?.id;
 }
 
+/** "New project", or "I want to start a new project", and nothing about what it is yet. */
+export const asksForNewProject = (text: string) =>
+  /^(?:(?:(?:i want to|i'd like to|i would like to|let's|can we|can you) )?(?:start|create|make|begin|set up|add) )?(?:a |an |another )?(?:brand )?new (?:project|app)$/.test(
+    bare(text),
+  );
+
 /** Counts only while the factory is stopped or stopping; the caller checks that. */
 export const asksToResume = (text: string) => RESUME.has(bare(text));
 
