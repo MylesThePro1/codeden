@@ -21,8 +21,8 @@ const meta = {
 
 let dir: string | undefined;
 let database: Database | undefined;
-let repo!: SessionRepo;
-let store!: EventStore;
+let repo: SessionRepo | undefined;
+let store: EventStore | undefined;
 let now: () => number;
 
 beforeEach(() => {
@@ -41,6 +41,8 @@ afterEach(() => {
   if (dir) removeTree(dir);
   dir = undefined;
   database = undefined;
+  store = undefined;
+  repo = undefined;
 });
 
 const transient = {
@@ -53,19 +55,19 @@ const input: UserInput = { text: "hello", attachments: [] };
 
 const makeSession = (id: string, status: Session["status"]) => {
   const session: Session = { ...sampleSession, id, status };
-  repo.create(session, meta);
-  return repo.get(id);
+  repo!.create(session, meta);
+  return repo!.get(id);
 };
 
-const failedTransientStart = (id: string) => {
-  repo.update(id, (s) => ({
+const failedTransientStart = (id: string, withInput = true) => {
+  repo!.update(id, (s) => ({
     ...s,
     status: "failed",
     startError: transient,
   }));
-  repo.setStartMeta(id, (m) => ({
+  repo!.setStartMeta(id, (m) => ({
     ...(m ?? meta),
-    pending: { workspace: { mode: "worktree" }, input },
+    startRetry: withInput ? { input, workspace: { mode: "worktree" } } : null,
   }));
 };
 
@@ -78,10 +80,10 @@ const startRetry = (opts: { delaysMs?: number[]; busy?: () => boolean } = {}) =>
   } as unknown as SessionLauncher;
   const slots = { busy: () => opts.busy?.() ?? false };
   const service = new StartRetry({
-    repo,
+    repo: repo!,
     launcher,
     slots,
-    store,
+    store: store!,
     now,
     runner: { runnerId: () => "home" } as never,
     ...(opts.delaysMs ? { delaysMs: opts.delaysMs } : {}),
@@ -102,7 +104,7 @@ describe("StartRetry", () => {
 
   it("does not retry a non-transient start failure", () => {
     makeSession("s1", "running");
-    repo.update("s1", (s) => ({
+    repo!.update("s1", (s) => ({
       ...s,
       status: "failed",
       startError: { message: "no", kind: "auth", retryable: false },
@@ -115,13 +117,21 @@ describe("StartRetry", () => {
   it("does not retry when a turn already began", async () => {
     makeSession("s1", "running");
     failedTransientStart("s1");
-    repo.update("s1", (s) => ({ ...s, rootThreadId: "t1" }));
-    store.append([
+    repo!.update("s1", (s) => ({ ...s, rootThreadId: "t1" }));
+    store!.append([
       agentEventToNewEvent("s1", { type: "thread.started", thread: { id: "t1" } }),
       agentEventToNewEvent("s1", { type: "turn.started", threadId: "t1", turnId: "u1" }),
     ]);
     const { service, resumes } = startRetry();
     await vi.advanceTimersByTimeAsync(10_000);
+    expect(resumes).toEqual([]);
+    service.stop();
+  });
+
+  it("does not retry without the original first message", () => {
+    makeSession("s1", "running");
+    failedTransientStart("s1", false);
+    const { service, resumes } = startRetry();
     expect(resumes).toEqual([]);
     service.stop();
   });

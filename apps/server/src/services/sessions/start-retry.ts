@@ -11,6 +11,8 @@ import type { StartSlots } from "./start-slots";
 export const START_RETRY_DELAYS_MS: readonly number[] = [60_000, 180_000, 600_000];
 /** How many times such a start is retried. */
 export const START_RETRY_MAX = 3;
+/** Only starts that failed in this window are retried after a restart. */
+export const START_RETRY_WINDOW_MS = 30 * 60_000;
 
 export interface StartRetryDeps extends RunnerDeps {
   repo: SessionRepo;
@@ -29,7 +31,7 @@ interface FailedStart {
   session: Session;
   attempts: number;
   /** The session's original first message, so a retry sends it once. */
-  input?: UserInput;
+  input: UserInput;
 }
 
 /**
@@ -40,8 +42,8 @@ interface FailedStart {
  * user stopped, an archived session, or any other kind of failure is never retried, and a
  * first message is never sent twice when a turn already began.
  *
- * The attempt count is kept with the session's start metadata (no new database migration), so
- * after a server restart the service finds the failed sessions again and continues the same
+ * The attempt count is kept with the session's start metadata (`startRetry`), so after a
+ * server restart the service finds the failed sessions again and continues the same
  * schedule.
  */
 export class StartRetry {
@@ -59,7 +61,12 @@ export class StartRetry {
     this.unsubscribe?.();
     this.unsubscribe = this.deps.store.subscribe((events) => {
       for (const e of events) {
-        if (e.sessionId) this.schedule(e.sessionId);
+        if (e.sessionId && e.type === "session.updated") {
+          const session = (e.payload as { session?: Session } | undefined)?.session;
+          if (session?.status === "failed" && session.startError?.kind === "transient") {
+            this.schedule(e.sessionId);
+          }
+        }
       }
     });
   }
@@ -89,25 +96,44 @@ export class StartRetry {
     if (session.startError?.kind !== "transient") return null;
     // A turn already began: its first message must not be sent again.
     if (this.deps.repo.rootTurnIds(session).length > 0) return null;
+    // Never retry without the original first message.
+    const input = found.startMeta?.startRetry?.input;
+    if (!input) return null;
     return {
       session,
-      attempts: found.startMeta?.pending?.attempts ?? 0,
-      input: found.startMeta?.pending?.input,
+      attempts: found.startMeta?.startRetry?.attempts ?? 0,
+      input,
     };
   }
 
   private schedule(sessionId: string): void {
     if (this.stopped) return;
     const found = this.findRetryable(sessionId);
-    if (!found || found.attempts >= START_RETRY_MAX) return;
+    if (!found) {
+      this.pruneStartRetry(sessionId);
+      return;
+    }
+    if (found.attempts >= START_RETRY_MAX) return;
+    // Only starts that failed in the last 30 minutes (so a restart picks up recent ones).
+    const updatedAt = Date.parse(found.session.updatedAt);
+    if (!Number.isFinite(updatedAt) || this.now() - updatedAt > START_RETRY_WINDOW_MS) return;
     const delay = this.delays()[found.attempts] ?? this.delays()[this.delays().length - 1] ?? 0;
-    const at = Date.parse(found.session.updatedAt) + delay;
+    const at = updatedAt + delay;
     const wait = Math.max(0, at - this.now());
     const existing = this.timers.get(sessionId);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => void this.fire(sessionId), Math.min(wait, 2 ** 31 - 1));
     timer.unref?.();
     this.timers.set(sessionId, timer);
+  }
+
+  /** Forget a startRetry that no longer applies (turn began, stop, other failure). */
+  private pruneStartRetry(sessionId: string): void {
+    const found = this.deps.repo.find(sessionId);
+    if (!found?.startMeta?.startRetry) return;
+    if (this.findRetryable(sessionId)) return;
+    const { startRetry: _ignored, ...rest } = found.startMeta!;
+    this.deps.repo.setStartMeta(sessionId, () => rest);
   }
 
   private async fire(sessionId: string): Promise<void> {
@@ -123,16 +149,16 @@ export class StartRetry {
       this.timers.set(sessionId, timer);
       return;
     }
-    // Keep the attempt count with the session's metadata, so a restart continues it.
+    // Keep the attempt count in the session's own startRetry metadata.
     this.deps.repo.setStartMeta(sessionId, (meta) => {
-      const current: StoredStartMeta = meta ?? {
+      const base = meta ?? {
         workspaceMode: "worktree",
         workspaceFallback: null,
         forced: null,
         queuedBehind: [],
       };
-      const pending = current.pending ?? { workspace: { mode: "worktree" } };
-      return { ...current, pending: { ...pending, attempts: found.attempts + 1 } };
+      const current = base.startRetry ?? {};
+      return { ...base, startRetry: { ...current, attempts: (current.attempts ?? 0) + 1 } };
     });
     // The start again, with its original first message.
     try {

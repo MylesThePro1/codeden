@@ -624,6 +624,7 @@ export class SessionLauncher {
       const input = brief ? withHandoffBrief(brief, opts.input) : opts.input;
       // Stopped while it queued or prepared: never send the start (#114).
       this.throwIfStopped(sessionId, opts.isStopped);
+      this.setStartRetry(sessionId, input, opts.workspace);
       const result = await this.open(
         runner,
         {
@@ -649,6 +650,7 @@ export class SessionLauncher {
         runnerId: runner.runnerId() ?? s.runnerId,
         status: s.status === "starting" ? (input ? "running" : "idle") : s.status,
       }));
+      this.clearStartRetry(sessionId);
     } finally {
       release();
     }
@@ -801,6 +803,7 @@ export class SessionLauncher {
         const brief = this.pendingBrief(session.id);
         const first = brief ? withHandoffBrief(brief, input) : input;
         this.throwIfStopped(session.id, isStopped);
+        this.setStartRetry(session.id, first, undefined);
         const result = await this.open(
           runner,
           current,
@@ -817,6 +820,7 @@ export class SessionLauncher {
           resumeToken: result.resumeToken ?? s.resumeToken,
           runnerId: runner.runnerId() ?? s.runnerId,
         }));
+        this.clearStartRetry(session.id);
       } finally {
         release();
       }
@@ -974,6 +978,40 @@ export class SessionLauncher {
         "This runner needs a supported delegated credential or an enabled device sign-in.",
       );
     return env;
+  }
+
+  /**
+   * Keep what a start with a first message needs, for a retry of a start that failed only
+   * because the PC was busy.
+   */
+  private setStartRetry(
+    sessionId: string,
+    input: UserInput | undefined,
+    workspace: WorkspaceRequest | undefined,
+  ): void {
+    if (!input) return;
+    this.deps.repo.setStartMeta(sessionId, (m) => {
+      const base = m ?? {
+        workspaceMode: "worktree",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+      };
+      return { ...base, startRetry: { input, workspace } };
+    });
+  }
+
+  /** Forget the kept first message, once the start succeeded or is no longer retryable. */
+  private clearStartRetry(sessionId: string): void {
+    this.deps.repo.setStartMeta(sessionId, (m) => {
+      const base = m ?? {
+        workspaceMode: "worktree",
+        workspaceFallback: null,
+        forced: null,
+        queuedBehind: [],
+      };
+      return { ...base, startRetry: null };
+    });
   }
 
   /**

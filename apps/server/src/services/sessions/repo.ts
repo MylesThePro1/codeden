@@ -65,6 +65,14 @@ export interface PendingStart {
   fork?: LaunchFork;
 }
 
+/** What a session start that failed only because the PC was busy still needs to retry it. */
+export interface StartRetryMeta {
+  input?: UserInput;
+  workspace?: WorkspaceRequest;
+  /** The tries already made. */
+  attempts?: number;
+}
+
 /**
  * Start metadata as stored: the public `SessionStartMeta` plus a pending start, the PR
  * feedback already sent per PR number (`PrFeedbackService`) and, for the orchestrator and PMs,
@@ -72,6 +80,8 @@ export interface PendingStart {
  */
 export type StoredStartMeta = SessionStartMeta & {
   pending?: PendingStart | null;
+  /** What a session start that failed only because the PC was busy still needs to retry it. */
+  startRetry?: StartRetryMeta | null;
   /** The session's repeating prompt (`/loop`, `SessionLoops`). */
   loop?: import("@codeden/contracts").SessionLoop;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;
