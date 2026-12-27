@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AgentEvent } from "@codeden/contracts";
 import { SessionOptions, UserInput } from "@codeden/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CapyClient,
   CapyModelRejectedError,
@@ -122,12 +122,12 @@ describe("Capy client", () => {
       if (req.method === "GET" && req.url === "/api/v1/models") {
         json(res, 200, {
           items: [
-            capyModel("particle-1", "Particle-1"),
+            capyModel("particle/particle-1", "Particle-1"),
             capyModel("ad-1", "Ad One"),
             capyModel("ad-2", "Ad Two"),
             capyModel("ad-3", "Ad Three"),
           ],
-          default: { modelId: "particle-1", source: "platform", skipped: [] },
+          default: { modelId: "particle/particle-1", source: "platform", skipped: [] },
         });
         return;
       }
@@ -142,17 +142,17 @@ describe("Capy client", () => {
     const client = new CapyClient({ token: "tok", baseUrl: f.url });
     const models = await client.listModels();
     const offered = capyModelsFromList(models.items ?? []);
-    expect(offered.map((m) => m.id)).toEqual(["particle-1"]);
+    expect(offered.map((m) => m.id)).toEqual(["particle/particle-1"]);
     const thread = await client.createThread({
       message: "hi",
-      modelId: "particle-1",
+      modelId: "particle/particle-1",
       deviceId: "dev-1",
       workspaceRoot: "/tmp/w",
     });
     expect(thread.id).toBe("th-1");
     expect(f.bodies["POST /api/v1/threads"]).toMatchObject({
       message: "hi",
-      model: { modelId: "particle-1" },
+      model: { modelId: "particle/particle-1" },
       device: { deviceId: "dev-1", workspace: { kind: "linked", root: "/tmp/w" } },
     });
   });
@@ -222,139 +222,132 @@ describe("Capy client", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Session: a normal turn, a stop, a 401, a 429, a refused model.
-// ---------------------------------------------------------------------------
+
+/** Capy's side of a chat: one thread whose stream the test writes to. */
+async function capyThread() {
+  const streams: ServerResponse[] = [];
+  const posted: { url: string; body: Record<string, unknown> }[] = [];
+  const f = await fake((req, res, body) => {
+    const url = req.url ?? "";
+    if (req.method === "GET" && url.startsWith("/api/v1/threads/th-1/stream")) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.flushHeaders();
+      streams.push(res);
+      return;
+    }
+    posted.push({ url, body: body ? JSON.parse(body) : {} });
+    json(res, 200, { id: url === "/api/v1/threads" ? "th-1" : "msg-2", status: "idle" });
+  });
+  servers.push(f);
+  const stream = async (n = 0): Promise<ServerResponse> => {
+    await vi.waitFor(() => expect(streams.length).toBeGreaterThan(n));
+    return streams[n] as ServerResponse;
+  };
+  return { f, stream, posted };
+}
+const open = (url: string, extra: Partial<SessionOptions> = {}) =>
+  new CapySession(
+    { ...sessionOptions(), ...extra },
+    new CapyClient({ token: "tok", baseUrl: url }),
+    "dev-1",
+    { reconnectMs: 10, silenceMs: 5_000 },
+  );
+const message = (id: string, data: Record<string, unknown>) =>
+  `id: ${id}\n${frame("transcript", { id, ...data })}`;
+const texts = (events: AgentEvent[]) =>
+  events.flatMap((e) =>
+    e.type === "item.completed" && e.item.kind === "assistant_message" ? [e.item.text] : [],
+  );
+const go = UserInput.parse({ text: "hello" });
 
 describe("Capy session", () => {
-  it("runs a normal turn: assistant text becomes deltas and the turn completes", async () => {
-    const f = await fake((req, res) => {
-      if (req.method === "POST" && req.url === "/api/v1/threads") {
-        json(res, 200, { id: "th-1", status: "idle" });
-        return;
-      }
-      if (req.method === "GET" && req.url === "/api/v1/threads/th-1/stream") {
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        res.write(frame("assistant", { callId: "c1", text: "Hel" }));
-        res.write(frame("assistant", { callId: "c1", text: "lo" }));
-        res.write(frame("done", {}));
-        res.end();
-        return;
-      }
-      json(res, 404, {});
+  it("shows the work and ends with the run, while the stream stays open", async () => {
+    const { f, stream, posted } = await capyThread();
+    const session = open(f.url, { systemPrompt: "Be careful." });
+    await session.send(go);
+    const events = collectTurn(session);
+    const s = await stream();
+    s.write(frame("status", { threadId: "th-1", status: "idle" }));
+    s.write(message("m1", { source: "user", text: "hello" }));
+    s.write(frame("run", { phase: "start" }));
+    s.write(message("m2", { source: "tool", tool: "bash", text: "ok" }));
+    s.write(message("m3", { source: "assistant", text: "Done." }));
+    s.write(frame("run", { phase: "end" }));
+    const seen = await events;
+    expect(seen.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(texts(seen)).toEqual(["Done."]);
+    expect(seen).toContainEqual(
+      expect.objectContaining({ item: expect.objectContaining({ toolName: "bash" }) }),
+    );
+    expect(session.resumeToken()).toBe("th-1");
+    expect(posted[0]?.body).toMatchObject({
+      message: expect.stringMatching(/^Be careful\.[\s\S]*hello$/),
+      device: { deviceId: "dev-1", workspace: { kind: "linked", root: "/tmp/capy" } },
     });
-    servers.push(f);
-    const client = new CapyClient({ token: "tok", baseUrl: f.url });
-    const session = new CapySession(sessionOptions(), client, "dev-1");
-    await session.send(UserInput.parse({ text: "hello" }));
-    const events = await collectTurn(session);
-    expect(events.map((e) => e.type)).toEqual([
-      "thread.started",
-      "turn.started",
-      "item.started",
-      "item.completed",
-      "item.started",
-      "item.delta",
-      "item.delta",
-      "item.completed",
-      "turn.completed",
-    ]);
-    const deltas = events.filter((e) => e.type === "item.delta");
-    expect(deltas.map((d) => (d as { delta: { text: string } }).delta.text)).toEqual(["Hel", "lo"]);
-    const last = events.at(-1);
-    expect(last).toMatchObject({ type: "turn.completed", stopReason: "end_turn" });
   });
 
-  it("stops a turn on interrupt", async () => {
-    let openStream: ServerResponse | undefined;
-    const f = await fake((req, res) => {
-      if (req.method === "POST" && req.url === "/api/v1/threads") {
-        json(res, 200, { id: "th-1", status: "idle" });
-        return;
-      }
-      if (req.method === "GET" && req.url === "/api/v1/threads/th-1/stream") {
-        openStream = res;
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        res.write(frame("assistant", { callId: "c1", text: "Hel" }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/api/v1/threads/th-1/interrupt") {
-        json(res, 200, { id: "r1", deduped: false });
-        openStream?.end();
-        return;
-      }
-      json(res, 404, {});
+  it("carries on after a dropped stream without repeating anything", async () => {
+    const { f, stream } = await capyThread();
+    const session = open(f.url);
+    await session.send(go);
+    const events = collectTurn(session);
+    const first = await stream();
+    first.write(message("m1", { source: "assistant", text: "One" }));
+    first.end();
+    const second = await stream(1);
+    expect(f.requests.at(-1)).toContain("after=m1");
+    second.write(message("m1", { source: "assistant", text: "One" }));
+    second.write(message("m2", { source: "assistant", text: "Two" }));
+    second.write(frame("status", { threadId: "th-1", status: "idle" }));
+    expect(texts(await events)).toEqual(["One", "Two"]);
+  });
+
+  it("sends a later message to the same thread and reads only what follows it", async () => {
+    const { f, stream, posted } = await capyThread();
+    const session = open(f.url, { resumeToken: "th-1", systemPrompt: "Be careful." });
+    await session.send(go);
+    await stream();
+    expect(posted[0]).toMatchObject({
+      url: "/api/v1/threads/th-1/message",
+      body: { text: "hello", model: { modelId: "particle/particle-1" } },
     });
-    servers.push(f);
-    const client = new CapyClient({ token: "tok", baseUrl: f.url });
-    const session = new CapySession(sessionOptions(), client, "dev-1");
-    const done = session.send(UserInput.parse({ text: "hello" }));
-    await f.waitForRequest("GET", "/api/v1/threads/th-1/stream");
+    expect(f.requests.at(-1)).toContain("after=msg-2");
     await session.interrupt();
-    await done;
-    const events = await collectTurn(session);
-    expect(events.map((e) => e.type)).toEqual([
-      "thread.started",
-      "turn.started",
-      "item.started",
-      "item.completed",
-      "item.started",
-      "item.delta",
-      "turn.interrupted",
-    ]);
-    expect(events.at(-1)).toMatchObject({
-      type: "turn.interrupted",
-      reason: "user",
-    });
   });
 
-  it("fails a turn on a 401", async () => {
+  it("stops the thread in Capy too when the user stops the turn", async () => {
+    const { f, stream, posted } = await capyThread();
+    const session = open(f.url);
+    await session.send(go);
+    await stream();
+    await session.interrupt();
+    expect((await collectTurn(session)).at(-1)).toMatchObject({ type: "turn.interrupted" });
+    expect(posted.map((p) => p.url)).toContain("/api/v1/threads/th-1/interrupt");
+  });
+
+  it("fails when the thread failed", async () => {
+    const { f, stream } = await capyThread();
+    const session = open(f.url);
+    await session.send(go);
+    (await stream()).write(frame("status", { threadId: "th-1", status: "failed" }));
+    expect((await collectTurn(session)).at(-1)).toMatchObject({ type: "turn.failed" });
+  });
+
+  it.each([
+    [401, {}, { _tag: "capy/Unauthorized" }, "auth"],
+    [429, { "retry-after": "1" }, { _tag: "capy/RateLimited" }, "usage_limit"],
+    [400, {}, { _tag: "ModelSelection.Rejected", modelId: "ad-1", message: "no" }, "fatal"],
+  ])("fails the turn when Capy answers %i", async (status, headers, body, kind) => {
     const f = await fake((_req, res) => {
-      json(res, 401, { _tag: "capy/Unauthorized" });
+      res.writeHead(status, { "content-type": "application/json", ...headers });
+      res.end(JSON.stringify(body));
     });
     servers.push(f);
-    const client = new CapyClient({ token: "tok", baseUrl: f.url });
-    const session = new CapySession(sessionOptions(), client, "dev-1");
-    await expect(session.send(UserInput.parse({ text: "hello" }))).rejects.toThrow(
-      CapyUnauthorizedError,
-    );
-  });
-
-  it("fails a turn on a 429 with the wait it asks for", async () => {
-    const f = await fake((req, res) => {
-      if (req.method === "POST" && req.url === "/api/v1/threads") {
-        json(res, 200, { id: "th-1", status: "idle" });
-        return;
-      }
-      if (req.method === "GET" && req.url === "/api/v1/threads/th-1/stream") {
-        res.writeHead(429, { "retry-after": "1", "content-type": "application/json" });
-        res.end(JSON.stringify({ _tag: "capy/RateLimited", retryAfterSeconds: 1 }));
-        return;
-      }
-      json(res, 404, {});
+    const session = open(f.url);
+    await session.send(go);
+    expect((await collectTurn(session)).at(-1)).toMatchObject({
+      type: "turn.failed",
+      error: { kind },
     });
-    servers.push(f);
-    const client = new CapyClient({ token: "tok", baseUrl: f.url });
-    const session = new CapySession(sessionOptions(), client, "dev-1");
-    await session.send(UserInput.parse({ text: "hello" }));
-    const events = await collectTurn(session);
-    const last = events.at(-1);
-    expect(last).toMatchObject({ type: "turn.failed" });
-    expect((last as { error: { kind: string } }).error.kind).toBe("usage_limit");
-  });
-
-  it("refuses a turn on a model Capy does not allow by name", async () => {
-    const f = await fake((req, res) => {
-      if (req.method === "POST" && req.url === "/api/v1/threads") {
-        json(res, 400, { _tag: "ModelSelection.Rejected", modelId: "ad-1", message: "no" });
-        return;
-      }
-      json(res, 404, {});
-    });
-    servers.push(f);
-    const client = new CapyClient({ token: "tok", baseUrl: f.url });
-    const session = new CapySession(sessionOptions("ad-1"), client, "dev-1");
-    await expect(session.send(UserInput.parse({ text: "hello" }))).rejects.toThrow(
-      CapyModelRejectedError,
-    );
   });
 });

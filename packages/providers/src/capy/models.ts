@@ -2,7 +2,7 @@ import type { ModelInfo } from "@codeden/contracts";
 import { UNKNOWN_MODEL_DATA_POLICY } from "@codeden/contracts";
 
 /** The only model Capy exposes through its API that CodeDen offers. */
-export const CAPY_MODEL_ID = "particle-1";
+export const CAPY_MODEL_ID = "particle/particle-1";
 export const CAPY_MODEL_LABEL = "Particle-1";
 
 /**
@@ -36,20 +36,20 @@ export function capyModelsFromList(list: CapyModel[]): ModelInfo[] {
     .map((m) => ({
       id: m.id,
       label: m.name || CAPY_MODEL_LABEL,
-      efforts: ["low", "medium", "high"],
+      efforts: [],
       isDefault: true,
       free: true,
       dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
     }));
 }
 
-/** A single-model fallback when the API call fails but a token is present. */
-export function capyFallbackModels(): ModelInfo[] {
+/** Reading the live list needs the token, which only a session gets, so the one model is fixed. */
+export function capyModels(): ModelInfo[] {
   return [
     {
       id: CAPY_MODEL_ID,
       label: CAPY_MODEL_LABEL,
-      efforts: ["low", "medium", "high"],
+      efforts: [],
       isDefault: true,
       free: true,
       dataPolicy: UNKNOWN_MODEL_DATA_POLICY,

@@ -68,6 +68,8 @@ export interface CapyThread {
 
 /** One frame of the thread stream: `event: <name>` plus a `data:` line. */
 export interface CapyStreamFrame {
+  /** Where to continue after this frame; only finished messages have one. */
+  id?: string;
   event: string;
   data: string;
 }
@@ -145,11 +147,12 @@ export class CapyClient {
     return (await res.json()) as CapyThread;
   }
 
-  async sendMessage(threadId: string, text: string): Promise<void> {
-    await this.request(`/api/v1/threads/${threadId}/message`, {
+  async sendMessage(threadId: string, text: string, modelId: string): Promise<{ id: string }> {
+    const res = await this.request(`/api/v1/threads/${threadId}/message`, {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, model: { modelId }, clientKey: crypto.randomUUID() }),
     });
+    return (await res.json()) as { id: string };
   }
 
   async interrupt(threadId: string): Promise<void> {
@@ -161,8 +164,14 @@ export class CapyClient {
     return (await res.json()) as CapyThread;
   }
 
-  async *stream(threadId: string, signal?: AbortSignal): AsyncGenerator<CapyStreamFrame> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/threads/${threadId}/stream`, {
+  /** The thread's finished messages from after `after` (all without it), then what happens live. */
+  async *stream(
+    threadId: string,
+    signal?: AbortSignal,
+    after?: string,
+  ): AsyncGenerator<CapyStreamFrame> {
+    const from = after ? `?after=${encodeURIComponent(after)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/threads/${threadId}/stream${from}`, {
       headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" },
       signal,
     });
@@ -177,7 +186,8 @@ export class CapyClient {
       const { value, done } = await reader.read();
       if (done) break;
       // Capy writes CRLF line endings; the frame parser only knows LF.
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      // A pair split over two chunks is why the whole buffer is converted, not the chunk.
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       while (buffer.indexOf("\n\n") >= 0) {
         const idx = buffer.indexOf("\n\n");
         const chunk = buffer.slice(0, idx);
@@ -236,11 +246,13 @@ function isModelRejected(body: unknown): body is { modelId?: string; message?: s
 
 function parseSse(chunk: string): CapyStreamFrame | null {
   let event = "message";
+  let id: string | undefined;
   const dataLines: string[] = [];
   for (const line of chunk.split("\n")) {
     if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("id:")) id = line.slice(3).trim();
     else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
   }
   if (dataLines.length === 0) return null;
-  return { event, data: dataLines.join("\n") };
+  return { event, data: dataLines.join("\n"), ...(id ? { id } : {}) };
 }
