@@ -13,16 +13,25 @@ import {
   serviceKey,
   withTurnedOff,
 } from "@codeden/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { BrandMark } from "@/components/common/bits";
 import { InfoHint } from "@/components/common/info-hint";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useUsageReport } from "@/components/usage/api";
 import { localToday, tokens } from "@/components/usage/format";
+import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { modelIdentity } from "@/lib/model-names";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
@@ -293,17 +302,41 @@ export function FreeAgentsSettings() {
 }
 
 function FreebuffChats() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const projects = useSnapshotData((s) => s.projects, []);
   const { data, isPending, refetch } = useQuery({
     queryKey: ["freebuff-chats"],
-    queryFn: async () => {
-      const res = await fetch("/api/freebuff/chats");
-      if (!res.ok) throw new Error("Failed to read Freebuff chats");
-      return res.json() as Promise<any>;
-    },
+    queryFn: () => client.freebuff.chats(),
     staleTime: 60_000,
+  });
+  const [selected, setSelected] = useState<{ project: string; id: string } | null>(null);
+  const { data: detail } = useQuery({
+    queryKey: ["freebuff-chat", selected?.project, selected?.id],
+    queryFn: () => client.freebuff.chat(selected?.project ?? "", selected?.id ?? ""),
+    enabled: selected !== null,
   });
   const [copied, setCopied] = useState(false);
   const sentence = "Tell Freebuff to work through the freebuff-tasks folder.";
+  const [project, setProject] = useState("");
+  const [title, setTitle] = useState("");
+  const [goal, setGoal] = useState("");
+  const [writeResult, setWriteResult] = useState<string | null>(null);
+  const writeTask = useMutation({
+    mutationFn: () => client.freebuff.writeTask(project, { title, goal }),
+    onSuccess: (r) => {
+      setWriteResult(
+        `Saved ${r.name}${r.labelReason ? `. Issue not labelled: ${r.labelReason}` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["freebuff-tasks", project] });
+    },
+  });
+  const { data: tasks } = useQuery({
+    queryKey: ["freebuff-tasks", project],
+    queryFn: () => client.freebuff.tasks(project),
+    enabled: project !== "",
+  });
+
   return (
     <SettingsSection
       title="Freebuff (read only)"
@@ -328,27 +361,73 @@ function FreebuffChats() {
         {!isPending && (!data?.projects || data.projects.length === 0) && (
           <p>No Freebuff database found.</p>
         )}
-        {data?.projects?.map((p: any) => (
-          <div key={p.path} className="space-y-1">
+        {data?.projects?.map((p) => (
+          <div key={p.name} className="space-y-1">
             <div className="font-medium text-foreground">{p.name}</div>
             {p.error && <p className="text-status-waiting">{p.error}</p>}
-            {p.chats?.map((c: any, i: number) => (
-              <div key={i} className="rounded border border-border p-2">
+            {p.chats.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="block rounded border border-border p-2 text-left w-full"
+                onClick={() => setSelected({ project: p.name, id: c.id })}
+              >
                 <div className="font-medium text-foreground">{c.title ?? "(untitled)"}</div>
                 <div className="text-[11px]">
-                  {c.project ?? ""} {c.lastActivity ? `· ${c.lastActivity}` : ""}
+                  {c.project ?? ""}{" "}
+                  {c.lastActivity ? `· ${new Date(c.lastActivity).toLocaleString()}` : ""} ·{" "}
+                  {c.messageCount} messages
                 </div>
-                <div className="mt-1 space-y-1">
-                  {(c.messages ?? []).map((m: any, j: number) => (
-                    <div key={j} className="whitespace-pre-wrap">
-                      {typeof m === "string" ? m : JSON.stringify(m)}
-                    </div>
-                  ))}
-                </div>
-              </div>
+              </button>
             ))}
           </div>
         ))}
+        {selected && detail && (
+          <div className="rounded border border-border p-2 space-y-1">
+            <div className="font-medium text-foreground">{detail.title ?? "(untitled)"}</div>
+            {detail.messages.map((m, i) => (
+              <div key={m.text + String(i)}>
+                <span className="font-medium">{m.role ?? "unknown"}: </span>
+                <span>{m.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="space-y-2 pt-2">
+          <div className="font-medium text-foreground">Write a Freebuff task file</div>
+          <Select value={project} onValueChange={(value) => setProject(value ?? "")}>
+            <SelectTrigger aria-label="Project" className="w-full">
+              <SelectValue placeholder="Project" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <Input placeholder="Goal" value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <Button
+            size="xs"
+            onClick={() => writeTask.mutate()}
+            disabled={!project || !title || !goal}
+          >
+            Write
+          </Button>
+          {writeResult && <p role="status">{writeResult}</p>}
+          {writeTask.error && (
+            <p role="alert" className="text-status-waiting">
+              {writeTask.error.message}
+            </p>
+          )}
+          {tasks?.tasks?.map((t) => (
+            <div key={t.name} className="text-[11px]">
+              {t.status}: {t.title}
+            </div>
+          ))}
+        </div>
       </div>
     </SettingsSection>
   );

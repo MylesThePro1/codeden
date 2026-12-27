@@ -79,6 +79,7 @@ import { httpAutomationsApi } from "./automations-api";
 import { httpChatBridgeApi } from "./chat-bridge-api";
 import type { CodeDenClient, SendMode } from "./client";
 import { httpFactoryApi } from "./factory-api";
+import { httpFreebuffApi } from "./freebuff-api";
 import { createFetcher } from "./http";
 import {
   httpAgentConfigApi,
@@ -316,6 +317,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     chatBridge: httpChatBridgeApi(http),
+    freebuff: httpFreebuffApi(http),
     auth: httpAuthApi(origin),
 
     getSetupStatus: (o) =>
