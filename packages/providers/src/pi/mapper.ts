@@ -3,7 +3,14 @@ import type { AgentEvent, ErrorInfo, ItemOf, ReasoningEffort, UserInput } from "
 import { ReasoningEffort as ReasoningEffortSchema } from "@codeden/contracts";
 import type { AcpToolContext, AcpToolState } from "../acp/items";
 import { toolCallItem } from "../acp/items";
-import { contentText, resultContent, resultText, thinkingText, toolStateOf } from "./items";
+import {
+  contentText,
+  resultContent,
+  resultText,
+  thinkingText,
+  toolItemId,
+  toolStateOf,
+} from "./items";
 import { PiNotices } from "./notices";
 import type {
   PiAssistantMessage,
@@ -352,7 +359,7 @@ export class PiEventMapper {
     );
     state.startedAt = Date.now();
     this.calls.set(toolCallId, state);
-    const item = toolCallItem(state, this.opts.tools, `tool-${toolCallId}`);
+    const item = toolCallItem(state, this.opts.tools, toolItemId(toolCallId));
     this.opts.emit({ type: "item.started", ...ctx, item });
   }
 
@@ -366,7 +373,7 @@ export class PiEventMapper {
     this.opts.emit({
       type: "item.delta",
       ...ctx,
-      itemId: `tool-${toolCallId}`,
+      itemId: toolItemId(toolCallId),
       delta: { type: "tool_output", text },
     });
   }
@@ -387,7 +394,7 @@ export class PiEventMapper {
       durationMs !== undefined
         ? (state.startedAt ?? Date.now()) + Math.max(0, durationMs)
         : Date.now();
-    const item = toolCallItem(state, this.opts.tools, `tool-${toolCallId}`);
+    const item = toolCallItem(state, this.opts.tools, toolItemId(toolCallId));
     this.opts.emit({ type: "item.completed", ...ctx, item });
   }
 
@@ -404,7 +411,7 @@ export class PiEventMapper {
     state.status = message.isError ? "failed" : "completed";
     state.content = resultContent({ content: message.content });
     state.endedAt = Date.now();
-    const item = toolCallItem(state, this.opts.tools, `tool-${message.toolCallId}`);
+    const item = toolCallItem(state, this.opts.tools, toolItemId(message.toolCallId));
     this.opts.emit({ type: "item.completed", ...ctx, item });
   }
 
@@ -455,7 +462,7 @@ export class PiEventMapper {
     for (const [id, state] of this.calls) {
       if (state.status !== "in_progress") continue;
       state.status = "failed";
-      const item = toolCallItem(state, this.opts.tools, `tool-${id}`);
+      const item = toolCallItem(state, this.opts.tools, toolItemId(id));
       this.opts.emit({ type: "item.completed", ...ctx, item });
     }
     this.calls.clear();

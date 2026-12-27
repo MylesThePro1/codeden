@@ -118,7 +118,7 @@ export function approvalItem(
   /** The `tool_call` item the request gates. */
   toolItemId?: string,
 ): ItemOf<"approval_request"> {
-  const requestId = `perm-${call.toolCallId || "call"}-${Math.random().toString(36).slice(2, 8)}`;
+  const requestId = `perm-${call.toolCallId.slice(0, 120) || "call"}-${Math.random().toString(36).slice(2, 8)}`;
   const base = {
     id: `approval-${requestId}`,
     kind: "approval_request" as const,

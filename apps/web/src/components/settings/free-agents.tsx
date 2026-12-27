@@ -66,7 +66,8 @@ const AGENTS: readonly FreeAgent[] = [
     id: "freecode",
     name: "freecode",
     provider: "freecode",
-    connect: "Open freecode and start a chat that listens to CodeDen.",
+    connect:
+      "CodeDen drives the freecode app's own chat window; or open freecode and start a chat that listens to CodeDen.",
     perChat: true,
     usage: true,
     copyPrompt: freecodeStartPrompt(FREECODE_DEFAULT_MODEL),
