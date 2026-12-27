@@ -32,9 +32,16 @@ function make(name: string) {
       openWorldHint: false,
     },
     input,
-    handler: async ({ sessionId }, { services, sessionId: callerSessionId }) => {
+    handler: async (
+      { sessionId },
+      { services, sessionId: callerSessionId, projectId: callerProjectId },
+    ) => {
       const id = sessionId ?? callerSessionId;
       if (!id) throw new ToolError("list_delegate_children needs a session");
+      const parent = services.sessionRepo.find(id)?.session;
+      if (callerProjectId && parent?.projectId && callerProjectId !== parent.projectId) {
+        throw new ToolError("list_delegate_children can only read sessions in this project");
+      }
       const children = readChildren(services, id);
       // Validate the shape against the contract so the server and clients agree.
       DelegateChildren.parse(children);
