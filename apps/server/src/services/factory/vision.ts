@@ -14,6 +14,7 @@ import {
   ROOT_VISION_FILE,
   type VisionResponse,
 } from "@codeden/contracts";
+import { isLink, staysInsideOutsideGit } from "../../harden/real-path-guard";
 import { badRequest } from "../errors";
 
 export { parseProtectedAreas, parseVision } from "@codeden/contracts";
@@ -77,7 +78,12 @@ export function mentionsTopic(text: string, topic: string): boolean {
 function visionFile(project: Project, path: string): string {
   const file = resolve(project.path, path);
   const rel = relative(project.path, file);
-  if (rel.startsWith("..") || isAbsolute(rel)) {
+  if (
+    rel.startsWith("..") ||
+    isAbsolute(rel) ||
+    isLink(file) ||
+    !staysInsideOutsideGit(project.path, file)
+  ) {
     throw badRequest("The vision path must stay inside the project", "invalid_vision_path");
   }
   return file;

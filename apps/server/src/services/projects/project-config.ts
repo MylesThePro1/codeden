@@ -1,10 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   type ProjectConfigFile,
   type ProjectConfigParse,
   parseProjectConfig,
 } from "@codeden/contracts";
+import { resolveInsideOutsideGit } from "../files/path-guard";
+
+const configFile = (projectPath: string) =>
+  resolveInsideOutsideGit(projectPath, ".codeden/project.json").target;
 
 /**
  * The repository's `.codeden/project.json` (§9) read from the project root, with what is wrong
@@ -12,7 +15,7 @@ import {
  * read on demand (new sessions), so edits apply right away.
  */
 export function inspectProjectConfig(projectPath: string): ProjectConfigParse {
-  const file = join(projectPath, ".codeden", "project.json");
+  const file = configFile(projectPath);
   if (!existsSync(file)) return { config: null, problems: [] };
   let raw: string;
   try {
@@ -36,7 +39,7 @@ export function unreadableToolRules(projectPath: string): string[] | null {
   const { config, problems } = inspectProjectConfig(projectPath);
   if (config || problems.length === 0) return null;
   try {
-    const raw = readFileSync(join(projectPath, ".codeden", "project.json"), "utf8");
+    const raw = readFileSync(configFile(projectPath), "utf8");
     // Loose on purpose: a misspelt event is one of the mistakes that make the file invalid.
     return /pre.{0,2}tool|"required"/i.test(raw) ? problems : null;
   } catch {

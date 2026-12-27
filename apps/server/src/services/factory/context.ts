@@ -133,7 +133,8 @@ export function visionOf(project: Project): {
         principles: [],
         outOfScope: [],
         qualityBar: [],
-        protectedAreas: { globs: [], topics: [] },
+        // Without a readable vision we can't know what is protected, so protect everything.
+        protectedAreas: { globs: ["**"], topics: [] },
       },
     };
   }

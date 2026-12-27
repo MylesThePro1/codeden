@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   type AgentConfigDiff,
   type AgentConfigListQuery,
@@ -40,7 +40,14 @@ import {
 import { AgentConfigFiles } from "./files";
 import { HookShelf } from "./hook-shelf";
 import { AgentConfigHooks, guard } from "./hooks-service";
-import { applyChange, claudeProjectKey, diffChange, readServers, sourceFor } from "./mcp";
+import {
+  applyChange,
+  claudeProjectKey,
+  diffChange,
+  type McpSource,
+  readServers,
+  sourceFor,
+} from "./mcp";
 import { loadedOpenCodeCommands } from "./opencode-commands";
 import { claudeAutoMemoryDir, findGitRoot, mainRepoRoot, readJson } from "./paths";
 import { projectSkillCommands } from "./project-skills";
@@ -145,7 +152,10 @@ export class AgentConfigService {
   private isReferenced(locator: AgentConfigLocator, absolutePath: string): boolean {
     const project = locator.projectId ? this.project(locator.projectId) : null;
     const target = samePathAs(absolutePath);
-    return this.discovered(project).some((f) => f.kind === "reference" && target(f.absolutePath));
+    // A reference opens only under the root it was listed under.
+    return this.discovered(project).some(
+      (f) => f.kind === "reference" && f.root === locator.root && target(f.absolutePath),
+    );
   }
 
   // ------------------------------------------------------------------- MCP servers
@@ -162,7 +172,11 @@ export class AgentConfigService {
         : []),
       { provider: "codex", scope: "user" },
     ];
-    return targets.flatMap((t) => readServers(sourceFor(t, this.deps.home, project)));
+    return targets.flatMap((t) => {
+      const source = sourceFor(t, this.deps.home, project);
+      this.guardMcpSource(source, project);
+      return readServers(source);
+    });
   }
 
   mcpUpsert(req: McpServerUpsertRequest): McpServerWriteResponse {
@@ -342,17 +356,23 @@ export class AgentConfigService {
 
   private mcpSource(target: Pick<McpServerTarget, "provider" | "scope" | "projectId">) {
     const project = target.projectId ? this.project(target.projectId) : null;
-    return sourceFor(target, this.deps.home, project);
+    const source = sourceFor(target, this.deps.home, project);
+    this.guardMcpSource(source, project);
+    return source;
+  }
+
+  /** The file is fixed; a link in its place must not redirect a read or write out of its folder. */
+  private guardMcpSource(source: Pick<McpSource, "file">, project: { path: string } | null): void {
+    const root = project && isInside(project.path, source.file) ? project.path : this.deps.home;
+    guard({ root, file: source.file });
+    // A provider config lives in its own folder as well (e.g. `~/.codex/config.toml`): a link
+    // from it to another file in home is still out of that folder.
+    const folder = dirname(source.file);
+    if (folder !== root && isInside(root, folder)) guard({ root: folder, file: source.file });
   }
 
   private mcpWrite(target: McpServerTarget, spec: McpServerUpsertRequest["spec"] | undefined) {
     const source = this.mcpSource(target);
-    const project = target.projectId ? this.project(target.projectId) : null;
-    // The file is fixed; a link in its place must not redirect the write out of its folder.
-    guard({
-      root: project && isInside(project.path, source.file) ? project.path : this.deps.home,
-      file: source.file,
-    });
     const backupPath = applyChange(source, target.name, spec, (f) => this.files.backup(f));
     return { file: source.file, backupPath, servers: this.mcpList(target.projectId) };
   }
@@ -383,15 +403,20 @@ export class AgentConfigService {
   ): McpServerEntry[] {
     if (provider === "claude") return this.claudeLoadedServers(cwd, gitRoot, project);
     if (provider !== "codex") return [];
-    const user = readServers(sourceFor({ provider, scope: "user" }, this.deps.home, null));
+    const source = sourceFor({ provider, scope: "user" }, this.deps.home, null);
+    this.guardMcpSource(source, null);
+    const user = readServers(source);
     return user.filter((s) => s.spec.enabled !== false);
   }
 
   /** Claude: user servers, local servers for the working directory, and `.mcp.json` ones. */
   private claudeLoadedServers(cwd: string, gitRoot: string | null, project: ProjectRef | null) {
     const home = this.deps.home;
-    const user = readServers(sourceFor({ provider: "claude", scope: "user" }, home, null));
+    const userSource = sourceFor({ provider: "claude", scope: "user" }, home, null);
+    this.guardMcpSource(userSource, null);
+    const user = readServers(userSource);
     const claudeJson = join(home, ".claude.json");
+    this.guardMcpSource({ file: claudeJson }, null);
     const doc = (existsSync(claudeJson) ? readJson(claudeJson) : undefined) ?? {};
     const local = readServers({
       provider: "claude",
@@ -401,7 +426,9 @@ export class AgentConfigService {
       keyPath: ["projects", claudeProjectKey(doc, cwd), "mcpServers"],
       projectId: project?.id ?? null,
     });
-    const mcpJson = join(gitRoot ?? cwd, ".mcp.json");
+    const root = gitRoot ?? cwd;
+    const mcpJson = join(root, ".mcp.json");
+    guard({ root, file: mcpJson });
     const shared = readServers({
       provider: "claude",
       scope: "project",

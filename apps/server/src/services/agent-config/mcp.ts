@@ -10,6 +10,7 @@ import type {
 } from "@codeden/contracts";
 import { parse as parseToml } from "@decimalturn/toml-patch";
 import { badRequest, ServiceError } from "../errors";
+import { resolveInsideOutsideGit } from "../files/path-guard";
 import { atomicWrite, unifiedDiff } from "./files";
 import { editTomlServer } from "./toml-edit";
 
@@ -261,6 +262,7 @@ export function sourceFor(
       projectId: project.id,
     };
   }
+  if (existsSync(claudeJson)) resolveInsideOutsideGit(home, claudeJson);
   const key = claudeProjectKey(
     existsSync(claudeJson) ? load({ file: claudeJson, format: "json" } as McpSource).doc : {},
     project.path,
