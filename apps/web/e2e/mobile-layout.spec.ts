@@ -332,6 +332,9 @@ test("a phone fits the Add project dialog and gets Photos/Files attaching", asyn
   });
   const page = await context.newPage();
   try {
+    // Exchange the token for the auth cookie first, like openContext() does: a fresh
+    // context that goes straight to the bare URL lands on the locked screen (#434).
+    await page.goto(env("CODEDEN_E2E_LAUNCH_URL"));
     await page.goto(`${env("CODEDEN_E2E_URL")}/sessions/${sessionId}`);
     await page.locator("main").waitFor();
 
