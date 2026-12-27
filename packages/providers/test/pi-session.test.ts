@@ -147,6 +147,9 @@ const dsmlAsText = [
   "<\uFF5CDSML\uFF5C/calls>",
 ].join("\n");
 
+/** The correction prompts CodeDen sent after the turn's own prompt. */
+const corrections = () => received("prompt").slice(1);
+
 /** Assistant message steps without the end-of-run marker. */
 const assistantSteps = (text: string) => answerTurn(text).slice(0, -1);
 
@@ -168,16 +171,16 @@ afterEach(async () => {
 });
 
 describe("Pi sessions", () => {
-  it("sends a same-turn follow-up for DSML calls written at the end of a reply", async () => {
+  it("sends a same-turn correction for DSML calls written at the end of a reply", async () => {
     const { reader } = await open([
       ...answerTurn(dsmlAsText),
       { followUps: [answerTurn("I called the tool properly.")] },
     ]);
 
     const events = await reader.turn("Check the repository");
-    expect(received("follow_up")).toHaveLength(1);
-    expect(received("follow_up")[0]?.message).toMatch(/written as text and did not run/i);
-    expect(received("follow_up")[0]?.message).toMatch(/call the tools properly/i);
+    expect(corrections()).toHaveLength(1);
+    expect(corrections()[0]?.message).toMatch(/written as text and did not run/i);
+    expect(corrections()[0]?.message).toMatch(/call the tools properly/i);
     expect(events.filter((event) => event.type === "turn.started")).toHaveLength(1);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
   });
@@ -188,7 +191,7 @@ describe("Pi sessions", () => {
     );
 
     const events = await reader.turn("Explain this example");
-    expect(received("follow_up")).toHaveLength(0);
+    expect(corrections()).toHaveLength(0);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
   });
 
@@ -199,7 +202,7 @@ describe("Pi sessions", () => {
     ]);
 
     const events = await reader.turn("Check the repository");
-    expect(received("follow_up")).toHaveLength(2);
+    expect(corrections()).toHaveLength(2);
     expect(events.at(-1)).toMatchObject({
       type: "turn.failed",
       error: {
@@ -240,7 +243,7 @@ describe("Pi sessions", () => {
     ]);
 
     const events = await reader.turn("Check the repository");
-    expect(received("follow_up")).toHaveLength(3);
+    expect(corrections()).toHaveLength(3);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
   });
 
@@ -251,7 +254,7 @@ describe("Pi sessions", () => {
     ]);
 
     const events = await reader.turn("Check the repository");
-    expect(received("follow_up")).toHaveLength(1);
+    expect(corrections()).toHaveLength(1);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
     expect(validateEventStream(reader.all)).toEqual([]);
   });
@@ -279,7 +282,7 @@ describe("Pi sessions", () => {
     await session.send({ text: "Check the repository", attachments: [] });
     await reader.until((event) => event.type === "turn.started");
     await reader.until((event) => event.type === "item.started" && event.item.kind === "reasoning");
-    expect(received("follow_up")).toHaveLength(1);
+    expect(corrections()).toHaveLength(1);
     await session.interrupt();
     expect(await reader.until(isTurnEnd)).toMatchObject({
       type: "turn.interrupted",

@@ -124,6 +124,7 @@ const script = env.FAKE_PI_SCRIPT
 const promptSteps = script.filter((step) => !Array.isArray(step.followUps));
 const followUpScripts = script.find((step) => Array.isArray(step.followUps))?.followUps ?? [];
 let followUpIndex = 0;
+let prompted = false;
 
 /** The dialogs waiting for an `extension_ui_response`, by id. */
 const dialogs = new Map();
@@ -292,14 +293,17 @@ function handle(command) {
         return;
       }
       answer(command.id, { command: "prompt", data: { disposition: "started" } });
-      void runScript();
+      if (prompted && followUpScripts.length > 0) {
+        void runScript(followUpScripts[followUpIndex++] ?? [{ settle: true }]);
+      } else {
+        prompted = true;
+        void runScript();
+      }
       return;
-    case "follow_up": {
+    // Like Pi, an idle session only queues a follow-up: no run starts.
+    case "follow_up":
       answer(command.id, { command: "follow_up", data: { disposition: "queued" } });
-      const steps = followUpScripts[followUpIndex++] ?? [{ settle: true }];
-      void runScript(steps);
       return;
-    }
     case "steer":
       answer(command.id, { data: { disposition: "queued" } });
       return;

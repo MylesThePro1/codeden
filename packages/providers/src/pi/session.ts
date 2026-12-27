@@ -449,6 +449,7 @@ export class PiSession implements ProviderSession {
       reply &&
       reply.id > this.handledTextToolCallReplyId &&
       !reply.hadToolCall &&
+      !this.interrupted &&
       hasTextToolCallAtEnd(reply.text)
     ) {
       this.handledTextToolCallReplyId = reply.id;
@@ -491,7 +492,8 @@ export class PiSession implements ProviderSession {
 
   private async retryTextToolCall(rpc: PiRpc, turnId: string): Promise<void> {
     try {
-      await rpc.request({ type: "follow_up", message: TEXT_CALL_RETRY_PROMPT });
+      // Pi is idle once it settles: `follow_up` would only queue the text and start no run.
+      await rpc.request({ type: "prompt", message: TEXT_CALL_RETRY_PROMPT });
     } catch (error) {
       if (this.mapper.currentTurnId === turnId) {
         this.textToolCallRetryPending = false;
