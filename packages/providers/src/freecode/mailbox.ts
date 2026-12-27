@@ -22,7 +22,7 @@ export interface FreecodeReply {
   text: string;
 }
 
-/** `wait` runs again at least every 90 s, so a listener quiet for longer is gone. */
+/** `wait` marks its chat every second and `say` while working, so one quiet for longer is gone. */
 const LISTENING_MS = 4 * 60_000;
 /** A chat's kept messages: the newest ones, up to this many characters. */
 const HISTORY_CHARS = 24_000;

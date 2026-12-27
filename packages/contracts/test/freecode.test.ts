@@ -5,7 +5,7 @@ describe("freecodeStartPrompt", () => {
   it("is the exact text the user sends to start a listening chat", () => {
     expect(freecodeStartPrompt("helium")).toBe(
       "Read the file ~/.freecode/skills/codeden-chat/SKILL.md and follow it: " +
-        "listen to CodeDen as helium, and keep waiting for messages until I stop you.",
+        "listen to CodeDen as helium, and keep answering its messages until I stop you.",
     );
   });
 

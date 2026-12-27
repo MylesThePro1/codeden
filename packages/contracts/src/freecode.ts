@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 /**
  * Facts about the freecode agent that cross a boundary. The runner's freecode adapter embeds
  * `freecodeStartPrompt` in its "not listening" guidance, and the Settings page copies the same
@@ -21,14 +19,5 @@ export const FREECODE_DEFAULT_MODEL = "deepseek";
  * The user pastes it into the chat and nothing else; freecode then waits for CodeDen's messages.
  */
 export function freecodeStartPrompt(modelId: string): string {
-  return `Read the file ${FREECODE_SKILL_FILE} and follow it: listen to CodeDen as ${modelId}, and keep waiting for messages until I stop you.`;
+  return `Read the file ${FREECODE_SKILL_FILE} and follow it: listen to CodeDen as ${modelId}, and keep answering its messages until I stop you.`;
 }
-
-/**
- * How CodeDen talks to the freecode desktop app. `mailbox` is the older skill-based way;
- * `ui` drives the app's own chat window through Windows UI Automation. Kept as a choice
- * until the new way is proven.
- */
-export const FreecodeTransport = z.enum(["mailbox", "ui"]);
-export type FreecodeTransport = z.infer<typeof FreecodeTransport>;
-export const DEFAULT_FREECODE_TRANSPORT: FreecodeTransport = "mailbox";

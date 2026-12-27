@@ -10,7 +10,7 @@ export interface FreecodeAppOptions {
   path?: string | null;
   /** Its file that exists only while the app is open (default: Chromium's lock file). */
   lock?: string | null;
-  /** Opens the app (default: minimized, with the accessibility switch). */
+  /** Opens the app (default: minimized). */
   launch?: (path: string) => void;
 }
 
@@ -46,16 +46,12 @@ export class FreecodeApp {
   }
 }
 
-
-/** The switch the app is started with: without it, the app does not expose its accessibility tree. */
-const ACCESSIBILITY_SWITCH = "--force-renderer-accessibility";
-
 export function launchMinimized(path: string): void {
   // `start /min` is the only way to ask Windows for a window that stays in the taskbar. Its first
   // quoted word is the window's title, so the command line is written out as it must arrive.
   const child =
     process.platform === "win32"
-      ? spawn("cmd.exe", ["/d", "/s", "/c", `"start "" /min "${path}" ${ACCESSIBILITY_SWITCH}"`], {
+      ? spawn("cmd.exe", ["/d", "/s", "/c", `"start "" /min "${path}""`], {
           windowsHide: true,
           windowsVerbatimArguments: true,
           stdio: "ignore",
