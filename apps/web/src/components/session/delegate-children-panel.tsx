@@ -4,7 +4,7 @@ import { Bot, Coins, ExternalLink } from "lucide-react";
 import { useMemo } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
-import { sessionStatusLabel, statusLabel, usd } from "@/lib/format";
+import { sessionStatusLabel, usd } from "@/lib/format";
 import { useDelegateChildren } from "@/lib/queries";
 
 function cost(child: DelegateChild): string | null {
@@ -34,7 +34,7 @@ export function DelegateChildrenPanel({ sessionId }: { sessionId: string }) {
   if (children.length === 0) return null;
 
   return (
-    <div className="border-t border-border bg-muted/20 px-4 py-3">
+    <div className="max-h-[40vh] overflow-y-auto border-t border-border bg-muted/20 px-4 py-3">
       <div className="mx-auto flex w-full max-w-(--thread-width) flex-col gap-3">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Bot className="size-3.5" />
