@@ -227,6 +227,10 @@ export class RoleLimitSwitch {
         // archive) invalidates a pending endpoint retry.
         if (session.archivedAt || ["stopped", "completed"].includes(session.status))
           this.clearEndpoint(e.sessionId);
+        // A stopped (or completed/archived) session must not be woken by a pending all-limited
+        // wait: cancel it so a stopped session stays stopped (#502).
+        if (session.archivedAt || ["stopped", "completed"].includes(session.status))
+          this.cancelWaiting(e.sessionId);
         continue;
       }
       if (e.type === "agent.turn.started") {

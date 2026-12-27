@@ -94,6 +94,11 @@ export function planRetry(
   if (attempt > opts.delaysMs.length) return giveUp(true);
   const endedAt = Date.parse(turn.completedAt ?? turn.startedAt);
   if (error.kind === "usage_limit") {
+    // While automatic switching is on, the model switcher owns the recovery: it moves the
+    // session to the next model and sends the failed turn again. Scheduling a retry here
+    // would compete with that resend (a duplicate turn) or strand the session Limited
+    // before the switch can run (#502).
+    if (opts.autoSwitch === true) return { action: "none" };
     const resetsAt = error.retryAt ? Date.parse(error.retryAt) : Number.NaN;
     if (!Number.isFinite(resetsAt)) return giveUp(false);
     return { action: "retry", turn, error, attempt, at: resetsAt + opts.usageMarginMs };
