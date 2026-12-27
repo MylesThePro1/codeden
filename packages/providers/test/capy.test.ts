@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AgentEvent } from "@codeden/contracts";
 import { SessionOptions, UserInput } from "@codeden/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CapyAdapter } from "../src/capy/adapter";
 import {
   CapyClient,
   CapyModelRejectedError,
@@ -347,5 +348,68 @@ describe("Capy session", () => {
       type: "turn.failed",
       error: { kind },
     });
+  });
+});
+
+describe("Capy adapter", () => {
+  const dock = (id: string, name: string, online = true) => ({ id, name, online, available: true });
+
+  async function open(docks: unknown, status = 200, resumeToken?: string) {
+    const server = await fake((req, res) =>
+      req.url === "/api/v1/docks" ? json(res, status, docks) : json(res, 200, { id: "t1" }),
+    );
+    servers.push(server);
+    const adapter = new CapyAdapter({ baseUrl: server.url, computerName: "My-PC" });
+    const session = adapter.openSession({
+      ...sessionOptions(),
+      env: { CAPY_API_KEY: "test-token" },
+      ...(resumeToken ? { resumeToken } : {}),
+    });
+    return { server, session };
+  }
+
+  it("starts threads on this computer, found by its name", async () => {
+    const bodies: string[] = [];
+    const server = await fake((req, res, body) => {
+      if (req.url === "/api/v1/docks")
+        return json(res, 200, { docks: [dock("other", "Laptop"), dock("mine", "my-pc")] });
+      bodies.push(body);
+      json(res, 500, {});
+    });
+    servers.push(server);
+    const session = await new CapyAdapter({
+      baseUrl: server.url,
+      computerName: "My-PC",
+    }).openSession({ ...sessionOptions(), env: { CAPY_API_KEY: "test-token" } });
+    await session.send(UserInput.parse({ text: "hi" }));
+    await collectTurn(session as CapySession);
+    expect(JSON.parse(bodies[0] ?? "{}").device.deviceId).toBe("mine");
+    await session.close();
+  });
+
+  it("never picks another computer", async () => {
+    const { session } = await open({ docks: [dock("other", "Laptop")] });
+    await expect(session).rejects.toMatchObject({
+      code: "no_device",
+      message: expect.stringContaining("Laptop"),
+    });
+  });
+
+  it("says when this computer is not paired, not running, or the token is refused", async () => {
+    await expect((await open({ docks: [] })).session).rejects.toMatchObject({ code: "no_device" });
+    await expect(
+      (await open({ docks: [dock("mine", "My-PC", false)] })).session,
+    ).rejects.toMatchObject({ code: "device_offline" });
+    await expect((await open({}, 401)).session).rejects.toMatchObject({ code: "not_logged_in" });
+    await expect((await open({}, 500)).session).rejects.toMatchObject({
+      code: "devices_unavailable",
+    });
+  });
+
+  it("reopens a thread without looking for the computer again", async () => {
+    const { server, session } = await open({ docks: [] }, 200, "t1");
+    const opened = await session;
+    expect(server.requests).toEqual([]);
+    await opened.close();
   });
 });

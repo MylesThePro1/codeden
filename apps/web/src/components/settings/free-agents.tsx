@@ -123,7 +123,8 @@ const AGENTS: readonly FreeAgent[] = [
     id: "capy",
     name: "Capy",
     provider: "capy",
-    connect: "Pair a device with `capy dock`, then set your Capy API token.",
+    connect:
+      "Run `capy dock` and give this computer its own host name, link your projects folder, then save your Capy API token here.",
     tokenSecret: "capy.apiKey",
     note: "Capy's free plan may not cover commercial work. Ask Capy before using it for a business.",
   },

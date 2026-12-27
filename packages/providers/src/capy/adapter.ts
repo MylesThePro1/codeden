@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import {
   CAPY_PROVIDER_ID,
@@ -9,7 +9,7 @@ import {
   type SessionOptions,
 } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
-import { CapyClient } from "./client";
+import { CapyApiError, CapyClient, type CapyDock, CapyUnauthorizedError } from "./client";
 import { capyModels } from "./models";
 import { CapySession } from "./session";
 
@@ -42,8 +42,8 @@ export interface CapyAdapterOptions {
   fetch?: typeof fetch;
   /** Where Capy's helper keeps its files (default `~/.capy`). */
   home?: string;
-  /** This computer's id in Capy. */
-  deviceId?: string;
+  /** What this computer is called in Capy (default: its host name). */
+  computerName?: string;
 }
 
 export class CapyAdapter implements ProviderAdapter {
@@ -88,22 +88,65 @@ export class CapyAdapter implements ProviderAdapter {
         "Add your Capy API token in Settings → Free agents.",
         "auth",
       );
-    const deviceId = this.options.deviceId;
-    if (!deviceId)
-      throw new ProviderSessionError(
-        "no_device",
-        "This computer isn't paired with Capy. Run `capy dock` once and approve it.",
-        "setup",
-      );
     const client = new CapyClient({
       token,
       ...(this.options.baseUrl ? { baseUrl: this.options.baseUrl } : {}),
       ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
     });
+    // A resumed thread keeps its computer; only a new one has to be placed on this one.
+    const deviceId = opts.resumeToken ? "" : await this.thisComputer(client);
     return new CapySession(opts, client, deviceId);
+  }
+
+  /**
+   * This computer's id among the ones paired with Capy, found by name. Never another one: work
+   * must not start on a computer the user didn't choose.
+   */
+  private async thisComputer(client: CapyClient): Promise<string> {
+    const name = this.options.computerName ?? hostname();
+    const paired = await client.listDocks().catch((error: unknown) => {
+      throw pairingError(error);
+    });
+    const mine = paired.filter((d) => d.name.trim().toLowerCase() === name.trim().toLowerCase());
+    const dock = mine.find((d) => d.online) ?? mine[0];
+    if (!dock) throw notPaired(name, paired);
+    if (!dock.online)
+      throw new ProviderSessionError(
+        "device_offline",
+        "Capy's helper isn't running on this computer. Run `capy dock` and try again.",
+        "setup",
+      );
+    return dock.id;
   }
 
   private home(): string {
     return this.options.home ?? join(homedir(), ".capy");
   }
+}
+
+function notPaired(name: string, paired: readonly CapyDock[]): ProviderSessionError {
+  const others = paired.map((d) => d.name).join(", ");
+  return new ProviderSessionError(
+    "no_device",
+    others
+      ? `Capy has no computer named ${name}, only ${others}. Name this one ${name} in Capy's device settings.`
+      : `This computer isn't paired with Capy. Run \`capy dock\` once, approve it and name it ${name}.`,
+    "setup",
+  );
+}
+
+function pairingError(error: unknown): unknown {
+  if (error instanceof CapyUnauthorizedError)
+    return new ProviderSessionError(
+      "not_logged_in",
+      "Capy refused the API token. Save a new one in Settings → Free agents.",
+      "auth",
+    );
+  if (error instanceof CapyApiError)
+    return new ProviderSessionError(
+      "devices_unavailable",
+      `Capy didn't list your computers (${error.status}). Try again.`,
+      "setup",
+    );
+  return error;
 }
