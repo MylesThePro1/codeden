@@ -229,7 +229,7 @@ export function GeneralSettings() {
         </SettingRow>
         <SettingRow
           label="Attachment size limit"
-          help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}). Files are stored for the agent to open with its tools; a bigger limit doesn't give the model a bigger context.`}
+          help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}).`}
         >
           <NumberField
             min={1}
@@ -271,26 +271,12 @@ export function GeneralSettings() {
           />
         </SettingRow>
         <SettingRow
-          label="Attachment size limit"
-          help={`Largest file or image you can attach to a message, in MB (up to ${MAX_ATTACHMENT_LIMIT_MB}). Files are stored for the agent to open with its tools; a bigger limit doesn't give the model a bigger context.`}
-        >
-          <NumberField
-            min={1}
-            max={MAX_ATTACHMENT_LIMIT_MB}
-            aria-label="Attachment size limit in MB"
-            value={settings.attachments.maxFileMb}
-            onChange={(maxFileMb) => update({ attachments: { maxFileMb } })}
-            wrapperClassName="w-24"
-            className="h-8 text-xs"
-          />
-        </SettingRow>
-        <SettingRow
-          label="Idle suspension memory reserve (MiB)"
-          help="Below this free memory, idle sessions suspend oldest first; zero turns that off."
+          label="Keep memory free (MiB)"
+          help="Below this, idle sessions suspend, oldest first; zero turns that off."
           hint="When the computer's free memory falls below this reserve, idle sessions are suspended longest-idle first, ahead of the minutes above. Pushed to runners when they connect."
         >
           <NumberField
-            aria-label="Idle suspension memory reserve (MiB)"
+            aria-label="Keep memory free (MiB)"
             min={0}
             max={1048576}
             value={settings.sessions.providerIdleSuspendMemoryReserveMiB}

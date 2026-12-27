@@ -64,6 +64,16 @@ export interface CapyDock {
 export interface CapyThread {
   id: string;
   status: string;
+  createdAt?: string;
+  lastModelId?: string | null;
+}
+
+/** One entry of a thread's transcript. */
+export interface CapyMessage {
+  id: string;
+  source: "user" | "assistant" | "tool";
+  text: string;
+  tool?: string;
 }
 
 /** One frame of the thread stream: `event: <name>` plus a `data:` line. */
@@ -130,7 +140,6 @@ export class CapyClient {
     message: string;
     modelId: string;
     deviceId: string;
-    workspaceRoot: string;
   }): Promise<CapyThread> {
     const res = await this.request("/api/v1/threads", {
       method: "POST",
@@ -140,7 +149,8 @@ export class CapyClient {
         model: { modelId: args.modelId },
         device: {
           deviceId: args.deviceId,
-          workspace: { kind: "linked", root: args.workspaceRoot },
+          // Capy only runs a thread without a project in a new folder of its own.
+          workspace: { kind: "worktree" },
         },
       }),
     });
@@ -162,6 +172,27 @@ export class CapyClient {
   async getThread(threadId: string): Promise<CapyThread> {
     const res = await this.request(`/api/v1/threads/${threadId}`);
     return (await res.json()) as CapyThread;
+  }
+
+  /** The first page of the threads this token can see. */
+  async listThreads(): Promise<CapyThread[]> {
+    const res = await this.request("/api/v1/threads");
+    return ((await res.json()) as { items?: CapyThread[] }).items ?? [];
+  }
+
+  /** Everything said in a thread so far. */
+  async listMessages(threadId: string): Promise<CapyMessage[]> {
+    const all: CapyMessage[] = [];
+    let after: string | null | undefined;
+    do {
+      const from = after ? `?after=${encodeURIComponent(after)}` : "";
+      const res = await this.request(`/api/v1/threads/${threadId}/messages${from}`);
+      const page = (await res.json()) as { items?: CapyMessage[]; cursor?: string | null };
+      all.push(...(page.items ?? []));
+      if (page.cursor === after) break;
+      after = page.cursor;
+    } while (after);
+    return all;
   }
 
   /** The thread's finished messages from after `after` (all without it), then what happens live. */

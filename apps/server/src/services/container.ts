@@ -2,13 +2,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   acpSecretKey,
+  FREEBUFF_PROVIDER_ID,
   isFactoryMode,
   listedModel,
   messageFrom,
   type Project,
   type Session,
 } from "@codeden/contracts";
-import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
+import {
+  AUTOMATIC_SEND_ENV,
+  createImageEngineRegistry,
+  type ImageEngineRegistry,
+} from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import { noSandboxes, type SandboxService } from "../execution/sandboxes";
@@ -556,9 +561,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     startSlots,
     // A registered ACP agent's credentials: names in settings, values in the keychain.
     acpEnv: async (providerId) => {
+      const automatic: Record<string, string> = opts.settings
+        .get()
+        .providers.automaticSend.includes(providerId)
+        ? { [AUTOMATIC_SEND_ENV]: "1" }
+        : {};
+      if (providerId === FREEBUFF_PROVIDER_ID) return automatic;
       if (providerId === "capy") {
         const key = await opts.secrets.get("capy.apiKey");
-        return key ? { CAPY_API_KEY: key } : undefined;
+        return key ? { ...automatic, CAPY_API_KEY: key } : undefined;
       }
       const agent = opts.settings.get().providers.acpAgents.find((a) => a.id === providerId);
       if (!agent?.envKeys.length) return undefined;

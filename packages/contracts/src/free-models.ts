@@ -57,7 +57,11 @@ export const GOOGLE_FREE_TIER_MODELS: readonly string[] = [
 export const FREEPI_SUBPROVIDER = "freepi";
 
 /** Turns a service takes at once on one account, where it states a limit (Freepi's docs: 4). */
-export const SERVICE_TURN_LIMITS: Readonly<Record<string, number>> = { [FREEPI_SUBPROVIDER]: 4 };
+export const SERVICE_TURN_LIMITS: Readonly<Record<string, number>> = {
+  [FREEPI_SUBPROVIDER]: 4,
+  [FREEBUFF_PROVIDER_ID]: 5,
+  [CAPY_PROVIDER_ID]: 5,
+};
 
 /** The sub-provider whose free models any selection may land on, on Pi. */
 const PI_AUTO_SUBPROVIDER = "opencode-go";

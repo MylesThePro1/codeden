@@ -71,7 +71,9 @@ export {
 } from "./util/locate";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
+export { AUTOMATIC_SEND_ENV } from "./util/pacer";
 export { onPath, powershell, system32, systemPowershell, systemTool } from "./util/powershell";
+export type { PtyModule } from "./util/pty";
 export {
   defaultShell,
   quoteForShell,

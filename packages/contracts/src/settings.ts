@@ -220,6 +220,11 @@ export const Settings = z.object({
        */
       servicesOff: z.array(z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/)).default([]),
       /**
+       * Providers CodeDen may send messages in by itself although their public terms want a
+       * person to (Freebuff). Only for users the provider gave permission to, so it starts empty.
+       */
+      automaticSend: z.array(ProviderId).default([]),
+      /**
        * Paid OpenCode Go models the owner approved for use inside the subscription's own usage
        * allowance (never pay-as-you-go). Empty by default: only free models may run. Entries are
        * model ids such as `opencode-go/<model>`.

@@ -60,7 +60,8 @@ export function Policy() {
       </SettingRow>
       <SettingRow
         label="Reuse installed node_modules"
-        help="A new worktree with the same lockfile, manifests, pnpm version and platform copies the previous install instead of downloading and linking it again (ReFS block clone, then hardlinks, then a copy), validates it with an offline frozen install, and falls back to a full install on any mismatch. Cached installs live in .install-cache under each workspaces folder."
+        help="Copies an earlier install into a new worktree instead of installing again."
+        hint="Used only when the lockfile, manifests, pnpm version and platform match. The copy is checked with an offline install, and any mismatch falls back to a full install. Cached installs live in .install-cache under each workspaces folder."
       >
         <RowSwitch
           checked={p.installCache.enabled}

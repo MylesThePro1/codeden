@@ -43,7 +43,7 @@ import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy
 import { McpToolCache } from "./mcp/tool-cache";
 import { ProcessSupervisor } from "./process/supervisor";
 import { serverPid } from "./process/worktree-processes";
-import { TerminalHost } from "./pty/terminal-host";
+import { loadPty, TerminalHost } from "./pty/terminal-host";
 import { SessionHost } from "./session-host";
 import { BackgroundRegistry } from "./workspace/background";
 import { CheckRunner } from "./workspace/checks";
@@ -219,7 +219,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     else log(`opencode: ${opts.openCodeExecutable} not found; looking for it on PATH`);
   }
   if (opts.builtinProviders) {
-    for (const adapter of builtinProviders())
+    for (const adapter of builtinProviders({ pty: loadPty }))
       if (!registry.get(adapter.id)) registry.register(adapter);
   }
   opts.replayFixtures?.forEach((file, i) => {
