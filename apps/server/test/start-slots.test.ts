@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { crowdedMeter } from "../src/services/sessions/crowded";
 import { StartSlots } from "../src/services/sessions/start-slots";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -98,5 +99,50 @@ describe("start slots", () => {
     controller.abort();
     await expect(waiting).rejects.toThrow();
     expect(slots.busy("r1")).toBe(false);
+  });
+
+  it("starts one at a time while the computer is crowded, and catches up after", async () => {
+    let crowded = true;
+    const slots = new StartSlots(3, () => crowded);
+    const first = await slots.acquire("r1");
+    const open: string[] = [];
+    const starts = ["a", "b", "c", "d"].map((name) =>
+      slots.acquire("r1").then((release) => {
+        open.push(name);
+        return release;
+      }),
+    );
+    await tick();
+    expect(open).toEqual([]);
+    first();
+    const a = await starts[0];
+    await tick();
+    expect(open).toEqual(["a"]);
+    crowded = false;
+    a?.();
+    await tick();
+    expect(open).toEqual(["a", "b", "c", "d"]);
+    expect(slots.activeFor("r1")).toBe(3);
+  });
+
+  it("is crowded with little memory, or after a while without idle time", () => {
+    let at = 0;
+    const load = { freeShare: 0.5, idleMs: 0, totalMs: 0 };
+    const crowded = crowdedMeter(
+      () => ({ ...load }),
+      () => at,
+    );
+    expect(crowded()).toBe(false);
+    load.freeShare = 0.05;
+    expect(crowded()).toBe(true);
+    load.freeShare = 0.5;
+    at = 20_000;
+    load.totalMs = 1_000;
+    load.idleMs = 10;
+    expect(crowded()).toBe(true);
+    at = 40_000;
+    load.totalMs = 2_000;
+    load.idleMs = 510;
+    expect(crowded()).toBe(false);
   });
 });

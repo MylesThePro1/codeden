@@ -288,6 +288,11 @@ export class SessionHost {
     return agent;
   }
 
+  /** Ends what ran away under any agent here (`SessionAgent.tidy`). */
+  async tidyAgents(): Promise<void> {
+    for (const agent of this.agents()) await agent.tidy();
+  }
+
   private saveAgents(): void {
     this.records?.save(
       this.agents().map(({ cwd, isInWorktree, processes }) => ({

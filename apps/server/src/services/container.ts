@@ -88,6 +88,7 @@ import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/bac
 import { buildCacheEnv } from "./sessions/build-cache";
 import { BuildLanes, DEFAULT_BUILD_LIMIT, resolveBuildLanes } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
+import { crowdedMeter } from "./sessions/crowded";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
 import { HooksLoop } from "./sessions/hooks-loop";
@@ -383,7 +384,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const sandboxes = opts.sandboxes ?? noSandboxes(opts.db, opts.runner);
   // One pool of start slots for the whole server (per runner inside): starts hold one, and
   // utility jobs yield to them while the machine is busy (#5).
-  const startSlots = new StartSlots(opts.parallelStarts);
+  const startSlots = new StartSlots(opts.parallelStarts, crowdedMeter());
   const homeSlots = () => startSlots.busy(opts.runner.runnerId() ?? "home");
   const utility =
     opts.utility ??

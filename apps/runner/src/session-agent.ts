@@ -6,6 +6,9 @@ import { endAgent, GRACE_MS } from "./process/agent-process";
 import { AgentTree, CLEAR, type Remains } from "./process/agent-tree";
 import type { Scope, ToolServer } from "./process/belongs";
 import { endOwn } from "./process/end";
+import { createJob, type Job, usageOf } from "./process/job";
+import { isRunaway } from "./process/runaways";
+import { killProcess } from "./process/tree";
 
 export const notRunning = (sessionId: string) =>
   new CommandError("unknown_session", `Session ${sessionId} is not running`);
@@ -14,6 +17,11 @@ const stillRunning = (sessionId: string) =>
 
 /** How long looking again for what a stopped agent left may take. */
 const AGAIN_MS = 10_000;
+/**
+ * An agent that runs only during a turn (DeepAI Code) may leave a build going for its next one. After
+ * this long without one, what it left is nobody's.
+ */
+const LEFT_MS = 10 * 60_000;
 
 interface SessionAgentOptions {
   log?: ((message: string) => void) | undefined;
@@ -48,6 +56,7 @@ export class SessionAgent {
   /** Resolves the wait for all of them to be over. */
   private quiet = () => {};
   private readonly tree: AgentTree;
+  private readonly job: Job | null = createJob();
   private session: ProviderSession | undefined;
   /** Whether it has a worktree of its own. */
   readonly isInWorktree: boolean;
@@ -72,9 +81,11 @@ export class SessionAgent {
   ) {
     const { log, servers, spared, server, isInWorktree } = opts;
     this.isInWorktree = isInWorktree;
-    this.processes = new AgentProcesses(opts.changed);
+    const { job } = this;
+    this.processes = new AgentProcesses(opts.changed, (pid) => job?.add(pid));
     this.tree = new AgentTree(() => this.processes.all(), {
       ...{ dir: cwd, log, servers, spared, server },
+      ...(job ? { members: () => job.pids() } : {}),
     });
   }
 
@@ -157,6 +168,23 @@ export class SessionAgent {
   /** Looks again for what it started, now that it is gone, and ends what the scope says. */
   endRest(): Promise<Remains> {
     return this.tree.end(this.opts.scope(), AGAIN_MS);
+  }
+
+  /** Ends what clearly ran away under the agent, and what one that ended long ago left. */
+  async tidy(now = Date.now()): Promise<void> {
+    if (!this.job || this.ending) return;
+    const all = this.processes.all();
+    const running = this.processes.running().map((own) => own.pid);
+    const lastEnd = Math.max(0, ...all.map((own) => own.endedAt ?? 0));
+    if (all.length > 0 && running.length === 0 && now - lastEnd > LEFT_MS) await this.endRest();
+    const own = new Set(running.flatMap((pid) => usageOf(pid)?.name ?? []));
+    for (const pid of this.job.pids()) {
+      const usage = usageOf(pid);
+      if (!usage || !isRunaway(usage, own, now)) continue;
+      const minutes = Math.round((now - usage.startedAt) / 60_000);
+      this.opts.log?.(`${this.sessionId}: ended ${usage.name} (${pid}), stuck for ${minutes} min`);
+      killProcess(pid);
+    }
   }
 
   private async end(): Promise<Remains> {

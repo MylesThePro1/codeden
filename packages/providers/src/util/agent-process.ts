@@ -46,12 +46,19 @@ export class AgentProcesses {
   private readonly started: AgentProcess[] = [];
   private readonly waiting = new Set<() => void>();
 
-  /** `changed`: called whenever one was started or has ended. */
-  constructor(private readonly changed: () => void = () => {}) {}
+  /**
+   * `changed`: called whenever one was started or has ended. `began`: called with each one's pid
+   * right after it was started, before anything else.
+   */
+  constructor(
+    private readonly changed: () => void = () => {},
+    private readonly began: (pid: number) => void = () => {},
+  ) {}
 
   /** Follow a process right after it was started. One that couldn't start never was. */
   watch(child: ChildProcess): void {
     if (child.pid === undefined) return;
+    this.began(child.pid);
     const own: { -readonly [K in keyof AgentProcess]: AgentProcess[K] } = {
       pid: child.pid,
       startedAt: Date.now(),

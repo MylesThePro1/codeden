@@ -553,6 +553,10 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     );
   }, 60_000);
   diagnostics.unref();
+  const tidying = setInterval(() => {
+    host.tidyAgents().catch((error: unknown) => log(`runaway check: ${String(error)}`));
+  }, 120_000);
+  tidying.unref();
   // Ask providers for their models now, so pickers are right before the first session.
   // Spawns provider CLIs, so it runs in the background; it never throws.
   void registry.refreshModels();
@@ -588,6 +592,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       // Stop advertising first so a new server spawns a fresh runner instead of reconnecting.
       clearInterval(lockWatch);
       clearInterval(diagnostics);
+      clearInterval(tidying);
       loopDelay.disable();
       host.stopIdleSweep();
       removeLock();
