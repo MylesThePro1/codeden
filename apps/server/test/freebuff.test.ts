@@ -22,9 +22,12 @@ describe("freebuff chats", () => {
     db.close();
 
     const result = readFreebuffChats(root, true);
-    expect(result.projects.find((p) => p.name === "demo")!.chats[0].messageCount).toBe(2);
+    const demo = result.projects.find((p) => p.name === "demo");
+    expect(demo).toBeDefined();
+    expect(demo!.chats[0]!.messageCount).toBe(2);
     const detail = readFreebuffChat(root, "demo", "t1");
-    expect("messages" in detail && detail.messages).toHaveLength(1);
+    if (!("messages" in detail)) throw new Error("no detail");
+    expect(detail.messages).toHaveLength(1);
     expect(detail.messages[0]).toEqual({ role: "user", text: "hello", createdAt: "2025-01-01" });
   });
 
