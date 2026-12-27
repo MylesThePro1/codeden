@@ -18,8 +18,10 @@ export interface FreecodeJob {
 }
 
 export interface FreecodeReply {
-  type: "say" | "done" | "failed";
+  type: "say" | "done" | "failed" | "pr";
   text: string;
+  /** The pull request's title, for `pr`. */
+  title?: string;
 }
 
 /** `wait` marks its chat every second and `say` while working, so one quiet for longer is gone. */
@@ -72,6 +74,13 @@ export class FreecodeMailbox {
     );
   }
 
+  /** Tell the agent's waiting `pr` command how it went. */
+  async published(id: string, result: string): Promise<void> {
+    const draft = join(this.jobs, `${id}.pr.tmp`);
+    await writeFile(draft, result);
+    await rename(draft, join(this.jobs, `${id}.pr`));
+  }
+
   /** Whole reply lines after the first `skip`. */
   async replies(id: string, skip: number): Promise<FreecodeReply[]> {
     const raw = await readFile(join(this.jobs, `${id}.log`), "utf8").catch(() => "");
@@ -84,7 +93,7 @@ export class FreecodeMailbox {
   }
 
   async remove(id: string): Promise<void> {
-    for (const end of ["new.json", "work.json", "done.json", "log"]) {
+    for (const end of ["new.json", "work.json", "done.json", "log", "pr"]) {
       await rm(join(this.jobs, `${id}.${end}`), { force: true });
     }
   }
