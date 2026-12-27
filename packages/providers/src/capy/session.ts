@@ -311,7 +311,7 @@ export class CapySession implements ProviderSession {
             }
           } else if (frame.event === "run") {
             if (data.phase === "start") working = true;
-            if (data.phase === "end" && working) return undefined;
+            if (data.phase === "end" && working && !(await this.waits(capyId))) return undefined;
           } else if (frame.event === "status" && data.threadId === capyId) {
             if (data.status === "working") working = true;
             if (data.status === "failed")
@@ -340,6 +340,21 @@ export class CapySession implements ProviderSession {
         return "Capy went quiet. Look at its thread in Capy.";
       await new Promise((done) => setTimeout(done, this.timings.reconnectMs));
     }
+  }
+
+  /**
+   * Whether the thread goes on by itself: a run also ends when the agent waits for a command it
+   * left running, and Capy starts the next run once that is done.
+   */
+  private async waits(capyId: string): Promise<boolean> {
+    for (let i = 0; i < 5; i++) {
+      const thread = await this.client.getThread(capyId).catch(() => undefined);
+      // Waiting for a person's answer ends the turn: they answer with the next message.
+      if (thread?.status === "waiting") return !thread.needsYou;
+      if (thread?.status !== "working") return false;
+      await new Promise((done) => setTimeout(done, this.timings.pollMs));
+    }
+    return true;
   }
 
   private show(turn: Turn, id: string, data: Data): void {

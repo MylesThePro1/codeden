@@ -188,6 +188,7 @@ it.each([
 });
 
 it("reads ads with their label next to or apart from the title", () => {
+  expect(adsOn("One  offerAd\n\nOne offerAd")).toEqual(["One offer"]);
   expect(adsOn("│reduce your bill by 90%Ad│\n│Lower costs│\n╰─╯\n│Read a README│")).toEqual([
     "reduce your bill by 90% · Lower costs",
   ]);

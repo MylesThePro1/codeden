@@ -227,6 +227,7 @@ describe("Capy client", () => {
 
 /** Capy's side of a chat: one thread whose stream the test writes to. */
 async function capyThread() {
+  const state = { status: "idle", needsYou: false };
   const streams: ServerResponse[] = [];
   const posted: { url: string; body: Record<string, unknown> }[] = [];
   const f = await fake((req, res, body) => {
@@ -237,6 +238,10 @@ async function capyThread() {
       streams.push(res);
       return;
     }
+    if (req.method === "GET" && url === "/api/v1/threads/th-1") {
+      json(res, 200, { id: "th-1", ...state });
+      return;
+    }
     posted.push({ url, body: body ? JSON.parse(body) : {} });
     json(res, 200, { id: url === "/api/v1/threads" ? "th-1" : "msg-2", status: "idle" });
   });
@@ -245,7 +250,7 @@ async function capyThread() {
     await vi.waitFor(() => expect(streams.length).toBeGreaterThan(n));
     return streams[n] as ServerResponse;
   };
-  return { f, stream, posted };
+  return { f, stream, posted, state };
 }
 const open = (url: string, extra: Partial<SessionOptions> = {}) =>
   new CapySession(
@@ -286,6 +291,23 @@ describe("Capy session", () => {
       message: expect.stringMatching(/^Be careful\.[\s\S]*hello$/),
       device: { deviceId: "dev-1", workspace: { kind: "worktree" } },
     });
+  });
+
+  it("stays with an agent that waits for its command, and ends when it asks something", async () => {
+    const { f, stream, state } = await capyThread();
+    const session = open(f.url);
+    await session.send(go);
+    const events = collectTurn(session);
+    const s = await stream();
+    state.status = "waiting";
+    s.write(frame("run", { phase: "start" }));
+    s.write(frame("run", { phase: "end" }));
+    await f.waitForRequest("GET", "/api/v1/threads/th-1");
+    s.write(frame("run", { phase: "start" }));
+    s.write(message("m1", { source: "assistant", text: "Tests pass. Merge?" }));
+    state.needsYou = true;
+    s.write(frame("run", { phase: "end" }));
+    expect(texts(await events)).toEqual(["Tests pass. Merge?"]);
   });
 
   it("carries on after a dropped stream without repeating anything", async () => {

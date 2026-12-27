@@ -66,6 +66,8 @@ export interface CapyThread {
   status: string;
   createdAt?: string;
   lastModelId?: string | null;
+  /** The agent asked the user something. */
+  needsYou?: boolean;
 }
 
 /** One entry of a thread's transcript. */
