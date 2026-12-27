@@ -148,8 +148,9 @@ describe("agent session environment", () => {
     expect(Object.keys(SPAWN_ENV).sort()).toEqual(
       builtinProviders()
         .map((p) => p.id)
-        // freecode starts no process; DeepAI Code's CLI needs Electron's switch (its own test).
-        .filter((id) => id !== "freecode" && id !== "deepai")
+        // freecode starts no process; Capy is an API client, no process;
+        // DeepAI Code needs Electron's switch (its own test).
+        .filter((id) => id !== "freecode" && id !== "capy" && id !== "deepai")
         .sort(),
     );
   });

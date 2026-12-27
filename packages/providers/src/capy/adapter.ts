@@ -6,8 +6,8 @@ import type {
   SessionOptions,
 } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
-import { capyFallbackModels, capyModelsFromList } from "./models";
 import { CapyClient } from "./client";
+import { capyFallbackModels, capyModelsFromList } from "./models";
 import { CapySession } from "./session";
 
 export const CAPY_PROVIDER_ID = "capy";
@@ -97,7 +97,9 @@ export class CapyAdapter implements ProviderAdapter {
       const docks = await this.client().listDocks();
       if (!docks.some((d) => d.online && d.available)) {
         return this.status({
-          issues: [{ code: "not_logged_in", message: "No paired device. Run `capy dock` to pair one." }],
+          issues: [
+            { code: "not_logged_in", message: "No paired device. Run `capy dock` to pair one." },
+          ],
         });
       }
     } catch (e) {
@@ -144,12 +146,17 @@ export class CapyAdapter implements ProviderAdapter {
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
     const token = this.token();
     if (!token) {
-      throw new ProviderSessionError("not_logged_in", "Set the Capy API token in Settings.", "auth");
+      throw new ProviderSessionError(
+        "not_logged_in",
+        "Set the Capy API token in Settings.",
+        "auth",
+      );
     }
     const client = this.client();
     const docks = await client.listDocks();
-    const device = docks.find((d) => d.online && d.available) ?? docks[0];
-    if (!device || !device.online) {
+    // Threads run on the user's own paired computer (a device), never on a cloud machine.
+    const device = docks.find((d) => d.online && d.available);
+    if (!device) {
       throw new ProviderSessionError(
         "no_device",
         "No paired device. Run `capy dock` to pair one.",

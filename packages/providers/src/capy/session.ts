@@ -1,13 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, SessionOptions, UserInput } from "@codeden/contracts";
-import {
-  type ProviderSession,
-  ProviderSessionError,
-  type SessionConfigChange,
-} from "../adapter";
+import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
+import { type CapyClient, CapyRateLimitError, CapyUnauthorizedError } from "./client";
 import { CAPY_MODEL_ID } from "./models";
-import { CapyClient, CapyRateLimitError, CapyUnauthorizedError } from "./client";
 
 /** One frame of Capy's thread stream (SSE): `event: <name>` and a `data:` line. */
 interface StreamFrame {
@@ -36,6 +32,8 @@ export class CapySession implements ProviderSession {
   private model: string | undefined;
   private turnRunning = false;
   private stopped = false;
+  /** The stream's AbortController of the turn in progress, so an interrupt stops the stream. */
+  private turnAbort: AbortController | undefined;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -66,7 +64,8 @@ export class CapySession implements ProviderSession {
 
   async send(input: UserInput): Promise<void> {
     if (this.events.isClosed) throw new ProviderSessionError("closed", "Session is closed");
-    if (this.turnRunning) throw new ProviderSessionError("turn_running", "A turn is already running");
+    if (this.turnRunning)
+      throw new ProviderSessionError("turn_running", "A turn is already running");
     this.turnRunning = true;
     try {
       let threadId = this.threadId;
@@ -106,6 +105,7 @@ export class CapySession implements ProviderSession {
     } catch {
       // The thread may already be gone.
     }
+    this.turnAbort?.abort();
   }
 
   async respond(): Promise<void> {
@@ -138,6 +138,7 @@ export class CapySession implements ProviderSession {
    */
   private async runTurn(at: TurnScope): Promise<void> {
     const ac = new AbortController();
+    this.turnAbort = ac;
     let text = "";
     let assistantId: string | undefined;
     try {
@@ -189,34 +190,37 @@ export class CapySession implements ProviderSession {
         if (this.stopped) break;
       }
     } catch (e) {
-      if (e instanceof CapyUnauthorizedError) {
+      if (!this.stopped) {
+        if (e instanceof CapyUnauthorizedError) {
+          this.push({
+            type: "turn.failed",
+            ...at,
+            error: { message: e.message, kind: "auth" },
+          });
+          return;
+        }
+        if (e instanceof CapyRateLimitError) {
+          // On a usage limit the turn fails and comes back at `retryAt`.
+          this.push({
+            type: "turn.failed",
+            ...at,
+            error: {
+              message: e.message,
+              kind: "usage_limit",
+              retryAt: new Date(Date.now() + e.retryAfterMs).toISOString(),
+            },
+          });
+          return;
+        }
+        const msg = e instanceof Error ? e.message : String(e);
         this.push({
           type: "turn.failed",
           ...at,
-          error: { message: e.message, kind: "auth" },
+          error: { message: msg, kind: "fatal" },
         });
         return;
       }
-      if (e instanceof CapyRateLimitError) {
-        // On a usage limit the turn fails and comes back at `retryAt`.
-        this.push({
-          type: "turn.failed",
-          ...at,
-          error: {
-            message: e.message,
-            kind: "usage_limit",
-            retryAt: new Date(Date.now() + e.retryAfterMs).toISOString(),
-          },
-        });
-        return;
-      }
-      const msg = e instanceof Error ? e.message : String(e);
-      this.push({
-        type: "turn.failed",
-        ...at,
-        error: { message: msg, kind: "fatal" },
-      });
-      return;
+      // An interrupt aborted the stream: the turn ends as interrupted.
     }
     if (this.stopped) {
       this.push({ type: "turn.interrupted", ...at, reason: "user" });

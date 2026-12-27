@@ -34,16 +34,42 @@ export class CapyRateLimitError extends CapyApiError {
   }
 }
 
+/** Capy refused a model selection: 400 with `_tag: "ModelSelection.Rejected"`. */
+export class CapyModelRejectedError extends CapyApiError {
+  constructor(
+    readonly modelId: string | undefined,
+    message: string,
+  ) {
+    super(400, message, "model_rejected");
+    this.name = "CapyModelRejectedError";
+  }
+}
+
+/** A dock (a paired computer) from `GET /api/v1/docks`; the fields the client reads are required, the rest as the API reports them. */
 export interface CapyDock {
   id: string;
   name: string;
   online: boolean;
   available: boolean;
+  state?: string;
+  paused?: boolean;
+  verified?: boolean;
+  sources?: string[];
+  previews?: boolean;
+  docker?: string | null;
+  maxSandboxes?: number | null;
+  default?: boolean;
 }
 
 export interface CapyThread {
   id: string;
   status: string;
+}
+
+/** One frame of the thread stream: `event: <name>` plus a `data:` line. */
+export interface CapyStreamFrame {
+  event: string;
+  data: string;
 }
 
 export class CapyClient {
@@ -67,21 +93,24 @@ export class CapyClient {
         ...(init?.headers ?? {}),
       },
     });
+    await this.checkResponse(res);
+    return res;
+  }
+
+  /**
+   * Turn a non-2xx response into the typed error for it: 401 never retries, 429 carries the
+   * wait the `retry-after` header (or the 429 body's `retryAfterSeconds`) says, and a 400
+   * ModelSelection.Rejected is a model refusal.
+   */
+  private async checkResponse(res: Response): Promise<void> {
     if (res.status === 401) {
       const text = await res.text().catch(() => "");
       throw new CapyUnauthorizedError(text || undefined);
     }
     if (res.status === 429) {
-      const ra = res.headers.get("retry-after");
-      const seconds = ra ? Number(ra) : 0;
-      const retryAfterMs = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 1000;
-      throw new CapyRateLimitError(retryAfterMs);
+      throw new CapyRateLimitError(await retryAfterMsFrom(res));
     }
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new CapyApiError(res.status, text || `Capy request failed (${res.status})`);
-    }
-    return res;
+    if (!res.ok) throw await errorFromResponse(res);
   }
 
   async listDocks(): Promise<CapyDock[]> {
@@ -132,17 +161,13 @@ export class CapyClient {
     return (await res.json()) as CapyThread;
   }
 
-  async *stream(threadId: string, signal?: AbortSignal): AsyncGenerator<{ event: string; data: string }> {
+  async *stream(threadId: string, signal?: AbortSignal): AsyncGenerator<CapyStreamFrame> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/threads/${threadId}/stream`, {
       headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" },
       signal,
     });
     if (!res.ok || !res.body) {
-      if (res.status === 401) throw new CapyUnauthorizedError();
-      if (res.status === 429) {
-        const ra = res.headers.get("retry-after");
-        throw new CapyRateLimitError((Number(ra) || 1) * 1000);
-      }
+      await this.checkResponse(res);
       throw new CapyApiError(res.status, `stream failed (${res.status})`);
     }
     const reader = res.body.getReader();
@@ -151,9 +176,10 @@ export class CapyClient {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx;
-      while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      // Capy writes CRLF line endings; the frame parser only knows LF.
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      while (buffer.indexOf("\n\n") >= 0) {
+        const idx = buffer.indexOf("\n\n");
         const chunk = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 2);
         const evt = parseSse(chunk);
@@ -163,7 +189,52 @@ export class CapyClient {
   }
 }
 
-function parseSse(chunk: string): { event: string; data: string } | null {
+/** The wait a 429 asks for: the `retry-after` header (seconds or an HTTP date), else the body. */
+async function retryAfterMsFrom(res: Response): Promise<number> {
+  const header = res.headers.get("retry-after");
+  if (header !== null) {
+    const trimmed = header.trim();
+    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+    const date = Date.parse(trimmed);
+    if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
+  }
+  try {
+    const body = (await res.json()) as { retryAfterSeconds?: number };
+    if (typeof body?.retryAfterSeconds === "number") return body.retryAfterSeconds * 1000;
+  } catch {
+    // No JSON body: one second is the smallest wait we know.
+  }
+  return 1000;
+}
+
+/** A non-2xx response that isn't 401/429: its typed error, or a generic one. */
+async function errorFromResponse(res: Response): Promise<CapyApiError> {
+  const text = await res.text().catch(() => "");
+  let body: unknown;
+  try {
+    body = text ? JSON.parse(text) : undefined;
+  } catch {
+    body = undefined;
+  }
+  if (isModelRejected(body)) {
+    const rejected = body as { modelId?: string; message?: string };
+    throw new CapyModelRejectedError(
+      rejected.modelId,
+      rejected.message || "Capy refused the model",
+    );
+  }
+  return new CapyApiError(res.status, text || `Capy request failed (${res.status})`);
+}
+
+function isModelRejected(body: unknown): body is { modelId?: string; message?: string } {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (body as Record<string, unknown>)._tag === "ModelSelection.Rejected"
+  );
+}
+
+function parseSse(chunk: string): CapyStreamFrame | null {
   let event = "message";
   const dataLines: string[] = [];
   for (const line of chunk.split("\n")) {

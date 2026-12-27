@@ -1,4 +1,5 @@
 import {
+  type AnySecretKey,
   FREECODE_DEFAULT_MODEL,
   FREEPI_SUBPROVIDER,
   freecodeStartPrompt,
@@ -36,6 +37,7 @@ import { copyWithFeedback } from "@/lib/copy";
 import { modelIdentity } from "@/lib/model-names";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { SecretField } from "./secret-field";
 import { SettingsSection, useSettings } from "./settings-ui";
 
 interface FreeAgent {
@@ -47,6 +49,10 @@ interface FreeAgent {
   /** It is one service inside that provider: its models start with `<service>/`. */
   service?: string;
   connect: string;
+  /** The keychain secret its token is stored in, when the agent takes one. */
+  tokenSecret?: AnySecretKey;
+  /** A note shown under the row, for the agent's own limits. */
+  note?: string;
   /** It runs one turn in each chat left open in its app. */
   perChat?: boolean;
   /** Usage counts it on its own. */
@@ -100,6 +106,14 @@ const AGENTS: readonly FreeAgent[] = [
     provider: PI_PROVIDER_ID,
     service: "kilo",
     connect: "Add Kilo to Pi's models.json with your Kilo key.",
+  },
+  {
+    id: "capy",
+    name: "Capy",
+    provider: "capy",
+    connect: "Pair a device with `capy dock`, then set your Capy API token.",
+    tokenSecret: "capy.apiKey",
+    note: "Capy's free plan may not cover commercial work. Ask Capy before using it for a business.",
   },
 ];
 
@@ -213,6 +227,10 @@ function FreeAgentRow({
             {agent.copyPrompt && <CopyPromptButton text={agent.copyPrompt} />}
           </div>
         )}
+        {agent.tokenSecret && (
+          <SecretField secret={agent.tokenSecret} label={`${agent.name} API token`} />
+        )}
+        {agent.note && <p>{agent.note}</p>}
         {providerOff && agent.service && (
           <p>{provider?.displayName ?? agent.provider} is off in Providers.</p>
         )}
