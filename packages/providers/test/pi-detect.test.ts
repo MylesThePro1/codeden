@@ -60,6 +60,14 @@ describe("Pi detection", () => {
     expect(wedged.issues.map((i) => i.code)).toEqual(["detect_failed"]);
   });
 
+  it("says a check that ended without a word couldn't be made", async () => {
+    vi.stubEnv("FAKE_PI_SILENT_HELP", "1");
+    const lookup = { command: fakePi, version: "1.0.0", broken: [] };
+    const status = await detectPi({ lookup, auth: auth(true) });
+    expect(status).toMatchObject({ installed: true, incomplete: true });
+    expect(status.issues.map((i) => i.code)).toEqual(["detect_failed"]);
+  });
+
   it("reports a signed-in copy", async () => {
     const status = await detectPi({ executable: fakePi, auth: auth(true) });
     expect(status).toMatchObject({

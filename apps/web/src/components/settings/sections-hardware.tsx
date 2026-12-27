@@ -59,7 +59,7 @@ function DeviceRow({ device }: { device: GpuDevice }) {
     >
       <div className="flex flex-wrap gap-1.5">
         {device.backends.length === 0 ? (
-          <Chip>no acceleration API</Chip>
+          <Chip>No acceleration</Chip>
         ) : (
           device.backends.map((backend) => <Chip key={backend}>{BACKEND_LABEL[backend]}</Chip>)
         )}
@@ -104,8 +104,8 @@ export function HardwareSettings() {
     <>
       <SettingsSection
         title="Graphics cards"
-        description="Detected locally with bounded probes. Nothing is installed or launched."
-        hint="CodeDen runs nvidia-smi, rocm-smi, PowerShell's Win32_VideoController query or macOS system_profiler, each with a short timeout, then reads the Vulkan and DirectML loaders. A driver, CUDA toolkit or runtime is always the user's own install; CodeDen never bundles one. docs/gpu.md lists the engines and what each can accelerate."
+        description="The graphics cards CodeDen found on this computer."
+        hint="CodeDen only detects cards. It never installs drivers or toolkits. docs/gpu.md lists what each engine can accelerate."
       >
         {isLoading ? (
           <div className="px-4 py-3.5 text-2xs text-muted-foreground" role="status">
@@ -117,11 +117,7 @@ export function HardwareSettings() {
           </div>
         ) : data ? (
           <>
-            <SettingRow
-              label="State"
-              help={data.detail ?? undefined}
-              hint="Named states: no graphics card, a card without a usable driver, or a working card."
-            >
+            <SettingRow label="Status" hint={data.detail ?? undefined}>
               <span className={cn("flex items-center gap-1.5 text-xs", STATE_CLASS[data.state])}>
                 {data.state === "gpu" ? (
                   <Zap className="size-3.5" />
@@ -138,15 +134,12 @@ export function HardwareSettings() {
             ))}
             {data.devices.length === 0 && (
               <SettingRow label="Adapters" help="Nothing reported a graphics adapter.">
-                <span className="text-2xs text-muted-foreground">none</span>
+                <span className="text-2xs text-muted-foreground">None</span>
               </SettingRow>
             )}
           </>
         ) : null}
-        <SettingRow
-          label="Check again"
-          help="Re-runs the probes instead of using the one-minute cache. Install your graphics driver first if the state says none answered."
-        >
+        <SettingRow label="Check again" help="Look again after you install a card or driver.">
           <Button
             size="sm"
             variant="outline"
@@ -160,31 +153,25 @@ export function HardwareSettings() {
 
       <SettingsSection
         title="Local engines"
-        description="Where CodeDen's own compute can use a graphics card today."
+        description="Which local features can use your graphics card."
       >
         <SettingRow
-          label="Local Whisper (dictation)"
-          help="Runs on the graphics card when its Vulkan (Windows, Linux) or Metal (macOS) build works, after a one-off check; otherwise on the processor."
+          label="Whisper (dictation)"
+          help="Uses the graphics card when it can, otherwise the processor."
         >
           <Chip>GPU when available</Chip>
         </SettingRow>
         <SettingRow
-          label="Local Kokoro (read aloud)"
-          help="The runtime shipped today is ONNX Runtime's CPU build. Settings → Voice can ask for the CUDA (Windows, Linux) or CoreML (macOS) provider; it falls back to the CPU when the loaded runtime has no such provider."
+          label="Kokoro (read aloud)"
+          help="Runs on the processor. You can ask for the graphics card under Voice."
         >
-          <Chip>CPU; GPU optional</Chip>
+          <Chip>CPU, GPU optional</Chip>
         </SettingRow>
         <SettingRow
           label="Local model servers"
-          help="Ollama, LM Studio, vLLM, SGLang and llama.cpp are separate programs CodeDen only connects to: GPU offload is their own setting (OLLAMA_NUM_GPU, their GPU sliders, --gpu-memory-utilization, -ngl)."
+          help="Ollama, LM Studio, vLLM, SGLang and llama.cpp have their own graphics card settings."
         >
-          <Chip>external</Chip>
-        </SettingRow>
-        <SettingRow
-          label="Memory embeddings"
-          help="CodeDen's memory has no vector search or embedding model; memory entries are text recall. If one is added, ONNX Runtime's execution providers are the acceleration path."
-        >
-          <Chip>none today</Chip>
+          <Chip>Set in the server</Chip>
         </SettingRow>
       </SettingsSection>
     </>

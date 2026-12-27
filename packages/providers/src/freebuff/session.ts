@@ -3,13 +3,18 @@ import { resolve } from "node:path";
 import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError } from "../adapter";
 import { AsyncQueue } from "../async-queue";
-import { FreebuffTranscript } from "./transcript";
+import { type Pacer, pause } from "../util/pacer";
+import type { FreebuffCli } from "./cli";
+import { FreebuffCliChat } from "./cli-chat";
+import { type FreebuffLook, FreebuffTranscript } from "./transcript";
 
 export interface FreebuffTimings {
   /** How often Freebuff's chats are looked at. */
   pollMs: number;
   /** Max wait for the person to send the message in Freebuff. */
   sendMs: number;
+  /** Max wait for a message CodeDen sent through the CLI to show up in its chat. */
+  cliSendMs: number;
   /** Max silence while its agent works. */
   silenceMs: number;
 }
@@ -17,8 +22,20 @@ export interface FreebuffTimings {
 export const FREEBUFF_TIMINGS: FreebuffTimings = {
   pollMs: 2_000,
   sendMs: 12 * 60 * 60_000,
+  cliSendMs: 5 * 60_000,
   silenceMs: 45 * 60_000,
 };
+
+/** What a session needs to send by itself, through Freebuff's own CLI. */
+export interface FreebuffAutomatic {
+  /** Where the CLI keeps its chats. */
+  root: string;
+  open(cwd: string, chat: string | undefined): FreebuffCli;
+  pacer: Pacer;
+}
+
+/** Chats in the CLI and in the app are kept apart, so a chat's name says whose it is. */
+const CLI_CHAT = "cli:";
 
 interface Turn {
   id: string;
@@ -27,9 +44,10 @@ interface Turn {
 }
 
 /**
- * A CodeDen chat answered in the Freebuff app. Freebuff's rules want a person to start and send
- * every message, so a turn shows the message to copy, waits until someone sent it there, and then
- * shows the agent's work as it happens.
+ * A CodeDen chat answered by Freebuff. Its public rules want a person to send every message, so by
+ * default a turn shows the message to copy and waits until someone sent it in the app. A user with
+ * Freebuff's permission can turn on automatic sending: then CodeDen types it into Freebuff's own
+ * CLI, at a slow pace. Either way the agent's work shows here as it happens.
  */
 export class FreebuffSession implements ProviderSession {
   readonly events = new AsyncQueue<AgentEvent>();
@@ -42,9 +60,12 @@ export class FreebuffSession implements ProviderSession {
     private readonly opts: SessionOptions,
     private readonly root: string,
     private readonly timings: FreebuffTimings,
+    private readonly automatic?: FreebuffAutomatic,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
-    this.chat = opts.resumeToken;
+    const byCli = opts.resumeToken?.startsWith(CLI_CHAT) === true;
+    // A chat of the other kind can't be continued here; its work is still in the folder.
+    if (byCli === (automatic !== undefined)) this.chat = opts.resumeToken;
     this.events.push({ type: "thread.started", thread: { id: this.threadId } });
     if (this.chat) this.events.push({ type: "session.updated", resumeToken: this.chat });
   }
@@ -102,6 +123,7 @@ export class FreebuffSession implements ProviderSession {
     this.events.push({ type: "turn.started", ...at });
     this.item(turn, { id: randomUUID(), kind: "user_message", status: "completed", input });
     const task = `CodeDen task ${randomUUID().slice(0, 8)}`;
+    if (this.automatic) return await this.runCli(turn, this.message(input, task), task);
     this.item(turn, {
       id: randomUUID(),
       kind: "assistant_message",
@@ -109,10 +131,48 @@ export class FreebuffSession implements ProviderSession {
       text: handOver(this.message(input, task), this.opts.cwd, this.chat !== undefined),
     });
     try {
-      return await this.follow(turn, task);
+      return await this.follow(
+        turn,
+        new FreebuffTranscript(this.root, task, this.opts.cwd, Date.now()),
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { type: "turn.failed", ...at, error: { message, kind: "fatal" } };
+    }
+  }
+
+  /** Type the message into Freebuff's CLI and follow it there. */
+  private async runCli(turn: Turn, message: string, task: string): Promise<AgentEvent> {
+    const at = { threadId: this.threadId, turnId: turn.id };
+    const auto = this.automatic as FreebuffAutomatic;
+    const signal = turn.abort.signal;
+    const clear = await auto.pacer.take(signal, (ms) =>
+      this.notice(turn, "info", `Freebuff rests between messages. Sending in ${seconds(ms)}.`),
+    );
+    if (!clear) return { type: "turn.interrupted", ...at, reason: "user" };
+    const fail = (code: string, message: string): AgentEvent => ({
+      type: "turn.failed",
+      ...at,
+      error: { code, message, kind: "setup" },
+    });
+    let cli: FreebuffCli | undefined;
+    try {
+      const chat = new FreebuffCliChat(auto.root, task, this.opts.cwd, Date.now());
+      cli = auto.open(this.opts.cwd, this.chat?.slice(CLI_CHAT.length));
+      const sent = await cli.send(message, signal);
+      if (signal.aborted) return { type: "turn.interrupted", ...at, reason: "user" };
+      if (!sent)
+        return fail(
+          "freebuff_not_ready",
+          `Freebuff's CLI wasn't ready. It says: ${cli.lastLines()}`,
+        );
+      return await this.follow(turn, chat, cli);
+    } catch (error) {
+      return fail("freebuff_cli", error instanceof Error ? error.message : String(error));
+    } finally {
+      for (const ad of cli?.ads() ?? []) this.notice(turn, "info", `Ad from Freebuff: ${ad}`);
+      cli?.stop();
+      auto.pacer.rest();
     }
   }
 
@@ -123,7 +183,7 @@ export class FreebuffSession implements ProviderSession {
       `[${task}]`,
       ...(first
         ? [
-            `${this.opts.systemPrompt}\n\nYou run in the Freebuff app, so CodeDen's own tools named above are not available to you. Use git and gh instead, and end with a short report of what you did.`,
+            `${this.opts.systemPrompt}\n\nYou run in Freebuff, so CodeDen's own tools named above are not available to you. Use git and gh instead, and end with a short report of what you did.${this.automatic ? " Nobody can answer questions while you work: decide yourself instead of asking." : ""}`,
           ]
         : []),
       input.text,
@@ -131,20 +191,28 @@ export class FreebuffSession implements ProviderSession {
     ].join("\n\n");
   }
 
-  /** Wait for the message to be sent in Freebuff, then show the work until its turn ends. */
-  private async follow(turn: Turn, task: string): Promise<AgentEvent> {
+  /**
+   * Wait for the message to show up in Freebuff, then show the work until its turn ends. `cli` is
+   * set when CodeDen sent it: the message is there within moments then, or something is wrong.
+   */
+  private async follow(
+    turn: Turn,
+    transcript: { look(): FreebuffLook | undefined },
+    cli?: FreebuffCli,
+  ): Promise<AgentEvent> {
     const at = { threadId: this.threadId, turnId: turn.id };
     const started = Date.now();
-    const transcript = new FreebuffTranscript(this.root, task, this.opts.cwd, started);
     let found = false;
     let since = started;
     let problem: string | undefined;
     for (;;) {
       if (turn.abort.signal.aborted) {
-        if (found) this.notice(turn, "warning", "Stopped here only. Stop it in Freebuff too.");
+        if (found && !cli)
+          this.notice(turn, "warning", "Stopped here only. Stop it in Freebuff too.");
         return { type: "turn.interrupted", ...at, reason: "user" };
       }
-      let look: ReturnType<FreebuffTranscript["look"]>;
+      const gone = cli?.exited === true;
+      let look: FreebuffLook | undefined;
       try {
         look = transcript.look();
         problem = undefined;
@@ -156,7 +224,7 @@ export class FreebuffSession implements ProviderSession {
         since = Date.now();
         if (!found) {
           found = true;
-          this.started(turn, look.chat, look.folder);
+          this.started(turn, cli ? `${CLI_CHAT}${look.chat}` : look.chat, look.folder);
         }
         for (const { key, done, item } of look.steps)
           this.item(turn, { ...item, id: `${turn.id}:${key}` }, done);
@@ -172,11 +240,14 @@ export class FreebuffSession implements ProviderSession {
           };
         }
       }
-      if (Date.now() - since > (found ? this.timings.silenceMs : this.timings.sendMs)) {
+      const waitMs = cli ? this.timings.cliSendMs : this.timings.sendMs;
+      if (gone || Date.now() - since > (found ? this.timings.silenceMs : waitMs)) {
         const why = problem ? ` CodeDen couldn't read Freebuff's chats: ${problem}` : "";
         const message = found
-          ? `Freebuff went quiet. Look at its chat in the app.${why}`
-          : `Nobody sent this in Freebuff.${why}`;
+          ? `Freebuff ${gone ? "closed before it finished" : "went quiet"}.${cli ? "" : " Look at its chat in the app."}${why}`
+          : cli
+            ? `Freebuff didn't take the message. It says: ${cli.lastLines()}${why}`
+            : `Nobody sent this in Freebuff.${why}`;
         const kind = found ? "fatal" : "setup";
         return { type: "turn.failed", ...at, error: { code: "freebuff_quiet", message, kind } };
       }
@@ -206,21 +277,12 @@ function handOver(message: string, cwd: string, again: boolean): string {
   return `${where} The answer shows up here.\n\n${fence}text\n${message}\n${fence}`;
 }
 
+function seconds(ms: number): string {
+  return `${Math.ceil(ms / 1000)} seconds`;
+}
+
 function samePath(a: string, b: string): boolean {
   const norm = (p: string) =>
     process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p);
   return norm(a) === norm(b);
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((done) => {
-    const end = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", end);
-      done();
-    };
-    const timer = setTimeout(end, ms);
-    signal.addEventListener("abort", end);
-    if (signal.aborted) end();
-  });
 }

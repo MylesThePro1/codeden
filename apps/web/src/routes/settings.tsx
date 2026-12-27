@@ -212,6 +212,11 @@ const GROUPS: { label: string; sections: Section[] }[] = [
         icon: Zap,
         render: () => <HardwareSettings />,
       },
+    ],
+  },
+  {
+    label: "Build tools",
+    sections: [
       {
         id: "minecraft",
         labelKey: "settings.section.minecraft",

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,9 +9,10 @@ import {
   type SessionOptions,
 } from "@codeden/contracts";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
+import { AUTOMATIC_SEND_ENV, AUTOMATIC_SEND_PACE, Pacer } from "../util/pacer";
 import { CapyApiError, CapyClient, type CapyDock, CapyUnauthorizedError } from "./client";
-import { capyModels } from "./models";
-import { CapySession } from "./session";
+import { capyHandSentModel, capyModels } from "./models";
+import { CAPY_TIMINGS, CapySession } from "./session";
 
 export const CAPY_DISPLAY_NAME = "Capy";
 
@@ -49,6 +50,8 @@ export interface CapyAdapterOptions {
 export class CapyAdapter implements ProviderAdapter {
   readonly id = CAPY_PROVIDER_ID;
   readonly displayName = CAPY_DISPLAY_NAME;
+
+  private readonly pacer = new Pacer(AUTOMATIC_SEND_PACE);
 
   constructor(private readonly options: CapyAdapterOptions = {}) {}
 
@@ -93,16 +96,24 @@ export class CapyAdapter implements ProviderAdapter {
       ...(this.options.baseUrl ? { baseUrl: this.options.baseUrl } : {}),
       ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
     });
-    // A resumed thread keeps its computer; only a new one has to be placed on this one.
-    const deviceId = opts.resumeToken ? "" : await this.thisComputer(client);
-    return new CapySession(opts, client, deviceId);
+    const device = () => this.thisComputer(client);
+    // A resumed thread keeps its computer, and a person picks it for the ones they send.
+    if (!opts.resumeToken && !capyHandSentModel(opts.model)) await device();
+    const automatic = opts.env?.[AUTOMATIC_SEND_ENV] === "1" ? this.pacer : undefined;
+    return new CapySession(opts, client, device, CAPY_TIMINGS, automatic);
   }
 
   /**
-   * This computer's id among the ones paired with Capy, found by name. Never another one: work
-   * must not start on a computer the user didn't choose.
+   * This computer's id in Capy: what its helper wrote down when it was paired, else found by name
+   * among the organization's computers, which is all the API lists. Never another one: work must
+   * not start on a computer the user didn't choose.
    */
   private async thisComputer(client: CapyClient): Promise<string> {
+    const own = this.ownDock();
+    if (own) {
+      if (own.running) return own.deviceId;
+      throw offline();
+    }
     const name = this.options.computerName ?? hostname();
     const paired = await client.listDocks().catch((error: unknown) => {
       throw pairingError(error);
@@ -110,17 +121,45 @@ export class CapyAdapter implements ProviderAdapter {
     const mine = paired.filter((d) => d.name.trim().toLowerCase() === name.trim().toLowerCase());
     const dock = mine.find((d) => d.online) ?? mine[0];
     if (!dock) throw notPaired(name, paired);
-    if (!dock.online)
-      throw new ProviderSessionError(
-        "device_offline",
-        "Capy's helper isn't running on this computer. Run `capy dock` and try again.",
-        "setup",
-      );
+    if (!dock.online) throw offline();
     return dock.id;
+  }
+
+  /** What `capy dock` says about itself; its file outlives it, so its process is asked too. */
+  private ownDock(): { deviceId: string; running: boolean } | null {
+    let status: { deviceId?: unknown; pid?: unknown; state?: unknown } | null;
+    try {
+      status = JSON.parse(readFileSync(join(this.home(), "dock", "status.json"), "utf8"));
+    } catch {
+      return null;
+    }
+    if (typeof status?.deviceId !== "string") return null;
+    return {
+      deviceId: status.deviceId,
+      running: status.state === "connected" && isAlive(status.pid),
+    };
   }
 
   private home(): string {
     return this.options.home ?? join(homedir(), ".capy");
+  }
+}
+
+function offline(): ProviderSessionError {
+  return new ProviderSessionError(
+    "device_offline",
+    "Capy's helper isn't running on this computer. Run `capy dock` and try again.",
+    "setup",
+  );
+}
+
+function isAlive(pid: unknown): boolean {
+  if (typeof pid !== "number") return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 

@@ -341,7 +341,7 @@ export class SharedTurnLimit {
     const automatic = this.deps.settings.get().sessions.maxActiveTurns === "auto";
     const max = this.serviceMax(session);
     const full = max !== undefined && !this.serviceHasRoom(session, this.holders());
-    const name = serviceOf(session)?.startsWith(FREECODE) ? "freecode chat" : "Freepi turn";
+    const name = SERVICE_NAMES[serviceOf(session) ?? ""] ?? "freecode chat";
     const reason = full
       ? `Waiting for a free ${name} (${max} at a time). Other agents can go first.`
       : `Waiting for a turn slot (${limit} at a time${automatic ? ", Automatic" : ""}): ` +
@@ -389,10 +389,17 @@ type Holders = Map<string, { projectId: string | null; service: string | null }>
 
 const FREECODE = "freecode:";
 
+const SERVICE_NAMES: Readonly<Record<string, string>> = {
+  freepi: "Freepi turn",
+  freebuff: "Freebuff turn",
+  capy: "Capy turn",
+};
+
 /** The service with a turn limit of its own that runs this session's model, if any. */
 function serviceOf(session: Pick<Session, "provider" | "model">): string | null {
   // Each freecode chat listens for one model, so each model has its own limit.
   if (session.provider === "freecode") return `${FREECODE}${session.model ?? ""}`;
+  if (session.provider in SERVICE_TURN_LIMITS) return session.provider;
   const service = session.model ? subProviderOf(session.model) : null;
   return service && service in SERVICE_TURN_LIMITS ? service : null;
 }

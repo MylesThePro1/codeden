@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useMinecraftToolchain, useRefreshMinecraftToolchain } from "@/lib/queries";
-import { SettingRow, SettingsSection } from "./settings-ui";
+import { SettingRow, SettingsSection, sentence } from "./settings-ui";
 
 const STATE_LABEL: Record<MinecraftToolchainReport["minecraftBuild"], string> = {
   "gradle-jdk25": "Gradle + Java 25",
@@ -27,13 +27,13 @@ function Chip({ children }: { children: ReactNode }) {
 
 /** One project's report: the verdict, what each probe saw, and every named reason. */
 function ReportRow({ report }: { report: MinecraftToolchainReport }) {
-  const java = report.java?.major ? `Java ${report.java.major}` : "no Java";
+  const java = report.java?.major ? `Java ${report.java.major}` : "No Java";
   const gradle = report.gradle.wrapper
     ? `Gradle wrapper${report.gradle.version ? ` ${report.gradle.version}` : ""}`
-    : "no Gradle wrapper";
+    : "No Gradle wrapper";
   const server = report.serverDir
-    ? `${report.serverDir.markers.length} server marker${report.serverDir.markers.length === 1 ? "" : "s"}, ${report.serverDir.plugins.length} known plugin${report.serverDir.plugins.length === 1 ? "" : "s"}`
-    : "no server dir";
+    ? `${report.serverDir.markers.length} server file${report.serverDir.markers.length === 1 ? "" : "s"}, ${report.serverDir.plugins.length} known plugin${report.serverDir.plugins.length === 1 ? "" : "s"}`
+    : "No server folder";
   return (
     <SettingRow
       stacked
@@ -53,18 +53,15 @@ function ReportRow({ report }: { report: MinecraftToolchainReport }) {
         <Chip>
           {report.pluginYml
             ? `api-version ${report.pluginYml.apiVersion ?? "legacy"}`
-            : "no plugin.yml"}
+            : "No plugin.yml"}
         </Chip>
         <Chip>{server}</Chip>
-        <Chip>{report.docker.installed ? "Docker" : "no Docker"}</Chip>
+        <Chip>{report.docker.installed ? "Docker" : "No Docker"}</Chip>
       </div>
       {report.reasons.length > 0 && (
         <ul className="mt-2 space-y-1 text-2xs text-muted-foreground">
           {report.reasons.map((reason) => (
-            <li key={`${reason.code}:${reason.detail}`}>
-              <span className="font-mono text-[10px] text-foreground/70">{reason.code}</span>{" "}
-              {reason.detail}
-            </li>
+            <li key={`${reason.code}:${reason.detail}`}>{sentence(reason.detail)}</li>
           ))}
         </ul>
       )}
@@ -83,13 +80,13 @@ export function MinecraftToolchainSettings() {
   const reports = data?.reports ?? [];
   return (
     <SettingsSection
-      title="Minecraft toolchain"
-      description="Detected locally, with bounded probes. Nothing is installed or launched."
+      title="Minecraft"
+      description="Java, Gradle, server files and Docker, checked for each project."
       hint="CodeDen runs `java -version`, reads the Gradle wrapper, plugin.yml, server markers and `docker --version` once per project folder, and caches the answer until you refresh. It never downloads a server jar, installs a JDK or starts a server. Paper 26.1+ needs Java 25; the full setup guide (Paper/Purpur/Velocity, plugin stack, config hierarchy, JVM flags, profiling, deploy, resource packs, security) is docs/minecraft-toolchain.md."
     >
       {isLoading ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground" role="status">
-          Checking the toolchain…
+          Checking…
         </div>
       ) : error ? (
         <div className="px-4 py-3.5 text-2xs text-destructive">
@@ -97,14 +94,14 @@ export function MinecraftToolchainSettings() {
         </div>
       ) : reports.length === 0 ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground">
-          Add a project to detect its Minecraft toolchain.
+          Add a project to check its tools.
         </div>
       ) : (
         reports.map((report) => <ReportRow key={report.projectId} report={report} />)
       )}
       <SettingRow
         label="Check again"
-        help="Re-runs the probes instead of using the cache. Install a JDK (adoptium.net or your package manager) or commit a Gradle wrapper, then refresh."
+        help="Look again after you install Java or add a Gradle wrapper."
       >
         <Button
           size="sm"

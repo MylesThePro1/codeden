@@ -40,6 +40,7 @@ if (args[0] === "--version") {
 }
 if (args[0] === "--help") {
   if (env.FAKE_PI_SLOW_HELP === "1") await new Promise((r) => setTimeout(r, 60_000));
+  if (process.env.FAKE_PI_SILENT_HELP) process.exit(1);
   if (env.FAKE_PI_OLD_HELP === "1") {
     console.log("Usage: pi [options] [messages...]\n  -p, --print  run once\n  -h, --help   show this help");
     process.exit(0);

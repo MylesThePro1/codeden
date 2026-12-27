@@ -17,7 +17,7 @@ export function GroupSharingSettings() {
   return (
     <SettingsSection
       title="Project group sharing"
-      description="Take part in a group's shared skills and memory — on by default, per project."
+      description="Which projects use their group's shared skills and memory."
       hint="A group shares only after you turn sharing on for it on the Control page. Opting a project out here leaves its group, together view and cross-project changes as they are; sessions opened from now on get nothing from that store. The model data use setting above still applies to every shared entry, checked when a session reads it."
     >
       {projects === undefined ? (

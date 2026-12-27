@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useLinuxToolchain, useRefreshLinuxToolchain } from "@/lib/queries";
-import { SettingRow, SettingsSection } from "./settings-ui";
+import { SettingRow, SettingsSection, sentence } from "./settings-ui";
 
 const STATE_LABEL: Record<LinuxToolchainReport["linuxPipeline"], string> = {
   ready: "Ready",
@@ -57,11 +57,11 @@ function ReportRow({ report }: { report: LinuxToolchainReport }) {
       }
     >
       <div className="flex flex-wrap gap-1.5">
-        <Chip>{report.packageManager.command ?? "no package manager"}</Chip>
+        <Chip>{report.packageManager.command ?? "No package manager"}</Chip>
         {report.projectMarkers.map((marker) => (
           <Chip key={marker}>{marker}</Chip>
         ))}
-        {ok > 0 && <Chip className="text-status-done">{ok} tools ok</Chip>}
+        {ok > 0 && <Chip className="text-status-done">{ok} tools found</Chip>}
         {attention.map((probe) => (
           <Chip key={probe.id} className={PROBE_CLASS[probe.state]}>
             {probe.id}: {probe.state}
@@ -71,10 +71,7 @@ function ReportRow({ report }: { report: LinuxToolchainReport }) {
       {report.reasons.length > 0 && (
         <ul className="mt-2 space-y-1 text-2xs text-muted-foreground">
           {report.reasons.map((reason) => (
-            <li key={`${reason.code}:${reason.detail}`}>
-              <span className="font-mono text-[10px] text-foreground/70">{reason.code}</span>{" "}
-              {reason.detail}
-            </li>
+            <li key={`${reason.code}:${reason.detail}`}>{sentence(reason.detail)}</li>
           ))}
         </ul>
       )}
@@ -93,13 +90,13 @@ export function LinuxToolchainSettings() {
   const reports = data?.reports ?? [];
   return (
     <SettingsSection
-      title="Linux toolchain"
-      description="Detected locally, with bounded probes. Nothing is installed, downloaded or started."
+      title="Linux"
+      description="Your distribution, package manager and build tools, checked for each project."
       hint="CodeDen reads /etc/os-release, asks each tool for its version once per project folder and caches the answer until you refresh. It never runs an installer, adds a repository or starts a service. The full guide (distro matrix, packaging, verify gates, GUI toolkits, eBPF, io_uring, Landlock, TUI, Wayland/X11) is docs/linux-toolchain.md."
     >
       {isLoading ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground" role="status">
-          Checking the toolchain…
+          Checking…
         </div>
       ) : error ? (
         <div className="px-4 py-3.5 text-2xs text-destructive">
@@ -107,15 +104,12 @@ export function LinuxToolchainSettings() {
         </div>
       ) : reports.length === 0 ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground">
-          Add a project to detect its Linux toolchain.
+          Add a project to check its tools.
         </div>
       ) : (
         reports.map((report) => <ReportRow key={report.projectId} report={report} />)
       )}
-      <SettingRow
-        label="Check again"
-        help="Re-runs the probes instead of using the cache. Install a missing tool with your distro's package manager, then refresh."
-      >
+      <SettingRow label="Check again" help="Look again after you install a tool.">
         <Button
           size="sm"
           variant="outline"

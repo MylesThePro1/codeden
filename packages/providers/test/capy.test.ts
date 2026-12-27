@@ -1,7 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentEvent } from "@codeden/contracts";
 import { SessionOptions, UserInput } from "@codeden/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CapyAdapter } from "../src/capy/adapter";
 import {
   CapyClient,
@@ -9,8 +12,9 @@ import {
   CapyRateLimitError,
   CapyUnauthorizedError,
 } from "../src/capy/client";
-import { capyModelsFromList } from "../src/capy/models";
+import { capyModels, capyModelsFromList } from "../src/capy/models";
 import { CapySession } from "../src/capy/session";
+import { Pacer } from "../src/util/pacer";
 
 // ---------------------------------------------------------------------------
 // A fake Capy server: records the requests and their bodies, never the real API.
@@ -148,13 +152,12 @@ describe("Capy client", () => {
       message: "hi",
       modelId: "particle/particle-1",
       deviceId: "dev-1",
-      workspaceRoot: "/tmp/w",
     });
     expect(thread.id).toBe("th-1");
     expect(f.bodies["POST /api/v1/threads"]).toMatchObject({
       message: "hi",
       model: { modelId: "particle/particle-1" },
-      device: { deviceId: "dev-1", workspace: { kind: "linked", root: "/tmp/w" } },
+      device: { deviceId: "dev-1", workspace: { kind: "worktree" } },
     });
   });
 
@@ -212,7 +215,7 @@ describe("Capy client", () => {
     servers.push(f);
     const client = new CapyClient({ token: "tok", baseUrl: f.url });
     const err = await client
-      .createThread({ message: "hi", modelId: "ad-1", deviceId: "dev-1", workspaceRoot: "/tmp" })
+      .createThread({ message: "hi", modelId: "ad-1", deviceId: "dev-1" })
       .then(
         () => null,
         (e) => e,
@@ -248,8 +251,8 @@ const open = (url: string, extra: Partial<SessionOptions> = {}) =>
   new CapySession(
     { ...sessionOptions(), ...extra },
     new CapyClient({ token: "tok", baseUrl: url }),
-    "dev-1",
-    { reconnectMs: 10, silenceMs: 5_000 },
+    async () => "dev-1",
+    { reconnectMs: 10, silenceMs: 5_000, pollMs: 10, sendMs: 5_000 },
   );
 const message = (id: string, data: Record<string, unknown>) =>
   `id: ${id}\n${frame("transcript", { id, ...data })}`;
@@ -281,7 +284,7 @@ describe("Capy session", () => {
     expect(session.resumeToken()).toBe("th-1");
     expect(posted[0]?.body).toMatchObject({
       message: expect.stringMatching(/^Be careful\.[\s\S]*hello$/),
-      device: { deviceId: "dev-1", workspace: { kind: "linked", root: "/tmp/capy" } },
+      device: { deviceId: "dev-1", workspace: { kind: "worktree" } },
     });
   });
 
@@ -351,7 +354,153 @@ describe("Capy session", () => {
   });
 });
 
+describe("Capy's free models, sent by a person in Capy", () => {
+  const model = "zai/glm-5.3-flash-ads";
+
+  /** Capy with the threads the "person" makes; the test never sees a request that writes. */
+  async function capyApp(model: Partial<SessionOptions>) {
+    const threads: Record<string, { source: string; id: string; text: string }[]> = {
+      old: [{ id: "o1", source: "user", text: "something else" }],
+    };
+    const streams: ServerResponse[] = [];
+    const f = await fake((req, res) => {
+      const [path = ""] = (req.url ?? "").split("?");
+      if (path === "/api/v1/threads" && req.method === "GET")
+        return json(res, 200, { items: Object.keys(threads).map((id) => ({ id })), cursor: null });
+      const id = path.split("/")[4] ?? "";
+      if (path.endsWith("/messages")) return json(res, 200, { items: threads[id], cursor: null });
+      if (path.endsWith("/stream")) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.flushHeaders();
+        streams.push(res);
+        return;
+      }
+      json(res, 500, {});
+    });
+    servers.push(f);
+    return { f, threads, streams, session: open(f.url, model) };
+  }
+  /** What the turn asks the person to send. */
+  async function toSend(session: CapySession, seen: AgentEvent[]) {
+    const events = session.events[Symbol.asyncIterator]();
+    for (;;) {
+      // Not a `for await`: leaving one would close the session's events.
+      const { value: e, done } = await events.next();
+      if (done) throw new Error("nothing to send");
+      seen.push(e);
+      const said = texts([e])[0];
+      if (said) return { said, message: /```text\n([\s\S]*)\n```/.exec(said)?.[1] ?? "" };
+    }
+  }
+
+  it("shows what to send, finds the thread and shows its answer without writing to Capy", async () => {
+    const { f, threads, streams, session } = await capyApp({ model, systemPrompt: "Be careful." });
+    await session.send(go);
+    const seen: AgentEvent[] = [];
+    const { said, message: sent } = await toSend(session, seen);
+    expect(said).toContain("GLM-5.3-Flash (free with ads)");
+    expect(said).toContain(`https://capy.ai/new?prompt=${encodeURIComponent(sent)}`);
+    expect(sent).toMatch(/Be careful\.[\s\S]*hello$/);
+
+    threads.mine = [{ id: "u1", source: "user", text: sent }];
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    const rest = collectTurn(session);
+    streams[0]?.write(message("u1", { source: "user", text: sent }));
+    streams[0]?.write(message("a1", { source: "assistant", text: "Done." }));
+    streams[0]?.write(frame("run", { phase: "end" }));
+    const events = await rest;
+    expect(texts(events)).toEqual(["Done."]);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(session.resumeToken()).toBe("mine");
+    expect(f.requests.every((r) => r.startsWith("GET "))).toBe(true);
+  });
+
+  it("shows an answer that was finished before the thread was found, and no older one", async () => {
+    const { threads, streams, session } = await capyApp({ model, resumeToken: "mine" });
+    threads.mine = [{ id: "a0", source: "assistant", text: "Earlier." }];
+    await session.send(go);
+    const { said, message: sent } = await toSend(session, []);
+    expect(said).toContain("same Capy thread");
+    threads.mine.push(
+      { id: "u1", source: "user", text: sent },
+      { id: "a1", source: "assistant", text: "Quick." },
+    );
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.write(frame("status", { threadId: "mine", status: "idle" }));
+    const events = await collectTurn(session);
+    expect(texts(events)).toEqual(["Quick."]);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("sends by itself with permission, and hands over when Capy refuses the model", async () => {
+    let refuse = false;
+    const f = await fake((req, res) => {
+      if (req.method === "POST" && req.url === "/api/v1/threads")
+        return refuse
+          ? json(res, 400, { _tag: "ModelSelection.Rejected", message: "Start it from the app" })
+          : json(res, 200, { id: "th-9", status: "idle" });
+      if (req.url?.includes("/stream")) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          message("a1", { source: "assistant", text: "Done." }) + frame("run", { phase: "end" }),
+        );
+        return;
+      }
+      json(res, 200, { items: [], cursor: null });
+    });
+    servers.push(f);
+    const start = async () => {
+      const s = new CapySession(
+        { ...sessionOptions(), model },
+        new CapyClient({ token: "tok", baseUrl: f.url }),
+        async () => "dev-1",
+        { reconnectMs: 10, silenceMs: 5_000, pollMs: 10, sendMs: 50 },
+        new Pacer({ minMs: 0, maxMs: 0 }),
+      );
+      await s.send(go);
+      return await collectTurn(s);
+    };
+    expect(texts(await start())).toEqual(["Done."]);
+    refuse = true;
+    const events = await start();
+    expect(texts(events)[0]).toContain("then press send");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        item: expect.objectContaining({
+          message: expect.stringContaining("Start it from the app"),
+        }),
+      }),
+    );
+  });
+
+  it("stops waiting when the user stops the turn", async () => {
+    const { session } = await capyApp({ model });
+    await session.send(go);
+    await session.interrupt();
+    expect((await collectTurn(session)).at(-1)).toMatchObject({ type: "turn.interrupted" });
+  });
+
+  it("says in the model's name that ads pay for it", () => {
+    const byHand = capyModels().filter((m) => m.id.endsWith("-ads"));
+    expect(byHand).toHaveLength(2);
+    for (const m of byHand) expect(m.label).toContain("free with ads");
+  });
+});
+
 describe("Capy adapter", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "capy-home-"));
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  function paired(pid: number) {
+    mkdirSync(join(home, "dock"));
+    writeFileSync(
+      join(home, "dock", "status.json"),
+      JSON.stringify({ deviceId: "device_me", state: "connected", pid }),
+    );
+  }
   const dock = (id: string, name: string, online = true) => ({ id, name, online, available: true });
 
   async function open(docks: unknown, status = 200, resumeToken?: string) {
@@ -359,7 +508,7 @@ describe("Capy adapter", () => {
       req.url === "/api/v1/docks" ? json(res, status, docks) : json(res, 200, { id: "t1" }),
     );
     servers.push(server);
-    const adapter = new CapyAdapter({ baseUrl: server.url, computerName: "My-PC" });
+    const adapter = new CapyAdapter({ home, baseUrl: server.url, computerName: "My-PC" });
     const session = adapter.openSession({
       ...sessionOptions(),
       env: { CAPY_API_KEY: "test-token" },
@@ -378,6 +527,7 @@ describe("Capy adapter", () => {
     });
     servers.push(server);
     const session = await new CapyAdapter({
+      home,
       baseUrl: server.url,
       computerName: "My-PC",
     }).openSession({ ...sessionOptions(), env: { CAPY_API_KEY: "test-token" } });
@@ -385,6 +535,20 @@ describe("Capy adapter", () => {
     await collectTurn(session as CapySession);
     expect(JSON.parse(bodies[0] ?? "{}").device.deviceId).toBe("mine");
     await session.close();
+  });
+
+  it("uses the personal dock paired on this computer, which Capy's list leaves out", async () => {
+    paired(process.pid);
+    const { server, session } = await open({ docks: [] });
+    const opened = await session;
+    expect(server.requests).toEqual([]);
+    await opened.close();
+  });
+
+  it("says when the paired dock has stopped, though its file still says connected", async () => {
+    paired(2 ** 30);
+    const { session } = await open({ docks: [dock("mine", "My-PC")] });
+    await expect(session).rejects.toMatchObject({ code: "device_offline" });
   });
 
   it("never picks another computer", async () => {

@@ -13,6 +13,7 @@ import { GrokAdapter } from "./grok/adapter";
 import { KiroAdapter } from "./kiro/adapter";
 import { OpenCodeAdapter } from "./opencode/adapter";
 import { PiAdapter } from "./pi/adapter";
+import type { PtyModule } from "./util/pty";
 
 /** The set of adapters a runner has loaded, keyed by id. */
 export class ProviderRegistry {
@@ -141,7 +142,7 @@ export class ProviderRegistry {
 }
 
 /** Fresh instances of the built-in real providers (Claude Code, Codex, OpenCode, Cursor, Antigravity CLI, fx, Kiro CLI, Pi, Grok Build, freecode, DeepAI Code, Freebuff). */
-export function builtinProviders(): ProviderAdapter[] {
+export function builtinProviders(deps: { pty?: () => PtyModule | null } = {}): ProviderAdapter[] {
   return [
     new ClaudeAdapter(),
     new CodexAdapter(),
@@ -155,7 +156,7 @@ export function builtinProviders(): ProviderAdapter[] {
     new GrokAdapter(),
     new FreecodeAdapter(),
     new DeepaiAdapter(),
-    new FreebuffAdapter(),
+    new FreebuffAdapter(deps.pty ? { pty: deps.pty } : {}),
   ];
 }
 

@@ -181,16 +181,20 @@ export async function detectPi(opts: PiDetectOptions = {}): Promise<ProviderStat
     executablePath: exe.kind === "node-script" ? exe.script : exe.path,
   };
   const help = await runCommand(exe, ["--help"], { timeoutMs });
-  if (help.timedOut || help.error) {
-    const why =
-      help.error?.message ?? `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`;
+  const helpText = `${help.stdout}\n${help.stderr}`;
+  // On an overloaded computer it can be cut off before it prints anything.
+  const silent = help.code !== 0 && helpText.trim() === "";
+  if (help.timedOut || help.error || silent) {
+    const why = silent
+      ? "it ended without an answer"
+      : (help.error?.message ??
+        `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`);
     issues.push({
       code: "detect_failed",
       message: `Pi could not be checked (${why}). It may be busy; CodeDen checks again.`,
     });
     return { ...found, incomplete: true, issues };
   }
-  const helpText = `${help.stdout}\n${help.stderr}`;
   if (help.code !== 0 || !/--mode\b/.test(helpText) || !/--extension\b/.test(helpText)) {
     issues.push({
       code: "version_unsupported",

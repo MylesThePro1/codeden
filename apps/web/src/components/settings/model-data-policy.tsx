@@ -16,7 +16,7 @@ export function ModelDataPolicySettings() {
   return (
     <SettingsSection
       title="Model data use"
-      description="Allow open/free models on private projects — off by default."
+      description="Which private projects may use free models that can train on what they are sent."
       hint="Warning: some models may train on the prompts and code they are given. The model picker labels each model may train, no training, or unknown (unstated); unknown is shown as unknown and is not blocked. With this off — the default, since CodeDen does not store whether a repository is public — a session cannot start or switch to a model that may train, the picker marks it blocked, and automatic provider and model switching (factory, failover) skips it. Turn it on only for a project whose data you are happy to let those models' providers use for training: a session that runs on such a model is then recorded on the session and logged on the server (project, model and provider only)."
     >
       {projects === undefined ? (
@@ -34,8 +34,8 @@ export function ModelDataPolicySettings() {
             label={project.name}
             help={
               project.blockTrainingModels
-                ? "Open/free models are blocked. Their providers may train on what they are sent, so sessions here cannot run on them."
-                : "Warning: open/free models may run here, and their providers may use what they are sent for training. Such runs are recorded on the session and logged."
+                ? "Free models that may train on your code are blocked."
+                : "Allowed. Providers may train on what these models are sent."
             }
           >
             <Switch

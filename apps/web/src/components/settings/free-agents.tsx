@@ -47,6 +47,8 @@ interface FreeAgent {
   name: string;
   /** The provider that runs it. */
   provider: string;
+  /** Another provider that can run the same service, used when it has the service's models. */
+  alsoOn?: string;
   /** It is one service inside that provider: its models start with `<service>/`. */
   service?: string;
   connect: string;
@@ -56,8 +58,8 @@ interface FreeAgent {
   note?: string;
   /** It runs one turn in each chat left open in its app. */
   perChat?: boolean;
-  /** Shown instead of how many turns it runs at once. */
-  parallel?: string;
+  /** Its public terms want a person to send; the user may turn on automatic sending. */
+  bySelf?: string;
   /** Usage counts it on its own. */
   usage?: boolean;
   /** Text a button copies for the user to send in the agent's own app (freecode: its start message). */
@@ -69,8 +71,7 @@ const AGENTS: readonly FreeAgent[] = [
     id: "freecode",
     name: "freecode",
     provider: "freecode",
-    connect:
-      "Send this once in a freecode chat with Full access. It then sleeps until CodeDen has work for it.",
+    connect: "Open a freecode chat with Full access and send this prompt once.",
     perChat: true,
     usage: true,
     copyPrompt: freecodeStartPrompt(FREECODE_DEFAULT_MODEL),
@@ -80,7 +81,7 @@ const AGENTS: readonly FreeAgent[] = [
     name: "Freepi",
     provider: PI_PROVIDER_ID,
     service: FREEPI_SUBPROVIDER,
-    connect: "Add Freepi to Pi's models.json with your Freepi key.",
+    connect: "Add your Freepi key to Pi.",
     usage: true,
   },
   {
@@ -94,8 +95,9 @@ const AGENTS: readonly FreeAgent[] = [
     id: "freebuff",
     name: "Freebuff",
     provider: FREEBUFF_PROVIDER_ID,
-    connect: "Install the Freebuff app and sign in.",
-    parallel: "You send each message in Freebuff; CodeDen shows the answer",
+    connect: "Install Freebuff and sign in.",
+    bySelf:
+      "Off: you send each message in the Freebuff app. On: CodeDen sends it through Freebuff's CLI, with 1–2 minutes between messages. Freebuff's terms only allow this with its written permission.",
     usage: true,
   },
   {
@@ -109,23 +111,25 @@ const AGENTS: readonly FreeAgent[] = [
     id: "opencode-go",
     name: "OpenCode Go",
     provider: OPENCODE_PROVIDER_ID,
+    alsoOn: PI_PROVIDER_ID,
     service: "opencode-go",
-    connect: "Run opencode auth login and choose OpenCode Go.",
+    connect: "Run opencode auth login and choose OpenCode Go, or add it to Pi.",
   },
   {
     id: "kilo",
     name: "Kilo",
     provider: PI_PROVIDER_ID,
     service: "kilo",
-    connect: "Add Kilo to Pi's models.json with your Kilo key.",
+    connect: "Add your Kilo key to Pi.",
   },
   {
     id: "capy",
     name: "Capy",
     provider: "capy",
-    connect:
-      "Run `capy dock` and give this computer its own host name, link your projects folder, then save your Capy API token here.",
+    connect: "Save your Capy API token, then run capy dock on this computer.",
     tokenSecret: "capy.apiKey",
+    bySelf:
+      "Particle-1 always runs by itself. GLM and DeepSeek are paid for by ads in Capy's own app. Off: you send those there. On: CodeDen tries to send them, which works once Capy has allowed your account.",
     note: "Capy's free plan may not cover commercial work. Ask Capy before using it for a business.",
   },
 ];
@@ -142,6 +146,18 @@ function freeAgentModels(
   );
 }
 
+/** The agent on the provider that has its models: its own, or else the other one it runs on. */
+function placed(agent: FreeAgent, providers: readonly ProviderInfo[]): FreeAgent {
+  const has = (id: string) =>
+    freeAgentModels(
+      agent,
+      providers.find((p) => p.id === id),
+    ).some((m) => !m.unavailable);
+  return agent.alsoOn && !has(agent.provider) && has(agent.alsoOn)
+    ? { ...agent, provider: agent.alsoOn }
+    : agent;
+}
+
 /** Whether new work may use the agent, by the user's switches. */
 function isOn(
   agent: FreeAgent,
@@ -154,14 +170,13 @@ function isOn(
 }
 
 function parallelText(agent: FreeAgent, models: readonly ModelInfo[]): string {
-  if (agent.parallel) return agent.parallel;
   const limit = SERVICE_TURN_LIMITS[agent.id];
-  if (limit) return `${limit} at once`;
+  if (limit) return `Up to ${limit} at once`;
   if (agent.perChat) {
     const chats = models.reduce((n, m) => n + (m.parallelTurns ?? 0), 0);
-    return `One per open chat, ${chats} open now`;
+    return `${chats} ${chats === 1 ? "chat" : "chats"} open`;
   }
-  return "No limit of its own";
+  return "No set limit";
 }
 
 /** A short button that copies text to the clipboard and confirms with a tick. */
@@ -244,14 +259,35 @@ function FreeAgentRow({
         {agent.tokenSecret && (
           <SecretField secret={agent.tokenSecret} label={`${agent.name} API token`} />
         )}
-        {agent.note && <p>{agent.note}</p>}
         {providerOff && agent.service && (
           <p>{provider?.displayName ?? agent.provider} is off in Providers.</p>
         )}
         <p>
           {parallelText(agent, models)}
-          {today && ` · Today: ${today.turns} turns, ${tokens(today.tokens)} tokens`}
+          {today !== null &&
+            today.turns > 0 &&
+            ` · ${today.turns} turns and ${tokens(today.tokens)} tokens today`}
+          {agent.note && <InfoHint label={`About ${agent.name}`}>{agent.note}</InfoHint>}
         </p>
+        {agent.bySelf && (
+          <div className="flex items-center gap-2">
+            <Switch
+              checked={settings.providers.automaticSend.includes(agent.provider)}
+              aria-label={`Send to ${agent.name} automatically`}
+              onCheckedChange={(next) =>
+                update({
+                  providers: {
+                    automaticSend: next
+                      ? [...settings.providers.automaticSend, agent.provider]
+                      : settings.providers.automaticSend.filter((id) => id !== agent.provider),
+                  },
+                })
+              }
+            />
+            <span>Send automatically</span>
+            <InfoHint label="Send automatically">{agent.bySelf}</InfoHint>
+          </div>
+        )}
         {models.length > 0 && (
           <details>
             <summary className="w-fit cursor-pointer hover:text-foreground">
@@ -300,17 +336,18 @@ export function FreeAgentsSettings() {
     <>
       <SettingsSection
         title="Free agents"
-        description="Every free coding agent CodeDen can use, and whether it is connected."
-        hint="Turning one off stops all new work on it: your own sessions, role defaults, fallbacks and the factory. Sessions already working on it can finish. Freepi and Kilo are only used where you choose one of their models."
+        description="Coding agents you can use at no cost."
+        hint="Turning one off stops new work on it. Sessions already running can finish. Freepi, Kilo, Freebuff and Capy are only used where you choose one of their models."
       >
         {stopped && (
           <p role="status" className="px-4 py-3 text-xs text-status-waiting">
-            {AGENTS.some((a) => isOn(a, off))
+            {AGENTS.some((a) => isOn(placed(a, providers), off))
               ? "Nothing that is on can be picked automatically. New sessions wait unless you choose a model for them."
               : "Every free agent is off. New sessions wait until you turn one on."}
           </p>
         )}
-        {AGENTS.map((agent) => {
+        {AGENTS.map((listed) => {
+          const agent = placed(listed, providers);
           const spent = usage.data?.series.provider.find((s) => s.key === agent.id);
           return (
             <FreeAgentRow
@@ -371,8 +408,8 @@ function FreebuffChats() {
 
   return (
     <SettingsSection
-      title="Freebuff chats"
-      description="Chats read from Freebuff's local database. CodeDen never controls Freebuff."
+      title="Freebuff app chats"
+      description="Your recent chats from the Freebuff desktop app, and tasks to hand to it."
     >
       <div className="px-4 py-3 text-xs text-muted-foreground space-y-2">
         <div className="flex items-center gap-2">
@@ -385,13 +422,12 @@ function FreebuffChats() {
             onClick={() => void copyWithFeedback(sentence, "Copied.").then((ok) => setCopied(ok))}
           >
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-            Copy sentence
+            Copy start message
           </Button>
-          <span>{sentence}</span>
         </div>
         {isPending && <p>Reading…</p>}
         {!isPending && (!data?.projects || data.projects.length === 0) && (
-          <p>No Freebuff database found.</p>
+          <p>No Freebuff chats on this computer yet.</p>
         )}
         {data?.projects?.map((p) => (
           <div key={p.name} className="space-y-1">
@@ -426,7 +462,7 @@ function FreebuffChats() {
           </div>
         )}
         <div className="space-y-2 pt-2">
-          <div className="font-medium text-foreground">Write a Freebuff task file</div>
+          <div className="font-medium text-foreground">New task</div>
           <Select value={project} onValueChange={(value) => setProject(value ?? "")}>
             <SelectTrigger aria-label="Project" className="w-full">
               <SelectValue placeholder="Project" />
@@ -446,7 +482,7 @@ function FreebuffChats() {
             onClick={() => writeTask.mutate()}
             disabled={!project || !title || !goal}
           >
-            Write
+            Save task
           </Button>
           {writeResult && <p role="status">{writeResult}</p>}
           {writeTask.error && (

@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useAndroidToolchain, useRefreshAndroidToolchain } from "@/lib/queries";
-import { SettingRow, SettingsSection } from "./settings-ui";
+import { SettingRow, SettingsSection, sentence } from "./settings-ui";
 
 const STATE_LABEL: Record<AndroidToolchainReport["androidBuild"], string> = {
   "android-cli": "Android CLI",
@@ -27,24 +27,24 @@ function Chip({ children }: { children: ReactNode }) {
 
 /** One project's report: the verdict, what each probe saw, and every named reason. */
 function ReportRow({ report }: { report: AndroidToolchainReport }) {
-  const java = report.java?.major ? `Java ${report.java.major}` : "no Java";
+  const java = report.java?.major ? `Java ${report.java.major}` : "No Java";
   const cli = report.androidCli.installed
     ? `Android CLI${report.androidCli.version ? ` ${report.androidCli.version}` : ""}`
     : report.sdkManager.installed
       ? `sdkmanager ${report.sdkManager.version ?? ""}`.trim()
-      : "no Android CLI";
+      : "No Android CLI";
   const sdk = report.sdk.root
     ? `${report.sdk.platforms.length} platform${report.sdk.platforms.length === 1 ? "" : "s"}, ${report.sdk.buildTools.length} build-tools`
-    : "no SDK root";
+    : "No SDK";
   const adb = report.adb.installed
     ? `adb${report.adb.version ? ` ${report.adb.version}` : ""}${report.adb.devices.length ? ` (${report.adb.devices.length} device${report.adb.devices.length === 1 ? "" : "s"})` : ""}`
-    : "no adb";
+    : "No adb";
   const emulator = report.emulator.installed
     ? `emulator ${report.emulator.accel}${report.emulator.usable ? "" : " (not usable)"}`
-    : "no emulator";
+    : "No emulator";
   const gradle = report.gradle.wrapper
     ? `Gradle wrapper${report.gradle.version ? ` ${report.gradle.version}` : ""}`
-    : "no Gradle wrapper";
+    : "No Gradle wrapper";
   return (
     <SettingRow
       stacked
@@ -92,10 +92,7 @@ function ReportRow({ report }: { report: AndroidToolchainReport }) {
       {report.reasons.length > 0 && (
         <ul className="mt-2 space-y-1 text-2xs text-muted-foreground">
           {report.reasons.map((reason) => (
-            <li key={`${reason.code}:${reason.detail}`}>
-              <span className="font-mono text-[10px] text-foreground/70">{reason.code}</span>{" "}
-              {reason.detail}
-            </li>
+            <li key={`${reason.code}:${reason.detail}`}>{sentence(reason.detail)}</li>
           ))}
         </ul>
       )}
@@ -114,13 +111,13 @@ export function AndroidToolchainSettings() {
   const reports = data?.reports ?? [];
   return (
     <SettingsSection
-      title="Android toolchain"
-      description="Detected locally, with bounded probes. Nothing is installed or launched."
+      title="Android"
+      description="Java, the Android SDK, emulator and Gradle, checked for each project."
       hint="CodeDen runs `java -version`, `android -V` (or sdkmanager/avdmanager), `adb version`, one bounded `adb devices` and `emulator -accel-check`, then reads the Gradle wrapper and Android project files. It never downloads an SDK, installs a JDK, starts an emulator or touches a keystore. AGP 9.x needs JDK 17+. Full setup, build, test, signing, R8, security and store guidance is docs/android-toolchain.md."
     >
       {isLoading ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground" role="status">
-          Checking the toolchain…
+          Checking…
         </div>
       ) : error ? (
         <div className="px-4 py-3.5 text-2xs text-destructive">
@@ -128,15 +125,12 @@ export function AndroidToolchainSettings() {
         </div>
       ) : reports.length === 0 ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground">
-          Add a project to detect its Android toolchain.
+          Add a project to check its tools.
         </div>
       ) : (
         reports.map((report) => <ReportRow key={report.projectId} report={report} />)
       )}
-      <SettingRow
-        label="Check again"
-        help="Re-runs the probes instead of using the cache. Install the Android CLI or SDK, a JDK 17+, or commit a Gradle wrapper, then refresh."
-      >
+      <SettingRow label="Check again" help="Look again after you install a tool.">
         <Button
           size="sm"
           variant="outline"
