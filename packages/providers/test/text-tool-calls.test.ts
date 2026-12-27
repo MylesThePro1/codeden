@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { splitTextToolCalls, textCallItem } from "../src/util/text-tool-calls";
+import {
+  hasTextToolCallAtEnd,
+  splitTextToolCalls,
+  textCallItem,
+} from "../src/util/text-tool-calls";
 
 // The shape a local model's reply took when its server didn't parse the call (a session's
 // `finish` written as text, with a JSON-array parameter).
@@ -21,6 +25,28 @@ const finishAsText = [
 ].join("\n");
 
 describe("splitTextToolCalls", () => {
+  it("detects a trailing DSML call without mistaking quoted code for one", () => {
+    const dsml = [
+      "<\uFF5CDSML\uFF5Ccalls>",
+      '<\uFF5CDSML\uFF5Cinvoke name="bash">',
+      '{"command":"git status"}',
+      "<\uFF5CDSML\uFF5C/invoke>",
+      "<\uFF5CDSML\uFF5C/calls>",
+    ].join("\n");
+    expect(hasTextToolCallAtEnd(dsml)).toBe(true);
+    expect(
+      hasTextToolCallAtEnd(`<\uFF5CDSML\uFF5C calls>\n...\n<\uFF5CDSML\uFF5C invoke name="bash">`),
+    ).toBe(true);
+    expect(hasTextToolCallAtEnd(`\u0060\u0060\u0060xml\n${dsml}\n\u0060\u0060\u0060`)).toBe(false);
+    expect(hasTextToolCallAtEnd(`> ${dsml}`)).toBe(false);
+    expect(hasTextToolCallAtEnd(`    ${dsml}`)).toBe(false);
+  });
+
+  it("detects the existing tool-call form only when it ends the reply", () => {
+    expect(hasTextToolCallAtEnd(finishAsText)).toBe(true);
+    expect(hasTextToolCallAtEnd(`${finishAsText}\nMore prose.`)).toBe(false);
+    expect(hasTextToolCallAtEnd(`\`${finishAsText}\``)).toBe(false);
+  });
   it("parses the function/parameter form, JSON parameters included", () => {
     const { prose, calls } = splitTextToolCalls(finishAsText);
     expect(prose).toBe("");

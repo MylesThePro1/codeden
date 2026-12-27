@@ -25,6 +25,7 @@ import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { interruptWithDeadline } from "../util/interrupt";
 import { type PrivateMcpConfig, writePrivateMcpConfig } from "../util/private-mcp-config";
+import { hasTextToolCallAtEnd } from "../util/text-tool-calls";
 import { PiChange } from "./change";
 import { piMcpServers } from "./extension";
 import { replyToDialog } from "./gate";
@@ -42,6 +43,10 @@ import type {
   PiState,
 } from "./protocol";
 import type { PiRpc } from "./rpc";
+
+const TEXT_CALL_RETRY_PROMPT =
+  "The tool calls in your previous reply were written as text and did not run. Do not claim they ran. Call the tools properly using Pi's tool-call interface, then continue the task.";
+const MAX_TEXT_CALL_RETRIES = 2;
 
 export interface PiSessionConfig
   extends Omit<PiProcessConfig, "model" | "mcpConfigPath" | "resumeToken"> {
@@ -71,6 +76,9 @@ export class PiSession implements ProviderSession {
   private closed = false;
   private turnPending = false;
   private interrupted = false;
+  private textToolCallRetries = 0;
+  private handledTextToolCallReplyId = 0;
+  private textToolCallRetryPending = false;
   private started = false;
   /** The process whose state (`get_state`) was last read. */
   private stateRpc: PiRpc | undefined;
@@ -194,6 +202,9 @@ export class PiSession implements ProviderSession {
       throw error;
     }
     this.interrupted = false;
+    this.textToolCallRetries = 0;
+    this.handledTextToolCallReplyId = 0;
+    this.textToolCallRetryPending = false;
     this.mapper.beginTurn(`turn-${randomUUID()}`);
     this.mapper.userMessage(input);
     try {
@@ -373,6 +384,7 @@ export class PiSession implements ProviderSession {
       return;
     }
     const event = record as PiSessionEvent;
+    if (event.type === "tool_execution_start") this.textToolCallRetries = 0;
     this.mapper.handle(event);
     if (event.type === "agent_settled") this.finishTurn(event.aborted === true);
   }
@@ -416,18 +428,78 @@ export class PiSession implements ProviderSession {
   private finishTurn(aborted: boolean): void {
     const failure = this.mapper.turnFailure;
     if (failure) {
+      this.textToolCallRetryPending = false;
       this.mapper.endTurn({ type: "failed", error: failure });
       return;
     }
     if (aborted) {
+      this.textToolCallRetryPending = false;
       this.mapper.endTurn({
         type: "interrupted",
         reason: this.interrupted ? "user" : "provider",
       });
       return;
     }
+
+    const reply = this.mapper.assistantReply;
+    if (this.textToolCallRetryPending && (!reply || reply.id <= this.handledTextToolCallReplyId)) {
+      return;
+    }
+    if (
+      reply &&
+      reply.id > this.handledTextToolCallReplyId &&
+      !reply.hadToolCall &&
+      hasTextToolCallAtEnd(reply.text)
+    ) {
+      this.handledTextToolCallReplyId = reply.id;
+      if (this.textToolCallRetries >= MAX_TEXT_CALL_RETRIES) {
+        this.mapper.endTurn({
+          type: "failed",
+          error: {
+            code: "text_tool_call_retry_exhausted",
+            kind: "fatal",
+            retryable: false,
+            message: `Pi wrote tool calls as text ${MAX_TEXT_CALL_RETRIES + 1} times. They did not run; the turn stopped after ${MAX_TEXT_CALL_RETRIES} correction prompts.`,
+          },
+        });
+        return;
+      }
+      this.textToolCallRetries += 1;
+      this.textToolCallRetryPending = true;
+      const rpc = this.process.current;
+      const turnId = this.mapper.currentTurnId;
+      if (rpc && turnId) void this.retryTextToolCall(rpc, turnId);
+      else {
+        this.textToolCallRetryPending = false;
+        this.mapper.endTurn({
+          type: "failed",
+          error: {
+            code: "text_tool_call_retry_failed",
+            kind: "fatal",
+            retryable: false,
+            message:
+              "Pi stopped before CodeDen could send the correction prompt for the text tool call.",
+          },
+        });
+      }
+      return;
+    }
+
     const stopReason = this.mapper.stopReason;
     this.mapper.endTurn({ type: "completed", ...(stopReason ? { stopReason } : {}) });
+  }
+
+  private async retryTextToolCall(rpc: PiRpc, turnId: string): Promise<void> {
+    try {
+      await rpc.request({ type: "follow_up", message: TEXT_CALL_RETRY_PROMPT });
+    } catch (error) {
+      if (this.mapper.currentTurnId === turnId) {
+        this.textToolCallRetryPending = false;
+        this.mapper.endTurn({ type: "failed", error: promptFailure(error) });
+      }
+      return;
+    }
+    if (this.mapper.currentTurnId === turnId) this.textToolCallRetryPending = false;
   }
 
   private onExit(code: number | null, stderrTail: string): void {

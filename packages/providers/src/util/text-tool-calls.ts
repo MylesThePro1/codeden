@@ -52,6 +52,8 @@ function parseBody(body: string): Omit<TextToolCall, "raw"> | undefined {
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const INLINE_CODE = /(`+)[^`]*?\1/g;
+const DSML_TAG =
+  /<\uFF5CDSML\uFF5C\s*(calls|function_calls|invoke\s+name\s*=\s*"[^"]+"|\/(?:invoke|calls|function_calls))\s*>/g;
 
 /** [start, end) ranges of Markdown code: fenced blocks (an unclosed one runs to the end) and inline spans. */
 function codeRanges(text: string): Array<[number, number]> {
@@ -111,6 +113,44 @@ export function splitTextToolCalls(text: string): { prose: string; calls: TextTo
     return "";
   });
   return calls.length ? { prose: prose.trim(), calls } : { prose: text, calls: [] };
+}
+
+/**
+ * Whether a reply ends with a tool call the model wrote instead of making. Recognizes the
+ * `<tool_call>` form and DeepSeek's fullwidth-bar DSML call markers; code and quoted examples
+ * never trigger it. This only detects text: it never interprets or runs the described call.
+ */
+export function hasTextToolCallAtEnd(text: string): boolean {
+  const { calls } = splitTextToolCalls(text);
+  const lastCall = calls.at(-1);
+  if (lastCall && text.trimEnd().endsWith(lastCall.raw)) return true;
+
+  const code = codeRanges(text);
+  const tags = [...text.matchAll(DSML_TAG)].flatMap((match) => {
+    const start = match.index;
+    const raw = match[0];
+    if (start === undefined || code.some(([from, to]) => start >= from && start < to)) return [];
+    return [{ start, end: start + raw.length, kind: match[1] ?? "" }];
+  });
+  const end = text.trimEnd().length;
+  for (let index = 0; index < tags.length; index += 1) {
+    const calls = tags[index];
+    if (!calls || (calls.kind !== "calls" && calls.kind !== "function_calls")) continue;
+    if (!ownLines(text, calls.start, calls.end)) continue;
+    const tail = tags.slice(index + 1);
+    const hasInvoke = tail.some((tag) => tag.kind.startsWith("invoke "));
+    const last = tail.at(-1);
+    if (!hasInvoke || !last || last.end !== end || !ownLines(text, last.start, last.end)) continue;
+    if (
+      last.kind.startsWith("invoke ") ||
+      last.kind === "/invoke" ||
+      last.kind === "/calls" ||
+      last.kind === "/function_calls"
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

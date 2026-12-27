@@ -121,6 +121,9 @@ const script = env.FAKE_PI_SCRIPT
       },
       { settle: true },
     ];
+const promptSteps = script.filter((step) => !Array.isArray(step.followUps));
+const followUpScripts = script.find((step) => Array.isArray(step.followUps))?.followUps ?? [];
+let followUpIndex = 0;
 
 /** The dialogs waiting for an `extension_ui_response`, by id. */
 const dialogs = new Map();
@@ -146,12 +149,12 @@ function askGate(call) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function runScript() {
+async function runScript(steps = promptSteps) {
   let stopped = false;
   abortRun = () => {
     stopped = true;
   };
-  for (const step of script) {
+  for (const step of steps) {
     if (stopped) break;
     if (step.gate) {
       // A tool call: Pi's gate asks CodeDen, and a denial is handed back to the model instead.
@@ -198,7 +201,7 @@ async function runScript() {
       process.exit(step.exit);
     }
   }
-  if (!script.some((step) => step.settle || step.hang)) {
+  if (!steps.some((step) => step.settle || step.hang)) {
     send({ type: "agent_settled", aborted: stopped });
   }
 }
@@ -291,6 +294,12 @@ function handle(command) {
       answer(command.id, { command: "prompt", data: { disposition: "started" } });
       void runScript();
       return;
+    case "follow_up": {
+      answer(command.id, { command: "follow_up", data: { disposition: "queued" } });
+      const steps = followUpScripts[followUpIndex++] ?? [{ settle: true }];
+      void runScript(steps);
+      return;
+    }
     case "steer":
       answer(command.id, { data: { disposition: "queued" } });
       return;

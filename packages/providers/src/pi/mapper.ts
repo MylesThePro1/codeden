@@ -22,6 +22,12 @@ export type PiTurnOutcome =
   | { type: "interrupted"; reason: "user" | "provider" | "runner_restart" }
   | { type: "failed"; error: ErrorInfo };
 
+export interface PiAssistantReply {
+  id: number;
+  text: string;
+  hadToolCall: boolean;
+}
+
 export interface PiMapperOptions {
   sessionId: string;
   emit: (event: AgentEvent) => void;
@@ -47,6 +53,9 @@ export class PiEventMapper {
   private failure: ErrorInfo | undefined;
   /** Assistant messages of this turn, numbered so their usage is never added twice. */
   private messageIndex = 0;
+  private assistantReplyId = 0;
+  private assistantReplyHadToolCall = false;
+  private lastAssistantReply: PiAssistantReply | undefined;
   private assistant: ItemOf<"assistant_message"> | undefined;
   private reasoning: ItemOf<"reasoning"> | undefined;
   private readonly calls = new Map<string, AcpToolState>();
@@ -74,6 +83,9 @@ export class PiEventMapper {
     this.lastStopReason = undefined;
     this.failure = undefined;
     this.messageIndex = 0;
+    this.assistantReplyId = 0;
+    this.assistantReplyHadToolCall = false;
+    this.lastAssistantReply = undefined;
     this.assistant = undefined;
     this.reasoning = undefined;
     this.usage.reset();
@@ -203,9 +215,16 @@ export class PiEventMapper {
     return this.lastStopReason;
   }
 
+  get assistantReply(): PiAssistantReply | undefined {
+    return this.lastAssistantReply;
+  }
+
   private onMessageStart(message: PiMessage): void {
     if (!this.turnId || message.role !== "assistant") return;
     this.messageIndex += 1;
+    this.assistantReplyId += 1;
+    this.assistantReplyHadToolCall = false;
+    this.lastAssistantReply = undefined;
     this.assistant = undefined;
     this.reasoning = undefined;
   }
@@ -284,6 +303,13 @@ export class PiEventMapper {
 
   private onAssistantEnd(message: PiAssistantMessage): void {
     this.usage.set(this.messageIndex, message.usage);
+    this.lastAssistantReply = {
+      id: this.assistantReplyId,
+      text: contentText(message.content),
+      hadToolCall:
+        this.assistantReplyHadToolCall ||
+        message.content.some((block) => block.type === "toolCall"),
+    };
     if (message.stopReason === "error" || message.stopReason === "aborted") {
       if (message.errorMessage) this.fail(message.errorMessage);
       else if (message.stopReason === "error") this.fail("Pi's turn ended with an error");
@@ -314,6 +340,10 @@ export class PiEventMapper {
 
   /** A tool call Pi started: its item, built like the other providers' tool calls. */
   private onToolStart(toolCallId: string, toolName: string, input: Record<string, unknown>): void {
+    this.assistantReplyHadToolCall = true;
+    if (this.lastAssistantReply) {
+      this.lastAssistantReply = { ...this.lastAssistantReply, hadToolCall: true };
+    }
     const ctx = this.ctx();
     if (!ctx) return;
     const state = toolStateOf(
