@@ -42,6 +42,16 @@ describe("splitTextToolCalls", () => {
     expect(hasTextToolCallAtEnd(`    ${dsml}`)).toBe(false);
   });
 
+  it("detects the DSML shape DeepSeek really sends", () => {
+    const tag = (name: string, close = false) =>
+      `<\u200B${close ? "/" : ""}\uFF5CDSML\uFF5C ${name}>`;
+    const real = `${tag("calls")}\n${tag('invoke name="bash"')}\n${tag('parameter name="command" string="true"')}ls${tag("parameter", true)}\n${tag("invoke", true)}\n${tag("calls", true)}`;
+    expect(hasTextToolCallAtEnd(real)).toBe(true);
+    expect(hasTextToolCallAtEnd(`Looking first.\n\n${real}`)).toBe(true);
+    expect(hasTextToolCallAtEnd(`${real}\nDone.`)).toBe(false);
+    expect(hasTextToolCallAtEnd(`> ${real}`)).toBe(false);
+  });
+
   it("detects the existing tool-call form only when it ends the reply", () => {
     expect(hasTextToolCallAtEnd(finishAsText)).toBe(true);
     expect(hasTextToolCallAtEnd(`${finishAsText}\nMore prose.`)).toBe(false);

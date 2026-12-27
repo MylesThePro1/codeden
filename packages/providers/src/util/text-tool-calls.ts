@@ -52,8 +52,9 @@ function parseBody(body: string): Omit<TextToolCall, "raw"> | undefined {
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const INLINE_CODE = /(`+)[^`]*?\1/g;
+/** Real replies put a zero-width space after `<` and the closing slash before the bars. */
 const DSML_TAG =
-  /<\uFF5CDSML\uFF5C\s*(calls|function_calls|invoke\s+name\s*=\s*"[^"]+"|\/(?:invoke|calls|function_calls))\s*>/g;
+  /<[\u200B-\u200D\u2060\uFEFF]?(\/?)\uFF5CDSML\uFF5C\s*(\/?)\s*(calls|function_calls|tool_calls|invoke(?:\s+name\s*=\s*"[^"]+")?)\s*>/g;
 
 /** [start, end) ranges of Markdown code: fenced blocks (an unclosed one runs to the end) and inline spans. */
 function codeRanges(text: string): Array<[number, number]> {
@@ -130,12 +131,18 @@ export function hasTextToolCallAtEnd(text: string): boolean {
     const start = match.index;
     const raw = match[0];
     if (start === undefined || code.some(([from, to]) => start >= from && start < to)) return [];
-    return [{ start, end: start + raw.length, kind: match[1] ?? "" }];
+    return [
+      {
+        start,
+        end: start + raw.length,
+        kind: `${match[1] || match[2] ? "/" : ""}${match[3] ?? ""}`,
+      },
+    ];
   });
   const end = text.trimEnd().length;
   for (let index = 0; index < tags.length; index += 1) {
     const calls = tags[index];
-    if (!calls || (calls.kind !== "calls" && calls.kind !== "function_calls")) continue;
+    if (!calls || !/^(function_|tool_)?calls$/.test(calls.kind)) continue;
     if (!ownLines(text, calls.start, calls.end)) continue;
     const tail = tags.slice(index + 1);
     const hasInvoke = tail.some((tag) => tag.kind.startsWith("invoke "));
@@ -144,8 +151,7 @@ export function hasTextToolCallAtEnd(text: string): boolean {
     if (
       last.kind.startsWith("invoke ") ||
       last.kind === "/invoke" ||
-      last.kind === "/calls" ||
-      last.kind === "/function_calls"
+      /^\/(function_|tool_)?calls$/.test(last.kind)
     ) {
       return true;
     }
