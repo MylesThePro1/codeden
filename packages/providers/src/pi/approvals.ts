@@ -3,7 +3,7 @@ import type { AcpPolicy } from "../acp/policy";
 import type { PreToolGate } from "../adapter";
 import type { ApprovalBroker, ItemCtx } from "../approvals";
 import type { PiApprovalAnswer } from "./extension";
-import { mcpTarget, type PiToolCall, toolStateOf } from "./items";
+import { mcpTarget, type PiToolCall, toolItemId, toolStateOf } from "./items";
 
 export interface PiApprovalDeps {
   broker: ApprovalBroker;
@@ -48,7 +48,7 @@ export async function decideToolCall(
       ? { kind: "deny", message: verdict.blocked }
       : deps.policy.decide(state);
   }
-  const item = approvalItem(state, decision, deps, `tool-${call.toolCallId}`);
+  const item = approvalItem(state, decision, deps, toolItemId(call.toolCallId));
   if (decision.kind === "allow") {
     if (deps.ctx && !isTrustedCall(call, deps)) {
       deps.broker.record(deps.ctx, {

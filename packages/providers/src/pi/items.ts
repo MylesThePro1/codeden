@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { AcpToolState } from "../acp/items";
@@ -55,6 +56,12 @@ function serverOf(matched: string, servers: readonly string[]): string {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
+}
+
+/** An item id may have 200 characters; some models' tool-call ids run past 400. */
+export function toolItemId(toolCallId: string): string {
+  const id = `tool-${toolCallId}`;
+  return id.length <= 200 ? id : `tool-${createHash("sha256").update(toolCallId).digest("hex")}`;
 }
 
 /**
