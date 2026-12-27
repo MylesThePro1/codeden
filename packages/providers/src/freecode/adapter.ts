@@ -6,8 +6,10 @@ import type {
   ProviderStatus,
   SessionOptions,
 } from "@codeden/contracts";
+import { FREECODE_DEFAULT_MODEL } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession } from "../adapter";
 import { FreecodeApp, type FreecodeAppOptions } from "./app";
+import { FreecodeAutomation } from "./automation";
 import { FreecodeMailbox } from "./mailbox";
 import { FREECODE_MODEL_IDS, freecodeModelInfos } from "./models";
 import { FREECODE_TIMINGS, FreecodeSession, type FreecodeTimings } from "./session";
@@ -40,6 +42,12 @@ export interface FreecodeAdapterOptions {
   timings?: Partial<FreecodeTimings>;
   /** How often to look which models are being listened for. */
   watchMs?: number;
+  /**
+   * Keep the default model's chat listening automatically, through freecode's own scheduled
+   * automation (ads/limits/usage untouched). Default true; pass false to leave starting the
+   * chat to the user.
+   */
+  autoListen?: boolean;
 }
 
 /**
@@ -55,6 +63,7 @@ export class FreecodeAdapter implements ProviderAdapter {
   private readonly home: string;
   private readonly mailbox: FreecodeMailbox;
   private readonly app: FreecodeApp;
+  private readonly automation: FreecodeAutomation;
   private listening: ReadonlyMap<string, number> = new Map();
   private readonly listeners = new Set<() => void>();
   private timer: NodeJS.Timeout | undefined;
@@ -63,6 +72,7 @@ export class FreecodeAdapter implements ProviderAdapter {
     this.home = options.home ?? join(homedir(), ".freecode");
     this.app = new FreecodeApp(options.app);
     this.mailbox = new FreecodeMailbox(join(this.home, "codeden"), () => this.app.closed());
+    this.automation = new FreecodeAutomation({ home: this.home });
   }
 
   async detect(): Promise<ProviderStatus> {
@@ -75,6 +85,11 @@ export class FreecodeAdapter implements ProviderAdapter {
           message: `Couldn't add CodeDen's skill to freecode: ${String(error)}`,
         });
       });
+      // Keep the default model listening on its own, through freecode's scheduled automation.
+      // Only acts when the app is running (its engine is reachable) and nothing is set up yet.
+      if (this.options.autoListen !== false && !this.app.closed()) {
+        await this.automation.ensureListener(FREECODE_DEFAULT_MODEL).catch(() => undefined);
+      }
     }
     return {
       providerId: this.id,
