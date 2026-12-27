@@ -139,6 +139,20 @@ const answerTurn = (text = "Done.", input = 100, output = 5) => [
   { settle: true },
 ];
 
+const dsmlAsText = [
+  "<\uFF5CDSML\uFF5Ccalls>",
+  '<\uFF5CDSML\uFF5Cinvoke name="bash">',
+  '{"command":"git status"}',
+  "<\uFF5CDSML\uFF5C/invoke>",
+  "<\uFF5CDSML\uFF5C/calls>",
+].join("\n");
+
+/** The correction prompts CodeDen sent after the turn's own prompt. */
+const corrections = () => received("prompt").slice(1);
+
+/** Assistant message steps without the end-of-run marker. */
+const assistantSteps = (text: string) => answerTurn(text).slice(0, -1);
+
 /** A turn that calls one tool through the gate: Pi starts the call, then its gate asks CodeDen. */
 const toolTurn = (
   gate: { toolCallId: string; toolName: string; input: Record<string, unknown> },
@@ -157,6 +171,126 @@ afterEach(async () => {
 });
 
 describe("Pi sessions", () => {
+  it("sends a same-turn correction for DSML calls written at the end of a reply", async () => {
+    const { reader } = await open([
+      ...answerTurn(dsmlAsText),
+      { followUps: [answerTurn("I called the tool properly.")] },
+    ]);
+
+    const events = await reader.turn("Check the repository");
+    expect(corrections()).toHaveLength(1);
+    expect(corrections()[0]?.message).toMatch(/written as text and did not run/i);
+    expect(corrections()[0]?.message).toMatch(/call the tools properly/i);
+    expect(events.filter((event) => event.type === "turn.started")).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("does not retry DSML quoted in a code block", async () => {
+    const { reader } = await open(
+      answerTurn(`\u0060\u0060\u0060xml\n${dsmlAsText}\n\u0060\u0060\u0060`),
+    );
+
+    const events = await reader.turn("Explain this example");
+    expect(corrections()).toHaveLength(0);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("fails clearly after two correction prompts for repeated text calls", async () => {
+    const { reader } = await open([
+      ...answerTurn(dsmlAsText),
+      { followUps: [answerTurn(dsmlAsText), answerTurn(dsmlAsText)] },
+    ]);
+
+    const events = await reader.turn("Check the repository");
+    expect(corrections()).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.failed",
+      error: {
+        code: "text_tool_call_retry_exhausted",
+        kind: "fatal",
+        retryable: false,
+        message: expect.stringMatching(/after 2 correction prompts/i),
+      },
+    });
+  });
+
+  it("resets the retry count after a real tool call", async () => {
+    const gate = { toolCallId: "reset-count", toolName: "bash", input: { command: "git status" } };
+    const toolCall = {
+      type: "toolCall",
+      id: gate.toolCallId,
+      name: gate.toolName,
+      arguments: gate.input,
+    };
+    const { reader } = await open([
+      ...answerTurn(dsmlAsText),
+      {
+        followUps: [
+          [
+            ...assistantSteps(dsmlAsText),
+            {
+              event: { type: "message_start", message: { role: "assistant", content: [toolCall] } },
+            },
+            { event: { type: "tool_execution_start", ...gate, args: gate.input } },
+            { gate },
+            ...assistantSteps(dsmlAsText),
+            { settle: true },
+          ],
+          answerTurn(dsmlAsText),
+          answerTurn("Done properly."),
+        ],
+      },
+    ]);
+
+    const events = await reader.turn("Check the repository");
+    expect(corrections()).toHaveLength(3);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("completes when one correction prompt gets a normal reply", async () => {
+    const { reader } = await open([
+      ...answerTurn(dsmlAsText),
+      { followUps: [answerTurn("Done properly.")] },
+    ]);
+
+    const events = await reader.turn("Check the repository");
+    expect(corrections()).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed" });
+    expect(validateEventStream(reader.all)).toEqual([]);
+  });
+
+  it("lets Stop interrupt Pi while a text-call correction is running", async () => {
+    const { session, reader } = await open([
+      ...answerTurn(dsmlAsText),
+      {
+        followUps: [
+          [
+            { event: { type: "agent_start" } },
+            { event: { type: "message_start", message: { role: "assistant", content: [] } } },
+            {
+              event: {
+                type: "message_update",
+                assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+              },
+            },
+            { hang: true },
+          ],
+        ],
+      },
+    ]);
+
+    await session.send({ text: "Check the repository", attachments: [] });
+    await reader.until((event) => event.type === "turn.started");
+    await reader.until((event) => event.type === "item.started" && event.item.kind === "reasoning");
+    expect(corrections()).toHaveLength(1);
+    await session.interrupt();
+    expect(await reader.until(isTurnEnd)).toMatchObject({
+      type: "turn.interrupted",
+      reason: "user",
+    });
+    expect(received("abort")).toHaveLength(1);
+  });
+
   it("runs a turn through Pi's RPC mode and reports the session", async () => {
     const { session, reader, adapter } = await open(answerTurn("Hello there."));
 
