@@ -25,7 +25,7 @@ export function adsOn(screen: string): string[] {
       if (!next || /^[╭╰┌└]/.test(next)) break;
       rest.push(next);
     }
-    return [[title[1] ?? title[2], ...rest].join(" · ")];
+    return [[title[1] ?? title[2], ...rest].join(" · ").replace(/\s+/g, " ")];
   });
   return [...new Set(ads)];
 }
