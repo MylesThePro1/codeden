@@ -1,10 +1,10 @@
 import {
   type FactoryPreview,
   isFactoryMode,
-  onGithub,
   type PreviewAction,
   type Project,
   type Settings,
+  tracksWork,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
 import type { ProjectService } from "../projects/project-service";
@@ -193,7 +193,7 @@ class Preview {
       this.approved &&
       (project.archivedAt ||
         !isFactoryMode(project.autonomyMode) ||
-        !onGithub(project) ||
+        !tracksWork(project) ||
         project.remoteWarning)
     )
       return this.stop();

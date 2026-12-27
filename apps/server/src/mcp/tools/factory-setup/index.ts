@@ -35,6 +35,12 @@ export const factoryGuideTool = defineTool({
     "How software factories and dark factories work, in plain words you can repeat to someone new, and the steps to set one up with them. Read `setup` before you walk anyone through setting up a factory, and the topic in question before you explain one, rather than answering from memory.",
   roles: ["orchestrator", "pm"],
   scope: "global",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   alwaysLoad: true,
   input: z.object({ topic: z.enum(FACTORY_GUIDE_TOPICS) }),
   handler: async ({ topic }) => factoryGuide(topic),
@@ -54,9 +60,14 @@ const NEXT: Record<FactorySetupStep, string> = {
   mode: "Agree on a daily budget, then set_autonomy_mode, which asks the user for the final yes.",
 };
 
+/** Said until a project without GitHub is a factory: the recommendation, and that it is only one. */
+const CHOICE =
+  "This project isn't on GitHub, which is recommended but not needed. If you haven't asked yet, recommend it once (factory_guide `github`): for GitHub, sign them in and create_github_repository; otherwise go on without it.";
+
 /** What to do now. A repository that is there but empty is finished, and not by everyone. */
-function whatNext({ next, github }: FactorySetupState, role: string): string {
+function whatNext({ next, github, tracker }: FactorySetupState, role: string): string {
   if (!next) return "Everything is in place.";
+  if (next === "mode" && tracker === "local") return `${CHOICE} ${NEXT.mode}`;
   if (next !== "repository" || !github.repository) return NEXT[next];
   const unfinished = `The project's \`origin\` is ${github.repository}, but GitHub has none of its commits yet.`;
   return role === "pm"
@@ -68,9 +79,15 @@ function whatNext({ next, github }: FactorySetupState, role: string): string {
 export const factorySetupStatus = defineTool({
   name: "factory_setup_status",
   description:
-    "Where a project stands on its way to being a factory, read fresh: git and its commits, the GitHub connection and as whom, the repository, the vision, the mode, the budget, how its app is started, and what is missing next with what to do about it. Call it first, and again after each step.",
+    "Where a project stands on its way to being a factory, read fresh: git and its commits, the GitHub connection and as whom, the repository, where its work is kept (`tracker`), what checks its changes, the vision, the mode, the budget, how its app is started, and what is missing next with what to do about it. Call it first, and again after each step.",
   roles: ["orchestrator", "pm"],
   scope: "global",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true,
+  },
   alwaysLoad: true,
   input: z.object({ projectId }),
   handler: async (input, ctx) =>
@@ -87,6 +104,12 @@ export const createAppProject = defineTool({
     "Start a new app: a folder of its own with a README, a .gitignore and git, added as a CodeDen project. Use create_project instead for a folder or repository that exists. Nothing is committed yet: write the vision first, then commit_project. Only when the user asks for a new app.",
   roles: ["orchestrator"],
   scope: "global",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   input: z.object({
     name: z
       .string()
@@ -121,6 +144,12 @@ export const readVisionTool = defineTool({
     "A project's vision file: the text, whether it exists yet (if not, the text is an empty template) and its version, which write_vision needs to change it.",
   roles: ["orchestrator", "pm"],
   scope: "global",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({ projectId }),
   handler: async (input, ctx) =>
     asTool(() => {
@@ -141,6 +170,12 @@ export const writeVisionTool = defineTool({
     "Save a project's vision, after you showed the user the whole text in the chat and they agreed. It replaces the file, which is their document: to change a vision that exists, read it first with read_vision, keep everything they didn't ask you to change, and pass its version as basedOn. CodeDen refuses it in a turn the user's own message didn't start, and when the file changed since you read it. A text that leaves out or narrows one of its protected areas asks the user: CodeDen shows a question that names what would lose its protection, and saves nothing until they say yes to it. If it returns `pending`, end your turn, and when their answer arrives call this again with the same text and version; `declined` means nothing was saved, and `answer` is what they said. In a GitHub project a save also opens a pull request the user merges.",
   roles: ["orchestrator", "pm"],
   scope: "session",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   input: z.object({
     projectId,
     contents: PutVisionRequest.shape.contents.describe(
@@ -176,6 +211,12 @@ export const commitProject = defineTool({
     "Make a project's first commit, of everything in its folder that git doesn't ignore, as the user (their own git name and email). In a project that has commits already it commits the vision file only. It refuses, and names them, when files look like secrets. It also refuses a project with Git LFS or another filter that changes files on their way into git: the user commits and pushes that one themselves, then you check the status and go on. Nothing leaves the computer.",
   roles: ["orchestrator", "pm"],
   scope: "global",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
   isAvailable: beforeGithub,
   input: z.object({ projectId }),
   handler: async (input, ctx) =>

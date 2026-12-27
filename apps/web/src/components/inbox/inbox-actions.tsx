@@ -1,4 +1,4 @@
-import { githubPrId, type InboxItem, inboxRestorable } from "@codeden/contracts";
+import { githubPrId, type InboxItem, inboxRestorable, isLocalWorkUrl } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ExternalLink, Eye, GitMerge, GitPullRequest, Play, Undo2 } from "lucide-react";
@@ -91,7 +91,7 @@ export function InboxActions({ item }: { item: InboxItem }) {
       if (!prId) throw new Error("This item has no pull request");
       const res = await client.github.merge(prId, { method: "squash" });
       if (res.mergeFix) return res;
-      if (!res.merged) throw new Error("GitHub did not merge the pull request");
+      if (!res.merged) throw new Error("The pull request did not merge");
       return res;
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
@@ -141,7 +141,7 @@ export function InboxActions({ item }: { item: InboxItem }) {
               variant="ghost"
               onClick={() => item.pr && platform.openExternal(item.pr.url)}
             >
-              <ExternalLink /> GitHub
+              <ExternalLink /> {isLocalWorkUrl(item.pr.url) ? "Details" : "GitHub"}
             </Button>
           )}
         </>

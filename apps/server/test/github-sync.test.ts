@@ -423,16 +423,12 @@ describe("github sync", () => {
 
 describe("local-only projects", () => {
   it("degrades cleanly", async () => {
-    await expect(env.service.listIssues("p-local")).rejects.toMatchObject({
-      code: "not_a_github_project",
-    });
+    expect(await env.service.listIssues("p-local")).toEqual([]);
     const res = await env.service.issuesResponse("p-local", "open", 10);
     expect(res).toMatchObject({ connection: { connected: false }, sync: null, issues: [] });
     const session = env.addSession({ projectId: "p-local" });
-    await expect(env.service.createPullRequest(session.id, { title: "x" })).rejects.toMatchObject({
-      status: 409,
-      code: "not_a_github_project",
-    });
+    // It would go to CodeDen's own changes, which need git; never to GitHub.
+    await expect(env.service.createPullRequest(session.id, { title: "x" })).rejects.toThrow();
     expect((await env.service.sessionGithub(session.id)).connection.message).toContain(
       "Local-only",
     );

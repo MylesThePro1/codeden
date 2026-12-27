@@ -96,13 +96,16 @@
       left: 0;
       color: var(--plate-ink-soft);
     }
-    pre {
+    & > pre {
       overflow-x: auto;
       font: inherit;
       white-space: pre;
     }
-    pre + pre {
+    & > pre + pre {
       margin-top: 0;
+    }
+    .den-document-place {
+      width: 100%;
     }
     .code {
       font-family: "Geist Mono Variable", ui-monospace, monospace;

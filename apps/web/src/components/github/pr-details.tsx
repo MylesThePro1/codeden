@@ -6,7 +6,14 @@ import {
 } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ExternalLink, GitMerge, MessageSquare, RotateCcw } from "lucide-react";
+import {
+  ArrowUpRight,
+  ExternalLink,
+  GitMerge,
+  MessageSquare,
+  RotateCcw,
+  Undo2,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/thread/markdown";
@@ -45,6 +52,13 @@ function Section({
       {children}
     </section>
   );
+}
+
+/** Why an open pull request can't merge right now; null when it can. */
+export function mergeBlocker(pr: GithubPrDetails): string | null {
+  if (pr.mergeable === "conflicting") return "Has merge conflicts";
+  if (pr.checks.state === "failure") return "Checks failed";
+  return pr.checks.state === "pending" ? "Checks are still running" : null;
 }
 
 /** "12s" / "1 min 5s" elapsed since `from`, from the run's own timestamps. */
@@ -187,7 +201,7 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
           description: `Round ${r.mergeFix.attempts} of ${r.mergeFix.maxRounds} — CodeDen merges when checks pass.`,
         });
       } else if (r.merged) toast.success(`Merged #${pr.number}`);
-      else toast.error("GitHub did not merge the pull request");
+      else toast.error("The pull request did not merge");
       void queryClient.invalidateQueries({ queryKey: ["github"] });
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
@@ -195,22 +209,23 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
   if (pr.state !== "open") return null;
   const conflicting = pr.mergeable === "conflicting";
   const live = pr.mergeFix ? mergeFixIsActive(pr.mergeFix) : false;
-  const blocked =
-    live || (!conflicting && (pr.checks.state === "failure" || pr.checks.state === "pending"));
-  const why = live
+  // A conflicting pull request on GitHub starts its fixer; one kept here has none.
+  const fixes = conflicting && !pr.local;
+  const blocker = live
     ? "A fixer session is already fixing this pull request's conflicts"
-    : conflicting
+    : fixes
+      ? null
+      : mergeBlocker(pr);
+  const why =
+    blocker ??
+    (fixes
       ? "Has merge conflicts — clicking starts a fixer session, then merges when checks pass"
-      : pr.checks.state === "failure"
-        ? "Checks failed"
-        : pr.checks.state === "pending"
-          ? "Checks are still running"
-          : "Squash and merge";
+      : "Squash and merge");
   return (
     <Button
       size="sm"
       onClick={() => merge.mutate()}
-      disabled={blocked || merge.isPending}
+      disabled={blocker !== null || merge.isPending}
       title={why}
     >
       <GitMerge />{" "}
@@ -220,6 +235,81 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
           ? `Fixing conflicts (${MERGE_FIX_STEP_LABELS[pr.mergeFix?.step ?? "fetching"]})`
           : "Squash and merge"}
     </Button>
+  );
+}
+
+/** Turn down a pull request that CodeDen keeps itself; one on GitHub is closed there. */
+function CloseButton({ pr }: { pr: GithubPrDetails }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const close = useMutation({
+    mutationFn: () => client.github.closePr(pr.id),
+    onSuccess: () => {
+      toast.success(`Closed #${pr.number}`, { description: "Its branch is kept." });
+      void queryClient.invalidateQueries({ queryKey: ["github"] });
+    },
+    onError: (e) => toast.error("Couldn't close it", { description: e.message }),
+  });
+  if (!pr.local || (pr.state !== "open" && pr.state !== "draft")) return null;
+  return (
+    <Button size="sm" variant="ghost" onClick={() => close.mutate()} disabled={close.isPending}>
+      Close
+    </Button>
+  );
+}
+
+/** Take back the merge of a pull request that CodeDen keeps itself, with a commit of its own. */
+function UndoButton({ pr }: { pr: GithubPrDetails }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const undo = useMutation({
+    mutationFn: () => client.github.undo(pr.id),
+    onSuccess: () => {
+      toast.success(`Undid #${pr.number}`, { description: "What merged since is still there." });
+      void queryClient.invalidateQueries({ queryKey: ["github"] });
+    },
+    onError: (e) => toast.error("Couldn't undo it", { description: e.message }),
+    onSettled: () => setAsking(false),
+  });
+  if (!pr.local || pr.state !== "merged") return null;
+  if (pr.local.undoneSha) return <span className="text-2xs text-muted-foreground">Undone</span>;
+  if (!asking)
+    return (
+      <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
+        <Undo2 /> Undo merge
+      </Button>
+    );
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs">
+      Take this change out of {pr.baseBranch} again?
+      <Button size="sm" onClick={() => undo.mutate()} disabled={undo.isPending}>
+        {undo.isPending ? "Undoing…" : "Undo merge"}
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+        Keep it
+      </Button>
+    </span>
+  );
+}
+
+/** The title, a link to the pull request where it is on GitHub. */
+function Title({ pr }: { pr: GithubPrDetails }) {
+  const text = (
+    <span className="flex-1 text-[14px] font-medium group-hover:underline">
+      {pr.title} <span className="font-normal text-muted-foreground">#{pr.number}</span>
+    </span>
+  );
+  if (pr.local) return <p className="flex items-start gap-2">{text}</p>;
+  return (
+    <button
+      type="button"
+      onClick={() => platform.openExternal(pr.url)}
+      className="group flex w-full items-start gap-2 text-left"
+    >
+      {text}
+      <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+    </button>
   );
 }
 
@@ -237,6 +327,51 @@ function LinkedSession({ sessionId }: { sessionId: string }) {
   );
 }
 
+/** What people and tools said on GitHub. */
+function Reviews({ pr }: { pr: GithubPrDetails }) {
+  return (
+    <Section title={`Reviews · ${pr.reviews.length}`}>
+      {pr.reviews.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No reviews yet.</p>
+      ) : (
+        <div className="space-y-2">
+          {pr.reviews.map((r) => (
+            <div key={r.id} className="rounded-lg border border-border px-3 py-2">
+              <div className="flex items-center gap-2 text-2xs">
+                <MessageSquare className="size-3 text-muted-foreground" />
+                <span className="font-medium">{r.author ?? "someone"}</span>
+                <span
+                  className={cn(
+                    "text-muted-foreground",
+                    r.state === "approved" && "text-status-done",
+                    r.state === "changes_requested" && "text-status-failed",
+                  )}
+                >
+                  {r.state.replace("_", " ")}
+                </span>
+                {r.submittedAt && (
+                  <span className="ml-auto text-muted-foreground">{ago(r.submittedAt)}</span>
+                )}
+              </div>
+              {r.body && <p className="mt-1 text-xs text-muted-foreground">{r.body}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** A pull request as it is now, kept current. */
+export function usePrDetails(prId: string) {
+  const client = useClient();
+  return useQuery({
+    queryKey: ["github", "pr", prId],
+    queryFn: () => client.github.pr(prId),
+    refetchInterval: 30_000,
+  });
+}
+
 /**
  * Live PR details (§9): state, checks, reviews, files changed (each with its diff), linked
  * session and merge.
@@ -244,21 +379,15 @@ function LinkedSession({ sessionId }: { sessionId: string }) {
 export function PrDetailsView({
   prId,
   showSession = true,
+  isFramed = false,
 }: {
   prId: string;
   showSession?: boolean;
+  /** What stands around it has its title and its buttons already. */
+  isFramed?: boolean;
 }) {
-  const client = useClient();
   const files = useOpenFiles();
-  const {
-    data: pr,
-    error,
-    isLoading,
-  } = useQuery({
-    queryKey: ["github", "pr", prId],
-    queryFn: () => client.github.pr(prId),
-    refetchInterval: 30_000,
-  });
+  const { data: pr, error, isLoading } = usePrDetails(prId);
   if (isLoading)
     return (
       <div className="space-y-2">
@@ -281,16 +410,7 @@ export function PrDetailsView({
   return (
     <div className="space-y-5" data-testid="pr-details">
       <div className="space-y-2">
-        <button
-          type="button"
-          onClick={() => platform.openExternal(pr.url)}
-          className="group flex w-full items-start gap-2 text-left"
-        >
-          <span className="flex-1 text-[14px] font-medium group-hover:underline">
-            {pr.title} <span className="font-normal text-muted-foreground">#{pr.number}</span>
-          </span>
-          <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-        </button>
+        {!isFramed && <Title pr={pr} />}
         <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
           <PrStateBadge state={pr.state} />
           <ChecksBadge checks={pr.checks} />
@@ -302,7 +422,13 @@ export function PrDetailsView({
           </code>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <MergeButton pr={pr} />
+          {!isFramed && (
+            <>
+              <MergeButton pr={pr} />
+              <CloseButton pr={pr} />
+              <UndoButton pr={pr} />
+            </>
+          )}
           {pr.mergeable === "conflicting" && (
             <span className="text-2xs text-status-failed">Merge conflicts</span>
           )}
@@ -318,7 +444,9 @@ export function PrDetailsView({
 
       <Section title={`Checks · ${pr.checks.total}`}>
         {pr.checks.total === 0 ? (
-          <p className="text-xs text-muted-foreground">No checks on the head commit.</p>
+          <p className="text-xs text-muted-foreground">
+            {pr.local ? "This project has no checks." : "No checks on the head commit."}
+          </p>
         ) : (
           <>
             {(timingParts.length > 0 || slowest) && (
@@ -377,37 +505,18 @@ export function PrDetailsView({
             </div>
           </>
         )}
+        {pr.local?.failures.map((f) => (
+          <details key={f.command} className="rounded-lg border border-border text-xs">
+            <summary className="cursor-pointer px-3 py-1.5">What {f.command} printed</summary>
+            <pre className="max-h-72 overflow-auto border-t border-border px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
+              {f.output.trim() || "Nothing"}
+            </pre>
+          </details>
+        ))}
       </Section>
 
-      <Section title={`Reviews · ${pr.reviews.length}`}>
-        {pr.reviews.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No reviews yet.</p>
-        ) : (
-          <div className="space-y-2">
-            {pr.reviews.map((r) => (
-              <div key={r.id} className="rounded-lg border border-border px-3 py-2">
-                <div className="flex items-center gap-2 text-2xs">
-                  <MessageSquare className="size-3 text-muted-foreground" />
-                  <span className="font-medium">{r.author ?? "someone"}</span>
-                  <span
-                    className={cn(
-                      "text-muted-foreground",
-                      r.state === "approved" && "text-status-done",
-                      r.state === "changes_requested" && "text-status-failed",
-                    )}
-                  >
-                    {r.state.replace("_", " ")}
-                  </span>
-                  {r.submittedAt && (
-                    <span className="ml-auto text-muted-foreground">{ago(r.submittedAt)}</span>
-                  )}
-                </div>
-                {r.body && <p className="mt-1 text-xs text-muted-foreground">{r.body}</p>}
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
+      {/* The factory's review of one that is kept here is on its item. */}
+      {!pr.local && <Reviews pr={pr} />}
 
       <Section
         title={`Files changed · ${pr.changedFiles}`}

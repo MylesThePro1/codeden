@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useT } from "@/lib/i18n";
+import { useInPageWindow } from "@/lib/page-window";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { useUiStore } from "@/stores/ui";
@@ -14,7 +15,8 @@ export function MobileNavButton({ className }: { className?: string }) {
   const t = useT();
   const { drawerNav } = useViewport();
   const setNavOpen = useUiStore((s) => s.setNavOpen);
-  if (!drawerNav) return null;
+  const isInWindow = useInPageWindow();
+  if (!drawerNav || isInWindow) return null;
   return (
     <Button
       variant="ghost"

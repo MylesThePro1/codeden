@@ -79,7 +79,7 @@ export function ProjectSourcePicker({
                 "folder",
                 FolderOpen,
                 "Local folder",
-                "Choose or create a folder; GitHub features turn on when it has a GitHub remote.",
+                "Choose or create a folder. Its work stays on this computer until it has a GitHub remote.",
               ],
               [
                 "clone",
@@ -159,7 +159,7 @@ export function AddProjectDialog() {
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Add a project</DialogTitle>
           <DialogDescription>
-            GitHub repos get issues, PRs and evidence. Local folders work too.
+            A folder on this computer or a repository on GitHub. Factories work with both.
           </DialogDescription>
         </DialogHeader>
         <ProjectSourcePicker

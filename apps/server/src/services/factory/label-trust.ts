@@ -28,14 +28,14 @@ export async function trustedLabelsOf(
   projectId: string,
   issueNumber: number,
 ): Promise<string[]> {
-  if (!ctx.github.isGithubProject(projectId)) return [];
+  if (!ctx.github.canRun(projectId)) return [];
   const current = ctx.github.issue(projectId, issueNumber)?.labels ?? [];
   if (current.length === 0) return [];
   try {
     const applications = await ctx.github.labelApplications(projectId, issueNumber);
     const trusted = trustedLogins(
       ctx.projects.get(projectId).factoryLimits,
-      await ctx.github.viewerLogin().catch(() => null),
+      await ctx.github.viewerLogin(projectId).catch(() => null),
     );
     return trustedLabels(current, applications, trusted);
   } catch (error) {

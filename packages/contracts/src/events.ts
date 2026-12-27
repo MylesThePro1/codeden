@@ -25,6 +25,7 @@ import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
 import { GoalVerdict, SessionGoal } from "./goal";
 import { GroupMemoryEntry } from "./group-sharing";
+import { LOCAL_WORK_EVENT_PAYLOADS } from "./local-work";
 import { MemoryEntry } from "./memory";
 import { ConflictRecord, Notice } from "./orchestration";
 import { ProjectGroup } from "./project-groups";
@@ -261,6 +262,10 @@ export const EventEnvelope = z.discriminatedUnion("type", [
    */
   globalEvent("tech_debt.imported", TECH_DEBT_EVENT_PAYLOADS["tech_debt.imported"]),
   globalEvent("tech_debt.finding_updated", TECH_DEBT_EVENT_PAYLOADS["tech_debt.finding_updated"]),
+  // Local work (§9): what a project without GitHub keeps besides its `issue.*` and `pr.*` rows.
+  globalEvent("local.change.saved", LOCAL_WORK_EVENT_PAYLOADS["local.change.saved"]),
+  globalEvent("local.comment.added", LOCAL_WORK_EVENT_PAYLOADS["local.comment.added"]),
+  globalEvent("local.checks.finished", LOCAL_WORK_EVENT_PAYLOADS["local.checks.finished"]),
   // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests, the
   // lessons its reviewers recorded and the user's requests its issues came from.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),

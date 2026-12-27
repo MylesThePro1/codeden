@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   acpSecretKey,
+  isFactoryMode,
   listedModel,
   messageFrom,
   type Project,
@@ -31,11 +32,12 @@ import { DelegateService, type DelegateServiceDeps } from "./delegate/delegate-s
 import { DenService } from "./den/den-service";
 import { DenSwitches } from "./den/switches";
 import { DiagnosticsService } from "./diagnostics/diagnostics-service";
-import { ServiceError } from "./errors";
+import { errorMessage, ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { budgetExceeded } from "./factory/policy";
+import { RoutedFactoryPort } from "./factory/routed-port";
 import { runnerAudit, runnerCheck } from "./factory/runner-audit";
 import { FactorySetupService } from "./factory/setup-guide";
 import { StartedRepositories } from "./factory/setup-record";
@@ -55,6 +57,10 @@ import { GpuProbeService } from "./gpu";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { LocalFactoryPort } from "./local-work/factory-port";
+import { LocalMove } from "./local-work/move";
+import { LocalWork } from "./local-work/service";
+import { commitVisionWith } from "./local-work/vision";
 import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
 import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
@@ -408,6 +414,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     exec,
     projectsDir,
     gitea: (remoteUrl) => gitea.match(remoteUrl),
+    hasLocalWork: (projectId) => factory.ctx.move?.isNeeded(projectId) ?? false,
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
@@ -567,6 +574,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     repo: sessionRepo,
     onGithubChanged: (projectId) => github.sync.soon(projectId, { now: true }),
+    onGithubPending: (projectId) => {
+      const project = projects.get(projectId);
+      if (isFactoryMode(project.autonomyMode)) return factory.soon(projectId);
+      factory.ctx.move
+        ?.finish(project)
+        .catch((error: unknown) => opts.log?.(`moving to GitHub: ${errorMessage(error)}`));
+    },
     log: opts.log,
   });
   // One sampler for the System panel and for what Automatic may run on.
@@ -738,7 +752,20 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
+  const local = new LocalWork({
+    db: opts.db,
+    events: opts.store,
+    projects,
+    repo: sessionRepo,
+    artifacts,
+    exec,
+    home: opts.paths.home,
+    runner: opts.runner,
+    runners,
+    log: opts.log,
+  });
   const github = new GithubService({
+    local,
     db: opts.db,
     store: opts.store,
     projects,
@@ -795,7 +822,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
-  const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
+  const factoryGithub =
+    opts.factory?.github ??
+    new RoutedFactoryPort(
+      new GithubFactoryPort(github),
+      new LocalFactoryPort(local, commitVisionWith(exec, opts.paths.home)),
+    );
   const trustedAuthors = projectTrustedAuthors(projects);
   const setup = new SetupService({
     exec,
@@ -862,7 +894,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.automations,
     log: opts.log,
   });
-  const local = new LocalUsage({
+  const localUsage = new LocalUsage({
     cacheFile: join(opts.paths.home, "usage-local-cache.json"),
     codeden: codeDenLink(opts.db),
     log: opts.log,
@@ -870,7 +902,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const usage = new UsageService({
     db: opts.db,
     store: opts.store,
-    local,
+    local: localUsage,
     settingsFile: join(opts.paths.home, "usage-settings.json"),
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
@@ -987,6 +1019,17 @@ export function createServices(opts: ServicesOptions): AppServices {
   );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
+    move: (items) =>
+      new LocalMove({
+        work: local,
+        items,
+        events: opts.store,
+        repo: sessionRepo,
+        github,
+        exec,
+        globalStop: () => opts.settings.get().factory.killSwitch,
+        log: opts.log,
+      }),
     placement: (project, id, trusted) =>
       sandboxes.pools.capacity(project, sandboxes.target(project), id, trusted),
     db: opts.db,

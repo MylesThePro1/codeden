@@ -1,3 +1,4 @@
+import { DOCUMENT } from "../../model/documents";
 import type { DenMessage, DenNeed, MountWorld } from "../../model/engine";
 import { linkedNodes } from "../../model/links";
 import { troubleText } from "../../model/trouble";
@@ -37,10 +38,21 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
   const notice = make("p", { className: "notice", role: "alert" });
   root.append(log, offline, work, notice, form, nav);
 
+  /** The words of a message, and between them its documents as they were written. */
+  const wordsOf = (message: DenMessage): Node[] => {
+    let start = 0;
+    return message.text.split(DOCUMENT).flatMap((part, i) => {
+      const nodes: Node[] = linkedNodes(message, openLink, start, start + part.length);
+      start += part.length + DOCUMENT.length;
+      const written = message.documents?.[i]?.source;
+      return written ? [...nodes, make("pre", { textContent: written })] : nodes;
+    });
+  };
+
   /** A message, and its question while that is open. It stays the same element. */
   const line = (message: DenMessage) => {
     const element = make("div", { className: message.from });
-    const words = make("p");
+    const words = make("div", { className: "words" });
     const detail = make("p", { className: "detail" });
     const group = make("div", { className: "answers", role: "group", ariaLabel: "Your answer" });
     element.append(words);
@@ -78,8 +90,8 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
       reading: () => answers.text?.element,
       forget: () => answers.clear(),
       draw(now: DenMessage) {
-        const key = JSON.stringify([now.text, now.links]);
-        if (key !== said) words.replaceChildren(...linkedNodes(now, openLink));
+        const key = JSON.stringify([now.text, now.links, now.documents]);
+        if (key !== said) words.replaceChildren(...wordsOf(now));
         said = key;
         if (now.need && now.answered === null) ask(now.need);
         else if (answers.need) {

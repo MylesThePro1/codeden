@@ -130,6 +130,7 @@ export function mockDenApi(
           killSwitch: f.killSwitch,
           stoppedInDen: stoppedHere.has(project.id) && isHeld(f),
           drained: false,
+          mergedToday: f.mergesToday,
           stillRunning: [],
           pausedReason: f.pausedReason,
           scout:
@@ -152,8 +153,8 @@ export function mockDenApi(
         mergedToday: factories.reduce((n, { f }) => n + f.mergesToday, 0),
       });
     },
-    async stopDen(mode) {
-      const projects = await withStatus();
+    async stopDen(mode, only) {
+      const projects = (await withStatus()).filter((p) => !only || p.id === only);
       for (const p of projects) if (!isHeld(p)) stoppedHere.add(p.id);
       const answers = await Promise.all(
         projects.map((p) => factory.killSwitch({ projectId: p.id }, true, { mode })),
@@ -166,13 +167,13 @@ export function mockDenApi(
         stillRunning: [],
       };
     },
-    async resumeDen() {
+    async resumeDen(only) {
       // A stop from anywhere else stands, the global switch included.
       const { killSwitch: globalStop } = world.snapshot.settings.factory;
-      const projects = await withStatus();
+      const projects = (await withStatus()).filter((p) => !only || p.id === only);
       const mine = projects.filter((p) => isHeld(p) && stoppedHere.has(p.id));
       for (const p of mine) await factory.killSwitch({ projectId: p.id }, false);
-      stoppedHere.clear();
+      for (const p of projects) stoppedHere.delete(p.id);
       const awake = globalStop ? [] : mine;
       const stayed = projects.filter((p) => globalStop || (isHeld(p) && !mine.includes(p)));
       return {

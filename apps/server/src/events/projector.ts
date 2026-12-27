@@ -25,6 +25,7 @@ import {
   githubRepoChanged,
   resetGithubProjection,
 } from "../services/github/projection";
+import { applyLocalWorkProjection } from "../services/local-work/projection";
 import { applyOrchestrationProjection } from "../services/orchestration/projection";
 import { indexUnfinishedItems } from "../services/search/index-writer";
 import { applyTechDebtProjection, resetTechDebtProjection } from "../services/tech-debt/projection";
@@ -178,6 +179,11 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "tech_debt.imported":
     case "tech_debt.finding_updated":
       applyTechDebtProjection(tx, e);
+      return [];
+    case "local.change.saved":
+    case "local.comment.added":
+    case "local.checks.finished":
+      applyLocalWorkProjection(tx, e);
       return [];
     case "factory.loop.updated":
     case "factory.item.updated":

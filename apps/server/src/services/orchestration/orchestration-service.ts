@@ -38,6 +38,7 @@ import {
   dayAgo,
   renderOverviewDigest,
   renderProjectDigest,
+  type ShownInDen,
   sharedWork,
 } from "./digest";
 import { deriveGithubNotices, GITHUB_NOTICE_EVENTS } from "./github-notices";
@@ -310,6 +311,12 @@ export class OrchestrationService {
     return tz && isValidTimezone(tz) ? tz : machineTimezone();
   }
 
+  /** The project the person had in front of them when they last wrote to the orchestrator. */
+  private shown: ShownInDen = { projectId: null, isNew: false };
+  lookingAt(shown: ShownInDen): void {
+    this.shown = shown;
+  }
+
   /** The digest text for a role session's next turn. */
   digestFor(session: Session): string {
     if (session.role === "pm" && session.projectId) {
@@ -323,6 +330,7 @@ export class OrchestrationService {
       { ...this.overview(), pmMessages: [] },
       Date.now(),
       this.timezone(),
+      this.shown,
     );
   }
 

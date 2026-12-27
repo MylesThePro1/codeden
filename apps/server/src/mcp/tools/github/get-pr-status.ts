@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool, ToolError } from "../../define";
-import { inGithubProject } from "./available";
+import { inTrackedProject } from "./available";
 
 /** `get_pr_status` (§8.3): state, checks, reviews and mergeability of a PR, fresh from GitHub. */
 export const getPrStatusTool = defineTool({
@@ -15,7 +15,7 @@ export const getPrStatusTool = defineTool({
     idempotentHint: true,
     openWorldHint: true,
   },
-  isAvailable: inGithubProject,
+  isAvailable: inTrackedProject,
   input: z.object({ number: z.int().positive().optional().describe("PR number") }),
   handler: async (input, { services, projectId, sessionId }) => {
     const session = sessionId ? services.sessionRepo.find(sessionId)?.session : undefined;

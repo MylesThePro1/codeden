@@ -168,6 +168,25 @@ const AUDIT: Record<string, { does: string; hints: ToolAnnotations }> = {
     does: "releases a held issue back into the factory loop",
     hints: W({ idempotent: true, openWorld: true }),
   },
+
+  // Setting a factory up.
+  factory_guide: { does: "reads how factories work", hints: R() },
+  factory_setup_status: { does: "reads how far a project's factory setup is", hints: R(true) },
+  create_app_project: { does: "makes a new app folder with git in it", hints: W() },
+  read_vision: { does: "reads the project's vision file", hints: R() },
+  write_vision: {
+    does: "replaces the project's vision file",
+    hints: W({ destructive: true, idempotent: true }),
+  },
+  commit_project: { does: "makes the project's first commit", hints: W() },
+  create_github_repository: {
+    does: "creates a GitHub repository and pushes to it, once the user agrees",
+    hints: W({ openWorld: true }),
+  },
+  set_autonomy_mode: {
+    does: "changes the project's mode, auto-merge or budget, which may start work",
+    hints: W({ idempotent: true, openWorld: true }),
+  },
 };
 
 const seenBy = (role: "pm" | "orchestrator") => allTools.filter((t) => t.roles.includes(role));

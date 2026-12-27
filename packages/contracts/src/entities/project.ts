@@ -2,7 +2,7 @@ import { z } from "zod";
 import { BitbucketRepo } from "../bitbucket";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
-import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
+import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits, isFactoryMode } from "../factory";
 import { ProjectGroupSharing } from "../group-sharing";
 
 /**
@@ -157,15 +157,23 @@ export function forgeOf(repo: Pick<GitHubRepo, "forge">): Forge {
  * A project. `github` projects get the full issue/PR/evidence flow, on GitHub itself or on a
  * Gitea server (`forgeOf`); `bitbucket` projects get the same read-only issue/PR/checks
  * projections from Bitbucket Cloud (writes and the factory stay GitHub-only in this slice);
- * `local` projects (no forge remote) get sessions, worktrees, checkpoints, diffs and automations
- * only (§9). The kind is detected when the project is added and again later (on server start,
+ * `local` projects (no forge remote) get sessions, worktrees, checkpoints, diffs and automations,
+ * and in a factory mode their work items and changes are kept in CodeDen (`tracksWork`, §9 Local
+ * projects). The kind is detected when the project is added and again later (on server start,
  * after agent turns in local projects, on demand): a folder that gains a forge `origin` becomes
- * that forge's project. Losing the remote never downgrades a project on its own.
+ * that forge's project. One with local work in it moves to GitHub once that work moved: until then
+ * it stays `local`, with the repository it moves to as `pendingGithub`. Losing the remote never
+ * downgrades a project on its own.
  */
 export const Project = z.discriminatedUnion("kind", [
   z.object({ ...projectBase, kind: z.literal("github"), github: GitHubRepo }),
   z.object({ ...projectBase, kind: z.literal("bitbucket"), bitbucket: BitbucketRepo }),
-  z.object({ ...projectBase, kind: z.literal("local") }),
+  z.object({
+    ...projectBase,
+    kind: z.literal("local"),
+    /** The GitHub repository found on `origin`, which its local work moves to (`GithubMove`). */
+    pendingGithub: GitHubRepo.optional(),
+  }),
 ]);
 export type Project = z.infer<typeof Project>;
 export type ProjectKind = Project["kind"];
@@ -176,6 +184,19 @@ export type ProjectKind = Project["kind"];
  */
 export function onGithub(project: Project): boolean {
   return project.kind === "github" && forgeOf(project.github) === "github";
+}
+
+/** Whether the project's work would be kept on this computer: git, and no GitHub repository. */
+export function isLocalGitProject(p: Pick<Project, "kind" | "isGitRepo">): boolean {
+  return p.kind === "local" && p.isGitRepo;
+}
+
+/**
+ * Whether the project has work items and changes agents may write: one on GitHub itself always, a
+ * local one while it is a factory. Gitea and Bitbucket projects are read-only here.
+ */
+export function tracksWork(p: Project): boolean {
+  return onGithub(p) || (isLocalGitProject(p) && isFactoryMode(p.autonomyMode));
 }
 
 type Orderable = Pick<Project, "id" | "name" | "pinned" | "sortOrder">;

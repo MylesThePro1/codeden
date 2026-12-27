@@ -290,7 +290,7 @@ describe("a message to a session that is being stopped", () => {
       if (state !== "open") throw new RunnerCommandError("unknown_session", "not running");
       return {};
     };
-    const provider = { id: session.provider, capabilities: { compact: true } };
+    const provider = { id: session.provider, capabilities: { compact: true }, models: [] };
     const port = {
       ...runner,
       ...{ mcpProxyUrl: () => "http://127.0.0.1:1", providers: () => [provider], request },

@@ -5,6 +5,7 @@ import type {
   PipelineStep,
   WorkType,
 } from "@codeden/contracts";
+import type { DenDocument } from "./documents";
 
 /**
  * What a world of the Den draws from (§13). There are two engines behind this one interface: the
@@ -63,7 +64,7 @@ export interface DenOption {
   primary?: boolean;
   /** Said after the label where there is room (an option's own explanation). */
   hint?: string;
-  /** It opens a page (the pull request, the spec) instead of settling the need here. */
+  /** It opens the Den's window (the pull request, the whole plan) instead of settling the need. */
   opens?: boolean;
 }
 
@@ -81,6 +82,10 @@ export interface DenNeed {
   options: DenOption[];
   /** Whether typing an answer in your own words settles it too. */
   freeText: boolean;
+  /** What the message field says while it is asked; without it, that own words answer it too. */
+  hint?: string;
+  /** Whatever is typed is for it, also what was begun before it came up: nothing else is open. */
+  takesAll?: boolean;
 }
 
 /** A link in a message: the words from `start` to `end` of its text lead to `href`. */
@@ -99,6 +104,8 @@ export interface DenMessage {
   links?: readonly DenLink[];
   /** The same as it was written, for a world that shows lists, code and links as such. */
   markdown?: string;
+  /** The texts of their own in it, in order; `DOCUMENT` holds their places in `text`. */
+  documents?: readonly DenDocument[];
   streaming: boolean;
   at: number;
   /** What it asks, shown with its options until `answered` says how it was settled. */
@@ -248,11 +255,11 @@ export interface WorldHost {
   onTheme(listen: () => void): () => void;
   onMotion(listen: () => void): () => void;
   /**
-   * Opens a link of a message by the app's rules: a page of CodeDen in the full app, the
+   * Opens a link of a message by the app's rules: a page of CodeDen in the Den's window, the
    * factories' own repositories at once, and any other address after showing where it goes.
    */
   openLink(href: string): void;
-  /** Leaves for the full app, or opens the page behind an option (`DenOption.opens`). */
+  /** Leaves for the full app, because the person asked for that. Nothing else ever does. */
   openFullApp(): void;
   /**
    * The one settings cog. The world, sound, the factories' settings and the way to the full app
