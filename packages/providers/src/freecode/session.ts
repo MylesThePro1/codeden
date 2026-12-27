@@ -3,7 +3,6 @@ import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contr
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
 import type { FreecodeApp } from "./app";
-import { replyCapReached } from "./automation";
 import type { FreecodeMailbox } from "./mailbox";
 import { DEFAULT_FREECODE_MODEL, freecodeModel, startHint } from "./models";
 import { FreecodeTranscript } from "./transcript";
@@ -130,11 +129,6 @@ export class FreecodeSession implements ProviderSession {
       const files = input.attachments.flatMap((a) => ("path" in a && a.path ? [a.path] : []));
       const text = [input.text, ...files.map((f) => `Attached file: ${f}`)].join("\n");
       const model = this.model;
-      const capped = replyCapReached(this.database, model);
-      if (capped) {
-        const error = { code: "freecode_reply_cap", message: capped, kind: "setup" as const };
-        return { type: "turn.failed", ...at, error };
-      }
       job = await this.mailbox.post({
         model,
         cwd: this.opts.cwd,
@@ -175,7 +169,10 @@ export class FreecodeSession implements ProviderSession {
     turn: Turn,
     job: string,
     model: string,
-  ): Promise<{ said: string[]; end: "done" | "stopped" | [string, string, "setup" | "fatal"] }> {
+  ): Promise<{
+    said: string[];
+    end: "done" | "stopped" | [string, string, "setup" | "fatal" | "usage_limit"];
+  }> {
     const said: string[] = [];
     const transcript = new FreecodeTranscript(this.database, job, this.opts.cwd);
     try {
@@ -192,7 +189,10 @@ export class FreecodeSession implements ProviderSession {
     model: string,
     transcript: FreecodeTranscript,
     said: string[],
-  ): Promise<{ said: string[]; end: "done" | "stopped" | [string, string, "setup" | "fatal"] }> {
+  ): Promise<{
+    said: string[];
+    end: "done" | "stopped" | [string, string, "setup" | "fatal" | "usage_limit"];
+  }> {
     let written = "";
     let count = 0;
     let claimed = false;
@@ -222,6 +222,8 @@ export class FreecodeSession implements ProviderSession {
         }
         if (reply.type === "done") return { said, end: "done" };
       }
+      const refused = claimed ? transcript.limitReached() : undefined;
+      if (refused) return { said, end: ["freecode_limit", refused, "usage_limit"] };
       if (!claimed && (await this.mailbox.claimed(job))) {
         claimed = true;
         since = Date.now();

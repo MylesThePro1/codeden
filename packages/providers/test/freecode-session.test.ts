@@ -339,3 +339,40 @@ it("leaves messages alone once the app that started the wait was reopened", asyn
   await rm(lock);
   expect(await waiting).toBe("");
 });
+
+it("stops with freecode's own words when it says the allowance is used up", async () => {
+  const folder = join(home, "native", "data", "opencode");
+  await mkdir(folder, { recursive: true });
+  const db = new DatabaseSync(join(folder, "opencode.db"));
+  db.exec(`create table session_message (id text primary key, session_id text, type text, data text);
+    create table session_part (message_id text, session_id text, ordinal integer, type text,
+      time_created integer, time_updated integer, data text);`);
+  const say = (id: string, error?: { message: string; status: number }) =>
+    db
+      .prepare("insert into session_message values (?, 'chat', 'assistant', ?)")
+      .run(id, JSON.stringify({ time: { completed: 1 }, ...(error ? { error } : {}) }));
+  const session = await adapter().openSession(options());
+  const waiting = agent("wait", "helium");
+  await session.send(input("Fix the title"));
+  const shown = await waiting;
+  say("m0");
+  const now = Date.now();
+  const read = { type: "tool", name: "shell", state: { status: "completed", output: shown } };
+  db.prepare("insert into session_part values ('m0', 'chat', 0, 'tool', ?, ?, ?)").run(
+    now,
+    now,
+    JSON.stringify(read),
+  );
+  // Too many chats at once passes by itself, so it ends nothing.
+  say("m1", { message: "All runs are busy. Wait for a reply to finish.", status: 429 });
+  const end = untilEnd(session.events[Symbol.asyncIterator]());
+  const early = new Promise((r) => setTimeout(() => r("still working"), 400));
+  expect(await Promise.race([end, early])).toBe("still working");
+  say("m2", { message: "Your free allowance is used up.", status: 429 });
+  expect((await end).at(-1)).toMatchObject({
+    type: "turn.failed",
+    error: { kind: "usage_limit", message: "Your free allowance is used up." },
+  });
+  await session.close();
+  db.close();
+}, 20_000);

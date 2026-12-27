@@ -55,7 +55,7 @@ export interface FreecodeAdapterOptions {
  * CodeDen installs has it wait for CodeDen's messages in a shared folder and write replies back.
  * The user signs in, picks the model and starts it in the app. CodeDen opens the app when a
  * message needs it and reads the chat that answers, to show each step as it happens. It never
- * changes the app's chats, account or ads.
+ * changes the app's account or the chats the user started.
  */
 export class FreecodeAdapter implements ProviderAdapter {
   readonly id = FREECODE_PROVIDER_ID;
