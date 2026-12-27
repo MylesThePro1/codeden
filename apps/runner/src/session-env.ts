@@ -10,12 +10,16 @@ import type { SessionOptions } from "@codeden/contracts";
  * process, so this holds for all of them.
  *
  * A project can turn this off (`SessionOptions.ciEnv: false`, from `Project.agentCiEnv`) when
- * `CI=true` gets in its tools' way: the options are then passed on unchanged, with no `CI` added.
+ * `CI=true` gets in its tools' way: no `CI` is added then.
+ *
+ * `GIT_EDITOR=true` is always added: without it, a `git commit` or merge with no message opens the
+ * user's own editor (`core.editor`, such as VS Code) on their screen and waits for it to close.
+ * The user's own `GIT_EDITOR` is not kept, as it would do the same.
  */
 export function agentSessionOptions(
   opts: SessionOptions,
   base: NodeJS.ProcessEnv = process.env,
 ): SessionOptions {
-  if (opts.ciEnv === false) return opts;
-  return { ...opts, env: { CI: base.CI || "true", ...opts.env } };
+  const ci: Record<string, string> = opts.ciEnv === false ? {} : { CI: base.CI || "true" };
+  return { ...opts, env: { ...ci, GIT_EDITOR: "true", ...opts.env } };
 }
