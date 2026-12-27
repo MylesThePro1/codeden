@@ -2,4 +2,4 @@
 section: added
 ---
 
-- **Capy as an agent choice.** Turn it on in Settings → Free agents, add your Capy API token and pair this computer. Threads run on your own computer with Capy's free Particle-1 model. It starts off, and Capy's free plan may not cover commercial work.
+- **Capy as an agent choice.** Settings → Free agents lists Capy, off by default, with its API token field and the note that Capy's free plan may not cover commercial work. Threads run on the user's own paired computer, only Capy's Particle-1 model is offered (its ad-funded models are refused), a 429 waits for the retry-after it asks, and a 401 is never retried.
