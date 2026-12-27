@@ -1,4 +1,5 @@
 import {
+  ApprovedPaidModels,
   freeModelBlockReason,
   hasFreeModel,
   ignoringTurnedOff,
@@ -76,6 +77,7 @@ export function assertFreeModel(
   loaded: readonly ProviderInfo[],
   input: { provider: string; model: string | null },
   what = "Model",
+  approvedPaidModels?: ApprovedPaidModels,
 ): void {
   // A model the user turned off can still be saved: it is skipped until it is on again.
   const providers = loaded.map((p) => ({ ...p, models: p.models.map(ignoringTurnedOff) }));
@@ -94,14 +96,14 @@ export function assertFreeModel(
   }
   const resolved = resolveModel(providers, { provider: input.provider, model });
   if (!resolved.ok) throw Object.assign(new Error(resolved.message), { code: "unknown_model" });
-  const choice = nextFreeModel(providers, resolved);
+  const choice = nextFreeModel(providers, resolved, { approvedPaidModels });
   if (!choice.ok)
     throw Object.assign(new Error(`${what} "${resolved.model}": ${choice.reason}.`), {
       code: "model_not_free",
     });
   if (choice.fellBack) {
     const free = provider.models
-      .filter((m) => !m.unavailable && freeModelBlockReason(m, provider.id) === null)
+      .filter((m) => !m.unavailable && freeModelBlockReason(m, provider.id, approvedPaidModels) === null)
       .map((m) => m.id);
     throw Object.assign(
       new Error(

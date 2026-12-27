@@ -327,6 +327,7 @@ export class SessionService {
             this.runnerOf(id).providers(),
             { provider: session.provider, model: req.model ?? null },
             "Session model",
+            this.deps.settings.get().providers.approvedPaidModels,
           );
         } catch (error) {
           throw badRequest(errorMessage(error), "model_not_free");
@@ -2227,6 +2228,7 @@ export class SessionService {
         { provider, model },
         {
           allow: (p, m) => modelAllowed(project, p, m.id),
+          approvedPaidModels: this.deps.settings.get().providers.approvedPaidModels,
         },
       );
       // The requested model stays on the record (a queued session shows exactly what was

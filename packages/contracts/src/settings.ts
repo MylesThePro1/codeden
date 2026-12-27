@@ -220,6 +220,12 @@ export const Settings = z.object({
        */
       servicesOff: z.array(z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/)).default([]),
       /**
+       * Paid OpenCode Go models the owner approved for use inside the subscription's own usage
+       * allowance (never pay-as-you-go). Empty by default: only free models may run. Entries are
+       * model ids such as `opencode-go/<model>`.
+       */
+      approvedPaidModels: z.array(z.string().min(1)).default([]),
+      /**
        * Whether an agent CLI may use a repository's own agent config (`.agents/settings.json`,
        * `.agents/hooks.json`, `.agents/mcp_config.json`): those can change its permissions, run
        * hooks and start MCP servers, and anyone who can commit to the repository chooses them.

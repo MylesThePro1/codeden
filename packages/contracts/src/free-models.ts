@@ -112,13 +112,39 @@ export function isFreeModel(model: Pick<ModelInfo, "free"> | null | undefined): 
  * guesses: an unstated free status blocks, and so does a known-dead model. The sub-provider
  * checks apply to the providers that serve several (OpenCode, and Pi).
  */
+export type ApprovedPaidModels = readonly string[] | { approvedPaidModels?: readonly string[] } | undefined;
+
+/** Normalize the various ways callers pass the approved paid-model list. */
+export function normalizeApprovedPaidModels(input: ApprovedPaidModels): readonly string[] {
+  if (!input) return [];
+  if (Array.isArray(input)) return input;
+  return input.approvedPaidModels ?? [];
+}
+
+/** Whether `model` is an owner-approved paid OpenCode Go model. */
+export function isApprovedPaidModel(
+  model: Pick<ModelInfo, "id"> | null | undefined,
+  providerId?: string,
+  approvedPaidModels?: ApprovedPaidModels,
+): boolean {
+  if (!model) return false;
+  const approved = normalizeApprovedPaidModels(approvedPaidModels);
+  if (!approved.includes(model.id)) return false;
+  const sub = subProviderOf(model.id);
+  if (sub !== "opencode-go") return false;
+  if (providerId && providerId !== OPENCODE_PROVIDER_ID && providerId !== PI_PROVIDER_ID) return false;
+  return true;
+}
+
 export function freeModelBlockReason(
   model: Pick<ModelInfo, "id" | "free"> | null | undefined,
   providerId?: string,
+  approvedPaidModels?: ApprovedPaidModels,
 ): string | null {
   if (!model) return "the provider has not listed this model";
   const dead = knownDeadReason(model.id);
   if (dead) return `known unavailable: ${dead}`;
+  if (isApprovedPaidModel(model, providerId, approvedPaidModels)) return null;
   if (model.free !== true)
     return "its free status is unknown or it is a paid model; only models the provider reports free may run";
   if (providerId === OPENCODE_PROVIDER_ID) {
@@ -155,10 +181,11 @@ export function isNamedOnlyModel(model: Pick<ModelInfo, "id">, providerId?: stri
 export function mayAutoPick(
   model: Pick<ModelInfo, "id" | "free"> | null | undefined,
   providerId?: string,
+  approvedPaidModels?: ApprovedPaidModels,
 ): boolean {
   return (
     !!model &&
-    freeModelBlockReason(model, providerId) === null &&
+    freeModelBlockReason(model, providerId, approvedPaidModels) === null &&
     !isNamedOnlyModel(model, providerId)
   );
 }
@@ -174,10 +201,13 @@ export interface FreeModel {
  * default first, as its adapter lists them). Unavailable models (a dead endpoint, a missing
  * credential) are left out: the allowlist is what can actually run.
  */
-export function freeModels(providers: readonly ProviderInfo[]): FreeModel[] {
+export function freeModels(
+  providers: readonly ProviderInfo[],
+  approvedPaidModels?: ApprovedPaidModels,
+): FreeModel[] {
   return providers.flatMap((provider) =>
     provider.models
-      .filter((model) => !model.unavailable && mayAutoPick(model, provider.id))
+      .filter((model) => !model.unavailable && mayAutoPick(model, provider.id, approvedPaidModels))
       .map((model) => ({ provider, model })),
   );
 }
@@ -297,13 +327,15 @@ export type FreeModelResolution = ({ ok: true } & FreeModelChoice) | { ok: false
 export function nextFreeModel(
   providers: readonly ProviderInfo[],
   wanted: { provider: string; model?: string | null },
-  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean } = {},
+  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean; approvedPaidModels?: ApprovedPaidModels } = {},
 ): FreeModelResolution {
   const provider = providers.find((p) => p.id === wanted.provider);
   if (!provider) return { ok: false, reason: `provider ${wanted.provider} is not loaded` };
   const allowed = provider.models.filter(
     (m) =>
-      !m.unavailable && mayAutoPick(m, provider.id) && (!opts.allow || opts.allow(provider, m)),
+      !m.unavailable &&
+      mayAutoPick(m, provider.id, opts.approvedPaidModels) &&
+      (!opts.allow || opts.allow(provider, m)),
   );
   const asked = wanted.model ?? null;
   const match = asked ? matchListedModel(provider, asked) : { kind: "none" as const };
@@ -316,7 +348,7 @@ export function nextFreeModel(
   const exact = match.kind === "matched" ? match.model : undefined;
   if (
     exact &&
-    freeModelBlockReason(exact, provider.id) === null &&
+    freeModelBlockReason(exact, provider.id, opts.approvedPaidModels) === null &&
     !exact.unavailable &&
     (!opts.allow || opts.allow(provider, exact))
   )
@@ -342,7 +374,7 @@ export function nextFreeModel(
     : undefined;
   const next = (twin ?? allowed.find((m) => m.isDefault) ?? allowed[0]) as ModelInfo;
   const reason = asked
-    ? (freeModelBlockReason(exact ?? { id: asked }, provider.id) ??
+    ? (freeModelBlockReason(exact ?? { id: asked }, provider.id, opts.approvedPaidModels) ??
       exact?.unavailable?.reason ??
       "it is unavailable")
     : null;
@@ -368,13 +400,15 @@ export function hasFreeModel(providers: readonly ProviderInfo[], providerId: str
 export function freeProvider(
   providers: readonly ProviderInfo[],
   wanted: string,
-  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean } = {},
+  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean; approvedPaidModels?: ApprovedPaidModels } = {},
 ): string | undefined {
   const offersFree = (provider: ProviderInfo) =>
     provider.models.length > 0 &&
     provider.models.some(
       (m) =>
-        !m.unavailable && mayAutoPick(m, provider.id) && (!opts.allow || opts.allow(provider, m)),
+        !m.unavailable &&
+        mayAutoPick(m, provider.id, opts.approvedPaidModels) &&
+        (!opts.allow || opts.allow(provider, m)),
     );
   const target = providers.find((p) => p.id === wanted);
   if (target && (target.models.length === 0 || offersFree(target))) return wanted;
