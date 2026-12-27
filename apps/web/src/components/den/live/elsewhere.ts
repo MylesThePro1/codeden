@@ -11,8 +11,8 @@ type App = Pick<Snapshot, "inbox" | "sessions" | "projects">;
 
 /**
  * Whether the Den asks about this itself. It does for the factories: the orchestrator, their
- * project managers and the sessions on their work. What a person's own session asks belongs to the
- * full app.
+ * project managers and the sessions on their work. What a person's own session asks is answered in
+ * that session, which the Den shows in its window.
  */
 export function isAskedHere(
   item: Pick<InboxItem, "sessionId">,

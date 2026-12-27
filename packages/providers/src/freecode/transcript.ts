@@ -36,6 +36,9 @@ type Part = ToolPart | { type: "text" | "reasoning"; text?: string } | { type: "
 
 /** A message is picked up by a `wait` that started up to 90 s before it was sent. */
 const WAIT_MS = 120_000;
+const LIMIT_STATUS = new Set([402, 429]);
+/** Too many chats at once is also a 429, but it passes when one of them ends. */
+const BUSY = /runs are busy/i;
 /** The helper's own calls: CodeDen shows what they send, not that they ran. */
 const HELPER = /codeden\.mjs["']?\s+(wait|say|done|failed)\b/;
 
@@ -72,6 +75,26 @@ export class FreecodeTranscript {
         this.close();
       }
       return [];
+    }
+  }
+
+  /** What freecode said when it last refused the chat because its allowance is used up. */
+  limitReached(): string | undefined {
+    if (this.broken || !this.db || !this.at) return undefined;
+    try {
+      const row = this.db
+        .prepare(
+          `select data ->> '$.error.message' as message, data ->> '$.error.status' as status
+           from session_message where session_id = ? and id > ? and type = 'assistant'
+           order by id desc limit 1`,
+        )
+        .get(this.at.session, this.at.message);
+      const message = String(row?.message ?? "");
+      if (!message || !LIMIT_STATUS.has(Number(row?.status)) || BUSY.test(message))
+        return undefined;
+      return message;
+    } catch {
+      return undefined;
     }
   }
 

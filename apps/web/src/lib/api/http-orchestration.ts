@@ -5,10 +5,12 @@ import {
   CrossProjectChangeResult,
   DeleteGroupMemoryEntryResponse,
   DeleteProjectGroupResponse,
+  GithubCommentResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
   GithubIssuesResponse,
+  GithubPr,
   GithubPrDetails,
   GithubPrDiff,
   GithubPrsResponse,
@@ -39,6 +41,7 @@ import {
   TechDebtFinding,
   TechDebtView,
   TriageIssueResult,
+  UndoLocalChangeResponse,
   WorkQueueResponse,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "./client";
@@ -59,8 +62,8 @@ export function httpOrchestrationApi(http: Fetcher): OrchestrationApi {
   return {
     ensure: (role, projectId) =>
       post(rolePath(role, projectId), {}, (v) => RoleSessionResponse.parse(v).session),
-    send: (role, projectId, input, whenBusy = "queue") =>
-      post(`${rolePath(role, projectId)}/messages`, { input, whenBusy }, (v) =>
+    send: (role, projectId, input, whenBusy = "queue", shown) =>
+      post(`${rolePath(role, projectId)}/messages`, { input, whenBusy, ...shown }, (v) =>
         RoleMessageResponse.parse(v),
       ),
     startFresh: (role, projectId, sessionId) =>
@@ -203,6 +206,14 @@ export function httpGithubApi(http: Fetcher): GithubApi {
       get(`${project(id)}/issues/${number}`, (v) => GithubIssueDetails.parse(v)),
     sync: (id) => post(`${project(id)}/sync`, {}, (v) => GithubSyncStatus.parse(v)),
     createIssue: (id, req) => post(`${project(id)}/issues`, req, (v) => GithubIssue.parse(v)),
+    comment: (id, number, body) =>
+      post(`${project(id)}/issues/${number}/comments`, { body }, (v) =>
+        GithubCommentResponse.parse(v),
+      ),
+    setIssueState: (id, number, req) =>
+      post(`${project(id)}/issues/${number}/state`, req, (v) => GithubIssue.parse(v)),
+    closePr: (prId) => post(`/prs/${enc(prId)}/close`, {}, (v) => GithubPr.parse(v)),
+    undo: (prId) => post(`/prs/${enc(prId)}/undo`, {}, (v) => UndoLocalChangeResponse.parse(v)),
     pr: (prId) => get(`/prs/${enc(prId)}`, (v) => GithubPrDetails.parse(v)),
     prDiff: (prId) => get(`/prs/${enc(prId)}/diff`, (v) => GithubPrDiff.parse(v)),
     merge: (prId, req = {}) =>

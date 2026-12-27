@@ -212,7 +212,7 @@ export const Settings = z.object({
        * Antigravity CLI starts off: it reads a repository's own agent config, so a person turns
        * it on once they mean to use it (Settings → Providers, or removing it from this list).
        */
-      disabled: z.array(ProviderId).default(["antigravity"]),
+      disabled: z.array(ProviderId).default(["antigravity", "capy"]),
       /**
        * Services inside a provider the user turned off in Settings → Free agents, as
        * `<provider>/<service>` (`pi/freepi`, `opencode/opencode-go`): the models whose id starts

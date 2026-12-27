@@ -1,4 +1,4 @@
-import { onGithub, type Project, type Session, type WorkSummary } from "@codeden/contracts";
+import { type Project, type Session, tracksWork, type WorkSummary } from "@codeden/contracts";
 import { and, eq, like } from "drizzle-orm";
 import { sessions } from "../../../db/schema";
 import type { AppServices } from "../../../services/container";
@@ -16,12 +16,12 @@ export function projectFor(services: AppServices, projectId: string): Project {
   return project;
 }
 
-/** A GitHub project, or a tool error for local-only projects (no issue/PR flow, §9). */
-export function githubProject(services: AppServices, projectId: string): Project {
+/** A project with issues and pull requests, or a tool error for one without (`tracksWork`, §9). */
+export function trackedProject(services: AppServices, projectId: string): Project {
   const project = projectFor(services, projectId);
-  if (!onGithub(project)) {
+  if (!tracksWork(project)) {
     throw new ToolError(
-      `${project.name} is not a GitHub project: no issues or PRs through these tools.`,
+      `${project.name} has no issues or pull requests through these tools: it isn't on GitHub, and it isn't a factory.`,
     );
   }
   return project;

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type BitbucketRepo,
   forgeOf,
@@ -24,6 +25,8 @@ export interface ReconcileFacts {
   gitDirPresent: boolean;
   /** The detected git root is the project folder itself (not a parent checkout). */
   ownCheckout: boolean;
+  /** Work items or changes are kept here, which move to GitHub first (`local-work/move.ts`). */
+  hasLocalWork: boolean;
 }
 
 const label = (r: Pick<GitHubRepo, "owner" | "repo">) => `${r.owner}/${r.repo}`;
@@ -62,7 +65,8 @@ const keeping =
 /**
  * Apply what re-detecting a project's folder found (§9). Pure: the caller appends the event.
  *
- * - local → GitHub: a GitHub `origin` upgrades the project to `kind: "github"`.
+ * - local → GitHub: a GitHub `origin` upgrades the project to `kind: "github"`, at once or, with
+ *   local work in it, once that moved there (`pendingGithub`).
  * - not a git checkout → checkout: the default branch is recorded, so worktrees work.
  * - another GitHub repository (or URL) on `origin`: the coordinates follow it.
  * - a GitHub project without a GitHub `origin`: never downgraded; a `remoteWarning` is set and
@@ -197,11 +201,19 @@ function reconcileRemote(
     return keep("unchanged", `Connected to ${bbLabel(project.bitbucket)}`);
   }
 
+  if (gh && facts.hasLocalWork) {
+    const message = `Its work moves to ${label(gh)}: what is in progress finishes here first`;
+    if (project.pendingGithub && isDeepStrictEqual(project.pendingGithub, gh)) {
+      return keep("github_pending", message);
+    }
+    return update({ ...project, pendingGithub: gh }, "github_pending", message);
+  }
+  const { pendingGithub, ...local } = project;
   const suggested = gh ?? gt;
   if (suggested) {
     return update(
       {
-        ...project,
+        ...local,
         kind: "github",
         github: suggested,
         defaultBranch: project.defaultBranch ?? suggested.defaultBranch,
@@ -213,7 +225,7 @@ function reconcileRemote(
   if (bb) {
     return update(
       {
-        ...project,
+        ...local,
         kind: "bitbucket",
         bitbucket: bb,
         defaultBranch: project.defaultBranch ?? bb.defaultBranch,
@@ -221,6 +233,9 @@ function reconcileRemote(
       "bitbucket_connected",
       `Connected to ${bbLabel(bb)}`,
     );
+  }
+  if (pendingGithub) {
+    return update(local, "unchanged", "The GitHub remote is gone again: its work stays here");
   }
   if (!detected.isGitRepo) {
     return keep("unchanged", "Not a git repository yet, so there is no GitHub or Bitbucket remote");

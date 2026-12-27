@@ -46,6 +46,8 @@ export interface ProjectServiceDeps {
   projectsDir: string;
   /** Suggests Gitea/Forgejo coordinates for a remote (the user's Gitea CLI servers). */
   gitea?: GiteaMatcher;
+  /** Whether the project keeps work items or changes on this computer (§9, Local projects). */
+  hasLocalWork?: (projectId: string) => boolean;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -409,6 +411,7 @@ export class ProjectService {
       now,
       gitDirPresent: existsSync(join(project.path, ".git")),
       ownCheckout: !detected.gitRoot || sameRealPath(detected.gitRoot, project.path),
+      hasLocalWork: this.deps.hasLocalWork?.(project.id) ?? false,
     });
   }
 

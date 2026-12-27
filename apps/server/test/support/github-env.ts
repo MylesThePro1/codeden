@@ -18,6 +18,7 @@ import type { Exec } from "../../src/services/exec";
 import { GithubService, type GithubServiceDeps } from "../../src/services/github/github-service";
 import { MergeFixService } from "../../src/services/github/merge-fix-service";
 import { InboxService } from "../../src/services/inbox-service";
+import { LocalWork } from "../../src/services/local-work/service";
 import { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
 import { MemorySecretStore } from "../../src/services/secrets";
@@ -215,7 +216,18 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     { type: "project.created", sessionId: null, payload: { project: githubProject } },
     { type: "project.created", sessionId: null, payload: { project: localProject } },
   ]);
+  const local = new LocalWork({
+    db: db.db,
+    events: store,
+    projects,
+    repo,
+    artifacts,
+    exec,
+    home: dir,
+    runner,
+  });
   const service = new GithubService({
+    local,
     db: db.db,
     store,
     projects,

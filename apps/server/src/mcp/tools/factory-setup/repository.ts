@@ -16,6 +16,12 @@ export const createGithubRepository = defineTool({
     "Create the project's GitHub repository and push its commits, once the user says yes. Calling this asks them: CodeDen shows a question with the exact owner/name, the visibility and what is pushed, and only their answer to it creates anything, so don't ask for a second yes in the chat. Suggest a private repository. If it returns `pending`, the question waits in their inbox: end your turn, and when their answer arrives call this again with the same values. If it returns `declined`, nothing was created: `answer` is what they said, and a different name or visibility is a new question. A repository that is there already, from a try that was cut off or as the project's `origin`, is only pushed to: the result then has `isNew: false`, so don't say you created it. It refuses when files that look like secrets would be pushed, and a project with Git LFS or another filter that changes files on their way into git: the user makes that repository and pushes to it themselves, then you check the status and go on.",
   roles: ["orchestrator", "pm"],
   scope: "session",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
   isAvailable: beforeGithub,
   input: z.object({
     projectId: z

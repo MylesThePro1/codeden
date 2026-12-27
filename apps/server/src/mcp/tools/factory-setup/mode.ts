@@ -16,6 +16,12 @@ export const setAutonomyMode = defineTool({
     "Switch a project's autonomy mode (`manual`, `assisted`, `software_factory`, `dark_factory`; factory_guide `modes`), its auto-merge or its daily budget. Only when the user asked for it in their own message. Taking a project out of manual mode, turning a factory on, going to a dark factory, turning auto-merge on and raising the budget ask the user: CodeDen shows a question that says exactly what will be on, and only their answer to it switches anything, so don't ask for a second yes in the chat. If it returns `pending`, the question waits in their inbox: end your turn, and when their answer arrives call this again with the same values. If it returns `declined`, nothing changed: `answer` is what they said. Going down the ladder, turning auto-merge off and lowering the budget happen at once. A factory mode needs a GitHub repository, a vision and a daily budget: agree on the budget first and pass it. Leave autoMerge out unless they asked for it: then it starts off and they merge every pull request. Say afterwards what is on, the budget and how to stop it.",
   roles: ["orchestrator", "pm"],
   scope: "session",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true,
+  },
   input: z.object({
     projectId: z
       .string()

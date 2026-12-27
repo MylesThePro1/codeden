@@ -81,7 +81,7 @@ Node 24.5+ and pnpm 10 (`corepack enable`).
 
 ## Releasing
 
-The published package is `apps/cli` (`codeden` on npm). `.github/workflows/release.yml` builds, tests, checks versions, publishes and creates a GitHub Release.
+The published package is `apps/cli` (`codeden` on npm). `.github/workflows/release.yml` builds the npm package and the desktop installers for Windows, macOS and Linux **at the same time**, and publishes only when all of them are ready.
 
 1. **Actions > Release > Run workflow** on `main`, and pick **patch**, **minor** or **major**. The workflow runs `scripts/release/bump-version.mjs`, which bumps `apps/cli/package.json`, `apps/desktop/package.json` and `SOURCE_VERSION` in `packages/contracts/src/version.ts` (a test keeps them in sync), assembles the fragments in `changes/` into the new version's section of `CHANGELOG.md` (grouped by section) and deletes them, staging the removal. After typecheck, lint, tests and the build pass, a `publish` job pushes a `chore(release): X.Y.Z` commit to `main` with its `vX.Y.Z` tag in one atomic push, then releases. That job runs in the GitHub environment **`release`**, so it waits for a required reviewer's approval first (Settings > Environments > release: required reviewers, and "Selected branches and tags" admitting only `main` and the release tags; the workflow refuses a real run when that protection is missing). Add a fragment in `changes/` as changes land; `pnpm changelog:preview` prints the section the next release would add and changes nothing.
 2. Pushing a `vX.Y.Z` tag yourself still releases: run `node scripts/release/bump-version.mjs <patch|minor|major>` and commit what it changed and staged, then tag. The tag must match the package version or the workflow fails.

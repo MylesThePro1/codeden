@@ -914,6 +914,8 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    // Watched from here on: a stop during the memory flush must also call the compaction off.
+    const isStopped = this.stops.watch(id);
     // The memory flush runs first (#84): it distils staged entries from the transcript as it
     // stands, and never throws into the compaction (its own failures are noticed separately).
     await this.deps.memory?.flushBeforeCompaction(session).catch(() => undefined);
@@ -923,7 +925,6 @@ export class SessionService {
     const turnLimit = this.deps.turnLimit;
     if (turnLimit && !turnLimit.admit(session)) throw turnLimitError(turnLimit.reason(id));
     this.delivering.add(id);
-    const isStopped = this.stops.watch(id);
     try {
       await this.stops.over(id);
       if (isStopped()) throw new StoppedMeanwhile();

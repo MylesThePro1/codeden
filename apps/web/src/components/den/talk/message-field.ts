@@ -368,9 +368,10 @@ export class MessageField {
     const { addressed, isAside } = this.target;
     const message = "Message the orchestrator";
     const usual = isAside ? message : hasWritten(engine) ? "" : hint;
-    const shown = this.answering ? "Or in your own words" : usual;
+    const { answering } = this;
+    const shown = answering ? (answering.hint ?? "Or in your own words") : usual;
     const beside = addressed ? "Your answer, or a message to the orchestrator" : message;
-    const label = this.answering ? "Your answer" : beside;
+    const label = answering ? "Your answer" : beside;
     if (field.placeholder !== shown) field.placeholder = shown;
     if (field.getAttribute("aria-label") !== label) field.setAttribute("aria-label", label);
   }

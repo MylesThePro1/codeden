@@ -257,7 +257,7 @@ export class FakeFactoryGithub implements FactoryGithub {
     return [...(this.labelEventsByIssue.get(number) ?? [])];
   }
 
-  isGithubProject(projectId: string): boolean {
+  canRun(projectId: string): boolean {
     return this.githubProjects.has(projectId);
   }
 

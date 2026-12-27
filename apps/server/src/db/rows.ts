@@ -67,6 +67,7 @@ export function projectToRow(p: Project): ProjectRow {
     sortOrder: p.sortOrder,
     github: p.kind === "github" ? p.github : null,
     bitbucket: p.kind === "bitbucket" ? p.bitbucket : null,
+    pendingGithub: p.kind === "local" ? (p.pendingGithub ?? null) : null,
     remoteWarning: p.remoteWarning ?? null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -78,6 +79,7 @@ export function rowToProject(r: ProjectRow): Project {
   const {
     github,
     bitbucket,
+    pendingGithub,
     factoryLimits,
     remoteWarning,
     executionBackend,
@@ -91,6 +93,7 @@ export function rowToProject(r: ProjectRow): Project {
     factoryLimits: factoryLimits ?? undefined,
     ...(r.kind === "github" ? { github } : {}),
     ...(r.kind === "bitbucket" ? { bitbucket } : {}),
+    ...(r.kind === "local" && pendingGithub ? { pendingGithub } : {}),
     ...(remoteWarning ? { remoteWarning } : {}),
   });
 }

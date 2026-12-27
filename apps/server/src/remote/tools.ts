@@ -10,7 +10,7 @@ import {
 } from "@codeden/contracts";
 import { z } from "zod";
 import { ToolError } from "../mcp/define";
-import { compactSession, githubProject, projectFor } from "../mcp/tools/shared/helpers";
+import { compactSession, projectFor, trackedProject } from "../mcp/tools/shared/helpers";
 import {
   approvalItem,
   lastAssistantMessage,
@@ -257,7 +257,7 @@ export const getPrStatus = defineRemoteTool({
     number: z.int().positive(),
   }),
   handler: async ({ projectId, number }, { services }) => {
-    githubProject(services, projectId);
+    trackedProject(services, projectId);
     const pr = await services.github.getPrStatus(projectId, number);
     return {
       number: pr.number,

@@ -73,6 +73,7 @@ export * from "./issue-tracker";
 export * from "./item-delta";
 export * from "./items";
 export * from "./linux-toolchain";
+export * from "./local-work";
 export * from "./loop";
 export * from "./mcp-status";
 export * from "./memory";

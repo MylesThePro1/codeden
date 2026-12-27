@@ -6,9 +6,12 @@
 #   1. verifies the code signature (codesign --verify --deep --strict), that it uses the
 #      hardened runtime with our entitlements, and that every executable and native module
 #      inside carries a valid signature (Apple silicon kills unsigned code);
-#   2. launches it from the .dmg: the main binary as Node.js (how the server and runner run),
-#      loading node-pty (and spawning a PTY through its helper) and the keychain module, then
-#      the app itself with the Fake provider until its server and runner answer;
+#   2. from the .dmg, checks that its native modules are built for its architecture, and
+#      launches the build for this machine's own: the main binary as Node.js (how the server and
+#      runner run), loading node-pty (and spawning a PTY through its helper) and the keychain
+#      module, then the app itself with the Fake provider until its server and runner answer.
+#      The other build isn't launched: under Rosetta that took over ten minutes and failed on
+#      slow machines, which says nothing about an Intel Mac;
 #   3. marks it as downloaded (the quarantine attribute a browser adds) and asks Gatekeeper
 #      about it (spctl --assess). An app without a Developer ID is rejected (not notarized),
 #      which the user can allow once; the job fails if the signature is missing or broken,
@@ -46,15 +49,6 @@ with_timeout() {
   local secs="$1"
   shift
   perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
-}
-
-# Rosetta runs the x64 build on an Apple silicon runner; without it, x64 launches are skipped.
-can_run() {
-  case "$1" in
-    arm64) [ "$(uname -m)" = "arm64" ] ;;
-    x86_64) [ "$(uname -m)" = "x86_64" ] || arch -x86_64 /usr/bin/true 2> /dev/null ;;
-    *) return 1 ;;
-  esac
 }
 
 # --- 1. The signature -----------------------------------------------------------------------
@@ -114,20 +108,33 @@ check_signature() {
   [ "$helpers" -gt 0 ] || fail "$label: node-pty's spawn-helper is missing"
 }
 
-# --- 2. Launch ------------------------------------------------------------------------------
+# --- 2. Architecture and launch --------------------------------------------------------------
+# Every native module must have a build for the app's architecture: npm installs the build
+# machine's own, and a missing one only shows when the app starts on the other kind of Mac.
+check_modules() {
+  local app="$1" label="$2" archs dir file found
+  archs="$(lipo -archs "$app/Contents/MacOS/CodeDen")"
+  for dir in node-pty @napi-rs; do
+    found=0
+    while IFS= read -r -d '' file; do
+      case " $(lipo -archs "$file" 2> /dev/null) " in *" $archs "*) found=$((found + 1)) ;; esac
+    done < <(find "$app/Contents/Resources/app/node_modules/$dir" -name '*.node' -print0)
+    echo "$label: $dir has $found native modules for $archs"
+    [ "$found" -gt 0 ] || fail "$label: $dir has no native module for $archs"
+  done
+}
+
 check_launch() {
   local app="$1" label="$2"
   local bin="$app/Contents/MacOS/CodeDen"
   local modules="$app/Contents/Resources/app/node_modules"
   local archs
   archs="$(lipo -archs "$bin")"
-  if ! can_run "$archs"; then
-    echo "::warning::$label: skipping the launch check, this runner can't run $archs"
+  if [ "$archs" != "$(uname -m)" ]; then
+    echo "$label: not launched, this machine is $(uname -m)"
     return
   fi
-  # Under Rosetta the first start translates Electron's framework, which takes minutes.
   local limit=90
-  [ "$archs" = "$(uname -m)" ] || limit=300
 
   echo "--- launch: the main binary as Node.js ($label)"
   local script='
@@ -184,20 +191,14 @@ check_launch() {
   kill "$app_pid" 2> /dev/null || true
   if [ -n "$runner_pid" ]; then kill "$runner_pid" 2> /dev/null || true; fi
   # The app must quit on SIGTERM; one that hangs would hang for users too. Never wait forever.
-  # It gets the same time as its launch: under Rosetta everything, shutdown included, is slow.
   # The marker tells this check's kill apart from the app's own quit watchdog (both SIGKILL).
   local killed="$work/killed-by-check-$label"
   (sleep "$limit" && touch "$killed" && kill -KILL "$app_pid") > /dev/null 2>&1 &
   local watchdog=$! status=0
   wait "$app_pid" 2> /dev/null || status=$?
   kill "$watchdog" 2> /dev/null || true
-  if [ -f "$killed" ] && [ "$archs" = "$(uname -m)" ]; then
+  if [ -f "$killed" ]; then
     fail "$label: the app did not quit within $limit s of SIGTERM"
-    print_app_logs "$label" "$home"
-  elif [ -f "$killed" ]; then
-    # Under Rosetta (CI has no Intel Mac) shutdown timing says little about a real Intel Mac:
-    # report it, but only the native build's quit decides the release.
-    echo "::warning::$label: the app did not quit within $limit s of SIGTERM under Rosetta"
     print_app_logs "$label" "$home"
   elif [ "$status" -eq 137 ]; then
     # It quit in time, but only because its watchdog ended a main thread stuck in shutdown.
@@ -257,6 +258,7 @@ for dmg in "$release"/*.dmg; do
   ditto "$mnt/CodeDen.app" "$dest/CodeDen.app"
   hdiutil detach -quiet "$mnt"
   check_signature "$dest/CodeDen.app" "$label"
+  check_modules "$dest/CodeDen.app" "$label"
   check_launch "$dest/CodeDen.app" "$label"
   check_gatekeeper "$dest/CodeDen.app" "$label"
 done

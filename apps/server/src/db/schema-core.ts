@@ -99,6 +99,8 @@ export const projects = sqliteTable(
     github: json<GitHubRepo>("github"),
     /** Bitbucket coordinates for a `bitbucket` project; null otherwise. */
     bitbucket: json<BitbucketRepo>("bitbucket"),
+    /** The repository a local project's work moves to (`Project.pendingGithub`). */
+    pendingGithub: json<GitHubRepo>("pending_github"),
     /** Set when re-detection found the GitHub remote missing (§9); null when all is well. */
     remoteWarning: json<ProjectRemoteWarning>("remote_warning"),
     createdAt: text("created_at").notNull(),

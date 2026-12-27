@@ -18,7 +18,7 @@ const TITLE = "The Den · CodeDen";
  * The cues of the full app that make sense here (§11.1): the badge, the favicon and the title for
  * what waits, the sound, a desktop notification while nobody looks, and reading aloud for those
  * who turned it on. No toasts: the conversation asks by itself. A notification about something the
- * Den doesn't ask, such as a question of the person's own session, opens its page (`openPage`).
+ * Den doesn't ask, such as a question of the person's own session, shows its page (`openPage`).
  */
 export function useDenAttention(openPage: (path: string) => void): void {
   const client = useClient();

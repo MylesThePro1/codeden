@@ -57,7 +57,7 @@ describe("factory status: merge checks follow the PR's GitHub state", () => {
     await tick();
     expect(item(id)).toMatchObject({
       stage: "rejected",
-      reason: "The pull request was closed on GitHub",
+      reason: "The pull request was closed",
     });
     const status = await env.factory.status(env.project.id);
     expect(status.mergeChecks).toEqual([]);

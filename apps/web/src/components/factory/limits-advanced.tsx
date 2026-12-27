@@ -28,6 +28,7 @@ export function AdvancedSettings({
   tuning,
   onTuningChange,
   dark,
+  local,
   projectId,
 }: LimitsProps) {
   const id = useId();
@@ -37,7 +38,7 @@ export function AdvancedSettings({
       {tuning && onTuningChange && (
         <>
           <FactoryGroup title="Merging" testId="merge-check-tuning">
-            {limits.autoMerge && (
+            {limits.autoMerge && !local && (
               <FactoryRow
                 label="Merge policy"
                 htmlFor={`${id}-policy`}
@@ -77,13 +78,15 @@ export function AdvancedSettings({
                 className="h-8 text-[13px]"
               />
             </FactoryRow>
-            <SwitchRow
-              label="Wait for configured CI"
-              help="When no checks apply, the pull request waits and then comes to you instead of merging. Turn this off to merge without CI. Failed checks always block merging."
-              checked={tuning.requireCi}
-              onChange={(requireCi) => onTuningChange({ ...tuning, requireCi })}
-            />
-            {limits.autoMerge && (
+            {!local && (
+              <SwitchRow
+                label="Wait for configured CI"
+                help="When no checks apply, the pull request waits and then comes to you instead of merging. Turn this off to merge without CI. Failed checks always block merging."
+                checked={tuning.requireCi}
+                onChange={(requireCi) => onTuningChange({ ...tuning, requireCi })}
+              />
+            )}
+            {limits.autoMerge && !local && (
               <FactoryRow
                 label="Watch CI after a merge (minutes)"
                 htmlFor={`${id}-watch`}

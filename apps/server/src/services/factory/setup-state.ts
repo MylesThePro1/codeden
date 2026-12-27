@@ -1,4 +1,6 @@
 import {
+  checkLabel,
+  checksOf,
   type FactorySetupState,
   type FactorySetupStep,
   type GithubConnection,
@@ -9,6 +11,7 @@ import {
 import type { Exec } from "../exec";
 import type { GithubService } from "../github/github-service";
 import { discover } from "../preview/plan";
+import { readProjectConfig } from "../projects/project-config";
 import type { ProjectRedetector } from "../projects/redetector";
 import type { FactoryService } from "./factory-service";
 import { type GitFacts, isCommitted, readGit, uncommittedFiles } from "./setup-git";
@@ -22,6 +25,8 @@ export interface SetupStateDeps {
   factory: Pick<FactoryService, "vision">;
   /** Whether the repository `origin` points at has the project's commits. */
   isFilled: (project: Project, branch: string | null) => Promise<boolean>;
+  /** The repository the person agreed to and that isn't finished yet, if any. */
+  started: { find: (projectId: string) => unknown };
   /** Whether the global kill switch is on. */
   globalStop: () => boolean;
   /** The command that signs `gh` in, as the setup checklist runs it. */
@@ -59,7 +64,9 @@ export async function readState(
     project.kind === "github" &&
     // GitHub can't be asked while nobody is signed in; the repository is what it was then.
     (await deps.isFilled(project, git.branch).catch(() => true));
-  const missing = missingSteps({ project, connected, git, github, vision, committed });
+  // GitHub is only waited for where the person chose it: the project is there, or on its way.
+  const onGithub = project.kind === "github" || deps.started.find(projectId) !== null;
+  const missing = missingSteps({ project, onGithub, connected, git, github, vision, committed });
   return {
     projectId,
     name: project.name,
@@ -79,6 +86,8 @@ export async function readState(
       signInCommand: github.connected ? null : deps.signInCommand(),
     },
     vision: { exists: vision.exists, path: vision.path, committed },
+    tracker: project.kind === "local" ? "local" : "github",
+    checks: checksOf(readProjectConfig(project.path)).map(checkLabel),
     mode: project.autonomyMode,
     dailyBudget: project.factoryLimits.dailyBudget,
     autoMerge: project.factoryLimits.autoMerge,
@@ -89,9 +98,16 @@ export async function readState(
   };
 }
 
-/** `owner/name` of a project on GitHub. */
-export const repositoryOf = (project: Project): string | null =>
-  project.kind === "github" ? `${project.github.owner}/${project.github.repo}` : null;
+/** `owner/name` of a project on GitHub, or of the repository its local work moves to. */
+export const repositoryOf = (project: Project): string | null => {
+  const at =
+    project.kind === "github"
+      ? project.github
+      : project.kind === "local"
+        ? project.pendingGithub
+        : null;
+  return at ? `${at.owner}/${at.repo}` : null;
+};
 
 async function devServerOf(path: string): Promise<FactorySetupState["devServer"]> {
   try {
@@ -105,6 +121,7 @@ async function devServerOf(path: string): Promise<FactorySetupState["devServer"]
 
 function missingSteps(s: {
   project: Project;
+  onGithub: boolean;
   connected: boolean;
   git: GitFacts;
   github: GithubConnection;
@@ -116,8 +133,8 @@ function missingSteps(s: {
     vision: !s.vision.exists,
     git_identity: commit && !s.git.identity,
     commit,
-    github_login: !s.github.connected,
-    repository: !s.connected,
+    github_login: s.onGithub && !s.github.connected,
+    repository: s.onGithub && !s.connected,
     mode: !isFactoryMode(s.project.autonomyMode),
   };
   return (Object.keys(needed) as FactorySetupStep[]).filter((step) => needed[step]);

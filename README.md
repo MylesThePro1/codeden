@@ -4,7 +4,7 @@
 
 Ask Codex to fix a checkout bug while Claude Code checks the product page for accessibility. Review the code changes beside each conversation and handle questions from all your projects in one inbox.
 
-You choose how much to hand off. Work directly with one agent, have a second agent review its changes, or let a team take GitHub issues through testing and review. CodeDen can even look for improvements based on goals you set.
+You choose how much to hand off. Work directly with one agent, have a second agent review its changes, or let a team take issues through testing and review. CodeDen can even look for improvements based on goals you set.
 
 [Download the desktop app](https://github.com/leonvanzyl/codeden/releases/latest) · [Website](https://www.codeden.app) · [npm](https://www.npmjs.com/package/codeden) · [Getting started](docs/getting-started.md)
 
@@ -31,7 +31,7 @@ CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI, Antigravity CLI, 
 
 ## How the software factory loop works
 
-A **software factory** turns GitHub issues into pull requests. Say you file a bug because the cart sometimes shows the wrong total after a shopper changes the quantity.
+A **software factory** turns issues into pull requests, on GitHub or entirely on your computer. Say you file a bug because the cart sometimes shows the wrong total after a shopper changes the quantity.
 
 1. **Assign the issue.** CodeDen checks who filed it and assigns the bug to an available agent. By default, it only accepts issues from trusted authors.
 2. **Reproduce and fix it.** The agent writes a test that catches the wrong total, fixes the code and runs the test again.
@@ -48,7 +48,7 @@ A **dark factory** can find work on its own. It starts with your project vision,
 
 > Customers should be able to complete checkout without a mouse.
 
-A **scout** periodically compares the app with your vision and asks agents to inspect specific areas. If an agent finds that pressing Tab leaves shoppers stuck in the cart, the scout can file a GitHub issue. The same factory loop takes it from there.
+A **scout** periodically compares the app with your vision and asks agents to inspect specific areas. If an agent finds that pressing Tab leaves shoppers stuck in the cart, the scout can file an issue. The same factory loop takes it from there.
 
 The project manager uses your vision to answer routine questions and records its decisions. You still choose whether to enable auto-merge. Changes to protected files always need human review.
 
@@ -60,7 +60,7 @@ The project manager uses your vision to answer routine questions and records its
 
 Both modes are **experimental**. Start with a test repository, or let the Den [build a small app with you](docs/den.md#build-a-small-factory-together). You can also ask the orchestrator to [set a factory up with you](docs/software-factory.md#set-one-up-with-the-orchestrator), or do it yourself:
 
-1. Sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login` and open your GitHub project in CodeDen.
+1. Open a project with git in CodeDen. [GitHub](docs/github.md) is recommended: sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login`. Without it, everything [stays on your computer](docs/software-factory.md#without-github).
 2. Write the project's goals under **Instructions → Vision**. Both modes need this before they can start.
 3. In the project header, choose **Software factory** or **Dark factory**. Set a daily budget, limit how many agents work at once and choose which files to protect.
 

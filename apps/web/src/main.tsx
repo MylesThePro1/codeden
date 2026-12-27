@@ -10,7 +10,7 @@ import { ApiRequestError, ClientProvider, createClient } from "@/lib/api";
 import { installClipboardFallback } from "@/lib/clipboard";
 import { notifyCopyFailed } from "@/lib/copy";
 import { detectLanguage, hasChosenLanguage, I18nProvider } from "@/lib/i18n";
-import { platform } from "@/lib/platform";
+import { onOpenLocalWork, platform } from "@/lib/platform";
 import { useSnapshotData } from "@/lib/queries";
 import { startRealtime } from "@/lib/realtime";
 import { startThemeSync } from "@/lib/theme/sync";
@@ -59,6 +59,13 @@ startThemeSync(client, queryClient);
 installClipboardFallback(notifyCopyFailed);
 // `codeden://` links opened while the desktop app runs (§17).
 platform.onNavigate((path) => router.history.push(path));
+onOpenLocalWork(({ projectId, number }) => {
+  void router.navigate({
+    to: "/projects/$projectId",
+    params: { projectId },
+    search: { tab: "github", work: number },
+  });
+});
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>

@@ -1,3 +1,4 @@
+import type { DenProject } from "@codeden/contracts";
 import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import { createEmitter } from "../model/emitter";
 import { emptyState } from "../model/empty-state";
@@ -9,19 +10,28 @@ import type {
   DenOption,
   DenState,
 } from "../model/engine";
-import { asksToResume, asksToStop, stopChoice } from "../model/phrases";
+import {
+  asksForNewProject,
+  asksToResume,
+  asksToSee,
+  asksToStop,
+  asksToStopAll,
+  sameWords,
+  stopChoice,
+} from "../model/phrases";
 import { ASKED_AGAIN, SETTLED } from "../model/typed";
 import { asksOf } from "./asks";
 import { Conversation } from "./conversation";
 import { drainedOut, type Facts, factsOf, holdPlaces } from "./facts";
 import { Switches } from "./kill-switch";
-import { type LiveNeed, STOP_LABELS, stopNeed } from "./needs";
+import { type LiveNeed, NEW_PROJECT, type SettlingCall, STOP_LABELS, stopNeed } from "./needs";
 import { News } from "./news";
 import { Picture } from "./picture";
 import type { LiveActions, LiveData } from "./ports";
 import { Questions } from "./questions";
 import { reasonFor } from "./reach";
-import { CUT_SHORT, DRAINED, type Said, STOPPING } from "./sayings";
+import { cutShortLine, drainedLine, type OnlyOne, type Said, STOPPING } from "./sayings";
+import { inScope, nothingOf, waitingIn } from "./scope";
 import { isSpeaking, spokenIn } from "./transcript";
 
 /** A conversation whose last words are older than this opens with how things stand now. */
@@ -37,7 +47,18 @@ export class LiveEngine implements DenEngine {
   private readonly questions: Questions;
   private data: LiveData | null = null;
   private orchestratorId: string | null = null;
-  private readonly news = new News(this.talk, this.state, () => this.now());
+  private readonly news = new News(
+    this.talk,
+    this.state,
+    () => this.now(),
+    () => (this.data ? inScope(this.data.snapshot, this.data.scope).projects : []),
+  );
+  /** Other factories than the one that is shown that wait for the person, by name. */
+  waitingElsewhere: readonly { id: string; name: string }[] = [];
+  /** The factories there were when a new project was begun (`LiveData.newSince`). */
+  private hadThen: ReadonlySet<string> = new Set();
+  /** "Stop everything" was said while one factory is shown: the open question is about all. */
+  private stopsAll = false;
   /** The factories as they were last seen finishing their work before they stop. */
   private drain: Facts | null = null;
   private inTurn = false;
@@ -81,6 +102,7 @@ export class LiveEngine implements DenEngine {
   destroy(): void {
     this.destroyed = true;
     this.offHidden();
+    this.questions.destroy();
     this.emitter.clear();
   }
 
@@ -94,21 +116,35 @@ export class LiveEngine implements DenEngine {
     const cutOff = this.state.offline;
     const back = cutOff && !data.offline && data.snapshot !== this.data?.snapshot;
     const unseen = pageHidden();
+    // Another factory is shown from now on: a new picture, and nothing in it has just happened.
+    const was = this.data;
+    const moved = was !== null && (data.scope !== was.scope || data.newSince !== was.newSince);
+    if (moved) this.drain = null;
     const late = this.catchingUp && !unseen && data.snapshot !== this.data?.snapshot;
     if (late) this.catchingUp = false;
+    if (data.newSince !== null && data.newSince !== was?.newSince)
+      this.hadThen = new Set(data.snapshot.projects.map((p) => p.id));
+    // The factory that was set up on that page: its conversation goes right on.
+    const isSetUp = was?.newSince != null && data.scope !== null && !this.hadThen.has(data.scope);
     const take = () => {
       const known = this.talk.known;
+      if (data.newSince !== (this.data?.newSince ?? null)) this.dismissStop();
+      this.talk.turnTo(data.newSince);
       this.followChat(data);
       // While the orchestrator writes, only the conversation changes.
       if (this.talk.known !== known || this.isNews(data)) this.takeFacts(data);
       this.data = data;
-      if (first) this.openWith(data);
-      this.news.tell(data);
+      // Whoever starts something new isn't told about the rest until they are back.
+      if (data.newSince === null) {
+        if (first) this.openWith(data);
+        else if (moved && !isSetUp) this.arriveAt(data);
+        this.news.tell(data);
+      }
       this.questions.askNext();
     };
     this.state.offline = data.offline || (cutOff && !back);
-    if (first || cutOff || unseen || late) {
-      const changed = this.emitter.silently(take);
+    if (first || cutOff || unseen || late || moved) {
+      const changed = this.emitter.silently(take) || moved;
       if (unseen) this.missed ||= changed;
       else if (changed && !first) this.emitter.emit("reset", {});
     } else take();
@@ -119,6 +155,8 @@ export class LiveEngine implements DenEngine {
     const { data: was } = this;
     return (
       was?.snapshot !== data.snapshot ||
+      was.scope !== data.scope ||
+      was.newSince !== data.newSince ||
       was.requests !== data.requests ||
       was.specs !== data.specs ||
       was.managers !== data.managers ||
@@ -126,7 +164,7 @@ export class LiveEngine implements DenEngine {
     );
   }
 
-  private followChat({ transcript, orchestratorId }: LiveData): void {
+  private followChat({ transcript, orchestratorId, newSince }: LiveData): void {
     if (orchestratorId !== this.orchestratorId) {
       const replaced = this.orchestratorId !== null;
       this.orchestratorId = orchestratorId;
@@ -138,11 +176,13 @@ export class LiveEngine implements DenEngine {
     if (!transcript) return;
     this.inTurn = isSpeaking(transcript);
     this.talk.follow(spokenIn(transcript));
-    this.state.earlier = transcript.earlierTurns > 0;
+    this.state.earlier = transcript.earlierTurns > 0 && newSince === null;
   }
 
   private takeFacts(data: LiveData): void {
     const { snapshot } = data;
+    const isNew = data.newSince !== null;
+    const shown = isNew ? nothingOf(snapshot) : inScope(snapshot, data.scope);
     const isStoppedHere = this.switches.asked === "stop";
     if (snapshot !== this.data?.snapshot) {
       this.skew = Date.parse(snapshot.now) - Date.now();
@@ -150,13 +190,28 @@ export class LiveEngine implements DenEngine {
     }
     const asks = asksOf(data);
     const { queue } = this.questions;
-    queue.replace(asks.all, this.now());
+    // What waits in another factory is asked as well, without a place in this picture.
+    const here = new Set<string | null>(shown.items.map((i) => i.id));
+    // Only what belongs to what is shown is asked, and what the orchestrator itself wants to know.
+    const isAskedHere = ({ projectId }: LiveNeed) =>
+      projectId === null || (!isNew && (data.scope === null || projectId === data.scope));
+    const all = [
+      ...(isNew && !this.talk.hasBegun ? [NEW_PROJECT] : []),
+      ...asks.all.filter(isAskedHere).map((n) => (here.has(n.workId) ? n : { ...n, workId: null })),
+    ];
+    this.waitingElsewhere = isNew
+      ? []
+      : waitingIn(
+          snapshot.projects.filter((p) => !shown.projects.includes(p)),
+          asks.all,
+        );
+    queue.replace(all, this.now());
     // An answer given here counts at once; the server's snapshot follows.
     const needs = new Map([...asks.ofWork].filter(([, n]) => queue.find(n.id)));
     const was = this.picture.facts;
     const next = holdPlaces(
       was,
-      factsOf(snapshot, {
+      factsOf(shown, {
         needs,
         messageOf: ({ sessionId, itemId }) =>
           sessionId === this.orchestratorId
@@ -169,9 +224,9 @@ export class LiveEngine implements DenEngine {
     if (!this.drain || next.draining) return;
     // Told once the last agent has stopped, or not at all when it was called off.
     if (next.stopped) {
-      if (drainedOut(this.drain, next)) this.talk.say(DRAINED);
+      if (drainedOut(this.drain, next)) this.talk.say(drainedLine(this.onlyOne));
       // What stopped it from here says so itself.
-      else if (!isStoppedHere) this.talk.say(CUT_SHORT);
+      else if (!isStoppedHere) this.talk.say(cutShortLine(this.onlyOne));
     } else if (next.projects.every((p) => p.loopState === "stopped") && !isStoppedHere) return;
     this.drain = null;
   }
@@ -190,6 +245,17 @@ export class LiveEngine implements DenEngine {
     this.news.open(data);
   }
 
+  /** Another factory is shown: how it stands there takes the place of what was said before. */
+  private arriveAt(data: LiveData): void {
+    this.questions.reading.leave(this.talk.messages);
+    if (this.inTurn || this.talk.underway || data.snapshot.projects.length === 0) return;
+    // Back at a question that is still open: that says it all.
+    if (this.questions.queue.find(this.talk.asking("need")?.need?.id)) return;
+    this.state.now = this.now();
+    const name = data.snapshot.projects.find((p) => p.id === data.scope)?.name;
+    this.news.open(data, name ? `This is ${name}` : "These are all your factories");
+  }
+
   // ---- what waits on the person --------------------------------------------------------------
 
   /**
@@ -206,26 +272,61 @@ export class LiveEngine implements DenEngine {
     return reasonFor(error);
   }
 
+  /** Whether a new project is being set up, on a page of its own. */
+  private get isNew(): boolean {
+    return this.data?.newSince != null;
+  }
+
   async choose(needId: string, optionId: string): Promise<void> {
+    if (needId === NEW_PROJECT.id) return this.actions.leaveNew();
     if (this.talk.asking("stop")?.need?.id !== needId)
       return this.questions.choose(needId, optionId);
     if (optionId === "drain" || optionId === "now") await this.stop(optionId);
   }
 
+  /** Whether a question still waits for an answer, also one that is on its way. */
+  isOpen = (needId: string): boolean => this.questions.queue.isOpen(needId);
+
+  /** An answer given in the Den's window. `said`: what the person said by it, for the conversation. */
+  async decide(needId: string, call: SettlingCall, said: string): Promise<void> {
+    this.dismissStop();
+    await this.questions.decide(needId, call, said);
+  }
+
   // ---- stopping and starting -----------------------------------------------------------------
 
-  askStop(): void {
+  /** The factory that is shown, when there are others besides it. */
+  private get onlyOne(): (OnlyOne & { id: string }) | null {
+    const projects = this.data?.snapshot.projects ?? [];
+    const one = projects.length > 1 ? projects.find((p) => p.id === this.data?.scope) : undefined;
+    if (!one) return null;
+    const isRunning = (p: DenProject) => !p.killSwitch && p.loopState !== "stopped";
+    return {
+      id: one.id,
+      name: one.name,
+      othersRun: projects.some((p) => p !== one && isRunning(p)),
+    };
+  }
+
+  /** `all`: every factory, although one is shown. */
+  askStop(all = false): void {
     if (this.talk.asking("stop")) return;
+    this.stopsAll = all;
+    const one = all ? null : this.onlyOne;
+    // They aren't in this picture, so how much is in flight in them isn't known here.
+    const isElsewhere = this.isNew || (all && this.onlyOne !== null);
     // Only when that is sure: a picture that may be old never keeps anyone from stopping.
     const { stopped, offline } = this.state;
-    if (stopped && !offline && this.switches.asked !== "go") {
-      this.talk.say(
-        "It's already stopped. Say go when you want it to carry on. If you stopped it in the full app, start it there.",
-      );
+    if (stopped && !offline && this.switches.asked !== "go" && !isElsewhere) {
+      this.talk.say("It's already stopped. Say go when you want it to carry on.");
       this.settle();
       return;
     }
-    const need = stopNeed(this.state.today.inFlight, `stop-${this.now()}`);
+    const inFlight = isElsewhere ? 1 : this.state.today.inFlight;
+    const need = stopNeed(inFlight, `stop-${this.now()}`, one);
+    if (isElsewhere)
+      need.question =
+        "Shall I let the work in flight in all your factories finish first, or stop right now?";
     this.talk.say(need.question, need);
     this.settle();
   }
@@ -243,13 +344,15 @@ export class LiveEngine implements DenEngine {
     if (how === "now" && isWorking && !offline && this.switches.asked !== "stop")
       this.talk.say(STOPPING);
     this.settle();
-    await this.switches.stop(how);
+    const one = this.stopsAll ? null : this.onlyOne;
+    this.stopsAll = false;
+    await this.switches.stop(how, one);
   }
 
   async resume(): Promise<void> {
     this.dismissStop();
     this.settle();
-    await this.switches.resume();
+    await this.switches.resume(this.onlyOne?.id ?? null);
   }
 
   /** What came of the switches. A stop question that is open meanwhile stays the last thing said. */
@@ -289,16 +392,28 @@ export class LiveEngine implements DenEngine {
     const stop = this.talk.asking("stop");
     const isForStop = stop?.need?.id === needId;
     const how = stop && (isForStop || asksToStop(text)) ? stopChoice(text, isForStop) : null;
-    if (how) return this.stop(how, text);
+    if (how) {
+      this.stopsAll ||= asksToStopAll(text);
+      return this.stop(how, text);
+    }
     if (asksToStop(text)) {
       this.dismissStop();
       this.talk.hear(text);
-      return this.askStop();
+      return this.askStop(asksToStopAll(text));
     }
     const need = needId === null || isForStop ? undefined : this.questions.queue.find(needId);
     if (needId !== null && !isForStop && !need) throw new Error(SETTLED);
     const own = need && this.questions.picks(need, text);
     if (own) return this.pick(own);
+    const isNewProject = need?.id === NEW_PROJECT.id;
+    // Words that a question takes as they are never mean the Den itself.
+    if (!need?.freeText || isNewProject) {
+      const wanted = asksToSee(text, this.data?.snapshot.projects ?? []);
+      if (wanted !== undefined) return this.actions.show(wanted);
+      if (asksForNewProject(text)) return this.actions.startNew();
+    }
+    if (isNewProject)
+      return sameWords(text, "not now") ? this.actions.leaveNew() : this.beginWith(text);
     if (this.canResume && asksToResume(text)) {
       this.talk.hear(text);
       return this.resume();
@@ -314,12 +429,28 @@ export class LiveEngine implements DenEngine {
     return give();
   }
 
-  private async tell(text: string): Promise<void> {
+  /** What the new project is, in the person's own words. However they put it, it answers that. */
+  private async beginWith(text: string): Promise<void> {
+    const { queue } = this.questions;
+    const asked = this.talk.asking("need");
+    const sending = this.tell(text, () => {
+      queue.reopen(NEW_PROJECT.id);
+      if (asked) asked.answered = null;
+    });
+    queue.settle(NEW_PROJECT.id);
+    if (asked) this.talk.answered(asked, text);
+    this.settle();
+    await sending;
+  }
+
+  /** `undo`: what else has to be put back when it doesn't get through. */
+  private async tell(text: string, undo?: () => void): Promise<void> {
     const message = this.talk.hear(text, { sent: true });
     this.settle();
     try {
       await this.actions.send(text);
     } catch (error) {
+      undo?.();
       throw this.undone(message, error);
     }
   }

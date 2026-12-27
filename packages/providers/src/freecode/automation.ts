@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { freecodeStartPrompt } from "@codeden/contracts";
 
 /**
@@ -29,44 +28,6 @@ const ENGINE_MODEL: Record<string, { id: string; providerID: string }> = {
 
 /** The models whose chat CodeDen starts itself, one chat each. */
 export const AUTO_LISTEN_MODELS: readonly string[] = Object.keys(ENGINE_MODEL);
-/**
- * Model replies over all of the app's chats. freecode gives DeepSeek a daily allowance and Gemini
- * a weekly one but publishes no numbers, and automation has to stay within them: these are
- * estimates kept below it, from the share its usage page showed for a known number of replies.
- */
-const REPLY_CAPS: Record<string, { max: number; days: number }> = {
-  deepseek: { max: 30_000, days: 1 },
-  helium: { max: 900, days: 7 },
-};
-
-/** Why `modelId` takes no more messages for now, or null. An unreadable count blocks nothing. */
-export function replyCapReached(
-  database: string,
-  modelId: string,
-  now = new Date(),
-): string | null {
-  const cap = REPLY_CAPS[modelId];
-  const engine = ENGINE_MODEL[modelId];
-  if (!cap || !engine) return null;
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(database, { readOnly: true, timeout: 500 });
-    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - cap.days + 1);
-    const row = db
-      .prepare(
-        `select count(*) as n from session_message
-         where type = 'assistant' and time_created >= ? and data ->> '$.model.id' = ?`,
-      )
-      .get(since.getTime(), engine.id);
-    return Number(row?.n) >= cap.max
-      ? `CodeDen's limit for this freecode model is reached: ${cap.max} replies ${cap.days === 1 ? "a day" : `in ${cap.days} days`}. Use another model until older replies drop out.`
-      : null;
-  } catch {
-    return null;
-  } finally {
-    db?.close();
-  }
-}
 
 interface Automation {
   id: string;

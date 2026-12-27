@@ -1,9 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FreecodeAutomation, replyCapReached } from "../src/freecode/automation";
+import { FreecodeAutomation } from "../src/freecode/automation";
 
 let home: string;
 const PASSWORD = "test-password";
@@ -150,29 +149,4 @@ it("starts Gemini Helium's chat on its own model, once for checks that overlap",
   expect(calls.find((c) => c.path.endsWith("/model"))?.body).toEqual({
     model: { id: "gemini-neon", providerID: "freecode" },
   });
-});
-
-it("counts DeepSeek's replies by day and Helium's by week", () => {
-  const path = join(home, "opencode.db");
-  const db = new DatabaseSync(path);
-  db.exec("create table session_message (type text, time_created integer, data text)");
-  const insert = db.prepare("insert into session_message values ('assistant', ?, ?)");
-  const now = new Date(2026, 11, 27, 12);
-  const add = (id: string, count: number, daysAgo: number) => {
-    db.exec("begin");
-    for (let i = 0; i < count; i++)
-      insert.run(now.getTime() - daysAgo * 24 * 3_600_000, JSON.stringify({ model: { id } }));
-    db.exec("commit");
-  };
-  add("free", 30_000, 1);
-  add("gemini-neon", 899, 6);
-  add("gemini-neon", 50, 7);
-  expect(replyCapReached(path, "deepseek", now)).toBeNull();
-  expect(replyCapReached(path, "helium", now)).toBeNull();
-  add("gemini-neon", 1, 0);
-  expect(replyCapReached(path, "helium", now)).toContain("900 replies in 7 days");
-  expect(replyCapReached(path, "deepseek", now)).toBeNull();
-  add("free", 30_000, 0);
-  expect(replyCapReached(path, "deepseek", now)).toContain("30000 replies a day");
-  db.close();
 });
