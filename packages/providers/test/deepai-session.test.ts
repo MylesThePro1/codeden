@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentEvent, SessionOptions } from "@codeden/contracts";
+import { AgentEvent, type SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { DeepaiAdapter } from "../src/deepai/adapter";
 import { deepaiEnv } from "../src/deepai/cli";
@@ -54,6 +54,28 @@ beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "deepai-"));
 });
 afterEach(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
+
+it("keeps steps whose id is longer than an event may carry", async () => {
+  const id = `call_${"x".repeat(400)}`;
+  const session = await (
+    await adapter([
+      { type: "tool_start", id, tool: "command_execution", subject: "git status" },
+      { type: "tool_end", id, tool: "command_execution", subject: "git status", exitCode: 0 },
+      { type: "result", status: "completed", threadId: "thread-9" },
+    ])
+  ).openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Go"));
+  const seen = await untilEnd(events);
+  const ids = seen.flatMap((e) =>
+    (e.type === "item.started" || e.type === "item.completed") && e.item.kind === "tool_call"
+      ? [e.item.id]
+      : [],
+  );
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
+  for (const event of seen) expect(AgentEvent.safeParse(event).success).toBe(true);
+});
 
 it("shows the work and the answer, then continues the same thread", async () => {
   const session = await (

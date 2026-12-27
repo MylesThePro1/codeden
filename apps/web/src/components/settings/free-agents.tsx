@@ -13,15 +13,25 @@ import {
   serviceKey,
   withTurnedOff,
 } from "@codeden/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { BrandMark } from "@/components/common/bits";
 import { InfoHint } from "@/components/common/info-hint";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useUsageReport } from "@/components/usage/api";
 import { localToday, tokens } from "@/components/usage/format";
+import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { modelIdentity } from "@/lib/model-names";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
@@ -255,35 +265,170 @@ export function FreeAgentsSettings() {
   const day = localToday();
   const usage = useUsageReport({ from: day, to: day });
   return (
+    <>
+      <SettingsSection
+        title="Free agents"
+        description="Every free coding agent CodeDen can use, and whether it is connected."
+        hint="Turning one off stops all new work on it: your own sessions, role defaults, fallbacks and the factory. Sessions already working on it can finish. Freepi and Kilo are only used where you choose one of their models."
+      >
+        {stopped && (
+          <p role="status" className="px-4 py-3 text-xs text-status-waiting">
+            {AGENTS.some((a) => isOn(a, off))
+              ? "Nothing that is on can be picked automatically. New sessions wait unless you choose a model for them."
+              : "Every free agent is off. New sessions wait until you turn one on."}
+          </p>
+        )}
+        {AGENTS.map((agent) => {
+          const spent = usage.data?.series.provider.find((s) => s.key === agent.id);
+          return (
+            <FreeAgentRow
+              key={agent.id}
+              agent={agent}
+              provider={providers.find((p) => p.id === agent.provider)}
+              checks={checks.data?.checks}
+              checking={checks.isPending}
+              today={
+                agent.usage && usage.data
+                  ? { turns: spent?.turns ?? 0, tokens: spent?.tokens ?? 0 }
+                  : null
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <FreebuffChats />
+    </>
+  );
+}
+
+function FreebuffChats() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const projects = useSnapshotData((s) => s.projects, []);
+  const { data, isPending, refetch } = useQuery({
+    queryKey: ["freebuff-chats"],
+    queryFn: () => client.freebuff.chats(),
+    staleTime: 60_000,
+  });
+  const [selected, setSelected] = useState<{ project: string; id: string } | null>(null);
+  const { data: detail } = useQuery({
+    queryKey: ["freebuff-chat", selected?.project, selected?.id],
+    queryFn: () => client.freebuff.chat(selected?.project ?? "", selected?.id ?? ""),
+    enabled: selected !== null,
+  });
+  const [copied, setCopied] = useState(false);
+  const sentence = "Tell Freebuff to work through the freebuff-tasks folder.";
+  const [project, setProject] = useState("");
+  const [title, setTitle] = useState("");
+  const [goal, setGoal] = useState("");
+  const [writeResult, setWriteResult] = useState<string | null>(null);
+  const writeTask = useMutation({
+    mutationFn: () => client.freebuff.writeTask(project, { title, goal }),
+    onSuccess: (r) => {
+      setWriteResult(
+        `Saved ${r.name}${r.labelReason ? `. Issue not labelled: ${r.labelReason}` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["freebuff-tasks", project] });
+    },
+  });
+  const { data: tasks } = useQuery({
+    queryKey: ["freebuff-tasks", project],
+    queryFn: () => client.freebuff.tasks(project),
+    enabled: project !== "",
+  });
+
+  return (
     <SettingsSection
-      title="Free agents"
-      description="Every free coding agent CodeDen can use, and whether it is connected."
-      hint="Turning one off stops all new work on it: your own sessions, role defaults, fallbacks and the factory. Sessions already working on it can finish. Freepi and Kilo are only used where you choose one of their models."
+      title="Freebuff (read only)"
+      description="Chats read from Freebuff's local database. CodeDen never controls Freebuff."
     >
-      {stopped && (
-        <p role="status" className="px-4 py-3 text-xs text-status-waiting">
-          {AGENTS.some((a) => isOn(a, off))
-            ? "Nothing that is on can be picked automatically. New sessions wait unless you choose a model for them."
-            : "Every free agent is off. New sessions wait until you turn one on."}
-        </p>
-      )}
-      {AGENTS.map((agent) => {
-        const spent = usage.data?.series.provider.find((s) => s.key === agent.id);
-        return (
-          <FreeAgentRow
-            key={agent.id}
-            agent={agent}
-            provider={providers.find((p) => p.id === agent.provider)}
-            checks={checks.data?.checks}
-            checking={checks.isPending}
-            today={
-              agent.usage && usage.data
-                ? { turns: spent?.turns ?? 0, tokens: spent?.tokens ?? 0 }
-                : null
-            }
-          />
-        );
-      })}
+      <div className="px-4 py-3 text-xs text-muted-foreground space-y-2">
+        <div className="flex items-center gap-2">
+          <Button size="xs" variant="outline" onClick={() => void refetch()}>
+            Refresh
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => void copyWithFeedback(sentence, "Copied.").then((ok) => setCopied(ok))}
+          >
+            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+            Copy sentence
+          </Button>
+          <span>{sentence}</span>
+        </div>
+        {isPending && <p>Reading…</p>}
+        {!isPending && (!data?.projects || data.projects.length === 0) && (
+          <p>No Freebuff database found.</p>
+        )}
+        {data?.projects?.map((p) => (
+          <div key={p.name} className="space-y-1">
+            <div className="font-medium text-foreground">{p.name}</div>
+            {p.error && <p className="text-status-waiting">{p.error}</p>}
+            {p.chats.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="block rounded border border-border p-2 text-left w-full"
+                onClick={() => setSelected({ project: p.name, id: c.id })}
+              >
+                <div className="font-medium text-foreground">{c.title ?? "(untitled)"}</div>
+                <div className="text-[11px]">
+                  {c.project ?? ""}{" "}
+                  {c.lastActivity ? `· ${new Date(c.lastActivity).toLocaleString()}` : ""} ·{" "}
+                  {c.messageCount} messages
+                </div>
+              </button>
+            ))}
+          </div>
+        ))}
+        {selected && detail && (
+          <div className="rounded border border-border p-2 space-y-1">
+            <div className="font-medium text-foreground">{detail.title ?? "(untitled)"}</div>
+            {detail.messages.map((m, i) => (
+              <div key={m.text + String(i)}>
+                <span className="font-medium">{m.role ?? "unknown"}: </span>
+                <span>{m.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="space-y-2 pt-2">
+          <div className="font-medium text-foreground">Write a Freebuff task file</div>
+          <Select value={project} onValueChange={(value) => setProject(value ?? "")}>
+            <SelectTrigger aria-label="Project" className="w-full">
+              <SelectValue placeholder="Project" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <Input placeholder="Goal" value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <Button
+            size="xs"
+            onClick={() => writeTask.mutate()}
+            disabled={!project || !title || !goal}
+          >
+            Write
+          </Button>
+          {writeResult && <p role="status">{writeResult}</p>}
+          {writeTask.error && (
+            <p role="alert" className="text-status-waiting">
+              {writeTask.error.message}
+            </p>
+          )}
+          {tasks?.tasks?.map((t) => (
+            <div key={t.name} className="text-[11px]">
+              {t.status}: {t.title}
+            </div>
+          ))}
+        </div>
+      </div>
     </SettingsSection>
   );
 }

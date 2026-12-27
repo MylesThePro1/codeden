@@ -119,6 +119,7 @@ import type {
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
+import type { FreebuffApi } from "./freebuff-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
 import type { TutorialApi } from "./tutorial-api";
@@ -398,6 +399,7 @@ export interface CodeDenClient {
   readonly network: NetworkApi;
   /** Chat bridge (#272): inbox notices to Discord, Slack or Telegram. */
   readonly chatBridge: ChatBridgeApi;
+  readonly freebuff: FreebuffApi;
   /** Sign-in for remote devices (§15.1). */
   readonly auth: AuthApi;
 

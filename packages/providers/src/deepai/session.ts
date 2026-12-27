@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
@@ -201,7 +201,7 @@ export class DeepaiSession implements ProviderSession {
     const done = line.type === "tool_end";
     const failed = done && line.status !== undefined && line.status !== "completed";
     const base = {
-      id: `${turn.id}:${line.id}`,
+      id: `${turn.id}:${shortId(line.id)}`,
       kind: "tool_call" as const,
       status: done
         ? failed
@@ -212,6 +212,11 @@ export class DeepaiSession implements ProviderSession {
     };
     this.item(turn, done ? "item.completed" : "item.started", toolItem(base, line));
   }
+}
+
+/** Some models send step ids of several hundred characters; an event with an id that long is refused. */
+function shortId(id: string): string {
+  return id.length <= 100 ? id : createHash("sha256").update(id).digest("hex");
 }
 
 function toolItem(
