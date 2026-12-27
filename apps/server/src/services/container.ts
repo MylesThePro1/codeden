@@ -104,6 +104,7 @@ import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
+import { StartRetry } from "./sessions/start-retry";
 import { StartSlots } from "./sessions/start-slots";
 import { StorageMeter } from "./sessions/storage-meter";
 import { SharedTurnLimit, type SharedTurnLimitDeps } from "./sessions/turn-limit";
@@ -344,6 +345,8 @@ export interface AppServices {
   prWatch: PrWatchService;
   /** Continues agent sessions after transient failures and usage limits. */
   autoRetry: AutoRetry;
+  /** Restarts a session start that failed only because the PC was busy. */
+  startRetry: StartRetry;
   /** Compacts sessions by themselves at the user's threshold, or after sitting idle. */
   autoCompact: AutoCompact;
   /** The visible Limited state when those retries give up (#89): snooze / resume-at-reset / stop. */
@@ -1302,6 +1305,15 @@ export function createServices(opts: ServicesOptions): AppServices {
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
       ...opts.autoRetry,
       enterLimited: (id, entry) => limitedService.enter(id, entry),
+      log: opts.log,
+    }),
+    startRetry: new StartRetry({
+      store: opts.store,
+      repo: sessionRepo,
+      launcher,
+      slots: startSlots,
+      runner: opts.runner,
+      runners: runners,
       log: opts.log,
     }),
     autoCompact: new AutoCompact({
