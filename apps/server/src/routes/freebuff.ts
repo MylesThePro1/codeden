@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
-import { readFreebuffChats } from "../services/freebuff/freebuff-chats";
+import { readFreebuffChat, readFreebuffChats } from "../services/freebuff/freebuff-chats";
 import { listFreebuffTasks, writeFreebuffTask } from "../services/freebuff/freebuff-tasks";
 import { jsonBody, queryOf } from "./validate";
 
@@ -16,8 +16,12 @@ const WriteTaskRequest = z.object({
 });
 
 const ChatsQuery = z.object({
-  root: z.string().optional(),
   refresh: z.string().optional(),
+});
+
+const DetailParams = z.object({
+  projectName: z.string().min(1),
+  threadId: z.string().min(1),
 });
 
 export function freebuffRoutes(s: AppServices) {
@@ -25,7 +29,14 @@ export function freebuffRoutes(s: AppServices) {
     .get("/chats", queryOf(ChatsQuery), (c) => {
       const q = c.req.valid("query");
       const force = q.refresh === "1" || q.refresh === "true";
-      return c.json(readFreebuffChats(q.root, force));
+      return c.json(readFreebuffChats(undefined, force));
+    })
+    .get("/chats/:projectName/:threadId", (c) => {
+      const params = DetailParams.parse({
+        projectName: c.req.param("projectName"),
+        threadId: c.req.param("threadId"),
+      });
+      return c.json(readFreebuffChat(undefined, params.projectName, params.threadId));
     })
     .get("/projects/:id/tasks", (c) => {
       const project = s.projects.get(c.req.param("id"));
@@ -35,16 +46,20 @@ export function freebuffRoutes(s: AppServices) {
       const project = s.projects.get(c.req.param("id"));
       const body = c.req.valid("json");
       const result = writeFreebuffTask(project.path, body);
+      let labelled = false;
+      let labelReason: string | undefined;
       if (body.issueNumber) {
         try {
           await s.github.labelIssue(project.id, body.issueNumber, {
             add: ["factory:hold"],
             remove: [],
           });
-        } catch {
-          // best effort
+          labelled = true;
+        } catch (err) {
+          labelled = false;
+          labelReason = err instanceof Error ? err.message : String(err);
         }
       }
-      return c.json(result, 201);
+      return c.json({ ...result, labelled, labelReason }, 201);
     });
 }

@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { slugify } from "../projects/project-service";
 
 export interface FreebuffTaskFile {
   name: string;
@@ -24,9 +23,41 @@ function ensureDir(p: string) {
   if (!existsSync(p)) mkdirSync(p, { recursive: true });
 }
 
-function taskFileName(title: string): string {
-  const slug = slugify(title).slice(0, 60) || "task";
-  return `${slug}.md`;
+function slugifyTitle(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "task"
+  );
+}
+
+function existingNames(projectPath: string): Set<string> {
+  const base = join(projectPath, "freebuff-tasks");
+  const doneDir = join(base, "done");
+  const names = new Set<string>();
+  if (existsSync(base)) {
+    for (const n of readdirSync(base)) {
+      if (n.endsWith(".md")) names.add(n);
+    }
+  }
+  if (existsSync(doneDir)) {
+    for (const n of readdirSync(doneDir)) {
+      if (n.endsWith(".md")) names.add(n);
+    }
+  }
+  return names;
+}
+
+function taskFileName(projectPath: string, title: string): string {
+  const base = slugifyTitle(title);
+  const names = existingNames(projectPath);
+  const name = `${base}.md`;
+  if (!names.has(name)) return name;
+  let i = 2;
+  while (names.has(`${base}-${i}.md`)) i += 1;
+  return `${base}-${i}.md`;
 }
 
 export function listFreebuffTasks(projectPath: string): FreebuffTaskFile[] {
@@ -62,7 +93,7 @@ export function writeFreebuffTask(
 ): { name: string; path: string } {
   const base = join(projectPath, "freebuff-tasks");
   ensureDir(base);
-  const name = taskFileName(input.title);
+  const name = taskFileName(projectPath, input.title);
   const path = join(base, name);
   const lines: string[] = [];
   lines.push(`# ${input.title}`);
@@ -70,17 +101,19 @@ export function writeFreebuffTask(
   lines.push("## Goal");
   lines.push(input.goal);
   lines.push("");
-  if (input.filesToRead && input.filesToRead.length) {
+  if (input.filesToRead?.length) {
     lines.push("## Files to read");
     for (const f of input.filesToRead) lines.push(`- ${f}`);
     lines.push("");
   }
-  if (input.steps && input.steps.length) {
+  if (input.steps?.length) {
     lines.push("## Steps");
-    input.steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
+    input.steps.forEach((s, i) => {
+      lines.push(`${i + 1}. ${s}`);
+    });
     lines.push("");
   }
-  if (input.checks && input.checks.length) {
+  if (input.checks?.length) {
     lines.push("## Checks");
     for (const c of input.checks) lines.push(`- ${c}`);
     lines.push("");
