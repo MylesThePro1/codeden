@@ -459,6 +459,29 @@ describe("Pi sessions", () => {
     expect(validateEventStream(reader.all)).toEqual([]);
   });
 
+  it("keeps item ids within the contract when a model's tool-call id is very long", async () => {
+    const { reader } = await open(
+      toolTurn({
+        toolCallId: `call_1|${"x".repeat(420)}`,
+        toolName: "bash",
+        input: { command: "pnpm test" },
+      }),
+      { autonomy: "supervised" },
+    );
+
+    const events = await reader.turn("Run the tests");
+    const items = events.flatMap((e) =>
+      e.type === "item.started" || e.type === "item.completed" ? [e.item] : [],
+    );
+    expect(items.every((item) => item.id.length <= 200)).toBe(true);
+    const call = items.find((item) => item.kind === "tool_call");
+    expect(call?.id).toMatch(/^tool-[0-9a-f]{64}$/);
+    expect(items.find((item) => item.kind === "approval_request")).toMatchObject({
+      toolCallItemId: call?.id,
+    });
+    expect(validateEventStream(reader.all)).toEqual([]);
+  });
+
   it("refuses an edit in a read-only session, with the reason for the model", async () => {
     const { reader } = await open(
       toolTurn({ toolCallId: "tc2", toolName: "write", input: { path: "a.txt", content: "x" } }),
