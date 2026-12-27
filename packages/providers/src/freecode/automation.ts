@@ -31,12 +31,12 @@ const ENGINE_MODEL: Record<string, { id: string; providerID: string }> = {
 export const AUTO_LISTEN_MODELS: readonly string[] = Object.keys(ENGINE_MODEL);
 /**
  * Model replies over all of the app's chats. freecode gives DeepSeek a daily allowance and Gemini
- * a weekly one but publishes no numbers, and automation has to stay within them: these are about
- * the most that normal chats have used here without reaching either.
+ * a weekly one but publishes no numbers, and automation has to stay within them: these are
+ * estimates kept below it, from the share its usage page showed for a known number of replies.
  */
 const REPLY_CAPS: Record<string, { max: number; days: number }> = {
-  deepseek: { max: 4000, days: 1 },
-  helium: { max: 350, days: 7 },
+  deepseek: { max: 30_000, days: 1 },
+  helium: { max: 900, days: 7 },
 };
 
 /** Why `modelId` takes no more messages for now, or null. An unreadable count blocks nothing. */

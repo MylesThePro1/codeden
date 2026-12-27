@@ -1,5 +1,5 @@
 import {
-  ApprovedPaidModels,
+  type ApprovedPaidModels,
   freeModelBlockReason,
   hasFreeModel,
   ignoringTurnedOff,
@@ -103,7 +103,9 @@ export function assertFreeModel(
     });
   if (choice.fellBack) {
     const free = provider.models
-      .filter((m) => !m.unavailable && freeModelBlockReason(m, provider.id, approvedPaidModels) === null)
+      .filter(
+        (m) => !m.unavailable && freeModelBlockReason(m, provider.id, approvedPaidModels) === null,
+      )
       .map((m) => m.id);
     throw Object.assign(
       new Error(
