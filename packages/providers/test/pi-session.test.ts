@@ -139,12 +139,13 @@ const answerTurn = (text = "Done.", input = 100, output = 5) => [
   { settle: true },
 ];
 
+/** The shape DeepSeek really sends: a zero-width space, and the slash before the bars. */
 const dsmlAsText = [
-  "<\uFF5CDSML\uFF5Ccalls>",
-  '<\uFF5CDSML\uFF5Cinvoke name="bash">',
-  '{"command":"git status"}',
-  "<\uFF5CDSML\uFF5C/invoke>",
-  "<\uFF5CDSML\uFF5C/calls>",
+  "<\u200B\uFF5CDSML\uFF5C calls>",
+  '<\u200B\uFF5CDSML\uFF5C invoke name="bash">',
+  '<\u200B\uFF5CDSML\uFF5C parameter name="command" string="true">git status<\u200B/\uFF5CDSML\uFF5C parameter>',
+  "<\u200B/\uFF5CDSML\uFF5C invoke>",
+  "<\u200B/\uFF5CDSML\uFF5C calls>",
 ].join("\n");
 
 /** The correction prompts CodeDen sent after the turn's own prompt. */
