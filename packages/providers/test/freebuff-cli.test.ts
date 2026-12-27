@@ -132,6 +132,23 @@ it("types the message into Freebuff's CLI and shows the work, the answer and the
   expect(runs[0]?.killed).toBe(true);
 });
 
+it("finds a long message Freebuff filed as a text attachment", async () => {
+  const s = await open();
+  await s.session.send({ text: "A long task", attachments: [] });
+  const sent = await typed();
+  const dir = join(home, "projects", "p1", "chats", "chat-1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "chat-messages.json"),
+    JSON.stringify([
+      { variant: "user", content: "", textAttachments: [{ content: sent }] },
+      { variant: "ai", content: "", blocks: [text("Done.")], isComplete: true },
+    ]),
+  );
+  await vi.waitFor(() => expect(s.end()?.type).toBe("turn.completed"));
+  expect(s.said()).toEqual(["Done."]);
+});
+
 it("continues its own CLI chat, and never the desktop app's", async () => {
   const own = await open(adapter(), { resumeToken: "cli:chat-9" });
   await own.session.send({ text: "more", attachments: [] });
