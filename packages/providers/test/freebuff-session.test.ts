@@ -72,15 +72,16 @@ function personSends(text: string, folder = home): void {
 function add(role: string, parts: unknown[], metrics: unknown = {}): number {
   return Number(
     db
-      .prepare("insert into messages (thread_id, role, parts_json, metrics_json, ts) values ('t1', ?, ?, ?, ?)")
+      .prepare(
+        "insert into messages (thread_id, role, parts_json, metrics_json, ts) values ('t1', ?, ?, ?, ?)",
+      )
       .run(role, JSON.stringify(parts), JSON.stringify(metrics), Date.now()).lastInsertRowid,
   );
 }
 function ended(outcome: string): void {
-  db.prepare("update threads set turn_state = 'idle', last_turn_outcome = ?, last_turn_finished_at = ?").run(
-    outcome,
-    Date.now() + 1,
-  );
+  db.prepare(
+    "update threads set turn_state = 'idle', last_turn_outcome = ?, last_turn_finished_at = ?",
+  ).run(outcome, Date.now() + 1);
 }
 
 it("shows the message to send, then the agent's work and answer", async () => {
@@ -92,7 +93,12 @@ it("shows the message to send, then the agent's work and answer", async () => {
   expect(said()[0]).toContain(home);
 
   personSends(text);
-  const tool = { kind: "tool", id: "c1", toolName: "run_terminal_command", input: { command: "git status" } };
+  const tool = {
+    kind: "tool",
+    id: "c1",
+    toolName: "run_terminal_command",
+    input: { command: "git status" },
+  };
   const row = add("assistant", [{ kind: "text", text: "Looking." }, tool]);
   await vi.waitFor(() =>
     expect(events).toContainEqual(
