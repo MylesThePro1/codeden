@@ -34,6 +34,7 @@ async function agent(...args: string[]): Promise<string> {
     ...process.env,
     CODEDEN_FREECODE_DIR: join(home, "codeden"),
     CODEDEN_FREECODE_WAIT_MS: "3000",
+    CODEDEN_FREECODE_LOCK: join(home, "lockfile"),
   };
   return (await run(process.execPath, [helper, ...args], { env })).stdout;
 }
@@ -322,4 +323,19 @@ it("counts the chats listening for a model", async () => {
   await provider.refreshModels();
   const parallel = (id: string) => provider.models().find((m) => m.id === id)?.parallelTurns;
   expect([parallel("helium"), parallel("deepseek")]).toEqual([2, 0]);
+});
+
+it("tells the chat to wait in the background, where a message wakes it", async () => {
+  expect(await agent("wait", "helium", "a")).toMatch(
+    /^NO MESSAGE YET\. Listen again: .*background: true, then end your turn: node ".*" wait helium a$/m,
+  );
+});
+
+it("leaves messages alone once the app that started the wait was reopened", async () => {
+  const lock = join(home, "lockfile");
+  await writeFile(lock, "");
+  const waiting = agent("wait", "helium");
+  await new Promise((r) => setTimeout(r, 700));
+  await rm(lock);
+  expect(await waiting).toBe("");
 });

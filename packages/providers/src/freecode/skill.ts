@@ -18,11 +18,11 @@ The helper is \`codeden.mjs\`, next to this file. Run it as:
 
 ## The loop
 
-1. \`wait <model>\` waits up to 90 seconds for a message, using the model name you were given (for example \`helium\`). If you were also given a chat name, add it: \`wait helium a\`. When it prints \`NO MESSAGE YET\`, run it again. Never end your turn, even after answering: only the user stops you.
-2. It prints a message with an id, a folder and what the user wants. Work only in that folder. Read its \`AGENTS.md\` first if there is one.
+1. Run \`wait <model>\` with your shell tool and \`background: true\`, using the model name you were given (for example \`helium\`). If you were also given a chat name, add it: \`wait helium a\`. Then end your turn. The command ends when a message arrives, and that wakes this chat with its output. Don't check on it, don't start a second one, and don't wait in the foreground.
+2. The output is a message with an id, a folder and what the user wants. Work only in that folder. Read its \`AGENTS.md\` first if there is one.
 3. While you work, send short updates: \`say <id> "Found the cause, writing a test."\` For long or multi-line text, write it to a temporary file outside the project and use \`say <id> --file <path>\`.
 4. When you are finished, send the full answer with \`done <id> --file <path>\` or \`done <id> "text"\`. If you could not do it, use \`failed <id> "reason"\`.
-5. Go back to step 1.
+5. Go back to step 1: start \`wait\` in the background again, then end your turn. If it printed \`NO MESSAGE YET\`, do the same.
 
 If a command prints \`STOPPED\`, the user cancelled that message: stop working on it and go back to step 1.
 
@@ -57,6 +57,12 @@ const seen = (model) => {
 const fresh = (path) => { try { return Date.now() - statSync(path).mtimeMs < 60_000; } catch { return false; } };
 const read = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
 
+const LISTEN = " Listen again: run this with your shell tool and background: true, then end your turn: ";
+// The app's own lock file: a wait that outlived its app must not take a message nobody will read.
+const lock = process.env.CODEDEN_FREECODE_LOCK ?? (process.platform === "win32" && process.env.APPDATA ? join(process.env.APPDATA, "freecode-desktop", "lockfile") : "");
+const opened = () => { try { return statSync(lock).birthtimeMs; } catch { return 0; } };
+const app = opened();
+
 function show(job) {
   console.log("MESSAGE " + job.id + "\\nFolder: " + job.cwd + (job.branch ? "\\nBranch: " + job.branch : ""));
   if (job.instructions) console.log("\\n--- project instructions\\n" + job.instructions);
@@ -66,8 +72,9 @@ function show(job) {
 }
 
 if (command === "wait") {
-  const until = Date.now() + Number(process.env.CODEDEN_FREECODE_WAIT_MS ?? 90_000);
+  const until = Date.now() + Number(process.env.CODEDEN_FREECODE_WAIT_MS ?? 12 * 3_600_000);
   for (;;) {
+    if (app && opened() !== app) process.exit(0);
     seen(first);
     const files = readdirSync(jobs);
     const open = files.filter((f) => f.endsWith(".work.json")).map((f) => read(join(jobs, f))).find((j) => j?.model === first && (j.by ?? "") === chat);
@@ -83,7 +90,7 @@ if (command === "wait") {
     if (Date.now() >= until) break;
     await new Promise((r) => setTimeout(r, 1_000));
   }
-  console.log("NO MESSAGE YET. Keep listening, do not end your turn. Run now: " + again(first, chat));
+  console.log("NO MESSAGE YET." + LISTEN + again(first, chat));
 } else if (command === "say" || command === "done" || command === "failed") {
   const work = join(jobs, first + ".work.json");
   const job = existsSync(work) ? read(work) : null;
@@ -93,7 +100,7 @@ if (command === "wait") {
   if (!text) stop("Give the text to send.");
   appendFileSync(join(jobs, first + ".log"), JSON.stringify({ type: command, text }) + "\\n");
   if (command !== "say") renameSync(work, join(jobs, first + ".done.json"));
-  console.log(command === "say" ? "SENT" : "SENT. Keep listening, do not end your turn. Run now: " + again(job.model, job.by ?? ""));
+  console.log(command === "say" ? "SENT" : "SENT." + LISTEN + again(job.model, job.by ?? ""));
 } else stop("Unknown command " + command);
 `;
 

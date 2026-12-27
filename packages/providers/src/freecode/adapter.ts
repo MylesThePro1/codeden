@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
-  FreecodeTransport,
   ModelInfo,
   ProviderCapabilities,
   ProviderStatus,
@@ -9,8 +8,6 @@ import type {
 } from "@codeden/contracts";
 import type { ProviderAdapter, ProviderSession } from "../adapter";
 import { FreecodeApp, type FreecodeAppOptions } from "./app";
-import { FreecodeUiSession } from "./ui-session";
-import { FreecodeUiDriver, ProcessUiHelper, type FreecodeUiHelper } from "./ui";
 import { FreecodeMailbox } from "./mailbox";
 import { FREECODE_MODEL_IDS, freecodeModelInfos } from "./models";
 import { FREECODE_TIMINGS, FreecodeSession, type FreecodeTimings } from "./session";
@@ -41,10 +38,6 @@ export interface FreecodeAdapterOptions {
   home?: string;
   app?: FreecodeAppOptions;
   timings?: Partial<FreecodeTimings>;
-  /** How CodeDen talks to the app: mailbox (old) or ui (new). */
-  transport?: FreecodeTransport;
-  /** Driver over the app's window (ui transport only). */
-  helper?: FreecodeUiHelper;
   /** How often to look which models are being listened for. */
   watchMs?: number;
 }
@@ -137,10 +130,6 @@ export class FreecodeAdapter implements ProviderAdapter {
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
     const timings = { ...FREECODE_TIMINGS, ...this.options.timings };
     const database = join(this.home, "native", "data", "opencode", "opencode.db");
-    if (this.options.transport === "ui") {
-      const driver = new FreecodeUiDriver(this.options.helper ?? new ProcessUiHelper(process.execPath, []));
-      return new FreecodeUiSession(opts, driver, database);
-    }
     return new FreecodeSession(opts, this.mailbox, this.app, timings, database);
   }
 }
