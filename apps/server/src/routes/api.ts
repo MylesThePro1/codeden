@@ -36,6 +36,7 @@ import { diagnosticsRoutes } from "./diagnostics";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { forgeRoutes } from "./forges";
+import { freebuffRoutes } from "./freebuff";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
 import { gitlabRoutes, projectGitlabRoutes } from "./gitlab";
 import { imageRoutes } from "./images";
@@ -170,6 +171,7 @@ export function createApi(ctx: ApiContext) {
       .route("/toolchain", toolchainRoutes(s))
       .route("/diagnostics", diagnosticsRoutes(s))
       .route("/updates", updateRoutes(s))
+      .route("/freebuff", freebuffRoutes(s))
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())
       .route("/secrets", secretRoutes(s))
