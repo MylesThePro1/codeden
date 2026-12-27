@@ -6,6 +6,8 @@ import type { FreebuffLook } from "./transcript";
 interface CliMessage {
   variant?: string;
   content?: string;
+  /** A long message is filed here instead, leaving `content` empty. */
+  textAttachments?: { content?: string }[];
   blocks?: CliBlock[];
   isComplete?: boolean;
 }
@@ -48,7 +50,9 @@ export class FreebuffCliChat {
       if (this.dir && stamp === this.stamp) return undefined;
       const messages = JSON.parse(readFileSync(file, "utf8")) as CliMessage[];
       const sent = messages.findLastIndex(
-        (m) => m.variant === "user" && m.content?.includes(this.task),
+        (m) =>
+          m.variant === "user" &&
+          [m, ...(m.textAttachments ?? [])].some((t) => t.content?.includes(this.task)),
       );
       if (sent < 0) continue;
       this.dir = dir;
