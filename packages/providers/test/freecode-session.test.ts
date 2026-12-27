@@ -160,7 +160,6 @@ it("hands a job on when the app closes under it, and opens the app once", async 
     path: process.execPath,
     lock,
     launch: (path: string) => void launched.push(path),
-    run: async () => "0",
   };
   const provider = adapter({}, app);
   const session = await provider.openSession(options());
