@@ -21,6 +21,13 @@ import { InfoHint } from "@/components/common/info-hint";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useUsageReport } from "@/components/usage/api";
 import { localToday, tokens } from "@/components/usage/format";
@@ -297,6 +304,7 @@ export function FreeAgentsSettings() {
 function FreebuffChats() {
   const client = useClient();
   const queryClient = useQueryClient();
+  const projects = useSnapshotData((s) => s.projects, []);
   const { data, isPending, refetch } = useQuery({
     queryKey: ["freebuff-chats"],
     queryFn: () => client.freebuff.chats(),
@@ -318,7 +326,7 @@ function FreebuffChats() {
     mutationFn: () => client.freebuff.writeTask(project, { title, goal }),
     onSuccess: (r) => {
       setWriteResult(
-        `${r.name}${r.labelled ? "" : ` (label failed: ${r.labelReason ?? "unknown"})`}`,
+        `Saved ${r.name}${r.labelReason ? `. Issue not labelled: ${r.labelReason}` : ""}`,
       );
       void queryClient.invalidateQueries({ queryKey: ["freebuff-tasks", project] });
     },
@@ -366,8 +374,9 @@ function FreebuffChats() {
               >
                 <div className="font-medium text-foreground">{c.title ?? "(untitled)"}</div>
                 <div className="text-[11px]">
-                  {c.project ?? ""} {c.lastActivity ? `· ${c.lastActivity}` : ""} · {c.messageCount}{" "}
-                  messages
+                  {c.project ?? ""}{" "}
+                  {c.lastActivity ? `· ${new Date(c.lastActivity).toLocaleString()}` : ""} ·{" "}
+                  {c.messageCount} messages
                 </div>
               </button>
             ))}
@@ -386,11 +395,18 @@ function FreebuffChats() {
         )}
         <div className="space-y-2 pt-2">
           <div className="font-medium text-foreground">Write a Freebuff task file</div>
-          <Input
-            placeholder="Project id"
-            value={project}
-            onChange={(e) => setProject(e.target.value)}
-          />
+          <Select value={project} onValueChange={(value) => setProject(value ?? "")}>
+            <SelectTrigger aria-label="Project" className="w-full">
+              <SelectValue placeholder="Project" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
           <Input placeholder="Goal" value={goal} onChange={(e) => setGoal(e.target.value)} />
           <Button
@@ -400,7 +416,12 @@ function FreebuffChats() {
           >
             Write
           </Button>
-          {writeResult && <p>{writeResult}</p>}
+          {writeResult && <p role="status">{writeResult}</p>}
+          {writeTask.error && (
+            <p role="alert" className="text-status-waiting">
+              {writeTask.error.message}
+            </p>
+          )}
           {tasks?.tasks?.map((t) => (
             <div key={t.name} className="text-[11px]">
               {t.status}: {t.title}

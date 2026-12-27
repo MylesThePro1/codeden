@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export interface FreebuffMessage {
@@ -41,40 +41,52 @@ export interface FreebuffChatsResult {
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; value: FreebuffChatsResult }>();
 
-const ID_KEYS = ["id", "thread_id", "threadId", "uuid"];
-const TITLE_KEYS = ["title", "name", "subject"];
-const PROJECT_KEYS = ["project", "project_name", "projectName", "project_id"];
-const ACTIVITY_KEYS = [
-  "updated_at",
-  "updatedAt",
-  "last_activity",
-  "lastActivity",
-  "modified_at",
-  "created_at",
-];
-const TEXT_KEYS = ["text", "content", "body", "message"];
-const ROLE_KEYS = ["role", "sender", "speaker", "author", "from"];
-const CREATED_KEYS = ["created_at", "createdAt", "timestamp", "time", "date"];
-const THREAD_REF_KEYS = ["thread_id", "threadId", "conversation_id", "chat_id"];
+interface ThreadRow {
+  id: string;
+  title: string;
+  project_path: string;
+  updated_at: number;
+}
 
-function pickFirst(row: Record<string, unknown>, keys: string[]): string | null {
-  for (const k of keys) {
-    const v = row[k];
-    if (v !== undefined && v !== null && String(v).trim() !== "") return String(v);
+interface MessageRow {
+  role: string;
+  parts_json: string;
+  ts: number;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** The readable text of a message: what was said, and one line for each step the agent took. */
+function messageText(partsJson: string): string {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(partsJson);
+  } catch {
+    return "";
   }
-  return null;
+  if (!Array.isArray(parts)) return "";
+  const lines: string[] = [];
+  for (const part of parts as { kind?: string; text?: unknown; toolName?: unknown }[]) {
+    if (part?.kind === "text" && typeof part.text === "string") lines.push(part.text);
+    else if (part?.kind === "tool" && typeof part.toolName === "string")
+      lines.push(`[${part.toolName}]`);
+  }
+  return lines.join("\n").trim();
 }
 
-function columnNames(db: DatabaseSync, table: string): string[] {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-  return rows.map((r) => r.name);
-}
-
-function findColumn(columns: string[], keys: string[]): string | null {
-  const lower = columns.map((c) => c.toLowerCase());
-  for (const k of keys) {
-    const idx = lower.indexOf(k.toLowerCase());
-    if (idx >= 0) return columns[idx] as string;
+/** Freebuff keeps its own layout: say so when an update changed it, instead of showing nothing. */
+function missingColumns(db: DatabaseSync): string | null {
+  const needed = {
+    threads: ["id", "title", "project_path", "updated_at"],
+    messages: ["seq", "thread_id", "role", "parts_json", "ts"],
+  };
+  for (const [table, columns] of Object.entries(needed)) {
+    const have = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((r) => r.name),
+    );
+    if (have.size === 0) return `${table} table missing`;
+    const missing = columns.filter((c) => !have.has(c));
+    if (missing.length > 0) return `${table}.${missing.join(", ")} missing`;
   }
   return null;
 }
@@ -120,51 +132,31 @@ function openCopy(dbPath: string): OpenedDb {
 }
 
 function readProjectSummary(dbPath: string): { chats: FreebuffChatSummary[]; error?: string } {
-  const { db, cleanup } = openCopy(dbPath);
+  let opened: OpenedDb | undefined;
   try {
-    const tables = new Set(
-      (
-        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
-      ).map((r) => r.name),
-    );
-    if (!tables.has("threads")) return { chats: [], error: "threads table missing" };
-    if (!tables.has("messages")) return { chats: [], error: "messages table missing" };
-
-    const threadCols = columnNames(db, "threads");
-    const messageCols = columnNames(db, "messages");
-    const idCol = findColumn(threadCols, ID_KEYS);
-    if (!idCol) return { chats: [], error: "threads id column missing" };
-    const titleCol = findColumn(threadCols, TITLE_KEYS);
-    const projectCol = findColumn(threadCols, PROJECT_KEYS);
-    const activityCol = findColumn(threadCols, ACTIVITY_KEYS);
-    const threadRefCol = findColumn(messageCols, THREAD_REF_KEYS);
-
-    const threads = db.prepare(`SELECT * FROM threads`).all() as Record<string, unknown>[];
-    const counts = new Map<string, number>();
-    if (threadRefCol) {
-      const rows = db
-        .prepare(
-          `SELECT ${threadRefCol} AS tid, COUNT(*) AS c FROM messages GROUP BY ${threadRefCol}`,
-        )
-        .all() as { tid: unknown; c: number }[];
-      for (const r of rows) counts.set(String(r.tid), r.c);
-    }
-
-    const chats: FreebuffChatSummary[] = threads.map((t) => {
-      const id = String(t[idCol]);
-      return {
-        id,
-        title: titleCol ? pickFirst(t, [titleCol]) : null,
-        project: projectCol ? pickFirst(t, [projectCol]) : null,
-        lastActivity: activityCol ? pickFirst(t, [activityCol]) : null,
-        messageCount: counts.get(id) ?? 0,
-      };
-    });
-    return { chats };
+    opened = openCopy(dbPath);
+    const error = missingColumns(opened.db);
+    if (error) return { chats: [], error };
+    const rows = opened.db
+      .prepare(
+        `SELECT t.id, t.title, t.project_path, t.updated_at, COUNT(m.seq) AS count
+         FROM threads t LEFT JOIN messages m ON m.thread_id = t.id
+         GROUP BY t.id ORDER BY t.updated_at DESC`,
+      )
+      .all() as unknown as (ThreadRow & { count: number })[];
+    return {
+      chats: rows.map((t) => ({
+        id: t.id,
+        title: t.title,
+        project: t.project_path,
+        lastActivity: iso(t.updated_at),
+        messageCount: t.count,
+      })),
+    };
   } catch (err) {
     return { chats: [], error: err instanceof Error ? err.message : String(err) };
   } finally {
-    cleanup();
+    opened?.cleanup();
   }
 }
 
@@ -173,63 +165,37 @@ export function readFreebuffChat(
   projectName: string,
   threadId: string,
 ): FreebuffChatDetail | { error: string } {
+  // The name comes from the address: only a folder directly under Freebuff's projects.
+  if (basename(projectName) !== projectName || projectName === "." || projectName === "..")
+    return { error: "database not found" };
   const base = root || defaultFreebuffRoot();
   const dbPath = join(base, "projects", projectName, "desktop-v2.db");
   if (!existsSync(dbPath)) return { error: "database not found" };
-  const { db, cleanup } = openCopy(dbPath);
+  let opened: OpenedDb | undefined;
   try {
-    const tables = new Set(
-      (
-        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
-      ).map((r) => r.name),
-    );
-    if (!tables.has("threads") || !tables.has("messages"))
-      return { error: "required table missing" };
-
-    const threadCols = columnNames(db, "threads");
-    const messageCols = columnNames(db, "messages");
-    const idCol = findColumn(threadCols, ID_KEYS);
-    const threadRefCol = findColumn(messageCols, THREAD_REF_KEYS);
-    if (!idCol || !threadRefCol) return { error: "required column missing" };
-
-    const thread = db.prepare(`SELECT * FROM threads WHERE ${idCol} = ?`).get(threadId) as
-      | Record<string, unknown>
-      | undefined;
-    if (!thread) return { error: "thread not found" };
-
-    const titleCol = findColumn(threadCols, TITLE_KEYS);
-    const projectCol = findColumn(threadCols, PROJECT_KEYS);
-    const activityCol = findColumn(threadCols, ACTIVITY_KEYS);
-    const textCol = findColumn(messageCols, TEXT_KEYS);
-    const roleCol = findColumn(messageCols, ROLE_KEYS);
-    const createdCol = findColumn(messageCols, CREATED_KEYS);
-
-    const rows = db
-      .prepare(`SELECT * FROM messages WHERE ${threadRefCol} = ?`)
-      .all(threadId) as Record<string, unknown>[];
-
-    const messages: FreebuffMessage[] = [];
-    for (const r of rows) {
-      const text = textCol ? pickFirst(r, [textCol]) : null;
-      if (!text) continue;
-      messages.push({
-        role: roleCol ? pickFirst(r, [roleCol]) : null,
-        text,
-        createdAt: createdCol ? pickFirst(r, [createdCol]) : null,
-      });
-    }
-
+    opened = openCopy(dbPath);
+    const error = missingColumns(opened.db);
+    if (error) return { error };
+    const thread = opened.db
+      .prepare("SELECT id, title, project_path, updated_at FROM threads WHERE id = ?")
+      .get(threadId) as unknown as ThreadRow | undefined;
+    if (!thread) return { error: "chat not found" };
+    const rows = opened.db
+      .prepare("SELECT role, parts_json, ts FROM messages WHERE thread_id = ? ORDER BY seq")
+      .all(threadId) as unknown as MessageRow[];
     return {
-      id: String(thread[idCol]),
-      title: titleCol ? pickFirst(thread, [titleCol]) : null,
-      project: projectCol ? pickFirst(thread, [projectCol]) : null,
-      lastActivity: activityCol ? pickFirst(thread, [activityCol]) : null,
-      messages,
+      id: thread.id,
+      title: thread.title,
+      project: thread.project_path,
+      lastActivity: iso(thread.updated_at),
+      messages: rows
+        .map((m) => ({ role: m.role, text: messageText(m.parts_json), createdAt: iso(m.ts) }))
+        .filter((m) => m.text !== ""),
     };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   } finally {
-    cleanup();
+    opened?.cleanup();
   }
 }
 

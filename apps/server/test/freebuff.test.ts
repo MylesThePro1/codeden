@@ -1,9 +1,9 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { readFreebuffChats, readFreebuffChat } from "../src/services/freebuff/freebuff-chats";
+import { readFreebuffChat, readFreebuffChats } from "../src/services/freebuff/freebuff-chats";
 import { listFreebuffTasks, writeFreebuffTask } from "../src/services/freebuff/freebuff-tasks";
 
 describe("freebuff chats", () => {
@@ -14,31 +14,51 @@ describe("freebuff chats", () => {
     const proj = join(root, "projects", "demo");
     mkdirSync(proj, { recursive: true });
     const db = new DatabaseSync(join(proj, "desktop-v2.db"));
-    db.exec("CREATE TABLE threads (id TEXT, title TEXT, project TEXT, updated_at TEXT)");
-    db.exec("CREATE TABLE messages (thread_id TEXT, role TEXT, text TEXT, created_at TEXT)");
-    db.prepare("INSERT INTO threads VALUES (?,?,?,?)").run("t1", "Chat", "demo", "2025-01-01");
-    db.prepare("INSERT INTO messages VALUES (?,?,?,?)").run("t1", "user", "hello", "2025-01-01");
-    db.prepare("INSERT INTO messages VALUES (?,?,?,?)").run("t1", "assistant", "", "2025-01-01");
+    db.exec("CREATE TABLE threads (id TEXT, title TEXT, project_path TEXT, updated_at INTEGER)");
+    db.exec(
+      "CREATE TABLE messages (seq INTEGER PRIMARY KEY, thread_id TEXT, role TEXT, parts_json TEXT, ts INTEGER)",
+    );
+    db.prepare("INSERT INTO threads VALUES (?,?,?,?)").run("t1", "Chat", "C:/demo", 1_000);
+    const add = db.prepare("INSERT INTO messages VALUES (?,?,?,?,?)");
+    add.run(
+      2,
+      "t1",
+      "assistant",
+      JSON.stringify([
+        { kind: "text", text: "on it" },
+        { kind: "tool", toolName: "read_file", input: { path: "a" } },
+      ]),
+      3_000,
+    );
+    add.run(1, "t1", "user", JSON.stringify([{ kind: "text", text: "hello" }]), 2_000);
+    add.run(3, "t1", "assistant", "[]", 4_000);
     db.close();
 
     const result = readFreebuffChats(root, true);
     const demo = result.projects.find((p) => p.name === "demo");
     expect(demo).toBeDefined();
-    expect(demo!.chats[0]!.messageCount).toBe(2);
+    expect(demo?.chats[0]?.messageCount).toBe(3);
     const detail = readFreebuffChat(root, "demo", "t1");
     if (!("messages" in detail)) throw new Error("no detail");
-    expect(detail.messages).toHaveLength(1);
-    expect(detail.messages[0]).toEqual({ role: "user", text: "hello", createdAt: "2025-01-01" });
+    expect(detail.messages).toEqual([
+      { role: "user", text: "hello", createdAt: "1970-01-01T00:00:02.000Z" },
+      { role: "assistant", text: "on it\n[read_file]", createdAt: "1970-01-01T00:00:03.000Z" },
+    ]);
+    expect(readFreebuffChat(root, "../projects/demo", "t1")).toEqual({
+      error: "database not found",
+    });
   });
 
   it("handles a missing table", () => {
     const proj = join(root, "projects", "demo2");
     mkdirSync(proj, { recursive: true });
     const db = new DatabaseSync(join(proj, "desktop-v2.db"));
-    db.exec("CREATE TABLE threads (id TEXT)");
+    db.exec("CREATE TABLE threads (id TEXT, title TEXT, project_path TEXT, updated_at INTEGER)");
     db.close();
     const result = readFreebuffChats(root, true);
-    expect(result.projects.find((p) => p.name === "demo2")!.error).toContain("messages table missing");
+    expect(result.projects.find((p) => p.name === "demo2")?.error).toContain(
+      "messages table missing",
+    );
   });
 });
 
