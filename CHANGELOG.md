@@ -6,6 +6,18 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.17.2] - 2026-12-27
+
+### Added
+
+- **Update from the Den.** When there is a new version of CodeDen, a small **Update** stands in the top corner of the Den. It says what you have and what is new, and installs it from there.
+
+### Fixed
+
+- **New project in the Den starts with a clean page.** It asks what you would like to build, and nothing about your other projects gets in the way until the new one is set up. Before, a question that was still open, such as a pull request to merge, came straight back over the orchestrator's answer.
+- **You can read what the orchestrator answers.** When you said something while a question was open, the question covered the reply at once. The reply now stays until you have had time to read it, and longer when it asks you something.
+- **Your other factories don't interrupt.** While the Den shows one factory, another one that needs you says so in the corner, such as "draw needs you", instead of asking over the one you are looking at.
+
 ## [0.17.1] - 2026-12-27
 
 ### Fixed
