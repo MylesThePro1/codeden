@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProcessRow } from "./inside";
+import { endNow, usageOf } from "./job";
 import { processTable, startOf, windowsTable } from "./table";
 import { isAlive } from "./tree";
 
@@ -106,4 +107,16 @@ export function shareRounds(round: Round, gatherMs = 25): Round {
 }
 
 /** The rounds of every stop on this runner: twenty at once share them. */
-export const endThenList: Round = shareRounds(systemRound);
+export const endThenList: Round = (ends) => {
+  // At once where that works: a busy computer takes many seconds to start PowerShell.
+  for (const end of ends) endNow(end.pid, (at) => isSameStart(at, end.startedAt));
+  return sharedRound(ends);
+};
+const sharedRound = shareRounds(systemRound);
+
+/** Whether it may still run, asked without listing them all. */
+export function mayRun({ pid, startedAt }: Started): boolean {
+  if (!isAlive(pid)) return false;
+  const now = usageOf(pid);
+  return process.platform !== "win32" || now === null || isSameStart(now.startedAt, startedAt);
+}

@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type AgentProcess, wordsOf } from "@codeden/providers";
 import { isTool, programName } from "@codeden/providers/processes";
 import {
+  endsWithCommand,
   isPartOfServer,
   isPersons,
   isToolServer,
@@ -10,7 +11,8 @@ import {
   type Scope,
   type ToolServer,
 } from "./belongs";
-import { endThenList, isSameStart, type Round, type Started } from "./end";
+import { buildDaemonKind } from "./build-daemons";
+import { endThenList, isSameStart, mayRun, type Round, type Started } from "./end";
 import { type ProcessRow, runsInside, withAncestors, withDescendants } from "./inside";
 
 export interface AgentTreeOptions {
@@ -24,6 +26,8 @@ export interface AgentTreeOptions {
   server?: (() => number | undefined) | undefined;
   /** When the runner of the agent was started; without it, this one. */
   since?: number;
+  /** All that is known for certain to come from the agent, whatever its parent is (`job.ts`). */
+  members?: () => readonly number[];
   log?: ((message: string) => void) | undefined;
   /** Ends processes and lists those that run (tests). */
   round?: Round;
@@ -123,7 +127,10 @@ export class AgentTree {
     try {
       for (let round = 0; round < ROUNDS; round++) {
         const rows = await Promise.race([this.round(ends), deadline]);
-        if (!rows) return { ...CLEAR, agent: isAgent(), programs: names(ends), isUnsure: true };
+        if (!rows) {
+          if (!this.opts.round) ends = ends.filter(mayRun);
+          return { ...CLEAR, agent: isAgent(), programs: names(ends), isUnsure: true };
+        }
         this.under(rows);
         ends = this.chosen(scope);
         if (ends.length === 0) return { ...CLEAR, isUnsure: isLooking && !isSure };
@@ -222,6 +229,14 @@ export class AgentTree {
         if (windows && (at === null || at < parent.from || at > parent.until)) continue;
         judge(child, parent);
       }
+    }
+    // Last: by now what is the agent itself, or a server of its, has been told.
+    for (const pid of this.opts.members?.() ?? []) {
+      const row = byPid.get(pid);
+      if (!row || programName(row) === "conhost" || isPersons(row, place)) continue;
+      // A build daemon may be at another session's build.
+      const isOurs = buildDaemonKind(row) ? isWork(row, place) : endsWithCommand(row, place);
+      take(row, "started", isOurs);
     }
     const isKnown = (seen: Seen) =>
       this.past.some((p) => p.pid === seen.pid && isSameStart(p.startedAt, seen.startedAt));

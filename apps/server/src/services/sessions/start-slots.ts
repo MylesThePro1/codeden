@@ -42,16 +42,20 @@ export class StartSlots {
   private readonly active = new Map<string, number>();
   private readonly waiting = new Map<string, Waiter[]>();
 
-  constructor(private readonly limitValue = startSlotsFromEnv()) {}
+  /** `crowded`: the computer has nothing to spare, so agents start one at a time. */
+  constructor(
+    private readonly limitValue = startSlotsFromEnv(),
+    private readonly crowded: () => boolean = () => false,
+  ) {}
 
   /** Slots currently held on this runner: a load signal for adaptive start budgets (#114). */
   activeFor(key: string): number {
     return this.active.get(key) ?? 0;
   }
 
-  /** The per-runner limit of this pool. */
+  /** How many may start at once on a runner right now. */
   get limit(): number {
-    return this.limitValue;
+    return this.crowded() ? 1 : this.limitValue;
   }
 
   /** No slot is free, or starts wait for one: the machine is busy. */
@@ -112,15 +116,15 @@ export class StartSlots {
     return () => {
       if (released) return;
       released = true;
-      // The slot passes to the next start in line; only a free one lowers the count.
-      const next = this.waiting.get(key)?.shift();
-      if (next) {
-        if ((this.waiting.get(key)?.length ?? 0) === 0) this.waiting.delete(key);
-        next.grant();
-        return;
-      }
-      this.waiting.delete(key);
-      this.active.set(key, Math.max(0, (this.active.get(key) ?? 1) - 1));
+      let active = Math.max(0, (this.active.get(key) ?? 1) - 1);
+      const line = this.waiting.get(key) ?? [];
+      // To the next in line, and to more of them when the limit has gone up again meanwhile.
+      const { limit } = this;
+      const next = line.splice(0, Math.max(0, limit - active));
+      active += next.length;
+      this.active.set(key, active);
+      if (line.length === 0) this.waiting.delete(key);
+      for (const waiter of next) waiter.grant();
     };
   }
 }
