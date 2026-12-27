@@ -905,6 +905,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     return undefined;
   };
   const orchestration = new OrchestrationService({
+    enterLimited: (id, entry) => limited?.enter(id, entry),
     db: opts.db,
     store: opts.store,
     repo: sessionRepo,

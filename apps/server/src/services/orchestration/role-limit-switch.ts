@@ -1,6 +1,7 @@
 import {
   type AgentEventOf,
   agentEventToNewEvent,
+  type ErrorInfo,
   type InboxItem,
   isFactorySession,
   MODEL_RETIRED_CODE,
@@ -83,6 +84,11 @@ export interface RoleLimitSwitchDeps {
   probe?: (target: ModelTarget) => Promise<boolean | undefined>;
   /** The user's IANA timezone, for the reset time in the notice. */
   timezone: () => string;
+  /** Enter the Limited state when no model and no reset time are available. */
+  enterLimited?: (
+    sessionId: string,
+    entry: { turnId: string; error: ErrorInfo; cause: "no_reset"; retries: number },
+  ) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -113,6 +119,7 @@ export function switchInboxId(role: Session["role"], projectId: string | null): 
 /** A failure that moves a session off its model. */
 interface Hit {
   retryAt: string | null;
+  error?: ErrorInfo;
   at: TurnRef;
   /** The model's endpoint was down, or gone: not a usage limit. */
   endpoint?: boolean;
@@ -326,6 +333,7 @@ export class RoleLimitSwitch {
         }
         this.hits.set(session.id, {
           retryAt: event.error.retryAt ?? null,
+          error: event.error,
           at: { threadId: event.threadId, turnId: event.turnId },
           ...(kind === "endpoint_unavailable" ? { endpoint: true } : {}),
           ...(retired ? { retired } : {}),
@@ -883,7 +891,17 @@ export class RoleLimitSwitch {
     this.deps.repo.setStartMeta(session.id, (meta) => ({ ...(meta ?? EMPTY_META), fallback }));
     const first = this.lastSent.get(session.id);
     this.cancelWaiting(session.id);
-    if (!at) return;
+    if (!at) {
+      // No reset time is known: end as Limited, as AutoRetry did before the switcher took over
+      // (#502), so the session is not left idle.
+      this.deps.enterLimited?.(session.id, {
+        turnId: hit.at.turnId,
+        error: hit.error ?? { message: "usage limit", kind: "usage_limit" },
+        cause: "no_reset",
+        retries: 0,
+      });
+      return;
+    }
     const ms = Math.max(0, Date.parse(at) - now);
     const timer = this.setTimer(() => void this.retry(session.id), ms);
     this.waiting.set(session.id, {

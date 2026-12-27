@@ -98,7 +98,8 @@ export function planRetry(
     // session to the next model and sends the failed turn again. Scheduling a retry here
     // would compete with that resend (a duplicate turn) or strand the session Limited
     // before the switch can run (#502).
-    if (opts.autoSwitch === true) return { action: "none" };
+    if (opts.autoSwitch === true && !isFactorySession(session) && !opts.endpointRestart)
+      return { action: "none" };
     const resetsAt = error.retryAt ? Date.parse(error.retryAt) : Number.NaN;
     if (!Number.isFinite(resetsAt)) return giveUp(false);
     return { action: "retry", turn, error, attempt, at: resetsAt + opts.usageMarginMs };
@@ -215,6 +216,13 @@ export class AutoRetry {
       const decision = this.decide(sessionId, restart);
       if (decision.action === "retry") this.schedule(sessionId, decision);
       else if (decision.action === "give_up") this.giveUp(sessionId, decision);
+      else {
+        const existing = this.timers.get(sessionId);
+        if (existing) {
+          clearTimeout(existing.timer);
+          this.timers.delete(sessionId);
+        }
+      }
     } catch (error) {
       this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
     }
