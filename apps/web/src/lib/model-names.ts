@@ -78,6 +78,7 @@ const SERVICE_NAMES: Readonly<Record<string, string>> = {
   "vercel-ai-gateway": "Vercel",
   ollama: "Ollama",
   freecode: "freecode",
+  freebuff: "Freebuff",
   deepai: "DeepAI Code",
 };
 

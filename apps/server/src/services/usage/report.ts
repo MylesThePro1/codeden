@@ -50,6 +50,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   freepi: "Freepi",
   fake: "Fake",
   freecode: "freecode",
+  freebuff: "Freebuff",
   deepai: "DeepAI Code",
 };
 

@@ -157,12 +157,12 @@ export function httpFreebuffApi(http: Fetcher): FreebuffApi {
         parseChat,
       ),
     tasks: (projectId) =>
-      http.get(`/projects/${encodeURIComponent(projectId)}/freebuff-tasks`, (v) => {
+      http.get(`/freebuff/projects/${encodeURIComponent(projectId)}/tasks`, (v) => {
         const r = asRecord(v);
         return parseTasks(r.tasks ? { tasks: r.tasks } : v);
       }),
     writeTask: (projectId, input) =>
-      http.post(`/projects/${encodeURIComponent(projectId)}/freebuff-tasks`, input, parseWrite),
+      http.post(`/freebuff/projects/${encodeURIComponent(projectId)}/tasks`, input, parseWrite),
   };
 }
 

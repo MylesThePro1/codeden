@@ -16,6 +16,7 @@ export {
 export * from "./deepai";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
+export * from "./freebuff";
 export * from "./freecode";
 export * from "./fx";
 export * from "./grok";
