@@ -556,6 +556,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     startSlots,
     // A registered ACP agent's credentials: names in settings, values in the keychain.
     acpEnv: async (providerId) => {
+      if (providerId === "capy") {
+        const key = await opts.secrets.get("capy.apiKey");
+        return key ? { CAPY_API_KEY: key } : undefined;
+      }
       const agent = opts.settings.get().providers.acpAgents.find((a) => a.id === providerId);
       if (!agent?.envKeys.length) return undefined;
       const values: Record<string, string> = {};

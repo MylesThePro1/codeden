@@ -30,8 +30,8 @@ describe("Settings.appearance.language", () => {
 });
 
 describe("Settings.providers.disabled", () => {
-  it("starts with Antigravity off, round-trips provider ids and rejects malformed ones", () => {
-    expect(defaultSettings().providers.disabled).toEqual(["antigravity"]);
+  it("starts with Antigravity and Capy off, round-trips provider ids and rejects malformed ones", () => {
+    expect(defaultSettings().providers.disabled).toEqual(["antigravity", "capy"]);
     const parsed = Settings.parse({ providers: { disabled: ["cursor", "antigravity"] } });
     expect(parsed.providers.disabled).toEqual(["cursor", "antigravity"]);
     expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);

@@ -185,6 +185,8 @@ describe("OpenRouter's free models on Pi", () => {
     expect(freeModelBlockReason(lightning, "opencode")).not.toBeNull();
     expect(isNamedOnlyModel(lightning, "pi")).toBe(true);
     expect(isNamedOnlyModel({ id: "opencode-go/beam-contributor" }, "pi")).toBe(false);
+    expect(isNamedOnlyModel({ id: "freebuff" }, "freebuff")).toBe(true);
+    expect(isNamedOnlyModel({ id: "particle/particle-1" }, "capy")).toBe(true);
   });
 
   it("runs when it is named", () => {
