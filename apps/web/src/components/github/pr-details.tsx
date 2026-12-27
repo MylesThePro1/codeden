@@ -41,6 +41,13 @@ function Section({
   );
 }
 
+/** Why an open pull request can't merge right now; null when it can. */
+export function mergeBlocker(pr: GithubPrDetails): string | null {
+  if (pr.mergeable === "conflicting") return "Has merge conflicts";
+  if (pr.checks.state === "failure") return "Checks failed";
+  return pr.checks.state === "pending" ? "Checks are still running" : null;
+}
+
 /** Merge (squash) when the PR is open, not conflicting and checks did not fail. */
 function MergeButton({ pr }: { pr: GithubPrDetails }) {
   const client = useClient();
@@ -56,24 +63,13 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
   });
   if (pr.state !== "open") return null;
-  const blocked =
-    pr.mergeable === "conflicting" ||
-    pr.checks.state === "failure" ||
-    pr.checks.state === "pending";
-  const why =
-    pr.mergeable === "conflicting"
-      ? "Has merge conflicts"
-      : pr.checks.state === "failure"
-        ? "Checks failed"
-        : pr.checks.state === "pending"
-          ? "Checks are still running"
-          : "Squash and merge";
+  const blocker = mergeBlocker(pr);
   return (
     <Button
       size="sm"
       onClick={() => merge.mutate()}
-      disabled={blocked || merge.isPending}
-      title={why}
+      disabled={blocker !== null || merge.isPending}
+      title={blocker ?? "Squash and merge"}
     >
       <GitMerge /> {merge.isPending ? "Merging…" : "Squash and merge"}
     </Button>
@@ -204,6 +200,16 @@ function Reviews({ pr }: { pr: GithubPrDetails }) {
   );
 }
 
+/** A pull request as it is now, kept current. */
+export function usePrDetails(prId: string) {
+  const client = useClient();
+  return useQuery({
+    queryKey: ["github", "pr", prId],
+    queryFn: () => client.github.pr(prId),
+    refetchInterval: 30_000,
+  });
+}
+
 /**
  * Live PR details (§9): state, checks, reviews, files changed (each with its diff), linked
  * session and merge.
@@ -211,21 +217,15 @@ function Reviews({ pr }: { pr: GithubPrDetails }) {
 export function PrDetailsView({
   prId,
   showSession = true,
+  isFramed = false,
 }: {
   prId: string;
   showSession?: boolean;
+  /** What stands around it has its title and its buttons already. */
+  isFramed?: boolean;
 }) {
-  const client = useClient();
   const files = useOpenFiles();
-  const {
-    data: pr,
-    error,
-    isLoading,
-  } = useQuery({
-    queryKey: ["github", "pr", prId],
-    queryFn: () => client.github.pr(prId),
-    refetchInterval: 30_000,
-  });
+  const { data: pr, error, isLoading } = usePrDetails(prId);
   if (isLoading)
     return (
       <div className="space-y-2">
@@ -239,7 +239,7 @@ export function PrDetailsView({
   return (
     <div className="space-y-5" data-testid="pr-details">
       <div className="space-y-2">
-        <Title pr={pr} />
+        {!isFramed && <Title pr={pr} />}
         <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
           <PrStateBadge state={pr.state} />
           <ChecksBadge checks={pr.checks} />
@@ -251,9 +251,13 @@ export function PrDetailsView({
           </code>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <MergeButton pr={pr} />
-          <CloseButton pr={pr} />
-          <UndoButton pr={pr} />
+          {!isFramed && (
+            <>
+              <MergeButton pr={pr} />
+              <CloseButton pr={pr} />
+              <UndoButton pr={pr} />
+            </>
+          )}
           {pr.mergeable === "conflicting" && (
             <span className="text-2xs text-status-failed">Merge conflicts</span>
           )}

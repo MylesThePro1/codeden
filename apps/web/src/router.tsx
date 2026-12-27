@@ -20,6 +20,7 @@ import { UnauthorizedScreen } from "@/components/shell/unauthorized";
 import { isChunkLoadError } from "@/lib/chunk-error";
 import { opensDen } from "@/lib/home-view";
 import { lazyPage } from "@/lib/load-part";
+import { useInPageWindow } from "@/lib/page-window";
 import { AGENT_TABS, type AgentTab } from "@/routes/agent-tabs";
 import type { AutomationsTab } from "@/routes/automations";
 import type { ProjectTab } from "@/routes/project";
@@ -75,8 +76,11 @@ function RouteError({ error }: ErrorComponentProps) {
 
 function Root() {
   const auth = useConnectionStore((s) => s.auth);
+  const isInWindow = useInPageWindow();
   if (auth === "unauthorized") return <UnauthorizedScreen />;
   if (auth === "signin") return <SignInScreen />;
+  // Around the Den's window there is a root already, with its notices.
+  if (isInWindow) return <Outlet />;
   return (
     <>
       <Outlet />

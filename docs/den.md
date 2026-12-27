@@ -2,7 +2,7 @@
 
 The Den is a second way to use CodeDen, for people who would rather hand work over than steer it. You talk to the orchestrator, and your factories work around that one conversation, full screen. Say what you want, and you see it become a piece of work, get built, get checked and ship.
 
-It shows your **factory** projects, all of them at once or [the one you choose](#one-factory-or-all-of-them): the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself, and every other page of CodeDen, stay in the full app. Both views show the same projects and the same orchestrator, and you can switch whenever you like.
+It shows your **factory** projects, all of them at once or [the one you choose](#one-factory-or-all-of-them): the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself aren't drawn in it, but you can open them, and any other page of CodeDen, [without leaving it](#everything-opens-in-the-den). Both views show the same projects and the same orchestrator, and you can switch whenever you like.
 
 Everything that moves in the Den is something that happened: an agent used a tool, a check passed, a change merged. When nothing happens, nothing moves.
 
@@ -14,7 +14,7 @@ Everything that moves in the Den is something that happened: an agent used a too
 
 The first time, a short example shows you how it works: you ask for something, answer a question, find the controls, stop the factory, start it again and look at another world. Whatever it is talking about lights up. The example is labelled, and nothing in it is real. Press **Esc** or **Skip the example** to leave it.
 
-**No factory yet?** The Den offers to [build a small one with you](#build-a-small-factory-together), or takes you to the setup of your project.
+**No factory yet?** The Den offers to [build a small one with you](#build-a-small-factory-together), to start a new project in the conversation, or to set up one you have.
 
 **To open CodeDen on the Den every time,** choose **The Den** under **Settings → General → First view**. A link to a page of the full app still opens that page.
 
@@ -27,7 +27,7 @@ Just type. Your message goes to the orchestrator, the same one as in the full ap
 - **Look closer:** point at a piece of work, tap it, or reach it with **Tab**, and it says what it is and what is happening to it.
 - **Read back:** scroll up for what was said earlier.
 
-Links to your own repositories open at once. Any other address in a reply is shown to you before it opens.
+Links to pages of CodeDen [open in the Den](#everything-opens-in-the-den), and links to your own repositories open at once. Any other address in a reply is shown to you before it opens.
 
 What it writes as a text of its own, such as a draft of your vision or a command to run, stands in a block with its title: **Show all** opens it, **Copy** takes it along.
 
@@ -68,13 +68,19 @@ Questions, approvals, pull requests to merge and work that got stuck come into t
 - **Pick an answer,** or type it. If the field says "Or in your own words", what you type is the answer. If the question is settled while you type, or another one takes its place, your words stay in the field and nothing is answered.
 - **Ask something first.** A sentence that ends in a question mark goes to the orchestrator. The open question comes back after the reply.
 - **Later** puts it off for half an hour when other things wait behind it.
-- **Approvals** take the button or its exact words, never just "yes". You see exactly what would run, change or be reached, and last, in quotes, the reason that was given for it. Anything that can't be shown in full, such as a long command, a plan or a change that only names its files, opens on its own page.
+- **Approvals** take the button or its exact words, never just "yes". You see exactly what would run, change or be reached, and last, in quotes, the reason that was given for it. What has no room in the conversation, such as a whole file, a plan or a pull request, opens in a window over the world, with its answers right below it. **Esc** closes it, and the question still waits.
 
-**A factory that paused by itself,** after several failures for example, waits until you resume it. The Den says which one and why, with a link to its page. One that has used up its budget for the day goes on by itself tomorrow, and the Den says that too.
+**A factory that paused by itself,** after several failures for example, waits until you resume it. The Den says which one and why, with a link to its page, which opens in the Den. One that has used up its budget for the day goes on by itself tomorrow, and the Den says that too.
 
-What one of **your own sessions** asks is answered in the full app. The Den tells you that it waits, with a link to it.
+When one of **your own sessions** asks something, the Den tells you, with a link that opens the session right there, so you can answer it.
 
 In a dark factory, agents don't wait for you. They decide from your vision, and you find those decisions in the inbox and the daily digest. Some things still come to you, such as changes to protected areas.
+
+## Everything opens in the Den
+
+Nothing takes you out of the Den, except **Open full app**. A link in a reply, the vision and the project's page behind the cog, a session, a pull request: they all open in a window over the world, which carries on behind it. Links inside go on in the same window, and the arrow takes you back. Close it with **Esc**, the cross or a press beside it, and you are where you were.
+
+A page has **Open full app** at the top too, if you would rather go on with it there.
 
 ## Stop and start
 
@@ -85,7 +91,7 @@ You can stop your factories at any moment:
    - **Finish, then stop** starts nothing new and stops once the work in progress is done.
    - **Stop now** stops every agent at once. Work without a pull request goes back in the queue, and open pull requests stay open. If an agent can't be stopped, the Den says which one, with a link to it, and CodeDen keeps trying. Until it is gone nothing else starts on its work, and the Den doesn't say that everything has stopped.
 
-This stops every factory the Den shows: all of them, or only [the one you chose](#one-factory-or-all-of-them). Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) in the full app.
+This stops every factory the Den shows: all of them, or only [the one you chose](#one-factory-or-all-of-them). Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) on its page.
 
 ## Settings
 
@@ -93,7 +99,7 @@ The controls stay out of sight until you reach for them: move the pointer to an 
 
 - **World,** and the sound of worlds that have one.
 - **Your factories.** While the Den shows all of them, choose whose settings you see; otherwise they are those of the factory on screen. For each: its mode, the daily budget, how many agents work at once, whether it merges by itself and, in a dark factory, whether it looks for work by itself. **All settings** has the rest. The mode is confirmed in its own window; the rest changes when you press **Save**, and what you haven't saved is still there when you open the panel again.
-- **Vision,** and the project's page in the full app.
+- **Vision,** and the project's page.
 - The tutorial, and **Show the introduction again**.
 
 **Open full app** is at the top of the panel.

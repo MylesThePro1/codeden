@@ -1,8 +1,8 @@
 import type { DenMessage } from "../model/engine";
-import { ASKED_AGAIN, isAnswer, questionToRepeat } from "../model/typed";
+import { ASKED_AGAIN, isAnswer, questionToRepeat, SETTLED } from "../model/typed";
 import { AskQueue } from "./ask-queue";
 import type { Conversation } from "./conversation";
-import { LATER, type LiveNeed, type NeedCall, optionSaid } from "./needs";
+import { LATER, type LiveNeed, optionSaid, type SettlingCall } from "./needs";
 import type { Picture } from "./picture";
 import type { LiveActions } from "./ports";
 
@@ -71,18 +71,20 @@ export class Questions {
     const option = need?.options.find((o) => o.id === optionId);
     if (!need || !option) return;
     const call = need.calls[option.id];
-    if (call?.do === "open") {
-      this.on.actions.open(call.page);
-      this.putOff(need, "Opened");
-    } else if (call) await this.answer(need, call, option.label);
+    // It stays the question on screen: looking at something answers nothing.
+    if (call?.do === "open") this.on.actions.open(call.page, need);
+    else if (call) await this.answer(need, call, option.label);
+  }
+
+  /** It was decided in the window that an option opened (`window/`). */
+  async decide(needId: string, call: SettlingCall, said: string): Promise<void> {
+    const need = this.queue.find(needId);
+    if (!need) throw new Error(SETTLED);
+    await this.answer(need, call, said);
   }
 
   /** Settles a need with `call`, shown at once. Throws if it doesn't get through. */
-  private async answer(
-    need: LiveNeed,
-    call: Exclude<NeedCall, { do: "open" }>,
-    said: string,
-  ): Promise<void> {
+  private async answer(need: LiveNeed, call: SettlingCall, said: string): Promise<void> {
     if (this.queue.isSettling(need.id)) return;
     this.queue.settle(need.id);
     const open = this.talk.asking("need");

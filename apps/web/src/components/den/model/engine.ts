@@ -71,7 +71,7 @@ export interface DenOption {
   primary?: boolean;
   /** Said after the label where there is room (an option's own explanation). */
   hint?: string;
-  /** It opens a page (the pull request, the spec) instead of settling the need here. */
+  /** It opens the Den's window (the pull request, the whole plan) instead of settling the need. */
   opens?: boolean;
 }
 
@@ -258,11 +258,11 @@ export interface WorldHost {
   onTheme(listen: () => void): () => void;
   onMotion(listen: () => void): () => void;
   /**
-   * Opens a link of a message by the app's rules: a page of CodeDen in the full app, the
+   * Opens a link of a message by the app's rules: a page of CodeDen in the Den's window, the
    * factories' own repositories at once, and any other address after showing where it goes.
    */
   openLink(href: string): void;
-  /** Leaves for the full app, or opens the page behind an option (`DenOption.opens`). */
+  /** Leaves for the full app, because the person asked for that. Nothing else ever does. */
   openFullApp(): void;
   /**
    * The one settings cog. The world, sound, the factories' settings and the way to the full app

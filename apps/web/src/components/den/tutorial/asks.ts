@@ -272,7 +272,7 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
       };
     case "stopped":
       return {
-        text: "The factory is stopped, so nothing moves. Say go when you want it to carry on. If you stopped it in the full app, start it there.",
+        text: "The factory is stopped, so nothing moves. Say go when you want it to carry on.",
         options: [{ id: "resume", label: "Start it again", primary: true, act: { do: "resume" } }],
       };
     case "stopped_elsewhere": {

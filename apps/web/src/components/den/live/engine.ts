@@ -16,7 +16,7 @@ import { asksOf } from "./asks";
 import { Conversation } from "./conversation";
 import { drainedOut, type Facts, factsOf, holdPlaces } from "./facts";
 import { Switches } from "./kill-switch";
-import { type LiveNeed, STOP_LABELS, stopNeed } from "./needs";
+import { type LiveNeed, type SettlingCall, STOP_LABELS, stopNeed } from "./needs";
 import { News } from "./news";
 import { Picture } from "./picture";
 import type { LiveActions, LiveData } from "./ports";
@@ -229,6 +229,15 @@ export class LiveEngine implements DenEngine {
     if (optionId === "drain" || optionId === "now") await this.stop(optionId);
   }
 
+  /** Whether a question still waits for an answer, also one that is on its way. */
+  isOpen = (needId: string): boolean => this.questions.queue.isOpen(needId);
+
+  /** An answer given in the Den's window. `said`: what the person said by it, for the conversation. */
+  async decide(needId: string, call: SettlingCall, said: string): Promise<void> {
+    this.dismissStop();
+    await this.questions.decide(needId, call, said);
+  }
+
   // ---- stopping and starting -----------------------------------------------------------------
 
   /** The factory that is shown, when there are others besides it. */
@@ -252,9 +261,7 @@ export class LiveEngine implements DenEngine {
     // Only when that is sure: a picture that may be old never keeps anyone from stopping.
     const { stopped, offline } = this.state;
     if (stopped && !offline && this.switches.asked !== "go" && !(all && this.onlyOne)) {
-      this.talk.say(
-        "It's already stopped. Say go when you want it to carry on. If you stopped it in the full app, start it there.",
-      );
+      this.talk.say("It's already stopped. Say go when you want it to carry on.");
       this.settle();
       return;
     }

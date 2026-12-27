@@ -1,7 +1,7 @@
 import type { DenOption } from "../model/engine";
 import { LATER, type LiveNeed } from "./needs";
 
-/** What was put off, or is being handled on its own page, isn't asked again for this long. */
+/** What was put off isn't asked again for this long. */
 const LATER_MS = 30 * 60_000;
 /** How long an agent may wait without the inbox saying what for, before that is told as it is. */
 const UNSURE_MS = 10_000;
@@ -33,6 +33,11 @@ export class AskQueue {
 
   find(id: string | null | undefined): LiveNeed | undefined {
     return this.waiting.find((n) => n.id === id);
+  }
+
+  /** Whether it still waits, or its answer is on its way and may yet fail. */
+  isOpen(id: string): boolean {
+    return this.isSettling(id) || this.find(id) !== undefined;
   }
 
   /** Whether it was answered here, and the answer is on its way. */

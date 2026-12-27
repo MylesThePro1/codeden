@@ -1,7 +1,7 @@
 import { parseLocalWorkUrl } from "@codeden/contracts";
 import type { DenLink, DenWork } from "./engine";
 
-/** Where a link leads: a page of the full app, or an address outside CodeDen. */
+/** Where a link leads: a page of CodeDen, or an address outside it. */
 export type LinkTarget = { kind: "app"; path: string } | { kind: "web"; url: string };
 
 /** What a link in a reply may open; null for anything else, which then is only its words. */

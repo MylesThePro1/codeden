@@ -64,22 +64,22 @@ export function pausedLine(paused: Paused, is = "is"): Said {
       factoryPage(id),
     );
   return leading(
-    `${name} ${is} paused: ${reason.replace(/[.\s]+$/, "")}. You can resume it on its page in the full app.`,
+    `${name} ${is} paused: ${reason.replace(/[.\s]+$/, "")}. You can resume it on its page.`,
     "its page",
     factoryPage(id),
   );
 }
 
-/** What only the full app asks about, and the way there. */
+/** What the person's own sessions ask, which the Den only tells of, and the way there. */
 export function elsewhereLine(waiting: readonly InboxItem[]): Said {
   const [first] = waiting;
   const one = waiting.length === 1 ? first : undefined;
+  const place = one?.sessionId ? "one of your own sessions" : "your inbox";
   const words = one
-    ? `${one.kind === "approval" ? "An approval" : "A question"} waits for you in the full app.`
-    : `${plural(waiting.length, "thing waits", "things wait")} for you in the full app.`;
+    ? `${one.kind === "approval" ? "An approval" : "A question"} waits for you in ${place}.`
+    : `${plural(waiting.length, "thing waits", "things wait")} for you in ${place}.`;
   const sentence = `${words[0]?.toUpperCase()}${words.slice(1)}`;
-  const href = one?.sessionId ? `/sessions/${one.sessionId}` : "/inbox";
-  return leading(sentence, "the full app", href);
+  return leading(sentence, place, one?.sessionId ? `/sessions/${one.sessionId}` : "/inbox");
 }
 
 /**
@@ -148,7 +148,9 @@ export function stoppedLine(result: StopResult, one: OnlyOne | null = null): Sai
       "I can't reach CodeDen right now, so the factory may still be running. Try again once it is back.",
     );
   if (failed.length > 0)
-    return only(`${list(failed)} didn't stop. Try again, or use the kill switch in the full app.`);
+    return only(
+      `${list(failed)} didn't stop. Try again, or use the kill switch on its page: open the cog, then Its page.`,
+    );
   if (draining)
     return only(
       `Nothing new will start${one ? ` in ${one.name}` : ""}. I'll stop ${one ? "it " : ""}when the ${words(inFlight)} in flight ${inFlight === 1 ? "is" : "are"} done.${carryOn(one)}`,
@@ -224,7 +226,9 @@ export function resumedLine(result: ResumeResult): Said {
       "I can't reach CodeDen right now, so the factory may still be stopped. Try again once it is back.",
     );
   if (failed.length > 0)
-    return only(`${list(failed)} didn't start again. Try once more, or look in the full app.`);
+    return only(
+      `${list(failed)} didn't start again. Try once more, or look on its page: open the cog, then Its page.`,
+    );
   const again =
     running.length > 0
       ? [only(`${list(running)} ${running.length === 1 ? "is" : "are"} running again.`)]
