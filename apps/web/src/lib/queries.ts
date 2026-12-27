@@ -283,7 +283,11 @@ export function useSessionLookups(sessionIds: readonly string[]): ReadonlyMap<st
 
 export const delegateChildrenKey = (sessionId: string) => ["delegate-children", sessionId] as const;
 
-/** Delegate children of a parent session (read-only), polled while running. */
+/**
+ * Delegate children of a parent session (read-only). Polled until every child has delivered its
+ * result (then the list is final); a session with no children yet keeps polling so the first
+ * delegation shows up.
+ */
 export function useDelegateChildren(sessionId: string | undefined) {
   const client = useClient();
   return useQuery({
@@ -291,7 +295,12 @@ export function useDelegateChildren(sessionId: string | undefined) {
     queryFn: () =>
       bounded(client.getDelegateChildren(sessionId ?? ""), "Loading delegate children"),
     enabled: Boolean(sessionId),
-    refetchInterval: 3000,
+    refetchInterval: (query) => {
+      const children = query.state.data;
+      if (children && children.length > 0 && children.every((c) => c.record.state === "delivered"))
+        return false;
+      return 3000;
+    },
     staleTime: 1000,
   });
 }
