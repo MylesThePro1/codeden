@@ -7,3 +7,4 @@ section: added
 - **Capy finds a computer paired with `capy dock`.** It looked only at an organization's computers before.
 - **Free agents says "Connected" when a service works.** OpenCode Go counts when it runs on Pi, and a Pi check cut short on a busy computer is tried again instead of hiding Freepi and Kilo.
 - **Clearer settings.** Free agents, Hardware, Storage, model data use and agent sessions say what each option does in fewer words, a repeated attachment limit is gone, and the platform toolchains sit under **Build tools**.
+- **DeepAI Code sessions go on after CodeDen restarts.** A run that was cut off continues in the same chat instead of ending with "cannot be resumed".

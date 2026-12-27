@@ -129,3 +129,9 @@ export function Segmented<T extends string>({
     </div>
   );
 }
+
+/** A checker's own words as a sentence: a capital first, a full stop last. */
+export function sentence(text: string): string {
+  const s = text.trim();
+  return s && `${s[0]?.toUpperCase()}${s.slice(1)}${/[.!?:]$/.test(s) ? "" : "."}`;
+}

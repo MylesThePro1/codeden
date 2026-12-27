@@ -172,13 +172,13 @@ export function GameToolchainSettings() {
   const reports = data?.reports ?? [];
   return (
     <SettingsSection
-      title="Game toolchain"
-      description="Detected engines, content tools and middleware on this machine. Nothing is installed, downloaded or licensed."
+      title="Games"
+      description="Game engines and content tools, checked for each project."
       hint="CodeDen reads engine project markers and checks PATH for editor/build tools, then runs short version commands for what it finds. Unity and Unreal are never launched: their licences are yours to activate. Blender is run only as an external process for headless scripts. Full pipeline guidance (engines, rendering, DCC, middleware, anti-cheat, audio, accessibility, ratings, CI, distribution) is docs/game-toolchain.md."
     >
       {isLoading ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground" role="status">
-          Checking the game toolchain…
+          Checking…
         </div>
       ) : error ? (
         <div className="px-4 py-3.5 text-2xs text-destructive">
@@ -186,15 +186,12 @@ export function GameToolchainSettings() {
         </div>
       ) : reports.length === 0 ? (
         <div className="px-4 py-3.5 text-2xs text-muted-foreground">
-          Add a project to detect its game toolchain.
+          Add a project to check its tools.
         </div>
       ) : (
         reports.map((report) => <ReportRow key={report.projectId} report={report} />)
       )}
-      <SettingRow
-        label="Check again"
-        help="Re-runs the probes instead of using the cache. Install an engine, DCC tool or shader compiler yourself, then refresh."
-      >
+      <SettingRow label="Check again" help="Look again after you install a tool.">
         <Button
           size="sm"
           variant="outline"

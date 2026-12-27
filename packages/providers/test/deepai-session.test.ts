@@ -115,6 +115,26 @@ it("shows the work and the answer, then continues the same thread", async () => 
   await session.close();
 });
 
+it("goes on with its folder's chat after a run that was cut off before it gave its id", async () => {
+  const cutOff = await adapter([{ type: "start", threadId: null }], "process.exit(1);");
+  const session = await cutOff.openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Go"));
+  expect((await untilEnd(events)).at(-1)?.type).toBe("turn.failed");
+  const token = session.resumeToken();
+  await session.close();
+
+  const later = await (
+    await adapter([{ type: "result", status: "completed", threadId: "thread-9" }])
+  ).openSession(options({ resumeToken: token }));
+  const more = later.events[Symbol.asyncIterator]();
+  await later.send(input("Go on"));
+  await untilEnd(more);
+  expect((await call()).args.at(-1)).toBe("--continue");
+  expect(later.resumeToken()).toBe("thread-9");
+  await later.close();
+});
+
 it("reports why the CLI failed, with or without its own result line", async () => {
   const failing = [
     await adapter([{ type: "result", status: "usage", threadId: null, error: "No model" }]),

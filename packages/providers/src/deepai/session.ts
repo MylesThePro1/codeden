@@ -35,6 +35,13 @@ interface Turn {
   ended: Promise<void>;
 }
 
+/**
+ * Resume token until the chat's own id is known, which the CLI only gives with the final result.
+ * A run cut off before that goes on with its folder's latest chat, which is this one: an agent
+ * session has its folder to itself.
+ */
+const FOLDER_CHAT = "folder-latest";
+
 /** A CodeDen chat on DeepAI Code: one `deepai chat --print` run per message, on one thread. */
 export class DeepaiSession implements ProviderSession {
   readonly events = new AsyncQueue<AgentEvent>();
@@ -120,7 +127,7 @@ export class DeepaiSession implements ProviderSession {
       "--mode",
       mode,
       ...(this.model ? ["--model", this.model] : []),
-      ...(this.token ? ["--resume", this.token] : []),
+      ...(this.token === FOLDER_CHAT ? ["--continue"] : this.token ? ["--resume", this.token] : []),
     ];
   }
 
@@ -163,6 +170,11 @@ export class DeepaiSession implements ProviderSession {
     if (child.stdout) {
       for await (const raw of createInterface({ input: child.stdout })) {
         const line = parse(raw);
+        // Its first line, whatever it is, means the chat exists.
+        if (!this.token && this.opts.role === "agent" && line?.type !== "result") {
+          this.token = FOLDER_CHAT;
+          this.events.push({ type: "session.updated", resumeToken: this.token });
+        }
         if (!line) continue;
         if (line.type === "message_delta") message.add(line.messageId, line.text);
         else {
