@@ -1,5 +1,6 @@
 import type { FactoryItem, FactoryLoop, GitHubPrRef, Project } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import { closeAlreadyOnBase } from "./already-on-base";
 import { sessionsToArchive } from "./cleanup";
 import { type FactoryContext, factoryNotice } from "./context";
 import { closeInboxFor, retargetInboxFor } from "./merge";
@@ -98,7 +99,7 @@ export async function rebuild(
  */
 export function rebuildOriginal(item: FactoryItem): GitHubPrRef | null {
   const old = item.rebuiltFrom;
-  return old && !item.pr && !item.nudges[REPLACED_CLOSED] ? old : null;
+  return old && !item.pr && !item.nudges[REPLACED_CLOSED] && !item.alreadyOnBase ? old : null;
 }
 
 /** `rebuildOriginal` while it is still open (as last synced). */
@@ -184,16 +185,22 @@ export function ownershipAfterRetry(ctx: FactoryContext, item: FactoryItem): Fac
 }
 
 /**
- * Close the PRs the factory's items replaced, with a link to the replacement. Its own loop step,
- * whatever the item's stage, so a replacement that merges (or an item that fails) never leaves
- * the old PR open: a close GitHub refused is tried again on the next tick until it succeeds.
- * Until the item has its new PR (after a retry or a rebuild), they wait, listed as superseded.
+ * Close the PRs the factory's items replaced, with a link to the replacement, and the PR of a
+ * rebuild that found its change already on the default branch, with the builder's explanation.
+ * Its own loop step, whatever the item's stage, so a replacement that merges (or an item that
+ * fails or settles) never leaves the old PR open: a close GitHub refused is tried again on the
+ * next tick until it succeeds. Until the item has its new PR (after a retry or a rebuild), they
+ * wait, listed as superseded.
  */
 export async function closeReplacedPrs(ctx: FactoryContext, project: Project): Promise<void> {
   for (const item of ctx.store.items(project.id)) {
-    const current = item.pr;
+    const currentItem =
+      item.alreadyOnBase && !item.alreadyOnBase.closedAt
+        ? await closeAlreadyOnBase(ctx, project, item)
+        : item;
+    const current = currentItem.pr;
     if (!current) continue;
-    for (const old of replacedPrs(item)) {
+    for (const old of replacedPrs(currentItem)) {
       if (old.number === current.number) continue;
       const state = ctx.github.prRef(project.id, old.number)?.state ?? "open";
       if (isOpen(state)) {

@@ -12,7 +12,12 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
-import { plainReplies, takePlainAnalysis, takePlainReproduction } from "./plain-replies";
+import {
+  plainReplies,
+  takePlainAlreadyOnBase,
+  takePlainAnalysis,
+  takePlainReproduction,
+} from "./plain-replies";
 import {
   ANALYZE_NUDGE,
   BUILDER_NUDGE,
@@ -179,6 +184,14 @@ export async function advanceBuilding(
       return fail(`The builder ended without reporting its ${step}`);
     }
     return loop;
+  }
+  if (original && plainReplies(ctx, s.provider)) {
+    const since = [s.createdAt, item.nudges.builder_no_pr]
+      .filter((at): at is string => Boolean(at))
+      .sort()
+      .at(-1) as string;
+    const taken = await takePlainAlreadyOnBase(ctx, s, since);
+    if (taken.recorded) return loop;
   }
   const nudged = item.nudges.builder_no_pr;
   if (!nudged) {

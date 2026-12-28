@@ -1,11 +1,13 @@
 import {
   cleanLessons,
+  FactoryAlreadyOnBaseReport,
   FactoryAnalysisReport,
   FactoryReproductionReport,
   ReviewVerdictSubmission,
   type Session,
   truncateReviewSummary,
 } from "@codeden/contracts";
+import { reportAlreadyOnBase } from "./already-on-base";
 import type { FactoryContext } from "./context";
 import { submitReview, withKeptLessons } from "./decisions";
 import { keepLessons } from "./lessons";
@@ -81,7 +83,7 @@ export async function takePlainReview(
   since: string,
 ): Promise<boolean> {
   const found = reply(ctx, session, since);
-  if (!found || found.tool !== "factory_submit_review") return false;
+  if (found?.tool !== "factory_submit_review") return false;
   const parsed = ReviewVerdictSubmission.safeParse(found.args);
   if (!parsed.success) return false;
   const verdict = {
@@ -110,11 +112,31 @@ export async function takePlainAnalysis(
   since: string,
 ): Promise<PlainTaken> {
   const found = reply(ctx, session, since);
-  if (!found || found.tool !== "factory_submit_analysis") return { recorded: false };
+  if (found?.tool !== "factory_submit_analysis") return { recorded: false };
   const parsed = FactoryAnalysisReport.safeParse(found.args);
   if (!parsed.success) return { recorded: false };
   try {
     const res = await submitAnalysis(ctx, session, parsed.data);
+    await tell(ctx, session.id, res.next);
+    return res;
+  } catch (error) {
+    await tell(ctx, session.id, error instanceof Error ? error.message : String(error));
+    return { recorded: false };
+  }
+}
+
+/** A rebuilding builder's already-on-base report, as `factory_report_already_on_base` would. */
+export async function takePlainAlreadyOnBase(
+  ctx: FactoryContext,
+  session: Session,
+  since: string,
+): Promise<PlainTaken> {
+  const found = reply(ctx, session, since);
+  if (found?.tool !== "factory_report_already_on_base") return { recorded: false };
+  const parsed = FactoryAlreadyOnBaseReport.safeParse(found.args);
+  if (!parsed.success) return { recorded: false };
+  try {
+    const res = await reportAlreadyOnBase(ctx, session, parsed.data);
     await tell(ctx, session.id, res.next);
     return res;
   } catch (error) {
@@ -130,7 +152,7 @@ export async function takePlainReproduction(
   since: string,
 ): Promise<PlainTaken> {
   const found = reply(ctx, session, since);
-  if (!found || found.tool !== "factory_report_reproduction") return { recorded: false };
+  if (found?.tool !== "factory_report_reproduction") return { recorded: false };
   const parsed = FactoryReproductionReport.safeParse(found.args);
   if (!parsed.success) return { recorded: false };
   try {
